@@ -152,24 +152,6 @@ def test_rail_has_a_collapse_toggle():
     assert 'id="rail-collapse-toggle"' in html
     assert 'aria-controls="rail-collapsible"' in html
 
-
-def test_admin_is_a_rail_row_and_an_account_menu_entry():
-    html = _rail_template()
-    assert 'class="rail-admin"' in html
-    assert '<a class="rail-i {% if _admin_page %}on{% endif %}" href="/admin"' in html
-    assert 'href="/admin" id="rail-admin-link"' in html
-    assert html.index('id="userMenuPanel"') < html.index('id="rail-admin-link"')
-    for gone in (
-        '<details class="rail-admin"',
-        "rail-admin-summary",
-        "rail-admin-sub",
-        "rail-admin-flyout",
-        "rail-admin-groups",
-        "admin_sections",
-        'aria-haspopup="true"',
-    ):
-        assert gone not in html, gone
-
 def test_collapsible_wrapper_spans_nav_history_and_admin_only():
     """The wrapper must open right after the logo/toggle and close before
     .rail-foot — Finish setup + the user menu must stay reachable regardless
@@ -218,21 +200,6 @@ def test_javascript_toggles_nav_open_state():
 
 
 # --- "Start over onboarding" (profile menu) ---------------------------------
-
-
-def test_restart_onboarding_is_wired_from_both_boot_paths():
-    """The rail mounts the journey module two ways — chat.js's
-    initChatOnboarding on /chat, and mountJourneyPanel everywhere else. The
-    profile-menu entry must be wired in BOTH, or restarting works on one half of
-    the app. Wired before the awaited fetch so the click works as soon as the
-    page is interactive."""
-    js = _onboarding_js()
-    assert js.count("wireRestartOnboardingMenuItem()") == 3  # 1 definition + 2 calls
-    init = js.split("export async function initChatOnboarding", 1)[1].split("}", 1)[0]
-    assert "wireRestartOnboardingMenuItem()" in init
-    assert init.index("wireRestartOnboardingMenuItem()") < init.index("await loadJourney()")
-    mount = js.split("export async function mountJourneyPanel", 1)[1].split("\n}", 1)[0]
-    assert "wireRestartOnboardingMenuItem()" in mount
 
 
 def test_restart_clears_every_step_and_the_soft_dismiss():

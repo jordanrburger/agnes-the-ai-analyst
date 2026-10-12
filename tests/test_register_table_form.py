@@ -33,7 +33,6 @@ import pytest
 
 
 _JS = Path("app/web/static/js/register_table_form.js")
-_PARTIAL = Path("app/web/templates/_register_table_form.html")
 
 
 def _auth(token: str) -> dict:
@@ -41,38 +40,6 @@ def _auth(token: str) -> dict:
 
 
 # ── 1 & 2: structural + connector config ────────────────────────────────
-
-
-def test_shared_partial_and_js_asset_exist():
-    assert _PARTIAL.exists()
-    assert _JS.exists()
-
-
-def test_admin_tables_includes_the_shared_drawer_once(seeded_app):
-    c = seeded_app["client"]
-    html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
-    assert html.count('id="registerTableModal"') == 1
-    assert "js/register_table_form.js" in html
-
-
-def test_all_four_connectors_have_a_config_and_buildpayload():
-    js = _JS.read_text(encoding="utf-8")
-    for source_type in ("keboola", "bigquery", "databricks", "snowflake"):
-        assert f"{source_type}: {{" in js, f"missing CONNECTORS.{source_type}"
-    # Each connector config defines its own buildPayload — not one shared
-    # function silently defaulting for a connector nobody wired.
-    assert js.count("buildPayload(row, mode, s)") == 4
-
-
-def test_design_system_contract_still_covers_the_new_component():
-    """The new `ds.drawer_field`/`ds.drawer_select`/`ds.drawer_checkbox`
-    macros exist and are token-only — a stricter, focused re-check of what
-    tests/test_design_system_contract.py already sweeps repo-wide."""
-    components = Path("app/web/templates/_components.html").read_text(encoding="utf-8")
-    for macro in ("drawer_field", "drawer_select", "drawer_checkbox"):
-        assert f"macro {macro}(" in components
-    partial = _PARTIAL.read_text(encoding="utf-8")
-    assert "<style" not in partial, "the shared partial must not carry inline CSS — see drawer.css"
 
 
 # ── 3: Keboola custom-filter fix — fail (old shape) → pass (new shape) ──
@@ -205,24 +172,6 @@ def test_a_registration_the_bypass_would_have_allowed_is_now_rejected(seeded_app
     )
     assert r.status_code == 422, r.text
     assert "unsafe identifier" in r.text
-
-
-def test_admin_data_sources_register_flow_still_targets_the_validated_endpoint():
-    """D4 explicitly did NOT fold /admin/data-sources's own register flow
-    onto the shared drawer this PR adds — it's a different step in the
-    funnel (connect + browse a NEW source, before any table exists to pick
-    from) with its own rich per-row bucket/status DOM, and it already POSTs
-    through the validated endpoint (never a bypass), so there's no
-    correctness gap to close. Deferred, documented in the D4 PR
-    description as a follow-up: point its register action at
-    /admin/tables's shared drawer instead of registering inline, so there
-    are genuinely 2 registration UIs, not 3. This guard only pins that the
-    (unchanged) flow still targets the validated endpoint, so a future
-    change to admin_data_sources.html can't quietly repoint it."""
-    from tests._admin_data_sources_source import read_admin_data_sources_source
-
-    html = read_admin_data_sources_source()
-    assert 'API_REGISTER_TABLE = "/api/admin/register-table"' in html
 
 
 # ── 5: the selection can never outrun what the operator can see ─────────

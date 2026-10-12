@@ -69,7 +69,7 @@
 
 .prose-view__nav a:hover {
   color: var(--ds-text-primary);
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
 }
 
 .prose-view__nav a[aria-current='page'] {

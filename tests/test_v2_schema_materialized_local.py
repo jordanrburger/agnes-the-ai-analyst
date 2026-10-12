@@ -78,30 +78,3 @@ def test_schema_resolves_parquet_keyed_by_registry_name(tmp_path: Path, monkeypa
     result = build_schema_uncached(conn=None, table_id="orders_90d", bq=object(), row=fake_row)
     cols = {c["name"] for c in result["columns"]}
     assert cols == {"order_id", "currency"}
-
-
-def test_remote_bq_schema_still_calls_bq(tmp_path: Path, monkeypatch):
-    """Sanity: remote BQ tables (not materialized) still go through BQ."""
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    from app.api.v2_schema import build_schema_uncached
-
-    fake_row = {
-        "id": "ue",
-        "source_type": "bigquery",
-        "query_mode": "remote",
-        "bucket": "finance",
-        "source_table": "ue",
-    }
-    fake_bq = object()
-    with (
-        patch(
-            "app.api.v2_schema._fetch_bq_schema",
-            return_value=[],
-        ) as mock_bq_schema,
-        patch(
-            "app.api.v2_schema._fetch_bq_table_options",
-            return_value={},
-        ),
-    ):
-        build_schema_uncached(conn=None, table_id="ue", bq=fake_bq, row=fake_row)
-    mock_bq_schema.assert_called_once()

@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { applyFacets } from '../../patterns/facets'
-import type { ArtifactRowData } from '../artifacts-preview/types'
+import type { ArtifactRowData } from './types'
 import { dateText } from './columns'
 import { editedBuckets, rowFacets } from './rowFacets'
 import {
   clearFilters,
-  currentPageLink,
   isFiltered,
   isSentToMe,
   listQuery,
   nextSearch,
+  ownerIdsToNames,
   placeOf,
   searchHref,
   selectionOf,
@@ -54,6 +54,15 @@ describe('validateSearch', () => {
     expect(validateSearch({ state: 'Draft', status: 'final' })).toEqual({ state: 'Draft,Final' })
     expect(validateSearch({ view: 'trash', state: 'Draft' })).toEqual({ status: 'trashed' })
     expect(nextSearch({ live: true, data: 'Static' } as never)).toEqual({ data: 'Static' })
+  })
+
+  it('reads the keyword chips on an artifact page as a topic filter', () => {
+    expect(validateSearch({ keyword: 'pricing' })).toEqual({ topic: 'pricing' })
+    expect(validateSearch({ keyword: ' Revenue   Q3 ' })).toEqual({ topic: 'revenue q3' })
+    expect(validateSearch({ keyword: 'pricing', topic: 'churn' })).toEqual({
+      topic: 'churn,pricing',
+    })
+    expect(nextSearch({ keyword: 'pricing', topic: 'churn' } as never)).toEqual({ topic: 'churn' })
   })
 
   it('ignores status values that are not a status', () => {
@@ -113,11 +122,12 @@ describe('sorting and loading', () => {
     expect(sortOf({ sort: 'title' })).toBe('title')
   })
 
-  it('asks the server only for the place and the search, and filters the rest in the browser', () => {
+  it('asks the server for the place, the search and one topic, and filters the rest in the browser', () => {
     expect(listQuery({ view: 'mine', topic: 'pricing', state: 'Draft', q: 'x' })).toEqual({
       view: 'mine',
       include_trashed: false,
       q: 'x',
+      keyword: 'pricing',
       limit: 200,
       offset: 0,
       sort: 'relevance',
@@ -127,6 +137,8 @@ describe('sorting and loading', () => {
       status: 'trashed',
     })
     expect(listQuery({ watching: true }).watching).toBe(true)
+    expect(listQuery({ topic: 'pricing,churn' }).keyword).toBeUndefined()
+    expect(listQuery({ topic: 'pricing,churn', topicmatch: 'all' }).keyword).toBe('pricing')
   })
 })
 
@@ -143,6 +155,13 @@ describe('filters', () => {
     const comma = withSelection({}, { owner: ['Raman, Priya', 'You'] })
     expect(comma.owner).toBe('Raman\\, Priya,You')
     expect(selectionOf(comma)).toEqual({ owner: ['Raman, Priya', 'You'] })
+  })
+
+  it('turns an owner id from an old bookmark into the owner filter people see', () => {
+    const rows = [{ owner_user_id: 'u-7', owner_name: 'Priya Raman' }] as ArtifactRowData[]
+    const name = (row: ArtifactRowData) => row.owner_name ?? ''
+    expect(ownerIdsToNames('u-7', rows, name)).toBe('Priya Raman')
+    expect(ownerIdsToNames('Priya Raman', rows, name)).toBeUndefined()
   })
 
   it('clearing every filter keeps the place and the sort', () => {
@@ -192,15 +211,9 @@ describe('filters', () => {
 })
 
 describe('links', () => {
-  it('links back to the current page and builds shareable addresses', () => {
-    expect(currentPageLink({ view: 'mine', topic: 'pricing', watching: true })).toBe(
-      '/artifacts?view=mine&keyword=pricing&watching=1',
-    )
-    expect(currentPageLink({ topic: 'a,b', tags: 'x', data: 'Live data' })).toBe(
-      '/artifacts?tag=x&live=1',
-    )
-    expect(searchHref({ watching: true })).toBe('/artifacts-filters?watching=true')
-    expect(searchHref({})).toBe('/artifacts-filters')
+  it('builds shareable addresses', () => {
+    expect(searchHref({ watching: true })).toBe('/artifacts?watching=true')
+    expect(searchHref({})).toBe('/artifacts')
   })
 })
 
@@ -235,6 +248,17 @@ describe('display layout', () => {
     )
     expect(layoutOf(parseDisplay({ group: 'none', hidden: ['created'] }))).toBe('list')
     expect(isDefaultDisplay({ group: 'none', hidden: ['created'], layout: 'grid' })).toBe(false)
+  })
+
+  it('keeps Opens hidden for choices saved before it existed, and shown once ticked', async () => {
+    const { parseDisplay, isDefaultDisplay, shows, storedDisplay } = await import('./Display')
+    const old = parseDisplay({ group: 'none', hidden: ['created'] })
+    expect(shows(old, 'opens')).toBe(false)
+    expect(isDefaultDisplay(old)).toBe(true)
+    const ticked = { ...old, hidden: ['created' as const] }
+    expect(shows(parseDisplay(JSON.parse(JSON.stringify(storedDisplay(ticked)))), 'opens')).toBe(
+      true,
+    )
   })
 })
 

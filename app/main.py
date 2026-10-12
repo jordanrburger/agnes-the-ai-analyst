@@ -635,8 +635,10 @@ from app.api.jobs import router as jobs_router
 from app.api.data import router as data_router
 from app.api.query import router as query_router
 from app.api.users import router as users_router
+from app.api.memory_open_questions import router as memory_open_questions_router
 from app.api.memory_signals import router as memory_signals_router
 from app.api.memory_review import router as memory_review_router
+from app.api.memory_received import router as memory_received_router
 from app.api.memory import router as memory_router
 from app.api.upload import router as upload_router
 from app.api.web_telemetry import router as web_telemetry_router
@@ -654,10 +656,14 @@ from app.api.admin_doctor import router as admin_doctor_router
 from app.api.admin_keboola_test import router as admin_keboola_test_router
 from app.api.attachments import router as attachments_router
 from app.api.jira_webhooks import router as jira_webhooks_router
+from app.api.certification_requests import router as certification_requests_router
+from app.api.certified_queries import router as certified_queries_router
+from app.api.metric_approvals import router as metric_approvals_router
 from app.api.metrics import router as metrics_router
 from app.api.glossary import router as glossary_router
 from app.api.documentation import router as documentation_router
 from app.api.setup_advanced import router as setup_advanced_router
+from app.api.semantic_annotations import router as semantic_annotations_router
 from app.api.semantic_models import router as semantic_models_router
 from app.api.metadata import router as metadata_router
 from app.api.query_hybrid import router as query_hybrid_router
@@ -666,6 +672,7 @@ from app.api.artifacts_access_requests import router as artifacts_access_request
 from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_watches import router as artifact_watches_router
+from app.api.artifact_starters import router as artifact_starters_router
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
 from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
@@ -726,11 +733,13 @@ from app.api.wallet_notice_settings import router as wallet_notice_settings_rout
 from app.api.wallet_purchases import router as wallet_purchases_router
 from app.api.wallet_reports import router as wallet_reports_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
+from app.api.admin_ai_key import router as admin_ai_key_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
 from app.api.me_phone_numbers import router as me_phone_numbers_router
 from app.api.me_preferences import router as me_preferences_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_group_sources import router as admin_group_sources_router
+from app.api.admin_group_sources_entra import router as admin_group_sources_entra_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.mcp_passthrough import router as mcp_passthrough_router
@@ -751,10 +760,6 @@ from app.api.memory_domain_suggestions import (
 from app.api.authoring_suggestions import (
     public_router as authoring_suggestions_public_router,
     admin_router as authoring_suggestions_admin_router,
-)
-from app.api.memory_mining import (
-    public_router as memory_mining_public_router,
-    admin_router as memory_mining_admin_router,
 )
 from app.api.uploads import router as admin_uploads_router
 from app.api.collections import router as collections_router  # Slice 2: file corpus upload
@@ -1488,34 +1493,16 @@ async def lifespan(app):
     if role_enabled(Role.WORKER):
         _maybe_rebuild_on_boot()
 
-    # Rebuild the FTS BM25 indexes over knowledge_items and glossary_terms at
-    # boot (issue #121; glossary_terms joined in for #1294 — a rolling/WAL
-    # recovery restore lands a plain system.duckdb with no fts_main_* schemas
-    # until something rebuilds them, and this is the only unconditional
-    # safety net for that: knowledge_items/glossary_terms mutations rebuild
-    # their own index on write, but a table that hasn't been touched since
-    # restore would otherwise stay on the ILIKE fallback indefinitely). The
-    # migration to schema v47 already does this on first upgrade, but for
-    # instances that have been on v47 across restarts the boot-time rebuild
-    # guarantees the index reflects whatever mutations landed via the
-    # BG-task / scheduler paths that bypass the per-mutation hook.
-    # Soft-failure — logs WARNING and the repo falls back to ILIKE.
-    #
-    # DuckDB-only: the BM25 index is a DuckDB FTS-extension artifact built on
-    # the system DuckDB. On Postgres there is no system DuckDB (and opening one
-    # is forbidden), so skip entirely — memory search there uses the PG path.
     from src.repositories import use_pg as _use_pg
 
     if not _use_pg():
         try:
             from src.db import get_system_db
-            from src.fts import ensure_glossary_fts_index, ensure_knowledge_fts_index
+            from src.fts import ensure_glossary_fts_index
 
-            _fts_conn = get_system_db()
-            ensure_knowledge_fts_index(_fts_conn)
-            ensure_glossary_fts_index(_fts_conn)
+            ensure_glossary_fts_index(get_system_db())
         except Exception:
-            logger.exception("startup FTS index rebuild failed; falling back to ILIKE on /api/memory?search=")
+            logger.exception("startup glossary FTS index rebuild failed; glossary search falls back to ILIKE")
 
     # Surface BQ config gaps at startup so the operator sees them in
     # the boot log instead of as cryptic "provider returned no data" /
@@ -1687,23 +1674,19 @@ async def lifespan(app):
         except Exception as e:
             logger.warning("Could not seed engagement-scoped memory domain: %s", e)
 
-        # Seed the memory-curator agent profile (issue #1971) — config +
-        # identity for the corporate-memory detectors' editable detection
-        # policy. Insert-if-absent (see ensure_memory_curator_agent_profile),
-        # so an admin's edited policy text is never reset on reboot.
-        try:
-            from app.services.memory_curator_profile import ensure_memory_curator_agent_profile
-
-            ensure_memory_curator_agent_profile()
-        except Exception as e:
-            logger.warning("Could not seed memory-curator agent profile: %s", e)
-
         try:
             from app.services.memory_improvement_profile import ensure_memory_improvement_agent_profile
 
             ensure_memory_improvement_agent_profile()
         except Exception as e:
             logger.warning("Could not seed memory-improvement agent profile: %s", e)
+
+        try:
+            from app.auth.system_users import ensure_memory_check_runner_user
+
+            ensure_memory_check_runner_user()
+        except Exception as e:
+            logger.warning("Could not seed memory-check-runner user: %s", e)
 
         # The DuckDB half of migration 0098 — "everyone" becoming a scope on
         # the grant instead of a group, and `marketplace_plugins.is_system`
@@ -2281,7 +2264,9 @@ async def lifespan(app):
                     # the provider's handles translate the engine's SSE stream
                     # into the runner frame protocol. Gated above on
                     # KAI_HOST_JWT_SECRET (_chat_kai_agent_ok).
-                    provider = KaiEngineProvider(base_url=app.state.chat_config.kai_agent_url)
+                    provider = KaiEngineProvider(
+                        base_url=app.state.chat_config.kai_agent_url, chat_config=app.state.chat_config
+                    )
                     # `daily_anthropic_spend_usd` and `max_session_tokens` are
                     # metered on this provider too, from the usage the broker
                     # observes while forwarding the engine's LLM calls
@@ -2647,7 +2632,6 @@ DEBUG = _debug_enabled()
 _TOOLBAR_SKIP_EXACT = (
     "/api/version",
     "/api/health",
-    "/api/memory/stats",
 )
 _TOOLBAR_SKIP_PREFIXES = ("/api/notifications",)
 
@@ -3135,7 +3119,9 @@ def create_app() -> FastAPI:
             raise
 
     # Load .env_overlay (persisted by /api/admin/configure)
-    from app.secrets import _state_dir
+    from app.secrets import _state_dir, remember_server_env
+
+    remember_server_env()
 
     _overlay = _state_dir() / ".env_overlay"
     if _overlay.exists():
@@ -3211,18 +3197,6 @@ def create_app() -> FastAPI:
         warn_retired_bigquery_enforcement_mode()
     except Exception as e:  # a warning must never be able to stop a boot
         logger.debug(f"Could not warm retired-knob resolvers: {e}")
-
-    # Configure confidence scoring from instance config (corporate_memory.confidence section)
-    try:
-        from app.instance_config import get_corporate_memory_config
-        from services.corporate_memory.confidence import configure as configure_confidence
-
-        cm_config = get_corporate_memory_config()
-        if cm_config and "confidence" in cm_config:
-            configure_confidence(cm_config["confidence"])
-            logger.info("Corporate memory confidence config applied")
-    except Exception as e:
-        logger.warning(f"Could not configure corporate memory confidence: {e}")
 
     # Startup banner
     from src.db import SCHEMA_VERSION
@@ -3363,7 +3337,9 @@ def create_app() -> FastAPI:
     app.include_router(query_router)
     app.include_router(users_router)
     app.include_router(memory_signals_router)
+    app.include_router(memory_open_questions_router)
     app.include_router(memory_review_router)
+    app.include_router(memory_received_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
     app.include_router(web_telemetry_router)
@@ -3383,9 +3359,13 @@ def create_app() -> FastAPI:
     app.include_router(attachments_router)
     app.include_router(jira_webhooks_router)
     app.include_router(metrics_router)
+    app.include_router(certified_queries_router)
+    app.include_router(certification_requests_router)
+    app.include_router(metric_approvals_router)
     app.include_router(glossary_router)
     app.include_router(documentation_router)
     app.include_router(setup_advanced_router)
+    app.include_router(semantic_annotations_router)
     app.include_router(semantic_models_router)
     app.include_router(metadata_router)
     app.include_router(query_hybrid_router)
@@ -3436,12 +3416,14 @@ def create_app() -> FastAPI:
     app.include_router(wallet_access_router)
     app.include_router(wallet_finance_access_router)
     app.include_router(admin_support_secrets_router)
+    app.include_router(admin_ai_key_router)
     app.include_router(admin_voice_secrets_router)
     app.include_router(me_phone_numbers_router)
     app.include_router(me_preferences_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
+    app.include_router(admin_group_sources_entra_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(sharepoint_webhooks_router)
@@ -3463,8 +3445,6 @@ def create_app() -> FastAPI:
     app.include_router(memory_domain_suggestions_admin_router)
     app.include_router(authoring_suggestions_public_router)
     app.include_router(authoring_suggestions_admin_router)
-    app.include_router(memory_mining_public_router)
-    app.include_router(memory_mining_admin_router)
     app.include_router(admin_uploads_router)
     app.include_router(collections_router)
     app.include_router(collection_folder_reindex_router)
@@ -3577,6 +3557,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_comments_router)
     app.include_router(artifact_decisions_router)
     app.include_router(artifact_watches_router)
+    app.include_router(artifact_starters_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
     app.include_router(content_systems_router)
@@ -4042,6 +4023,24 @@ def create_app() -> FastAPI:
         return JSONResponse(
             status_code=503,
             content={"detail": str(exc), "error": "chat_shutting_down"},
+            headers={"Retry-After": "5"},
+        )
+
+    from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing
+
+    @app.exception_handler(ChatTurnQuiescing)
+    async def _chat_turn_quiescing_handler(request, exc: ChatTurnQuiescing):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "the interrupted answer is still being finished", "error": "chat_turn_quiescing"},
+            headers={"Retry-After": "3"},
+        )
+
+    @app.exception_handler(ChatOwnedElsewhere)
+    async def _chat_owned_elsewhere_handler(request, exc: ChatOwnedElsewhere):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "another server is running this conversation", "error": "chat_owned_elsewhere"},
             headers={"Retry-After": "5"},
         )
 

@@ -1,13 +1,8 @@
 """Deliver corporate memory to a chat sandbox as ``.claude/rules/km_*.md``.
 
 The sandbox half of the channel ``agnes pull`` has always written on a laptop
-(``cli/lib/pull.py::_fetch_and_write_rules``). Before #2293 it did not exist:
-an item an admin approved, marked *required* and granted to a group reached
-every analyst workspace and no chat session at all — ``GET /api/stack``
-reported the domain ``materialized: true`` while nothing in the sandbox
-filesystem held the item, and the agent could only find it by choosing to call
-``knowledge_search``. An admin curating the library for the people on the web
-chat was curating for nobody.
+(``cli/lib/pull.py::_fetch_and_write_rules``), so an active memory item reaches
+a chat session the same way it reaches an analyst workspace.
 
 One renderer, two runtimes — the same shape as ``app/chat/workspace_prompt.py``:
 
@@ -30,9 +25,12 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.memory_rules import WRITER_SANDBOX, render_rule_files, write_rule_files
+
+if TYPE_CHECKING:
+    from src.corporate_memory.overlay import CheckDelivery
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +44,7 @@ def render_memory_rule_files(
     principal: Any | None = None,
     conn: Any | None = None,
     now: datetime | None = None,
+    delivery: CheckDelivery | None = None,
 ) -> dict[str, str] | None:
     """``{filename: content}`` — the corporate-memory rule files for a session.
 
@@ -55,8 +54,7 @@ def render_memory_rule_files(
     RBAC comes from ``app.api.memory.build_agent_bundle``, the same selection
     ``GET /api/memory/bundle`` answers with, so a sandbox can never receive an
     item the caller's own ``agnes pull`` would not: audience groups, domain
-    grants, the personal opt-out, ``distribution_mode`` and the token budget
-    are applied there, once.
+    grants and the token budget are applied there, once.
 
     ``principal`` is the session's effective identity
     (``app.chat.session_identity.content_principal``) when it NARROWS the
@@ -66,9 +64,9 @@ def render_memory_rule_files(
     can reach, which is text its declared scope exists to withhold. The tool
     seams enforce the narrower authority at call time either way; the file on
     disk is the part that has to be narrowed here, and only here.
-    ``build_agent_bundle`` already understands a principal — ``_effective_
-    groups`` and ``_caller_granted_memory_domains`` both branch on it — so this
-    passes it through rather than re-deriving anything.
+    ``build_agent_bundle`` already understands a principal (through
+    ``src.corporate_memory.delivery.audience_for``), so this passes it through
+    rather than re-deriving anything.
 
     Omit it for a plain solo session, where the caller's own grants ARE the
     answer (and for the workspace convergence, whose files belong to the user,
@@ -94,7 +92,9 @@ def render_memory_rule_files(
         from src.repositories import users_repo
 
         subject: Any
-        if principal is not None:
+        if delivery is not None:
+            subject = {}
+        elif principal is not None:
             subject = principal
         else:
             # Read via the factory so it honors use_pg() — a direct DuckDB read
@@ -103,14 +103,38 @@ def render_memory_rule_files(
             if not user:
                 return None
             subject = dict(user)
-        bundle = build_agent_bundle(subject, conn, now=now)
-        return render_rule_files(
-            bundle.get("mandatory") or [],
-            bundle.get("approved") or [],
-            writer=WRITER_SANDBOX,
-        )
+        bundle = build_agent_bundle(subject, conn, now=now, delivery=delivery)
+        return _rendered(bundle)
     except Exception:
         logger.exception("corporate memory render failed for %s — session continues without it", user_email)
+        return None
+
+
+def _rendered(bundle: dict) -> dict[str, str]:
+    return render_rule_files(bundle.get("mandatory") or [], bundle.get("approved") or [], writer=WRITER_SANDBOX)
+
+
+def render_check_session_rules(session: Any) -> dict[str, str] | None:
+    session_id = getattr(session, "id", None)
+    try:
+        from app.api.memory import build_agent_bundle
+        from src.corporate_memory.check_sessions import check_delivery_for_session, rules_fingerprint
+        from src.repositories import memory_checks_repo
+
+        delivery = check_delivery_for_session(session_id, getattr(session, "user_email", None))
+        if delivery is None:
+            return None
+        bundle = build_agent_bundle({}, None, now=getattr(session, "started_at", None), delivery=delivery)
+        files = _rendered(bundle)
+        memory_checks_repo().mark_materialised(
+            delivery.session_id,
+            rules_fingerprint=rules_fingerprint(files),
+            overlay_fingerprint=delivery.overlay.fingerprint() if delivery.overlay else None,
+            delivered_ids=[item["id"] for item in bundle.get("approved") or []],
+        )
+        return files
+    except Exception:
+        logger.exception("memory check rules were not materialised for session %s", session_id)
         return None
 
 
@@ -138,4 +162,42 @@ def materialize_memory_rules(user_email: str, workspace: Path, *, conn: Any | No
         return write_rule_files(workspace / RULES_SUBDIR, files)
     except Exception:
         logger.exception("corporate memory materialization failed for %s — session continues without it", user_email)
+        return 0
+
+
+def record_session_memory_delivery(session: Any, *, owner: dict | None = None) -> int:
+    try:
+        from src.corporate_memory.delivery import delivery_enabled
+
+        if session is None or getattr(session, "is_co_session", False) or not delivery_enabled():
+            return 0
+        user_email = getattr(session, "user_email", None)
+        thread_id = getattr(session, "id", None)
+        if not user_email or not thread_id:
+            return 0
+        from src.corporate_memory.check_sessions import is_check_runner
+
+        if is_check_runner(user_email):
+            return 0
+        from app.api.memory import build_agent_bundle
+        from app.chat.session_identity import content_principal, narrows_the_caller
+        from src.corporate_memory.usage import record_delivered
+        from src.repositories import users_repo
+
+        person = owner or users_repo().get_by_email(user_email)
+        if not person:
+            return 0
+        person = dict(person)
+        subject: Any = person
+        if getattr(session, "agent_id", None):
+            principal = content_principal(session, person)
+            if principal is None:
+                return 0
+            if narrows_the_caller(principal, person):
+                subject = principal
+        bundle = build_agent_bundle(subject, None, now=getattr(session, "started_at", None))
+        refs = [(item["id"], item["revision"]) for item in bundle.get("approved") or [] if "revision" in item]
+        return record_delivered(str(thread_id), refs, user_id=person.get("id"))
+    except Exception:
+        logger.exception("corporate memory delivery could not be recorded for session %s", getattr(session, "id", None))
         return 0

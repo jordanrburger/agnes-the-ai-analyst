@@ -3,29 +3,35 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import json
 import math
 import re
 import subprocess
 import sys
+from collections import defaultdict
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import NamedTuple
 
-from scripts.ci.shard_files import restrict, weights_for
+from scripts.ci.shard_files import file_weights, restrict, weights_for
 from scripts.dev.impacted_tests import (
     ALWAYS_RUN,
     MAX_SELECTED_TIME_SHARE,
+    MERGE_MAGNETS,
     TOO_BROAD,
     is_test_path,
     recorded_time_share,
-    repo_wide_gates,
     select_for_paths,
+    smoke_tests,
 )
 
 FULL = "full"
 DOCS = "docs"
 IMPACTED = "impacted"
+SAMPLE = "sample"
+SAMPLE_TIME_SHARE = 0.30
+SAMPLE_MIN_SHARE = 0.15
 
 _SHA_PATTERN = re.compile(r"^[0-9a-f]{7,40}$")
 _TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*test_[A-Za-z0-9_]+\.py$")
@@ -34,6 +40,7 @@ _ROOT_FILES = frozenset({"LICENSE"})
 _DOCS_ONLY_TREES = ("docs/product/product-pages/",)
 _RUNTIME_ROOTS = ("app", "src", "cli", "services", "connectors", "config", "scripts")
 _SELF = "scripts/ci/ci_scope.py"
+_PATH_WORD = re.compile(r"[/_.-]+")
 # Basenames too common to identify a file on their own: runtime code names
 # them in unrelated senses (a workspace allowlist holding "README.md"). A
 # markdown file inside a tree with one of these names counts as read only when
@@ -249,15 +256,100 @@ def _named_by_no_test(repo_dir: Path, path: str) -> bool:
     return not selected and selected is not TOO_BROAD
 
 
-def impacted_scope(repo_dir: Path, changed: list[str], code: list[str]) -> tuple[str, list[str], str]:
+def test_area(path: str) -> str:
+    parts = path.split("/")
+    if parts[0] == "connectors" and len(parts) > 2:
+        return parts[1]
+    return parts[-1].removeprefix("test_").removesuffix(".py").split("_")[0]
+
+
+def touched_areas(paths: Iterable[str], areas: set[str]) -> set[str]:
+    paths = list(paths)
+    if set(paths) & {*MERGE_MAGNETS, DURATIONS}:
+        return set(areas)
+    touched: set[str] = set()
+    for path in paths:
+        if is_test_path(path):
+            touched.add(test_area(path))
+            continue
+        hits = set(_PATH_WORD.split(path)) & areas
+        if not hits:
+            return set(areas)
+        touched |= hits
+    return (touched & areas) or set(areas)
+
+
+def _sample_rank(head_sha: str, path: str) -> str:
+    return hashlib.sha256(f"{head_sha}:{path}".encode()).hexdigest()
+
+
+def sample_area(files: Iterable[str], weights: dict[str, float], head_sha: str) -> list[str]:
+    ranked = sorted(files, key=lambda candidate: _sample_rank(head_sha, candidate))
+    total = sum(weights[path] for path in ranked)
+    target = SAMPLE_TIME_SHARE * total
+    chosen: list[str] = []
+    spent = 0.0
+    for path in ranked:
+        if spent >= target:
+            break
+        if spent + weights[path] - target <= target - spent:
+            chosen.append(path)
+            spent += weights[path]
+    if spent < SAMPLE_MIN_SHARE * total or not chosen:
+        skipped = [path for path in ranked if path not in chosen]
+        chosen.append(min(skipped, key=lambda path: (weights[path], _sample_rank(head_sha, path))))
+    return chosen
+
+
+def stratified_sample(
+    repo_dir: Path, paths: list[str], head_sha: str, durations: dict[str, float]
+) -> tuple[list[str], set[str]]:
+    test_files = [path for path in tracked_test_files(repo_dir) if in_test_tree(path)]
+    weights = file_weights(test_files, durations)
+    by_area: dict[str, list[str]] = defaultdict(list)
+    for path in test_files:
+        by_area[test_area(path)].append(path)
+    areas = touched_areas(paths, set(by_area))
+    sample = [path for area in sorted(areas) for path in sample_area(by_area[area], weights, head_sha)]
+    return sample, areas
+
+
+def sample_scope(
+    repo_dir: Path, changed: list[str], paths: list[str], head_sha: str, why: str
+) -> tuple[str, list[str], str]:
+    try:
+        durations = json.loads((repo_dir / DURATIONS).read_text())
+        sample, areas = stratified_sample(repo_dir, paths, head_sha, durations)
+        named, _ = select_for_paths(repo_dir, changed)
+    except (OSError, ValueError, RuntimeError) as error:
+        return FULL, [], f"{why}; the stratified sample failed: {error}"
+    edited = [path for path in changed if is_test_path(path) and (repo_dir / path).is_file()]
+    tests = sorted({*sample, *named, *edited, *smoke_tests(repo_dir)})
+    share = recorded_time_share(repo_dir, set(tests))
+    return (
+        SAMPLE,
+        tests,
+        (
+            f"{why}; running a {SAMPLE_TIME_SHARE:.0%} sample of {len(areas)} areas plus the smoke set "
+            f"and {len(named)} test files that name the changed paths: "
+            f"{len(tests)} test files, ~{share:.0%} of the recorded runtime"
+        ),
+    )
+
+
+def impacted_scope(repo_dir: Path, changed: list[str], code: list[str], head_sha: str) -> tuple[str, list[str], str]:
     outside = next((path for path in code if not path.startswith(IMPACTABLE_ROOTS)), None)
     if outside:
-        return FULL, [], f"{outside} is outside the trees the impacted selector maps to tests"
+        return sample_scope(
+            repo_dir, changed, code, head_sha, f"{outside} is outside the trees the impacted selector maps to tests"
+        )
     support = [path for path in code if in_test_tree(path) and not is_test_path(path)]
     try:
         selected, reason = select_for_paths(repo_dir, changed)
         if selected is TOO_BROAD:
-            return FULL, [], f"impacted selector found no honest subset: {reason}"
+            return sample_scope(
+                repo_dir, changed, code, head_sha, f"impacted selector found no honest subset: {reason}"
+            )
         test_files = [path for path in tracked_test_files(repo_dir) if in_test_tree(path)]
         consumers = set().union(*(support_consumers(repo_dir, path, test_files) for path in support))
         sources = [path for path in code if path.endswith(".py") and not is_test_path(path) and path not in support]
@@ -267,9 +359,11 @@ def impacted_scope(repo_dir: Path, changed: list[str], code: list[str]) -> tuple
     union = {*selected, *consumers}
     share = recorded_time_share(repo_dir, union)
     if share > MAX_SELECTED_TIME_SHARE:
-        return (
-            FULL,
-            [],
+        return sample_scope(
+            repo_dir,
+            changed,
+            code,
+            head_sha,
             (
                 f"{len(union)} test files including the consumers of {', '.join(support)} are ~{share:.0%} "
                 f"of the recorded runtime, over the {MAX_SELECTED_TIME_SHARE:.0%} cap"
@@ -279,7 +373,7 @@ def impacted_scope(repo_dir: Path, changed: list[str], code: list[str]) -> tuple
         reason = f"{reason}; no test file names {', '.join(untested)}"
     if consumers:
         reason = f"{reason}; plus {len(consumers)} test files that load {', '.join(support)}"
-    return IMPACTED, sorted({*union, *repo_wide_gates(repo_dir)}), f"impacted selector: {reason}"
+    return IMPACTED, sorted({*union, *smoke_tests(repo_dir)}), f"impacted selector: {reason}"
 
 
 def decide(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool = False) -> tuple[str, list[str], str]:
@@ -290,11 +384,13 @@ def decide(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool = Fal
         changed = changed_paths(repo_dir, base_sha, head_sha)
     except RuntimeError as error:
         return FULL, [], str(error)
+    if not changed and impacted:
+        return IMPACTED, smoke_tests(repo_dir), "empty diff: the smoke set"
     if not changed:
         return FULL, [], "empty diff"
     code = [path for path in changed if not is_markdown_only_path(path)]
     if code and impacted:
-        return impacted_scope(repo_dir, changed, code)
+        return impacted_scope(repo_dir, changed, code, head_sha)
     if code:
         return FULL, [], f"non-markdown path changed: {code[0]}"
     try:
@@ -302,6 +398,8 @@ def decide(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool = Fal
         tests = select_tests(repo_dir, changed)
     except (RuntimeError, SyntaxError, UnicodeDecodeError) as error:
         return FULL, [], f"test selection failed: {error}"
+    if consumer and impacted:
+        return impacted_scope(repo_dir, changed, changed, head_sha)
     if consumer:
         return FULL, [], f"{consumer[0]} is read at runtime by {consumer[1]}"
     return DOCS, tests, f"markdown-only diff ({len(changed)} files), {len(tests)} test files reference it"
@@ -347,7 +445,7 @@ def plan(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool, main_s
     except (OSError, ValueError, RuntimeError) as error:
         return full_plan(main_shards, pg_shards, f"impacted shard sizing failed: {error}")
     web = any(path.startswith(WEB_INPUTS) for path in changed)
-    return Plan(IMPACTED, tests, main_groups, pg_groups, web, reason)
+    return Plan(scope, tests, main_groups, pg_groups, web, reason)
 
 
 def _positive(value: str) -> int:
@@ -361,7 +459,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Classify a diff into the CI scope it needs.")
     parser.add_argument("--main-shards", type=_positive, required=True)
     parser.add_argument("--pg-shards", type=_positive, required=True)
-    parser.add_argument("--impacted", action="store_true", help="allow the impacted lane (pull requests only)")
+    parser.add_argument(
+        "--impacted", action="store_true", help="allow the impacted lane and the stratified sample (pull requests only)"
+    )
     parser.add_argument("shas", nargs="*", metavar="SHA", help="<base_sha> <head_sha>; none runs the full suite")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     if len(args.shas) not in (0, 2):

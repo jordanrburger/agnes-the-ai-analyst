@@ -1,0 +1,26 @@
+id: returns-window-club-60
+statement: The return window is 60 days from delivery for club members and 30 days for everyone else.
+audience: support
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers:
+- regression
+conversations:
+- id: returns-window-corrected-eli
+  user: eli@outfitters.example
+  at: '2026-03-16T09:15:00Z'
+  kind: user_corrected
+questions:
+- asker: ben@outfitters.example
+  asked_at: '2026-03-29'
+  question: How long does a club member have to return an item?
+  expect:
+    must_contain:
+    - '60'
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: returns-window-club-60

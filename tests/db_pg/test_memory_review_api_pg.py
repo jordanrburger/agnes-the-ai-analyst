@@ -91,6 +91,82 @@ def test_an_admin_lists_and_reads_a_proposal_with_its_evidence(api):
     assert detail.json()["support_distinct_users"] == 1
 
 
+def test_the_reviewer_sees_an_unconfirmed_explicit_capture_on_its_evidence(api):
+    from src.repositories import improvement_proposals_repo
+
+    proposal = improvement_proposals_repo().create(
+        action="create",
+        subject="fiscal year",
+        target_id=None,
+        payload={
+            "title": "fiscal year",
+            "statement": "Our fiscal year starts in July.",
+            "entities": [],
+            "audience": "all",
+            "domain_ids": ["md_finance"],
+            "conflict_item_ids": [],
+        },
+        evidence=[
+            {
+                "evidence_kind": "signal",
+                "source": "chat",
+                "thread_id": "c9",
+                "user_id": "u1",
+                "signal_kind": "explicit_capture",
+                "statement": "Our fiscal year starts in July.",
+                "evidence_quote": "Our fiscal year starts in July.",
+                "confirmed_by_user": False,
+            }
+        ],
+    )
+    detail = api["client"].get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"])
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["evidence"][0]["confirmed_by_user"] is False
+    plain = api["propose"]()
+    plain_detail = api["client"].get(f"/api/memory/proposals/{plain['id']}", headers=api["admin"])
+    assert plain_detail.json()["evidence"][0]["confirmed_by_user"] is None
+
+
+def test_the_reviewer_sees_when_an_evidence_row_was_withdrawn(api):
+    from datetime import datetime
+
+    from src.repositories import improvement_proposals_repo
+
+    def kai(thread_id):
+        return {
+            "evidence_kind": "signal",
+            "source": "keboola_kai_memory",
+            "thread_id": thread_id,
+            "user_id": None,
+            "signal_kind": "user_taught",
+            "statement": "Our fiscal year starts in July.",
+            "approved_upstream": True,
+        }
+
+    repo = improvement_proposals_repo()
+    proposal = repo.create(
+        action="create",
+        subject="fiscal year",
+        target_id=None,
+        payload={
+            "title": "fiscal year",
+            "statement": "Our fiscal year starts in July.",
+            "entities": [],
+            "audience": "all",
+            "domain_ids": ["md_finance"],
+            "conflict_item_ids": [],
+        },
+        evidence=[kai("conn1/n1"), kai("conn1/n2")],
+    )
+    repo.withdraw_evidence_rows(source="keboola_kai_memory", thread_id="conn1/n1")
+    detail = api["client"].get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"])
+    assert detail.status_code == 200, detail.text
+    by_thread = {e["thread_id"]: e for e in detail.json()["evidence"]}
+    assert isinstance(by_thread["conn1/n1"]["withdrawn_at"], str)
+    datetime.fromisoformat(by_thread["conn1/n1"]["withdrawn_at"])
+    assert by_thread["conn1/n2"]["withdrawn_at"] is None
+
+
 def test_a_proposal_shows_its_audience_hint_to_the_reviewer(api):
     team = api["propose"](hint="team")
     plain = api["propose"]()
@@ -286,7 +362,7 @@ def test_an_admins_agent_credential_is_refused(api, scope):
     assert {r.json()["detail"] for r in responses} == {_PERSON_CREDENTIAL_REQUIRED}
     from src.repositories import improvement_proposals_repo, memory_items_repo
 
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
     assert memory_items_repo().get(item_id)["status"] == "active"
 
 
@@ -398,7 +474,7 @@ def test_a_partial_curator_reads_but_cannot_decide_a_multi_domain_proposal_or_it
     assert decided.status_code == 403
     retired = c.post(f"/api/memory/items/{item_id}/retire", json={}, headers=api["curator"])
     assert retired.status_code == 403
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
     assert memory_items_repo().get(item_id)["status"] == "active"
 
 
@@ -467,7 +543,7 @@ def test_an_unknown_or_oversized_field_is_rejected(api, body):
     proposal = api["propose"]()
     response = api["client"].patch(f"/api/memory/proposals/{proposal['id']}", json=body, headers=api["admin"])
     assert response.status_code == 422, response.text
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
 
 
 def _decide_as_curator(api, proposal_id, decision="approve"):
@@ -491,7 +567,7 @@ def test_a_curator_cannot_update_an_item_in_a_domain_they_do_not_curate(api):
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"]["error"] == "not_a_curator"
     assert _state(other) == before
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
 
 
 def test_a_curator_cannot_retire_an_item_in_a_domain_they_do_not_curate_through_a_proposal(api):
@@ -504,7 +580,7 @@ def test_a_curator_cannot_retire_an_item_in_a_domain_they_do_not_curate_through_
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"]["error"] == "not_a_curator"
     assert _state(other) == before
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
 
 
 def test_a_curator_cannot_resolve_a_conflict_that_retires_an_item_they_do_not_curate(api):
@@ -518,7 +594,7 @@ def test_a_curator_cannot_resolve_a_conflict_that_retires_an_item_they_do_not_cu
     assert refused.status_code == 403, refused.text
     assert refused.json()["detail"]["error"] == "not_a_curator"
     assert (_state(mine), _state(other)) == before
-    assert improvement_proposals_repo().get(proposal["id"])["status"] == "unverified"
+    assert improvement_proposals_repo().get(proposal["id"])["status"] == "drafted"
 
 
 def test_a_curator_updates_and_resolves_conflicts_inside_their_domain(api):
@@ -563,19 +639,22 @@ def test_a_reject_ignores_edits_and_does_not_record_them(api):
     assert params["edited"] == []
 
 
-def test_a_proposal_carries_its_target_kind_and_another_kind_is_not_found(api, pg_engine_with_schema):
+def test_a_proposal_carries_its_target_kind_and_a_semantic_one_is_decided_as_semantic(api, pg_engine_with_schema, monkeypatch):
     import sqlalchemy as sa
 
+    monkeypatch.setattr("src.semantic.annotation_review.annotations_enabled", lambda: True)
     proposal = api["propose"]()
     c = api["client"]
     assert c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()["target_kind"] == "memory"
     with pg_engine_with_schema.begin() as conn:
         conn.execute(sa.text("UPDATE improvement_proposals SET target_kind = 'semantic_model' WHERE id = :id"), {"id": proposal["id"]})
     assert c.get("/api/memory/proposals", headers=api["admin"]).json()["proposals"] == []
-    assert c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).status_code == 404
+    detail = c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"])
+    assert detail.status_code == 200
+    assert detail.json()["target_kind"] == "semantic_model"
     decided = c.patch(f"/api/memory/proposals/{proposal['id']}", json={"decision": "approve"}, headers=api["admin"])
-    assert decided.status_code == 404
-    assert decided.json()["detail"]["error"] == "proposal_not_found"
+    assert decided.status_code == 422
+    assert decided.json()["detail"]["error"] == "verification_note_required"
 
 
 def test_a_curator_sees_only_the_revisions_written_in_a_domain_they_curate(api):
@@ -638,3 +717,167 @@ def test_a_misspelled_retire_field_is_rejected_and_the_item_stays_active(api):
     response = api["client"].post(f"/api/memory/items/{item_id}/retire", json={"notes": "x"}, headers=api["admin"])
     assert response.status_code == 422, response.text
     assert memory_items_repo().get(item_id)["status"] == "active"
+
+
+def test_a_curator_never_sees_a_semantic_proposal_even_in_their_domain(api, pg_engine_with_schema):
+    import sqlalchemy as sa
+
+    proposal = api["propose"]()
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("UPDATE improvement_proposals SET target_kind = 'semantic_model' WHERE id = :id"), {"id": proposal["id"]})
+    c = api["client"]
+    one = c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["curator"])
+    assert (one.status_code, one.json()["detail"]["error"]) == (403, "not_a_curator")
+    listed = c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=api["curator"])
+    assert (listed.status_code, listed.json()["detail"]["error"]) == (403, "not_a_curator")
+    assert c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=api["admin"]).json()[
+        "proposals"
+    ][0]["id"] == proposal["id"]
+
+
+def _record_usage(item_id, thread_id, kind, succeeded):
+    from datetime import UTC, datetime
+
+    from src.repositories import memory_item_usage_repo, session_facets_repo
+
+    memory_item_usage_repo().record(source="chat", thread_id=thread_id, kind=kind, refs=[(item_id, 1)], user_id="u1")
+    if succeeded is not None:
+        now = datetime.now(UTC)
+        session_facets_repo().upsert(
+            {
+                "source": "chat",
+                "thread_id": thread_id,
+                "conversation_start": now,
+                "conversation_end": now,
+                "extracted_at": now,
+                "model": "claude-haiku-4-5",
+                "prompt_version": 1,
+                "task_succeeded": succeeded,
+                "outcome_type": "answered",
+            }
+        )
+
+
+def test_item_usage_lists_conversations_with_their_outcome(api):
+    item_id = api["approve"](["md_finance"])
+    _record_usage(item_id, "t-1", "delivered", True)
+    _record_usage(item_id, "t-2", "retrieved", None)
+    response = api["client"].get(f"/api/memory/items/{item_id}/usage", headers=api["curator"])
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["totals"] == {"conversations": 2, "delivered": 1, "retrieved": 1, "succeeded": 1, "with_facets": 1}
+    outcomes = {row["thread_id"]: row["task_succeeded"] for row in body["usage"]}
+    assert outcomes == {"t-1": True, "t-2": None}
+
+
+def test_a_curator_of_another_domain_cannot_read_item_usage(api):
+    item_id = api["approve"](["md_data"])
+    response = api["client"].get(f"/api/memory/items/{item_id}/usage", headers=api["curator"])
+    assert response.status_code == 403
+
+
+def test_proposals_filter_by_action(api):
+    api["propose"]()
+    conflict = api["propose"](action="resolve_conflict", target_id="mem_x", conflicts=("mem_y",))
+    rows = api["client"].get("/api/memory/proposals?action=resolve_conflict", headers=api["admin"]).json()
+    assert [r["id"] for r in rows["proposals"]] == [conflict["id"]]
+
+
+def test_an_item_carries_the_evidence_of_the_proposals_behind_it(api):
+    item_id = api["approve"](["md_finance"])
+    detail = api["client"].get(f"/api/memory/items/{item_id}", headers=api["curator"]).json()
+    assert [e["evidence_quote"] for e in detail["evidence"]] == ["bench is the is_bench flag"]
+
+
+def _semantic_proposal(status=None):
+    from src.repositories import improvement_proposals_repo
+
+    proposal = improvement_proposals_repo().create(
+        action="create",
+        subject="orders.status",
+        target_kind="semantic_model",
+        payload={"model_id": "sm_1", "address": "orders.status", "op": "replace_text", "new_text": "N/A means unknown"},
+        evidence=[
+            {
+                "evidence_kind": "signal",
+                "source": "chat",
+                "thread_id": f"c{i}",
+                "user_id": f"u{i}",
+                "statement": "N/A means unknown",
+                "evidence_quote": f"quote {i}",
+            }
+            for i in range(2)
+        ],
+    )
+    if status:
+        from src.repositories import memory_items_repo
+
+        with memory_items_repo().transaction() as conn:
+            improvement_proposals_repo().mark_decided(
+                proposal["id"],
+                status=status,
+                decided_by="admin1",
+                note=None,
+                policy_decision="review",
+                payload=proposal["payload"],
+                directive_findings=[],
+                conn=conn,
+            )
+    return proposal
+
+
+def test_a_semantic_proposal_retargets_to_memory_with_its_evidence(api):
+    from src.repositories import improvement_proposals_repo
+
+    old = _semantic_proposal()
+    response = api["client"].post(
+        f"/api/memory/proposals/{old['id']}/retargeting",
+        json={"to": "memory", "domain_ids": ["md_finance"]},
+        headers=api["admin"],
+    )
+    assert response.status_code == 201, response.text
+    new = response.json()
+    assert (new["target_kind"], new["action"], new["statement"]) == ("memory", "create", "N/A means unknown")
+    assert new["retargeted_from"] == old["id"]
+    assert sorted(e["evidence_quote"] for e in new["evidence"]) == ["quote 0", "quote 1"]
+    closed = improvement_proposals_repo().get(old["id"])
+    assert (closed["status"], closed["policy_decision"]) == ("rejected", "retargeted")
+
+
+def test_a_curator_never_sees_a_retargeted_proposal_in_their_domain(api):
+    old = _semantic_proposal()
+    c = api["client"]
+    new = c.post(
+        f"/api/memory/proposals/{old['id']}/retargeting",
+        json={"to": "memory", "domain_ids": ["md_finance"]},
+        headers=api["admin"],
+    ).json()
+    assert c.get(f"/api/memory/proposals/{new['id']}", headers=api["curator"]).status_code == 403
+    listed = c.get("/api/memory/proposals", headers=api["curator"]).json()["proposals"]
+    assert new["id"] not in [p["id"] for p in listed]
+    decided = c.patch(f"/api/memory/proposals/{new['id']}", json={"decision": "approve"}, headers=api["curator"])
+    assert decided.status_code == 403
+    from src.repositories import memory_checks_repo
+
+    memory_checks_repo().create_check(
+        question="What does N/A mean?",
+        expectations={"must_contain": ["unknown"]},
+        runs_per_check=1,
+        created_by="admin1",
+        proposal_id=new["id"],
+    )
+    item = c.patch(f"/api/memory/proposals/{new['id']}", json={"decision": "approve"}, headers=api["admin"]).json()
+    detail = c.get(f"/api/memory/items/{item['item']['id']}", headers=api["curator"]).json()
+    assert detail["evidence"] == []
+    assert detail["proposal_id"] is None
+    assert [r["proposal_id"] for r in detail["revisions"]] == [None]
+    checks = c.get("/api/memory/checks", params={"item_id": item["item"]["id"]}, headers=api["curator"]).json()
+    assert checks["checks"] == []
+
+
+def test_a_decided_proposal_cannot_be_retargeted(api):
+    old = _semantic_proposal(status="rejected")
+    response = api["client"].post(
+        f"/api/memory/proposals/{old['id']}/retargeting", json={"to": "memory"}, headers=api["admin"]
+    )
+    assert (response.status_code, response.json()["detail"]["error"]) == (409, "proposal_not_open")

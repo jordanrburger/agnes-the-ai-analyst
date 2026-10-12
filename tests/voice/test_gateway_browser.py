@@ -10,6 +10,7 @@ import time
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
+from src.voice.lifecycle import chat_session_id_for
 from src.voice.prompt import goodbye_turn, opening_turn
 from src.voice.provider import (
     AudioOut,
@@ -391,7 +392,9 @@ def test_agent_hangs_up_after_its_goodbye_has_played(env, fake_provider, monkeyp
     assert fake_provider.tool_responses == [("fc-1", "end_call", {"result": "ok"})]
     assert [c["text"] for c in _chunks(t["call_id"])] == ["Thanks for calling, goodbye."]
     ended = [f for f in frames_out if f["state"] == "ended"]
-    assert [(f["end_reason"], f["chat_session_id"]) for f in ended] == [("agent_hangup", f"voice-{t['call_id']}")]
+    assert [(f["end_reason"], f["chat_session_id"]) for f in ended] == [
+        ("agent_hangup", chat_session_id_for(t["call_id"]))
+    ]
 
 
 def test_agent_that_speaks_the_hangup_tool_name_still_hangs_up(env, fake_provider):
@@ -554,7 +557,7 @@ def test_failed_post_end_withholds_the_transcript_link_until_the_sweeper_writes_
     monkeypatch.setattr(lifecycle, "_write_transcript_session", real_write)
     lifecycle.sweep(datetime.now(UTC) + timedelta(hours=1))
     ended = [f for f in frames_out if f["state"] == "ended"]
-    assert [f["chat_session_id"] for f in ended] == [None, f"voice-{t['call_id']}"]
+    assert [f["chat_session_id"] for f in ended] == [None, chat_session_id_for(t["call_id"])]
 
 
 def test_unknown_tool_is_answered_with_an_error_and_the_call_continues(env, fake_provider):

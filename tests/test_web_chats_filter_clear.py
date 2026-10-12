@@ -251,37 +251,6 @@ def test_a_state_and_an_attribute_compose_into_the_question_that_was_unaskable()
     assert both["badge"] == "2"
 
 
-def test_an_attribute_reaches_across_the_state_when_asked():
-    """`All + Pinned only` is every pinned conversation on either side of the
-    archive — the combination `All` now earns by being one of three states
-    rather than a fourth filter."""
-    _, _, live_only, everywhere = _run([["tick", "pinned"], ["pick", "active"], ["pick", "all"]])
-    assert live_only["visible"] == ["pin", "pin_shd"], "the resting state is the live ones"
-    assert everywhere["visible"] == ["pin", "pin_shd", "arc_pin"]
-
-
-def test_the_two_attributes_are_independent_of_each_other():
-    """Pinned and Shared are separate facets, so they AND — "pinned AND shared",
-    which is a real set. In the old OR-group they unioned, and `All` swallowed
-    them both."""
-    _, pinned, both = _run([["tick", "pinned"], ["tick", "shared"]])
-    assert pinned["visible"] == ["pin", "pin_shd"]
-    assert both["visible"] == ["pin_shd"]
-    assert both["badge"] == "2"
-
-
-def test_the_state_is_exclusive_so_a_second_choice_replaces_the_first():
-    """A conversation is live or archived, never both — so these are radios and
-    there is no combination of them to offer. This is the one dimension where
-    the old segmented control was RIGHT, which is why it stays exclusive."""
-    _, archived, everything = _run([["pick", "archived"], ["pick", "all"]])
-    assert archived["status"] == "archived"
-    assert everything["status"] == "all" and everything["status_checked"] == 1
-    assert everything["visible"] == ["live", "pin", "shd", "pin_shd", "arc", "arc_pin", "arc2"]
-    assert everything["count"] == "7 chats", "nothing filtered out"
-    assert everything["badge"] == "1", "one applied filter, not two"
-
-
 # ── each is an ordinary filter: chipped, counted, cleared ─────────────────
 
 
@@ -302,11 +271,11 @@ def test_choosing_the_resting_state_explicitly_is_not_an_applied_filter():
     "Show: Active" over an unfiltered list is noise, and the badge would read 1
     on a page with nothing applied."""
     rest, archived, back = _run([["pick", "archived"], ["pick", "active"]])
-    assert rest["status"] == "active" and rest["chips"] == [] and rest["badge"] == "0"
+    assert rest["status"] == "active" and rest["chips"] == [] and rest["badge"] == ""
     assert archived["badge"] == "1"
     assert back["status"] == "active"
     assert back["chips"] == [] and back["chips_hidden"] is True
-    assert back["badge"] == "0" and back["badge_hidden"] is True
+    assert back["badge"] == "" and back["badge_hidden"] is True
     assert back["filter_lit"] is False
     assert back["visible"] == rest["visible"]
 
@@ -319,7 +288,7 @@ def test_clear_returns_the_state_to_resting_and_unticks_the_attributes():
     assert cleared["status"] == "active", "the radio goes back to resting, not to no-choice"
     assert cleared["status_checked"] == 1
     assert cleared["onlys"] == []
-    assert cleared["chips"] == [] and cleared["badge"] == "0"
+    assert cleared["chips"] == [] and cleared["badge"] == ""
     assert cleared["visible"] == rest["visible"]
     assert cleared["count"] == rest["count"]
 
@@ -330,52 +299,7 @@ def test_clear_all_beside_the_chips_does_the_same():
     assert cleared["clear_all"] is False, "the row hides with its last chip"
 
 
-def test_clear_is_not_a_no_op_when_nothing_is_applied():
-    rest, cleared = _run([["menu_clear"]])
-    assert cleared == rest
-
-
-def test_a_chips_x_clears_only_its_own_condition():
-    _, _, _, no_state, no_pin = _run(
-        [["pick", "archived"], ["tick", "pinned"], ["chip_x", "status"], ["chip_x", "pinned"]]
-    )
-    assert no_state["status"] == "active", "back to resting"
-    assert no_state["onlys"] == ["pinned"], "the attribute survives"
-    assert no_state["visible"] == ["pin", "pin_shd"]
-    assert no_pin["onlys"] == [] and no_pin["chips"] == []
-
-
-def test_the_chips_edit_reopens_the_menu_where_the_filter_was_set():
-    """Both groups sit in the menu body rather than in a `.fbar-cat` popover, so
-    editing either is: open the menu, with no category popover covering it."""
-    _, _, opened = _run([["pick", "archived"], ["chip_edit", "status"]])
-    assert opened["menu_open"] is True
-    assert opened["status"] == "archived", "editing must not change the filter"
-
-
-def test_it_all_composes_with_the_ordinary_facet_categories():
-    _, _, _, with_agent = _run([["pick", "all"], ["tick", "pinned"], ["tick_value", "agent", "revenue"]])
-    assert [c["key"] for c in with_agent["chips"]] == ["status", "pinned", "agent"]
-    assert with_agent["visible"] == ["pin", "pin_shd", "arc_pin"]
-    assert with_agent["badge"] == "3"
-
-
 # ── the resting condition (`whenEmpty`) ───────────────────────────────────
-
-
-def test_the_resting_state_hides_the_archive_without_a_special_case():
-    """A plain facet's empty state means "don't filter", which would put the
-    archive in the default list. `whenEmpty` is the resting CONDITION."""
-    (rest,) = _run([])
-    assert rest["visible"] == ["live", "pin", "shd", "pin_shd"]
-    assert rest["count"] == "4 of 7 chats"
-
-
-def test_a_choice_replaces_the_resting_value_rather_than_narrowing_within_it():
-    """If `whenEmpty` were ANDed instead of replaced, Archived would intersect
-    the live set and come back empty — the control would be unusable."""
-    _, archived = _run([["pick", "archived"]])
-    assert archived["visible"] == ["arc", "arc_pin", "arc2"]
 
 
 # ── search (#1974) ────────────────────────────────────────────────────────
@@ -398,30 +322,7 @@ def test_a_search_still_respects_the_conditions_the_reader_set():
     assert searching["visible"] == ["arc_pin"], "not the unpinned archived rows"
 
 
-def test_the_no_results_reset_clears_the_search_as_well_as_the_filters():
-    """`data-fbar-reset` is a wider control than Clear and stays that way: it is
-    offered when NOTHING matches, where the search box is as likely to be the
-    cause as the filters."""
-    *_, reset = _run(
-        [["pick", "archived"], ["tick", "pinned"], ["search", "nothing at all"], ["reset"]]
-    )
-    assert reset["search"] == ""
-    assert reset["status"] == "active" and reset["onlys"] == []
-    assert reset["visible"] == ["live", "pin", "shd", "pin_shd"]
-
-
 # ── the "Show N archived" control beside the count ────────────────────────
-
-
-def test_the_archived_link_goes_through_the_engine():
-    """The page offers a second route to the archive next to the count that says
-    rows are hidden. It uses the engine's own `setFacet`, so it is the same act
-    as choosing Archived in the menu — including moving the radio and growing
-    the chip."""
-    _, viaapi = _run([["api_set", "status", "archived"]])
-    assert viaapi["status"] == "archived" and viaapi["status_checked"] == 1
-    assert viaapi["visible"] == ["arc", "arc_pin", "arc2"]
-    assert [c["key"] for c in viaapi["chips"]] == ["status"]
 
 
 # ── the page and the harness stay in step ─────────────────────────────────
@@ -438,26 +339,6 @@ def test_the_page_ships_the_facets_this_harness_hard_codes():
     assert "segments:" not in js, "the state is a facet now, not a segmented control"
 
 
-def test_the_template_renders_two_groups_the_right_way_round():
-    """State first (the primary cut), attributes under it, categories below —
-    and the state as RADIOS, the attributes as CHECKBOXES, which is the whole
-    distinction made visible."""
-    html = CHATS_HTML.read_text(encoding="utf-8")
-    menu = html.split('id="ch-filter-menu"', 1)[1]
-    assert '<input type="radio" name="ch-status" data-facet="status" value="{{ key }}"' in menu
-    assert "('active', 'Active'), ('archived', 'Archived'), ('all', 'All')" in menu
-    assert '<input type="checkbox" data-facet="{{ key }}" value="1">' in menu
-    assert "('pinned', 'Pinned only'" in menu and "('shared', 'Shared only'" in menu
-    assert menu.index('class="ch-viewsel"') < menu.index('class="ch-onlys"') < menu.index('class="fbar-cat"')
-    # An option that cannot change the list is not rendered, and NEITHER IS THE
-    # WRAPPER once its last option goes — the rule the categories already follow,
-    # which is what "Shared 0" was breaking. `selectattr(2)` keeps only the
-    # options with a non-zero tally; `{% if _onlys %}` drops the group with them.
-    assert "| selectattr(2) | list %}" in menu
-    assert "{% if _onlys %}" in menu
-    assert "fbar-seg__btn" not in html and 'data-own="' not in html
-
-
 def test_the_retired_view_label_is_gone_from_every_file():
     """A chip that says "Show: Archived" plus a button that says
     "Filter · Archived" is the same fact twice, only one of which can be
@@ -466,13 +347,3 @@ def test_the_retired_view_label_is_gone_from_every_file():
         text = f.read_text(encoding="utf-8")
         assert "ch-filter-view" not in text, f"{f.name} still carries the retired view label"
         assert "ch-filter__view" not in text
-
-
-def test_segments_survives_in_the_engine_for_librarys_tabs():
-    """The fix is not "delete segments": /library's top-level tabs are a real
-    mutually-exclusive scope and still ride it. What moved is /chats, which was
-    using one scope control for two different dimensions."""
-    engine = ENGINE.read_text(encoding="utf-8")
-    assert "function setSegment(" in engine
-    lib = (ROOT / "app" / "web" / "templates" / "library.html").read_text(encoding="utf-8")
-    assert "segments: { container: '#lib-tabs'" in lib

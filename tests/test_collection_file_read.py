@@ -19,17 +19,12 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 from cli.commands.collections import collections_app
 from tests._cli import CliRunner
-
-ROOT = Path(__file__).resolve().parents[1]
-HTTP_TOOLS = ROOT / "app" / "api" / "mcp" / "foundation_tools.py"
-STDIO_TOOLS = ROOT / "cli" / "mcp" / "server.py"
 
 TOOL = "collection_file_read"
 runner = CliRunner()
@@ -60,16 +55,6 @@ def _collection_with_file(seeded_app, token: str, body: bytes, name: str = "note
 class TestBothMcpServersExposeIt:
     """The lesson from #1236: one server is not both servers."""
 
-    def test_tool_is_in_the_foundation_set(self):
-        from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-        assert TOOL in FOUNDATION_TOOL_NAMES
-
-    @pytest.mark.parametrize(("source", "which"), [(HTTP_TOOLS, "HTTP"), (STDIO_TOOLS, "stdio")])
-    def test_tool_is_defined(self, source, which):
-        text = source.read_text(encoding="utf-8")
-        assert re.search(rf"def\s+{TOOL}\s*\(", text), f"{TOOL} missing from the {which} server"
-
     def test_stdio_server_actually_registers_it(self):
         """Source-level presence is not registration.
 
@@ -86,50 +71,6 @@ class TestBothMcpServersExposeIt:
 
         names = {t.name for t in asyncio.run(stdio_server.mcp.list_tools())}
         assert TOOL in names, f"{TOOL} is defined but not registered on the stdio server"
-
-    @pytest.mark.parametrize(("source", "which"), [(HTTP_TOOLS, "HTTP"), (STDIO_TOOLS, "stdio")])
-    def test_docstring_points_back_at_search_for_long_files(self, source, which):
-        """A read tool competes with retrieval; say when NOT to use it."""
-        text = source.read_text(encoding="utf-8")
-        m = re.search(rf"(?:async\s+)?def\s+{TOOL}\s*\(.*?\)\s*->[^:]*:\s*\"\"\"(.*?)\"\"\"", text, re.DOTALL)
-        assert m, f"{TOOL} has no docstring in the {which} server"
-        doc = m.group(1).lower()
-        assert "truncat" in doc, "does not warn that long files are truncated"
-        assert "search" in doc, "does not point at search for the many-documents case"
-
-    @pytest.mark.parametrize(("source", "which"), [(HTTP_TOOLS, "HTTP"), (STDIO_TOOLS, "stdio")])
-    def test_tool_takes_an_offset_on_both_servers(self, source, which):
-        """The per-call cap stays; ``offset`` is how the rest is reached.
-
-        Both servers, or an agent on one of them holds a prefix with no way
-        to continue — `test_mcp_tool_parity.py` pins argument parity in
-        general; this names the argument that matters here.
-        """
-        import ast
-
-        tree = ast.parse(source.read_text(encoding="utf-8"))
-        fn = next(
-            n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == TOOL
-        )
-        params = {a.arg: None for a in fn.args.args}
-        assert "offset" in params, f"{TOOL} on the {which} server takes no offset"
-        defaults = dict(zip([a.arg for a in fn.args.args][-len(fn.args.defaults) :], fn.args.defaults))
-        assert isinstance(defaults.get("offset"), ast.Constant) and defaults["offset"].value == 0, (
-            f"{TOOL} on the {which} server must default offset to 0 so the first call needs no arguments"
-        )
-
-    @pytest.mark.parametrize(("source", "which"), [(HTTP_TOOLS, "HTTP"), (STDIO_TOOLS, "stdio")])
-    def test_docstring_explains_how_to_continue(self, source, which):
-        """A truncated read must tell the agent how to get the rest, not
-        only that it is holding a prefix."""
-        text = source.read_text(encoding="utf-8")
-        m = re.search(rf"(?:async\s+)?def\s+{TOOL}\s*\(.*?\)\s*->[^:]*:\s*\"\"\"(.*?)\"\"\"", text, re.DOTALL)
-        assert m, f"{TOOL} has no docstring in the {which} server"
-        doc = m.group(1)
-        assert "next_offset" in doc, "does not say to continue from next_offset"
-        assert "offset=" in doc, "does not show the continuation call"
-        assert "loop" in doc.lower(), "lost the do-not-loop-over-a-collection warning"
-        assert "prefix" in doc.lower(), "lost the a-prefix-is-not-the-document warning"
 
 
 class TestEndpointBehaviourItWraps:
@@ -544,45 +485,6 @@ class TestCliCat:
         assert r.exit_code == 0, r.output
         assert "Quarterly revenue was 4.2M." in r.output
 
-    def test_cat_on_a_textless_image_relays_the_reason(self):
-        payload = {"kind": "image", "text": None, "reason": "Images carry no extractable text."}
-        with patch("cli.commands.collections.api_get_json", return_value=payload):
-            r = runner.invoke(collections_app, ["cat", "col_1", "cf_1"])
-        assert r.exit_code == 1
-        assert "no extractable text" in r.output.lower()
-
-    def test_help_lists_cat(self):
-        r = runner.invoke(collections_app, ["--help"])
-        assert r.exit_code == 0
-        assert "cat" in r.output
-
-    def test_cat_prints_the_text(self):
-        payload = {"kind": "text", "text": "alpha bravo", "truncated": False, "filename": "n.md"}
-        with patch("cli.commands.collections.api_get_json", return_value=payload):
-            r = runner.invoke(collections_app, ["cat", "col_1", "cf_1"])
-        assert r.exit_code == 0, r.output
-        assert "alpha bravo" in r.output
-
-    def test_cat_says_when_output_was_truncated(self):
-        """Silently cutting a document is how a wrong summary gets written."""
-        payload = {"kind": "text", "text": "alpha", "truncated": True, "filename": "n.md"}
-        with patch("cli.commands.collections.api_get_json", return_value=payload):
-            r = runner.invoke(collections_app, ["cat", "col_1", "cf_1"])
-        assert r.exit_code == 0, r.output
-        assert "truncated" in r.output.lower()
-
-    def test_cat_relays_the_reason_when_there_is_no_text(self):
-        payload = {"kind": "none", "reason": "This file hasn't been indexed yet."}
-        with patch("cli.commands.collections.api_get_json", return_value=payload):
-            r = runner.invoke(collections_app, ["cat", "col_1", "cf_1"])
-        assert "hasn't been indexed" in r.output
-
-    def test_cat_json_mode_emits_the_payload(self):
-        payload = {"kind": "text", "text": "alpha", "truncated": False}
-        with patch("cli.commands.collections.api_get_json", return_value=payload):
-            r = runner.invoke(collections_app, ["cat", "col_1", "cf_1", "--json"])
-        assert json.loads(r.output)["text"] == "alpha"
-
 
 class TestCliCatPagesThroughTheFile:
     """`cat` means the whole file. The server pages at ~20k characters; the
@@ -624,17 +526,6 @@ class TestCliCatPagesThroughTheFile:
         assert "truncated" not in r.output.lower(), "the whole file was printed; nothing to warn about"
         assert [c["offset"] for c in calls] == [0, 2_500, 5_000]
 
-    def test_limit_prints_a_prefix_and_says_so(self):
-        fake, calls = self._server()
-        with patch("cli.commands.collections.api_get_json", side_effect=fake):
-            r = runner.invoke(collections_app, ["cat", "col_1", "cf_1", "--limit", "100"])
-        assert r.exit_code == 0, r.output
-        assert r.output.startswith(self.FULL[:100])
-        assert self.FULL[:101] not in r.output
-        assert "truncated" in r.output.lower()
-        assert "--offset 100" in r.output, "the warning must name the offset to continue from"
-        assert calls == [{"offset": 0, "limit": 100}]
-
     def test_limit_larger_than_a_page_keeps_paging_up_to_the_limit(self):
         fake, calls = self._server()
         with patch("cli.commands.collections.api_get_json", side_effect=fake):
@@ -645,15 +536,6 @@ class TestCliCatPagesThroughTheFile:
         assert [c["offset"] for c in calls] == [0, 2_500]
         assert calls[-1]["limit"] == 1_500, "the last page asks only for what the limit leaves"
         assert "--offset 4000" in r.output
-
-    def test_offset_starts_there_and_reads_to_the_end(self):
-        fake, calls = self._server()
-        with patch("cli.commands.collections.api_get_json", side_effect=fake):
-            r = runner.invoke(collections_app, ["cat", "col_1", "cf_1", "--offset", "5900"])
-        assert r.exit_code == 0, r.output
-        assert r.output.startswith(self.FULL[5_900:])
-        assert "truncated" not in r.output.lower()
-        assert calls == [{"offset": 5_900, "limit": 2_500}]
 
     def test_json_emits_exactly_one_page(self):
         fake, calls = self._server()

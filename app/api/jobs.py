@@ -16,7 +16,7 @@ already resolves a valid ``SCHEDULER_API_TOKEN`` bearer into the synthetic
 (``app/auth/scheduler_token.py``), so ``require_admin`` accepts it exactly
 like a human admin's session token. This is the same dual-accept pattern
 used by the existing scheduler-driven endpoints in ``app/api/admin.py``
-(e.g. ``run-session-collector``, ``run-corporate-memory``) — none of them
+(e.g. ``run-session-collector``) — none of them
 special-case the token either.
 
 Enqueueing validates ``kind`` against the process-wide ``JOB_KINDS``
@@ -124,13 +124,14 @@ async def enqueue_job(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Enqueue a job. 400 if ``kind`` isn't registered in ``JOB_KINDS``.
+    """Enqueue a job. 400 unless ``kind`` is registered in ``JOB_KINDS`` or is a chat-bound kind
+    (``CHAT_BOUND_JOB_KINDS``), which enqueues on any role and runs where chat runs.
 
     Dedup: passing an ``idempotency_key`` that matches an existing
     queued/running job of the caller returns that job unchanged instead of
     inserting a duplicate (see ``JobsRepository.enqueue`` docstring).
     """
-    from app.worker.registry import JOB_KINDS
+    from app.worker.registry import CHAT_BOUND_JOB_KINDS, JOB_KINDS
 
     if payload.kind == DURABLE_AGENT_JOB_KIND:
         raise HTTPException(
@@ -140,11 +141,11 @@ async def enqueue_job(
                 "start an agent run through POST /api/v1/agents/{slug}/responses instead"
             ),
         )
-    if payload.kind not in JOB_KINDS:
-        registered = sorted(JOB_KINDS) or ["(none registered)"]
+    if payload.kind not in JOB_KINDS and payload.kind not in CHAT_BOUND_JOB_KINDS:
+        accepted = sorted(set(JOB_KINDS) | CHAT_BOUND_JOB_KINDS)
         raise HTTPException(
             status_code=400,
-            detail=f"unknown_job_kind: {payload.kind!r}. Registered kinds: {registered}",
+            detail=f"unknown_job_kind: {payload.kind!r}. Accepted kinds: {accepted}",
         )
 
     job = jobs_repo().enqueue(

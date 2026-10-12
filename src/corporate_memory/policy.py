@@ -4,12 +4,43 @@ from typing import Any
 
 AUTO_ACTIONS = frozenset({"create", "update"})
 ORG_WIDE_HINT = "org-wide"
+IMPROVEMENT_AGENT_ACTOR = "improvement-agent"
+CONFLICT_AWARE_KEY = "conflict_aware"
+
+
+def _legacy_agent_update(proposal: dict[str, Any], payload: dict[str, Any]) -> bool:
+    return (
+        proposal.get("action") == "update"
+        and proposal.get("created_by") == IMPROVEMENT_AGENT_ACTOR
+        and not payload.get(CONFLICT_AWARE_KEY)
+    )
+
+
+def _trusted_upstream(proposal: dict[str, Any], payload: dict[str, Any], config: dict[str, Any]) -> bool:
+    return bool(
+        config.get("trust_upstream_approval")
+        and payload.get("approved_upstream")
+        and proposal.get("action") in AUTO_ACTIONS
+        and proposal.get("status") == "verified"
+        and not proposal.get("directive_findings")
+        and len(payload.get("domain_ids") or []) == 1
+        and not payload.get("conflict_item_ids")
+        and payload.get("audience_hint") in (None, ORG_WIDE_HINT)
+    )
 
 
 def policy_decision(proposal: dict[str, Any], config: dict[str, Any] | None) -> str:
-    if not config or config.get("approval_policy") != "auto":
+    if (proposal.get("target_kind") or "memory") != "memory":
+        return "review"
+    if not config:
         return "review"
     payload = proposal.get("payload") or {}
+    if _legacy_agent_update(proposal, payload):
+        return "review"
+    if _trusted_upstream(proposal, payload, config):
+        return "auto"
+    if config.get("approval_policy") != "auto":
+        return "review"
     if proposal.get("action") not in AUTO_ACTIONS:
         return "review"
     if proposal.get("status") != "verified":

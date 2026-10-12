@@ -41,6 +41,7 @@ from src.models.artifacts import (
     ArtifactExpiryNotice,
     ArtifactGrant,
     ArtifactLink,
+    ArtifactMetricUsage,
     ArtifactRead,
     ArtifactSearchIndex,
     ArtifactUsageEvent,
@@ -55,6 +56,8 @@ from src.models.artifacts import (
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_turns import ChatOwner, ChatTurn
+from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
 from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
@@ -88,16 +91,8 @@ from src.models.group_sync_state import GroupSyncState
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
 from src.models.knowledge import (
-    KnowledgeContradiction,
-    KnowledgeItem,
-    KnowledgeItemDomain,
-    KnowledgeItemFollowUp,
-    KnowledgeItemRelation,
-    KnowledgeItemUserDismissed,
-    KnowledgeVote,
     MemoryDomain,
     MemoryDomainSuggestion,
-    VerificationEvidence,
 )
 from src.models.knowledge_digests import KnowledgeDigest
 from src.models.llm_observability import ChatMessageFeedback, LlmCall
@@ -121,9 +116,16 @@ from src.models.mcp import (
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.mcp_source_status import MCPSourceStatus
+from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
 from src.models.memory_detection_runs import MemoryDetectionRun
-from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision
-from src.models.memory_signals import MemorySignal, MemorySignalCapture
+from src.models.memory_items import (
+    MemoryItem,
+    MemoryItemDismissal,
+    MemoryItemDomain,
+    MemoryItemRevision,
+    MemoryItemUsage,
+)
+from src.models.memory_signals import MemoryOpenQuestion, MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
     PendingCode,
@@ -131,6 +133,13 @@ from src.models.misc import (
     TableProfile,
     TelegramLink,
 )
+from src.models.certified_queries import (
+    ArtifactCertifiedQueryUsage,
+    CertifiedQuery,
+    CertifiedQueryCertification,
+    CertifiedQueryCheck,
+)
+from src.models.metric_approvals import MetricApproval, MetricExecutionPolicy, MetricOwner, MetricReferenceLink
 from src.models.notifications import Notification, NotificationInboxSeen
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
@@ -144,8 +153,9 @@ from src.models.rbac import (
 )
 from src.models.recipes import Recipe
 from src.models.semantic import DataPackageSemanticModel, SemanticModel, SemanticSource
+from src.models.semantic_annotations import SemanticAnnotation
 from src.models.semantic_coverage import ResourceSourceTag
-from src.models.semantic_feedback import SemanticFeedback
+from src.models.semantic_feedback import SemanticFeedback, SemanticFeedbackOccurrence, SemanticFeedbackVote
 from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
@@ -249,6 +259,7 @@ __all__ = [
     "ArtifactCommentThread",
     "ArtifactCounter",
     "ArtifactDataSnapshot",
+    "ArtifactMetricUsage",
     "ArtifactDecision",
     "ArtifactExpiryNotice",
     "ArtifactGrant",
@@ -269,7 +280,10 @@ __all__ = [
     "ChatMessage",
     "ChatMessageFeedback",
     "ChatSession",
+    "ChatOwner",
+    "ChatTurn",
     "ChatUpload",
+    "ChatUploadConversion",
     "Claim",
     "ClientIdentity",
     "ClientSession",
@@ -319,14 +333,7 @@ __all__ = [
     "IssueCommentAttachment",
     "IssueReport",
     "Job",
-    "KnowledgeContradiction",
     "KnowledgeDigest",
-    "KnowledgeItem",
-    "KnowledgeItemDomain",
-    "KnowledgeItemFollowUp",
-    "KnowledgeItemRelation",
-    "KnowledgeItemUserDismissed",
-    "KnowledgeVote",
     "LlmCall",
     "LlmUsage",
     "MCPOAuthFlow",
@@ -339,12 +346,19 @@ __all__ = [
     "MCPUserSecret",
     "MarketplacePlugin",
     "MarketplaceRegistry",
+    "MemoryCheck",
+    "MemoryCheckAttempt",
+    "MemoryCheckEvaluation",
+    "MemoryCheckRun",
     "MemoryDetectionRun",
     "MemoryDomain",
     "MemoryDomainSuggestion",
     "MemoryItem",
+    "MemoryItemDismissal",
     "MemoryItemDomain",
     "MemoryItemRevision",
+    "MemoryItemUsage",
+    "MemoryOpenQuestion",
     "MemorySignal",
     "MemorySignalCapture",
     "MetricDefinition",
@@ -364,7 +378,18 @@ __all__ = [
     "ResourceGrant",
     "ResourceSourceTag",
     "ScriptRegistry",
+    "SemanticAnnotation",
     "SemanticFeedback",
+    "SemanticFeedbackOccurrence",
+    "SemanticFeedbackVote",
+    "ArtifactCertifiedQueryUsage",
+    "CertifiedQuery",
+    "CertifiedQueryCertification",
+    "CertifiedQueryCheck",
+    "MetricApproval",
+    "MetricExecutionPolicy",
+    "MetricOwner",
+    "MetricReferenceLink",
     "SemanticHealthMute",
     "SemanticModel",
     "SemanticSource",
@@ -416,7 +441,6 @@ __all__ = [
     "UserStoreInstall",
     "UserSyncSettings",
     "UserWorkdir",
-    "VerificationEvidence",
     "ViewOwnership",
     "WebJourneySample",
     "AgentInstructionArtifact",

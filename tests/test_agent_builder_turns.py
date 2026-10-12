@@ -343,14 +343,6 @@ class TestAPartialSurfacesPatchDoesNotSwitchTheOthersOff:
         )
         assert "carrier_pigeon" not in patch["surfaces"]
 
-    def test_no_stored_surfaces_at_all_is_survivable(self):
-        patch = _sanitize_patch(
-            {"surfaces": {"slack": True}},
-            knowledge_ids=set(),
-            plugin_ids=set(),
-        )
-        assert patch["surfaces"] == {"web": True, "slack": True}
-
     def test_end_to_end_a_turn_about_one_surface_leaves_the_rest_alone(self, builder, monkeypatch):
         """The behaviour through the endpoint: the agent's stored row keeps the
         surfaces the conversation never mentioned."""

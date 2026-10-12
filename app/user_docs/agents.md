@@ -21,8 +21,10 @@ Two rules hold for every agent:
   conversation that helps you build an agent works on your whole access, like
   your chat. The finished agent reaches only the data packages, memory and
   files you attach under **Data & resources**, plus the semantic models you
-  hold or that belong to an attached data package. Data you can see in chat
-  but did not attach is out of its reach.
+  hold or that belong to an attached data package. Semantic models you hold
+  directly are not narrowed by what you attach. A collection you attach
+  brings the tables made from spreadsheets and CSV files uploaded to it. Any
+  other data you can see in chat but did not attach is out of its reach.
 - **Outside its scope it says it cannot help**, rather than guessing from
   data it was not given.
 
@@ -62,7 +64,7 @@ The configuration panel's sections:
 |---|---|
 | **Identity** | Role (one line), Instructions, Tone, Greeting and Name |
 | **Data & resources** | The data, memory and files it may reach |
-| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A plugin or skill you attach reaches the agent only while it is in your own stack: install a Store skill, or add a curated plugin, before you attach it. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
+| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A plugin or skill you attach reaches the agent only while it is in your own stack: install a Store skill, or add a curated plugin, before you attach it. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Someone you share the agent with gets a connection's tool only if their own groups may use it too (see [Sharing an agent](#sharing-an-agent)). Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Schedules** | Unattended runs on a cadence (see below) |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
@@ -80,6 +82,13 @@ While the agent works on an answer, Preview says what it is doing and lists
 the tools it has already used in this answer, for example
 "Thinking… · ran agnes_catalog, agnes_schema". The list starts again with
 your next message.
+If the agent asks you a question, Preview shows it as a card: pick an option
+or type your own answer and choose **Answer**, or choose **Skip**, and the
+agent carries on from there. A tool the agent may only run with your
+permission shows an approval card instead, with **Allow once**, **Allow for
+this session** and **Deny**. If your answer cannot be delivered because too
+many of your conversations are open, the card stays, says so, and keeps what
+you picked, so you can close a conversation and answer again.
 
 Preview and the builder's own conversation run as chats whenever you have
 chat access, and then count against **your daily AI spend limit** — one limit
@@ -208,68 +217,94 @@ Open a shared agent to see its **About** page. It is read-only and tells you:
 
 - **What it does**, and how it opens a conversation.
 - **What it answers with**: the data, skills, connections and memory it is
-  limited to, under its owner's access. Anything you cannot see yourself is
-  counted ("1 collection you can't see"), never named.
+  limited to. It answers you only from what you can see yourself: anything
+  outside your own access is counted ("1 collection you can't see"), never
+  named, and the agent cannot read it in your conversation.
 - **Where it acts as the owner**: a connection that runs under the owner's
   login says so, because what you change there is changed under their account.
 - **Which tools are not available to you**, and why.
 - **How it's instructed**, collapsed, in the owner's own words.
 
 **Preview** on that page runs the saved agent, and **Chat** starts a
-conversation. If the owner's account is deactivated the page warns that the
-agent may stop answering; ask an admin who should look after it.
+conversation. If the owner's account is deactivated the agent is paused: it
+starts no new chats, turns or calls until an admin reassigns or removes it, and
+its About page and past conversations stay readable.
 
 To share one of your agents, open **Share** from the card's **⋮** menu, from
-the sharing status on the card, or from the builder header. Tick the groups
-that should use it; you can share only with groups you are in, or with
-everyone.
+the sharing status on the card, or from the builder header. Search for a group
+under **Add a group**; you can share only with groups you are in, or with
+everyone. **Who can use it** lists the groups that have the agent, are waiting
+for approval, were declined, or are about to be added. Nothing changes until you
+save, and the line next to **Save** says what saving will do.
 
 - **Instant or waiting.** If you are an admin, or your instance has no
-  approval step, a tick takes effect right away. Otherwise a group you add
+  approval step, a group you add gets the agent when you save. Otherwise it
   waits for an admin to approve it, and the card shows it as waiting. Groups
   that already had the agent keep it meanwhile.
-- **You are told.** When an admin approves or declines, the decision lands in
-  your notifications (and by email or chat where your instance has those set
-  up).
-- **Withdraw by unticking.** Unticking a waiting group cancels the request;
-  unticking a group that has the agent removes its access immediately.
-- **Declined shares say why.** A declined group shows the admin's reason in
-  the Share dialog until you ask for that group again or dismiss it.
+- **You are told.** An approval lands in your Inbox under Updates. A decline
+  waits in **Needs you**, one item per agent with the admin's reason, until you
+  ask again or dismiss it. Email or chat follow where your instance has those
+  set up.
+- **Remove or withdraw.** **Withdraw** cancels a waiting request; **Remove**
+  takes the agent away from a group when you save. Either can be undone before
+  saving. A group an admin added is shown locked; only an admin can remove it.
+- **Declined shares say why.** A declined group shows the admin's reason, with
+  **Ask again** and **Dismiss**.
 - **Edits reach colleagues right away.** People you share with use the
   current version of the agent, so a change you save applies to them
   immediately.
 
-Colleagues use the agent with *your* data access, limited to what you attached.
+In chat, in a Slack channel bound to the agent, through the agent API and
+when another agent delegates to it, colleagues use the agent with their own
+access, never yours. In a bound Slack channel, each person who mentions the
+agent gets their own conversation with it, and its reply is posted in the
+thread for everyone in the channel to read. A scheduled run is the only way
+the agent runs as you, and only you can schedule or start one. For each person
+it reaches only what you attached **and** that person can see themselves: a
+colleague who cannot open a table you attached gets no answers from it through
+your agent, and one who can open it, through a data package or a collection
+of their own, gets answers from it. The same holds for collections, memory
+domains and plugins your admin curates. Store skills you attached and the
+agent's instructions travel with the agent. Connections follow the same rule: a
+colleague gets a connection's tool only if your groups and theirs may both use
+it, and a tool that changes data only if both may make changes there. The
+sign-in setting below decides whose login a call uses, never who may make it. Admin
+rights do not carry through an agent either: an admin using an agent you shared
+gets only the access their groups grant, the same as anyone else.
 
-**Before you share, check what you attached.** A shared agent works within
-your access, narrowed to what you attached, not the other person's. Treat
-everything under **Data & resources** as something the people you share it
-with may get answers from.
+**Its memory stays yours unless you share a note.** A colleague's runs see
+only the notes their own runs wrote, plus the notes you chose to share. A note
+the agent saved while you ran it can hold data that colleague cannot see, so it
+does not reach them until you share it. See [Agent memory](#agent-memory).
 
 The same goes for **Capabilities**: when someone chats with an agent you
-shared, its connections reach the tools you may use there. A connection with
-one login for everyone works for them straight away. A connection where each
+shared, its connections reach only the tools that both you and they may use
+there. A connection with one login for everyone works for them straight away,
+once their groups may use the tool. A connection where each
 person signs in with their own login offers three choices under
 **Capabilities**:
 
 - **Their own account** (the default): whoever chats with the agent signs in
-  themselves, and only if your admin lets them use that tool too. Someone who
+  themselves. Someone who
   has not connected their account yet is told where to do it.
 - **My account**: they act as you, so anything they change there
-  changes as you.
+  changes as you. They still get only the tools their own groups may use.
 - **Nobody else**: nobody but you gets that connection's tools in this agent.
 
 Whoever runs an agent, its owner included, is warned about the passthrough
 tools that are missing or limited for them, with the reason. The warning is
 labelled **Passthrough tools, checked at run start**: it is one snapshot taken
-when the run starts and then reused everywhere — the banner at the top of a new
+when the run starts and then reused everywhere — the note at the top of a new
 chat, the agent's card and the connection rows on [Agents](/agents),
 `agnes agent show <id>`, the result of `agnes agent ask` (printed before the
 answer), a scheduled or triggered run's result, and the agent's own
 instructions, so it says so in its first reply instead of promising a step it
 cannot take. It is not refreshed during the run and it does not cover built-in
-tools. A tool or connection your groups may not see at all is counted, not
-named. If the check itself fails, every one of those places says so; that is
+tools. In the chat it appears as one quiet line above the conversation (for
+example "2 connections not connected - some tools are unavailable", with a
+link to connect them); hover it for the details, or dismiss it with the x and
+it stays away for that conversation. A tool or connection your groups may not see at all
+is counted, not named. If the check itself fails, every one of those places says so; that is
 never the same as "everything is available".
 
 On an unattended run (the API, a schedule or a trigger) nobody can approve a
@@ -291,15 +326,16 @@ the full record of what a run did (below) you see only for runs that ran as
 you.
 
 A token you gave the agent itself for a connection is the agent's own and
-works for everyone, whatever you choose. From the command line:
+is used for everyone, whatever you choose, though each person still gets only
+the tools their own groups may use. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
 or `--each-person <connection>`.
 
 ## Agent memory
 
 An agent can keep a private notebook of things it has learned, separate from
-your organization's shared knowledge. Only you (its owner) and the agent see
-it. How it writes is set per agent:
+your organization's shared knowledge. You (its owner) review the whole
+notebook. How it writes is set per agent:
 
 | Mode | What happens |
 |---|---|
@@ -311,9 +347,31 @@ Keep `propose` unless you have a good reason. An agent that reads untrusted
 content could otherwise be tricked into remembering something harmful and
 carrying it into every future run.
 
+**Who a note reaches.** Every note records whose run wrote it.
+
+- Your own runs use every note in the notebook, whoever wrote it.
+- A colleague you shared the agent with gets the notes their own runs wrote,
+  plus the notes you shared. Notes from your runs or from other colleagues' runs
+  do not reach them.
+- Share a note with `agnes agent memory share <slug> <memory-id>` once you have
+  checked that it holds nothing a colleague should not see; a shared note
+  reaches everyone who runs the agent, like its instructions.
+  `agnes agent memory unshare` takes it back. Sharing a note needs a
+  Postgres-backed instance; without one, colleagues get none of the notebook.
+- A note from before this rule counts as written by whoever had the
+  conversation it came from, and a note with no conversation counts as yours.
+- A scheduled run runs as you, so it uses the whole notebook.
+- In a Slack channel bound to the agent, each person who mentions it gets the
+  same notes as any colleague: the ones their own runs wrote, wherever they
+  ran the agent, plus the ones you shared. Your own mentions use the whole notebook. Replies
+  are posted in the thread, so everyone in the channel reads them.
+- A conversation reads the notebook when it starts, so sharing or unsharing a
+  note reaches a colleague's next conversation, not one already running.
+
 There is no page for memories yet: you review them, and see the current mode
-(`agnes agent show <slug>`), with the CLI commands below. The mode itself is
-changed through the agent API (`memory_write_mode`).
+(`agnes agent show <slug>`), with the CLI commands below. The listing shows who
+wrote each note and whether it is shared. The mode itself is changed through
+the agent API (`memory_write_mode`).
 
 ## For technical users: CLI and API
 
@@ -336,6 +394,9 @@ agnes agent ask <slug> "Top 5 accounts by MRR?"          # one-shot answer
 agnes agent memory list <slug>            # review the agent's notebook
 agnes agent memory approve <slug> <memory-id>
 agnes agent memory archive <slug> <memory-id>
+agnes agent memory suggest <slug> <memory-id>   # suggest a pending note to everyone, for a reviewer to decide
+agnes agent memory share <slug> <memory-id>     # let everyone who runs the agent use this note
+agnes agent memory unshare <slug> <memory-id>
 agnes agent schedule list [<slug>]        # every schedule you own when no slug is given
 agnes agent schedule edit <slug> <name> --prompt "…"
 agnes agent schedule run <slug> <name>    # Run now
@@ -384,6 +445,7 @@ already took is not repeated.
 already have and exits with the answer. It never opens a new conversation and never
 closes the existing one, whatever happens. If the agent is still working on an earlier
 message in that conversation, the command says so and exits without sending.
+Resuming a conversation interactively with `agnes chat --session <id>` prints its web link under the banner.
 
 **When an agent cannot be found.** If `agnes chat <slug>` or `agnes agent ask <slug>`
 answers `agent_not_found`, the agent may not exist, or you may not have access to it.
@@ -563,3 +625,8 @@ cannot delegate; start a new conversation to delegate.
 - Re-test in Preview after you change instructions or scope.
 - Test a new schedule with **Run now** before you rely on it.
 - If a schedule keeps asking the same question, answer it in the prompt.
+
+
+## Message size
+
+Agent session messages and one-shot response inputs share the chat message limit: 100,000 characters by default. Longer inputs return a validation error (`message_too_long`). Admins can change `chat.max_message_chars` in [Server config](/admin/server-config) without a restart. When requesting structured output, leave room for the schema instructions appended to the input. Upload long documents instead of pasting them into a message.

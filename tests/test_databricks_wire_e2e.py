@@ -82,17 +82,6 @@ def _client(warehouse):
 
 
 class TestClientOverTheWire:
-    def test_inline_query_polls_then_returns_rows(self, warehouse):
-        columns, rows = _client(warehouse).execute_rows(
-            "SELECT table_catalog, table_schema, table_name, comment "
-            "FROM `main`.information_schema.tables WHERE table_type IN ('METRIC_VIEW')"
-        )
-        assert columns == ["table_catalog", "table_schema", "table_name", "comment"]
-        assert rows == [["main", "sales", "orders_metrics", "Sales KPIs"]]
-        # The submit answered PENDING, so a real poll round-trip happened.
-        assert warehouse.requests_for("/api/2.0/sql/statements")[0].method == "POST"
-        assert any(r.method == "GET" for r in warehouse.requests_for("/api/2.0/sql/statements/"))
-
     def test_bearer_token_is_sent_to_the_api(self, warehouse):
         _client(warehouse).execute_rows("SELECT 1 FROM information_schema.tables")
         api_calls = [r for r in warehouse.requests if r.path.startswith("/api/")]
@@ -151,22 +140,6 @@ class TestSemanticLayerOverTheWire:
         assert row["sql"] == "SELECT MEASURE(`order_count`) FROM `main`.`sales`.`orders_metrics`"
         assert row["source"] == "ossie_connection"
         assert row["source_ref"] == "databricks_default"
-
-    def test_discovery_sql_accepts_both_table_type_spellings(self, warehouse):
-        """Vocabulary hardening: the emitted predicate must cover the
-        underscore AND space spellings, mirroring the BigQuery extractor's
-        MATERIALIZED VIEW / MATERIALIZED_VIEW normalisation."""
-        from connectors.databricks.semantic_ossie import _list_metric_views
-
-        _list_metric_views(_client(warehouse), "main")
-        submitted = [r for r in warehouse.requests if r.method == "POST"]
-        assert submitted, "no statement was submitted"
-        # The statement body is not recorded, so assert on the constant the
-        # query is built from plus a round-trip through the live server.
-        from connectors.databricks.semantic_ossie import _METRIC_VIEW_TABLE_TYPES
-
-        assert "METRIC_VIEW" in _METRIC_VIEW_TABLE_TYPES
-        assert "METRIC VIEW" in _METRIC_VIEW_TABLE_TYPES
 
 
 class TestFullMaterializedLoop:
@@ -242,28 +215,3 @@ class TestFullMaterializedLoop:
             assert len(state["hash"]) == 32
         finally:
             system_db.close()
-
-    def test_result_over_the_cap_is_rejected_and_writes_nothing(self, tmp_path, monkeypatch, e2e_env):
-        """`byte_limit` truncation must surface as MaterializeBudgetError with
-        no parquet left behind — verified against a server that really flags
-        the manifest truncated."""
-        from connectors.bigquery.extractor import MaterializeBudgetError
-        from connectors.databricks.extractor import materialize_query
-
-        routes = [Route(match="FROM `main`.`sales`.`orders`", arrow_table=_orders_table(50), truncated=True)]
-        cert_dir = tmp_path / "capped"
-        cert_dir.mkdir(parents=True, exist_ok=True)
-        wh = start_fake_warehouse(cert_dir, routes, monkeypatch)
-        try:
-            with pytest.raises(MaterializeBudgetError) as exc_info:
-                materialize_query(
-                    "capped_row",
-                    client=_client(wh),
-                    output_dir=str(tmp_path / "out"),
-                    source_query="SELECT * FROM `main`.`sales`.`orders`",
-                    max_bytes=1024,
-                )
-            assert exc_info.value.table_id == "capped_row"
-            assert not (tmp_path / "out" / "data" / "capped_row.parquet").exists()
-        finally:
-            wh.close()

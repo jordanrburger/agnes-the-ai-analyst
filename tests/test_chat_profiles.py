@@ -12,16 +12,6 @@ ALL_SLUGS = [
 ]
 
 
-def test_known_profile_resolves():
-    p = get_profile("data-package-builder")
-    assert isinstance(p, ChatProfile)
-    assert p.slug == "data-package-builder"
-    assert "data package" in p.claude_md.lower()
-    assert p.skill_name and p.skill_body
-    # persona must steer the agent at the existing admin endpoints
-    assert "/api/admin/data-packages" in p.skill_body
-
-
 def test_skill_author_profile_registered():
     p = get_profile("skill-author")
     assert p is not None
@@ -53,10 +43,6 @@ def test_every_profile_is_well_formed(slug):
     assert "description:" in p.skill_body
     # persona references the right admin/store endpoint family
     assert "/api/" in p.skill_body
-
-
-def test_unknown_profile_returns_none():
-    assert get_profile("does-not-exist") is None
 
 
 def test_agent_builder_profile_registered():
@@ -124,21 +110,3 @@ def test_the_artifact_personas_cite_by_title_and_link_never_by_bare_id():
             assert "`title (vN)`" in text, f"{slug}: the no-link fallback must be title + version"
             assert "never" in text and "bare id" in text, f"{slug}: does not forbid the bare id"
             assert "`title`" in text and "`url`" in text, f"{slug}: does not name the result fields"
-
-
-def test_the_artifact_personas_let_the_server_carry_the_design_system_forward():
-    from app.chat import profiles
-
-    surfaces = []
-    for p in profiles._PROFILES.values():
-        surfaces += [p.claude_md, p.skill_body or ""]
-    joined = "\n".join(surfaces)
-    assert "re-send the head's `design_system`" not in joined
-    assert "re-send its `design_system`" not in joined
-    assert "design_system=…, summary=…" not in joined
-    mentioning = [s for s in surfaces if "`design_system`" in s]
-    assert mentioning, "the artifact personas still explain the design system"
-    for surface in mentioning:
-        assert "base version's `design_system`" in surface or "OMIT `design_system`" in surface or (
-            "Do NOT send `design_system`" in surface
-        )

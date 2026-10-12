@@ -53,8 +53,11 @@ _REASONS: dict[str, str] = {
     "store_submission": "You submitted this item",
     "corporate_memory_pending": "You review Corporate Memory as an admin",
     "issue_support_reply": "You reported this issue",
+    "certification_request_resolved": "You asked for or voted on this certification request",
     "admin_queue": "You are an admin on this instance",
+    "sharepoint_crawl_overdue": "You are an admin on this instance",
     "agent_share_decision": "You asked to share this agent",
+    "agent_share_declined": "You asked to share this agent",
     "agent_share_changed": "You own this agent",
     "agent_shared_with_you": "You're in a group it was shared with",
     "folder_reindex": "You asked to reindex this folder",
@@ -64,8 +67,10 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "admin_queue",
         "artifact_access_request",
         "agent_schedule_attention",
+        "agent_share_declined",
         "artifact_expiry",
         "artifact_code_review",
+        "sharepoint_crawl_overdue",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

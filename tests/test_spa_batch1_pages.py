@@ -29,17 +29,6 @@ def switches_on(monkeypatch):
     monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
 
 
-@pytest.mark.parametrize("path", [*ADMIN_PAGES, "/me/memory-mining"])
-def test_canonical_path_serves_the_spa_shell_and_no_legacy_twin_exists(seeded_app, switches_on, path):
-    client = seeded_app["client"]
-    token = seeded_app["analyst_token" if path == "/me/memory-mining" else "admin_token"]
-    spa = client.get(path, headers=_auth(token))
-    legacy = client.get(f"/_legacy{path}", headers=_auth(token))
-    assert spa.status_code == 200
-    assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
-    assert legacy.status_code == 404
-
-
 @pytest.mark.parametrize("path", ADMIN_PAGES)
 def test_the_spa_shell_is_refused_to_a_non_admin(seeded_app, switches_on, path):
     resp = seeded_app["client"].get(path, headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
@@ -47,7 +36,7 @@ def test_the_spa_shell_is_refused_to_a_non_admin(seeded_app, switches_on, path):
     assert 'id="agnes-spa"' not in resp.text
 
 
-@pytest.mark.parametrize("path", [*ADMIN_PAGES, "/me/memory-mining", "/admin/studio"])
+@pytest.mark.parametrize("path", [*ADMIN_PAGES, "/admin/studio"])
 def test_an_anonymous_visitor_is_sent_to_sign_in(seeded_app, switches_on, path):
     client = seeded_app["client"]
     client.cookies.clear()

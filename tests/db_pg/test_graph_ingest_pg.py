@@ -591,64 +591,35 @@ def test_unicode_normalization_is_consistent_between_identity_and_chunk_paths(pg
 # ---------------------------------------------------------------------------
 
 
-def test_verbatim_gate_rejects_a_bare_file_extension_quote(pg_env, repo):
-    doc_id = _seed_ready_doc(pg_env, text="See the attached report.pdf for details.")
-    report = repo.ingest_batch(nodes=[_node("engagement:ext", doc_id, ".pdf")])
+@pytest.mark.parametrize(
+    ("text", "node_id", "quote"),
+    [
+        pytest.param("See the attached report.pdf for details.", "engagement:ext", ".pdf", id="bare_extension"),
+        pytest.param("Filed under Project/Reports for review.", "engagement:sep", "/", id="lone_separator"),
+        pytest.param("Grade A performance across the board.", "engagement:single", "A", id="single_char"),
+        pytest.param("Multiple   spaces   appear   here.", "engagement:blank", "   ", id="whitespace_only"),
+    ],
+)
+def test_meaningfulness_floor_rejects(pg_env, repo, text, node_id, quote):
+    doc_id = _seed_ready_doc(pg_env, text=text)
+    report = repo.ingest_batch(nodes=[_node(node_id, doc_id, quote)])
     assert report["claims_written"] == 0
     assert len(report["claims_rejected"]) == 1
-    # Distinct from `verbatim_gate_failed` on purpose (design decision): the
-    # quote WAS found verbatim in the text, so calling this "not found" would
-    # mislead an operator. It failed a different check.
     assert report["claims_rejected"][0]["reason"] == "quote_not_meaningful"
 
 
-def test_verbatim_gate_rejects_a_lone_separator_quote(pg_env, repo):
-    doc_id = _seed_ready_doc(pg_env, text="Filed under Project/Reports for review.")
-    report = repo.ingest_batch(nodes=[_node("engagement:sep", doc_id, "/")])
-    assert report["claims_written"] == 0
-    assert report["claims_rejected"][0]["reason"] == "quote_not_meaningful"
-
-
-def test_verbatim_gate_accepts_a_short_legitimate_acronym_quote(pg_env, repo):
-    """The important case: the rule must DISCRIMINATE, not merely be
-    strict. "ARR" is a real 3-character metric name (the same shape a bare
-    file-extension fragment like "pdf" has once its leading "." is
-    stripped) and must still be accepted when it genuinely names something
-    in the text."""
-    doc_id = _seed_ready_doc(pg_env, text="ARR grew 20% year over year.")
-    report = repo.ingest_batch(nodes=[_node("engagement:arr", doc_id, "ARR")])
+@pytest.mark.parametrize(
+    ("text", "node_id", "quote"),
+    [
+        pytest.param("ARR grew 20% year over year.", "engagement:arr", "ARR", id="acronym"),
+        pytest.param("The deal closed as OK per the review.", "engagement:two", "OK", id="two_chars"),
+    ],
+)
+def test_meaningfulness_floor_accepts(pg_env, repo, text, node_id, quote):
+    doc_id = _seed_ready_doc(pg_env, text=text)
+    report = repo.ingest_batch(nodes=[_node(node_id, doc_id, quote)])
     assert report["claims_written"] == 1
     assert report["claims_rejected"] == []
-
-
-def test_meaningfulness_floor_rejects_a_single_character_quote(pg_env, repo):
-    """Boundary, low side: a lone word character is technically bounded by
-    word characters on both ends (trivially — start and end are the same
-    character) but is still too weak to be evidence of anything specific;
-    any single letter appears constantly in real text."""
-    doc_id = _seed_ready_doc(pg_env, text="Grade A performance across the board.")
-    report = repo.ingest_batch(nodes=[_node("engagement:single", doc_id, "A")])
-    assert report["claims_written"] == 0
-    assert report["claims_rejected"][0]["reason"] == "quote_not_meaningful"
-
-
-def test_meaningfulness_floor_accepts_a_two_character_quote(pg_env, repo):
-    """Boundary, high side: two characters is the floor — a real two-letter
-    token (a status code, a country code, a ticker) must still pass."""
-    doc_id = _seed_ready_doc(pg_env, text="The deal closed as OK per the review.")
-    report = repo.ingest_batch(nodes=[_node("engagement:two", doc_id, "OK")])
-    assert report["claims_written"] == 1
-    assert report["claims_rejected"] == []
-
-
-def test_meaningfulness_floor_rejects_a_whitespace_only_quote(pg_env, repo):
-    """A run of spaces is truthy (not caught by the pre-existing
-    ``empty_quote`` check, which only tests falsiness) and is trivially a
-    substring of any multi-word text — closed by the same floor."""
-    doc_id = _seed_ready_doc(pg_env, text="Multiple   spaces   appear   here.")
-    report = repo.ingest_batch(nodes=[_node("engagement:blank", doc_id, "   ")])
-    assert report["claims_written"] == 0
-    assert report["claims_rejected"][0]["reason"] == "quote_not_meaningful"
 
 
 def test_meaningfulness_gate_also_closes_the_identity_path(pg_env, repo):
@@ -1715,48 +1686,33 @@ def test_possible_duplicate_of_edge_needs_no_evidence_and_is_a_review_item(pg_en
 # ---------------------------------------------------------------------------
 
 
-def test_duplicate_candidate_reason_matches_name_token_prefix():
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        pytest.param("norwood-farms", "norwood-farms-group", id="name_token_prefix"),
+        pytest.param("norwood-farms-group", "norwood-farms", id="name_token_prefix_symmetric"),
+        pytest.param("norwood", "norwod", id="near_identical_spelling"),
+    ],
+)
+def test_duplicate_candidate_reason_matches(a, b):
     from src.repositories.graph_pg import _duplicate_candidate_reason
 
-    assert _duplicate_candidate_reason("norwood-farms", "norwood-farms-group") is not None
-    assert _duplicate_candidate_reason("norwood-farms-group", "norwood-farms") is not None  # symmetric
+    assert _duplicate_candidate_reason(a, b) is not None
 
 
-def test_duplicate_candidate_reason_matches_near_identical_spelling():
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        pytest.param("globex-corp", "initech", id="unrelated_names"),
+        pytest.param("norwood-farms", "norwood-farms", id="identical_slugs"),
+        pytest.param("co", "co-op-farms", id="below_the_short_token_floor"),
+        pytest.param("riverton-north-labs", "riverton-south-metrics", id="qualifiers_diverge_after_a_shared_word"),
+    ],
+)
+def test_duplicate_candidate_reason_none(a, b):
     from src.repositories.graph_pg import _duplicate_candidate_reason
 
-    assert _duplicate_candidate_reason("norwood", "norwod") is not None  # one dropped letter
-
-
-def test_duplicate_candidate_reason_none_for_unrelated_names():
-    from src.repositories.graph_pg import _duplicate_candidate_reason
-
-    assert _duplicate_candidate_reason("globex-corp", "initech") is None
-
-
-def test_duplicate_candidate_reason_none_for_identical_slugs():
-    from src.repositories.graph_pg import _duplicate_candidate_reason
-
-    assert _duplicate_candidate_reason("norwood-farms", "norwood-farms") is None
-
-
-def test_duplicate_candidate_reason_none_below_the_short_token_floor():
-    """A stub prefix like ``co`` trivially prefixes many unrelated names —
-    the length floor exists so the prefix rule stays a real signal, not a
-    coincidence generator."""
-    from src.repositories.graph_pg import _duplicate_candidate_reason
-
-    assert _duplicate_candidate_reason("co", "co-op-farms") is None
-
-
-def test_duplicate_candidate_reason_none_when_qualifiers_diverge_after_a_shared_word():
-    """Two equally-qualified names sharing only a leading word are NOT a
-    prefix relationship (only a STRICT prefix counts) — distinguishes a
-    genuine short-form/long-form pair from two different, unrelated
-    entities whose fuller names happen to start the same way."""
-    from src.repositories.graph_pg import _duplicate_candidate_reason
-
-    assert _duplicate_candidate_reason("riverton-north-labs", "riverton-south-metrics") is None
+    assert _duplicate_candidate_reason(a, b) is None
 
 
 def test_duplicate_candidate_proposed_across_two_separate_ingest_calls(pg_env, repo):

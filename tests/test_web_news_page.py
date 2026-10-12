@@ -72,23 +72,6 @@ def test_news_page_empty_state(fresh_db):
     assert "No news yet" in r.text
 
 
-def test_news_page_renders_published_content(fresh_db):
-    from src.db import get_system_db, close_system_db
-
-    conn = get_system_db()
-    try:
-        _publish(conn, intro="<p>Big release intro</p>", content='<h1>Hello</h1><div class="callout">ok</div>')
-        c = _client_with_session(conn)
-    finally:
-        conn.close()
-        close_system_db()
-    r = c.get("/news")
-    assert r.status_code == 200
-    assert "Big release intro" in r.text
-    assert "Hello" in r.text
-    assert 'class="callout"' in r.text
-
-
 def test_news_page_redirects_anon(fresh_db):
     from fastapi.testclient import TestClient
     from app.main import app

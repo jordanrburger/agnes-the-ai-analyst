@@ -74,17 +74,6 @@ class TestPlanShardsPure:
         assert sorted(packed_paths) == ["A", "B", "C", "D"]
         assert len(packed_paths) == len(set(packed_paths))
 
-    def test_remainder_excludes_exactly_the_grouped_paths(self):
-        units = _units(("A", 100), ("B", 200))
-        plan = shard_plan.plan_shards(units, drive_id="drv1", target_docs=150)
-
-        remainder = plan["shards"][-1]
-        assert remainder["exclude_prefixes"] == ["A", "B"]
-        assert remainder["targets"] == [
-            {"drive_id": "drv1", "root_item_id": None, "state_key": "drv1", "path": "", "signal": "none"}
-        ]
-        assert remainder["expected"] == 0
-
     def test_k_never_exceeds_max_shards(self):
         units = _units(*[(f"F{i}", 1000) for i in range(50)])
         plan = shard_plan.plan_shards(units, drive_id="drv1", target_docs=10, max_shards=32)
@@ -188,8 +177,6 @@ class TestPlanShardsFolderScopeRemainder:
 # ---------------------------------------------------------------------------
 # compute_shard_plan — Graph half
 # ---------------------------------------------------------------------------
-
-GRAPH = "https://graph.microsoft.com/v1.0"
 
 
 def _search_response(total: int) -> httpx.Response:
@@ -961,3 +948,132 @@ class TestComputeShardPlanMultiScopeOneDrive:
         for i, drive_plan in enumerate(small_plans):
             assert len(drive_plan["shards"]) == 1
             assert drive_plan["shards"][0]["targets"][0]["root_item_id"] == f"folder{i}"
+
+
+class TestKnownTargetTotals:
+    """2026-09-26 finding (#2954): a folder scope was sized against its whole
+    DRIVE's total, so on a large drive holding hundreds of folder scopes no
+    scope ever looked small — every one was listed and split into packed
+    folder shards plus a remainder, ~1000 shards for ~1000 changed docs. A
+    scope whose own collection already knows its size must be planned from
+    that size."""
+
+    def test_a_folder_scope_with_a_known_small_total_gets_one_whole_subtree_shard(self, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            if path.endswith("/root") and request.method == "GET":
+                return httpx.Response(200, json={"webUrl": "https://x/drv1/root"})
+            if path.endswith("/search/query"):
+                return _search_response(900_000)
+            raise AssertionError(f"a known-size scope must not be listed or counted: {path}")
+
+        seen = _install_transport(monkeypatch, handler)
+        targets = [_FakeTarget("drv1", root_item_id=f"folder{i}", root_path=f"Dept{i}") for i in range(3)]
+
+        plan = asyncio.run(
+            shard_plan.compute_shard_plan(
+                None,
+                _FakeAuth(),
+                {},
+                targets,
+                target_docs=5000,
+                known_target_totals={"drv1:folder0": 1200, "drv1:folder1": 40, "drv1:folder2": 4999},
+            )
+        )
+
+        assert len(plan["drives"]) == 3
+        for i, drive_plan in enumerate(plan["drives"]):
+            assert len(drive_plan["shards"]) == 1
+            shard = drive_plan["shards"][0]
+            assert shard["targets"][0]["state_key"] == f"drv1:folder{i}"
+            assert shard["signal"] == shard_plan.SIGNAL_KNOWN
+            assert not shard.get("exclude_prefixes")
+        assert [d["shards"][0]["expected"] for d in plan["drives"]] == [1200, 40, 4999]
+        assert not any("/children" in url for url in seen)
+
+    def test_a_known_total_over_target_still_splits(self, monkeypatch):
+        handler = _items_children_handler(
+            site_total=900_000,
+            children_by_root={"folder0": [{"id": "folder0-child", "name": "Sub", "child_count": 900}]},
+        )
+        _install_transport(monkeypatch, handler)
+        targets = [_FakeTarget("drv1", root_item_id="folder0", root_path="Dept0")]
+
+        plan = asyncio.run(
+            shard_plan.compute_shard_plan(
+                None, _FakeAuth(), {}, targets, target_docs=100, known_target_totals={"drv1:folder0": 5000}
+            )
+        )
+
+        assert len(plan["drives"][0]["shards"]) > 1
+
+
+class TestBundleWholeScopeShards:
+    """Whole-subtree shards of small scopes are packed several to a job, so a
+    connection with hundreds of small scopes pays the per-shard fixed cost a
+    handful of times instead of once per scope."""
+
+    @staticmethod
+    def _shard(scope: str, expected: int, *, exclude=(), signal=shard_plan.SIGNAL_KNOWN, n_targets=1):
+        return {
+            "scope_id": scope,
+            "label": "whole drive",
+            "signal": signal,
+            "targets": [
+                {"drive_id": "drv1", "root_item_id": f"{scope}-{t}", "state_key": f"drv1:{scope}-{t}", "path": scope}
+                for t in range(n_targets)
+            ],
+            "exclude_prefixes": list(exclude),
+            "expected": expected,
+        }
+
+    def test_small_known_shards_pack_under_the_target_and_keep_every_target_once(self):
+        shards = [self._shard(f"s{i}", 1000) for i in range(10)]
+
+        bundled = shard_plan.bundle_whole_scope_shards(shards, target_docs=3000, max_scopes=50)
+
+        assert len(bundled) == 4
+        assert all(b["expected"] <= 3000 for b in bundled)
+        keys = [t["state_key"] for b in bundled for t in b["targets"]]
+        assert sorted(keys) == sorted(t["state_key"] for s in shards for t in s["targets"])
+        for b in bundled:
+            if len(b["targets"]) > 1:
+                for t in b["targets"]:
+                    assert t["scope_id"] == t["path"]
+            assert b["exclude_prefixes"] == []
+
+    def test_max_scopes_caps_a_bundle(self):
+        shards = [self._shard(f"s{i}", 0) for i in range(7)]
+
+        bundled = shard_plan.bundle_whole_scope_shards(shards, target_docs=5000, max_scopes=3)
+
+        assert [len(b["targets"]) for b in bundled] == [3, 3, 1]
+
+    def test_split_unknown_or_oversized_shards_pass_through_untouched(self):
+        split = self._shard("big", 900, exclude=["Dept/A"])
+        unknown = self._shard("new", 0, signal=shard_plan.SIGNAL_NONE)
+        huge = self._shard("huge", 8000)
+        multi = self._shard("site", 10, n_targets=2)
+        small = [self._shard("a", 10), self._shard("b", 10)]
+
+        bundled = shard_plan.bundle_whole_scope_shards(
+            [split, unknown, huge, multi, *small], target_docs=5000, max_scopes=50
+        )
+
+        assert split in bundled and unknown in bundled and huge in bundled and multi in bundled
+        packed = [b for b in bundled if b not in (split, unknown, huge, multi)]
+        assert len(packed) == 1
+        assert {t["scope_id"] for t in packed[0]["targets"]} == {"a", "b"}
+
+    def test_a_lone_small_shard_is_returned_unchanged(self):
+        only = self._shard("a", 10)
+
+        assert shard_plan.bundle_whole_scope_shards([only], target_docs=5000, max_scopes=50) == [only]
+
+    def test_output_is_deterministic(self):
+        shards = [self._shard(f"s{i}", (i * 37) % 900) for i in range(20)]
+
+        a = shard_plan.bundle_whole_scope_shards(shards, target_docs=2000, max_scopes=5)
+        b = shard_plan.bundle_whole_scope_shards(list(shards), target_docs=2000, max_scopes=5)
+
+        assert a == b

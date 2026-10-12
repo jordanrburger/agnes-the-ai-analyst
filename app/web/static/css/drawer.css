@@ -112,7 +112,7 @@
   color: var(--ds-text-muted);
   border-radius: var(--ds-radius-btn);
 }
-.ds-drawer__x:hover { color: var(--ds-text-primary); background: var(--ds-surface-sunken); }
+.ds-drawer__x:hover { color: var(--ds-text-primary); background: var(--ds-state-hover); }
 .ds-drawer__x:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
@@ -150,7 +150,7 @@
   color: var(--ds-text-muted);
 }
 button.ds-drawer__step:not([disabled]) { cursor: pointer; }
-button.ds-drawer__step:not([disabled]):hover { background: var(--ds-surface-sunken); }
+button.ds-drawer__step:not([disabled]):hover { background: var(--ds-state-hover); }
 .ds-drawer__step:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
@@ -343,7 +343,7 @@ button.ds-drawer__step:not([disabled]):hover { background: var(--ds-surface-sunk
 }
 .ds-drawer__file::file-selector-button:hover {
   border-color: var(--ds-text-muted);
-  background: var(--ds-surface-dim);
+  background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--ds-surface);
 }
 
 /* An inline verb inside running text ("Remove") — a link's job, not a
@@ -435,7 +435,7 @@ button.ds-drawer__step:not([disabled]):hover { background: var(--ds-surface-sunk
   flex: 1 1 200px;
   padding: 10px 12px;
   border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-btn);
+  border-radius: var(--ds-radius-card);
   cursor: pointer;
 }
 .ds-drawer__mode-card:has(input:checked) {
@@ -501,7 +501,7 @@ button.ds-drawer__step:not([disabled]):hover { background: var(--ds-surface-sunk
   padding: 6px 4px;
   border-radius: var(--ds-radius-btn);
 }
-.rtf-row:hover { background: var(--ds-surface-sunken); }
+.rtf-row:hover { background: var(--ds-state-hover); }
 .rtf-row input[type="checkbox"] { flex: 0 0 auto; }
 .rtf-row .rtf-row-name {
   flex: 1 1 auto;

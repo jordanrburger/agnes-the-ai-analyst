@@ -15,7 +15,6 @@ DuckDB 1.5.x limitations that affect the original plan design:
 """
 
 import duckdb
-import pytest
 
 from src.db import SCHEMA_VERSION, _ensure_schema
 
@@ -132,43 +131,6 @@ def test_migration_creates_chat_tables():
 
 
 # ---------------------------------------------------------------------------
-# Test 2: partial unique index per slack_dm surface
-# (DuckDB 1.5.x does not support partial/filtered unique indexes — this test
-#  is skipped; the constraint is enforced at the app layer in ChatRepository.)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.skip(
-    reason=(
-        "DuckDB 1.5.x does not support partial (WHERE-clause) unique indexes. "
-        "Per-surface uniqueness for slack_dm is enforced at the application "
-        "layer in ChatRepository, not by a DB index. "
-        "Re-enable once the project upgrades to a DuckDB version that supports "
-        "CREATE UNIQUE INDEX ... WHERE."
-    )
-)
-def test_partial_unique_index_dedupes_slack_dm():
-    conn = _fresh_conn()
-
-    conn.execute(
-        "INSERT INTO chat_sessions(id, user_email, surface, slack_channel_id, slack_thread_ts,"
-        " started_at, message_count, archived) VALUES "
-        "('chat_a', 'u@x', 'slack_dm', 'C1', NULL, CURRENT_TIMESTAMP, 0, FALSE)"
-    )
-
-    try:
-        conn.execute(
-            "INSERT INTO chat_sessions(id, user_email, surface, slack_channel_id, slack_thread_ts,"
-            " started_at, message_count, archived) VALUES "
-            "('chat_b', 'u@x', 'slack_dm', 'C1', NULL, CURRENT_TIMESTAMP, 0, FALSE)"
-        )
-    except duckdb.ConstraintException:
-        pass
-    else:
-        raise AssertionError("expected unique constraint to fire for second slack_dm row")
-
-
-# ---------------------------------------------------------------------------
 # Test 3: multiple web sessions for the same user are allowed
 # ---------------------------------------------------------------------------
 
@@ -186,38 +148,3 @@ def test_partial_unique_allows_multiple_web():
 
     n = conn.execute("SELECT COUNT(*) FROM chat_sessions WHERE surface='web'").fetchone()[0]
     assert n == 2
-
-
-# ---------------------------------------------------------------------------
-# Test 4: FK cascade on session delete
-# (DuckDB 1.5.x does NOT support ON DELETE CASCADE — the FK is a plain
-#  reference that prevents deleting a session while messages still exist.
-#  This test is skipped; ChatRepository.delete_session() must delete messages
-#  first, and GDPR hard-delete will follow the same pattern.
-#  Re-enable when DuckDB gains CASCADE support.)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.skip(
-    reason=(
-        "DuckDB 1.5.x raises ParserException for ON DELETE CASCADE foreign keys. "
-        "The chat_messages FK is a plain reference; callers must delete child rows "
-        "before deleting the parent session. Cascade behavior is handled in "
-        "ChatRepository, not at the DB layer. "
-        "Re-enable once the project upgrades to a DuckDB version that supports CASCADE."
-    )
-)
-def test_cascade_deletes_messages():
-    conn = _fresh_conn()
-    conn.execute(
-        "INSERT INTO chat_sessions(id, user_email, surface, slack_channel_id, slack_thread_ts,"
-        " started_at, message_count, archived) VALUES "
-        "('chat_a', 'u@x', 'web', NULL, NULL, CURRENT_TIMESTAMP, 0, FALSE)"
-    )
-    conn.execute(
-        "INSERT INTO chat_messages(id, session_id, role, content, created_at) VALUES "
-        "('msg_a', 'chat_a', 'user', 'hi', CURRENT_TIMESTAMP)"
-    )
-    conn.execute("DELETE FROM chat_sessions WHERE id='chat_a'")
-    n = conn.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0]
-    assert n == 0

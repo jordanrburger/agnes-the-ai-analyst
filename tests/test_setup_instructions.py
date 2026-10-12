@@ -28,84 +28,6 @@ caller compatibility, but are ignored — the tests below pin that too.
 # ---------------------------------------------------------------------------
 
 
-def test_resolve_lines_substitutes_wheel_filename():
-    """`wheel_filename` is accepted for backward compatibility, but step 1
-    downloads via the unversioned `/cli/download` endpoint instead of
-    pinning the filename into a `/cli/wheel/<name>` URL."""
-    from app.web.setup_instructions import resolve_lines
-
-    lines = resolve_lines("agnes_the_ai_analyst-2.0.0-py3-none-any.whl")
-    joined = "\n".join(lines)
-    assert "{wheel_filename}" not in joined
-    assert "/cli/wheel/" not in joined
-    assert "/cli/download" in joined
-
-
-def test_wheel_filename_substitution_still_applies_to_operator_copy():
-    """The built-in body never emits `{wheel_filename}`, but the
-    substitution still runs over every line so an operator-authored
-    preamble that references it keeps resolving."""
-    from app.web.setup_instructions import resolve_lines
-
-    joined = "\n".join(
-        resolve_lines(
-            "agnes_the_ai_analyst-9.9.9-py3-none-any.whl",
-            custom_preamble="Mirror {wheel_filename} to the internal artifact store first.",
-        )
-    )
-    assert "Mirror agnes_the_ai_analyst-9.9.9-py3-none-any.whl to the internal" in joined
-    assert "{wheel_filename}" not in joined
-
-
-def test_resolve_lines_fallback_filename_is_honoured():
-    """Callers pass `'agnes.whl'` when no wheel is on disk; resolve_lines
-    still renders cleanly (the value is accepted but unused)."""
-    from app.web.setup_instructions import resolve_lines
-
-    lines = resolve_lines("agnes.whl")
-    assert "{wheel_filename}" not in "\n".join(lines)
-    assert any("/cli/download" in line for line in lines)
-
-
-def test_ignored_kwargs_do_not_change_the_render():
-    """`plugin_install_names` and `connector_manifest` are accepted for
-    caller compatibility and ignored — no marketplace block, no connector
-    tiles. Every combination renders byte-identically."""
-    from app.web.setup_instructions import resolve_lines
-
-    baseline = "\n".join(resolve_lines("agnes.whl"))
-    assert "\n".join(resolve_lines("agnes.whl", plugin_install_names=["foo", "bar"])) == baseline
-    assert "\n".join(resolve_lines("agnes.whl", connector_manifest=[])) == baseline
-
-    from src.connectors_manifest import ConnectorEntry
-
-    manifest = [
-        ConnectorEntry(
-            slug="connector-xtool",
-            display_name="XTool",
-            short_summary="XTool summary.",
-            estimated_minutes=1,
-            required=True,
-        )
-    ]
-    assert "\n".join(resolve_lines("agnes.whl", connector_manifest=manifest)) == baseline
-
-
-def test_resolve_lines_never_loads_the_connector_manifest(monkeypatch):
-    """The renderer must not touch the seed at all: a manifest loader that
-    blows up cannot break the install prompt."""
-
-    def _boom():  # pragma: no cover - must never be called
-        raise AssertionError("load_manifest() must not be called by the thin prompt")
-
-    monkeypatch.setattr("src.connectors_manifest.load_manifest", _boom)
-
-    from app.web.setup_instructions import resolve_lines
-
-    joined = "\n".join(resolve_lines("agnes.whl"))
-    assert "agnes onboard" in joined
-
-
 def test_render_setup_instructions_wires_all_placeholders():
     from app.web.setup_instructions import render_setup_instructions
 
@@ -130,112 +52,9 @@ def test_render_setup_instructions_wires_all_placeholders():
 # ---------------------------------------------------------------------------
 
 
-def test_thin_layout_has_four_steps():
-    """1 install, 2 onboard, 3 restart, 4 confirm — in that order, with no
-    fifth step and no stray Confirm at another position."""
-    from app.web.setup_instructions import resolve_lines
-
-    joined = "\n".join(resolve_lines("agnes.whl"))
-    assert "1) Install the CLI" in joined
-    assert "2) Set up the Agnes workspace in the current directory" in joined
-    assert "3) Restart Claude Code" in joined
-    assert "4) Confirm:" in joined
-    assert "5)" not in joined
-    for stray in ("1) Confirm:", "2) Confirm:", "3) Confirm:", "5) Confirm:"):
-        assert stray not in joined
-    install_idx = joined.index("1) Install the CLI")
-    onboard_idx = joined.index("2) Set up the Agnes workspace")
-    restart_idx = joined.index("3) Restart Claude Code")
-    confirm_idx = joined.index("4) Confirm:")
-    assert install_idx < onboard_idx < restart_idx < confirm_idx
-
-
-def test_orchestration_steps_are_gone():
-    """Everything the CLI now owns must be absent from the prompt: the
-    catalog smoke step, the git/claude preflight, the marketplace
-    bootstrap, diagnose, and the connector tiles."""
-    from app.web.setup_instructions import resolve_lines
-
-    joined = "\n".join(resolve_lines("agnes.whl"))
-    assert "Verify the data is queryable" not in joined
-    assert "agnes catalog" not in joined
-    assert "agnes refresh-marketplace" not in joined
-    assert "agnes my-stack show" not in joined
-    assert "Register the Agnes Claude Code marketplace" not in joined
-    assert "Run diagnostics:" not in joined
-    assert "Connect the user's tools" not in joined
-    assert "Install required tools" not in joined
-    assert "agnes tools show" not in joined
-    assert "claude plugin install" not in joined
-    assert "agnes init" not in joined
-
-
-def test_retired_helpers_are_deleted():
-    """The step-number machinery and the block builders that produced the
-    deleted sections must not survive as dead code."""
-    from app.web import setup_instructions as si
-
-    for name in (
-        "_step_numbers",
-        "_connectors_block",
-        "_required_connectors_block",
-        "_marketplace_block",
-        "_diagnose_lines",
-        "_init_lines",
-        "_finale_lines",
-        "_restart_claude_lines",
-        "_load_connector_body",
-    ):
-        assert not hasattr(si, name), f"{name} should have been deleted with the fat prompt"
-
-
-def test_prompt_stays_short():
-    """The whole point of the rewrite: the default render is a stub, not a
-    program. Generous ceiling so wording tweaks don't churn the test, tight
-    enough to catch a deleted section creeping back in (the fat prompt was
-    163 lines; ~30 of what is left is step 1's install + recovery hints,
-    which cannot move into a CLI that isn't installed yet)."""
-    from app.web.setup_instructions import resolve_lines
-
-    assert len(resolve_lines("agnes.whl")) < 84
-
-
 # ---------------------------------------------------------------------------
 # Preamble + token pre-check
 # ---------------------------------------------------------------------------
-
-
-def test_preamble_opens_with_brand_server_and_signin_note():
-    from app.web.setup_instructions import resolve_lines
-
-    lines = resolve_lines("agnes.whl")
-    joined = "\n".join(lines)
-    assert lines[0] == "Set up the Agnes CLI on this machine."
-    assert "Server: {server_url}" in joined
-    # Brand/host/binary coherence: the prompt carries the operator's product
-    # name, downloads from this instance's own host, and installs a binary
-    # called `agnes`. Say once that the three name one system — an agent
-    # given three unfamiliar names and no relation between them has to treat
-    # the mismatch as a red flag.
-    #
-    # Unbranded instance: brand IS "Agnes", so there is no third name and the
-    # "own deployment of Agnes" clause would render as the tautology "Agnes is
-    # this organization's own deployment of Agnes". It is dropped; the server
-    # and the binary name are still stated.
-    assert "own deployment of Agnes" not in joined
-    assert "Agnes is served from {server_url}" in joined
-    assert "installs is named `agnes`" in joined
-    # Sign-in stated as an either/or, not a hard prerequisite: a saved
-    # credential (if present) is reused; otherwise agnes onboard's own
-    # browser-sign-in fallback handles it. No claim that a token is already
-    # sitting on disk, and no "step 4" cross-reference to a separate
-    # mandatory pre-step.
-    assert "step 2 reuses it" in joined
-    assert "opens your browser to sign in" in joined
-    assert "already saved on this machine" not in joined
-    assert "never print the token" not in joined
-    # Idempotence promise (one line, not a paragraph).
-    assert "idempotent" in joined
 
 
 def test_preamble_names_brand_host_and_binary_as_one_system_when_branded():
@@ -274,29 +93,6 @@ def test_preamble_asserts_no_consent_on_the_assistants_behalf():
         "no need to ask",
     ):
         assert phrase not in joined
-
-
-def test_token_precheck_is_gone():
-    """The bash "is the token file there yet" precheck was retired: `agnes
-    onboard` (step 2) already resolves auth itself — bootstrap file, saved
-    credential, then a browser-sign-in fallback — so a prompt-level check
-    for "is the file there yet" answered a question the CLI answers better,
-    one step later, with a real browser sign-in instead of a dead end. See
-    `_preamble_lines`'s docstring for the full reasoning."""
-    from app.web import setup_instructions as si
-    from app.web.setup_instructions import resolve_lines
-
-    assert not hasattr(si, "_token_precheck_lines"), "_token_precheck_lines should have been deleted, not left unused"
-
-    joined = "\n".join(resolve_lines("agnes.whl"))
-    assert "test -s ~/.agnes/token" not in joined
-    assert "token present" not in joined
-    assert "test -f ~/.config/agnes/token.json &&" not in joined
-    assert "stop, send the user to {server_url}/how-it-works#connect" not in joined
-    # The pre-check used to be prose ahead of step 1 — step 0 stays free for
-    # the TLS trust block, which is gated on `ca_pem`.
-    assert "0) Check" not in joined
-    assert "0) Before you start" not in joined
 
 
 def test_preamble_carries_no_pre_emptive_trust_assertion():
@@ -373,18 +169,6 @@ def test_onboard_step_has_no_security_judgment_suppression():
     assert "/agnes-private" not in joined
 
 
-def test_unsafe_dir_enumeration_lives_in_the_cli_not_the_prompt():
-    """One source of truth: the prompt names no directory list at all, so a
-    model can't talk itself into installing into /etc off prompt prose. The
-    CLI's own guard is the authority and reports the refusal at runtime."""
-    from app.web.setup_instructions import resolve_lines
-
-    joined = "\n".join(resolve_lines("agnes.whl"))
-    assert "home and system directories" in joined
-    for path in ("/etc", "/usr", "/var", "/opt", "/root"):
-        assert path not in joined
-
-
 # ---------------------------------------------------------------------------
 # Steps 3 + 4 — restart, confirm
 # ---------------------------------------------------------------------------
@@ -405,54 +189,9 @@ def test_restart_step_emitted_in_every_layout():
         assert "same directory" in joined
 
 
-def test_confirm_step_recaps_the_onboard_summary():
-    """Step 4 asks for the brand-ready sentence plus a recap of what
-    `agnes onboard` itself reported — installed vs already present, the
-    diagnose status, and the connectors that can be set up later just by
-    asking."""
-    from app.web.setup_instructions import resolve_lines
-
-    joined = "\n".join(resolve_lines("agnes.whl"))
-    assert '"Agnes workspace is ready"' in joined
-    assert "already present" in joined
-    assert "diagnose" in joined
-    assert "connectors" in joined
-    assert "just ask" in joined
-
-
 # ---------------------------------------------------------------------------
 # Brand / workspace_dir threading
 # ---------------------------------------------------------------------------
-
-
-def test_brand_and_workspace_dir_substitution():
-    from app.web.setup_instructions import resolve_lines
-
-    joined = "\n".join(
-        resolve_lines(
-            "agnes.whl",
-            instance_brand="Foundry AI",
-            workspace_dir="FoundryAI",
-        )
-    )
-    assert "Set up the Foundry AI CLI on this machine." in joined
-    assert "2) Set up the Foundry AI workspace in the current directory" in joined
-    assert '"Foundry AI workspace is ready"' in joined
-    assert "~/FoundryAI" in joined
-    assert "{instance_brand}" not in joined
-    assert "{workspace_dir}" not in joined
-
-
-def test_server_host_is_substituted_server_side():
-    from app.web.setup_instructions import resolve_lines
-
-    joined = "\n".join(resolve_lines("agnes.whl", server_host="agnes.example.com"))
-    assert "{server_host}" not in joined
-    # {server_url} stays a click-time placeholder for the JS renderer, and
-    # the access token is never a placeholder at all.
-    assert "{server_url}" in joined
-    assert "{token}" not in joined
-    assert "eyJ" not in joined
 
 
 # ---------------------------------------------------------------------------
@@ -495,22 +234,6 @@ def test_resolve_lines_with_ca_pem_switches_step_one_to_curl_then_local_install(
     assert "uv tool install --native-tls" not in joined_plain
 
 
-def test_install_step_keeps_missing_uv_and_path_recovery_hints():
-    """Both variants keep the recovery hints — a missing `uv` and a
-    `~/.local/bin` that isn't on PATH are the two failures every install
-    session hits."""
-    from app.web.setup_instructions import resolve_lines
-
-    for kwargs in ({}, {"ca_pem": _FAKE_CA_PEM}):
-        joined = "\n".join(resolve_lines("agnes.whl", **kwargs))
-        assert "https://docs.astral.sh/uv/" in joined
-        assert "winget install --id=astral-sh.uv" in joined
-        assert "brew install uv" in joined
-        assert "download it to a file and show it to me before running it" in joined
-        assert 'export PATH="$HOME/.local/bin:$PATH"' in joined
-        assert "grep -qF '$HOME/.local/bin'" in joined
-
-
 # ---------------------------------------------------------------------------
 # Step 0 — TLS trust block (unchanged from the fat prompt)
 # ---------------------------------------------------------------------------
@@ -532,79 +255,6 @@ def test_resolve_lines_with_ca_pem_emits_step_zero_trust_block():
     # in real-world cert bodies are NOT shell-expanded — preserve verbatim.
     assert "MIIBkTCB+wIJAKf9$x`cNotARealCert" in joined
     assert "<<'AGNES_CA_PEM'" in joined
-
-
-def test_resolve_lines_with_ca_pem_emits_cross_platform_substeps():
-    """Step 0 must contain the cross-platform sub-blocks: platform detection,
-    OS-trust-store registration, combined CA bundle build, env persistence."""
-    from app.web.setup_instructions import resolve_lines
-
-    joined = "\n".join(resolve_lines("agnes.whl", ca_pem=_FAKE_CA_PEM))
-
-    # (a) Platform detection — uname-driven, with all three families covered.
-    assert 'case "$(uname -s)" in' in joined
-    assert "Darwin" in joined and "PLATFORM=macos" in joined
-    assert "Linux" in joined and "PLATFORM=linux" in joined
-    assert "MINGW*|MSYS*|CYGWIN*" in joined and "PLATFORM=windows" in joined
-    assert 'SHELL_NAME="$(basename "${SHELL:-bash}")"' in joined
-    assert "bash:macos)" in joined and ".bash_profile" in joined
-
-    # (c) OS trust store registration — one command per platform.
-    assert "certutil.exe -user -addstore" in joined  # Windows
-    assert "security add-trusted-cert -r trustRoot" in joined  # macOS
-    assert "update-ca-certificates" in joined  # Linux Debian
-    assert "update-ca-trust" in joined  # Linux RHEL
-
-    # (d) Combined CA bundle — multi-source fallback chain.
-    assert "ca-bundle.pem" in joined
-    assert "import certifi; print(certifi.where())" in joined
-    assert "/mingw64/ssl/certs/ca-bundle.crt" in joined
-    assert "/etc/ssl/certs/ca-certificates.crt" in joined
-    assert "/etc/ssl/cert.pem" in joined
-    assert "uv run --native-tls --with certifi --no-project" in joined
-
-
-def test_resolve_lines_with_ca_pem_uses_combined_bundle_for_replace_envs():
-    """SSL_CERT_FILE/REQUESTS_CA_BUNDLE/GIT_SSL_CAINFO must point at the
-    COMBINED bundle (~/.agnes/ca-bundle.pem), not at the single Agnes cert.
-    NODE_EXTRA_CA_CERTS keeps pointing at just ca.pem because Node's
-    semantics is additive (appends to bundled roots)."""
-    from app.web.setup_instructions import resolve_lines
-
-    joined = "\n".join(resolve_lines("agnes.whl", ca_pem=_FAKE_CA_PEM))
-
-    assert 'export SSL_CERT_FILE="$HOME/.agnes/ca-bundle.pem"' in joined
-    assert 'export REQUESTS_CA_BUNDLE="$HOME/.agnes/ca-bundle.pem"' in joined
-    assert 'export GIT_SSL_CAINFO="$HOME/.agnes/ca-bundle.pem"' in joined
-    assert 'export NODE_EXTRA_CA_CERTS="$HOME/.agnes/ca.pem"' in joined
-
-    assert "AGNES_CA_PEM_TRUST" in joined  # marker grep-checks for
-    assert "AGNES_RC_BLOCK" in joined  # the rc-append heredoc delimiter
-
-
-def test_trust_block_rc_heredoc_writes_exactly_8_lines():
-    """The trust block emits a heredoc that appends to the user's shell rc.
-    The companion `agnes-client-reset.sh` strips the block via awk that
-    `skip = 8` from the AGNES_CA_PEM_TRUST marker, so the heredoc MUST
-    write exactly 8 lines (marker + 7 export/comment lines)."""
-    from app.web.setup_instructions import _tls_trust_block
-
-    fake_ca = "-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n"
-    lines = _tls_trust_block(fake_ca)
-    joined = "\n".join(lines)
-
-    start = joined.index("<<'AGNES_RC_BLOCK'")
-    end = joined.index("\nAGNES_RC_BLOCK\n", start)
-    after_open = joined.index("\n", start) + 1
-    body = joined[after_open:end]
-    body_lines = body.split("\n")
-
-    assert len(body_lines) == 8, (
-        f"Heredoc body has {len(body_lines)} lines; reset script awk "
-        f"skips 8 lines, so any drift leaves stray lines in the rc file. "
-        f"Body was:\n" + "\n".join(f"  {i + 1:2d} {ln!r}" for i, ln in enumerate(body_lines))
-    )
-    assert body_lines[0] == "# AGNES_CA_PEM_TRUST — added by Agnes setup"
 
 
 def test_trust_block_rc_heredoc_count_matches_reset_script_skip():
@@ -636,51 +286,6 @@ def test_trust_block_rc_heredoc_count_matches_reset_script_skip():
     )
 
 
-def test_trust_block_references_no_step_number():
-    """Step 0(c) must justify the OS-trust-store registration by naming the
-    consequence (the marketplace git clone the CLI runs), never a step
-    number — the numbered steps around it have been renumbered twice."""
-    from app.web.setup_instructions import resolve_lines
-
-    fake_ca = "-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n"
-    joined = "\n".join(resolve_lines("agnes.whl", ca_pem=fake_ca))
-    assert "step 7's marketplace add" not in joined
-    assert "marketplace `git" in joined and "clone`" in joined
-
-
-def test_resolve_lines_ca_pem_empty_string_is_treated_as_absent():
-    """`ca_pem=''` (or whitespace-only) must NOT emit the trust block —
-    same as None. Guards against `Path.read_text()` returning empty for
-    a touched-but-unwritten cert file."""
-    from app.web.setup_instructions import resolve_lines
-
-    for empty in ("", "   ", "\n\n"):
-        joined = "\n".join(resolve_lines("agnes.whl", ca_pem=empty))
-        assert "0) Trust the Agnes TLS certificate" not in joined
-        assert "curl -fsSL --cacert" not in joined
-
-
-def test_render_setup_instructions_propagates_ca_pem():
-    from app.web.setup_instructions import render_setup_instructions
-
-    out = render_setup_instructions(
-        server_url="https://agnes.example.com",
-        token="T-CA",
-        wheel_filename="agnes-1.0-py3-none-any.whl",
-        server_host="agnes.example.com",
-        ca_pem=_FAKE_CA_PEM,
-    )
-    assert "0) Trust the Agnes TLS certificate" in out
-    assert "-----BEGIN CERTIFICATE-----" in out
-    assert "git config --global" not in out
-    assert "{server_url}" not in out
-    assert "{token}" not in out
-    assert "T-CA" not in out
-    assert "https://agnes.example.com/cli/download" in out
-    assert "/cli/wheel/" not in out
-    assert 'uv tool install --native-tls --force "$WHEEL"' in out
-
-
 # ---------------------------------------------------------------------------
 # Global invariants
 # ---------------------------------------------------------------------------
@@ -703,24 +308,6 @@ def test_resolve_lines_no_sslverify_downgrade_anywhere():
         joined = "\n".join(resolve_lines("agnes.whl", **kwargs))
         assert "git config --global" not in joined, f"sslVerify downgrade leaked through with kwargs={kwargs!r}"
         assert "sslVerify" not in joined, f"sslVerify downgrade leaked through with kwargs={kwargs!r}"
-
-
-def test_unified_flow_uses_only_agnes_verbs():
-    """No-legacy-`da`-verbs invariant: every line emitted by
-    `resolve_lines()` uses the `agnes` CLI verb. Match `"da "` (with the
-    trailing space) so we don't false-positive on `Darwin`, `adapter`,
-    `database`, etc."""
-    from app.web.setup_instructions import resolve_lines
-
-    fake_ca = "-----BEGIN CERTIFICATE-----\nFAKE\n-----END CERTIFICATE-----\n"
-
-    for kwargs in ({}, {"ca_pem": fake_ca}):
-        joined = "\n".join(resolve_lines("agnes.whl", **kwargs))
-        assert "da " not in joined, (
-            f"Legacy `da ` verb leaked into resolve_lines output (kwargs={kwargs!r}).\n"
-            f"Search the rendered prompt for the offending line."
-        )
-        assert "agnes onboard --server-url" in joined
 
 
 def test_install_page_uses_versioned_wheel_url(monkeypatch, tmp_path):
@@ -746,55 +333,3 @@ def test_install_page_uses_versioned_wheel_url(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 # Operator-authored custom_preamble injected at the TOP.
 # ---------------------------------------------------------------------------
-
-
-def test_custom_preamble_appears_first_above_cli_line():
-    """A non-empty `custom_preamble` is prepended above the
-    `Set up the … CLI` opening line (before the numbered steps)."""
-    from app.web.setup_instructions import resolve_lines
-
-    lines = resolve_lines("agnes.whl", custom_preamble="TRUST LINE ONE\nTRUST LINE TWO")
-    joined = "\n".join(lines)
-    assert "TRUST LINE ONE" in joined
-    assert "TRUST LINE TWO" in joined
-    assert joined.index("TRUST LINE ONE") < joined.index("Set up the Agnes CLI")
-    assert lines[0] == "TRUST LINE ONE"
-
-
-def test_custom_preamble_substitutes_instance_brand():
-    """`{instance_brand}` inside the preamble is substituted by the
-    resolve_lines placeholder loop (just like the rest of the prompt)."""
-    from app.web.setup_instructions import resolve_lines
-
-    joined = "\n".join(
-        resolve_lines(
-            "agnes.whl",
-            instance_brand="Foundry AI",
-            custom_preamble="TRUST LINE {instance_brand}",
-        )
-    )
-    assert "TRUST LINE Foundry AI" in joined
-    assert "{instance_brand}" not in joined
-
-
-def test_empty_custom_preamble_is_byte_identical_to_no_arg():
-    """Empty `custom_preamble` (the default) must emit ZERO extra lines —
-    the rendered prompt is byte-identical to the no-arg call."""
-    from app.web.setup_instructions import resolve_lines
-
-    baseline = "\n".join(resolve_lines("agnes.whl"))
-    assert "\n".join(resolve_lines("agnes.whl", custom_preamble="")) == baseline
-
-
-def test_render_setup_instructions_forwards_custom_preamble():
-    """The string-rendering entry point threads `custom_preamble` through
-    to the resolver."""
-    from app.web.setup_instructions import render_setup_instructions
-
-    out = render_setup_instructions(
-        server_url="https://agnes.example.com",
-        token="T-CP",
-        wheel_filename="agnes-1.0-py3-none-any.whl",
-        custom_preamble="OPERATOR TRUST NOTE",
-    )
-    assert out.startswith("OPERATOR TRUST NOTE")

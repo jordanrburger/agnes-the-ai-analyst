@@ -18,8 +18,7 @@ So the honest equivalents ship under ``digests.llm.*`` instead:
 wall-clock deadline, default 300), ``max_generations_per_pass`` (LLM-call
 cap per pass, default 3). ``0`` disables either budget. Provider/API
 key/model ride the existing ``ai:`` block via
-``connectors.llm.create_extractor_from_env_or_config`` (the
-``services/corporate_memory/collector.py`` precedent).
+``connectors.llm.create_extractor_from_env_or_config``.
 
 Never-half-written / never-silent invariant: a successful regeneration is
 committed via ONE :meth:`KnowledgeDigestsRepository.set_generated` call
@@ -145,8 +144,7 @@ def _list_chunks(corpus_id: str) -> List[Dict[str, Any]]:
 def _make_extractor():
     """Build a StructuredExtractor from the ``ai:`` config, env fallback.
 
-    Mirrors the ``services/corporate_memory/collector.py`` idiom: use the
-    overlay-aware ``load_instance_config`` (so an ``ai:`` block written by
+    Uses the overlay-aware ``load_instance_config`` (so an ``ai:`` block written by
     ``/api/admin/configure`` to the writable overlay is honored), extract
     the ``ai`` section, and delegate to
     ``create_extractor_from_env_or_config`` — it raises ``ValueError`` with

@@ -1,27 +1,3 @@
-"""The Slack disclosure notice has to see the scope the runtime enforces.
-
-A thread answered by a channel-bound agent gets one line telling people the
-answer used the AGENT OWNER's data access rather than their own, when any
-table in the agent's reach carries an access policy
-(`_notify_policied_scope` in `services/slack_bot/events.py`).
-
-It used to read the agent's `knowledge` JSON column. The builder writes that
-column; `/api/v1/agents` and `agnes agent scope set` write `agent_scope` rows
-only, and `PUT /scope` replaces the rows without touching the column — so the
-column was empty for every governance-created agent (the notice was silently
-dropped for exactly the agents an administrator set up deliberately) and
-stale for a builder-created agent later rescoped through governance.
-
-The broker fences a routed thread with `resolve_agent_authority(agent)`, so
-the notice now reads that resolver's TABLE set and nothing else: selected rows
-expanded against their granters, `tables_mode: all` as the owner's explicit
-grants with no admin short-circuit. Every rule about where a scope lives is
-the resolver's business, not this notice's.
-
-Found by an adversarial review of PR #2389 as a sibling of the chat landing's
-own version of this bug.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -63,7 +39,7 @@ def notify(monkeypatch):
         monkeypatch.setattr(events, "send_thread_reply", _reply)
         monkeypatch.setattr(authority, "resolve_agent_authority", _authority)
         monkeypatch.setattr(repos, "table_registry_repo", lambda: _Registry())
-        asyncio.run(events._notify_policied_scope("C1", "1.0", agent_row, {"id": "u1"}))
+        asyncio.run(events._notify_policied_scope("C1", "1.0", agent_row))
         return posted
 
     return run

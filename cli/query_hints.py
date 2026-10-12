@@ -27,6 +27,9 @@ __all__ = [
     "column_not_found_hint",
     "graph_not_found_hint",
     "library_not_found_hint",
+    "memory_check_not_found_hint",
+    "memory_item_not_received_hint",
+    "memory_proposal_not_found_hint",
     "missing_table",
     "passthrough_copies_removed_notice",
     "artifact_not_found_hint",
@@ -38,6 +41,7 @@ __all__ = [
     "scan_truncated_error",
     "sharepoint_connection_not_found_hint",
     "unregistered_table_hint",
+    "volatile_count_lines",
 ]
 
 _TABLE_MISS_RE = re.compile(r"Table with name ([A-Za-z_][A-Za-z0-9_]*) does not exist")
@@ -116,6 +120,18 @@ def issue_not_found_hint() -> str:
     `_owned_or_admin`) — so a hint can never be used to probe for an id's
     existence."""
     return "Not found. List your reports: agnes issue list   ·   admins: agnes admin issue list"
+
+
+def memory_check_not_found_hint() -> str:
+    return "No such memory check. List them: agnes admin memory checks list --status active"
+
+
+def memory_proposal_not_found_hint() -> str:
+    return "No such memory proposal. List them: agnes admin memory proposals list"
+
+
+def memory_item_not_received_hint() -> str:
+    return "Not an item you receive. List them: agnes memory items list --include-dismissed"
 
 
 def artifact_not_found_hint(ref: str) -> str:
@@ -341,3 +357,10 @@ _PURCHASED_ACCESS_HINTS = {
 
 def purchased_access_hint(code: str) -> str | None:
     return _PURCHASED_ACCESS_HINTS.get(code)
+
+
+def volatile_count_lines(counts: list[dict]) -> list[str]:
+    return [
+        f"Hard-coded count: '{count.get('excerpt', '')}'. Point to a metric or a query instead."
+        for count in counts
+    ]

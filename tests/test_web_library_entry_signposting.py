@@ -96,14 +96,6 @@ def _eyebrow(html: str) -> str:
     ],
 )
 def test_section_entry_names_where_the_reader_landed(seeded_app, section, name):
-    """Clicking one name must confirm the reader got to that place.
-
-    The h1 deliberately stays "Library" — ``?section=`` selects a tab but does
-    not filter within it, so heading the page "Data packages" over a list that
-    also holds Files and Memory would claim a narrowing that never happened
-    (the rule tests/test_web_library_entry_heading.py enforces). The
-    confirmation the reader was missing is the eyebrow above it.
-    """
     r = _get(seeded_app, f"/library?section={section}")
     assert r.status_code == 200
     assert _heading(r.text) == "Library", "the h1 must not over-claim a filter"

@@ -54,7 +54,16 @@ def _drafts(
             skipped += 1
             continue
         try:
-            draft = run_signal_pass(record, ref, ordinal, extractor, timeout_s=remaining)
+            draft = run_signal_pass(
+                record,
+                ref,
+                ordinal,
+                extractor,
+                timeout_s=remaining,
+                other_subjects=[
+                    other.subject for other in refs if other is not ref and other.kind in EXCERPTABLE_KINDS
+                ],
+            )
         except SignalPassError:
             logger.warning(
                 "memory-signals: signal pass failed for %s/%s#%d",

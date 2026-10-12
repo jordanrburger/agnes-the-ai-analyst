@@ -198,6 +198,7 @@ What runs on the host:
 | `http_check` | `/readyz` (status code), `/api/health` (body — that endpoint is always 200), and the port-80 ACME redirect |
 | `tls` | certificate expiry for the domain and any alias |
 | `postgres` | both side-cars, via Autodiscovery on the `postgres` image: liveness, connection headroom, database size, XID wraparound |
+| `openmetrics` | the app's chat start latency (`agnes.chat.first_token_seconds`, `agnes.chat.model_start_seconds`) from its `/metrics`, configured by the `com.datadoghq.ad.checks` label on the `app` service in `docker-compose.yml`, so it changes with the app image, not with the module |
 
 Three things to know:
 
@@ -1041,7 +1042,7 @@ Try it: `./scripts/dev/mtier-smoke.sh`.
 
 The `worker` role runs the durable job queue's worker runtime instead of
 handling HTTP traffic: three lanes — heavy (`data-refresh`, `jira-refresh`),
-light (`marketplaces-sync`, `session-collector`, `corporate-memory`) and
+light (`marketplaces-sync`, `session-collector`, `corporate-memory-improve`) and
 agent (`agent_response`, four slots, so long agent turns never queue behind
 scheduled maintenance) — each claim rows off the `jobs` table with a lease + retry lifecycle and
 run the corresponding handler. The scheduler now enqueues these kinds via

@@ -24,7 +24,7 @@ import {
   LEAVER_FACET_KEY,
   LEAVER_FACET_VALUE,
   leaverText,
-  matchesAgent,
+  agentSearchText,
   PENDING_UNREADABLE_TEXT,
   WAITING_FACET_KEY,
   WAITING_FACET_VALUE,
@@ -202,9 +202,8 @@ function AdminAgentsRoute() {
                 tone="warn"
                 id="adm-ag-leavers"
                 action={{
-                  label: 'Show only these →',
+                  label: 'Show only these',
                   href: '/admin/agents?owner=left',
-                  variant: 'primary',
                 }}
               >
                 {leaverText(inventory.leaver_count, inventory.leaver_tokens)}
@@ -237,7 +236,7 @@ function AdminAgentsRoute() {
             placeholder: 'Search agents, owners…',
             value: term,
             onChange: setTerm,
-            matches: matchesAgent,
+            searchText: agentSearchText,
           }}
           facets={{
             label: 'Filter agents',

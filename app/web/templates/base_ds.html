@@ -109,6 +109,7 @@
        data-theme=paper — and it must load BEFORE head_extra, because each
        detail page's own detail.styles() block is what it overrides. #}
     <link rel="stylesheet" href="{{ static_url('css/detail-page.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/detail_menu.css') }}">
     <!-- v113: one trust vocabulary (Organization / Verified / Community) for the
          Library table + grid, catalog cards and every detail hero. Replaced four
          separate spellings, two of which read from different data. -->
@@ -160,6 +161,7 @@
        order a screen reader follows too. Self-guarded: renders nothing unless
        this request is actually in a view-as session. #}
     {% include '_view_as_banner.html' %}
+    {% include '_identity_watch.html' %}
 
     {# Auto-import component macros for child templates. Children call
        directly: {{ ds.button(...) }}, {% call ds.panel(...) %}…{% endcall %} #}

@@ -84,13 +84,6 @@ def test_format_guide_api_requires_auth(seeded_app):
     assert r.status_code == 401
 
 
-def test_format_guide_title_split_falls_back_without_heading():
-    from app.api.marketplace import _split_title
-
-    assert _split_title("\n# Heading\n\nbody\n") == ("Heading", "body")
-    assert _split_title("intro\n# Later") == ("Curated Marketplace format guide", "intro\n# Later")
-
-
 # --- /api/store/entities — Flea allowlist enforcement --------------------
 
 

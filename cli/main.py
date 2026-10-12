@@ -99,6 +99,8 @@ from cli.commands.artifact import artifact_app
 from cli.commands.attachment import attachment_app
 from cli.commands.auth import auth_app
 from cli.commands.catalog import catalog_app
+from cli.commands.certification_request import certification_request_app
+from cli.commands.certified_query import certified_query_app
 from cli.commands.changelog import changelog_app
 from cli.commands.chat import chat_app
 from cli.commands.collections import collections_app
@@ -111,6 +113,7 @@ from cli.commands.design_system import design_system_app
 from cli.commands.diagnose import diagnose_app
 from cli.commands.disk_info import disk_info_app
 from cli.commands.docs import docs_app
+from cli.commands.memory_user import memory_app
 from cli.commands.doctor import doctor_app
 from cli.commands.explore import explore_app
 from cli.commands.graph import graph_app
@@ -549,6 +552,8 @@ app.add_typer(setup_app, name="setup", rich_help_panel=_PANEL_GETTING_STARTED)
 
 # --- Data & Queries ---
 app.add_typer(catalog_app, name="catalog", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(certified_query_app, name="certified-query", rich_help_panel=_PANEL_DATA_QUERIES)
+app.add_typer(certification_request_app, name="certification-request", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(schema_app, name="schema", rich_help_panel=_PANEL_DATA_QUERIES)
 app.command("describe", rich_help_panel=_PANEL_DATA_QUERIES)(describe)
 # `agnes sample <table>` — shorthand for `agnes describe <table> -n 5`.
@@ -576,6 +581,7 @@ app.add_typer(graph_app, name="graph", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDG
 # written against the old name keep working. Remove with the 0166 view drop.
 app.add_typer(graph_app, name="facts", hidden=True)
 app.add_typer(docs_app, name="docs", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(memory_app, name="memory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(attachment_app, name="attachment", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(skills_app, name="skills", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 

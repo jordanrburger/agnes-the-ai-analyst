@@ -123,7 +123,7 @@ export function SamplePreviewModal({ tableId, tableName, open, onClose }: Sample
           <PreviewBody state={state} />
         </Modal.Body>
         <Modal.Footer>
-          <Button type="button" variant="outline" onClick={onClose}>
+          <Button type="button" variant="secondary" onClick={onClose}>
             Close
           </Button>
         </Modal.Footer>

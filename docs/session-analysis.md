@@ -328,12 +328,11 @@ pseudonymized mode for it.
 
 ## Memory signals
 
-The same switch retires the legacy corporate memory pipeline on that instance:
-while it is on, the `CLAUDE.local.md` collector, the transcript verification
-detector, next-action mining and memory mining all do nothing
-(`app/instance_config.py::legacy_corporate_memory_enabled`), and the legacy
-`corporate_memory` section is hidden from `/admin/server-config`. Turning the
-switch off resumes them.
+The legacy corporate memory this switch used to retire — the `CLAUDE.local.md`
+collector, the transcript verification detector, next-action mining, memory
+mining, the `knowledge_items` store and the `corporate_memory` settings
+section — has been removed (#3838). With the switch off, no corporate memory
+is delivered.
 
 With `corporate_memory_v2.enabled` on (`instance.yaml`, off by default,
 Postgres-only), facet extraction runs the signals prompt version
@@ -366,7 +365,10 @@ instance with the switch on, and only there. Each
 (`src/corporate_memory/signal_pass.py`) that re-reads just the cited turns and
 produces a verbatim `evidence_quote` — checked against the excerpt text, never
 accepted on the model's word alone — plus a short `statement` and an
-`audience_hint`. Three more checks run in code rather than in the prompt: a
+`audience_hint`. The call is also given the subjects of the conversation's
+other excerptable entries, which are captured as their own signals, so two
+lessons taught in one message become two signals rather than one signal
+holding both and a duplicate. Three more checks run in code rather than in the prompt: a
 `user_taught` or `user_corrected` signal is dropped unless its quote comes from
 a user turn; a statement is dropped when it carries a number of 10 or more that
 the excerpt does not contain (so an invented fee or range cannot be stored);

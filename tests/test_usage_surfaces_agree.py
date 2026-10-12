@@ -326,12 +326,6 @@ def _activity_page(agree, token: str) -> str:
     return resp.text
 
 
-def test_activity_page_renders_a_cost_column(agree):
-    html = _activity_page(agree, agree["analyst_token"])
-    assert "data-tok-cost" in html  # the headline figure on the By-model card
-    assert html.count(">Cost</th>") >= 1
-
-
 def test_empty_state_says_nothing_was_uploaded_here(agree):
     """A user with no sessions gets an explanation, not a blank tab. The
     wording matters: "zero tokens" reads as a broken dashboard, while "nothing

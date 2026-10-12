@@ -308,6 +308,30 @@ class LlmCallsPgRepository:
             ).scalar()
         return float(value or 0)
 
+    def cost_usd_since(
+        self, *, workload: str, purposes: Sequence[str], since: datetime, subject_id: str | None = None
+    ) -> float:
+        stmt = sa.text(
+            "SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls "
+            "WHERE workload = :workload AND purpose = ANY(:purposes) AND created_at >= :since "
+            "AND (CAST(:subject_id AS TEXT) IS NULL OR subject_id = :subject_id)"
+        )
+        params = {"workload": workload, "purposes": list(purposes), "since": since, "subject_id": subject_id}
+        with self._engine.connect() as conn:
+            value = conn.execute(stmt, params).scalar()
+        return float(value or 0)
+
+    def cost_usd_for_memory_checks_since(self, *, purposes: Sequence[str], since: datetime) -> float:
+        stmt = sa.text(
+            "SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls "
+            "WHERE created_at >= :since AND ("
+            "(workload = 'corporate_memory' AND purpose = ANY(:purposes)) "
+            "OR session_id IN (SELECT session_id FROM memory_check_attempts WHERE created_at >= :since))"
+        )
+        with self._engine.connect() as conn:
+            value = conn.execute(stmt, {"purposes": list(purposes), "since": since}).scalar()
+        return float(value or 0)
+
     # ------------------------------------------------ conversation export
 
     def totals_for_sessions(self, session_ids: Sequence[str]) -> dict[str, dict[str, Any]]:

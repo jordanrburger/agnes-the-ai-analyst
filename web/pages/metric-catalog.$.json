@@ -1,0 +1,15 @@
+{
+  "path": "/metric-catalog/$",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Metric",
+    "chrome": "app",
+    "guard": "metric_governance",
+    "admin": false,
+    "entity": "metric"
+  }
+}

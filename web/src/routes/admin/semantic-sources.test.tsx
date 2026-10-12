@@ -110,6 +110,17 @@ function mount(overrides: Record<string, Handler> = {}) {
 }
 
 describe('SemanticSourcesPage', () => {
+  it('filters sources ignoring accents and explains a miss', async () => {
+    mount()
+    await screen.findByText('Finance models')
+    const box = screen.getByLabelText('Filter sources')
+    await userEvent.type(box, 'FÍNANCE')
+    expect(screen.getByText('Finance models')).toBeInTheDocument()
+    await userEvent.clear(box)
+    await userEvent.type(box, 'zzz-no-such-source')
+    expect(await screen.findByText('No semantic source matches this filter.')).toBeInTheDocument()
+  })
+
   it('renders one row per source with kind, adapter, status and models', async () => {
     mount()
     await screen.findByText('Finance models')

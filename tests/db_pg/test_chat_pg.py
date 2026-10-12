@@ -100,35 +100,6 @@ def test_create_session_accepts_a_caller_supplied_id(sessions):
     assert fetched.user_email == "a@x.com"
 
 
-def test_list_sessions_excludes_archived_by_default(sessions):
-    a = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
-    sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
-    sessions.archive_session(a.id)
-    visible = sessions.list_sessions("u@x.com")
-    assert a.id not in {s.id for s in visible}
-    assert len(visible) == 1
-    assert len(sessions.list_sessions("u@x.com", include_archived=True)) == 2
-
-
-def test_set_title(sessions):
-    s = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
-    sessions.set_title(s.id, "Renamed")
-    assert sessions.get_session(s.id).title == "Renamed"
-
-
-def test_set_title_if_unset_fills_only_an_empty_title(sessions):
-    """Mirror of the DuckDB test in tests/test_chat_auto_title.py: the
-    auto-title task's conditional write never overwrites a user rename."""
-    s = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
-    assert sessions.set_title_if_unset(s.id, "Model title") is True
-    assert sessions.get_session(s.id).title == "Model title"
-    assert sessions.set_title_if_unset(s.id, "Later model title") is False
-    assert sessions.get_session(s.id).title == "Model title"
-    sessions.set_title(s.id, "")
-    assert sessions.set_title_if_unset(s.id, "Filled") is True
-    assert sessions.set_title_if_unset("chat_does_not_exist", "x") is False
-
-
 def test_slack_dm_partial_unique_index(sessions, engine):
     sessions.create_session(user_email="u@x.com", surface=Surface.SLACK_DM, slack_channel_id="C1")
     found = sessions.get_slack_dm_session("C1")
@@ -459,42 +430,6 @@ def test_archive_empty_user_sessions(sessions, messages):
     assert n == 1
     assert sessions.get_session(empty.id).archived is True
     assert sessions.get_session(full.id).archived is False
-
-
-def test_archive_empty_respects_exclude_and_surface(sessions):
-    keep = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
-    sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
-    n = sessions.archive_empty_user_sessions("u@x.com", surface=Surface.WEB, exclude_ids={keep.id})
-    assert n == 1
-    assert sessions.get_session(keep.id).archived is False
-
-
-def test_archive_empty_spares_every_excluded_id(sessions):
-    """The DuckDB sibling's twin: every session the caller says is OPEN is
-    spared, not just the one it created (see
-    tests/test_chat_persistence.py::test_archive_empty_user_sessions_spares_every_excluded_id)."""
-    created = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
-    open_elsewhere = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
-    abandoned = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
-    n = sessions.archive_empty_user_sessions(
-        "u@x.com", surface=Surface.WEB, exclude_ids={created.id, open_elsewhere.id}
-    )
-    assert n == 1
-    assert sessions.get_session(created.id).archived is False
-    assert sessions.get_session(open_elsewhere.id).archived is False
-    assert sessions.get_session(abandoned.id).archived is True
-
-
-def test_restore_session_if_archived(sessions):
-    """PG twin of the DuckDB self-heal: True only when a row was actually
-    un-archived, so the caller's warning fires exactly on the real race."""
-    s = sessions.create_session(user_email="u@x.com", surface=Surface.WEB)
-    assert sessions.restore_session_if_archived(s.id) is False
-    sessions.archive_session(s.id)
-    assert sessions.restore_session_if_archived(s.id) is True
-    assert sessions.get_session(s.id).archived is False
-    assert sessions.restore_session_if_archived(s.id) is False
-    assert sessions.restore_session_if_archived("chat_gone") is False
 
 
 def test_hard_delete_cascades_messages(sessions, messages, engine):

@@ -26,8 +26,6 @@ SEMANTIC_SOURCES_PATH = "/api/admin/semantic-sources"
 SEMANTIC_MODELS_PATH = "/api/admin/semantic-models"
 METRICS_PATH = "/api/metrics"
 ADMIN_METRICS_PATH = "/api/admin/metrics"
-MEMORY_PATH = "/api/memory"
-MEMORY_REVOKE_PATH = "/api/memory/admin/revoke"
 MEMORY_DOMAINS_PATH = "/api/admin/memory-domains"
 PACKAGES_PATH = "/api/admin/data-packages"
 COLLECTIONS_PATH = "/api/collections"
@@ -48,8 +46,6 @@ ROUTE_NOT_FOUND = 404
 DESIGN_SYSTEMS_LIMIT = 200
 MEMORY_DOMAINS_LIMIT = 200
 STORE_PAGE = 100
-MEMORY_PAGE = 500
-MEMORY_GONE_STATUSES = ("revoked", "rejected")
 MANUAL_SOURCE = "manual"
 DETACHED = "detached"
 ALREADY_DETACHED = "already_detached"
@@ -57,7 +53,6 @@ DETACH_BODY = {"confirm_detach": True}
 DETACH_UNAVAILABLE = ((501, "requires_postgres_backend"),)
 UPLOAD_KIND = "upload"
 UPLOAD_PROVENANCE = "ossie_upload"
-REVOKE_BODY = {"reason": "RC regression purge"}
 RUN_PREFIX_RE = re.compile(r"^rcqa-[A-Za-z0-9]+-$")
 
 
@@ -71,7 +66,6 @@ class Resource:
     delete_path: str
     trash_path: str | None = None
     detach_path: str | None = None
-    revoke: bool = False
     owner_path: str | None = None
 
 
@@ -278,33 +272,6 @@ def _metrics(admin: RemoteClient, prefix: str) -> list[Resource]:
     ]
 
 
-def _all_memory_items(admin: RemoteClient) -> list[dict]:
-    rows: list[dict] = []
-    page = 1
-    while True:
-        params = {"exclude_personal": "false", "page": page, "per_page": MEMORY_PAGE}
-        response = admin.get(MEMORY_PATH, params=params)
-        if page == 1 and _unavailable(response, KIND_UNAVAILABLE):
-            return []
-        items = _parsed(response, MEMORY_PATH, "items")
-        rows += items
-        if not items or page >= int((json_or_none(response) or {}).get("total_pages") or 1):
-            return rows
-        page += 1
-
-
-def _memory_items(admin: RemoteClient, prefix: str) -> list[Resource]:
-    return [
-        Resource(
-            f"memory item {row.get('title')} ({row['id']})",
-            f"{MEMORY_REVOKE_PATH}?item_id={row['id']}",
-            revoke=True,
-        )
-        for row in _all_memory_items(admin)
-        if _prefixed(prefix, row.get("title")) and row.get("status") not in MEMORY_GONE_STATUSES
-    ]
-
-
 def _memory_domains(admin: RemoteClient, prefix: str) -> list[Resource]:
     rows = _capped(
         _kind_rows(admin, MEMORY_DOMAINS_PATH, {"search": prefix}), MEMORY_DOMAINS_LIMIT, MEMORY_DOMAINS_PATH
@@ -377,7 +344,6 @@ KINDS: tuple[Callable[[RemoteClient, str], list[Resource]], ...] = (
     _semantic_models,
     _semantic_sources,
     _metrics,
-    _memory_items,
     _memory_domains,
     _packages,
     _collections,
@@ -414,8 +380,6 @@ def _source_kept(admin: RemoteClient, resource: Resource) -> str | None:
 
 
 def _remove(admin: RemoteClient, resource: Resource) -> httpx.Response:
-    if resource.revoke:
-        return admin.post(resource.delete_path, json=REVOKE_BODY)
     return admin.delete(resource.delete_path)
 
 
@@ -462,7 +426,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "are revoked with them), design systems, knowledge digests, store entities (hard delete), "
             "contributed skills, semantic models and sources (every model an upload source owns is detached and "
             "deleted first, which prunes its metrics, glossary terms and column metadata), metrics, "
-            "memory items (revoked) and domains, "
+            "memory domains, "
             "data packages, collections, PATs, users (hard delete) and groups (with their grants) whose name, "
             f"slug, title or owner starts with rcqa-<{ENV_RUN_ID}>- or, for SQL-safe names such as metrics and "
             f"semantic models, with rcqa_<{ENV_RUN_ID}>_. Every kind is listed before anything is removed. "

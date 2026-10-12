@@ -6,10 +6,13 @@ from contextlib import contextmanager
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
+from src.models.improvement_proposals import ImprovementProposalEvidence
 from src.models.knowledge import MemoryDomain
-from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision
+from src.models.memory_items import MemoryItem, MemoryItemDismissal, MemoryItemDomain, MemoryItemRevision
+from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, NOTE_THREAD_PREFIX
 
 ITEM_ACTIVE = "active"
 ITEM_RETIRED = "retired"
@@ -30,6 +33,7 @@ class MemoryItemsPgRepository:
         self._revisions = MemoryItemRevision.__table__
         self._domains = MemoryItemDomain.__table__
         self._domain_rows = MemoryDomain.__table__
+        self._dismissals = MemoryItemDismissal.__table__
 
     @contextmanager
     def transaction(self) -> Iterator[Connection]:
@@ -229,13 +233,26 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as own:
             return self._get(own, item_id)
 
-    def list_revisions(self, item_id: str) -> list[dict]:
+    def list_revisions(self, item_id: str, *, conn: Connection | None = None) -> list[dict]:
         revisions = self._revisions
-        with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.select(revisions).where(revisions.c.item_id == item_id).order_by(revisions.c.revision)
-            )
-            return [{**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in rows]
+        stmt = sa.select(revisions).where(revisions.c.item_id == item_id).order_by(revisions.c.revision)
+        if conn is not None:
+            return [{**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in conn.execute(stmt)]
+        with self._engine.connect() as own:
+            return [{**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in own.execute(stmt)]
+
+    def active_ids_from_proposals(self, proposal_ids: Sequence[str], *, conn: Connection) -> list[str]:
+        wanted = list(dict.fromkeys(proposal_ids))
+        if not wanted:
+            return []
+        items, revisions = self._items, self._revisions
+        stmt = (
+            sa.select(sa.distinct(items.c.id))
+            .join(revisions, revisions.c.item_id == items.c.id)
+            .where(revisions.c.proposal_id.in_(wanted), items.c.status == ITEM_ACTIVE)
+            .order_by(items.c.id)
+        )
+        return [row[0] for row in conn.execute(stmt)]
 
     def list_items(
         self, *, status: str | None = None, domain_id: str | None = None, limit: int | None = 50
@@ -260,3 +277,77 @@ class MemoryItemsPgRepository:
     def count(self) -> int:
         with self._engine.connect() as conn:
             return int(conn.execute(sa.select(sa.func.count()).select_from(self._items)).scalar() or 0)
+
+    def list_active_for_delivery(self) -> list[dict]:
+        stmt = self._select_current().where(self._items.c.status == ITEM_ACTIVE).order_by(self._items.c.id)
+        with self._engine.connect() as conn:
+            return self._rows(conn, stmt)
+
+    def support_counts(self, item_ids: Sequence[str]) -> dict[str, int]:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return {}
+        revisions = self._revisions
+        evidence = ImprovementProposalEvidence.__table__
+        stmt = (
+            sa.select(revisions.c.item_id, sa.func.count(sa.distinct(evidence.c.user_id)))
+            .join(evidence, evidence.c.proposal_id == revisions.c.proposal_id)
+            .where(
+                revisions.c.item_id.in_(wanted),
+                evidence.c.user_id.is_not(None),
+                evidence.c.withdrawn_at.is_(None),
+            )
+            .group_by(revisions.c.item_id)
+        )
+        with self._engine.connect() as conn:
+            return {item_id: int(count) for item_id, count in conn.execute(stmt)}
+
+    def conversation_counts(self, item_ids: Sequence[str]) -> dict[str, int]:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return {}
+        revisions = self._revisions
+        evidence = ImprovementProposalEvidence.__table__
+        conversations = sa.func.count(sa.distinct(sa.tuple_(evidence.c.source, evidence.c.thread_id)))
+        stmt = (
+            sa.select(revisions.c.item_id, conversations)
+            .join(evidence, evidence.c.proposal_id == revisions.c.proposal_id)
+            .where(
+                revisions.c.item_id.in_(wanted),
+                evidence.c.thread_id.is_not(None),
+                sa.or_(
+                    evidence.c.source.is_(None),
+                    evidence.c.source.not_in([ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE]),
+                ),
+                evidence.c.thread_id.not_like(f"{NOTE_THREAD_PREFIX}%"),
+                evidence.c.withdrawn_at.is_(None),
+            )
+            .group_by(revisions.c.item_id)
+        )
+        with self._engine.connect() as conn:
+            return {item_id: int(count) for item_id, count in conn.execute(stmt)}
+
+    def dismiss(self, user_id: str, item_id: str) -> bool:
+        stmt = pg_insert(self._dismissals).values(user_id=user_id, item_id=item_id).on_conflict_do_nothing()
+        with self._engine.begin() as conn:
+            return bool(conn.execute(stmt).rowcount)
+
+    def restore(self, user_id: str, item_id: str) -> bool:
+        dismissals = self._dismissals
+        stmt = sa.delete(dismissals).where(dismissals.c.user_id == user_id, dismissals.c.item_id == item_id)
+        with self._engine.begin() as conn:
+            return bool(conn.execute(stmt).rowcount)
+
+    def dismissed_ids_for(self, user_ids: Sequence[str]) -> frozenset[str]:
+        people = sorted({u for u in user_ids if u})
+        if not people:
+            return frozenset()
+        dismissals = self._dismissals
+        stmt = (
+            sa.select(dismissals.c.item_id)
+            .where(dismissals.c.user_id.in_(people))
+            .group_by(dismissals.c.item_id)
+            .having(sa.func.count(sa.distinct(dismissals.c.user_id)) == len(people))
+        )
+        with self._engine.connect() as conn:
+            return frozenset(row[0] for row in conn.execute(stmt))

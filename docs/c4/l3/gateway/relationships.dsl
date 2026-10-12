@@ -9,7 +9,7 @@ gwChatApi -> gwReplay "Replays the gap since last_seq; forwards a kill to the ow
 gwChatApi -> gwRouting "Reads which replica owns a session" "in-process"
 gwChatApi -> gwFileIntake "Upload type checks, office and deck previews, thumbnails" "in-process"
 gwChatApi -> gwArtifactChat "Validates artifact bindings and grounds reader selections" "in-process"
-gwChatApi -> gwGrounding "Sources verdict, document links, follow-ups and suggested starters" "in-process"
+gwChatApi -> gwGrounding "Sources verdict, document links and suggested starters" "in-process"
 gwChatApi -> gwProvider "Lists, previews and downloads session files from the engine sandbox" "in-process"
 gwChatApi -> apiCollectionsIngest "Saves a session file or chat upload to the Library" "in-process"
 
@@ -28,6 +28,7 @@ gwChatManager -> gwProvider "Spawns, pauses, resumes and kills the session's san
 gwChatManager -> gwWorkspace "Prepares the session workdir before spawn" "in-process"
 gwChatManager -> gwArtifacts "Harvests the files a turn produced" "in-process"
 gwChatManager -> gwGrounding "Builds the sources block from the turn's tool calls" "in-process"
+gwChatManager -> apiTelemetry "Chat start-latency histograms" "in-process"
 gwChatManager -> gwAgentRuns "Records agent turns as agent_runs rows" "in-process"
 gwChatManager -> gwTurnHandoff "Publishes the turn record; reads broker-metered usage" "in-process"
 gwChatManager -> gwSlackBot "Streams a Slack-started turn back through SlackSinkBridge" "in-process"

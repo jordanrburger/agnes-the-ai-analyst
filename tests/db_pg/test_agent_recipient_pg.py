@@ -58,7 +58,8 @@ def _agent(agent_id="ag1", owner="dana", name="Pipeline digest", **kw):
 def _grant(group_id, agent_id="ag1", **kw):
     from src.repositories import resource_grants_repo
 
-    return resource_grants_repo().ensure_grant(group_id, "agent", agent_id, assigned_by="admin1", **kw)
+    kw.setdefault("assigned_by", "admin1")
+    return resource_grants_repo().ensure_grant(group_id, "agent", agent_id, **kw)
 
 
 def _grant_everyone(agent_id="ag1"):
@@ -88,8 +89,9 @@ def test_shared_card_names_the_owner_and_the_groups_it_came_through(tmp_path, mo
         "kind": "shared",
         "owner_name": "Dana Novak",
         "owner_active": True,
-        "via_groups": [{"id": w["sales"], "name": "Sales Ops"}],
+        "via_groups": [{"id": w["sales"], "name": "Sales Ops", "added_by": "Admin"}],
         "via_everyone": False,
+        "via_everyone_added_by": None,
     }
     assert [g["name"] for g in rows["two"]["card"]["ownership"]["via_groups"]] == ["Finance", "Sales Ops"]
     assert rows["evr"]["card"]["ownership"]["via_groups"] == []
@@ -115,6 +117,63 @@ def test_deactivated_owner_reads_as_inactive_without_changing_access(tmp_path, m
     got = client.get("/api/v1/agents/ag1", headers=_auth(w["tok"]["tomas"]))
     assert got.status_code == 200
     assert got.json()["card"]["ownership"]["owner_active"] is False
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_group_an_admin_added_is_credited_to_the_admin_not_the_owner(tmp_path, monkeypatch, pg_engine, backend):
+    from src.repositories import users_repo
+
+    client, _ = _client(backend, tmp_path, monkeypatch, pg_engine)
+    w = _world()
+    users_repo().create(id="kris", email="kris@test.com", name="Kristina")
+    _agent("own")
+    _agent("adm", name="Added by an admin")
+    _agent("req", name="Approved request")
+    _grant(w["sales"], "own", assigned_by="dana")
+    _grant(w["sales"], "adm", assigned_by="kris")
+    _grant(w["sales"], "req", assigned_by="kris", **({"source": "share_request"} if backend == "pg" else {}))
+    _agent("eml", name="Added on Access")
+    _agent("oem", name="Owner by email")
+    _grant(w["sales"], "eml", assigned_by="kris@test.com")
+    _grant(w["sales"], "oem", assigned_by="dana@test.com")
+
+    rows = {r["id"]: r for r in client.get("/api/v1/agents", headers=_auth(w["tok"]["tomas"])).json()["data"]}
+    assert rows["own"]["card"]["ownership"]["via_groups"][0]["added_by"] is None
+    assert rows["adm"]["card"]["ownership"]["via_groups"][0]["added_by"] == "Kristina"
+    assert rows["eml"]["card"]["ownership"]["via_groups"][0]["added_by"] == "Kristina"
+    assert rows["oem"]["card"]["ownership"]["via_groups"][0]["added_by"] is None
+    if backend == "pg":
+        assert rows["req"]["card"]["ownership"]["via_groups"][0]["added_by"] is None
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_deactivated_owners_agent_is_paused_for_new_runs(tmp_path, monkeypatch, pg_engine, backend):
+    from src.repositories import resource_grants_repo, users_repo
+
+    client, _ = _client(backend, tmp_path, monkeypatch, pg_engine)
+    w = _world()
+    _agent("ag1")
+    _grant(w["sales"])
+    resource_grants_repo().create(w["sales"], "chat", "chat", assigned_by="test")
+    tomas = _auth(w["tok"]["tomas"])
+
+    live = client.post("/api/v1/agents/ag1/sessions", json={}, headers=tomas)
+    assert live.json().get("detail", {}).get("code") != "agent_owner_deactivated"
+
+    users_repo().update("dana", active=False)
+    for path, body in (("/api/v1/agents/ag1/sessions", {}), ("/api/v1/agents/ag1/responses", {"input": "hi"})):
+        got = client.post(path, json=body, headers=tomas)
+        assert got.status_code == 403, (path, got.text)
+        assert got.json()["detail"]["code"] == "agent_owner_deactivated"
+    assert client.get("/api/v1/agents/ag1", headers=tomas).status_code == 200
+    runs = client.get("/api/v1/agents/ag1/runs", headers=tomas)
+    assert "agent_owner_deactivated" not in runs.text, runs.text
+
+    _agent("orphan", owner="ghost", name="Owner deleted")
+    _grant(w["sales"], "orphan")
+    gone = client.post("/api/v1/agents/orphan/sessions", json={}, headers=tomas)
+    assert gone.status_code == 403, gone.text
+    assert gone.json()["detail"]["code"] == "agent_owner_deactivated"
 
 
 def _reach_world(w):
@@ -545,15 +604,18 @@ def test_my_effective_access_names_what_the_caller_can_see(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_reach_names_a_memory_domain_only_when_the_caller_can_read_something_in_it(
-    tmp_path, monkeypatch, pg_engine, backend
-):
-    from src.repositories import agents_repo, knowledge_repo, memory_domains_repo, resource_grants_repo
+def test_reach_names_a_memory_domain_only_when_the_caller_is_granted_it(tmp_path, monkeypatch, pg_engine, backend):
+    from src.repositories import (
+        agents_repo,
+        memory_domains_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
 
     client, _ = _client(backend, tmp_path, monkeypatch, pg_engine)
     w = _world()
     domains = memory_domains_repo()
-    knowledge = knowledge_repo()
 
     def domain(slug, name):
         return domains.create(name=name, slug=slug, description=None, icon=None, color=None, created_by="dana")
@@ -563,14 +625,7 @@ def test_reach_names_a_memory_domain_only_when_the_caller_can_read_something_in_
         domain("closed", "Board notes"),
         domain("grant", "Granted"),
     )
-    for item_id, d in (("k_open", open_d), ("k_closed", closed_d), ("k_grant", granted_d)):
-        knowledge.create(id=item_id, title=item_id, content="c", category="note", domain=None, status="approved")
-        domains.add_item(d, item_id, added_by="dana")
-    knowledge.update("k_closed", audience="group:Execs")
-    knowledge.update("k_grant", audience="group:Execs")
     resource_grants_repo().create(w["sales"], "memory_domain", granted_d, assigned_by="admin1")
-    from src.repositories import user_group_members_repo, user_groups_repo
-
     execs = user_groups_repo().create(name="Execs", created_by="admin1")
     user_group_members_repo().add_member("dana", execs["id"], source="admin", added_by="admin1")
     for d in (open_d, closed_d):
@@ -583,6 +638,7 @@ def test_reach_names_a_memory_domain_only_when_the_caller_can_read_something_in_
 
     body = client.get("/api/v1/agents/ag1/reach", headers=_auth(w["tok"]["tomas"])).json()
     area = next(a for a in body["areas"] if a["area"] == "memory")
-    assert sorted(i["name"] for i in area["items"]) == ["Granted", "Open notes"]
-    assert area["hidden_count"] == 1
+    assert [i["name"] for i in area["items"]] == ["Granted"]
+    assert area["hidden_count"] == 2
     assert "Board notes" not in json.dumps(body)
+    assert "Open notes" not in json.dumps(body)

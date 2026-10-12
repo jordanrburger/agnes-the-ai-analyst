@@ -26,12 +26,21 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 
 from app import support_config
 from app.api.admin_registry_models import RegistryListResponse
+from app.api.server_config_overview import (
+    ConnectionTestRecord,
+    ConnectionTestResult,
+    ConnectionTestsResponse,
+    ServerConfigHistoryResponse,
+    ServerConfigOverviewResponse,
+)
+from app.api.server_config_settings import ServerConfigSettingsResponse, ServerConfigUpdateResponse
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
+from app.services.sharepoint_crawl_watch import OVERDUE_HOURS_MAX, OVERDUE_HOURS_MIN
 from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
@@ -60,7 +69,6 @@ from src.repositories import (
     RequiresPostgresBackend,
     access_policy_revisions_repo,
     audit_repo,
-    knowledge_repo,
     profile_repo,
     store_entities_repo,
     store_submissions_repo,
@@ -131,16 +139,6 @@ class _OverlayWriteLock:
 
 _overlay_write_lock = _OverlayWriteLock()
 
-# Per-processor advisory locks for /api/admin/run-session-processor.
-# Two trigger paths exist for the same processor (scheduler tick + manual
-# admin POST). Without serialization, overlapping runs would re-process the
-# same /data/user_sessions/* set, double-call the LLM, and pile up duplicate
-# `verification_evidence` rows — the dedup short-circuit in
-# VerificationProcessor only catches the create+contradiction branches, not
-# create_evidence (per ADR Decision 3, which expects evidence to accumulate
-# per distinct verification event). Lock is non-blocking → second caller
-# gets 409 Conflict so the operator sees what happened instead of stacking
-# behind a long-running tick.
 _processor_run_locks: dict[str, threading.Lock] = {}
 _processor_run_locks_mutex = threading.Lock()
 
@@ -1154,7 +1152,14 @@ _ARTIFACTS_EDITABLE_OBJECT_STORE_KEYS: frozenset[str] = frozenset({"endpoint_url
 #: The one `artifacts.limits` leaf an admin edits at runtime: the byte cap on a
 #: reader's answer to an artifact's form. Read per call (`service()` rebuilds
 #: from `artifacts_limits()`), so a save applies to the next answer.
-_ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset({"form_response_max_bytes"})
+_ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
+    {
+        "form_response_max_bytes",
+        "max_filtered_runs_per_hour",
+        "max_filtered_runs_per_identity_per_hour",
+        "max_filtered_cache_bytes_per_artifact",
+    }
+)
 
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
@@ -1168,7 +1173,12 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "external_access",
         "object_store",
         "limits",
+        "reports",
     }
+)
+
+_ARTIFACTS_EDITABLE_REPORTS_KEYS: frozenset[str] = frozenset(
+    {"recommended_design_system", "recommended_content_system"}
 )
 
 
@@ -1199,7 +1209,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
                 "artifacts.chat.enabled, artifacts.chat.selection_images, artifacts.limits.form_response_max_bytes, "
-                "artifacts.external_access "
+                "artifacts.external_access, artifacts.reports.* "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
@@ -1365,8 +1375,22 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         if extra:
             raise HTTPException(
                 status_code=422,
-                detail=f"artifacts.limits.{extra[0]} cannot be changed here; only artifacts.limits.form_response_max_bytes is.",
+                detail=(
+                    f"artifacts.limits.{extra[0]} cannot be changed here; only form_response_max_bytes, "
+                    "max_filtered_runs_per_hour, max_filtered_runs_per_identity_per_hour and "
+                    "max_filtered_cache_bytes_per_artifact are."
+                ),
             )
+        for field in (
+            "max_filtered_runs_per_hour",
+            "max_filtered_runs_per_identity_per_hour",
+            "max_filtered_cache_bytes_per_artifact",
+        ):
+            value = limits.get(field)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
+                raise HTTPException(
+                    status_code=422, detail=f"artifacts.limits.{field} must be a non-negative integer (0 disables)"
+                )
         from src.artifacts.service import MAX_DOCUMENT_COMMENT_BYTES
 
         cap = limits.get("form_response_max_bytes")
@@ -1377,8 +1401,68 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 status_code=422,
                 detail=f"artifacts.limits.form_response_max_bytes must be an integer from 1024 to {MAX_DOCUMENT_COMMENT_BYTES}",
             )
+    if "reports" in patch:
+        _validate_artifacts_reports(patch["reports"])
     if "object_store" in patch:
         _validate_artifacts_object_store(patch["object_store"])
+
+
+def _validate_artifacts_reports(reports: Any) -> None:
+    if not isinstance(reports, dict):
+        raise HTTPException(status_code=422, detail="artifacts.reports must be an object")
+    extra = sorted(k for k in reports if k not in _ARTIFACTS_EDITABLE_REPORTS_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"artifacts.reports.{extra[0]} cannot be changed here; only recommended_design_system "
+                "and recommended_content_system are."
+            ),
+        )
+    for key, value in reports.items():
+        if value is not None and not isinstance(value, str):
+            raise HTTPException(status_code=422, detail=f"artifacts.reports.{key} must be a string")
+
+
+def _validate_artifacts_reports_refs(sections: dict[str, dict[str, Any]], user: dict) -> None:
+    patch = sections.get("artifacts")
+    reports = patch.get("reports") if isinstance(patch, dict) else None
+    if not isinstance(reports, dict):
+        return
+    design_ref = (reports.get("recommended_design_system") or "").strip()
+    if design_ref:
+        from src.artifacts.errors import ArtifactError
+        from src.artifacts.service import ArtifactsService
+        from src.repositories import RequiresPostgresBackend, design_systems_repo
+
+        try:
+            ArtifactsService._check_design_system_ref(design_ref, design_systems_repo())
+        except RequiresPostgresBackend:
+            pass
+        except ArtifactError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.reports.recommended_design_system {design_ref!r} is not usable: {exc}",
+            ) from exc
+    content_ref = (reports.get("recommended_content_system") or "").strip()
+    if content_ref:
+        from src.content_systems import resolve
+
+        try:
+            found = resolve.resolve(content_ref, str(user.get("id") or ""))
+        except resolve.ContentSystemError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.reports.recommended_content_system {content_ref!r} is not usable: {exc}",
+            ) from exc
+        if found.content_kind != "structure":
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"artifacts.reports.recommended_content_system {content_ref!r} is a writing style; "
+                    "a report follows a document type"
+                ),
+            )
 
 
 def _validate_artifacts_object_store(object_store: Any) -> None:
@@ -1550,6 +1634,38 @@ def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None
         )
 
 
+def _inherit_default_mcp_redirect_allowlist(sections: dict[str, dict[str, Any]]) -> None:
+    from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS
+
+    patch = sections.get("mcp")
+    if not isinstance(patch, dict):
+        return
+    value = patch.get("oauth_redirect_uri_allowlist")
+    if not isinstance(value, list) or [item.strip() for item in value if isinstance(item, str)] != list(
+        MCP_OAUTH_REDIRECT_URI_DEFAULTS
+    ):
+        return
+    if _static_mcp_redirect_allowlist_is_set():
+        return
+    patch["oauth_redirect_uri_allowlist"] = None
+
+
+def _static_mcp_redirect_allowlist_is_set() -> bool:
+    try:
+        from config.loader import load_instance_config as load_static_instance_config
+
+        static_mcp = (load_static_instance_config() or {}).get("mcp")
+    except FileNotFoundError:
+        return False
+    except Exception as exc:
+        logger.warning(
+            "could not read the static instance.yaml (%s); keeping the explicit redirect allowlist",
+            type(exc).__name__,
+        )
+        return True
+    return isinstance(static_mcp, dict) and static_mcp.get("oauth_redirect_uri_allowlist") is not None
+
+
 def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("data_apps")
     if patch is None:
@@ -1582,9 +1698,7 @@ def _validate_voice_switchboard_number(sections: dict[str, dict[str, Any]]) -> N
     try:
         number = normalize_e164(str(patch["switchboard_number"]))
     except ValueError as exc:
-        raise HTTPException(
-            status_code=422, detail="voice.switchboard_number must be an E.164 phone number"
-        ) from exc
+        raise HTTPException(status_code=422, detail="voice.switchboard_number must be an E.164 phone number") from exc
     try:
         owner = agent_voice_settings_repo().by_twilio_number(number)
     except RequiresPostgresBackend:
@@ -1788,6 +1902,50 @@ def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
 
 
 _GROUP_SOURCES_OKTA_KEYS = frozenset({"enabled", "domain", "client_id", "group_prefix", "groups", "membership_mode"})
+_GROUP_SOURCES_ENTRA_KEYS = frozenset({"enabled", "tenant_id", "client_id", "group_prefix"})
+_GROUP_SOURCES_KEYS = {"okta": _GROUP_SOURCES_OKTA_KEYS, "entra": _GROUP_SOURCES_ENTRA_KEYS}
+_GROUP_SOURCES_SECRET_HINT = {
+    "okta": "the signing key is managed with `agnes admin group-source okta new-key`",
+    "entra": "the client secret is managed with `agnes admin group-source entra set-secret`",
+}
+
+
+def _group_source_expected(source: str) -> dict[str, Any]:
+    if source == "okta":
+        from app.auth.group_sources import okta_config
+
+        stored = okta_config.load()
+        return {
+            "enabled": stored.enabled,
+            "domain": stored.domain,
+            "client_id": stored.client_id,
+            "group_prefix": stored.group_prefix,
+            "groups": stored.groups,
+            "membership_mode": stored.membership_mode,
+        }
+    from app.auth.group_sources import entra_config
+
+    stored = entra_config.load()
+    return {
+        "enabled": stored.enabled,
+        "tenant_id": stored.tenant_id,
+        "client_id": stored.client_id,
+        "group_prefix": stored.group_prefix,
+    }
+
+
+def _group_source_value_matches(source: str, key: str, value: Any, expected: Any) -> bool:
+    if key == "enabled":
+        return isinstance(value, bool) and value == expected
+    if key == "groups":
+        from app.auth.group_sources import okta_config
+
+        return isinstance(value, list | str) and okta_config.parse_groups(value) == expected
+    if value is None or isinstance(value, str):
+        text_value = (value or "").strip()
+        lowered = key in ("domain", "tenant_id") or (source == "entra" and key == "client_id")
+        return (text_value.lower() if lowered else text_value) == expected
+    return False
 
 
 def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -1796,51 +1954,31 @@ def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None
     section = sections["group_sources"]
     if not isinstance(section, dict):
         raise HTTPException(status_code=422, detail="group_sources must be a mapping")
-    unknown_sources = sorted(set(section) - {"okta"})
+    unknown_sources = sorted(set(section) - set(_GROUP_SOURCES_KEYS))
     if unknown_sources:
         raise HTTPException(status_code=422, detail=f"group_sources: unknown source {unknown_sources[0]!r}")
-    if "okta" not in section:
-        return
-    okta = section["okta"]
-    if not isinstance(okta, dict):
-        raise HTTPException(status_code=422, detail="group_sources.okta must be a mapping")
-    unknown = sorted(set(okta) - _GROUP_SOURCES_OKTA_KEYS)
-    if unknown:
-        raise HTTPException(
-            status_code=422,
-            detail=f"group_sources.okta: unknown key {unknown[0]!r}; the signing key is managed with "
-            "`agnes admin group-source okta new-key`",
-        )
-    from app.auth.group_sources import okta_config
-
-    stored = okta_config.load()
-    expected: dict[str, Any] = {
-        "enabled": stored.enabled,
-        "domain": stored.domain,
-        "client_id": stored.client_id,
-        "group_prefix": stored.group_prefix,
-        "groups": stored.groups,
-        "membership_mode": stored.membership_mode,
-    }
-    for key in sorted(okta):
-        value = okta[key]
-        if key == "enabled":
-            matches = isinstance(value, bool) and value == expected[key]
-        elif key == "groups":
-            matches = isinstance(value, list | str) and okta_config.parse_groups(value) == expected[key]
-        elif value is None or isinstance(value, str):
-            text_value = (value or "").strip()
-            matches = (text_value.lower() if key == "domain" else text_value) == expected[key]
-        else:
-            matches = False
-        if not matches:
+    for source, allowed in _GROUP_SOURCES_KEYS.items():
+        if source not in section:
+            continue
+        values = section[source]
+        if not isinstance(values, dict):
+            raise HTTPException(status_code=422, detail=f"group_sources.{source} must be a mapping")
+        unknown = sorted(set(values) - allowed)
+        if unknown:
             raise HTTPException(
                 status_code=422,
-                detail=f"group_sources.okta.{key}: change the Okta group source in the Group sources panel "
-                "or with `agnes admin group-source okta set`, `agnes admin group-source okta enable` or "
-                "`agnes admin group-source okta disable`, which test the connection before turning the source "
-                "on and remove its memberships when it is turned off",
+                detail=f"group_sources.{source}: unknown key {unknown[0]!r}; {_GROUP_SOURCES_SECRET_HINT[source]}",
             )
+        expected = _group_source_expected(source)
+        for key in sorted(values):
+            if not _group_source_value_matches(source, key, values[key], expected[key]):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"group_sources.{source}.{key}: change the group source in the Group sources panel "
+                    f"or with `agnes admin group-source {source} set`, `agnes admin group-source {source} enable` "
+                    f"or `agnes admin group-source {source} disable`, which test the connection before turning "
+                    "the source on and remove its memberships when it is turned off",
+                )
 
 
 def _apply_jira_in_force(sections: dict[str, Any]) -> None:
@@ -1952,15 +2090,26 @@ def _apply_support_env_locks(fields: dict[str, Any]) -> None:
             spec["default"] = pinned
 
 
-def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
-    """Validate the chat section patch when present.
+def _validate_upload_section(sections: dict[str, dict[str, Any]]) -> None:
+    upload = sections.get("upload")
+    if not isinstance(upload, dict):
+        return
+    limit = upload.get("local_md_max_bytes")
+    if limit is None:
+        return
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
+        raise HTTPException(status_code=422, detail="upload.local_md_max_bytes must be a positive integer")
 
-    Only the leaf whose out-of-range value the runtime silently discards; the
-    other ``chat.*`` limits document ``0`` as "disabled" and need no floor.
-    """
+
+def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
     chat = sections.get("chat")
     if not isinstance(chat, dict):
         return
+    message_cap = chat.get("max_message_chars")
+    if "max_message_chars" in chat and (
+        not isinstance(message_cap, int) or isinstance(message_cap, bool) or message_cap <= 0
+    ):
+        raise HTTPException(status_code=422, detail="chat.max_message_chars must be a positive integer")
     cap = chat.get("concurrency_per_user")
     if cap is None:
         return
@@ -2200,6 +2349,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 detail=(
                     f"extraction.stall_after_s must be between {_EXTRACTION_STALL_AFTER_MIN} and "
                     f"{_EXTRACTION_STALL_AFTER_MAX} (got {stall_after_s})"
+                ),
+            )
+
+    overdue_hours = patch.get("crawl_overdue_alert_hours")
+    if overdue_hours is not None:
+        if not isinstance(overdue_hours, int) or isinstance(overdue_hours, bool):
+            raise HTTPException(status_code=422, detail="extraction.crawl_overdue_alert_hours must be an integer")
+        if not (OVERDUE_HOURS_MIN <= overdue_hours <= OVERDUE_HOURS_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.crawl_overdue_alert_hours must be between {OVERDUE_HOURS_MIN} and "
+                    f"{OVERDUE_HOURS_MAX} (got {overdue_hours})"
                 ),
             )
 
@@ -2455,7 +2617,6 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "server",
     "auth",
     "ai",
-    "corporate_memory",
     "materialize",
     "marketplace",
     "connectors",
@@ -2491,6 +2652,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "observability",
     "data_apps",
     "query",
+    "upload",
     "agent_runtime",
     "knowledge",
     "agents",
@@ -2514,7 +2676,9 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "per selection) and artifacts.download_mode (redirect or stream) and "
         "artifacts.object_store.endpoint_url/region (how the artifact "
         "store is reached; its key pair is a separate vault secret) and "
-        "artifacts.limits.form_response_max_bytes (form answer size cap); the artifacts switch "
+        "artifacts.limits.form_response_max_bytes (form answer size cap), the three "
+        "artifacts.limits.max_filtered_* caps on reader-filtered runs and "
+        "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
     "data_apps": (
@@ -2554,6 +2718,11 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("object_store", "endpoint_url"),
         ("object_store", "region"),
         ("limits", "form_response_max_bytes"),
+        ("limits", "max_filtered_runs_per_hour"),
+        ("limits", "max_filtered_runs_per_identity_per_hour"),
+        ("limits", "max_filtered_cache_bytes_per_artifact"),
+        ("reports", "recommended_design_system"),
+        ("reports", "recommended_content_system"),
     ),
     "observability": (("otlp", "endpoint"),),
     "data_apps": (("deploy_wait_seconds",),),
@@ -2700,7 +2869,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     # the `reset_cache()` every save triggers.
     "instance": "live",  # get_experience()/get_instance_brand()/get_instance_favicon()/get_home_route() are thin get_value() wrappers, called per render
     "theme": "live",  # get_theme_css_overrides() re-reads per render
-    "ai": "live",  # every consumer (app/api/memory.py, services/corporate_memory/collector.py, services/session_processors/verification.py, src/knowledge_digests.py) calls load_instance_config().get("ai") fresh per invocation; no LLM client is cached at boot
+    "ai": "live",
     "materialize": "live",  # connectors/bigquery/extractor.py::_get_lock_ttl_seconds() re-reads get_value("materialize", "lock_ttl_seconds") on every lock acquire/sweep, not just at import
     "marketplace": "live",
     "connectors": "live",  # GET /api/connectors/params reads the overlay fresh per request (its own docstring: "editable at runtime")
@@ -2723,10 +2892,12 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "jira": "live",
     "group_sources": "live",
     "query": "live",
+    "upload": "live",
     "agent_runtime": "live",
     "knowledge": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
+    "semantic_layer": "live",
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
     "session_analysis": "live",  # every reader resolves it per call (get_session_analysis_config() / get_session_analysis_clustering_config() over get_value: the admin pages, the worker kinds, the analyst processor, and the scheduler, which re-derives its job rows every minute, services/scheduler/__main__.py::reconcile_tick, #2855), so a save that flips `enabled` or changes `interval_minutes` registers or re-times its rows within a minute with no restart. An AGNES_SESSION_ANALYSIS_* or SCHEDULER_SESSION_* environment override still needs a restart, but locks the field read-only in the editor
@@ -2737,13 +2908,16 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
-    "corporate_memory": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
-    ("corporate_memory", "confidence"): "restart",
     ("chat", "concurrency_per_user"): "live",
+    ("chat", "max_message_chars"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
+    ("chat", "sidecar_max_parts"): "live",
+    ("chat", "sidecar_continuation_streak_cap"): "live",
+    ("chat", "sidecar_progress_ttl_hours"): "live",
+    ("auth", "sso", "group_sync_enabled"): "live",
 }
 
 #: Rank used to pick the "strongest" effect among a section's baseline and
@@ -2768,7 +2942,6 @@ _SECTION_RESTART_TARGETS: dict[str, tuple[str, ...]] = {
     "auth": ("api",),
     "server": ("api", "gateway"),
     "data_source": ("scheduler", "worker"),
-    "corporate_memory": ("api", "worker"),
     "email": (),
     "telegram": (),
 }
@@ -3022,6 +3195,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     # and what keeps them out of the secret redactor via
     # `_declared_boolean_fields()`.
     "chat": {
+        "max_message_chars": {
+            "kind": "int",
+            "default": 100000,
+            "hint": "Maximum characters in one chat message. Positive integer; applies without a restart. Upload longer documents as files.",
+        },
+        "durable_turn_lease_seconds": {
+            "kind": "int",
+            "default": 120,
+            "hint": (
+                "Seconds a gateway's claim on a chat lasts when durable chat turns are on "
+                "(chat_durable_turns). Another server can take the chat only after the claim "
+                "lapses or is released. Read on every call, so a save applies without a restart."
+            ),
+        },
+        "durable_turn_retention_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Days finished chat turn records are kept when durable chat turns are on. "
+                "Older ones are deleted by the hourly sweep. Read on every call."
+            ),
+        },
         "enabled": {
             "kind": "bool",
             "default": _flag_default("chat", "enabled", False),
@@ -3125,6 +3320,66 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the cap still counts against the window. Read once at startup "
                 "— restart the app process after saving."
             ),
+        },
+        "sidecar_max_parts": {
+            "kind": "int",
+            "default": _chat_config_default("sidecar_max_parts"),
+            "hint": (
+                "Chunked delivery of an oversized document's extracted text to a "
+                "running kai-agent sandbox: parts per document before the "
+                "remainder is reported undeliverable. Trades completeness "
+                "against the LLM-billed turns a pathological upload can drive."
+            ),
+        },
+        "sidecar_continuation_streak_cap": {
+            "kind": "int",
+            "default": _chat_config_default("sidecar_continuation_streak_cap"),
+            "hint": (
+                "Consecutive automatic chunked-delivery continuation turns that "
+                "made no delivery progress (a stuck extraction, a coordination "
+                "outage) before the chain gives up and waits for the next real "
+                "message. A turn that DOES advance a cursor resets this counter, "
+                "so it never limits a document's own part count — see "
+                "sidecar_max_parts."
+            ),
+        },
+        "sidecar_progress_ttl_hours": {
+            "kind": "int",
+            "default": _chat_config_default("sidecar_progress_ttl_hours"),
+            "hint": (
+                "How long an in-flight chunked-delivery cursor survives with no "
+                "further progress before it is treated as abandoned."
+            ),
+        },
+        "pdf_conversion": {
+            "kind": "object",
+            "hint": (
+                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, OpenDocument and RTF "
+                "files are rendered to a PDF next to the original, whose text then reaches the agent. "
+                "The original is never changed. Read per call; a save applies without a restart."
+            ),
+            "fields": {
+                "max_input_bytes": {
+                    "kind": "int",
+                    "default": 48 * 1024 * 1024,
+                    "hint": "Largest upload, in bytes, that is converted. Larger files are refused.",
+                },
+                "timeout_s": {
+                    "kind": "int",
+                    "default": 120,
+                    "hint": "Seconds one conversion may run before it is stopped and reported as failed.",
+                },
+                "max_output_bytes": {
+                    "kind": "int",
+                    "default": 64 * 1024 * 1024,
+                    "hint": "Largest generated PDF, in bytes, that is kept.",
+                },
+                "max_pending_per_user": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Conversions one person may have waiting or running at once; further files wait for a later message.",
+                },
+            },
         },
         "companion_copy_stale_after_seconds": {
             "kind": "int",
@@ -3284,6 +3539,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "entra": {
+            "kind": "object",
+            "hint": (
+                "Reads each user's groups from Microsoft Graph with an app registration. Set it up in the Group "
+                "sources panel or with `agnes admin group-source entra`; the client secret lives in the vault and "
+                "is never a field here."
+            ),
+            "fields": {
+                "enabled": {"kind": "bool", "default": False, "hint": "Turned on by the panel after a passing test."},
+                "tenant_id": {"kind": "string", "default": "", "hint": "Directory (tenant) ID of the Entra tenant."},
+                "client_id": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Application (client) ID of the app registration.",
+                },
+                "group_prefix": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Only Entra groups whose mail (or display name, for a group without mail) starts with this are mirrored. Empty mirrors all.",
+                },
+            },
+        },
     },
     "jira": {
         "domain": {
@@ -3405,7 +3682,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "upload": {
+        "local_md_max_bytes": {
+            "kind": "int",
+            "default": 1_048_576,
+            "hint": (
+                "Maximum UTF-8 bytes accepted for personal CLAUDE.local.md notes. Default "
+                "1048576 (1 MiB). Larger files are skipped by agnes push with a warning. "
+                "Read on every request; a save applies without a restart."
+            ),
+        },
+    },
     "query": {
+        "timeout_s": {
+            "kind": "float",
+            "default": 600,
+            "hint": (
+                "Seconds a query sent to /api/query may execute. Default 600; a non-positive "
+                "or invalid value uses the default. Read on every request; a save applies "
+                "without a restart. Remote engine limits can be shorter."
+            ),
+        },
         "max_sql_bytes": {
             "kind": "int",
             "default": 1_048_576,
@@ -3650,6 +3947,33 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "reports": {
+            "kind": "object",
+            "hint": (
+                "What a new report starts from: the design system and the document type that are "
+                "recommended, applied when someone starts a report from the Artifact starter."
+            ),
+            "fields": {
+                "recommended_design_system": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "A design system as <slug or id>@<version>, for example brand@3. Empty means none. "
+                        "Pinned to that version when a report is created, so changing it never restyles "
+                        "existing reports. Read per call, so a save applies immediately."
+                    ),
+                },
+                "recommended_content_system": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": (
+                        "A document type as agnes/<slug>@<n> or <store item id>@<version>. Empty uses "
+                        "agnes/decision-report@1. A writing style is refused. Pinned when a report is "
+                        "created. Read per call, so a save applies immediately."
+                    ),
+                },
+            },
+        },
         "object_store": {
             "kind": "object",
             "hint": (
@@ -3688,6 +4012,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Largest answer, in bytes, a reader may send through an artifact's form "
                         "(1024 to 204800, the document-comment size cap). Read per call, so a save applies to the next answer."
+                    ),
+                },
+                "max_filtered_runs_per_hour": {
+                    "kind": "int",
+                    "default": 60,
+                    "hint": (
+                        "Filtered runs of verified-metric entries one artifact may start per hour, "
+                        "cache hits not counted. 0 disables the cap. Read per call."
+                    ),
+                },
+                "max_filtered_runs_per_identity_per_hour": {
+                    "kind": "int",
+                    "default": 300,
+                    "hint": (
+                        "Filtered runs one data identity (the artifact's backing account, or a viewer) may start "
+                        "per hour across all artifacts. 0 disables the cap. Read per call."
+                    ),
+                },
+                "max_filtered_cache_bytes_per_artifact": {
+                    "kind": "int",
+                    "default": 33554432,
+                    "hint": (
+                        "Bytes of filtered results one artifact may hold in the cache at a time; past it new "
+                        "filtered runs wait. 0 disables the cap. Read per call."
                     ),
                 },
             },
@@ -3805,6 +4153,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             },
         },
     },
+    "semantic_layer": {
+        "annotations_enabled": {
+            "kind": "bool",
+            "default": _flag_default("semantic_layer", "annotations_enabled", False),
+            "hint": "Merge approved semantic annotations into every reader of a source-owned semantic model.",
+        },
+    },
     "corporate_memory_v2": {
         "enabled": {
             "kind": "bool",
@@ -3816,10 +4171,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "analysis on. Postgres-only. Takes effect on the next extraction, no restart. "
                 "Turning it on runs session analysis over existing history once more (facet "
                 "prompt version 2), which is how signals are captured from past conversations; "
-                "turning it off again triggers no new analysis. While on, the legacy corporate "
-                "memory pipeline (CLAUDE.local.md collector, transcript verification detector, "
-                "next-action mining, memory mining) does not run, and the legacy corporate_memory "
-                "section is hidden from this page."
+                "turning it off again triggers no new analysis. While off, no corporate memory "
+                "is delivered."
             ),
         },
         "approval_policy": {
@@ -3828,16 +4181,46 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "review",
             "hint": (
                 "Who applies a memory proposal. review (default): a person decides every one. "
-                "auto: a create or update proposal is applied without a person when enough "
-                "distinct users support it, its memory check passed, it names one domain and "
-                "nothing conflicts. Retirements and conflicts always wait for a person. Memory "
-                "checks are not built yet, so auto currently applies nothing."
+                "Under auto, a create or update proposal is applied without a person only when "
+                "its memory check verified it, at least min_distinct_users people support it, it "
+                "names one domain and its audience is not narrower than everyone. Retirements and "
+                "conflicts always wait for a person."
             ),
         },
         "min_distinct_users": {
             "kind": "int",
             "default": 2,
             "hint": "Under auto: how many different users' conversations must support a proposal. Clamped 1-50.",
+        },
+        "check_daily_budget_usd": {
+            "kind": "float",
+            "default": 5.0,
+            "hint": "USD per UTC day for memory checks (drafting and check runs). 0 runs no checks, so every proposal waits for a person. Clamped 0-1000.",
+        },
+        "check_runs_per_arm": {
+            "kind": "int",
+            "default": 3,
+            "hint": "How many times each memory check runs without and with the proposal. Clamped 1-10.",
+        },
+        "check_margin": {
+            "kind": "float",
+            "default": 0.5,
+            "hint": "How much higher the pass rate with the proposal must be than without it for the proposal to count as verified. Clamped 0.1-1.0.",
+        },
+        "check_parallel_attempts": {
+            "kind": "int",
+            "default": 4,
+            "hint": "How many memory-check attempts of one proposal run at the same time. The check runner may hold this many chat sessions at once, above chat.concurrency_per_user. Clamped 1-16.",
+        },
+        "trust_upstream_approval": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Apply a note a Keboola Kai project already approved without a person. Only a create or "
+                "update of a verified memory that names exactly one domain (the memory domain tagged to "
+                "the connection) and conflicts with nothing is applied; distinct-user support and "
+                "approval_policy are not consulted. Everything else still waits for a person."
+            ),
         },
     },
     "wallet": {
@@ -4139,6 +4522,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "extraction": {
+        "image_transcription": {
+            "kind": "object",
+            "hint": "Text extraction for images uploaded to collections.",
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "image_transcription", "enabled"), True),
+                    "hint": (
+                        "On by default. Turning this off stops sending collection images to the model provider "
+                        "and leaves them pending until transcription is enabled and they are reprocessed. "
+                        "Read on every image; no restart required."
+                    ),
+                },
+            },
+        },
         "schedule": {
             "kind": "string",
             "default": "",
@@ -4164,6 +4562,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "is never silently re-clamped on the worker."
             ),
         },
+        "ooxml_max_uncompressed_mb": {
+            "kind": "int",
+            "default": 512,
+            "hint": (
+                "Largest total uncompressed size, in MiB, of every part of an Office package "
+                "(.docx/.pptx/.xlsx and their macro and template siblings, media and embeddings "
+                "included) that document conversion will open. A larger package is refused before "
+                "any parser reads it. 0 disables the check."
+            ),
+        },
+        "chat_extraction_memory_mb": {
+            "kind": "int",
+            "default": 4096,
+            "hint": (
+                "Address-space cap, in MiB, for the child process that extracts text from a "
+                "document too large to attach to a chat turn. A child that exceeds it fails and "
+                "frees its memory instead of taking the server down. 0 disables the cap, and a "
+                "negative or non-numeric value falls back to the default. An image that bundles "
+                "torch or Docling (the -rich variant) can need a higher value, or 0, because "
+                "importing them reserves a lot of address space."
+            ),
+        },
         "timeout_s": {
             "kind": "int",
             "default": 3600,
@@ -4186,6 +4606,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "in every other number this dashboard shows. Must be between 60 and 86400 "
                 "(24h). A `stalled` run can be force-cancelled from either surface — see "
                 "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel."
+            ),
+        },
+        "crawl_overdue_alert_hours": {
+            "kind": "int",
+            "default": 24,
+            "hint": (
+                "Hours a SharePoint connection may stay overdue for its scheduled crawl, with no "
+                "crawl completed since, before every admin gets an inbox item (and the alert "
+                "webhook, when notifications.alert_webhook_url is set, a message). The item is "
+                "resolved by the next completed crawl. Also raised once when SharePoint "
+                "connections exist but extraction.schedule is empty or invalid. Checked hourly; "
+                "must be between 1 and 720."
             ),
         },
         "webhook_min_interval_s": {
@@ -4415,6 +4847,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "telemetry_session_download": {
+            "kind": "bool",
+            "default": _flag_default("features", "telemetry_session_download", False),
+            "hint": (
+                "Offer Download in the Activity center for a session received over telemetry, "
+                "which has no uploaded file. The session is rebuilt as JSONL from its stored "
+                "events and served only to the person who owns it. OFF lists telemetry sessions "
+                "without a Download link. Needs a Postgres-backed instance."
+            ),
+        },
         "agent_job_durable_runs": {
             "kind": "bool",
             "default": _flag_default("features", "agent_job_durable_runs", False),
@@ -4487,6 +4929,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default since the admin cleanup — the Library's skill "
                 "builder is the supported path. A stale external button lands on the "
                 "home page rather than a publish form."
+            ),
+        },
+        "metric_governance_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "metric_governance_enabled", False),
+            "hint": (
+                "Metric governance: metric approvals and owners, the Metrics catalog "
+                "(/metric-catalog), and verified numbers from metrics in Artifacts. "
+                "OFF by default. Off: the catalog pages and the approval and owner "
+                "APIs answer 404, metric responses carry no approval block, and "
+                "metric entries in an Artifact are not published or verified."
             ),
         },
         "chat_stream_block_sealing": {
@@ -4574,17 +5027,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "console UTF-8 setup the full CLI performs."
             ),
         },
-        "artifacts_list_preview": {
-            "kind": "bool",
-            "default": _flag_default("features", "artifacts_list_preview", False),
-            "hint": (
-                "Offers every user two new artifacts lists to compare, /artifacts-preview "
-                "(a sidebar) and /artifacts-filters (search and filters): a banner on "
-                "/artifacts invites them and each page collects visits and a thumbs vote "
-                "with an optional, admin-visible comment. OFF hides the banner, both pages "
-                "and the feedback API. Requires artifacts and the Postgres app-state backend."
-            ),
-        },
         "issue_reports_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "issue_reports_enabled", False),
@@ -4613,6 +5055,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "started after the change; no effect on the docker provider."
             ),
         },
+        "chat_durable_turns": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_durable_turns", False),
+            "hint": (
+                "Record each web chat turn and which server runs each conversation, so a restart "
+                "or a lost server ends a running answer as interrupted instead of leaving it "
+                "spinning. OFF by default. Needs a Postgres-backed instance. A deploy then ends "
+                "running answers instead of pausing them."
+            ),
+        },
         "chat_user_memory": {
             "kind": "bool",
             "default": _flag_default("features", "chat_user_memory", False),
@@ -4625,8 +5077,41 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "using them."
             ),
         },
+        "chat_pdf_conversion": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_pdf_conversion", True),
+            "hint": (
+                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, "
+                "OpenDocument and RTF files are rendered to a PDF next to the original, "
+                "whose text then reaches the agent. ON by default. Turning it off leaves "
+                "unreadable uploads with the plain export-as-PDF advice. The limits live "
+                "under chat.pdf_conversion."
+            ),
+        },
     },
     "mcp": {
+        "oauth_redirect_uri_allowlist": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Full list of allowed redirect-URI prefixes. Absent = built-in list; "
+                "setting it replaces the built-in list. Loopback (127.0.0.1, ::1, "
+                "localhost, any port) is always allowed. Entries ending in / allow "
+                "paths with that prefix; other entries match an exact path. Defaults: "
+                "https://claude.ai/api/mcp/auth_callback, "
+                "https://claude.com/api/mcp/auth_callback, "
+                "claude://claude.ai/mcp-auth-callback/, https://vscode.dev/redirect, "
+                "https://insiders.vscode.dev/redirect, "
+                "https://chatgpt.com/connector_platform_oauth_redirect, "
+                "https://chatgpt.com/connector/oauth/, "
+                "https://www.cursor.com/agents/mcp/oauth/callback, "
+                "cursor://anysphere.cursor-mcp/oauth/, "
+                "https://antigravity.google/oauth-callback, "
+                "https://oauth.cloud.google.com/callback, "
+                "https://vertexaisearch.cloud.google.com/oauth-redirect."
+            ),
+        },
         "allow_query_param_token": {
             "kind": "bool",
             "default": _flag_default("mcp", "allow_query_param_token", False),
@@ -5309,6 +5794,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "sso": {
+            "kind": "object",
+            "hint": (
+                "External SSO sign-in, Microsoft Entra ID preset: mirror the signed-in "
+                "user's Entra ID group memberships into the same entra:<object id> "
+                "groups on every SSO sign-in. See docs/auth-sso-entra.md."
+            ),
+            "fields": {
+                "group_sync_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("auth", "sso", "group_sync_enabled"), False),
+                    "hint": (
+                        "Off by default. Applies from the next sign-in, no restart: the "
+                        "sign-in then asks for the delegated Graph permission "
+                        "GroupMember.Read.All, so the customer's Entra admin must add it "
+                        "to the app registration and grant admin consent first, or Entra "
+                        "refuses the sign-in."
+                    ),
+                },
+            },
+        },
     },
     "ai": {
         "vertex": {
@@ -5360,306 +5866,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "fallback. auto=all three layers including prompt-based JSON (most "
                 "compatible, least strict)."
             ),
-        },
-    },
-    # corporate_memory governance — optional. When the section is missing
-    # from instance.yaml the system runs in legacy democratic-wiki mode
-    # (no admin review). Schema mirrors config/instance.yaml.example
-    # lines 224-317; renderer handles arbitrary depth + arrays + maps.
-    "corporate_memory": {
-        "distribution_mode": {
-            "kind": "select",
-            "options": ["mandatory_only", "admin_curated", "hybrid"],
-            "default": "hybrid",
-            "hint": (
-                "How OPTIONAL (approved, non-required) items reach a user's "
-                "bundle/sync. Required (mandatory) items always reach their "
-                "target audience in every mode — this only ever narrows the "
-                "optional channel. mandatory_only / admin_curated = no "
-                "optional channel at all (admin_curated's voting is a "
-                "feedback signal for admins, not a distribution trigger); "
-                "hybrid = default — an approved item also reaches a caller "
-                "who has personally upvoted it. Enforced at "
-                "GET /api/memory/bundle, the per-domain markdown `agnes pull` "
-                "writes, and the sync-manifest md5 — all three call the same "
-                "predicate (select_distributable_items in app/api/memory.py)."
-            ),
-        },
-        "approval_mode": {
-            "kind": "select",
-            "options": ["review_queue", "auto_publish", "threshold"],
-            "default": "review_queue",
-            "hint": (
-                "How AI-extracted items enter the system. review_queue = admin "
-                "approval required (default); auto_publish = live immediately; "
-                "threshold = high-confidence auto, low-confidence to queue."
-            ),
-        },
-        "auto_publish_min_confidence": {
-            "kind": "float",
-            "default": 0.80,
-            "hint": (
-                "Only used when approval_mode='threshold'. Items with a "
-                "confidence score >= this auto-publish; below it, they go "
-                "to the review queue. Compare against "
-                "corporate_memory.confidence.base to pick a realistic cutoff "
-                "per source type — the default (0.80) is above every "
-                "un-tuned base score, so threshold behaves like "
-                "review_queue until you tune one or the other."
-            ),
-        },
-        "review_period_months": {
-            "kind": "int",
-            "default": 6,
-            "hint": (
-                "How often approved/mandatory items are flagged for "
-                "re-review (months). Not yet wired — no scheduled "
-                "job reads this value or moves items to an expired state "
-                "yet; real item expiry is a standalone future feature."
-            ),
-        },
-        "notify_on_new_items": {
-            "kind": "bool",
-            "default": True,
-            "hint": "Send every admin a Notifications item for each new Corporate Memory item that waits for review.",
-        },
-        "sources": {
-            "kind": "object",
-            "hint": ("Knowledge-source ingestion. Each source has its own enabled flag + base confidence."),
-            "fields": {
-                "claude_local_md": {
-                    "kind": "object",
-                    "hint": (
-                        "Live: read fresh on every scheduled/manual "
-                        "collector run — false skips the whole run (no LLM "
-                        "call). confidence_base was removed — it was "
-                        "never read; items are always scored from "
-                        "corporate_memory.confidence.base['claude_local_md'] "
-                        "below."
-                    ),
-                    "fields": {
-                        "enabled": {
-                            "kind": "bool",
-                            "default": True,
-                            "hint": "Live — false disables the nightly CLAUDE.local.md collection run entirely.",
-                        },
-                    },
-                },
-                "session_transcripts": {
-                    "kind": "object",
-                    "fields": {
-                        "enabled": {
-                            "kind": "bool",
-                            "default": True,
-                            "hint": (
-                                "Live: read fresh on every verification-processor "
-                                "run (every cadence_minutes=15) — false skips "
-                                "session-transcript extraction entirely for that "
-                                "run. No restart needed."
-                            ),
-                        },
-                        "max_turns_per_session": {
-                            "kind": "int",
-                            "default": 100,
-                            "hint": (
-                                "Live: the per-session transcript "
-                                "truncation window, read fresh on every run. "
-                                "Falls back to the built-in default (100) when "
-                                "unset or not a positive integer."
-                            ),
-                        },
-                        "detection_types": {
-                            "kind": "array",
-                            "item_kind": "string",
-                            "default": [
-                                "correction",
-                                "confirmation",
-                                "unprompted_definition",
-                            ],
-                            "hint": (
-                                "Live: read fresh on every verification-processor "
-                                "run. Extracted items whose detection_type is not "
-                                "in this list are dropped before dedup/insert. No "
-                                "restart needed."
-                            ),
-                        },
-                    },
-                },
-            },
-        },
-        "extraction": {
-            "kind": "object",
-            "hint": (
-                "Mixed status: model and sensitivity_check are live; "
-                "contradiction_check is still not wired (see its own hint)."
-            ),
-            "fields": {
-                "model": {
-                    "kind": "string",
-                    "default": "claude-haiku-4-5-20251001",
-                    "hint": (
-                        "Live — overrides the top-level ai.model for "
-                        "BOTH extraction paths (collector + verification "
-                        "processor), same pattern as extraction.facts.model "
-                        "elsewhere in this schema. Unset falls back to "
-                        "whichever model the ai: block configures; only the "
-                        "model changes, credentials/provider stay shared."
-                    ),
-                },
-                "sensitivity_check": {
-                    "kind": "bool",
-                    "default": True,
-                    "hint": (
-                        "Live, collector path only — false skips the "
-                        "per-item LLM safety check (a cost switch; the item "
-                        "is still added, just not LLM-vetted). The "
-                        "session-transcript path has no equivalent check to "
-                        "gate."
-                    ),
-                },
-                "contradiction_check": {
-                    "kind": "bool",
-                    "default": True,
-                    "hint": (
-                        "Not yet wired — contradiction_module."
-                        "detect_and_record() runs unconditionally on the "
-                        "session-transcript path today; the collector runs "
-                        "no contradiction check at all. Tracked together "
-                        "with contradiction_detection.enabled/max_candidates "
-                        "below — one future pass, not two."
-                    ),
-                },
-            },
-        },
-        "confidence": {
-            "kind": "object",
-            "hint": "Confidence scoring + decay rules.",
-            "fields": {
-                "base": {
-                    "kind": "map",
-                    "key_kind": "string",
-                    "value_kind": "float",
-                    "default": {
-                        "user_verification.correction": 0.90,
-                        "user_verification.unprompted_definition": 0.90,
-                        "user_verification.confirmation": 0.60,
-                        "admin_mandate": 1.00,
-                        "claude_local_md": 0.50,
-                        "session_transcript": 0.50,
-                    },
-                    "hint": (
-                        "Base score per source/detection. Keys are 'source_type' "
-                        "or 'source_type.detection_type' (the dot is data, not "
-                        "nesting)."
-                    ),
-                },
-                "modifiers": {
-                    # map<string, map<string, float>>. The renderer's structured
-                    # editor for "map of objects with declared subfields" is a
-                    # TODO (see admin_server_config.html); for now this falls
-                    # back to a JSON textarea — admins editing it see the
-                    # schema doc inline via the hint.
-                    "kind": "map",
-                    "key_kind": "string",
-                    "value_kind": "object",
-                    "value_fields": {},  # signals the JSON-textarea fallback
-                    "hint": (
-                        "Per-key modifier step sizes applied to base when "
-                        "optional signals are present (3-level dotted paths). "
-                        "Edit as a JSON object — outer keys mirror confidence.base "
-                        "keys; inner objects map signal name to bonus float."
-                    ),
-                },
-                "decay": {
-                    "kind": "object",
-                    "fields": {
-                        "mode": {
-                            "kind": "select",
-                            "options": ["linear", "exponential"],
-                            "default": "exponential",
-                        },
-                        "half_life_months": {
-                            "kind": "int",
-                            "default": 12,
-                            "hint": "Used when mode=exponential.",
-                        },
-                        "decay_rate_monthly": {
-                            "kind": "float",
-                            "default": 0.02,
-                            "hint": "Used when mode=linear.",
-                        },
-                        "floor": {
-                            "kind": "map",
-                            "key_kind": "string",
-                            "value_kind": "float",
-                            "default": {
-                                "admin_mandate": 0.50,
-                                "user_verification": 0.40,
-                                "default": 0.0,
-                            },
-                            "hint": ("Per-source minimum confidence — items never decay below this floor."),
-                        },
-                    },
-                },
-            },
-        },
-        "contradiction_detection": {
-            "kind": "object",
-            "hint": (
-                "Not yet wired — see extraction.contradiction_check's "
-                "hint above; this is the other half of the same unwired knob."
-            ),
-            "fields": {
-                "enabled": {"kind": "bool", "default": True},
-                "max_candidates": {
-                    "kind": "int",
-                    "default": 10,
-                    "hint": "Max contradiction candidates to evaluate per new item.",
-                },
-            },
-        },
-        "entity_resolution": {
-            "kind": "object",
-            "hint": (
-                "Not yet wired: no extraction or resolution path "
-                "reads this section yet — entity names are extracted "
-                "freeform per item (services/verification_detector/schemas.py "
-                "`entities`), not matched against this vocabulary."
-            ),
-            "fields": {
-                "enabled": {"kind": "bool", "default": True},
-                "entities": {
-                    "kind": "map",
-                    "key_kind": "string",
-                    "value_kind": "array",
-                    "value_item_kind": "string",
-                    "default": {
-                        "metrics": ["churn", "MRR", "ARR", "NPS", "CAC", "LTV"],
-                        "products": ["Platform", "API", "Dashboard"],
-                    },
-                    "hint": ("Domain-entity vocabulary. Key = domain category; value = canonical names list."),
-                },
-            },
-        },
-        "domain_owners": {
-            "kind": "map",
-            "key_kind": "string",
-            "value_kind": "array",
-            "value_item_kind": "string",
-            "hint": ("Per-domain admin emails. Key = domain name; value = email list."),
-        },
-        "domains": {
-            "kind": "array",
-            "item_kind": "string",
-            "default": [
-                "finance",
-                "engineering",
-                "product",
-                "data",
-                "operations",
-                "infrastructure",
-            ],
-            "hint": ("Knowledge domains analysts can target. Each must match a key in domain_owners."),
         },
     },
     # materialize — file-lock TTL for the concurrent-materialize safety net.
@@ -6535,9 +6741,10 @@ def _known_fields_resolved() -> dict:
     """
     import copy
 
-    from app.instance_config import preset_flag_default, preset_knob_default
+    from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS, preset_flag_default, preset_knob_default
 
     fields = copy.deepcopy(_KNOWN_FIELDS)
+    fields["mcp"]["oauth_redirect_uri_allowlist"]["default"] = list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
     fields["features"]["stack_auto_membership"]["default"] = preset_flag_default("stack_auto_membership")
     fields["instance"]["theme"]["default"] = preset_knob_default("theme")
     # Same one-tier-up failure for the Keboola multi-project mode: the
@@ -6805,14 +7012,6 @@ def _chat_flag_runtime_view(flag) -> tuple:
     return effective, ("config" if has_key else "default")
 
 
-def _visible_server_config_sections() -> list[str]:
-    from app.instance_config import legacy_corporate_memory_enabled
-
-    if legacy_corporate_memory_enabled():
-        return list(_EDITABLE_SECTIONS)
-    return [section for section in _EDITABLE_SECTIONS if section != "corporate_memory"]
-
-
 @router.get("/server-config")
 async def get_server_config(
     user: dict = Depends(require_admin),
@@ -6830,7 +7029,7 @@ async def get_server_config(
     # Surface every editable section so the UI renders them even when the
     # file omits them — operator can populate from scratch without manual
     # JSON edits.
-    visible_sections = _visible_server_config_sections()
+    visible_sections = list(_EDITABLE_SECTIONS)
     sections = {section: _project_partial_section(section, redacted.get(section, {})) for section in visible_sections}
     # Always surface the optional BQ knobs so the operator sees them in the
     # UI's JSON editor instead of having to know they exist (Phase J).
@@ -6940,6 +7139,99 @@ async def get_server_config_overlay(
         "editable_sections": list(_EDITABLE_SECTIONS),
         "omitted_keys": sorted(omitted),
     }
+
+
+@router.get("/server-config/settings", response_model=ServerConfigSettingsResponse)
+async def get_server_config_settings(
+    user: dict = Depends(require_admin),
+) -> ServerConfigSettingsResponse:
+    """Every setting of the redesigned server-config page as one typed list.
+
+    Presentation comes from ``app.api.server_config_layout``; value, source,
+    env locks, effect and danger come from the same registry and helpers the
+    ``GET /server-config`` editor uses. Secret values are never returned.
+    """
+    from app.api.server_config_settings import build_settings_response
+
+    response = await run_in_threadpool(build_settings_response)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "settings"},
+    )
+    return response
+
+
+@router.get("/server-config/overview", response_model=ServerConfigOverviewResponse)
+async def get_server_config_overview(
+    user: dict = Depends(require_admin),
+) -> ServerConfigOverviewResponse:
+    """What needs attention, one status line per area, setup progress and
+    settings still waiting for a restart: the redesigned page's home view.
+
+    Every item comes from a real check (sign-in domains, AI key, email relay,
+    chat key, connected sources) or the audit log; nothing is sampled.
+    """
+    from app.api.server_config_overview import build_overview_response
+
+    response = await run_in_threadpool(build_overview_response)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "overview"},
+    )
+    return response
+
+
+@router.get("/server-config/connection-tests", response_model=ConnectionTestsResponse)
+async def get_connection_tests(user: dict = Depends(require_admin)) -> ConnectionTestsResponse:
+    """The latest recorded test of each connection on the redesigned page, so a
+    card can say "Working, checked 2 days ago" after a reload."""
+    from app.api.server_config_overview import build_connection_tests_response
+
+    response = await run_in_threadpool(build_connection_tests_response)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "connection_tests"},
+    )
+    return response
+
+
+@router.post("/server-config/connection-tests", response_model=ConnectionTestResult, status_code=201)
+async def post_connection_test(body: ConnectionTestRecord, user: dict = Depends(require_admin)) -> ConnectionTestResult:
+    """Record the result of a connection test run from the page (audited as
+    ``connection.test``; the plain result only, never a key)."""
+    from app.api.server_config_overview import record_connection_test
+
+    return await run_in_threadpool(record_connection_test, body, user)
+
+
+@router.get("/server-config/history", response_model=ServerConfigHistoryResponse)
+async def get_server_config_history(
+    area: str | None = Query(None, description="Only changes that touched this area"),
+    limit: int = Query(50, ge=1, le=200),
+    user: dict = Depends(require_admin),
+) -> ServerConfigHistoryResponse:
+    """Plain-language list of recent configuration changes, newest first.
+
+    Read from the audit log: settings saves (with layout labels and readable
+    values, secrets only as "updated") and the secret / connection actions of
+    the hand-built cards.
+    """
+    from app.api.server_config_overview import build_history_response
+
+    response = await run_in_threadpool(build_history_response, area, limit)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "history", "area": area},
+    )
+    return response
 
 
 def _write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]]) -> None:
@@ -7113,7 +7405,7 @@ def _gate_bigquery_data_project(before: dict, prospective: dict, *, leased: bool
     )
 
 
-@router.post("/server-config")
+@router.post("/server-config", response_model=ServerConfigUpdateResponse)
 def update_server_config(
     request: ServerConfigUpdateRequest,
     background: BackgroundTasks,
@@ -7196,6 +7488,7 @@ def update_server_config(
     # lower, so storing it would leave the panel and the enforcement
     # disagreeing with nothing on screen to explain it.
     _validate_chat_section(request.sections)
+    _validate_upload_section(request.sections)
 
     _validate_retention_section(request.sections)
 
@@ -7220,6 +7513,7 @@ def update_server_config(
     # through. After the scrub the sentinel key is gone, so the merge with the
     # current overlay sees the real stored value (Devin review on #1288).
     _validate_auth_providers_in_patch(scrubbed_sections)
+    _inherit_default_mcp_redirect_allowlist(scrubbed_sections)
 
     # A `*_env` field names a server environment variable; refuse one whose
     # reader would not resolve it, so the pair (name, destination host) this
@@ -7245,6 +7539,7 @@ def update_server_config(
     _validate_voice_switchboard_number(scrubbed_sections)
     _validate_agents_section(scrubbed_sections)
     _validate_wallet_section(scrubbed_sections)
+    _validate_artifacts_reports_refs(scrubbed_sections, user)
     _probe_artifacts_code_review_model(scrubbed_sections, user)
 
     # Serialize read-modify-write across concurrent admin saves. Without the
@@ -12374,11 +12669,50 @@ def update_table(
 
     invalidate_for_table(table_id)
 
-    return {
+    response: dict[str, Any] = {
         "id": table_id,
         "updated": list(updates.keys()),
         **_enforcement_mode_fields(table_registry_repo().get(table_id)),
     }
+    if _policy_body_written and _final_access_policy_sql and _final_access_policy_sql.strip():
+        response.update(_data_app_share_warning_fields(table_id, user.get("id")))
+    return response
+
+
+def _data_app_share_warning_fields(table_id: str, user_id: str | None) -> dict[str, Any]:
+    from src.data_apps.packages import broad_share_risks_for_table
+
+    try:
+        risks = broad_share_risks_for_table(table_id)
+    except Exception:
+        logger.warning("data app share-risk lookup failed for table %s", table_id, exc_info=True)
+        return {"data_app_share_check": "failed"}
+    if not risks:
+        return {}
+    for risk in risks:
+        log_safe(
+            user_id=user_id,
+            action="data_app.broad_share_risk_on_policy",
+            resource=f"data_app:{risk['slug']}",
+            params={
+                "table_id": table_id,
+                "kind": risk["kind"],
+                "package_ids": risk["package_ids"],
+                "group_ids": risk["group_ids"],
+            },
+        )
+    hints = []
+    if any(risk["kind"] == "hosted" for risk in risks):
+        hints.append(
+            "The hosted data apps listed run in owner data identity, so every viewer sees the owner's "
+            "policy-filtered rows; switch them to data_identity='viewer' or unshare them."
+        )
+    if any(risk["kind"] == "linked" for risk in risks):
+        hints.append(
+            "The linked apps listed run outside Agnes: what each viewer sees depends on the identity the app "
+            "itself queries Agnes with, so check how it authenticates."
+        )
+    return {"data_app_share_warnings": risks, "hint": " ".join(hints)}
 
 
 class PolicyPreviewRequest(BaseModel):
@@ -14762,11 +15096,6 @@ def configure_instance(
         elif request.data_source == "bigquery":
             overlay["data_source"]["bigquery"] = _configured_bigquery_block(request)
 
-        # Seed an ai: block on first-time setup so LLM-driven services
-        # (corporate_memory, verification_detector) can boot without manual
-        # YAML editing. Only inserts when the overlay has no ai: yet AND an
-        # appropriate env var is present — never overwrites operator config,
-        # never writes a placeholder block (#176).
         if "ai" not in overlay:
             anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
             llm_key = os.environ.get("LLM_API_KEY", "").strip()
@@ -15312,11 +15641,6 @@ def run_session_collector(
     try:
         rc, stats = collector.run(dry_run=False, verbose=False)
     except Exception as e:
-        # Mirror run_verification_detector / run_corporate_memory
-        # (#179 review): capture any unhandled error so audit_log +
-        # /admin/scheduler-runs reflect the failure. Re-raised below
-        # after audit. Filesystem permission, OSError on /home walking,
-        # etc. are realistic failure modes worth surfacing.
         job_error = e
 
     audit_params: dict = {"rc": rc, **stats}
@@ -15476,65 +15800,6 @@ def run_session_processor(
         raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])
 
     return {"ok": stats.get("errors", 0) == 0, "details": stats}
-
-
-@router.post("/run-corporate-memory")
-def run_corporate_memory(
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Trigger the corporate-memory catalog refresh from the scheduler.
-
-    Reads all CLAUDE.local.md files, sends them through the LLM with the
-    existing catalog, and writes an updated catalog to knowledge.json.
-    """
-    from services.corporate_memory.collector import collect_all
-
-    # Fail-fast (#176): collect_all raises ValueError when no ai: block AND
-    # no env keys are present. Surface the actionable factory message in a
-    # 500 instead of letting it crash the request anonymously.
-    stats: dict = {}
-    job_error: Exception | None = None
-    try:
-        stats = collect_all(dry_run=False)
-    except ValueError as e:
-        # Already-translated misconfiguration → 500 with actionable message
-        # but no audit row (the request never reached the LLM stage).
-        raise HTTPException(status_code=500, detail=str(e))
-    except Exception as e:
-        # Mirror run_verification_detector (#179 review): capture any other
-        # unhandled error so audit_log + /admin/scheduler-runs reflect the
-        # failure. Re-raised below after audit.
-        job_error = e
-
-    audit_params: dict = {
-        "items_new": stats.get("items_new", 0),
-        "items_filtered": stats.get("items_filtered", 0),
-        "items_duplicate_skipped": stats.get("items_duplicate_skipped", 0),
-        "items_db_inserted": stats.get("items_db_inserted", 0),
-        "items_db_updated": stats.get("items_db_updated", 0),
-        "items_db_errors": stats.get("items_db_errors", 0),
-        "errors": len(stats.get("errors", [])),
-        "skipped": stats.get("skipped", False),
-    }
-    if job_error is not None:
-        audit_params["unhandled_error"] = f"{type(job_error).__name__}: {job_error}"
-
-    audit_repo().log(
-        user_id=user.get("id"),
-        client_kind=client_kind_from_user(user),
-        action="run_corporate_memory",
-        resource="job:corporate-memory",
-        params=audit_params,
-    )
-
-    if job_error is not None:
-        raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])
-
-    return {
-        "ok": not stats.get("errors") and stats.get("items_db_errors", 0) == 0,
-        "details": stats,
-    }
 
 
 @router.post("/run-knowledge-packaging", status_code=202)
@@ -15698,9 +15963,6 @@ def run_knowledge_digests(
     try:
         summary = run_digest_pass()
     except Exception as e:
-        # Mirror run_knowledge_packaging / run_corporate_memory: capture any
-        # unhandled error so audit_log + /admin/scheduler-runs reflect the
-        # failure. Re-raised below after audit.
         job_error = e
 
     audit_params: dict = {
@@ -15724,77 +15986,6 @@ def run_knowledge_digests(
         raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])
 
     return {"ok": not summary.get("errors"), "details": summary}
-
-
-@router.post("/run-knowledge-migration")
-def run_knowledge_migration(
-    user: dict = Depends(require_admin),
-):
-    """Retroactively import knowledge items from knowledge.json into the DB.
-
-    One-time migration for instances where collect_all() ran before v0.71.60
-    (which added the DB sync step). Idempotent — items already in the DB are
-    skipped. Remove this endpoint after all instances have been migrated.
-    """
-    data_dir = Path(os.environ.get("DATA_DIR", "./data"))
-    knowledge_file = data_dir / "corporate-memory" / "knowledge.json"
-
-    try:
-        knowledge_data = json.loads(knowledge_file.read_text())
-    except FileNotFoundError:
-        knowledge_data = []
-    except (json.JSONDecodeError, OSError) as e:
-        raise HTTPException(status_code=500, detail=f"Failed to read knowledge.json: {e}")
-
-    if isinstance(knowledge_data, dict) and "items" in knowledge_data:
-        knowledge_data = list(knowledge_data["items"].values())
-    elif not isinstance(knowledge_data, list):
-        raise HTTPException(status_code=500, detail="knowledge.json has unexpected format")
-
-    count = 0
-    repo = knowledge_repo()
-    for item in knowledge_data:
-        if not isinstance(item, dict):
-            continue
-        item_id = item.get("id", "")
-        if not item_id:
-            continue
-        if repo.get_by_id(item_id):
-            continue
-        # Validate domain slug before INSERT to avoid a partial commit: create()
-        # does the INSERT first, then resolves the slug; if the slug is unknown
-        # it raises ValueError after the row is already committed, leaving an
-        # orphaned item that can never be re-migrated. Resolve upfront instead.
-        domain_slug = item.get("domain")
-        if domain_slug and not repo._resolve_domain_slug(domain_slug):
-            domain_slug = None
-        repo.create(
-            id=item_id,
-            title=item.get("title", ""),
-            content=item.get("content", ""),
-            category=item.get("category", ""),
-            source_user=item.get("source_user"),
-            tags=item.get("tags"),
-            status=item.get("status", "pending"),
-            confidence=item.get("confidence"),
-            domain=domain_slug,
-            entities=item.get("entities"),
-            source_type=item.get("source_type", "claude_local_md"),
-            source_ref=item.get("source_ref"),
-            sensitivity=item.get("sensitivity", "internal"),
-            is_personal=item.get("is_personal", False),
-        )
-        count += 1
-
-    audit_repo().log(
-        user_id=user.get("id"),
-        client_kind=client_kind_from_user(user),
-        action="run_knowledge_migration",
-        resource="job:knowledge-migration",
-        params={"knowledge_imported": count},
-    )
-
-    return {"ok": True, "knowledge_imported": count}
 
 
 # ---------------------------------------------------------------------------
@@ -15847,12 +16038,6 @@ def run_jira_sla_poll(
         )
         return {"status": "skipped", "reason": "jira_not_configured", "detail": str(e)}
     except Exception as e:
-        # Mirror run_corporate_memory: capture any other unhandled error so
-        # audit_log + /admin/scheduler-runs reflect the failure. Re-raised
-        # below after the audit row is written. Without this branch, a
-        # network timeout / DuckDB lock / JSON-parse failure here would
-        # 500 silently — operator wouldn't see the failure in the
-        # scheduler-runs surface.
         job_error = e
 
     audit_params: dict = {
@@ -15924,11 +16109,6 @@ def run_jira_consistency_check(
             dry_run=False,
         )
     except Exception as e:
-        # Mirror run_corporate_memory: capture any unhandled error so
-        # audit_log + /admin/scheduler-runs reflect the failure. Re-raised
-        # below after the audit row is written. Without this branch a Jira
-        # API outage or DuckDB lock during the parquet compare would 500
-        # silently — operator wouldn't see the failure in scheduler-runs.
         job_error = e
 
     audit_params: dict = {

@@ -30,7 +30,7 @@ import json
 import random
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List
+from typing import Any, Dict, Iterable, List, Sequence
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -140,6 +140,17 @@ class SharepointCrawlItemsPgRepository:
                     out["empty_items"][stable_id] = empty
         return out
 
+    def has_ctag(self, connection_id: str, kinds: Sequence[str], stable_id: str, ctag: str) -> bool:
+        if not kinds:
+            return False
+        stmt = sa.text(
+            "SELECT 1 FROM sharepoint_crawl_items "
+            "WHERE connection_id = :cid AND kind IN :kinds AND stable_id = :sid AND ctag = :ctag LIMIT 1"
+        ).bindparams(sa.bindparam("kinds", expanding=True))
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt, {"cid": connection_id, "kinds": list(kinds), "sid": stable_id, "ctag": ctag})
+            return row.first() is not None
+
     def counts(self, connection_id: str, kind: str) -> Dict[str, int]:
         """``{"failed_items_count", "empty_items_count"}`` — the SIZE of
         the two backlogs, without decoding any row's JSON — the "Retry
@@ -167,6 +178,28 @@ class SharepointCrawlItemsPgRepository:
             "failed_items_count": int(row["failed_items_count"] or 0),
             "empty_items_count": int(row["empty_items_count"] or 0),
         }
+
+    def distinct_ctag_count(self, connection_id: str, kinds: Iterable[str]) -> int:
+        """How many DISTINCT files hold a cTag in any of ``kinds``, in one
+        query, without decoding a row's JSON. The shard planner's per-scope
+        size signal (#2954): a scope's targets' ``crawl:<state_key>`` rows
+        count what the crawler has actually ingested under it, whatever
+        collection the files landed in and however their paths are shaped.
+        Distinct, because a file can sit in two of a scope's rows at once —
+        a retired packed target's row and the root row its state was merged
+        into on re-plan — and must be counted once."""
+        wanted = sorted({str(k) for k in kinds})
+        if not wanted:
+            return 0
+        with self._engine.connect() as conn:
+            n = conn.execute(
+                sa.text(
+                    "SELECT count(DISTINCT stable_id) FROM sharepoint_crawl_items "
+                    "WHERE connection_id = :cid AND kind = ANY(:kinds) AND ctag IS NOT NULL"
+                ),
+                {"cid": connection_id, "kinds": wanted},
+            ).scalar()
+        return int(n or 0)
 
     def apply_delta(
         self,

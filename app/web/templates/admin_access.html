@@ -281,7 +281,7 @@
     color: var(--ds-text-primary); text-align: left;
   }
   .ax-menu button:hover, .ax-menu button:focus-visible {
-    background: var(--ds-accent-info-bg); border-color: var(--ds-accent-info-line); outline: none;
+    background: var(--ds-state-hover); border-color: var(--ds-accent-info-line); outline: none;
   }
   .ax-menu button.danger { color: var(--ds-accent-danger-ink); }
   .ax-menu button.danger:hover, .ax-menu button.danger:focus-visible {
@@ -1018,15 +1018,9 @@
     font-size: 11px; color: var(--ds-text-muted);
   }
 
-  /* Specificity note: the winning rule is `[data-theme="paper"] .data-table
-     th` in paper-skin.css — an attribute selector, so a plain class chain
-     cannot reach it. Scoped on `[data-theme]` (any theme, not just paper) so
-     this holds in every palette. The column header must NOT land on
-     11px/700: that is the family label's treatment, and the two reading as
-     one level is the collision this pass exists to remove. */
   [data-theme] table.ax-rows thead th {
-    font-size: 10px; font-weight: 600; letter-spacing: .1em;
-    text-transform: uppercase; color: var(--ds-text-muted);
+    font-size: 12px; font-weight: 500;
+    color: var(--ds-text-muted);
     padding-bottom: 6px; white-space: nowrap;
   }
   .ax-rows td { vertical-align: middle; }
@@ -2285,21 +2279,6 @@
   .ax-onebar .fbar__search input:focus { background: var(--ds-surface); border-color: var(--ds-primary); }
   .ax-onebar .fbar__search svg { left: 9px; width: 15px; height: 15px; }
 
-  .ax-onebar .fbar-filter__btn {
-    height: 32px; padding: 0 9px; font-size: 12.5px; font-weight: 500;
-    color: var(--ds-text-secondary); background: transparent; border-color: transparent;
-  }
-  .ax-onebar .fbar-filter__btn:hover {
-    color: var(--ds-text-primary);
-    background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent);
-    border-color: transparent;
-  }
-  .ax-onebar .fbar-filter__btn.is-on {
-    color: var(--ds-primary); background: var(--ds-primary-light); border-color: transparent;
-  }
-  .ax-onebar .fbar-filter__btn svg { width: 14px; height: 14px; }
-  .ax-onebar .fbar-filter__n { min-width: 16px; height: 16px; font-size: 10.5px; }
-
   /* Band and column header to the Library's measurements: a 41px band, and a
      header that is filled, 10.5px/700, on the same 16px gutter as its rows. */
   .ax-fam__hd .fbar-grouptoggle { padding: 10px 16px; }
@@ -2838,7 +2817,7 @@
         <button type="button" class="fbar-filter__btn" id="ax-filter-btn" aria-haspopup="true" aria-expanded="false">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>
           Filter
-          <span class="fbar-filter__n" id="ax-filter-n" hidden>0</span>
+          <span class="fbar-filter__n" id="ax-filter-n" hidden></span>
         </button>
         <div class="fbar-menu fbar-menu--cats" id="ax-filter-menu" role="menu" aria-label="Filter this list" hidden></div>
       </div>

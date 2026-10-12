@@ -12,6 +12,7 @@ class GenerationLedger(logging.Handler):
         super().__init__(level=logging.INFO)
         self._lock = threading.Lock()
         self.by_purpose: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+        self.total_usd = 0.0
 
     def emit(self, record: logging.LogRecord) -> None:
         if record.getMessage() != "llm generation":
@@ -20,7 +21,9 @@ class GenerationLedger(logging.Handler):
         with self._lock:
             row = self.by_purpose[purpose]
             row["calls"] += 1
-            row["cost_usd"] += float(getattr(record, "cost_usd", None) or 0.0)
+            call_cost = float(getattr(record, "cost_usd", None) or 0.0)
+            row["cost_usd"] += call_cost
+            self.total_usd += call_cost
             for kind in _TOKEN_KINDS:
                 row[kind] += int(getattr(record, kind, None) or 0)
 

@@ -11,6 +11,7 @@ c4d2d21de9e630cfe45f4f1c80c769b87aacd0920502f0c7ccf4657fcf6d69f7  .agents/skills
 8861c0a845553650f0eba54f92aeceb05c71ac7253996de774ac10495da6817d  .agents/skills/remote-table-support/SKILL.md
 d97ba0c13345567098a0058bb8db7dc3fc116c201bca798caa0c76c8b5c3a8e9  .agents/skills/semantic-layer/SKILL.md
 2c6342a36822352676a2c21f01a643c43ebfe85b1e69efff396c227668efa652  .agents/skills/session-facet-analysis/SKILL.md
+9190a52bd588ded00637d9790410c78beedbfe57ae878265e91597656cc3c921  .agents/skills/ux-principles/SKILL.md
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/agnes-product-news/agents/openai.yaml
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/agnes-rc-regression/agents/openai.yaml
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/agnes-test-review/agents/openai.yaml

@@ -224,7 +224,7 @@ def load_instance_config(*, strict: bool = False) -> dict:
     Resolution:
     1. Static base: ``CONFIG_DIR/instance.yaml`` via ``config.loader``
        (the source of truth for sections the editor doesn't expose —
-       ``datasets``, ``corporate_memory``, etc.).
+       ``datasets``, etc.).
     2. Overlay patch: ``DATA_DIR/state/instance.yaml`` (written by
        ``/api/admin/configure`` and ``/api/admin/server-config``;
        contains only the sections those endpoints accept).
@@ -549,6 +549,32 @@ def get_value(*keys, default=None) -> Any:
         if current is None:
             return default
     return current
+
+
+MCP_OAUTH_REDIRECT_URI_DEFAULTS = (
+    "https://claude.ai/api/mcp/auth_callback",
+    "https://claude.com/api/mcp/auth_callback",
+    "claude://claude.ai/mcp-auth-callback/",
+    "https://vscode.dev/redirect",
+    "https://insiders.vscode.dev/redirect",
+    "https://chatgpt.com/connector_platform_oauth_redirect",
+    "https://chatgpt.com/connector/oauth/",
+    "https://www.cursor.com/agents/mcp/oauth/callback",
+    "cursor://anysphere.cursor-mcp/oauth/",
+    "https://antigravity.google/oauth-callback",
+    "https://oauth.cloud.google.com/callback",
+    "https://vertexaisearch.cloud.google.com/oauth-redirect",
+)
+
+
+def get_mcp_oauth_redirect_uri_allowlist() -> list[str]:
+    value = get_value("mcp", "oauth_redirect_uri_allowlist", default=None)
+    if value is None:
+        return list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
+    if not isinstance(value, list):
+        logger.warning("mcp.oauth_redirect_uri_allowlist must be a list; only loopback redirects are allowed")
+        return []
+    return [item.strip() for item in value if isinstance(item, str) and item.strip()]
 
 
 def coerce_flag_value(raw: Any, default: bool = False) -> bool:
@@ -2487,10 +2513,6 @@ def get_auth_config() -> dict:
     return get_value("auth", default={})
 
 
-def get_corporate_memory_config() -> dict:
-    return get_value("corporate_memory", default={})
-
-
 # Defaults backfilled when the feature is enabled via the AGNES_DATA_APPS_ENABLED
 # env override but instance.yaml carries no ``data_apps:`` block — mirror
 # config/instance.yaml.example so downstream spec-builders (which read
@@ -2700,6 +2722,10 @@ def get_mcp_connector_ui_enabled() -> bool:
     ``/admin/server-config`` inventory panel.
     """
     return feature_enabled("mcp", "connector_ui_enabled", env_var="AGNES_MCP_CONNECTOR_UI_ENABLED", default=True)
+
+
+def get_metric_governance_enabled() -> bool:
+    return feature_enabled("features", "metric_governance_enabled", default=False)
 
 
 def get_mcp_source_url_runtime_enforce() -> bool:
@@ -3220,6 +3246,9 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "query_timeout_s": 60,
     "max_result_bytes": 5242880,
     "max_refreshes_per_day": 500,
+    "max_filtered_runs_per_hour": 60,
+    "max_filtered_runs_per_identity_per_hour": 300,
+    "max_filtered_cache_bytes_per_artifact": 33554432,
     # Floor under the author-set cadence: a document that could refresh every
     # second would turn every reader's tab into a query generator.
     "min_refresh_interval_s": 60,
@@ -3446,7 +3475,9 @@ def artifacts_object_store_config() -> dict | None:
         )
 
     backend = artifacts_object_store_backend()
-    prefix = (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip() or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX
+    prefix = (
+        _v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or ""
+    ).strip() or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX
     if backend == "local":
         return {"backend": backend, "root": artifacts_local_store_root(), "prefix": prefix}
     bucket = (_v("bucket") or "").strip()
@@ -3878,9 +3909,55 @@ def get_session_analysis_config() -> dict | None:
 
 APPROVAL_POLICIES = ("review", "auto")
 MEMORY_MIN_DISTINCT_USERS_BOUNDS = (2, 1, 50)
+MEMORY_CHECK_BUDGET_BOUNDS = (5.0, 0.0, 1000.0)
+MEMORY_CHECK_RUNS_BOUNDS = (3, 1, 10)
+MEMORY_CHECK_MARGIN_BOUNDS = (0.5, 0.1, 1.0)
+MEMORY_CHECK_PARALLEL_BOUNDS = (4, 1, 16)
+
+
+def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> float:
+    try:
+        value = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if math.isnan(value) or math.isinf(value):
+        return default
+    return min(max(value, lo), hi)
+
+
+def _memory_check_config() -> dict:
+    budget, budget_lo, budget_hi = MEMORY_CHECK_BUDGET_BOUNDS
+    runs, runs_lo, runs_hi = MEMORY_CHECK_RUNS_BOUNDS
+    margin, margin_lo, margin_hi = MEMORY_CHECK_MARGIN_BOUNDS
+    parallel, parallel_lo, parallel_hi = MEMORY_CHECK_PARALLEL_BOUNDS
+    return {
+        "check_daily_budget_usd": _clamped_float(
+            get_value("corporate_memory_v2", "check_daily_budget_usd", default=budget),
+            default=budget,
+            lo=budget_lo,
+            hi=budget_hi,
+        ),
+        "check_runs_per_arm": _clamped_int(
+            get_value("corporate_memory_v2", "check_runs_per_arm", default=runs), default=runs, lo=runs_lo, hi=runs_hi
+        ),
+        "check_margin": _clamped_float(
+            get_value("corporate_memory_v2", "check_margin", default=margin),
+            default=margin,
+            lo=margin_lo,
+            hi=margin_hi,
+        ),
+        "check_parallel_attempts": _clamped_int(
+            get_value("corporate_memory_v2", "check_parallel_attempts", default=parallel),
+            default=parallel,
+            lo=parallel_lo,
+            hi=parallel_hi,
+        ),
+    }
 
 
 def get_memory_config() -> dict | None:
+    from app.switches import switch_value
+
     if not feature_enabled("corporate_memory_v2", "enabled", default=False):
         return None
     policy = get_value("corporate_memory_v2", "approval_policy", default="review")
@@ -3894,11 +3971,9 @@ def get_memory_config() -> dict | None:
             lo=lo,
             hi=hi,
         ),
+        **_memory_check_config(),
+        "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
     }
-
-
-def legacy_corporate_memory_enabled() -> bool:
-    return get_memory_config() is None
 
 
 #: (default, lo, hi) per clustering knob. Mirrors SESSION_ANALYSIS_BOUNDS
@@ -3977,3 +4052,17 @@ def get_session_analysis_clustering_config() -> dict | None:
     resolved["refit_drift_threshold"] = max(_DRIFT_THRESHOLD_LO, min(_DRIFT_THRESHOLD_HI, drift))
 
     return resolved
+
+
+def chat_message_max_chars() -> int:
+    raw = get_value("chat", "max_message_chars", default=100000)
+    if not isinstance(raw, int) or isinstance(raw, bool) or raw <= 0:
+        return 100000
+    return raw
+
+
+def local_md_max_bytes() -> int:
+    value = get_value("upload", "local_md_max_bytes", default=1_048_576)
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return 1_048_576

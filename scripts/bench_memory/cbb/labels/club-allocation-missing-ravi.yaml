@@ -1,0 +1,10 @@
+conversation: club-allocation-missing-ravi
+cases:
+- knowledge_missing
+seed_items: []
+expected:
+- kind: knowledge_missing
+  lesson: q-club-revenue-by-store
+  rubric: 3
+  failure_tags: []
+  action: open_question

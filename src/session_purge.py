@@ -33,9 +33,11 @@ class PurgeReport:
     annotations: int = 0
     facets: int = 0
     memory_signals: int = 0
+    proposal_evidence: int = 0
     agent_runs: int = 0
     llm_usage: int = 0
     llm_calls: int = 0
+    agent_scope_snapshots: int = 0
     client_sessions: int = 0
     failed: list[str] = field(default_factory=list)
     skipped_shared_dirs: list[str] = field(default_factory=list)
@@ -94,6 +96,8 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
 
     from src.repositories import (
         agent_runs_repo,
+        agents_repo,
+        improvement_proposals_repo,
         llm_usage_repo,
         memory_signals_repo,
         session_facets_repo,
@@ -113,14 +117,23 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     report.memory_signals += _attempt(
         report, "memory_signals", lambda: memory_signals_repo().delete_threads(thread_keys)
     )
+    report.proposal_evidence += _attempt(
+        report,
+        "improvement_proposal_evidence",
+        lambda: improvement_proposals_repo().delete_evidence_for_threads(thread_keys),
+    )
     report.agent_runs += _attempt(report, "agent_runs", lambda: agent_runs_repo().scrub_sessions(ids))
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_sessions(ids))
+    report.agent_scope_snapshots += _attempt(
+        report, "agent_scope_snapshots", lambda: agents_repo().scrub_scope_snapshot_sessions(ids)
+    )
     return report
 
 
 def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeReport:
     from src.repositories import (
         agent_runs_repo,
+        agents_repo,
         client_sessions_repo,
         llm_calls_repo,
         llm_usage_repo,
@@ -145,6 +158,9 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     report.agent_runs += _attempt(report, "agent_runs", lambda: agent_runs_repo().purge_user(user_id))
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_user_identity(user_id))
     report.llm_calls += _attempt(report, "llm_calls", lambda: llm_calls_repo().scrub_user_identity(user_id))
+    report.agent_scope_snapshots += _attempt(
+        report, "agent_scope_snapshots", lambda: agents_repo().scrub_scope_snapshot_caller(user_id)
+    )
     report.client_sessions += _attempt(
         report, "client_sessions", lambda: client_sessions_repo().purge_owner(user_id, user_email)
     )
@@ -162,6 +178,7 @@ def purge_expired_transcripts(retention_days: int, *, now: datetime | None = Non
 
 def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_content: bool) -> PurgeReport:
     from src.repositories import (
+        improvement_proposals_repo,
         memory_signals_repo,
         session_annotations_repo,
         session_facets_repo,
@@ -176,6 +193,11 @@ def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_c
     report.facets += _attempt(report, "session_facets", lambda: session_facets_repo().delete_threads(facet_keys))
     report.memory_signals += _attempt(
         report, "memory_signals", lambda: memory_signals_repo().delete_threads(facet_keys)
+    )
+    report.proposal_evidence += _attempt(
+        report,
+        "improvement_proposal_evidence",
+        lambda: improvement_proposals_repo().delete_evidence_for_threads(facet_keys),
     )
     report.usage_turns += _attempt(report, "usage_turns", lambda: usage_turns_repo().delete_for_session_files(keys))
     report.processor_state += _attempt(

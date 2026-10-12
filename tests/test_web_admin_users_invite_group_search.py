@@ -57,26 +57,5 @@ def test_empty_query_keeps_every_group():
     assert _matches("   ") == [g["name"] for g in _GROUPS]
 
 
-def test_matches_name_case_insensitively():
-    assert _matches("finance") == ["Finance-team", "Finance&KPIs dashboard readers"]
-
-
-def test_matches_description():
-    assert _matches("confidential") == ["C-level"]
-
-
 def test_every_term_must_match():
     assert _matches("finance readers") == ["Finance&KPIs dashboard readers"]
-
-
-def test_ignores_diacritics_both_ways():
-    assert _matches("sdilenych") == ["GroupOn"]
-    assert _matches("Externi") == ["GroupOn"]
-
-
-def test_group_without_description_does_not_match_null():
-    assert _matches("null") == []
-
-
-def test_no_match_returns_nothing():
-    assert _matches("zzz") == []

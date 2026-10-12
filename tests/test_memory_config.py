@@ -36,9 +36,50 @@ def test_memory_is_off_when_disabled(monkeypatch):
     assert get_memory_config() is None
 
 
+CHECK_DEFAULTS = {
+    "check_daily_budget_usd": 5.0,
+    "check_runs_per_arm": 3,
+    "check_margin": 0.5,
+    "check_parallel_attempts": 4,
+}
+
+
 def test_memory_is_on_when_enabled(monkeypatch):
     _patch_config(monkeypatch, {"enabled": True})
-    assert get_memory_config() == {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}
+    assert get_memory_config() == {
+        "enabled": True,
+        "approval_policy": "review",
+        "min_distinct_users": 2,
+        "trust_upstream_approval": False,
+        **CHECK_DEFAULTS,
+    }
+
+
+def test_check_keys_are_read(monkeypatch):
+    _patch_config(
+        monkeypatch,
+        {"enabled": True, "check_daily_budget_usd": 12.5, "check_runs_per_arm": 5, "check_margin": 0.34},
+    )
+    cfg = get_memory_config()
+    assert (cfg["check_daily_budget_usd"], cfg["check_runs_per_arm"], cfg["check_margin"]) == (12.5, 5, 0.34)
+
+
+@pytest.mark.parametrize(
+    ("key", "raw", "expected"),
+    [
+        ("check_daily_budget_usd", -1, 0.0),
+        ("check_daily_budget_usd", 5000, 1000.0),
+        ("check_daily_budget_usd", float("inf"), 5.0),
+        ("check_daily_budget_usd", "nonsense", 5.0),
+        ("check_runs_per_arm", 0, 1),
+        ("check_runs_per_arm", 99, 10),
+        ("check_margin", 0, 0.1),
+        ("check_margin", "x", 0.5),
+    ],
+)
+def test_out_of_range_or_unreadable_values_never_fail_open(monkeypatch, key, raw, expected):
+    _patch_config(monkeypatch, {"enabled": True, key: raw})
+    assert get_memory_config()[key] == expected
 
 
 def test_a_truthy_string_counts_as_on(monkeypatch):
@@ -64,6 +105,15 @@ def test_min_distinct_users_is_clamped(monkeypatch, raw, expected):
     assert get_memory_config()["min_distinct_users"] == expected
 
 
+@pytest.mark.parametrize(("raw", "expected"), [(None, False), (True, True), ("true", True), ("false", False), ("", False)])
+def test_trust_upstream_approval_is_an_opt_in(monkeypatch, raw, expected):
+    values = {"enabled": True}
+    if raw is not None:
+        values["trust_upstream_approval"] = raw
+    _patch_config(monkeypatch, values)
+    assert get_memory_config()["trust_upstream_approval"] is expected
+
+
 def test_the_policy_keys_are_editable_in_server_config():
     from app.api.admin import _KNOWN_FIELDS
 
@@ -73,6 +123,8 @@ def test_the_policy_keys_are_editable_in_server_config():
     assert fields["approval_policy"]["default"] == "review"
     assert fields["min_distinct_users"]["kind"] == "int"
     assert fields["min_distinct_users"]["default"] == 2
+    assert fields["trust_upstream_approval"]["kind"] == "bool"
+    assert fields["trust_upstream_approval"]["default"] is False
 
 
 def test_the_switch_is_live_and_has_no_environment_variable():
@@ -82,5 +134,10 @@ def test_the_switch_is_live_and_has_no_environment_variable():
     assert switch.config_keys == ("corporate_memory_v2", "enabled")
     assert switch.env_var == ""
     assert switch.effect == "live"
+    trust = get_switch("memory_trust_upstream_approval")
+    assert trust.config_keys == ("corporate_memory_v2", "trust_upstream_approval")
+    assert trust.env_var == ""
+    assert trust.effect == "live"
+    assert trust.default is False
     assert switch.default is False
     assert switch.editable is True

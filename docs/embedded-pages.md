@@ -178,9 +178,9 @@ Add a page only after reviewing it, and only while it is still a Jinja page.
 
 - **Route:** `/admin/corporate-memory`
 - **Who can open it:** admins (`require_admin`).
-- **Actions:** approve, mark as required, reject, edit, bulk actions, domains,
-  contradictions and duplicates. All are `fetch` calls to `/api/memory*` and
-  `/api/admin/*` behind admin gates and `CsrfOriginMiddleware`.
+- **Actions:** create, edit, share, delete and restore memory domains (the
+  legacy item review was removed in M7 part B, #3838). All are `fetch` calls
+  to `/api/admin/*` behind admin gates and `CsrfOriginMiddleware`.
 - **Links out:** published memory pages already open in a new tab; every other
   link opens in the main window. Tab switching is in-page.
 - **Reviewed:** 2026-10-07.

@@ -21,10 +21,11 @@ PR descriptions and CHANGELOG stay English.
    the test you are allowed to write, and name the case in the PR description
    (`agnes-test-writing`). Never a banned kind listed there. A test broken by
    an intended change is updated when its use case still holds and deleted
-   when it pinned a detail, unless protected. Before claiming done, run the impacted lane — NOT a broad
+   when it pinned a detail, unless protected. Before claiming done, run the smoke lane — NOT a broad
    suite, which is CI's job on the PR and in the merge queue:
-   `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`,
-   or the test files you changed by path. A broad local run (the fast lane, the
+   `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q`, plus
+   `--lane impacted` or the test files you changed by path when you want the
+   tests your diff touches. A broad local run (the fast lane, the
    whole suite, an impacted lane too broad to target) stops before collection;
    that stop is the answer, not an obstacle — push and let CI run it.
    `--broad-local` is only for reproducing a CI failure a narrower run will not show.
@@ -62,7 +63,7 @@ PR descriptions and CHANGELOG stay English.
    in docs, PRs and commits.
 7. **Scope discipline + issue economy.** Don't refactor unrelated code; fix or
    close, don't spawn issues.
-8. **Web pages** extend `base_page.html` / `base_ds.html`, never `base.html`. A page with a `route` record in its `web/pages/<page>.json` fragment is React instead: compose it from a `web/src/patterns/` archetype, keep both heads of a flipped page in step (the `mirror` record in `web/pages/<page>.json`), and give a brand-new page `"legacy": false` (`docs/frontend-spa.md`).
+8. **Web pages.** A new page is React: one archetype from `web/src/patterns/`, its slots filled from the pattern catalogue `web/src/patterns/README.md` (read it before planning), a route record with `"legacy": false` (`docs/frontend-spa.md`). Keep both heads of a flipped page in step (the `mirror` record in `web/pages/<page>.json`). A change to a page still on Jinja stays in Jinja: extend `base_page.html` / `base_ds.html`, never `base.html`.
 9. **On-prem parity.** The same code runs on the managed cloud fleet and on a
    customer's own infrastructure. Do not add a dependency on a cloud
    provider's own service (Secret Manager, a native GCS/S3/Blob client, a
@@ -104,7 +105,7 @@ Read the one `agnes-conventions/references/*.md` that fits the task:
 |---|---|
 | New data source | `connector.md` |
 | New REST endpoint | `endpoint-rbac.md` |
-| New dashboard page | `web-page.md` |
+| New web page or UI change | `web-page.md` |
 | New repository / method | `repo-parity.md` |
 | Schema change | `migration.md` |
 | New route / job kind / MCP tool / bot command | `audit.md` |

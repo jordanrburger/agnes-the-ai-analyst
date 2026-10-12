@@ -96,7 +96,7 @@ function StoreSubmissionsRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: 'Agent Experience',
+        eyebrow: 'Agent experience',
         title: 'Submissions',
         subtitle: SUBTITLE,
         actions: (

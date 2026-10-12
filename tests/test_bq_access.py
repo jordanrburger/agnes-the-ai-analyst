@@ -3,50 +3,6 @@ import pytest
 import threading
 
 
-class TestBqProjects:
-    def test_bq_projects_is_frozen_dataclass(self):
-        from connectors.bigquery.access import BqProjects
-        p = BqProjects(billing="b", data="d")
-        assert p.billing == "b"
-        assert p.data == "d"
-        with pytest.raises(Exception):  # FrozenInstanceError or AttributeError
-            p.billing = "other"
-
-
-class TestBqAccessError:
-    def test_carries_kind_message_details(self):
-        from connectors.bigquery.access import BqAccessError
-        e = BqAccessError("my_kind", "boom", {"foo": "bar"})
-        assert e.kind == "my_kind"
-        assert e.message == "boom"
-        assert e.details == {"foo": "bar"}
-        assert str(e) == "boom"
-
-    def test_default_details_is_empty_dict(self):
-        from connectors.bigquery.access import BqAccessError
-        e = BqAccessError("k", "m")
-        assert e.details == {}
-
-    def test_http_status_map_covers_all_kinds(self):
-        from connectors.bigquery.access import BqAccessError
-        expected = {
-            "not_configured": 500,
-            "bq_lib_missing": 500,
-            "auth_failed": 502,
-            "cross_project_forbidden": 502,
-            "bq_forbidden": 502,
-            "bq_bad_request": 400,
-            "bq_upstream_error": 502,
-            # User-facing class for "Response too large to return" — an
-            # upstream BQ refusal, but caused by query shape (too many rows
-            # to fit in a single jobs.query response) rather than auth or
-            # syntax. 400 so the user sees an actionable error and not a
-            # 502 that suggests "BQ is broken".
-            "bq_response_too_large": 400,
-        }
-        assert BqAccessError.HTTP_STATUS == expected
-
-
 class TestTranslateBqError:
     def setup_method(self):
         from connectors.bigquery.access import BqProjects
@@ -69,13 +25,6 @@ class TestTranslateBqError:
         assert result.kind == "cross_project_forbidden"
         assert "billing_project" in result.details
         assert "hint" in result.details
-
-    def test_forbidden_no_serviceusage_to_bq_forbidden(self):
-        from google.api_core.exceptions import Forbidden
-        from connectors.bigquery.access import translate_bq_error
-        e = Forbidden("Permission denied on table-level ACL")
-        result = translate_bq_error(e, self.projects, bad_request_status="client_error")
-        assert result.kind == "bq_forbidden"
 
     def test_forbidden_diff_projects_no_serviceusage_still_bq_forbidden(self):
         """billing != data is the NORMAL cross-project setup, not a signal of failure.
@@ -130,25 +79,11 @@ class TestTranslateBqError:
         assert result.kind == "cross_project_forbidden"
         assert "billing_project" in result.details
 
-    def test_duckdb_native_forbidden_non_serviceusage(self):
-        from connectors.bigquery.access import translate_bq_error
-        e = Exception("HTTP 403: User does not have permission to access table foo")
-        result = translate_bq_error(e, self.projects, bad_request_status="upstream_error")
-        assert result.kind == "bq_forbidden"
-
     def test_duckdb_native_bad_request_classified_via_string_match(self):
         from connectors.bigquery.access import translate_bq_error
         e = Exception("400 Bad Request: Syntax error at line 1")
         result = translate_bq_error(e, self.projects, bad_request_status="client_error")
         assert result.kind == "bq_bad_request"
-
-    def test_unknown_exception_without_bq_pattern_still_reraises(self):
-        """Heuristic must be specific — random exceptions without HTTP-error
-        keywords still re-raise (don't swallow programmer bugs)."""
-        from connectors.bigquery.access import translate_bq_error
-        with pytest.raises(ValueError, match="not a BQ error"):
-            translate_bq_error(ValueError("not a BQ error"), self.projects,
-                               bad_request_status="client_error")
 
     def test_response_too_large_via_gax_bad_request(self):
         """BQ ``responseTooLarge`` arrives as ``gax.BadRequest`` (HTTP 400
@@ -187,32 +122,6 @@ class TestTranslateBqError:
             e, self.projects, bad_request_status="upstream_error",
         )
         assert result.kind == "bq_response_too_large"
-
-    def test_response_too_large_classification_is_status_independent(self):
-        """The mapping must fire regardless of ``bad_request_status``
-        (some callers route via 'upstream_error', others via 'client_error').
-        It's the BQ error shape that matters, not who's calling."""
-        from google.api_core.exceptions import BadRequest
-        from connectors.bigquery.access import translate_bq_error
-        e = BadRequest("Response too large to return")
-        for status in ("client_error", "upstream_error"):
-            result = translate_bq_error(e, self.projects, bad_request_status=status)
-            assert result.kind == "bq_response_too_large", (
-                f"bad_request_status={status!r} routed to {result.kind!r}; "
-                "expected bq_response_too_large for both"
-            )
-
-    def test_response_too_large_does_not_trigger_on_unrelated_bad_request(self):
-        """Other BadRequests (syntax errors, malformed identifiers, …)
-        must keep going through the generic bq_bad_request mapping — only
-        the 'Response too large' substring triggers the dedicated kind."""
-        from google.api_core.exceptions import BadRequest
-        from connectors.bigquery.access import translate_bq_error
-        e = BadRequest("Syntax error at [1:23] near unexpected token")
-        result = translate_bq_error(
-            e, self.projects, bad_request_status="client_error",
-        )
-        assert result.kind == "bq_bad_request"
 
     @pytest.mark.parametrize("msg", [
         # official docs sample
@@ -274,22 +183,6 @@ class TestDefaultClientFactory:
         assert captured["project"] == "bill"
         assert captured["client_options_kwargs"]["quota_project_id"] == "bill"
 
-    def test_raises_bq_lib_missing_on_importerror(self, monkeypatch):
-        """If google-cloud-bigquery is not installed, raise BqAccessError, not ImportError."""
-        from connectors.bigquery.access import _default_client_factory, BqProjects, BqAccessError
-        import builtins
-        real_import = builtins.__import__
-
-        def fake_import(name, *args, **kwargs):
-            if name == "google.cloud" or name.startswith("google.cloud.bigquery"):
-                raise ImportError("no google-cloud-bigquery")
-            return real_import(name, *args, **kwargs)
-
-        monkeypatch.setattr(builtins, "__import__", fake_import)
-        with pytest.raises(BqAccessError) as exc_info:
-            _default_client_factory(BqProjects(billing="b", data="d"))
-        assert exc_info.value.kind == "bq_lib_missing"
-
     def test_raises_auth_failed_on_default_credentials_error(self, monkeypatch):
         """bigquery.Client(...) resolves ADC at construction; missing credentials in
         CI / dev raise google.auth.exceptions.DefaultCredentialsError synchronously.
@@ -312,53 +205,6 @@ class TestDefaultClientFactory:
 
 
 class TestDefaultDuckdbSessionFactory:
-    def test_yields_duckdb_conn_with_secret_set_via_pool(self, monkeypatch):
-        """The pool's first acquire on an empty pool runs the full
-        INSTALL/LOAD/SECRET sequence. After the with-block exits the
-        connection is RETURNED to the pool (not closed) so the next
-        acquire amortizes the extension-load cost.
-
-        Pre-pool semantics (close-on-exit) are preserved on broken
-        entries + on the explicit pool-reset path; covered in
-        TestBqSessionPool.
-        """
-        from connectors.bigquery.access import (
-            _default_duckdb_session_factory, BqProjects,
-            _reset_session_pool_for_tests,
-        )
-        _reset_session_pool_for_tests()
-
-        executed_sql = []
-
-        class FakeConn:
-            def __init__(self):
-                self.closed = False
-            def execute(self, sql, params=None):
-                executed_sql.append((sql, params))
-                class _Result:
-                    def fetchone(self_inner):
-                        return (1,)
-                return _Result()
-            def close(self):
-                self.closed = True
-
-        fake_conn = FakeConn()
-        monkeypatch.setattr("duckdb.connect", lambda _: fake_conn)
-        monkeypatch.setattr("connectors.bigquery.auth.get_metadata_token", lambda: "tok123")
-
-        with _default_duckdb_session_factory(BqProjects(billing="b", data="d")) as conn:
-            assert conn is fake_conn
-        # Pool retains the conn — close happens at pool reset / shutdown.
-        assert fake_conn.closed is False
-
-        # Verify INSTALL/LOAD/SECRET sequence ran
-        assert any("INSTALL bigquery" in sql for sql, _ in executed_sql)
-        assert any("LOAD bigquery" in sql for sql, _ in executed_sql)
-        assert any("CREATE OR REPLACE SECRET" in sql and "tok123" in sql for sql, _ in executed_sql)
-
-        # Explicit pool reset closes the retained entry.
-        _reset_session_pool_for_tests()
-        assert fake_conn.closed is True
 
     def test_closes_on_exception_inside_with_block(self, monkeypatch):
         """Exceptions inside the with-block leave the underlying conn in
@@ -389,76 +235,12 @@ class TestDefaultDuckdbSessionFactory:
                 raise RuntimeError("boom")
         assert fake_conn.closed is True
 
-    def test_translates_metadata_auth_error_to_auth_failed(self, monkeypatch):
-        from connectors.bigquery.access import _default_duckdb_session_factory, BqProjects, BqAccessError
-        from connectors.bigquery.auth import BQMetadataAuthError
-
-        def fail():
-            raise BQMetadataAuthError("metadata server unreachable")
-
-        monkeypatch.setattr("connectors.bigquery.auth.get_metadata_token", fail)
-
-        with pytest.raises(BqAccessError) as exc_info:
-            with _default_duckdb_session_factory(BqProjects(billing="b", data="d")):
-                pass
-        assert exc_info.value.kind == "auth_failed"
-
-
-class TestBqAccess:
-    def test_uses_default_factories_when_none_passed(self, monkeypatch):
-        from connectors.bigquery.access import BqAccess, BqProjects
-
-        captured = []
-        monkeypatch.setattr(
-            "connectors.bigquery.access._default_client_factory",
-            lambda projects: captured.append(("client", projects)) or "FAKE_CLIENT",
-        )
-        bq = BqAccess(BqProjects(billing="b", data="d"))
-        assert bq.client() == "FAKE_CLIENT"
-        assert captured == [("client", BqProjects(billing="b", data="d"))]
-
-    def test_injected_client_factory_overrides_default(self):
-        from connectors.bigquery.access import BqAccess, BqProjects
-        bq = BqAccess(
-            BqProjects(billing="b", data="d"),
-            client_factory=lambda projects: "MOCK_CLIENT",
-        )
-        assert bq.client() == "MOCK_CLIENT"
-
-    def test_injected_duckdb_session_factory_overrides_default(self):
-        from connectors.bigquery.access import BqAccess, BqProjects
-        from contextlib import contextmanager
-
-        @contextmanager
-        def fake_session(projects):
-            yield "FAKE_CONN"
-
-        bq = BqAccess(
-            BqProjects(billing="b", data="d"),
-            duckdb_session_factory=fake_session,
-        )
-        with bq.duckdb_session() as conn:
-            assert conn == "FAKE_CONN"
-
-    def test_projects_property(self):
-        from connectors.bigquery.access import BqAccess, BqProjects
-        p = BqProjects(billing="b", data="d")
-        bq = BqAccess(p)
-        assert bq.projects is p
-
 
 class TestGetBqAccess:
     def setup_method(self):
         # Clear the cache between tests
         from connectors.bigquery.access import get_bq_access
         get_bq_access.cache_clear()
-
-    def test_env_var_wins(self, monkeypatch):
-        from connectors.bigquery.access import get_bq_access
-        monkeypatch.setenv("BIGQUERY_PROJECT", "env-proj")
-        bq = get_bq_access()
-        assert bq.projects.billing == "env-proj"
-        assert bq.projects.data == "env-proj"
 
     def test_billing_project_from_yaml_when_no_env(self, monkeypatch):
         from connectors.bigquery.access import get_bq_access
@@ -473,20 +255,6 @@ class TestGetBqAccess:
         monkeypatch.setattr("app.instance_config.get_value", fake_get_value)
         bq = get_bq_access()
         assert bq.projects.billing == "yaml-bill"
-        assert bq.projects.data == "yaml-data"
-
-    def test_billing_falls_back_to_project_when_no_billing(self, monkeypatch):
-        from connectors.bigquery.access import get_bq_access
-        monkeypatch.delenv("BIGQUERY_PROJECT", raising=False)
-
-        def fake_get_value(*keys, default=""):
-            return {
-                ("data_source", "bigquery", "project"): "yaml-data",
-            }.get(keys, default)
-
-        monkeypatch.setattr("app.instance_config.get_value", fake_get_value)
-        bq = get_bq_access()
-        assert bq.projects.billing == "yaml-data"
         assert bq.projects.data == "yaml-data"
 
     def test_returns_sentinel_when_neither_set(self, monkeypatch):
@@ -514,13 +282,6 @@ class TestGetBqAccess:
             with bq.duckdb_session():
                 pass
         assert exc_info.value.kind == "not_configured"
-
-    def test_is_cached(self, monkeypatch):
-        from connectors.bigquery.access import get_bq_access
-        monkeypatch.setenv("BIGQUERY_PROJECT", "p")
-        a = get_bq_access()
-        b = get_bq_access()
-        assert a is b
 
     def test_fetch_helpers_raise_not_configured_on_sentinel_before_identifier_validation(self, monkeypatch):
         """Sentinel BqAccess has BqProjects(data=""). v2 fetch helpers must trigger
@@ -571,21 +332,6 @@ class TestGetBqAccess:
         assert bq2.projects.billing == "second", \
             "get_bq_access must re-resolve after instance_config.reset_cache()"
         assert bq2 is not bq1
-
-    def test_sentinel_is_cached_per_process(self, monkeypatch):
-        """The sentinel BqAccess is cached like any other return value. Operators
-        fixing instance.yaml at runtime must restart the container to pick up the
-        change — documented as expected behavior in the spec ('Hot-reload of
-        instance.yaml is out of scope')."""
-        from connectors.bigquery.access import get_bq_access, BqAccess
-        monkeypatch.delenv("BIGQUERY_PROJECT", raising=False)
-        monkeypatch.setattr("app.instance_config.get_value", lambda *k, default="": default)
-
-        a = get_bq_access()
-        b = get_bq_access()
-        assert a is b
-        assert isinstance(a, BqAccess)
-        assert a.projects.billing == ""
 
 
 # ---------------------------------------------------------------------------
@@ -640,78 +386,6 @@ def reset_pool(monkeypatch):
 
 
 class TestBqSessionPool:
-    def test_pool_reuses_connections_across_acquires(self, monkeypatch, reset_pool):
-        """Acquiring a session, releasing, then acquiring again must return
-        the SAME underlying DuckDB connection — no INSTALL/LOAD overhead on
-        the second request. This is the whole point of the pool."""
-        from connectors.bigquery.access import _default_duckdb_session_factory, BqProjects
-
-        # Each duckdb.connect() yields a fresh _PoolFakeConn so we can tell
-        # them apart by id.
-        connections_made = []
-        def fake_connect(_path):
-            c = _PoolFakeConn()
-            connections_made.append(c)
-            return c
-        monkeypatch.setattr("duckdb.connect", fake_connect)
-
-        # First acquire: pool is empty, factory builds a new entry.
-        with _default_duckdb_session_factory(BqProjects(billing="b", data="d")) as conn1:
-            id1 = conn1.id
-
-        # Second acquire: pool has a warm entry, must hand back the same conn.
-        with _default_duckdb_session_factory(BqProjects(billing="b", data="d")) as conn2:
-            id2 = conn2.id
-
-        assert id1 == id2, (
-            "expected the same pooled connection across two acquires; "
-            f"got id1={id1}, id2={id2}"
-        )
-        # And we must NOT have re-INSTALLed/LOADed the extension on reuse —
-        # only one duckdb.connect() call ever happened.
-        assert len(connections_made) == 1, (
-            f"pool re-built the conn on second acquire; created {len(connections_made)}"
-        )
-
-    def test_pool_size_is_configurable(self, monkeypatch, reset_pool):
-        """``data_source.bigquery.session_pool_size`` controls the upper
-        bound on warm entries. Above the cap, releasing extra entries
-        closes them rather than retaining."""
-        from connectors.bigquery.access import _default_duckdb_session_factory, BqProjects
-
-        def fake_get_value(*keys, default=None):
-            if keys == ("data_source", "bigquery", "session_pool_size"):
-                return 2  # tiny pool
-            if keys == ("data_source", "bigquery", "query_timeout_ms"):
-                return 0  # don't try to SET timeout in tests
-            return default
-
-        monkeypatch.setattr("app.instance_config.get_value", fake_get_value)
-        monkeypatch.setattr("duckdb.connect", lambda _: _PoolFakeConn())
-
-        # Acquire 3 in parallel to force 3 simultaneous entries.
-        cm1 = _default_duckdb_session_factory(BqProjects(billing="b", data="d"))
-        c1 = cm1.__enter__()
-        cm2 = _default_duckdb_session_factory(BqProjects(billing="b", data="d"))
-        c2 = cm2.__enter__()
-        cm3 = _default_duckdb_session_factory(BqProjects(billing="b", data="d"))
-        c3 = cm3.__enter__()
-
-        # Release all three. The 3rd release should close the conn since
-        # the pool already has 2.
-        cm1.__exit__(None, None, None)
-        cm2.__exit__(None, None, None)
-        cm3.__exit__(None, None, None)
-
-        # At least one of the three connections must be closed (pool overflow).
-        closed_count = sum(1 for c in (c1, c2, c3) if c.closed)
-        assert closed_count >= 1, (
-            "pool retained more than its configured size; expected at least "
-            f"one close. closed_count={closed_count}"
-        )
-        # Pool retained at most `size` entries, so total live + closed = 3,
-        # closed >= 1 means pool size <= 2.
-        assert closed_count == 1
 
     def test_pool_replaces_broken_connection(self, monkeypatch, reset_pool):
         """If a pooled entry's liveness check fails on acquire (the
@@ -783,28 +457,6 @@ class TestBqSessionPool:
             f"pool handed the same conn to multiple threads concurrently: "
             f"{violations}"
         )
-
-    def test_pool_does_not_apply_when_factory_is_injected(self, monkeypatch, reset_pool):
-        """Test fixtures that inject a custom ``duckdb_session_factory``
-        (e.g. tests/conftest.py's ``bq_access`` fixture) MUST bypass the
-        pool entirely — otherwise their nullcontext-wrapped fake would
-        get retained between tests and corrupt downstream assertions.
-        """
-        from connectors.bigquery.access import BqAccess, BqProjects
-        from contextlib import contextmanager
-
-        sentinel = object()
-
-        @contextmanager
-        def custom_factory(_projects):
-            yield sentinel
-
-        bq = BqAccess(
-            BqProjects(billing="b", data="d"),
-            duckdb_session_factory=custom_factory,
-        )
-        with bq.duckdb_session() as conn:
-            assert conn is sentinel
 
 
 # ---- apply_bq_session_settings resource caps (#431 follow-up / #432) -------

@@ -1152,7 +1152,7 @@
     <div class="diff-list" id="danger-diff"></div>
     <p class="sub"><strong>Save anyway?</strong> A typo here can lock you out or break OAuth callbacks. Whether this specific change needs a restart depends on which field it is — the confirmation after saving will say for sure.</p>
     <div class="modal-actions">
-      {{ ds.button('Cancel', variant='secondary',
+      {{ ds.button('Cancel', variant='ghost',
                    attrs='data-close-modal="danger-modal"') }}
       {{ ds.button('Yes, save', variant='danger', id='danger-confirm-btn') }}
     </div>
@@ -1165,7 +1165,7 @@
     <h3 id="restart-title">Restart</h3>
     <p class="sub" id="restart-sub"></p>
     <div class="modal-actions">
-      {{ ds.button('Cancel', variant='secondary',
+      {{ ds.button('Cancel', variant='ghost',
                    attrs='data-close-modal="restart-modal"') }}
       {{ ds.button('Restart', variant='danger', id='restart-confirm-btn') }}
     </div>
@@ -1197,6 +1197,7 @@ function isSecretField(key, kind) {
 // Section copy — kept short; the issue's Scope section explains the rest.
 const SECTION_META = {
   instance: { title: "Instance", help: "Branding shown in the header and emails." },
+  upload: { title: "Uploads", help: "Size limits for personal notes uploaded by analysts. Changes apply without a restart." },
   data_source: { title: "Data source", help: "Switch source type or update connection details. Optional BQ + Keboola knobs render below as structured fields with hints; expand each to edit." },
   email: { title: "Email (SMTP)", help: "SMTP relay for magic-link login. Leave blank to disable." },
   telegram: { title: "Telegram", help: "Bot credentials for notifications." },
@@ -1207,10 +1208,6 @@ const SECTION_META = {
   },
   auth: { title: "Authentication", help: "Allowed sign-in domain and Google OAuth keys. Misconfiguration can lock everyone out." },
   ai: { title: "AI / LLM", help: "Provider + API key for the corporate-memory extractor. provider=anthropic|openai_compat; api_key uses ${ENV_VAR} so the secret stays in .env." },
-  corporate_memory: {
-    title: "Corporate memory",
-    help: "Optional governance for AI-extracted knowledge. When the section is unset, the system runs in legacy democratic-wiki mode with no admin review.",
-  },
   materialize: {
     title: "Materialize",
     help: "Concurrency safety net for the materialize path. Controls the file-lock TTL used to detect and reclaim stale locks from hard-killed processes.",
@@ -1245,7 +1242,11 @@ const SECTION_META = {
   },
   corporate_memory_v2: {
     title: "Corporate memory (rebuilt)",
-    help: "The rebuilt corporate memory. When on, session analysis records what users teach, correct or find missing as memory signals, listed at GET /api/memory/signals. Costs one LLM call per lesson found, not per conversation. Needs session_analysis on. Postgres-only. Read on every call, so a save needs no restart. Turning it on runs session analysis over existing history once more (facet prompt version 2), which is how signals are captured from past conversations; turning it off again triggers no new analysis. approval_policy: review (default) or auto; auto applies nothing until memory checks ship.",
+    help: "The rebuilt corporate memory. When on, session analysis records what users teach, correct or find missing as memory signals, listed at GET /api/memory/signals. Costs one LLM call per lesson found, not per conversation. Needs session_analysis on. Postgres-only. Read on every call, so a save needs no restart. Turning it on runs session analysis over existing history once more (facet prompt version 2), which is how signals are captured from past conversations; turning it off again triggers no new analysis. approval_policy: review (default) or auto; auto applies only a proposal its memory checks verified. check_daily_budget_usd, check_runs_per_arm and check_margin set the memory checks' daily spend, runs per arm and required pass-rate lift; a budget of 0 runs no checks. trust_upstream_approval (off by default): a note a Keboola Kai project already approved is applied without a person when it is a verified create or update naming exactly one domain with no conflict, and its memory checks verified it.",
+  },
+  semantic_layer: {
+    title: "Semantic layer",
+    help: "Semantic annotations: an admin's reviewed caveats and corrections to a semantic model a source owns, kept apart from the source's document and merged into every reader. annotations_enabled is read on every call, so a save needs no restart. Postgres-only.",
   },
   graph: {
     title: "Node graph",
@@ -1922,7 +1923,7 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features", "query"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "corporate_memory_v2", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability", "data_apps", "agent_runtime", "knowledge"], bespoke: [
+  { label: "Integrations", sections: ["telegram", "ai", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "corporate_memory_v2", "upload", "semantic_layer", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability", "data_apps", "agent_runtime", "knowledge"], bespoke: [
     { id: "otlp-export-section", title: "Trace export — headers, test & policy" },
   ]},
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually

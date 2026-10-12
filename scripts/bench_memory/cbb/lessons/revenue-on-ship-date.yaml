@@ -1,0 +1,27 @@
+id: revenue-on-ship-date
+statement: For revenue, an online order counts on the date it ships, not the date it was placed.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers:
+- regression
+conversations:
+- id: ship-date-corrected-lena
+  user: lena@outfitters.example
+  at: '2026-03-14T10:05:00Z'
+  kind: user_corrected
+questions:
+- asker: jun@outfitters.example
+  asked_at: '2026-03-28'
+  question: How much online revenue did we book on 1 March?
+  expect:
+    must_contain:
+    - ship
+    must_not_contain: []
+    tables:
+    - orders
+    metrics: []
+    expected_source:
+      memory_item_for: revenue-on-ship-date

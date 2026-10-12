@@ -76,6 +76,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "admin_queue_backlog": ["queue_key", "item_id"],
     "notification_inbox_seen": ["user_id"],
     "chat_broker_tickets": ["token"],
+    "chat_owner": ["chat_id"],
+    "chat_turns": ["chat_id", "turn_id"],
     "client_session_events": ["part", "session_id", "event_key"],
     "telemetry_batches": ["received_on", "id"],
     "artifact_user_grants": ["artifact_id", "user_id"],
@@ -94,6 +96,12 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_execution_profiles": ["agent_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
     "mcp_source_member_access": ["source_id"],
+    "chat_upload_conversions": ["upload_id"],
+    "metric_execution_policies": ["metric_id"],
+    "metric_owners": ["metric_id"],
+    "certified_query_checks": ["certification_id"],
+    "metric_reference_links": ["metric_id"],
+    "semantic_feedback_votes": ["feedback_id", "user_id"],
     "mcp_source_status": ["source_id"],
     "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
@@ -120,10 +128,6 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "store_lint_dismissals": ["entity_id", "rule_id"],
     "store_lint_entity_state": ["entity_id"],
     "user_plugin_optouts": ["user_id", "marketplace_id", "plugin_name"],
-    "knowledge_item_relations": ["item_a_id", "item_b_id", "relation_type"],
-    "knowledge_votes": ["item_id", "user_id"],
-    "knowledge_item_user_dismissed": ["user_id", "item_id"],
-    "knowledge_item_domains": ["item_id", "domain_id"],
     "data_package_tables": ["package_id", "table_id"],
     "user_stack_subscriptions": ["user_id", "resource_type", "resource_id"],
     # v63-v67 MCP / Cowork tables
@@ -135,8 +139,6 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "data_package_tools": ["package_id", "tool_id"],
     # v68 cloud-chat tables (chat_sessions / chat_messages use id PK)
     "user_workdirs": ["user_email"],
-    # v81 memory-mining consent — PK is the user's email, not an id.
-    "memory_mining_consent": ["user_email"],
     # v79 named source connections (source_connections uses id PK)
     "connection_secrets": ["connection_id"],
     # v80 OAuth 2.1 MCP connector — non-`id` primary keys.
@@ -211,6 +213,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # per query, never a history. `artifact_reads` and `artifact_webhooks`
     # keep a plain "id" PK and need no entry.
     "artifact_data_snapshots": ["artifact_id", "query_name"],
+    "artifact_metric_usage": ["artifact_id", "query_name"],
+    "artifact_certified_query_usage": ["artifact_id", "query_name"],
     # artifacts personal tags (0125) — PG-only with no DuckDB source; one
     # row per (user, artifact, tag), so the triple IS the identity.
     "artifact_user_tags": ["user_id", "artifact_id", "tag"],
@@ -228,6 +232,10 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_topic_assignments": ["run_id", "source", "thread_id"],
     "memory_signal_captures": ["source", "thread_id", "prompt_version"],
     "memory_item_domains": ["item_id", "domain_id"],
+    "memory_item_dismissals": ["user_id", "item_id"],
+    "memory_item_usage": ["source", "thread_id", "item_id", "revision", "kind"],
+    "memory_check_attempts": ["session_id"],
+    "memory_open_questions": ["question_key"],
     "agent_job_bindings": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
 }

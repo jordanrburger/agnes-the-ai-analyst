@@ -219,6 +219,8 @@ def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
 #: the LEFT JOIN then yields NULLs rather than dropping the row.
 _HEAD_VERSION_JOIN = "LEFT JOIN artifact_versions hv ON hv.artifact_id = p.id AND hv.number = p.head_version"
 
+_TITLE_MATCH_RANK = 100
+
 _SEARCH_JOIN = "LEFT JOIN artifact_search_index si ON si.artifact_id = p.id AND si.version_number = p.head_version"
 
 _ACCESS_LABEL_SIGNED_IN_BRANCHES = """WHEN p.visibility = 'instance' AND p.instance_audience = 'everyone' THEN 'everyone'
@@ -519,7 +521,7 @@ class ArtifactsPgRepository:
             search_join = _SEARCH_JOIN
             rank_col = (
                 "COALESCE(ts_rank(si.tsv, websearch_to_tsquery('simple', :qraw)), 0) "
-                "+ CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN 1 ELSE 0 END AS search_rank,"
+                f"+ CASE WHEN p.title ILIKE :q ESCAPE '\\' THEN {_TITLE_MATCH_RANK} ELSE 0 END AS search_rank,"
             )
         sql = f"""
             SELECT {_PUB_COLS_P},
@@ -970,6 +972,8 @@ class ArtifactsPgRepository:
         statement, params = _settings_update(fields)
         with self._engine.begin() as conn:
             conn.execute(statement, {**params, "__id": artifact_id})
+            if "status" in fields:
+                self.sync_metric_usage(conn, artifact_id)
         return self.get(artifact_id)  # type: ignore[return-value]
 
     def update_settings_in(self, conn: Connection, artifact_id: str, **fields: Any) -> None:
@@ -985,6 +989,8 @@ class ArtifactsPgRepository:
             return
         statement, params = _settings_update(fields)
         conn.execute(statement, {**params, "__id": artifact_id})
+        if "status" in fields:
+            self.sync_metric_usage(conn, artifact_id)
 
     def replace_cover(
         self, artifact_id: str, *, cover_key: str | None, cover_sha256: str | None
@@ -1118,7 +1124,14 @@ class ArtifactsPgRepository:
         )
 
     def set_version_queries(
-        self, conn: Connection, artifact_id: str, number: int, *, queries_key: str | None, queries_hash: str | None
+        self,
+        conn: Connection,
+        artifact_id: str,
+        number: int,
+        *,
+        queries_key: str | None,
+        queries_hash: str | None,
+        metrics: list[dict[str, str]] | None = None,
     ) -> None:
         """Attach the published ``queries.json`` to one version.
 
@@ -1129,10 +1142,47 @@ class ArtifactsPgRepository:
         """
         conn.execute(
             sa.text(
-                "UPDATE artifact_versions SET queries_key = :key, queries_hash = :hash "
-                "WHERE artifact_id = :pid AND number = :n"
+                "UPDATE artifact_versions SET queries_key = :key, queries_hash = :hash, "
+                "queries_metrics = CAST(:metrics AS JSONB) WHERE artifact_id = :pid AND number = :n"
             ),
-            {"key": queries_key, "hash": queries_hash, "pid": artifact_id, "n": number},
+            {
+                "key": queries_key,
+                "hash": queries_hash,
+                "metrics": json.dumps(metrics) if metrics else None,
+                "pid": artifact_id,
+                "n": number,
+            },
+        )
+
+    def sync_metric_usage(self, conn: Connection, artifact_id: str) -> None:
+        conn.execute(sa.text("DELETE FROM artifact_metric_usage WHERE artifact_id = :id"), {"id": artifact_id})
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_metric_usage (artifact_id, query_name, metric_id, approval_id) "
+                "SELECT a.id, m.query_name, m.metric_id, m.approval_id "
+                "FROM artifacts a "
+                "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version AND v.state = 'live' "
+                "CROSS JOIN LATERAL jsonb_to_recordset(v.queries_metrics) "
+                "AS m(query_name text, metric_id text, approval_id text) "
+                "WHERE a.id = :id AND a.status <> 'trashed' AND v.queries_metrics IS NOT NULL "
+                "AND m.metric_id IS NOT NULL"
+            ),
+            {"id": artifact_id},
+        )
+        conn.execute(sa.text("DELETE FROM artifact_certified_query_usage WHERE artifact_id = :id"), {"id": artifact_id})
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_certified_query_usage "
+                "(artifact_id, query_name, certified_query_id, certification_id) "
+                "SELECT a.id, m.query_name, m.certified_query_id, m.certification_id "
+                "FROM artifacts a "
+                "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version AND v.state = 'live' "
+                "CROSS JOIN LATERAL jsonb_to_recordset(v.queries_metrics) "
+                "AS m(query_name text, certified_query_id text, certification_id text) "
+                "WHERE a.id = :id AND a.status <> 'trashed' AND v.queries_metrics IS NOT NULL "
+                "AND m.certified_query_id IS NOT NULL"
+            ),
+            {"id": artifact_id},
         )
 
     def delete(self, artifact_id: str) -> list[str]:
@@ -1612,6 +1662,7 @@ class ArtifactsPgRepository:
             ).first()
             if live:
                 self._mirror_head_refs(conn, artifact_id, int(pub["head_version"]))
+                self.sync_metric_usage(conn, artifact_id)
                 return int(pub["head_version"])
         latest = conn.execute(
             sa.text("SELECT max(number) FROM artifact_versions WHERE artifact_id = :id AND state = 'live'"),
@@ -1631,6 +1682,7 @@ class ArtifactsPgRepository:
             {"h": latest, "mode": head_mode, "id": artifact_id},
         )
         self._mirror_head_refs(conn, artifact_id, latest)
+        self.sync_metric_usage(conn, artifact_id)
         return int(latest) if latest is not None else None
 
     @staticmethod
@@ -2011,18 +2063,18 @@ class ArtifactsPgRepository:
         return GrantDiff(added=added, raised=raised, lowered=lowered, removed=removed)
 
     # -- quota counters ------------------------------------------------
-    def bump_counter(self, conn: Connection, scope: str, key: str, bucket: str) -> int:
+    def bump_counter(self, conn: Connection, scope: str, key: str, bucket: str, amount: int = 1) -> int:
         """Increment and read one counter atomically, in the caller's
         transaction — so a quota check and the write it guards commit or roll
         back together."""
         return int(
             conn.execute(
                 sa.text(
-                    "INSERT INTO artifact_counters (scope, key, bucket, value) VALUES (:s, :k, :b, 1) "
-                    "ON CONFLICT (scope, key, bucket) DO UPDATE SET value = artifact_counters.value + 1 "
+                    "INSERT INTO artifact_counters (scope, key, bucket, value) VALUES (:s, :k, :b, :n) "
+                    "ON CONFLICT (scope, key, bucket) DO UPDATE SET value = artifact_counters.value + :n "
                     "RETURNING value"
                 ),
-                {"s": scope, "k": key, "b": bucket},
+                {"s": scope, "k": key, "b": bucket, "n": amount},
             ).scalar_one()
         )
 

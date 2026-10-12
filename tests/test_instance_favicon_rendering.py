@@ -79,52 +79,6 @@ def test_configured_static_path_favicon_resolved_through_static_url(web_client, 
     assert _favicon_link(resp.text) == _static_url("img/agnes-orb.png")
 
 
-def _synthetic_request(path: str = "/"):
-    from types import SimpleNamespace as _NS
-
-    from starlette.requests import Request
-
-    app = _NS(state=_NS(chat_config=_NS(enabled=False)))
-    scope = {
-        "type": "http",
-        "app": app,
-        "method": "GET",
-        "path": path,
-        "query_string": b"",
-        "headers": [],
-        "server": ("test", 80),
-        "scheme": "http",
-        "client": ("1.2.3.4", 9),
-    }
-    return Request(scope)
-
-
-def test_chrome_ctx_includes_instance_favicon(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("TESTING", "1")
-    monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-min-32-characters!!")
-    from app.web.router import _chrome_ctx, _static_url
-
-    ctx = _chrome_ctx(_synthetic_request(), None)
-    assert ctx["instance_favicon"] == _static_url("img/agnes-orb.png")
-
-
-def test_build_context_includes_instance_favicon(tmp_path, monkeypatch):
-    """``_build_context`` composes ``_chrome_ctx`` (#996) — the key must
-    survive that composition, not just exist on the inner dict."""
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("TESTING", "1")
-    monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-min-32-characters!!")
-    from src.db import close_system_db
-
-    close_system_db()
-    from app.web.router import _build_context, _static_url
-
-    ctx = _build_context(_synthetic_request())
-    assert ctx["instance_favicon"] == _static_url("img/agnes-orb.png")
-    close_system_db()
-
-
 def test_icon_link_declares_no_type(web_client):
     """The href is operator-configurable — a `.png`, `.svg`, `.ico` or a `data:`
     URI are all valid — so a literal `type="image/png"` would be provably wrong

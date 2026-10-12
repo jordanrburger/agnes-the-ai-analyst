@@ -365,7 +365,7 @@
 }
 .tab-strip__item:hover,
 .tab-strip .fbar-seg__btn:hover {
-    background: var(--ds-surface-dim);
+    background: var(--ds-state-hover);
     color: var(--ds-text-primary);
 }
 /* `[aria-selected]` and `[aria-checked]` as well as the class: the three

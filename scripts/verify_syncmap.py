@@ -28,6 +28,7 @@ belongs in the edit loop instead:
 * a NEW boolean scope flag in a CLI command (command-UX standard)
 * the OpenAPI snapshot refreshed without regenerating the SPA's API types
 * ``query_mode='remote'`` in a connector without a ``_remote_attach`` row
+* a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
 
 Usage::
@@ -109,6 +110,7 @@ _AUTHZ_MARKERS = (
     "require_admin",
     "require_resource_access",
     "require_session_principal",
+    "require_semantic_model_reader",
     "authz: repository-enforced",
 )
 
@@ -1080,6 +1082,37 @@ def check_new_env_reads(
 # ---------------------------------------------------------------------------
 
 
+SHIPPED_MARKER_PREFIX = "migrations/shipped/"
+SHIPPED_MARKER_README = "README"
+
+
+def check_shipped_markers(name_status: str) -> list[Finding]:
+    findings: list[Finding] = []
+    for line in name_status.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2 or parts[0][:1] not in {"D", "R"}:
+            continue
+        old = parts[1]
+        name = old[len(SHIPPED_MARKER_PREFIX) :]
+        if not old.startswith(SHIPPED_MARKER_PREFIX) or "/" in name or name == SHIPPED_MARKER_README:
+            continue
+        verb = "deleted" if parts[0] == "D" else "renamed"
+        findings.append(
+            Finding(
+                file=old,
+                line=1,
+                severity=BLOCKING,
+                rule="shipped-revision-marker-append-only",
+                message=(
+                    f"shipped revision marker {name!r} was {verb}. A shipped Alembic revision id is a promise "
+                    "that some database may be stamped with it; markers are only ever added (issue #2086)."
+                ),
+                mirror="docs/migrations.md",
+            )
+        )
+    return findings
+
+
 def _git(*args: str) -> str:
     return subprocess.run(
         ["git", *args],
@@ -1218,6 +1251,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         _git_or_empty("show", f"{base}:{OPENAPI_SNAPSHOT_PATH}"),
         _read_or_empty(REPO_ROOT / OPENAPI_SNAPSHOT_PATH),
     )
+    findings += check_shipped_markers(_git_or_empty("diff", "--name-status", "-M", base))
     findings += check_scope_flags(added, sources)
     findings += check_remote_attach(added)
     findings += check_entity_scoped_authz(added, sources)

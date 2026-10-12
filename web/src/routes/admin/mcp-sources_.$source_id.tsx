@@ -2,17 +2,30 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAppToast } from '../../components/Toaster'
-import { ConfirmAction, DetailPage, RowActions, type EditableRowEntry } from '../../patterns'
+import {
+  ConfirmAction,
+  DetailPage,
+  type EditableRowEntry,
+  type OverflowMenuItem,
+} from '../../patterns'
 import { useFormSections, type FormValues } from '../../patterns/FormPage'
 import { StateView } from '../../patterns/StateView'
 import { errorMessage, mcpSourcesApi, oauthDiscoveryDetail } from '../../features/mcp-sources/api'
 import { mcpSourceDetailApi } from '../../features/mcp-source-detail/api'
-import { myTestMessage, testMessage } from '../../features/mcp-source-detail/copy'
+import {
+  myConnectionState,
+  myTestMessage,
+  subtitleText,
+  testMessage,
+} from '../../features/mcp-source-detail/copy'
 import { settingsRequest } from '../../features/mcp-source-detail/settings'
 import {
-  HeaderBadges,
   StatusNotes,
+  EditInBuilderButton,
+  TestConnectionButton,
   asideSections,
+  headerFacts,
+  headerStatus,
   mainSections,
 } from '../../features/mcp-source-detail/sections'
 import {
@@ -42,6 +55,7 @@ export const Route = createFileRoute('/admin/mcp-sources_/$source_id')({
 type Confirm =
   | { kind: 'clear-secret' }
   | { kind: 'disconnect' }
+  | { kind: 'delete-source' }
   | { kind: 'delete'; tool: MCPToolSummary }
   | { kind: 'reintrospect' }
 
@@ -166,6 +180,17 @@ function McpSourceDetailRoute() {
     onError: (e) => toast(errorMessage(e, 'Disconnect failed'), 'error'),
   })
 
+  const removeSource = useMutation({
+    mutationFn: () => sources.remove(source_id),
+    onSuccess: () => {
+      toast('MCP source deleted', 'success')
+      setConfirm(null)
+      void queryClient.invalidateQueries({ queryKey: ['mcp-sources'] })
+      return navigate({ to: '/admin/mcp-sources' })
+    },
+    onError: (e) => toast(`Delete failed: ${errorMessage(e, 'unknown error')}`, 'error'),
+  })
+
   const introspect = useMutation({
     mutationFn: () => client.classify(source_id),
     onSuccess: setProposals,
@@ -226,7 +251,37 @@ function McpSourceDetailRoute() {
     toast(message, 'success')
   }
 
-  const confirmBusy = clearSecret.isPending || disconnect.isPending || removeTool.isPending
+  const confirmBusy =
+    clearSecret.isPending || disconnect.isPending || removeTool.isPending || removeSource.isPending
+
+  const menuFor = (d: NonNullable<typeof query.data>): OverflowMenuItem[] => {
+    const connected = my.data ? myConnectionState(my.data) !== 'none' : false
+    return [
+      ...(d.has_vault_secret
+        ? [
+            {
+              label: 'Clear vault secret',
+              danger: true,
+              onSelect: () => setConfirm({ kind: 'clear-secret' }),
+            },
+          ]
+        : []),
+      ...(perUser && connected
+        ? [
+            {
+              label: 'Disconnect your connection',
+              danger: true,
+              onSelect: () => setConfirm({ kind: 'disconnect' }),
+            },
+          ]
+        : []),
+      {
+        label: 'Delete source',
+        danger: true,
+        onSelect: () => setConfirm({ kind: 'delete-source' }),
+      },
+    ]
+  }
 
   return (
     <DetailPage
@@ -234,22 +289,16 @@ function McpSourceDetailRoute() {
       header={(d) => ({
         eyebrow: 'MCP source',
         title: d.name || d.id,
-        subtitle: <code>{d.id}</code>,
-        back: { href: '/admin/mcp-sources', label: 'MCP sources' },
+        subtitle: subtitleText(d),
+        back: { href: '/admin/mcp-sources', label: 'All MCP sources' },
         media: { name: d.name || d.id, seed: d.catalog_slug || d.id },
-        badges: <HeaderBadges source={d} />,
-        actions: (
-          <RowActions
-            actions={[
-              {
-                label: test.isPending ? 'Testing…' : 'Test connection',
-                tone: 'primary',
-                disabled: test.isPending,
-                onClick: () => test.mutate(),
-              },
-            ]}
-          />
+        status: headerStatus(d),
+        facts: headerFacts(d),
+        primaryAction: (
+          <TestConnectionButton pending={test.isPending} onTest={() => test.mutate()} />
         ),
+        secondaryAction: <EditInBuilderButton sourceId={d.id} />,
+        menu: menuFor(d),
       })}
       notes={(d) => <StatusNotes source={d} />}
       sections={(d) =>
@@ -262,7 +311,6 @@ function McpSourceDetailRoute() {
             toast('Vault secret saved', 'success')
             await refresh()
           },
-          onClearSecret: () => setConfirm({ kind: 'clear-secret' }),
           onSaveSettings: async (values) => {
             await client.update(source_id, settingsRequest(values))
             toast('Config saved', 'success')
@@ -305,7 +353,6 @@ function McpSourceDetailRoute() {
               await refreshMine()
             },
             onTest: async () => myTestMessage(await client.testMySecret(source_id)),
-            onDisconnect: () => setConfirm({ kind: 'disconnect' }),
           },
           discover: {
             proposals,
@@ -326,7 +373,7 @@ function McpSourceDetailRoute() {
         })
       }
       aside={asideSections}
-      loading={<StateView state="loading" message="Loading MCP source…" />}
+      loading="Loading MCP source…"
       failed={<StateView state="failed" message="Failed to load this MCP source." />}
       notFound={<StateView state="not_found" message="This MCP source no longer exists." />}
     >
@@ -340,7 +387,9 @@ function McpSourceDetailRoute() {
               ? 'Disconnect?'
               : confirm?.kind === 'reintrospect'
                 ? 'Discard tool selections?'
-                : 'Delete tool?'
+                : confirm?.kind === 'delete-source'
+                  ? 'Delete MCP source?'
+                  : 'Delete tool?'
         }
         body={
           confirm?.kind === 'clear-secret'
@@ -353,7 +402,9 @@ function McpSourceDetailRoute() {
                 ? 'Introspecting again replaces the discovered tools and discards the selections you have not saved.'
                 : confirm?.kind === 'delete'
                   ? `Delete "${confirm.tool.exposed_name}"? The tool will be removed from the registry.`
-                  : ''
+                  : confirm?.kind === 'delete-source'
+                    ? `Remove "${query.data?.name || source_id}" and all its registered tools? Analysts lose access to it right away. This cannot be undone.`
+                    : ''
         }
         confirmLabel={
           confirm?.kind === 'clear-secret'
@@ -372,6 +423,7 @@ function McpSourceDetailRoute() {
           if (confirm?.kind === 'clear-secret') clearSecret.mutate()
           else if (confirm?.kind === 'disconnect') disconnect.mutate()
           else if (confirm?.kind === 'delete') removeTool.mutate(confirm.tool)
+          else if (confirm?.kind === 'delete-source') removeSource.mutate()
           else if (confirm?.kind === 'reintrospect') {
             setConfirm(null)
             introspect.mutate()

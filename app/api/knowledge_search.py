@@ -1,16 +1,10 @@
 """Unified knowledge search endpoint (K2, #797).
 
 REST surface for ``src.search.unified.unified_search``: resolves the caller's
-grant sets fail-closed (collection grants, memory-domain grants + audience
-groups, ``can_access_table``) and fans the query out over Collections chunks,
-knowledge items, and table catalog cards. See the module docstring in
+grant sets fail-closed (collection grants, the corporate memory audience,
+``can_access_table``) and fans the query out over Collections chunks, memory
+items, and table catalog cards. See the module docstring in
 ``src/search/unified.py`` for merge semantics.
-
-Grant resolution goes through the repository factories (``is_user_admin``,
-``user_group_members_repo``, ``resource_grants_repo``) rather than
-``app.api.memory``'s raw-conn helpers, so the endpoint filters correctly on
-the Postgres backend too — the raw ``Depends(_get_db)`` connection reads
-empty state tables there (the backend-split bug class).
 """
 
 from __future__ import annotations
@@ -24,6 +18,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 
+from app.api.glossary import glossary_term_filter
 from app.auth.access import (
     can_access,
     can_access_session,
@@ -32,6 +27,7 @@ from app.auth.access import (
     require_resource_access,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.file_response import DisconnectAwareFileResponse
 from app.library_model import LIBRARY_DISPATCH, library_file_href
@@ -44,7 +40,6 @@ from src.repositories import (
     file_corpora_repo,
     resource_grants_repo,
     table_registry_repo,
-    user_group_members_repo,
 )
 from src.search.unified import unified_search
 
@@ -61,6 +56,11 @@ from src.search.unified import unified_search
 _CHUNK_LEG_DEGRADED_NOTE = (
     "Document search is temporarily unavailable for this query; other results below "
     "are unaffected. Retry shortly, or narrow with a specific collection."
+)
+
+_MEMORY_LEG_DEGRADED_NOTE = (
+    "Corporate Memory search is temporarily unavailable for this query; other results below "
+    "are unaffected. Retry shortly."
 )
 
 logger = logging.getLogger(__name__)
@@ -172,32 +172,6 @@ def _open_route(result: dict, corpus_slugs: dict[str, str] | None = None) -> dic
     return {"path": _result_web_path(result, corpus_slugs)}
 
 
-def _resolve_knowledge_grants(user) -> tuple[list[str] | None, list[str] | None]:
-    """(user_groups, granted_domains) for the knowledge source, factory-routed.
-
-    Semantics mirror ``app.api.memory._effective_groups`` /
-    ``_caller_granted_memory_domains``: ``None``/``None`` for privileged
-    viewers (no filter), ``group:<name>`` audience tokens + granted
-    ``memory_domains.id`` values otherwise, ``[]``/``[]`` fail-closed for a
-    caller with no memberships. A restricted principal (co-session or
-    agent-session) never gets admin god-mode — its domain set comes from the
-    live intersection.
-    """
-    if isinstance(user, PRINCIPAL_TYPES):
-        return [], list(user.intersection.get(ResourceType.MEMORY_DOMAIN.value, frozenset()))
-    user_id = user.get("id")
-    if not user_id:
-        return [], []
-    if is_user_admin(user_id):
-        return None, None
-    memberships = user_group_members_repo().list_groups_with_meta_for_user(user_id)
-    groups = [f"group:{m['name']}" for m in memberships]
-    group_ids = [m["group_id"] for m in memberships]
-    grants = resource_grants_repo().list_for_groups(group_ids, resource_type="memory_domain") if group_ids else []
-    domains = sorted({g["resource_id"] for g in grants})
-    return groups, domains
-
-
 def _accessible_plugins(user) -> list[dict[str, Any]]:
     """Marketplace plugins the caller may see, fail-closed.
 
@@ -298,7 +272,8 @@ def _empty_combined_hint(collections: int, tables: int, metrics: int) -> str:
 
 @router.get("/search")
 async def knowledge_search(
-    q: str = Query(..., min_length=1, description="Search query"),
+    request: Request,
+    q: str = Query(..., min_length=1, max_length=2000, description="Search query, at most 2,000 characters"),
     k: int = Query(10, ge=1, le=50),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -380,7 +355,6 @@ async def knowledge_search(
             logger.warning("knowledge search: chunk leg unavailable, degrading to empty: %s", exc)
             chunk_degraded = True
 
-    groups, domains = _resolve_knowledge_grants(user)
     # Resolve the caller's accessible table-id set ONCE per request instead of
     # calling `can_access_table` per row (FAI-132 N+1 collapse: ~115 stack
     # resolutions -> 1). `None` means admin/all, mirroring `can_access_table`.
@@ -419,17 +393,52 @@ async def knowledge_search(
     # surface, grants notwithstanding — the same post-filter /library applies.
     plugins = _accessible_plugins(user)
 
+    from src.corporate_memory.check_sessions import check_delivery_for_session, is_check_runner
+    from src.corporate_memory.delivery import audience_for, delivery_enabled
+    from src.corporate_memory.search import search_items
+
+    chat_session_id = request_chat_session_id(request, user)
+    caller_email = user.get("email") if isinstance(user, dict) else None
+    check_runner = is_check_runner(caller_email)
+    check = None
+    if check_runner:
+        try:
+            check = await asyncio.to_thread(check_delivery_for_session, chat_session_id, caller_email)
+        except Exception:
+            logger.exception("knowledge search: memory check session %s could not be resolved", chat_session_id)
+
+    def _memory_search() -> list[dict[str, Any]]:
+        if check is not None:
+            return search_items(check.audience, q, k=k, overlay=check.overlay)
+        return search_items(audience_for(user), q, k=k)
+
+    memory_hits: list[dict[str, Any]] | None = None
+    memory_degraded = False
+    if delivery_enabled():
+        try:
+            memory_hits = await asyncio.to_thread(_memory_search)
+        except Exception:
+            logger.exception("knowledge search: memory leg unavailable, degrading to empty")
+            memory_hits = []
+            memory_degraded = True
+
     results = unified_search(
         q,
         corpus_ids=corpus_ids,
-        user_groups=groups,
-        granted_domains=domains,
         tables=tables,
         metrics=metrics,
         plugins=plugins,
         chunk_hits=chunk_hits,
+        glossary_visible=glossary_term_filter(user),
+        knowledge_hits=memory_hits,
         k=k,
     )
+    if memory_hits and chat_session_id and not check_runner:
+        from src.audit_helpers import identity_for_audit
+        from src.corporate_memory.usage import record_retrieved
+
+        caller_id, _email = identity_for_audit(user)
+        await asyncio.to_thread(record_retrieved, chat_session_id, list(results), user_id=caller_id)
     # §5.9: every hit carries `open`, whether it opens natively (desktop) or
     # in the browser. A chunk hit's browser path needs its corpus's slug —
     # resolved ONCE per response (never per hit) over `corpus_ids`, which is
@@ -452,9 +461,17 @@ async def knowledge_search(
     # built above, so the flag survives unified_search's merge.
     if getattr(results, "capped", False):
         payload["candidates_capped"] = True
+    degraded: dict[str, str] = {}
+    degraded_notes: list[str] = []
     if chunk_degraded:
-        payload["degraded"] = {"chunk": chunk_degraded_reason}
-        payload["degraded_note"] = chunk_degraded_note
+        degraded["chunk"] = chunk_degraded_reason
+        degraded_notes.append(chunk_degraded_note)
+    if memory_degraded:
+        degraded["memory"] = "search_unavailable"
+        degraded_notes.append(_MEMORY_LEG_DEGRADED_NOTE)
+    if degraded:
+        payload["degraded"] = degraded
+        payload["degraded_note"] = " ".join(degraded_notes)
     if not results:
         payload["searched_collections"] = len(corpus_ids)
         payload["searched_tables"] = len(tables)

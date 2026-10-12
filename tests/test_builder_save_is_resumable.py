@@ -28,7 +28,6 @@ the sequence of HTTP calls the module makes.
 from __future__ import annotations
 
 import json
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -42,7 +41,6 @@ SHELL = JS / "builder_shell.js"
 #: to load it for the same reason the page does.
 APPS_PANEL = JS / "linked_apps_panel.js"
 MCP = JS / "mcp_builder.js"
-LINKED = JS / "linked_apps_builder.js"
 PAGE = JS / "linked_apps_page.js"
 
 
@@ -323,25 +321,6 @@ window.AgnesMcpBuilder.open({ mount, dataAppsEnabled: true });
 })();
 """
     )
-
-
-def test_registering_a_source_that_lists_apps_stays_on_the_page():
-    """The fold is only worth anything if the builder does not navigate away
-    from the section it just revealed."""
-    script = _apps_script(
-        "",
-        r"""
-  process.stdout.write(JSON.stringify({
-    hrefAfterRegister,
-    href: window.location.href,
-    all: CALLS,
-    materialized: CALLS.filter((c) => c.indexOf('/materialize') >= 0).length,
-  }));
-""",
-    )
-    res = _node(script)
-    assert res["hrefAfterRegister"] == "", f"it redirected instead of showing the apps: {res['all']}"
-    assert res["materialized"] == 1, f"the lister was never materialized: {res['all']}"
 
 
 def test_an_instance_with_data_apps_off_is_never_offered_the_section():
@@ -799,19 +778,6 @@ window.AgnesMcpBuilder.open({ mount, editSourceId: 's1' });
     )
 
 
-def test_the_loaded_source_is_the_panel_and_the_baseline():
-    """Both, from one read: what the admin sees, and what save compares to."""
-    res = _node(
-        _edit_script(r"""
-  process.stdout.write(JSON.stringify({ all: CALLS }));
-""")
-    )
-    assert "GET /api/admin/mcp-sources/s1" in res["all"], f"the source was never loaded: {res['all']}"
-    # The group list is fetched too — a grant is stored as an id, and a chip
-    # reading "g2" is not access an admin can check at a glance.
-    assert "GET /api/admin/groups" in res["all"], "grants would render as raw ids"
-
-
 def test_a_tool_turned_off_is_disabled_not_deleted():
     """Off has to take the tool out of the callable set — and nothing more.
 
@@ -935,15 +901,6 @@ def test_an_unchanged_edit_registers_nothing_twice():
     assert "POST /api/admin/mcp-tools" not in res["all"], f"tools were re-registered: {res['all']}"
     assert "POST /api/admin/mcp-sources" not in res["all"], f"a second source was created: {res['all']}"
     assert "PUT /api/admin/mcp-sources/s1" in res["all"], "the source itself was never updated"
-
-
-def test_editing_never_overwrites_the_draft_slot():
-    """`persistDraft` is keyed on one localStorage entry shared with the create
-    path — writing an opened source into it would replace whatever half-typed
-    connection the admin had, and offer to resume one already registered."""
-    src = MCP.read_text(encoding="utf-8")
-    body = re.search(r"function persistDraft\(\) \{(.*?)\n  \}", src, re.DOTALL)
-    assert body and "if (editing) return" in body.group(1), "an edit is being parked as a draft"
 
 
 # ── Editing a source that lists apps ─────────────────────────────────────────

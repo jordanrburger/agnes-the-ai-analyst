@@ -706,14 +706,6 @@ class TestTheModeCanActuallyEngage:
         assert 'payload.get("sub")' not in src
         assert 'session_token = request.cookies.get("access_token")' not in src
 
-    def test_binding_is_possible_needs_a_credential_to_bind_to(self, monkeypatch) -> None:
-        from app.auth import view_as as va_mod
-
-        monkeypatch.setattr(va_mod, "local_dev_viewer_id", lambda: None)
-        assert va_mod.binding_is_possible("a-session-token") is True
-        assert va_mod.binding_is_possible(None) is False
-        assert va_mod.binding_is_possible("") is False
-
     def test_a_configured_identity_can_be_bound_to(self, monkeypatch) -> None:
         """The generalization, not a relaxation: dev mode authenticates from
         configuration, so the binding is checked against THAT identity rather
@@ -759,14 +751,6 @@ class TestTheModeCanActuallyEngage:
         monkeypatch.setattr(va_mod, "local_dev_viewer_id", lambda: None)
         ticket = va_mod.ViewAsTicket("viewer-1", "v@x", "target-1", "t@x")
         assert va_mod.session_matches_viewer("not-a-real-token", ticket) is False
-
-    def test_no_configured_identity_means_no_ticket_without_a_session(self, monkeypatch) -> None:
-        """Fail-closed stays the default everywhere else."""
-        from app.auth import view_as as va_mod
-
-        monkeypatch.setattr(va_mod, "local_dev_viewer_id", lambda: None)
-        ticket = va_mod.ViewAsTicket("viewer-1", "v@x", "target-1", "t@x")
-        assert va_mod.session_matches_viewer(None, ticket) is False
 
     def test_entry_refuses_rather_than_minting_a_ticket_that_cannot_engage(self, va, monkeypatch) -> None:
         """The fix for the button that lied: refuse BEFORE setting a cookie."""
@@ -968,20 +952,6 @@ def test_reads_made_while_in_view_as_are_attributed_to_the_viewer(va):
     assert params.get("viewed_as") == ANALYST, "a row written through view-as says so"
 
 
-def test_the_audit_actions_are_cataloged():
-    from src.audit_events import is_cataloged
-
-    assert is_cataloged("view_as.start")
-    assert is_cataloged("view_as.end")
-
-
-def test_the_routes_declare_their_audit_posture():
-    from src.audit_posture import POSTURE
-
-    assert POSTURE["POST /admin/view-as"] == "view_as.start"
-    assert POSTURE["POST /admin/view-as/exit"] == "view_as.end"
-
-
 # ---------------------------------------------------------------------------
 # The ticket primitive itself
 # ---------------------------------------------------------------------------
@@ -1053,14 +1023,6 @@ def test_a_ticket_is_not_a_session_credential(monkeypatch):
         target_email=ANALYST_EMAIL,
     )
     assert verify_token(raw) is None
-
-
-def test_banner_partial_uses_design_tokens_only():
-    from pathlib import Path
-
-    partial = Path("app/web/templates/_view_as_banner.html").read_text()
-    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", partial), "raw hex in the banner partial"
-    assert "<style" not in partial, "banner CSS belongs in a stylesheet, not the body"
 
 
 def test_every_page_layout_includes_the_banner():

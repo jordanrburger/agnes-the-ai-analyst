@@ -5,7 +5,7 @@ import { useAppToast } from '../../../../components/Toaster'
 import { ConfirmAction, IndexPage, IndexSection, type QueryLike } from '../../../../patterns'
 import { mcpToolGrantsApi } from '../../../../features/mcp-tool-grants/api'
 import { ToolSummary } from '../../../../features/mcp-tool-grants/ToolSummary'
-import { groupGrantColumns, matchesFilter } from '../../../../features/mcp-tool-grants/columns'
+import { groupGrantColumns, searchText } from '../../../../features/mcp-tool-grants/columns'
 import type { GroupGrantRow, UserGroup } from '../../../../features/mcp-tool-grants/types'
 
 const SUBTITLE =
@@ -126,7 +126,7 @@ function MCPToolGrantsRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: 'Agent Experience',
+        eyebrow: 'Agent experience',
         title: tool
           ? `Tool grants · ${tool.exposed_name || tool.original_name || tool.tool_id}`
           : 'Tool grants',
@@ -148,7 +148,7 @@ function MCPToolGrantsRoute() {
             placeholder: 'Filter groups…',
             value: filter,
             onChange: setFilter,
-            matches: matchesFilter,
+            searchText,
           }}
           toolbarLabel="Search user groups"
           body={{

@@ -237,12 +237,6 @@ class TestListUserSessions:
         )
         assert r.status_code == 404
 
-    def test_non_admin_gets_403(self, seeded_app, analyst_user):
-        r = seeded_app["client"].get(
-            "/api/admin/users/anyid/sessions", headers=analyst_user
-        )
-        assert r.status_code in (401, 403)
-
     def test_unauthenticated_gets_401(self, seeded_app):
         r = seeded_app["client"].get("/api/admin/users/anyid/sessions")
         assert r.status_code == 401
@@ -338,13 +332,6 @@ class TestDownloadSession:
             headers=admin_user,
         )
         assert r.status_code == 404
-
-    def test_non_admin_gets_403(self, seeded_app, analyst_user):
-        r = seeded_app["client"].get(
-            "/api/admin/users/anyid/sessions/x.jsonl/download",
-            headers=analyst_user,
-        )
-        assert r.status_code in (401, 403)
 
 
 # ---------------------------------------------------------------------------
@@ -443,12 +430,18 @@ class TestDownloadAllSessions:
         assert "ok.jsonl" in names
         assert "escape.jsonl" not in names
 
-    def test_non_admin_gets_403(self, seeded_app, analyst_user):
-        r = seeded_app["client"].get(
-            "/api/admin/users/anyid/sessions/download-all",
-            headers=analyst_user,
-        )
-        assert r.status_code in (401, 403)
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("/api/admin/users/anyid/sessions", id="list"),
+        pytest.param("/api/admin/users/anyid/sessions/x.jsonl/download", id="download"),
+        pytest.param("/api/admin/users/anyid/sessions/download-all", id="download_all"),
+    ],
+)
+def test_non_admin_gets_403(seeded_app, analyst_user, path):
+    r = seeded_app["client"].get(path, headers=analyst_user)
+    assert r.status_code == 403
 
 
 # ---------------------------------------------------------------------------

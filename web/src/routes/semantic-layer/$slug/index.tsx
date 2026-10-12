@@ -105,7 +105,7 @@ function SemanticModelOverviewRoute() {
   const back = search.from_chat
     ? {
         href: `/chat?session=${encodeURIComponent(search.from_chat)}`,
-        label: 'Back to the conversation',
+        label: 'Conversation',
       }
     : { href: '/semantic-layer', label: 'Definitions' }
 
@@ -151,7 +151,7 @@ function SemanticModelOverviewRoute() {
             search: (prev) => validateSearch({ ...prev, q: value.trim() ? value : undefined }),
             replace: true,
           }),
-        matches: () => true,
+        server: true,
       }}
       body={{
         columns: TAB_COLUMNS[shown],

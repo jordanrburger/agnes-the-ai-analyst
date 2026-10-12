@@ -4,7 +4,14 @@ import { useEffect } from 'react'
 import { detailBackFor } from '../../bootstrap'
 import { DetailPage, StateView } from '../../patterns'
 import { connectionDetailApi } from '../../features/connection-detail/api'
-import { asideSections, mainSections } from '../../features/connection-detail/sections'
+import {
+  asideSections,
+  connectionNotes,
+  headerFacts,
+  connectionSubtitle,
+  headerSignIn,
+  mainSections,
+} from '../../features/connection-detail/sections'
 import type { SourceDetail } from '../../features/connection-detail/types'
 
 const FALLBACK_BACK = { href: '/library?section=mcp_source', label: 'All connections' }
@@ -36,15 +43,15 @@ function ConnectionDetailRoute() {
       header={(source) => ({
         eyebrow: 'Connection',
         title: source.name,
-        subtitle:
-          source.scope === 'per_user'
-            ? 'An external system your agents can use. It runs on your own sign-in.'
-            : 'An external system your agents can use. Your workspace is signed in for everyone.',
+        subtitle: connectionSubtitle(source),
         back,
+        facts: headerFacts(source),
+        ...headerSignIn(source),
       })}
+      notes={connectionNotes}
       sections={mainSections}
       aside={asideSections}
-      loading={<StateView state="loading" message="Loading connection…" />}
+      loading="Loading connection…"
       failed={<StateView state="failed" message="Failed to load this connection." />}
       notFound={<StateView state="not_found" message="This connection no longer exists." />}
     />

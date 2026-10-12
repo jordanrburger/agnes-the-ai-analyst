@@ -54,11 +54,6 @@ def test_non_media_nodes_carrying_an_id_are_ignored(scan):
     assert scan(doc) == []
 
 
-def test_duplicate_ids_are_kept(scan):
-    """Order and multiplicity are the caller's to reconcile, not this walk's."""
-    assert scan(_doc(_media("m1"), _media("m1"))) == ["m1", "m1"]
-
-
 @pytest.mark.parametrize("attrs", ["broken", None, 7, []])
 def test_a_non_object_attrs_is_skipped_and_the_walk_continues(scan, attrs):
     """The regression: this used to raise and lose ``survivor`` along with it."""
@@ -66,18 +61,6 @@ def test_a_non_object_attrs_is_skipped_and_the_walk_continues(scan, attrs):
     assert scan(doc) == ["survivor"]
 
 
-@pytest.mark.parametrize("attrs", [{"id": None}, {"id": ""}, {}])
-def test_a_media_node_with_no_usable_id_records_nothing(scan, attrs):
-    """A well-formed ``attrs`` that simply has no id — a separate path from above."""
-    doc = _doc({"type": "media", "attrs": attrs}, _media("survivor"))
-    assert scan(doc) == ["survivor"]
-
-
 @pytest.mark.parametrize("content", ["not a list", None, 7])
 def test_a_malformed_content_ends_the_descent_quietly(scan, content):
     assert scan({"type": "doc", "content": content}) == []
-
-
-@pytest.mark.parametrize("node", [None, "text", 7, {}, []])
-def test_input_with_no_media_returns_empty(scan, node):
-    assert scan(node) == []

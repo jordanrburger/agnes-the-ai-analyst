@@ -55,6 +55,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.auth.access import require_chat_access
 from app.auth.dependencies import _get_db
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
+from src.metric_urls import metric_link, metrics_browse_path
 
 logger = logging.getLogger(__name__)
 
@@ -193,7 +194,7 @@ def _metric(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, 
     if metric is None:
         out["status"] = "missing"
         out["detail"] = "The answer named this metric, but nothing by that id is defined here."
-        return _browse_door(out, "/semantic-layer?tab=all_metrics", "Browse all metrics")
+        return _browse_door(out, metrics_browse_path(), "Browse all metrics")
 
     accessible_ids = get_accessible_tables(user, conn)
     allowed = None if accessible_ids is None else set(accessible_ids)
@@ -203,15 +204,8 @@ def _metric(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str, 
         # raises — one rule, stated once.
         raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial_id))
 
-    # The tab's `?q=` filters on what the ROW says — name, display name,
-    # description, synonyms — and never on the registry id (`data-ft` in
-    # semantic_layer_list.html). A `metric:` line carries the ID, so sending it
-    # through `q` opened the page filtered to nothing: the one door out of the
-    # panel landed on "Nothing matches that search" for a metric that exists
-    # and is healthy. Built from the row's own `name`, which is the rule
-    # `router._document_metric_hrefs` already follows for this same page.
-    out["href"] = (
-        f"/semantic-layer?tab=all_metrics&q={quote(str(metric.get('name') or metric.get('display_name') or ref))}"
+    out["href"] = metric_link(
+        str(metric.get("id") or ref), str(metric.get("name") or metric.get("display_name") or ref)
     )
     out["title"] = metric.get("display_name") or metric.get("name") or ref
     out["subtitle"] = metric.get("id") or ref

@@ -2,7 +2,12 @@ add_parquet_key
 all_profiling_output
 arrow_scan
 arrow_scan_dumb
+bigquery_arrow_scan
+bigquery_clear_cache
+bigquery_execute
+bigquery_jobs
 bigquery_query
+bigquery_scan
 check_peg_parser
 checkpoint
 clear_httpfs_connection_cache

@@ -88,6 +88,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from app.api.agent_runtime import AgentRuntimePrincipal, concurrency_cap_detail, require_agent_creation_principal
 from app.api.agent_sse import SSE_TERMINAL_TYPES, frame_to_agui, sse_bytes
@@ -99,6 +100,7 @@ from app.chat.artifact_chat import is_artifact_bound
 from app.chat.manager import (
     APPROVAL_DECISIONS,
     CANCEL_TURN_CHANGED,
+    SENDER_LIMIT_REASONS,
     ChatManager,
     ConcurrencyCapHit,
     Delivery,
@@ -110,6 +112,7 @@ from app.chat.structured_output import schema_directive
 from app.chat.types import Surface
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
+from app.instance_config import chat_message_max_chars
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from src.audit_helpers import log_safe
@@ -327,6 +330,13 @@ class SendSessionMessageBody(BaseModel):
     def _non_empty(cls, v: str) -> str:
         if not v or not v.strip():
             raise ValueError("input must be non-empty")
+        max_chars = chat_message_max_chars()
+        if len(v) > max_chars:
+            raise PydanticCustomError(
+                "message_too_long",
+                "Message exceeds {max_chars} characters; upload longer documents as files",
+                {"max_chars": max_chars},
+            )
         return v
 
 
@@ -870,6 +880,9 @@ async def post_session_message(
     request: Request,
     principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
 ) -> StreamingResponse:
+    from app.api.agent_runtime import refuse_paused_agent
+
+    refuse_paused_agent(getattr(principal, "agent", None), (getattr(principal, "user", None) or {}).get("id"))
     _refuse_companion(principal)
     manager = get_current_chat_manager()
     if manager is None:
@@ -944,6 +957,16 @@ async def post_session_message(
         finally:
             await _release_lease()
         raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
+    except RuntimeError as exc:
+        try:
+            await manager.detach_sink(session_id, sink)
+        finally:
+            await _release_lease()
+        reason = str(exc)
+        if reason in SENDER_LIMIT_REASONS:
+            status = 422 if reason == "message_too_long" else 429
+            raise HTTPException(status_code=status, detail={"code": reason}) from exc
+        raise
     except Exception:
         # Unlike attach() above, the sink IS seated by this point (attach()
         # already returned successfully) — leaving it attached would leak it
@@ -1359,7 +1382,7 @@ async def download_session_artifact(
     belongs to a different session — same non-leaking posture
     `require_session_principal` already applies at the session level (a
     cross-agent PAT never even resolves a `principal` to get this far)."""
-    from app.api.chat_session_files import _attachment_headers
+    from app.api.chat_session_files import _ACTIVE_CONTENT_TYPES, _attachment_headers
     from app.chat.artifact_harvest import sanitize_filename
 
     row = agent_artifacts_repo().get(artifact_id)
@@ -1372,6 +1395,8 @@ async def download_session_artifact(
 
     safe_filename = sanitize_filename(row["filename"] or "")
     content_type = row.get("content_type") or "application/octet-stream"
+    if content_type.split(";")[0].strip().lower() in _ACTIVE_CONTENT_TYPES:
+        content_type = "application/octet-stream"
 
     if redirect and hasattr(store, "presign_get"):
         try:

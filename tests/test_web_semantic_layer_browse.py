@@ -14,14 +14,20 @@ increment).
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from urllib.parse import quote
 
 import pytest
 
+from tests.metric_governance_helpers import enable_metric_governance
+
 from src.db import get_system_db
 
 _SLUG = "retail"
+
+
+@pytest.fixture(autouse=True)
+def _metric_governance_on(e2e_env, monkeypatch):
+    enable_metric_governance(monkeypatch)
 
 
 def _auth(token: str) -> dict:
@@ -373,15 +379,6 @@ class TestSourceRefFilter:
         r = c.get("/semantic-layer?tab=models&source_ref=does-not-exist", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert "alpha" not in r.text
-
-    def test_banner_shows_resolved_source_name(self, seeded_app):
-        self._seed_source("src-a", name="Analytics git repo")
-        _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
-        c = seeded_app["client"]
-        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert "Analytics git repo" in r.text
-        assert 'href="/semantic-layer?tab=models"' in r.text
 
     def test_banner_falls_back_to_the_raw_source_ref_when_unresolvable(self, seeded_app):
         _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="legacy-ref-123")
@@ -946,24 +943,6 @@ class TestLibraryStatesTheModelCount:
         assert counts.strip().startswith("1 metric")
 
 
-class TestEmptyStateVocabulary:
-    """A3 (issue #1707): the legacy `.empty-state`/`.empty-state__*` markup
-    across the three browse templates is retired in favor of the shared
-    `macros/_state.html` → `state.panel(kind, ...)` vocabulary, which alone
-    can tell a filter collapse (`nothing_found`) apart from a genuinely empty
-    collection (`empty`) — the distinction the legacy markup could not
-    express."""
-
-    def test_no_legacy_empty_state_class_in_semantic_layer_templates(self):
-        templates_dir = Path(__file__).resolve().parents[1] / "app" / "web" / "templates"
-        offenders = {}
-        for path in sorted(templates_dir.glob("semantic_layer_*.html")):
-            text = path.read_text(encoding="utf-8")
-            if "empty-state" in text:
-                offenders[path.name] = text.count("empty-state")
-        assert not offenders, f"legacy .empty-state markup still present: {offenders}"
-
-
 class TestFlatProjectionTabsFold:
     """N5 (issue #1707): the flat projection folds into the model list.
 
@@ -988,43 +967,34 @@ class TestFlatProjectionTabsFold:
     # ── The redirect ──────────────────────────────────────────────────────
     def test_the_old_url_is_a_permanent_redirect_to_the_metrics_tab(self, seeded_app):
         r = self._get(seeded_app, "/catalog/semantics", follow_redirects=False)
-        assert r.status_code == 308, r.text
-        assert r.headers["location"] == "/semantic-layer?tab=all_metrics"
+        assert r.status_code == 307, r.text
+        assert r.headers["location"] == "/semantic-layer?legacy=1"
 
     def test_the_redirect_carries_the_deep_links_filter_term(self, seeded_app):
         """#1850's back links are ``?q=<name>#metrics``. The fragment never
         reaches the server, so the TAB has to ride the query string and ``q``
         has to survive — otherwise the reader lands on an unfiltered list."""
         r = self._get(seeded_app, "/catalog/semantics?q=revenue", follow_redirects=False)
-        assert r.status_code == 308
+        assert r.status_code == 307
         location = r.headers["location"]
-        assert "tab=all_metrics" in location
+        assert "legacy=1" in location
         assert "q=revenue" in location
 
     def test_an_explicit_tab_on_the_old_url_is_not_overwritten(self, seeded_app):
         r = self._get(seeded_app, "/catalog/semantics?tab=all_glossary", follow_redirects=False)
-        assert r.status_code == 308
+        assert r.status_code == 307
         assert r.headers["location"] == "/semantic-layer?tab=all_glossary"
 
-    def test_following_the_redirect_lands_on_a_rendered_page(self, seeded_app):
+    def test_following_the_redirect_lands_on_the_legacy_bridge(self, seeded_app):
         _seed_metric("arr")
-        r = self._get(seeded_app, "/catalog/semantics")
+        r = self._get(seeded_app, "/catalog/semantics?q=arr")
         assert r.status_code == 200
-        assert "ARR" in r.text
-
-    # ── The tabs ──────────────────────────────────────────────────────────
-    def test_models_is_the_default_tab(self, seeded_app):
-        _seed_model()
-        body = self._get(seeded_app, "/semantic-layer").text
-        assert 'href="/semantic-layer/retail"' in body
-
-    def test_unknown_tab_falls_back_to_the_model_cards(self, seeded_app):
-        _seed_model()
-        body = self._get(seeded_app, "/semantic-layer?tab=nonsense").text
-        assert 'href="/semantic-layer/retail"' in body
+        assert r.url.path == "/semantic-layer"
+        assert r.url.params.get("legacy") == "1"
+        assert r.url.params.get("q") == "arr"
 
     def test_every_tab_offers_the_way_back_to_the_others(self, seeded_app):
-        for tab in ("models", "all_metrics", "all_glossary"):
+        for tab in ("models", "all_glossary"):
             body = self._get(seeded_app, f"/semantic-layer?tab={tab}").text
             # The strip is a segmented control now — buckets of one filtered
             # set — so the count rides its own badge instead of the label, and
@@ -1033,63 +1003,17 @@ class TestFlatProjectionTabsFold:
             assert ">All glossary<" in body, tab
             assert 'data-seg-count="all_metrics"' in body, tab
 
-    def test_all_metrics_tab_lists_a_metric_with_no_document_behind_it(self, seeded_app):
-        """The reason this could not be a deletion: ``metric_definitions``
-        holds rows from every writer, and a hand-authored one appears on no
-        model card."""
-        _seed_metric("arr")
-        body = self._get(seeded_app, "/semantic-layer?tab=all_metrics").text
-        assert "ARR" in body
-        assert 'id="metrics-list"' in body
-
-    def test_all_glossary_tab_renders_the_glossary_panel(self, seeded_app):
-        body = self._get(seeded_app, "/semantic-layer?tab=all_glossary").text
-        assert 'id="glossary-list"' in body
-
-    def test_the_glossary_source_sidebar_is_retired_for_the_shared_toolbar(self, seeded_app):
-        """#1956 item 1, second pass. #2003 shipped it as a sidebar bucketed by
-        the term's own `source`, and said so in its own comment: per-model
-        attribution was "a #1956 follow-up, not invented here".
-
-        This is that follow-up. The owning model is read from the DOCUMENT
-        (`model_glossary`) — the one place that knows — so `source` stops being
-        a stand-in for provenance and becomes one facet beside Model, in the
-        same toolbar the Library and /chats use. The sidebar goes with it.
-        """
-        from src.repositories import glossary_repo
-
-        glossary_repo().create(id="g1", term="ARR", definition="Annual recurring revenue.", source="manual")
-        glossary_repo().create(id="g2", term="MRR", definition="Monthly recurring revenue.", source="ossie_git")
-        glossary_repo().create(id="g3", term="NRR", definition="Net revenue retention.", source="ossie_git")
-
-        body = self._get(seeded_app, "/semantic-layer?tab=all_glossary").text
-        assert 'aria-label="Glossary sources"' not in body, "the bespoke sidebar is gone"
-        assert "sl-cat-nav" not in body
-        # …and Source is a real facet in the shared menu, with both values.
-        assert 'data-cat="source"' in body
-        assert 'data-facet="source"' in body
-        assert 'value="manual"' in body and 'value="ossie_git"' in body
-
-    def test_a_source_facet_offers_only_the_sources_present(self, seeded_app):
-        """The sidebar's rule survives the move: no option for a source no
-        stored term carries. In the shared engine it is stronger — a facet with
-        fewer than two values does not render at all, because every row would
-        match it."""
-        from src.repositories import glossary_repo
-
-        glossary_repo().create(id="g1", term="ARR", definition="Annual recurring revenue.", source="manual")
-
-        body = self._get(seeded_app, "/semantic-layer?tab=all_glossary").text
-        assert 'value="ossie_git"' not in body
-        assert 'value="keboola_metastore"' not in body
-        assert 'id="sl-filter-btn"' not in body, (
-            "one source and one model: every facet has a single value, so the Filter button has nothing to open"
+    def test_the_metrics_tab_redirects_to_the_metric_catalog_keeping_q(self, seeded_app):
+        r = self._get(
+            seeded_app,
+            "/semantic-layer?tab=all_metrics&q=arr&model=finance&model=direct&domain=a&domain=b&from_chat=chat_1",
+            follow_redirects=False,
         )
-
-    def test_the_metrics_tab_consumes_the_deep_links_q(self, seeded_app):
-        _seed_metric("arr")
-        body = self._get(seeded_app, "/semantic-layer?tab=all_metrics&q=arr").text
-        assert "URLSearchParams(window.location.search).get('q')" in body
+        assert r.status_code == 307
+        assert (
+            r.headers["location"]
+            == "/metric-catalog?q=arr&model=finance&no_model=true&domain=a&domain=b&from_chat=chat_1"
+        )
 
     # ── RBAC — the SAME row predicate, never a wider one ──────────────────
     def test_the_metrics_tab_applies_the_flat_pages_own_row_filter(self, seeded_app):
@@ -1113,8 +1037,8 @@ class TestFlatProjectionTabsFold:
             sql="SELECT 1 FROM orders_tbl",
             table_name="orders_tbl",
         )
-        assert "Gated metric" not in self._get(seeded_app, "/semantic-layer?tab=all_metrics", "analyst_token").text
-        assert "Gated metric" in self._get(seeded_app, "/semantic-layer?tab=all_metrics").text
+        assert "Gated metric" not in self._get(seeded_app, "/semantic-layer", "analyst_token").text
+        assert "Gated metric" in self._get(seeded_app, "/semantic-layer").text
 
     def test_the_readable_model_sweep_runs_once_on_the_metrics_tab(self, seeded_app):
         """The memo from #1850: the model cards, the browse gate and the
@@ -1134,7 +1058,7 @@ class TestFlatProjectionTabsFold:
 
         semantic_models._can_read_model = counting
         try:
-            self._get(seeded_app, "/semantic-layer?tab=all_metrics")
+            self._get(seeded_app, "/semantic-layer")
         finally:
             semantic_models._can_read_model = real
         assert len(seen) == 2, f"expected one sweep over the two models, got {len(seen)}: {seen}"
@@ -1164,45 +1088,6 @@ class TestLibrarySemanticSection:
     the fallback still matters, it just has to be asserted where the model is
     rendered now.
     """
-
-    def test_the_layer_is_not_a_section_and_carries_no_model_rows(self, seeded_app):
-        row = _seed_model()
-        _grant_model(row["id"])
-        body = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-        assert 'data-lib-sec="semantic_model"' not in body
-        assert 'href="/semantic-layer/retail"' not in body, (
-            "a model is listed by /semantic-layer's Models tab, not as a Library row"
-        )
-
-    def test_the_definitions_row_is_there_instead(self, seeded_app):
-        _seed_metric()
-        _seed_model()
-        body = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-        assert 'id="lib-defs"' in body
-        # Above the toolbar, not among the rows: it has no opt-in state, so it
-        # cannot belong to the region whose rows are defined by having one.
-        assert body.index('id="lib-defs"') < body.index('id="lib-item-count"')
-
-    def test_the_row_states_the_counts_and_opens_them(self, seeded_app):
-        """The counts are the only part of the block that is a fact about THIS
-        instance rather than about the product, so they stay visible; the door
-        lands on the tab they name."""
-        _seed_metric()
-        body = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-        counts = body.split('class="lib-defs__counts"', 1)[1].split("</span>", 1)[0]
-        assert "metric" in counts
-        assert 'class="lib-defs__cta" href="/semantic-layer?tab=all_metrics"' in body
-        assert "/catalog/semantics" not in body, "the retired URL is a 308, never a link"
-
-    def test_the_row_appears_with_definitions_but_no_readable_model(self, seeded_app):
-        """A caller with visible metrics but no readable document still needs
-        the door — the flat projection is what they can reach."""
-        _seed_metric()
-        _seed_model()  # no grant for this analyst
-        body = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-        assert 'id="lib-defs"' in body
-        assert "/semantic-layer?tab=all_metrics" in body
-        assert 'href="/semantic-layer/retail"' not in body
 
     def test_imported_model_with_a_blank_row_description_falls_back_to_the_document(self, seeded_app):
         """#1955, asserted where the model is rendered now. A row whose own
@@ -1291,16 +1176,6 @@ def _object_api(seeded_app, path: str, token_key: str = "admin_token"):
 
 
 class TestObjectPageServesTheSpa:
-    def test_the_object_page_is_the_spa_shell_with_no_legacy_twin(self, seeded_app):
-        _seed_model()
-        c = seeded_app["client"]
-        headers = _auth(seeded_app["admin_token"])
-        spa = c.get(f"/semantic-layer/{_SLUG}/dataset:orders", headers=headers)
-        legacy = c.get(f"/_legacy/semantic-layer/{_SLUG}/dataset:orders", headers=headers)
-        assert spa.status_code == 200
-        assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text
-        assert legacy.status_code == 404
-
     def test_the_object_page_paints_the_detail_sheet(self, seeded_app):
         _seed_model()
         r = seeded_app["client"].get(
@@ -1551,7 +1426,7 @@ class TestRegistryBackLink:
         self._seed_projected_metric()
         r = _object_api(seeded_app, f"{_SLUG}/objects/metric:revenue")
         assert r.status_code == 200, r.text
-        assert r.json()["registry_href"] == "/semantic-layer?tab=all_metrics&q=revenue"
+        assert r.json()["registry_href"] == f"/metric-catalog/manual/_/{_SLUG}/revenue"
 
     def test_no_back_link_when_the_metric_never_projected(self, seeded_app):
         _seed_model()

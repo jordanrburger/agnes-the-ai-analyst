@@ -102,6 +102,7 @@ def test_sidebar_row_and_its_page_agree_on_the_name(seeded_app, monkeypatch, lab
     from app.web import spa
 
     monkeypatch.setitem(spa.GUARDS, "issue_reports", lambda: True)
+    monkeypatch.setitem(spa.GUARDS, "corporate_memory_v2", lambda: True)
 
     real_switch = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "wallet" else real_switch(name))

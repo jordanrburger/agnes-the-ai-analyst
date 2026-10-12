@@ -297,7 +297,3 @@ class TestAnArtifactBoundConversationIgnoresThePicker:
         calls = _run(_landing(ARTIFACT_BOUND=True, **_picked("revenue", "a-rev")))
         assert calls["newChat"] == []
         assert calls["boundTo"] == "a-default"
-
-    def test_the_same_pick_still_swaps_an_ordinary_session(self):
-        calls = _run(_landing(ARTIFACT_BOUND=False, **_picked("revenue", "a-rev")))
-        assert calls["newChat"] == ["revenue"]

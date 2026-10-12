@@ -165,6 +165,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/admin/group-sources/okta/test": (
         "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
     ),
+    "POST /api/admin/group-sources/entra/test": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
+    "DELETE /api/admin/group-sources/entra/client-secret": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
     # External SSO login config (design 2026-08-28). The two DELETEs and the
     # test-config POST are parameter-free and reach sso_config_repo() (the
     # last-login-door guard's availability probe swallows
@@ -234,12 +240,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
 }
 
 
-_HARNESS_SERVER_ERRORS: dict[str, tuple[int, str]] = {
-    "POST /api/memory/admin/detection-dry-run": (
-        500,
-        "answers HTTPException(500) when no LLM is configured (app/api/memory.py), and the harness configures none",
-    ),
-}
+_HARNESS_SERVER_ERRORS: dict[str, tuple[int, str]] = {}
 
 
 def test_mutation_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engine):

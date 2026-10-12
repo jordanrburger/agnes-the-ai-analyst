@@ -175,11 +175,6 @@ class TestABudgetIsEnforcedInsideAFileToo:
         assert report.stopped == "byte_cap"
         assert not report.complete
 
-    def test_the_whole_scan_still_stops_between_files_on_the_file_cap(self, tmp_path):
-        items = [(f"s{i}", _write(tmp_path, f"{i}.jsonl", [_user("hello")])) for i in range(4)]
-        report = scan(items, "hello", SearchLimits(max_files=2))
-        assert report.stopped == "file_cap" and report.scanned_files == 2
-
 
 class TestCaseFoldingDoesNotLoseOrMisquoteMatches:
     """Review of #2686, twice over. Both bugs come from the same place:

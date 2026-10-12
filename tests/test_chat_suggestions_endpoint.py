@@ -1,15 +1,3 @@
-"""GET /api/chat/suggestions — the server-side "Suggested for you" endpoint
-(spec §5.4 step 4).
-
-The endpoint is a thin composition: resolve the caller's capability snapshot
-(the same one the ``/chat`` page embeds) and hand it to
-``app.chat.suggestions.build_suggestions``. Direct coverage for that function
-lives in ``tests/test_chat_suggestions.py`` and
-``tests/test_chat_suggestions_parity.py`` — these tests are about the route
-itself: RBAC gating and that it serves the snapshot-derived set for a real
-caller.
-"""
-
 from __future__ import annotations
 
 

@@ -32,8 +32,7 @@ export function UngrantedNote({ count }: { count: number }) {
       tone="warn"
       id="mp-ungranted-note"
       action={{
-        variant: 'primary',
-        label: one ? 'Grant it to a group →' : 'Grant them to a group →',
+        label: one ? 'Grant it to a group' : 'Grant them to a group',
         href: '/admin/access?kind=marketplace_plugin',
       }}
     >

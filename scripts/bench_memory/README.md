@@ -33,6 +33,48 @@ Judges:
 | `prepublication` | all 10 | `_s`, 5 per type | same | before a publication run |
 | `publication` | all 10 | `_s`, all 500 | none | public numbers |
 | `smoke` | — | oracle variant, 1 per type (6 questions) | 1 per question | checking a stack or harness change in about 15 minutes, a few dollars |
+| `dev` | the first 6 sessions of `conv-26`, 21 questions (up to 6 per category 1–4) | oracle variant, 10 answerable questions covering all six types | none | everyday development of memory code: under $10 a run, about 15–20 minutes |
+
+## The dev tier
+
+`dev` is for working on memory code between milestones. It is cheap and quick, and every run is comparable with the
+one before it.
+
+- **A frozen slice.** `dev_manifest.yaml` names every question, chosen once with seed 42 and committed. It covers:
+  - LoCoMo: the first 6 sessions of `conv-26`, and only questions whose evidence lies in them, up to 6 per category;
+  - LongMemEval: the oracle variant, the smallest-session items of each type.
+
+  Every run asks exactly these 31 questions.
+- **Cached baselines.** A0, A1 and A2 do not depend on Agnes's memory code. Their judged results are cached under
+  `.bench-runs/baseline-cache/<key>/`, keyed on the manifest, the answerer and judge models, and the source of the
+  answer, judge, retrieval, dataset and dev-slice modules. The first run pays for them; later runs reuse them. A change
+  to any of those inputs makes a new key, so stale baselines are never reused. An arm is cached only once every
+  question is answered and judged without an error, so a run stopped by the cap never caches a partial baseline.
+- **Notebook arms only.** Each run ingests `b1` and `b1i` afresh into its own directory, `.bench-runs/dev/<UTC time>/`,
+  and answers, judges and diagnoses only those arms.
+- **A spend cap.** `--max-usd` defaults to 10. Before every relay, answer, judge and diagnosis call the harness checks
+  what is already spent, what is in flight, and the next call's estimate (relay estimates are learnt from the
+  measured cost). It refuses any call that would take the projected spend past the cap and exits with code 3 and the
+  resume command, carrying the run's own arms and models, with `HIGHER_CAP` to replace by the new cap. The cap is on projected spend: a call that costs more
+  than its estimate is only known after it finishes, so the run can end above the cap by that excess on the calls in
+  flight, and it stops at the next call. The report's
+  *Measured spend this run* line is taken from the ledger deltas and the priced harness calls, not from estimates.
+- **The change against the previous dev run.** The report pairs this run's notebook-arm answers with the latest
+  earlier dev run's, per dataset. It gives the change in points with a 95% bootstrap interval and n, and calls it
+  noise unless the interval excludes zero. At 21 and 10 questions, only large moves clear that bar.
+
+```bash
+.venv/bin/python -m scripts.bench_memory all --tier dev
+```
+
+Measured from a clean shell on 2026-10-10 (fresh worktree, `env -i`, M-series MacBook):
+
+| Run | Wall time | Measured spend |
+|---|---|---|
+| first run on a machine (pays for the A0/A1/A2 baselines) | 14.7 min | $8.85 ($6.44 instance-side, $2.41 harness-side) |
+| every later run (baselines from the cache) | 11.5 min | $7.08 ($6.13 instance-side, $0.95 harness-side) |
+
+`stack.sh up` adds about 5 minutes when the sandbox image and pnpm store are cached.
 
 ## What the report holds
 
@@ -96,20 +138,21 @@ then works through items one at a time, clearing its notebook between items.
 From your main Agnes checkout (keep the Mac awake while it runs, e.g. `caffeinate -i` in another terminal):
 
 ```bash
-git fetch origin claude/memory-bench-spike
-git worktree add --detach ../agnes-memory-bench origin/claude/memory-bench-spike
+git fetch origin main
+git worktree add --detach ../agnes-memory-bench origin/main
 cd ../agnes-memory-bench
 uv sync --frozen --extra dev --extra server
 VIRTUAL_ENV=$PWD/.venv uv pip install nltk
 scripts/bench_memory/stack.sh up --key-from ~/code/agnes-the-ai-analyst/.env --ui-repo ~/Keboola/ui
-.venv/bin/python -m scripts.bench_memory all --tier regression
+.venv/bin/python -m scripts.bench_memory all --tier dev
 ```
 
 Notes:
 - Every phase resumes: `download`, `ingest`, `answer`, `judge`, `diagnose` and `report` each skip work already on
   disk.
+- `--tier regression` runs the milestone tier instead; its time and cost are below.
 - `--arms a1,b1` runs a subset.
-- `--pool-size` sets how many notebooks are ingested in parallel (default 4).
+- `--pool-size` sets how many notebooks are ingested in parallel (default 2).
 - Datasets download into gitignored `.bench-data/` and are checked against pinned SHA-256s. LoCoMo is CC BY-NC 4.0;
   publishing numbers on it needs the legal check tracked in #3840.
 

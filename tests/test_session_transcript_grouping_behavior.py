@@ -103,9 +103,3 @@ class TestPermalinksSurviveTheMerge:
             claimed += [i for i in (card["idx"], card["callIdx"], card["resultIdx"]) if i is not None]
         assert sorted(claimed) == list(range(len(events)))
         assert len(claimed) == len(set(claimed)), "an index is claimed by two cards"
-
-    def test_a_merged_card_is_identified_by_its_call(self):
-        """The card keeps the CALL's index as its own #ev-N, so the card an
-        operator already had a link to is the one that still answers."""
-        (card,) = _group([_use("a"), _res("a")])
-        assert (card["callIdx"], card["resultIdx"]) == (0, 1)

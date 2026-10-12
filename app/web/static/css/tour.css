@@ -358,7 +358,7 @@
 }
 
 .tour-btn-end:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
   color: var(--ds-text-secondary);
 }
 
@@ -369,7 +369,7 @@
 }
 
 .tour-btn-back:hover {
-  background: var(--ds-surface-sunken);
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 
@@ -406,7 +406,7 @@
 }
 
 .tour-btn-connect:hover {
-  background: var(--ds-surface-sunken);
+  background: var(--ds-state-hover);
 }
 
 /* ── Compact mode (≈phone widths) ─────────────────────────────────────────
