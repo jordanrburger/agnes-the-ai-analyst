@@ -289,11 +289,12 @@ Order: 1 → 2, 3, 4 in parallel → 5, 6 in parallel → 7, 8 in parallel → 9
   refreshes the connection's sites, then every user returned by `users_due(tenant, older_than=refresh_interval)` —
   users with an Entra OIDC `user_external_identities` row in the connection's tenant and no snapshot or an older one.
   One shape, no fan-out mode.
-- **Scheduler row** `sp-membership-refresh` every 15 minutes, gated: the gate returns a schedule only on Postgres and
-  when at least one `sp_drives` row has `delta_status='ok'`; it enqueues one job per such connection through a small
-  scheduler body (one row per connection, re-derived every 60 s like the other rows). A newly bound user therefore gets
-  a snapshot within 15 minutes, every snapshot is renewed every `refresh_interval_hours`, and `sso.py` gets no
-  SharePoint code.
+- **Self-chaining, no scheduler row** (as built, sp-acl-impl-lead's call): a completed walk enqueues
+  `sp-membership-refresh` for its connection; every run returns `Deferred(+15 min)`, so the same job (same id and key)
+  re-queues itself and the chain cannot double. A newly bound user gets a snapshot within 15 minutes, every snapshot is
+  renewed every `refresh_interval_hours`, and `sso.py` gets no SharePoint code. An admin's *refresh memberships now*
+  runs a one-shot job (`once: true`, its own key). A broken chain (worker crash) is repaired by slice 5's recovery
+  dispatcher; until then the admin re-runs the walk or the one-shot refresh.
 - **Test** (data transform, atomicity): `tests/db_pg/test_sharepoint_memberships_pg.py` with a fake Graph and fake
   SharePoint REST — a complete snapshot replaces the old one; a failed second page keeps the old generation and marks
   the attempt `failed`; a `403` group is `forbidden` with no members; a disabled account has no members; a guest has no
@@ -301,8 +302,9 @@ Order: 1 → 2, 3, 4 in parallel → 5, 6 in parallel → 7, 8 in parallel → 9
 
 ### Task 7. Identity hardening
 
-- `app/auth/providers/sso.py:396-424`: a sign-in whose email maps to a user already bound to another
-  `(provider_type, tenant_id)` is **refused** with `sso_identity_conflict` (the existing code, no new login copy) and
+- `app/auth/providers/sso.py:396-424`: a sign-in whose email maps to a user already bound to another tenant **of the
+  same `provider_type`** is **refused** (as built, sp-acl-impl-lead's call: a change of protocol, e.g. Okta to Entra,
+  keeps today's replace; only the generic SSO provider binds identities, Google/Keboola/email/`microsoft` never do) with `sso_identity_conflict` (the existing code, no new login copy) and
   an audit row `sso.identity.conflict` (new catalog entry); nothing is replaced. `preview_binding` (`:475`) mirrors it.
 - **Relink** = `POST /api/users/{user_id}/identity-relink` in `app/api/users.py` (`require_admin`): unlinks the
   binding, drops the user's membership snapshot, audit `user.identity_relink` through `log_safe`, posture in
@@ -332,9 +334,9 @@ Order: 1 → 2, 3, 4 in parallel → 5, 6 in parallel → 7, 8 in parallel → 9
     `cli/commands/admin_sharepoint_access.py`, registered into the existing `agnes admin sharepoint` group. MCP:
     `_EXEMPT` under *operator security-posture diagnostics* for status and consent check; the two triggers like the
     existing `…/acl-sync` trigger (`_EXEMPT`, admin job trigger). `docs/api-reference.md`; OpenAPI snapshot.
-- **Page:** new `app/web/static/js/admin/sharepoint_access_panel.js` (an exported mount function, existing panel
-  helpers and `ds.*` classes, no new CSS) loaded by `admin_data_sources.html`; `data_sources_page.js` only calls the
-  mount for a SharePoint connection. Shows the numbers above, buttons *Read permissions now* and *Check consent*.
+- **Page:** a *Document permissions* drawer and two buttons (*Read permissions now*, *Check consent*) in the Access
+  panel of `app/web/static/js/admin/data_sources_page.js` (as built: `.claude/rules/frontend-mirrors.md` forbids a new
+  global JS file), existing helpers and `ds.*` classes, no new CSS.
 - PG-only routes go into `_PG_ONLY_ROUTE_EXEMPTIONS` of `tests/db_pg/test_get_status_parity_sweep.py` and
   `test_mutation_status_parity_sweep.py`; otherwise verified end to end (task 10).
 
@@ -427,8 +429,9 @@ a follow-up for sp-acl-impl-lead.
    `unmapped_shape` (grants nobody, counted), not guessed.
 9. **Relink** is `POST /api/users/{id}/identity-relink` with the flat CLI `agnes admin relink-identity` (there is no
    `agnes admin user` group).
-10. **First-sign-in refresh comes from a 15-minute scheduler pass over users without a snapshot**, not from a hook in
-    the SSO sign-in, so `sso.py` gets no SharePoint code.
+10. **First-sign-in refresh comes from the self-chaining 15-minute refresh** over users without a fresh snapshot, not
+    from a hook in the SSO sign-in or a scheduler row, so `sso.py` gets no SharePoint code and nothing runs before a
+    walk.
 11. **The Entra binding on `ReadScope` moves to slice 3** with its first reader (the slice 1 plan named it for
     slice 2); this slice does not touch `scope.py`.
 12. **No partial resume** of a walk after a worker crash.
