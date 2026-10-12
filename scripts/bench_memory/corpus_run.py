@@ -141,6 +141,26 @@ def _user_id(email: str) -> str:
     return "corpus-" + email.split("@")[0]
 
 
+def _share_domains(corpus: Corpus, domain_ids: dict[str, str]) -> None:
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.grant_scopes import EVERYONE
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo, users_repo
+
+    groups = user_groups_repo()
+    grants = resource_grants_repo()
+    everyone = groups.ensure_system(SYSTEM_EVERYONE_GROUP, "Every account")
+    grants.ensure_grant(everyone["id"], "memory_domain", domain_ids["company"], scope=EVERYONE)
+    group_ids = {g["name"]: groups.ensure(g["name"], created_by="corpus")["id"] for g in corpus.company.groups}
+    for name, group_id in group_ids.items():
+        if name.lower() in domain_ids:
+            grants.ensure_grant(group_id, "memory_domain", domain_ids[name.lower()])
+    for user in corpus.company.users:
+        user_id = _user_id(user["email"])
+        users_repo().create(id=user_id, email=user["email"], name=user["name"])
+        for group in user.get("groups") or []:
+            user_group_members_repo().add_member(user_id, group_ids[group], source="admin", added_by="corpus")
+
+
 def _seed(corpus: Corpus) -> tuple[dict[str, str], dict[str, str]]:
     from src.repositories import memory_domains_repo, memory_items_repo
     from src.repositories.memory_items_pg import new_item_id
@@ -157,6 +177,7 @@ def _seed(corpus: Corpus) -> tuple[dict[str, str], dict[str, str]]:
         )
         for slug in corpus.company.domains
     }
+    _share_domains(corpus, domain_ids)
     seeded: dict[str, str] = {}
     for lesson_id in sorted({s for label in corpus.labels.values() for s in label.seed_items}):
         lesson = corpus.lessons[lesson_id]
