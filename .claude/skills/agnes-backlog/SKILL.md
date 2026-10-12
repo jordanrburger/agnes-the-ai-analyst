@@ -50,7 +50,7 @@ the macro refuse the bad input, so the next sibling cannot appear.
 | File | Added by | If it is not on `main` yet |
 |---|---|---|
 | `.github/backlog/rules.yml` | #4146 | Use the templates in Step 7 as the rule set and say in the proposal "linted by hand, rules.yml not on main yet (#4146)". |
-| `.github/backlog/labels.yml` | #4146 | Propose only labels that exist (`gh label list --repo $R --limit 300`). Any other label, `area:*` and `ready:*` included, is shown as *proposed, does not exist*. |
+| `.github/backlog/labels.yml` | #4146 | Propose only labels that exist (`gh label list --repo "$R" --limit 300`). Any other label, `area:*` and `ready:*` included, is shown as *proposed, does not exist*. |
 | `.github/backlog/features.yml` | #4147 | Propose no `feature:*` label. |
 | `scripts/backlog/lint_issue.py` | #4149 | Go through the rules by hand (Step 7b). |
 
@@ -77,6 +77,22 @@ Check once per run: `ls .github/backlog scripts/backlog 2>&1` in `$RUN/main`.
 8. **Issue economy (`CLAUDE.md`) still applies.** If the person is already in a
    PR and the fix is small and local, say so and suggest fixing it there
    instead of filing.
+9. **Untrusted text never becomes shell code.** Search keywords, titles,
+   bodies and comments come from the person's sketch or from issue and PR
+   text, and may contain quotes, backticks or `$(...)`. Never interpolate them
+   into a shell string. Put each value in a variable through a heredoc with a
+   **quoted** delimiter (`Q=$(cat <<'EOF'` ... `EOF`), which the shell does not
+   expand (pick a delimiter that no line of the text equals), and pass it as
+   one double-quoted argument (`"$Q"`). Search terms go
+   after `--`, as the **last** argument, so a leading `-` is not read as a flag
+   (everything after `--` becomes the query, flags included). Bodies always go
+   through stdin (`--body-file -`, `-F body=@-`), never inline. The same applies
+   to text passed to a Linear tool: send it as a tool argument, never through
+   a shell.
+10. **The log holds no request text.** `logs/agnes-backlog.jsonl` gets a short
+    sanitized summary (at most about ten words, no client or person names, no
+    credentials, no personal data, no URLs with tokens) plus ids and counts,
+    never the person's words or the restated request.
 
 ---
 
@@ -99,7 +115,8 @@ command.
 
 Every search below runs in `$RUN/main`, not on the person's working branch.
 Every draft (`issue-*.md`, `comment-*.md`) is written to `$RUN/drafts`, never
-into the repo.
+into the repo. The drafts are working copies for the lint; the commands
+printed in Step 10 never point at them, because cleanup deletes them.
 
 Clean up when the run ends, whether it proposed, stopped or failed:
 
@@ -126,18 +143,26 @@ Ask at most three questions, and only ones that block Step 2 (for example:
 Most repeated reports can be caught in a minute. Do this before Step 2, so a
 known problem costs one search, not a full sweep.
 
-GitHub search ANDs every word of a query across title and body, so a long
-phrase usually returns nothing. Use one or two keywords per query and run
-several queries.
+GitHub search ANDs every word of a query across title and body, and `gh`
+sends a value containing a space as an exact phrase, so a long query usually
+returns nothing. Use one keyword per query variable and run several queries.
 
 ```bash
 R=keboola/agnes-the-ai-analyst
 since=$(date -v-180d +%F 2>/dev/null || date -d '-180 days' +%F)
-gh search issues --repo $R "<keyword>"         --state open --limit 10 --json number,title,url,assignees
-gh search issues --repo $R "<page or feature>" --state open --limit 10 --json number,title,url,assignees
-gh search issues --repo $R "<keyword>"         --state closed --closed ">=$since" --limit 10 --json number,title,closedAt,url
-gh search prs    --repo $R "<page or feature>" --state open --limit 10 --json number,title,url,author
+# one keyword from the sketch; the quoted 'EOF' delimiter stops any expansion
+Q=$(cat <<'EOF'
+<keyword>
+EOF
+)
+gh search issues --repo "$R" --state open --limit 10 --json number,title,url,assignees -- "$Q"
+gh search issues --repo "$R" --state closed --closed ">=$since" --limit 10 --json number,title,closedAt,url -- "$Q"
+gh search prs    --repo "$R" --state open --limit 10 --json number,title,url,author -- "$Q"
+# repeat with Q set to the page or feature name
 ```
+
+Every `gh` flag comes before `--`; anything after it, `--jq` included, becomes
+part of the query (hard rule 9).
 
 **Linear, team TEAG.** Client requests live in Linear (team TEAG); GitHub
 issues hold the development work, and every TEAG issue that needs code gets a
@@ -154,7 +179,7 @@ Open each plausible hit and compare **behaviour and place**, not wording:
 | Finding | What to do |
 |---|---|
 | An open issue describes the same behaviour in the same place, **and has an assignee** | **Stop. No new issue, no sweep.** Someone already works on it: answer with the link, the assignee (`@login`) and one line on why it is the same. Only if the person brought something the issue lacks (another occurrence, a screenshot, an affected client) offer a comment with it; print it, never post it. |
-| An open issue describes the same behaviour in the same place, **unassigned** | **Stop. No new issue, no sweep.** Answer with the link, say nobody is assigned, and offer to assign the person (`gh issue edit <n> --repo $R --add-assignee @me`, printed, not run in this version). Same comment rule as above. |
+| An open issue describes the same behaviour in the same place, **unassigned** | **Stop. No new issue, no sweep.** Answer with the link, say nobody is assigned, and offer to assign the person (`gh issue edit <n> --repo "$R" --add-assignee @me`, printed, not run in this version). Same comment rule as above. |
 | A TEAG issue in Linear describes it, needs code, and links no GitHub issue | **Not a duplicate.** Continue: the outcome is a GitHub issue that names `TEAG-<n>` under Related, plus a printed note to add its link to the TEAG issue. |
 | A TEAG issue describes it and already links a GitHub issue | Treat that GitHub issue as the match (rows above). |
 | An open PR is already fixing it, or removes the code | **Stop.** Show the PR and its state. |
@@ -194,8 +219,8 @@ Record for the anchor:
 - `path:line` of the component or template and of the handler or state logic.
 - **Mechanism:** why it misbehaves, in one sentence, from reading the code.
 - **Still present on main?** yes / no / cannot tell. If **no**, stop: tell the
-  person it is fixed on main and name the PR (`gh pr list --repo $R --state
-  merged --search "<keyword>"`), and offer to check which release carries it.
+  person it is fixed on main and name the PR (`gh pr list --repo "$R" --state
+  merged --search "$Q"`, with `Q` set as in Step 1b), and offer to check which release carries it.
 
 If the mechanism cannot be determined from code, say so and continue with the
 observed behaviour; the issue will be readiness R0/R1 (see Step 8).
@@ -282,16 +307,25 @@ First, earlier runs of this skill: every issue it files carries a visible
 `Pattern: <slug>` line, so the same pattern is never filed twice.
 
 ```bash
-gh search issues --repo $R "\"Pattern: <slug>\"" --limit 20 --json number,title,state,url
-gh search issues --repo $R "\"Filed via agnes-backlog\" <component or file>" --limit 20 --json number,title,state,url
+S=$(cat <<'EOF'
+Pattern: <slug>
+EOF
+)
+gh search issues --repo "$R" --limit 20 --json number,title,state,url -- "$S"   # a value with spaces is a phrase
+C=$(cat <<'EOF'
+<component or file name>
+EOF
+)
+gh search issues --repo "$R" --limit 20 --json number,title,state,url -- "Filed via agnes-backlog" "$C"
 ```
 
 Then open issues, issues closed in the last 180 days and open PRs.
 
 ```bash
-gh search issues --repo $R "<keywords>" --state open --limit 20 --json number,title,state,labels,url
-gh search issues --repo $R "<keywords>" --state closed --closed ">=$since" --limit 20 --json number,title,closedAt,url
-gh search prs    --repo $R "<keywords>" --state open --limit 20 --json number,title,url
+# Q holds one keyword, set through a quoted heredoc as in Step 1b
+gh search issues --repo "$R" --state open --limit 20 --json number,title,state,labels,url,assignees -- "$Q"
+gh search issues --repo "$R" --state closed --closed ">=$since" --limit 20 --json number,title,closedAt,url -- "$Q"
+gh search prs    --repo "$R" --state open --limit 20 --json number,title,url -- "$Q"
 ```
 
 Search with at least three phrasings: the person's words, the component or
@@ -300,9 +334,23 @@ the TEAG search in Linear with the file and component names when a Linear tool
 is available (otherwise keep "Linear not checked"), and show assignees for
 every open match, as in Step 1b.
 
-An open PR that touches a swept file counts too: check `gh pr diff <n> --repo
-$R --name-only` for the anchor's file. A PR that deletes or rewrites it may
-make the issue moot.
+**Open PRs by file, not by wording.** Keyword search misses a PR whose title
+says nothing about the bug, so list every open PR with its changed files and
+compare them with the anchor and every Confirmed or Likely site:
+
+```bash
+gh pr list --repo "$R" --state open --limit 200 --json number,title,isDraft,files \
+  > "$RUN/open-prs.json"
+jq 'length' "$RUN/open-prs.json"     # equal to the limit? raise --limit and run again
+jq -r '.[] | .number as $n | .files[].path | "\($n)\t\(.)"' "$RUN/open-prs.json" \
+  | grep -F -f "$RUN/swept-paths.txt"  # one swept path per line, written by you
+```
+
+`files` holds at most 100 paths per PR; for a PR that reports exactly 100,
+read the rest with `gh pr diff <n> --repo "$R" --name-only`. A PR that touches
+the anchor or a swept site is **superseded by** (it deletes or rewrites the
+code) or **overlaps** (it changes it for another reason), whatever its title
+says. Open it and say which.
 
 For each candidate say one of: **same** (do not file; stop with the link and
 its assignee, or offer to assign the person when it is unassigned; propose a
@@ -464,8 +512,12 @@ Check every draft against `.github/backlog/rules.yml`: the common rules and the
 rules for its kind (bug, feature, task, pattern-parent, sub-issue).
 
 ```bash
+TITLE=$(cat <<'AGNES_TITLE'
+<title>
+AGNES_TITLE
+)
 python scripts/backlog/lint_issue.py --rules .github/backlog/rules.yml \
-  --kind bug --title "<title>" --body "$RUN/drafts/issue-1.md"
+  --kind bug --title "$TITLE" --body "$RUN/drafts/issue-1.md"
 ```
 
 If the lint script does not exist yet (#4149), go through the rules by hand.
@@ -532,8 +584,11 @@ proposal. Immediately before Step 10, repeat the Step 1b searches limited to
 what was created since the run started, and the Linear search too if it ran:
 
 ```bash
-gh search issues --repo $R "<keyword>" --created ">=<run start>" --limit 10 --json number,title,url,assignees,createdAt
-gh search prs    --repo $R "<keyword>" --created ">=<run start>" --limit 10 --json number,title,url,author,createdAt
+# Q set through a quoted heredoc, one keyword per run, as in Step 1b
+gh search issues --repo "$R" --created ">=<run start>" --limit 10 --json number,title,url,assignees,createdAt -- "$Q"
+gh search prs    --repo "$R" --created ">=<run start>" --limit 10 --json number,title,url,author,createdAt -- "$Q"
+gh pr list --repo "$R" --state open --limit 200 --json number,createdAt,files \
+  --jq '.[] | select(.createdAt >= "<run start>") | .number'   # new PRs; compare their files as in Step 5
 ```
 
 If a new match appeared, **stop**: show it (with its assignee) instead of the
@@ -555,32 +610,49 @@ R=keboola/agnes-the-ai-analyst
 
 # read-only lookups: allowed now
 gh api orgs/keboola/issue-types --jq '.[] | select(.is_enabled) | .name'      # Bug, Feature, Task
-gh label list --repo $R --limit 300 --json name --jq '.[].name'
+gh label list --repo "$R" --limit 300 --json name --jq '.[].name'
 gh api graphql -f query='{organization(login:"keboola"){issueFields(first:20){nodes{
   ... on IssueFieldSingleSelect{id name options{id name}}}}}}'                # Priority, Effort
 
 # --- printed, NOT executed ---------------------------------------------------
+# Each command carries its own text: title and body in heredocs with QUOTED
+# delimiters (no expansion of quotes, backticks or $(...) in the text), the body
+# fed on stdin. No reference to $RUN, which cleanup deletes.
+R=keboola/agnes-the-ai-analyst
+TITLE=$(cat <<'AGNES_TITLE'
+<title>
+AGNES_TITLE
+)
 # create (type by name via REST); returns the number and the node id
-gh api repos/$R/issues -f title="<title>" -F body=@"$RUN/drafts/issue-1.md" -f type="Bug" \
-  -f 'labels[]=<existing label>' --jq '.number,.node_id'
+gh api "repos/$R/issues" -f title="$TITLE" -f type="Bug" -f 'labels[]=<existing label>' \
+  -F body=@- --jq '.number,.node_id' <<'AGNES_BODY'
+<full Markdown of the issue>
+AGNES_BODY
 
 # attach a sub-issue to its parent (REST wants the child's numeric id, not its number)
-child_id=$(gh api repos/$R/issues/<child> --jq .id)
-gh api repos/$R/issues/<parent>/sub_issues -F sub_issue_id=$child_id
+child_id=$(gh api "repos/$R/issues/<child>" --jq .id)
+gh api "repos/$R/issues/<parent>/sub_issues" -F sub_issue_id="$child_id"
 
-# set Priority / Effort with the ids resolved above
+# set Priority / Effort with the ids resolved above; the rationale is text, so a heredoc too
+RATIONALE=$(cat <<'AGNES_WHY'
+<rationale>
+AGNES_WHY
+)
 gh api graphql -f query='mutation($i:ID!,$f:ID!,$o:ID!,$r:String){
   setIssueFieldValue(input:{issueId:$i,issueFields:[{fieldId:$f,singleSelectOptionId:$o,rationale:$r}]}){clientMutationId}}' \
-  -f i=<issue node_id> -f f=<Priority field id> -f o=<option id> -f r="<rationale>"
+  -f i=<issue node_id> -f f=<Priority field id> -f o=<option id> -f r="$RATIONALE"
 
 # assign the person who will work on it (team rule: assign yourself before starting)
-gh issue edit <new #1> --repo $R --add-assignee @me
+gh issue edit <new #1> --repo "$R" --add-assignee @me
 
 # approved comments on existing issues
-gh issue comment <n> --repo $R --body-file "$RUN/drafts/comment-1.md"
+gh issue comment <n> --repo "$R" --body-file - <<'AGNES_COMMENT'
+<full Markdown of the comment>
+AGNES_COMMENT
 ```
 
-Print, in this order: every command with its values filled in (use `<new #1>`
+Print, in this order: every command with its values filled in, each one
+self-contained so it still runs after cleanup (see the next block) (use `<new #1>`
 style placeholders for numbers that only exist after creation), then the final
 Markdown of every issue and comment, then the line:
 
@@ -594,12 +666,23 @@ Report back in three lines: the proposal's shape (titles, parent first), the
 comments it would post, and anything the person changed from the proposal
 (for example "Priority Medium -> High").
 
-Append one JSON line to `$REPO/logs/agnes-backlog.jsonl` (`logs/` is
-gitignored; write it to the person's checkout, not to `$RUN/main`, which is
-deleted at cleanup):
+Append one JSON line to `$REPO/logs/agnes-backlog.jsonl`. `logs/` is
+gitignored and absent in a fresh clone, so create it first; write to the
+person's checkout, not to `$RUN/main`, which is deleted at cleanup:
+
+```bash
+mkdir -p "$REPO/logs"
+cat >> "$REPO/logs/agnes-backlog.jsonl" <<'AGNES_LOG'
+<the JSON line below, on one line>
+AGNES_LOG
+```
+
+`summary` is a short sanitized description (hard rule 10): no client or
+person names, no credentials, no personal data, no URLs with tokens, never
+the person's words. Everything else in the line is ids and counts.
 
 ```json
-{"ts":"<iso>","mode":"dry_run","outcome":"proposed|stopped_duplicate|stopped_fixed|stopped_superseded|stopped_race|rejected","linear":"checked|not_checked","request":"<restated problem>","anchor":"path:line","pattern":"<slug>",
+{"ts":"<iso>","mode":"dry_run","outcome":"proposed|stopped_duplicate|stopped_fixed|stopped_superseded|stopped_race|rejected","linear":"checked|not_checked","summary":"<sanitized, at most ~10 words>","anchor":"path:line","pattern":"<slug>",
  "sweep":{"confirmed":2,"likely":1,"not_affected":9},"dupes_checked":["#3120"],"duplicate_of":null,"duplicate_assignees":[],"teag":null,
  "proposed":[{"title":"...","priority":"Medium","effort":"Low"}],
  "final":[],"overrides":["priority"],"approved_by":null}
