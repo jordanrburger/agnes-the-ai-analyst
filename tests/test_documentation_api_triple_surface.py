@@ -3744,6 +3744,11 @@ _EXEMPT: dict[str, str] = {
         "agent task, mirroring the exempt `GET /whats-new` web page it reads "
         "the same parse as"
     ),
+    "/api/news": (
+        "web-page-only read backing the /news SPA migration (#3132): the "
+        "admin-authored announcement a person reads, not an agent task, so "
+        "no MCP tool; no CLI analogue, as with the sibling `GET /news` page"
+    ),
     "/api/catalog/tables/{table_id}": (
         "web-page-only detail read backing the /catalog/t/{id} SPA migration "
         "(#3132) — coarser catalog access is already reachable via "
