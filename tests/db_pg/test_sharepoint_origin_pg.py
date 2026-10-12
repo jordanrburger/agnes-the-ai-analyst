@@ -63,7 +63,7 @@ def _origin(repos, file_id):
 def _run_job():
     from app.worker.kinds_sharepoint_origin import run_sharepoint_origin_classify
 
-    return run_sharepoint_origin_classify({})
+    return run_sharepoint_origin_classify({"requested": True})
 
 
 def test_crawl_write_marks_sharepoint_and_upload_does_not(repos):

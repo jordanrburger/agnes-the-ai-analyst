@@ -319,20 +319,36 @@ class CorpusFilesPgRepository:
         adds only the files named, still subject to the SharePoint rule."""
         if not needles:
             return []
-        readable = scope.readable_files("cf")
-        params: dict[str, Any] = dict(readable.params)
+        params: dict[str, Any] = {}
         where: list[str] = []
-        source_sql = readable.text
-        if extra_file_ids:
-            inner = scope.readable_files("rf")
-            granted = scope.file_visible("cf")
-            params.update(inner.params)
-            params.update(granted.params)
-            params["extra_file_ids"] = list(extra_file_ids)
+        if scope.sp_active:
+            readable = scope.readable_files("cf")
+            params.update(readable.params)
+            source_sql = readable.text
+            if extra_file_ids:
+                inner = scope.readable_files("rf")
+                granted = scope.file_visible("cf")
+                params.update(inner.params)
+                params.update(granted.params)
+                params["extra_file_ids"] = list(extra_file_ids)
+                source_sql = "corpus_files cf"
+                where.append(
+                    f"(cf.id IN (SELECT rf.id FROM {inner.text}) OR (cf.id = ANY(:extra_file_ids) AND {granted.text}))"
+                )
+        else:
             source_sql = "corpus_files cf"
-            where.append(
-                f"(cf.id IN (SELECT rf.id FROM {inner.text}) OR (cf.id = ANY(:extra_file_ids) AND {granted.text}))"
-            )
+            corpus_ids = scope.accessible_collection_ids
+            if corpus_ids is not None and not corpus_ids and not extra_file_ids:
+                return []
+            if corpus_ids is not None:
+                scope_clauses = []
+                if corpus_ids:
+                    scope_clauses.append("cf.corpus_id = ANY(:corpus_ids)")
+                    params["corpus_ids"] = sorted(corpus_ids)
+                if extra_file_ids:
+                    scope_clauses.append("cf.id = ANY(:extra_file_ids)")
+                    params["extra_file_ids"] = list(extra_file_ids)
+                where.append("(" + " OR ".join(scope_clauses) + ")")
         like_clauses = []
         # Ranked so an EXACT name wins the LIMIT window ahead of a mere
         # substring hit — see the DuckDB sibling for the failure this closes

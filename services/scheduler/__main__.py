@@ -649,11 +649,12 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
 def _sharepoint_origin_classify_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
+        from src.sharepoint_access import read_model
 
-        if not use_pg():
+        if not use_pg() or read_model.current() != "document":
             return None
     except Exception:
-        logger.exception("scheduler: could not tell the app-state backend; no sharepoint-origin-classify row")
+        logger.exception("scheduler: could not tell the read model; no sharepoint-origin-classify row")
         return None
     return "every 10m"
 

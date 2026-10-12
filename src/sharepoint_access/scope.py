@@ -14,6 +14,9 @@ from src.sharepoint_access import read_model
 _NON_SHAREPOINT_FILE_IDS = "(SELECT id FROM corpus_files WHERE sp_origin <> 'sharepoint')"
 
 
+_UNKNOWN = object()
+
+
 @dataclass(frozen=True)
 class Sql:
     text: str
@@ -71,6 +74,7 @@ class ReadScope:
     bypass: bool | LazyFlag
     conn: Any = None
     narrow_to: frozenset[str] | None = None
+    known_readable: Any = _UNKNOWN
     extra_corpora: frozenset[str] = frozenset()
 
     @property
@@ -79,9 +83,12 @@ class ReadScope:
 
     @cached_property
     def _unwidened_collection_ids(self) -> frozenset[str] | None:
-        from app.auth.access import accessible_collection_ids
+        if self.known_readable is _UNKNOWN:
+            from app.auth.access import accessible_collection_ids
 
-        ids = accessible_collection_ids(self.principal, self.conn)
+            ids = accessible_collection_ids(self.principal, self.conn)
+        else:
+            ids = self.known_readable
         if ids is None:
             return None if self.narrow_to is None else frozenset(self.narrow_to)
         base = frozenset(ids)
@@ -98,7 +105,7 @@ class ReadScope:
 
     @cached_property
     def _audience_context(self) -> tuple[list[str], list[str]]:
-        readable = self._unwidened_collection_ids
+        readable = self.accessible_collection_ids
         if readable is None:
             return [], []
 
@@ -133,6 +140,9 @@ class ReadScope:
     @property
     def unrestricted(self) -> bool:
         return self.accessible_collection_ids is None and not self.sp_active
+
+    def admin_fast_path(self, caller_is_admin: bool) -> bool:
+        return caller_is_admin and (not self.sp_enforced or self.unrestricted)
 
     @property
     def membership_shortcuts_valid(self) -> bool:
@@ -280,7 +290,7 @@ class ReadScope:
         return origin is not None and origin != "sharepoint"
 
 
-def _sp_enforced() -> bool:
+def sp_enforced_now() -> bool:
     from src.repositories import use_pg
 
     return read_model.current() == "document" and use_pg()
@@ -291,7 +301,7 @@ def _build(principal: Any, conn: Any, bypass: bool | LazyFlag) -> ReadScope:
     return ReadScope(
         principal=principal,
         reader=SharePointReader(caller) if caller is not None else None,
-        sp_enforced=_sp_enforced(),
+        sp_enforced=sp_enforced_now(),
         bypass=bypass,
         conn=conn,
     )
@@ -308,3 +318,12 @@ def read_scope_for_request(principal: Any, conn: Any = None) -> ReadScope:
     if not explicit_all:
         return _build(principal, conn, bypass=False)
     return _build(principal, conn, bypass=LazyFlag(lambda: is_admin_bypass(principal)))
+
+
+def file_count_scope(user: Any, conn: Any = None, readable: Any = _UNKNOWN) -> ReadScope | None:
+    if not sp_enforced_now():
+        return None
+    scope = read_scope_for_user(user, conn)
+    if readable is _UNKNOWN:
+        return scope
+    return dataclasses.replace(scope, known_readable=readable)

@@ -34,8 +34,10 @@ def check_audience(payload: Mapping, *, domain_ids: frozenset[str]) -> DeliveryA
 
 def _runner_scope():
     from src.repositories import users_repo
-    from src.sharepoint_access.scope import read_scope_for_user
+    from src.sharepoint_access.scope import read_scope_for_user, sp_enforced_now
 
+    if not sp_enforced_now():
+        return None
     runner = users_repo().get_by_email(MEMORY_CHECK_RUNNER_USER_EMAIL)
     return read_scope_for_user(runner or {})
 

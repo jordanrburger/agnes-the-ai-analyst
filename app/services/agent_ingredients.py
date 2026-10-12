@@ -168,7 +168,7 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
     # resolution the /artefacts page uses, so the builder never offers a file
     # the caller can't actually open.
     try:
-        from src.sharepoint_access.scope import read_scope_for_user
+        from src.sharepoint_access.scope import file_count_scope
 
         allowed = accessible_collection_ids(user)  # None => admin sees all
         cf_repo = corpus_files_repo()
@@ -184,7 +184,7 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
         # made a populated Library look empty, and read as an access problem
         # rather than a hiccup (Devin Review on #2062).
         try:
-            file_counts = cf_repo.count_by_corpus(read_scope_for_user(user))
+            file_counts = cf_repo.count_by_corpus(file_count_scope(user, None, allowed))
         except Exception as exc:  # noqa: BLE001 — a count is metadata, never the listing
             logger.warning("agent ingredients: could not count collection files: %s", exc)
             file_counts = None

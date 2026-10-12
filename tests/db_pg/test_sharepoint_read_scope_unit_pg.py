@@ -144,8 +144,7 @@ def test_collection_mode_keeps_today_rules_and_emits_no_file_join(world, monkeyp
     assert narrowed.cache_key != scope.cache_key
     widened = narrowed.widened_by_file_grant(COL_A)
     assert widened.can_read_corpus(COL_A)
-    assert widened.audience_pairs == narrowed.audience_pairs
-    assert widened.tiered_hidden == narrowed.tiered_hidden
+    assert widened.accessible_collection_ids == narrowed.accessible_collection_ids | {COL_A}
 
 
 def test_document_mode_hides_sharepoint_origin_from_a_collection_reader(world, monkeypatch):
@@ -168,7 +167,7 @@ def test_document_mode_bypass_only_for_authenticated_admin_request(world, monkey
     monkeypatch.setattr(read_model, "current", lambda: "document")
     admin = world["admin"]
 
-    request_scope = read_scope_for_request(admin)
+    request_scope = read_scope_for_request({**admin, "credential_surface": "all"})
     got = _surfaces(request_scope, world["engine"], world["facts"])
     assert got["files"] == {"f_sp", "f_up", "f_b"}
     assert got["claims"] == {"sp", "up", "b"}

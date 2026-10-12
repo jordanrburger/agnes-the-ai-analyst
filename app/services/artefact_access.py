@@ -171,7 +171,7 @@ def list_candidate_collections(user_id: str) -> Tuple[List[dict], int]:
         file_corpora_repo,
         user_stack_subscriptions_repo,
     )
-    from src.sharepoint_access.scope import read_scope_for_user
+    from src.sharepoint_access.scope import file_count_scope
 
     ctx = build_artefact_access_context(user_id)
     fc_repo = file_corpora_repo()
@@ -187,7 +187,7 @@ def list_candidate_collections(user_id: str) -> Tuple[List[dict], int]:
     # One grouped count for every corpus, rather than reading every row of
     # every accessible collection to arrive at a per-collection number.
     try:
-        file_counts = cf_repo.count_by_corpus(read_scope_for_user({"id": user_id}))
+        file_counts = cf_repo.count_by_corpus(file_count_scope({"id": user_id}))
     except Exception:
         file_counts = {}
 
