@@ -245,9 +245,10 @@ export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): 
       id: 'users',
       title: 'Users by activity',
       meta: 'Top 10',
-      actions: (
-        <ListSearch count={kpis.active_users} noun={PEOPLE} value={term} onChange={setTerm} />
-      ),
+      actions:
+        kpis.active_users > 0 || term ? (
+          <ListSearch count={kpis.active_users} noun={PEOPLE} value={term} onChange={setTerm} />
+        ) : undefined,
       body: <UsersTable api={api} window={window} term={term} />,
     },
   ]
