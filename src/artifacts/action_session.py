@@ -28,8 +28,10 @@ class _SilentSink:
         return None
 
 
-def action_mode_available() -> bool:
-    return False
+def action_mode_available(agent_id: str) -> bool:
+    from src.artifacts.actions import template_policy_digest
+
+    return bool(template_policy_digest(agent_id))
 
 
 async def start_action_session(
@@ -44,14 +46,8 @@ async def start_action_session(
     on_created: Callable[[str], Awaitable[None]],
     origin: str | None = None,
 ) -> ActionSession:
-    from app.chat.types import Surface
-
-    session = await manager.create_session(
-        user_email=reader["email"],
-        surface=Surface.WEB,
-        title=title[:ACTION_SESSION_TITLE_MAX],
-        agent_id=agent_id,
-        origin=origin,
+    session = await manager.create_action_session(
+        user_email=reader["email"], agent_id=agent_id, title=title[:ACTION_SESSION_TITLE_MAX]
     )
     await on_created(session.id)
     await manager.attach(session.id, _SilentSink(manager, session.id), is_primary=True)

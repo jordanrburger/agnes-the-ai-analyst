@@ -139,7 +139,15 @@ def check_against_manifest(actions: list[dict[str, Any]], query_names: list[str]
 
 
 def template_policy_digest(agent_id: str) -> str:
-    return ""
+    from src.repositories import RequiresPostgresBackend, agent_action_policy_repo
+
+    try:
+        policy = agent_action_policy_repo().policy_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        return ""
+    if not policy:
+        return ""
+    return hashlib.sha256(json.dumps(policy, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
 def template_fingerprint(agent_id: str) -> str | None:
@@ -174,6 +182,11 @@ def seal(actions: list[dict[str, Any]], author_user_id: str | None) -> list[dict
             raise _refuse(
                 f"action {action['id']!r}: you cannot run agent {action['agent_id']!r}",
                 hint="pin an agent profile you own or that has been shared with you",
+            )
+        if not template_policy_digest(runnable["id"]):
+            raise _refuse(
+                f"action {action['id']!r}: agent {action['agent_id']!r} has no action policy",
+                hint="an owner sets the tools the agent may call with `agnes agent action-policy`",
             )
         fingerprint = template_fingerprint(runnable["id"])
         if fingerprint is None:

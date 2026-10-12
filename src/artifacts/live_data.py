@@ -1157,8 +1157,7 @@ class LiveDataService:
                 "requested_by_principal": bool(by_principal),
                 "generation": self.data_repo.latest_generation(artifact_id) + 1,
             },
-            idempotency_key=f"{REFRESH_JOB_KIND}:{artifact_id}"
-            + (f":head{for_head}" if for_head is not None else ""),
+            idempotency_key=f"{REFRESH_JOB_KIND}:{artifact_id}" + (f":head{for_head}" if for_head is not None else ""),
         )
         return str(row["id"])
 
@@ -1182,9 +1181,7 @@ class LiveDataService:
             self._require_audience(artifact)
         except ArtifactError:
             return None
-        return self.enqueue_refresh(
-            str(artifact["id"]), actor_user_id, by_principal=by_principal, for_head=for_head
-        )
+        return self.enqueue_refresh(str(artifact["id"]), actor_user_id, by_principal=by_principal, for_head=for_head)
 
     # ------------------------------------------------------------------
     # internals

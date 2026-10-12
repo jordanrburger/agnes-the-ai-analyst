@@ -30,7 +30,7 @@ class FakeManager:
         self.sinks: list = []
         self.fail_send = fail_send
 
-    async def create_session(self, **kwargs):
+    async def create_action_session(self, **kwargs):
         self.created.append(kwargs)
         return SimpleNamespace(id=f"sess-{len(self.created)}")
 
@@ -69,7 +69,13 @@ def actions_env(stack, pg_engine, monkeypatch):  # noqa: F811
     monkeypatch.setattr(switches, "switch_value", lambda name: state["on"] if name == "report_actions" else real(name))
     agents = AgentsPgRepository(pg_engine)
     agents.create(id="agent-linear", owner_user_id=OWNER, name="Linear", slug="linear", system_prompt="Open one issue.")
+    from src.repositories.agent_action_policy_pg import AgentActionPolicyPgRepository
+
+    policies = AgentActionPolicyPgRepository(pg_engine)
+    monkeypatch.setattr("src.repositories.agent_action_policy_repo", lambda: policies)
+    stack["policies"] = policies
     runs = ReportActionRunsPgRepository(pg_engine)
+    policies.replace("agent-linear", {"linear_create_issue": {"team": {"fixed": "ENG"}}}, OWNER)
     monkeypatch.setattr("src.repositories.agents_repo", lambda: agents)
     monkeypatch.setattr("src.repositories.report_action_runs_repo", lambda: runs)
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: stack["live"])
@@ -91,7 +97,6 @@ def actions_env(stack, pg_engine, monkeypatch):  # noqa: F811
     ResourceGrantsPgRepository(pg_engine).create("grp-readers", "agent", "agent-linear", assigned_by=OWNER)
     jobs = FakeJobs()
     monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
-    monkeypatch.setattr("src.artifacts.action_session.action_mode_available", lambda: True)
     stack["action_jobs"] = jobs
     stack["state"] = state
     stack["agents"] = agents
@@ -265,16 +270,80 @@ def test_an_overdue_preview_reads_as_expired(actions_env):
     assert action_runs.status(env["artifact"], _reader(), run["id"])["status"] == "expired"
 
 
-def test_confirm_fails_closed_while_the_restricted_action_mode_is_unavailable(actions_env, monkeypatch):
+def test_confirm_fails_closed_for_an_agent_without_an_action_policy(actions_env):
     env = actions_env
     _publish(env)
     run = _prepared(env)["run"]
-    monkeypatch.setattr("src.artifacts.action_session.action_mode_available", lambda: False)
+    env["policies"].delete_for_agent("agent-linear")
     with pytest.raises(ArtifactError) as raised:
         action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
     assert raised.value.code == "action_mode_unavailable" and raised.value.status == 409
     assert _starts(env) == []
     assert action_runs.status(env["artifact"], _reader(), run["id"])["status"] == "prepared"
+
+
+def test_publishing_refuses_an_agent_without_a_policy_and_a_policy_change_stops_the_action(actions_env):
+    env = actions_env
+    env["policies"].delete_for_agent("agent-linear")
+    with pytest.raises(ArtifactError) as bare:
+        _publish(env)
+    assert bare.value.code == "invalid_actions"
+    env["policies"].replace("agent-linear", {"linear_create_issue": {"team": {"fixed": "ENG"}}}, OWNER)
+    _publish(env)
+    env["policies"].replace("agent-linear", {"linear_create_issue": {"team": {"fixed": "OPS"}}}, OWNER)
+    with pytest.raises(ArtifactError) as changed:
+        action_runs.prepare(env["artifact"], _reader(), "file-issue", None)
+    assert changed.value.code == "action_template_changed"
+
+
+class _Provider:
+    def __init__(self, enforcing: bool) -> None:
+        self.enforces_action_mode = enforcing
+
+
+class _ManagerCore:
+    def __init__(self, enforcing: bool) -> None:
+        self._provider = _Provider(enforcing)
+        self.created: list[dict] = []
+
+    async def create_session(self, **kwargs):
+        self.created.append(kwargs)
+        return SimpleNamespace(id="sess-real")
+
+    async def create_action_session(self, **kwargs):
+        from app.chat.manager import ChatManager
+
+        return await ChatManager.create_action_session(self, **kwargs)
+
+    async def attach(self, session_id, sink, is_primary=True):
+        return None
+
+    async def send_user_message(self, session_id, text, sender_email=None):
+        return None
+
+
+def test_the_session_is_created_in_action_mode_and_refused_on_a_provider_that_cannot_enforce_it(actions_env):
+    env = actions_env
+    _publish(env)
+    run = _prepared(env)["run"]
+    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
+    enforcing = _ManagerCore(True)
+    assert asyncio.run(action_runs.start_run(enforcing, run["id"])) == "started"
+    created = enforcing.created[0]
+    assert created["profile"] == "agent-action"
+    assert created["profile_context_json"] == {"agent_id": "agent-linear"}
+    assert created["agent_id"] == "agent-linear"
+
+    again = action_runs.prepare(env["artifact"], _reader(), "file-issue", None)
+    assert again["state"] == "already_started"
+    env["runs"].finish(run["id"], "failed", from_statuses=("running",))
+    second = action_runs.prepare(env["artifact"], _reader(), "file-issue", None)["run"]
+    action_runs.confirm(env["artifact"], _reader(), second["id"], second["payload_hash"])
+    weak = _ManagerCore(False)
+    assert asyncio.run(action_runs.start_run(weak, second["id"])) == "failed"
+    assert weak.created == []
+    shown = action_runs.status(env["artifact"], _reader(), second["id"])
+    assert shown["status"] == "failed" and shown["error_code"] == "action_mode_unsupported_provider"
 
 
 def test_a_shared_filtered_result_of_another_principal_is_refused(actions_env, monkeypatch):

@@ -203,6 +203,15 @@ def reserve(artifact: dict, reader: dict, run_id: str, payload_hash: str) -> tup
             "the report was republished after this preview",
             hint="prepare the action again on the current version",
         )
+    from src.artifacts.action_session import action_mode_available
+
+    if not action_mode_available(run["agent_id"]):
+        raise _refuse(
+            "action_mode_unavailable",
+            409,
+            "this agent has no action policy, so its actions cannot run",
+            hint="an owner sets the tools the agent may call with `agnes agent action-policy`",
+        )
     declared = _declared(version, run["action_id"])
     _check_template(declared, reader, frozen_fingerprint=run["template_fingerprint"])
     outcome, row = repo.reserve(run_id, _reader_id(reader), payload_hash)
@@ -230,15 +239,7 @@ JOB_KIND = "report-action-start"
 
 
 def confirm(artifact: dict, reader: dict, run_id: str, payload_hash: str) -> dict[str, Any]:
-    from src.artifacts.action_session import action_mode_available
-
     actions.require_enabled()
-    if not action_mode_available():
-        raise _refuse(
-            "action_mode_unavailable",
-            409,
-            "agent actions cannot run until the restricted action mode is available on this server",
-        )
     outcome, shown = reserve(artifact, reader, run_id, payload_hash)
     if outcome != "reserved":
         return {"state": "already_started", "run": shown}
@@ -256,6 +257,7 @@ def confirm(artifact: dict, reader: dict, run_id: str, payload_hash: str) -> dic
 
 
 async def start_run(manager: Any, run_id: str) -> str:
+    from app.chat.action_mode import ActionModeRefused
     from app.chat.manager import UserMessagePersistedButUndelivered
     from src.artifacts.action_session import start_action_session
     from src.repositories import users_repo
@@ -281,6 +283,9 @@ async def start_run(manager: Any, run_id: str) -> str:
             title=f"Action: {run['action_id']}",
             on_created=bind,
         )
+    except ActionModeRefused as exc:
+        await asyncio.to_thread(repo.finish, run_id, "failed", from_statuses=("running",), error_code=exc.code)
+        return "failed"
     except UserMessagePersistedButUndelivered:
         await asyncio.to_thread(
             repo.finish, run_id, "unknown", from_statuses=("running",), error_code="task_delivery_unconfirmed"
