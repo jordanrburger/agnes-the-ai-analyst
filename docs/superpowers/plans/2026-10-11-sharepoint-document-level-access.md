@@ -488,9 +488,12 @@ alias that only one deleted file carried disappears while its entity stays throu
    replaces `crawler._item_left_the_collection` (`crawler.py:6630`); `access/` never imports the crawler.
 6. **Webhook** (`app/api/sharepoint_webhooks.py`): verifies, does `requested_gen += 1`, enqueues `sp-delta`; the
    secret moves to the vault (`sharepoint/<connection_id>/webhook_secret`, write-only admin endpoint, CLI, no MCP);
-   subscriptions created with `includesecuritywebhooks` and seeding both cursors. Existing subscriptions lack
-   `includesecuritywebhooks`, so the release recreates every one of them once (a new `client_state_fingerprint`
-   forces the rotation), else permission changes would wait for the 5-minute backstop. The #3449 handler cursor
+   subscriptions created with `includesecuritywebhooks`; a drive with no cursor yet gets both cursors seeded with
+   `token=latest` (no history, no re-enumeration). Existing subscriptions lack `includesecuritywebhooks`, so the
+   release recreates every one of them once through the existing ensure path (`connectors/sharepoint/subscriptions.py`:
+   delete, then create), else permission changes would wait for the 5-minute backstop. Recreating a subscription
+   touches only the notification channel: it never resets or re-seeds an existing cursor and enqueues no crawl, so
+   nothing is downloaded, converted or sent to fact extraction again. The #3449 handler cursor
    (`webhook_delta_cursors`) and the held-cursor logic go.
 7. **Recovery dispatcher** (scheduler row every 5 min) and **reconcile** (every 3 h: delta catch-up, ACL set refresh
    due at `fetched_at + 2 h` with jitter, membership refresh).
