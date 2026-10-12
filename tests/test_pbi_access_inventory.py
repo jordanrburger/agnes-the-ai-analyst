@@ -8,19 +8,22 @@ import pytest
 from scripts.pbi_access_inventory import (
     AUDIENCES_NOT_EXPOSED,
     Redactor,
+    fetch_app_users,
     main,
     normalize_dax,
     read_credentials,
     recover_sources,
     render_text,
+    scrub_connection_secrets,
     source_table_name,
+    source_table_names,
 )
 
 FIXTURE = Path(__file__).parent / "fixtures" / "pbi_scan_raw.json"
 
 
 def test_normalize_dax_groups_literal_variants_and_keeps_names():
-    west = normalize_dax('[Region] = "West"')
+    west = normalize_dax('[Region]="West"')
     east = normalize_dax('[Region]   =   "East"')
     other_column = normalize_dax('[Country] = "West"')
     assert west["pattern"] == east["pattern"] == "[Region] = <s>"
@@ -34,7 +37,7 @@ def test_normalize_dax_detects_dynamic_filters_and_folds_lists():
     assert dynamic["pattern"] == "'Access'[UserEmail] = USERPRINCIPALNAME()"
     assert dynamic["dynamic"] is True
     assert dynamic["functions"] == ["USERPRINCIPALNAME"]
-    listed = normalize_dax('[Region] IN {"North", "South", "East"} && [Year] >= 2020')
+    listed = normalize_dax('[Region] IN {"North", "South", "East"} && [Year]>=2020')
     assert listed["pattern"] == "[Region] IN {<s>, ...} && [Year] >= <n>"
     assert listed["dynamic"] is False
 
@@ -60,6 +63,20 @@ def test_recover_sources_reads_navigation_steps_and_shared_expressions():
         'Q = Value.NativeQuery(Source, "select * from crm.accounts a join crm.owners o on o.id = a.owner_id") in Q'
     )
     assert source_table_name(native[0]) == "crm.accounts, crm.owners"
+    combined = recover_sources(
+        'let Source = Sql.Database("db.example.com", "DWH"), '
+        'A = Source{[Schema="raw", Item="staging"]}[Data], B = Source{[Schema="dim", Item="customer"]}[Data], '
+        'Q = Value.NativeQuery(Source, "select * from public.final") in Q'
+    )
+    assert sorted(name for source in combined for name in source_table_names(source)) == [
+        "dim.customer",
+        "public.final",
+        "public.final",
+        "raw.staging",
+    ]
+    scrubbed = recover_sources('let Source = Odbc.DataSource("dsn=wh;uid=svc;pwd=hunter2", [Query="x"]) in Source')
+    assert scrubbed[0]["server"] == "dsn=wh;uid=svc;pwd=<redacted>"
+    assert scrub_connection_secrets("https://api.example.com/data?sig=abc") == "https://api.example.com/data?<redacted>"
     assert recover_sources("let Source = List.Dates(#date(2020,1,1), 10, #duration(1,0,0,0)) in Source") == []
 
 
@@ -115,6 +132,28 @@ def test_no_redact_keeps_principals_and_filter_literals(tmp_path):
     accounts = inventory["workspaces"][0]["datasets"][1]
     assert accounts["roles"][0]["members"][0]["name"] == "account-managers@example.com"
     assert "vip.manager@example.com" in accounts["roles"][0]["table_filters"][1]["expression"]
+
+
+def test_app_users_fetch_requested_workspaces_first_and_flag_bad_payloads():
+    class FakeApi:
+        def __init__(self):
+            self.paths = []
+
+        def get(self, path, params=None):
+            self.paths.append(path)
+            return {"value": "not-a-list"} if path.endswith("/bad/users") else {"value": [{"identifier": "g"}]}
+
+    api = FakeApi()
+    apps = [
+        {"id": "other", "workspaceId": "w1"},
+        {"id": "bad", "workspaceId": "w2"},
+        {"id": "mine", "workspaceId": "w2"},
+    ]
+    users = fetch_app_users(api, apps, 2, {"w2"})  # type: ignore[arg-type]
+    assert api.paths == ["admin/apps/bad/users", "admin/apps/mine/users"]
+    assert users["other"] == {"status": "skipped_rate_limit"}
+    assert users["bad"] == {"status": "invalid_response"}
+    assert users["mine"]["status"] == "listed"
 
 
 def test_missing_credentials_refuse_without_a_terminal():

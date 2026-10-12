@@ -15,9 +15,12 @@ security layer that drifts from its source.
 The instrument runs on the consultant's or the client's machine against the
 client's own tenant with a credential the client holds. It needs no Agnes
 instance and no Agnes-operator cloud account, so on-prem parity holds by
-construction. It is stdlib-only Python, and the only HTTP verbs it sends are
-`GET` and the `POST admin/workspaces/getInfo` that starts a metadata scan —
-the scanner API's own start verb, which writes nothing to the tenant.
+construction. It is stdlib-only Python, and the only HTTP calls it sends are the
+`POST` that exchanges the client secret for a token, `GET` requests, and the
+`POST admin/workspaces/getInfo` that starts a metadata scan — the scanner
+API's own start verb, which writes nothing to the tenant. Redirects are never
+followed, so neither the secret nor the bearer token can reach a host other
+than the configured authority and API base.
 
 Contents:
 
@@ -151,7 +154,12 @@ reports both:
   `expressions[]` (a `let Source = WarehouseSql, …` pattern), which is
   resolved up to three levels deep.
 
-A table whose M text builds data in memory (`List.Dates`, `#table`,
+A model table that navigates to several warehouse tables, or combines a
+navigated table with a `Value.NativeQuery`, lists every one of them in
+`source_tables`. Connector arguments are copied with any `password=`,
+`pwd=`, `token=`, `key=`-style pair and any URL query string replaced by
+`<redacted>`, in both redaction modes, since a connection secret belongs in
+no inventory. A table whose M text builds data in memory (`List.Dates`, `#table`,
 `Table.FromRows`), reads a file, or navigates with a step the parser does not
 know is reported with `source_tables: []` and its raw `sources` kept in the
 JSON for a person to read. The M and DAX text is read by single-pass
@@ -287,9 +295,10 @@ scripts/pbi_access_inventory.py --workspaces all --json inventory.json
   `--from-raw raw.json` rebuilds the inventory from them with no network
   call. Run once with `--no-redact --raw-out` on the client's side, hand the
   raw file nowhere, and derive redacted reports from it as often as needed.
-- App users are listed for the first 150 apps (`--app-users-limit`, the API
-  allows 200 calls/hour); apps beyond the limit carry
-  `users_status: skipped_rate_limit`. `--skip-apps` skips the two app calls.
+- App users are listed for up to 150 apps per run (`--app-users-limit`, the
+  API allows 200 calls/hour), apps published from the requested workspaces
+  first; apps beyond the limit carry `users_status: skipped_rate_limit`, and
+  an app whose user list came back malformed carries `invalid_response`. `--skip-apps` skips the two app calls.
 - Sovereign clouds: `--authority` and `--api-base` (both must be `https://`).
 
 Exit codes: `0` the inventory ran, `2` it could not (missing credentials, a
@@ -316,9 +325,10 @@ FILTER PATTERNS: 4 distinct (table/column names kept), 3 shapes (names abstracte
       used by: Sales Model/Region Dynamic
 ```
 
-- A **pattern** is a DAX filter with whitespace and function casing folded,
-  string and number literals replaced by `<s>` / `<n>`, literal lists folded
-  to `{<s>, ...}`, and table and column names kept. `[Region] = "West"` and
+- A **pattern** is a DAX filter with whitespace and identifier casing folded
+  (one space between tokens, so `[Region]="West"` and `[Region] = "West"` are
+  the same), string and number literals replaced by `<s>` / `<n>`, literal
+  lists folded to `{<s>, ...}`, and table and column names kept. `[Region] = "West"` and
   `[Region] = "East"` are one pattern: one mapping table (`user → region`)
   serves both roles.
 - A **shape** also abstracts the names (`[<c>] = <s>`). The shape count is

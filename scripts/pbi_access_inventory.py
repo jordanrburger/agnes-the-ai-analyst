@@ -21,9 +21,11 @@ any Power BI or Fabric REST API; the report marks them
 ``app_audiences: not_exposed_by_api`` and carries the closest substitute, the
 app's users with their access rights.
 
-Read-only by construction: the only calls are GET requests and the
-POST admin/workspaces/getInfo that starts a metadata scan (the scanner API's
-own start verb; it writes nothing to the tenant). Documented in
+Read-only by construction: the only calls are the POST that exchanges the
+client secret for a token, GET requests, and the POST admin/workspaces/getInfo
+that starts a metadata scan (the scanner API's own start verb; it writes
+nothing to the tenant). Redirects are never followed, so neither the secret
+nor the bearer token can be sent to a host other than the two configured. Documented in
 docs/power-bi-access-inventory.md together with the tenant-admin runbook.
 
 Credentials are read from PBI_TENANT_ID, PBI_CLIENT_ID and PBI_CLIENT_SECRET,
@@ -46,6 +48,7 @@ import getpass
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -90,8 +93,13 @@ _DAX_TOKEN = re.compile(
     r"|."
 )
 _DAX_LITERAL_LIST = re.compile(r"\{\s*+(<s>|<n>)(?:\s*+,\s*+(?:<s>|<n>))*+\s*+\}")
-_SPACE_BEFORE_CLOSE = re.compile(r"\s++([),])")
-_SPACE_AFTER_OPEN = re.compile(r"([(])\s++")
+_SPACE_BEFORE_CLOSE = re.compile(r"\s++([)}\],])")
+_SPACE_AFTER_OPEN = re.compile(r"([({\[])\s++")
+_CONNECTION_SECRET = re.compile(
+    r"(?i)\b(pwd|password|passwd|secret|token|sas|sig|signature|apikey|api_key|accesskey|access_key|key)\s*+=\s*+[^;&\s\"]*+"
+)
+_URL_QUERY = re.compile(r"\?[^\s\"]*+")
+_OPERATOR_CHARS = frozenset("<>=&|!+-*/^")
 _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]++@[\w-]++(?:\.[\w-]++)++")
 
 _M_TOKEN = re.compile(
@@ -155,7 +163,7 @@ def acquire_token(authority: str, tenant: str, client_id: str, secret: str) -> s
         headers={"Content-Type": "application/x-www-form-urlencoded"},
     )
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with _OPENER.open(request, timeout=60) as response:
             payload = json.load(response)
     except urllib.error.HTTPError as exc:
         detail = _error_detail(exc)
@@ -185,6 +193,16 @@ def _error_detail(exc: urllib.error.HTTPError) -> str:
     return raw[:300]
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect())
+
+
 class PowerBiAdminApi:
     def __init__(self, base: str, token: str, sleep: Callable[[float], None] = time.sleep) -> None:
         self.base = base
@@ -210,7 +228,7 @@ class PowerBiAdminApi:
         for attempt in range(6):
             request = urllib.request.Request(url, data=data, method=method, headers=headers)
             try:
-                with urllib.request.urlopen(request, timeout=120) as response:
+                with _OPENER.open(request, timeout=120) as response:
                     raw = response.read()
                     return json.loads(raw) if raw else {}
             except urllib.error.HTTPError as exc:
@@ -315,9 +333,13 @@ def list_apps(api: PowerBiAdminApi) -> list[dict[str, Any]]:
     return apps
 
 
-def fetch_app_users(api: PowerBiAdminApi, apps: list[dict[str, Any]], limit: int) -> dict[str, Any]:
+def fetch_app_users(
+    api: PowerBiAdminApi, apps: list[dict[str, Any]], limit: int, workspace_ids: set[str] | None = None
+) -> dict[str, Any]:
+    requested = workspace_ids or set()
+    ordered = sorted(apps, key=lambda app: app.get("workspaceId") not in requested)
     users: dict[str, Any] = {}
-    for index, app in enumerate(apps):
+    for index, app in enumerate(ordered):
         app_id = app.get("id")
         if not isinstance(app_id, str):
             continue
@@ -330,7 +352,9 @@ def fetch_app_users(api: PowerBiAdminApi, apps: list[dict[str, Any]], limit: int
             users[app_id] = {"status": f"error_{exc.status or 'network'}"}
             continue
         value = payload.get("value") if isinstance(payload, dict) else None
-        users[app_id] = {"status": "listed", "value": value if isinstance(value, list) else []}
+        users[app_id] = (
+            {"status": "listed", "value": value} if isinstance(value, list) else {"status": "invalid_response"}
+        )
     return users
 
 
@@ -360,13 +384,12 @@ def normalize_dax(expression: str) -> dict[str, Any]:
             pattern_parts.append(name)
             shape_parts.append(name)
         elif token.isspace():
-            pattern_parts.append(" ")
-            shape_parts.append(" ")
+            continue
         else:
             pattern_parts.append(token)
             shape_parts.append(token)
-    pattern = _tidy_dax("".join(pattern_parts))
-    shape = _tidy_dax("".join(shape_parts))
+    pattern = _tidy_dax(_join_dax(pattern_parts))
+    shape = _tidy_dax(_join_dax(shape_parts))
     distinct_functions = sorted(set(functions))
     return {
         "pattern": pattern,
@@ -383,8 +406,23 @@ def _next_significant(tokens: list[str], index: int) -> str | None:
     return None
 
 
+def _join_dax(parts: list[str]) -> str:
+    out: list[str] = []
+    for part in parts:
+        previous = out[-1] if out else ""
+        glue_operator = (
+            len(part) == 1 and len(previous) == 1 and part in _OPERATOR_CHARS and previous in _OPERATOR_CHARS
+        )
+        glue_column = part.startswith("[") and previous.startswith("'")
+        glue_call = part == "(" and (previous[:1].isalpha() or previous[:1] == "_")
+        if previous and (glue_operator or glue_column or glue_call):
+            out[-1] += part
+        else:
+            out.append(part)
+    return " ".join(out)
+
+
 def _tidy_dax(text: str) -> str:
-    text = " ".join(text.split())
     text = _SPACE_BEFORE_CLOSE.sub(r"\1", text)
     text = _SPACE_AFTER_OPEN.sub(r"\1", text)
     text = _DAX_LITERAL_LIST.sub(r"{\1, ...}", text)
@@ -393,6 +431,11 @@ def _tidy_dax(text: str) -> str:
 
 def pattern_id(pattern: str) -> str:
     return "p-" + hashlib.sha256(pattern.encode()).hexdigest()[:10]
+
+
+def scrub_connection_secrets(value: str) -> str:
+    value = _CONNECTION_SECRET.sub(r"\1=<redacted>", value)
+    return _URL_QUERY.sub("?<redacted>", value)
 
 
 def _unquote_m(literal: str) -> str:
@@ -437,7 +480,9 @@ def _source_calls(tokens: list[str]) -> list[dict[str, Any]]:
         if verb not in _M_SOURCE_VERBS or not vendor[:1].isupper():
             continue
         arguments, _ = _call_arguments(tokens, index + 1)
-        strings = [_unquote_m(t) for argument in arguments for t in argument[:1] if _is_m_string(t)]
+        strings = [
+            scrub_connection_secrets(_unquote_m(t)) for argument in arguments for t in argument[:1] if _is_m_string(t)
+        ]
         calls.append(
             {
                 "connector": token,
@@ -452,8 +497,8 @@ def _source_calls(tokens: list[str]) -> list[dict[str, Any]]:
     return calls
 
 
-def _navigation_steps(tokens: list[str]) -> dict[str, str]:
-    navigation: dict[str, str] = {}
+def _navigation_steps(tokens: list[str]) -> dict[str, Any]:
+    navigation: dict[str, Any] = {"items": []}
     for index, token in enumerate(tokens[:-1]):
         if token != "{" or tokens[index + 1] != "[":
             continue
@@ -471,10 +516,11 @@ def _navigation_steps(tokens: list[str]) -> dict[str, str]:
         elif kind == "Schema" and step_name:
             navigation.setdefault("Schema", step_name)
         elif kind in ("Table", "View") and step_name:
-            navigation.setdefault("Item", step_name)
-        for field in ("Schema", "Item"):
-            if fields.get(field):
-                navigation.setdefault(field, fields[field])
+            navigation["items"].append((navigation.get("Schema"), step_name))
+        elif fields.get("Item"):
+            navigation["items"].append((fields.get("Schema") or navigation.get("Schema"), fields["Item"]))
+        elif fields.get("Schema"):
+            navigation.setdefault("Schema", fields["Schema"])
     return navigation
 
 
@@ -505,36 +551,52 @@ def recover_sources(expression: str, shared: dict[str, str] | None = None, _dept
     navigation = _navigation_steps(tokens)
     native_tables = _native_query_tables(tokens)
     if sources:
-        target = sources[-1]
-        if target["database"] is None:
-            target["database"] = navigation.get("Database")
-        target["schema"] = navigation.get("Schema")
-        target["item"] = navigation.get("Item")
-        target["native_query_tables"] = sorted(set(native_tables))
-        return sources
+        return _attach_navigation(sources, navigation, native_tables)
     if _depth >= MAX_SHARED_EXPRESSION_DEPTH:
         return []
     for name in _step_references(tokens, shared):
-        for inherited in recover_sources(shared[name], shared, _depth + 1):
-            source = dict(inherited)
-            source["via_shared_expression"] = name
-            source["schema"] = source["schema"] or navigation.get("Schema")
-            source["item"] = source["item"] or navigation.get("Item")
-            if native_tables:
-                source["native_query_tables"] = sorted(set(source["native_query_tables"]) | set(native_tables))
-            sources.append(source)
-        if sources:
-            return sources
+        inherited = [
+            dict(source, via_shared_expression=name) for source in recover_sources(shared[name], shared, _depth + 1)
+        ]
+        if inherited:
+            return _attach_navigation(inherited, navigation, native_tables)
+    return []
+
+
+def _attach_navigation(
+    sources: list[dict[str, Any]], navigation: dict[str, Any], native_tables: list[str]
+) -> list[dict[str, Any]]:
+    target = sources.pop()
+    if target["database"] is None:
+        target["database"] = navigation.get("Database")
+    items: list[tuple[str | None, str]] = navigation["items"] or (
+        [] if target["item"] else [(navigation.get("Schema"), "")]
+    )
+    merged_native = sorted(set(target["native_query_tables"]) | set(native_tables))
+    for schema, item in items:
+        expanded = dict(target)
+        expanded["schema"] = schema or target["schema"]
+        expanded["item"] = item or target["item"]
+        expanded["native_query_tables"] = merged_native
+        sources.append(expanded)
+    if not items:
+        target["native_query_tables"] = merged_native
+        sources.append(target)
     return sources
 
 
-def source_table_name(source: dict[str, Any]) -> str | None:
+def source_table_names(source: dict[str, Any]) -> list[str]:
+    names: list[str] = []
     if source.get("item"):
         schema = source.get("schema")
-        return f"{schema}.{source['item']}" if schema else str(source["item"])
-    if source.get("native_query_tables"):
-        return ", ".join(source["native_query_tables"])
-    return None
+        names.append(f"{schema}.{source['item']}" if schema else str(source["item"]))
+    names.extend(source.get("native_query_tables") or [])
+    return names
+
+
+def source_table_name(source: dict[str, Any]) -> str | None:
+    names = source_table_names(source)
+    return ", ".join(names) if names else None
 
 
 class Redactor:
@@ -640,7 +702,7 @@ def build_inventory(
                 for src in table.get("source") or []:
                     if isinstance(src, dict) and isinstance(src.get("expression"), str):
                         table_sources.extend(recover_sources(src["expression"], shared))
-                names = sorted({name for s in table_sources if (name := source_table_name(s))})
+                names = sorted({name for s in table_sources for name in source_table_names(s)})
                 if names:
                     resolved_tables.update(names)
                 else:
@@ -991,6 +1053,8 @@ def load_raw(path: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dic
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if not (args.poll_interval > 0 and args.scan_timeout > 0 and math.isfinite(args.poll_interval + args.scan_timeout)):
+        _die("--poll-interval and --scan-timeout must be positive, finite seconds")
     api_calls: dict[str, int] = {}
     if args.from_raw:
         scan_results, apps, app_users = load_raw(args.from_raw)
@@ -1016,7 +1080,7 @@ def main(argv: list[str] | None = None) -> int:
                 api, ids, args.batch_size, args.poll_interval, scan_timeout=args.scan_timeout
             )
             apps = [] if args.skip_apps else list_apps(api)
-            app_users = {} if args.skip_apps else fetch_app_users(api, apps, args.app_users_limit)
+            app_users = {} if args.skip_apps else fetch_app_users(api, apps, args.app_users_limit, set(ids))
         except ApiError as exc:
             _die(str(exc))
         api_calls = dict(api.calls)
@@ -1032,7 +1096,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[raw] unredacted payloads written to {args.raw_out}", file=sys.stderr)
     inventory = build_inventory(scan_results, apps, app_users, args.redact, source, api_calls)
     if args.json_out:
-        Path(args.json_out).write_text(json.dumps(inventory, indent=2))
+        write_private(Path(args.json_out), json.dumps(inventory, indent=2))
     if not args.quiet:
         print(render_text(inventory))
     else:
