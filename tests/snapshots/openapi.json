@@ -15260,6 +15260,19 @@
             ],
             "title": "Last Check At"
           },
+          "next_sweep_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Estimate of the next scheduled check sweep; null when no artifact uses the query, because an unused query is not checked automatically.",
+            "title": "Next Sweep At"
+          },
           "reason": {
             "anyOf": [
               {
