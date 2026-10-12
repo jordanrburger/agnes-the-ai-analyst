@@ -990,7 +990,7 @@ def _collection_blocks(scope: ReadScope | None = None) -> list[Block]:
     except Exception:  # pragma: no cover - a corpus_files read failure
         logger.exception("file-count projection failed; listing collections without counts")
         counts = None
-    if scope is not None and scope.sp_active:
+    if scope is not None and counts is not None and scope.sp_active:
         rows = [r for r in rows if scope.can_read_corpus(r["id"])]
     return [
         {
