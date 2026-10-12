@@ -6772,7 +6772,7 @@ through the normal catalog/`agnes query` path immediately (`query_mode:
 `agnes pull`). `GET /{slug}/tables` / `GET /{slug}/tables/{table}` return the
 declaration plus running stats (`row_count`/`size_bytes`/`part_count`) —
 never row content. `DELETE /{slug}/tables/{table}` removes the parquet,
-`table_registry` row, and declaration; an admin may also purge an orphaned
+`table_registry` row, and declaration (refused with `409 table_in_data_packages`, listing the packages the caller may see, while the table belongs to any data package); an admin may also purge an orphaned
 declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 `tables_max_rows_per_request`, `tables_max_bytes_per_app`, etc.) come from
 `instance.yaml`'s `data_apps:` block — see `config/instance.yaml.example`.
