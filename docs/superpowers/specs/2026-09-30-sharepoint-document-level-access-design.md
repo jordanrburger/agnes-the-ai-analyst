@@ -806,7 +806,9 @@ webhooks. One revoke in PR #3319's tests produced no security notification; the 
     widens access to what SharePoint already grants. `roleassignments` and `IsSiteAdmin` need `fullcontrol` (`read`
     returns an empty admin list without an error), but the design reads neither: ACLs come from Graph
     `/permissions`, and site collection admins are readers through their `owner` entry (N2). The restricted site
-    access read returns `{}` for every role, so it stays open (§9).
+    access read returns `{}` for every role, so it stays open (§9). Graph `/permissions` answers the same entries
+    with Graph `Sites.Selected` at `read` as with `Sites.FullControl.All` (experiment E-I); `read` still gets the
+    `410` path for folder, library and web permission changes (O2).
 - **Graph's `sharePointGroup` resource is not usable here.** It covers SharePoint Embedded containers, not
   classic-site groups.
 
