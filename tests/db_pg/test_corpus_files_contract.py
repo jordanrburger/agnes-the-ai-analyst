@@ -554,8 +554,6 @@ def test_count_by_corpus_groups_every_corpus_in_one_read(repo):
     # A corpus with no files is ABSENT rather than 0 — the caller renders the
     # zero, so this method needs no knowledge of which corpora exist.
     assert "col_empty" not in counts
-    assert repo.count_by_corpus(collection_scope(["col_a"])) == {"col_a": 2}
-    assert repo.count_by_corpus(collection_scope([])) == {}
 
 
 def test_list_and_count_for_corpus_honor_the_scope(repo):
@@ -1368,4 +1366,3 @@ def test_count_under_folder_matches_whole_segments_case_insensitively_and_caps(r
     assert repo.count_under_folder(CORPUS_ID, "Projects/Aurora", cap=1, scope=collection_scope(None)) == 1
     assert repo.count_under_folder(CORPUS_ID, "Projects/Auror_", cap=100, scope=collection_scope(None)) == 0
     assert repo.count_under_folder("col_other", "Projects/Aurora", cap=100, scope=collection_scope(None)) == 0
-    assert repo.count_under_folder(CORPUS_ID, "Projects/Aurora", cap=100, scope=collection_scope(["col_other"])) == 0

@@ -145,6 +145,9 @@ def test_collection_mode_keeps_today_rules_and_emits_no_file_join(world, monkeyp
     widened = narrowed.widened_by_file_grant(COL_A)
     assert widened.can_read_corpus(COL_A)
     assert widened.accessible_collection_ids == narrowed.accessible_collection_ids | {COL_A}
+    narrowed_claims = {r[0] for r in conn_rows(world["engine"], narrowed.readable_claims("c"))}
+    widened_claims = {r[0] for r in conn_rows(world["engine"], widened.readable_claims("c"))}
+    assert narrowed_claims < widened_claims
 
 
 def test_document_mode_hides_sharepoint_origin_from_a_collection_reader(world, monkeypatch):
