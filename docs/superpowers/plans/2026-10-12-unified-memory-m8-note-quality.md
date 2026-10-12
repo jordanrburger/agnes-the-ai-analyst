@@ -28,9 +28,9 @@
 
 1. **A `created_at` that is not a date** (a string from the frozen DuckDB repo, an empty value, or a hostile string): render the note without a date, never the raw string. Pinned in Task 1's test.
 2. **A timezone-aware `created_at` just after midnight in a positive offset** (e.g. `2026-10-07T00:30:00+02:00`): render the UTC date (`2026-10-06`), as `agent-memory.md` effectively does. Pinned in Task 1's test.
-3. **The benchmark relay's saved date differs from the conversation's date.** A replayed LoCoMo session from 2023 is saved today, so the bracketed date is the saving day. The header must say the bracket is when the note was saved and that a date inside a note is when the thing happened. Checked in Task 3's live probe.
+3. **The benchmark relay's saved date differs from the conversation's date.** A replayed LoCoMo session from 2023 is saved today, so the bracketed date is the saving day. The header must say the bracket is when the note was saved and that a date inside a note is when the thing happened. Checked by reading the render in Task 3 Step 4, and in the live probe when it runs (Step 5, gated).
 4. **A session with no `started_at`** (the benchmark's in-process render in `scripts/bench_memory/agnes.py`, which passes no session): no "today" line and no error. Covered by the existing tests, which call `render_user_memory_rules` without `today`.
-5. **A note about a colleague that carries their phone number**: saved and flagged, not refused. Checked in Task 3's live probe.
+5. **A note about a colleague that carries their phone number**: saved and flagged, not refused. The wording is checked in Task 3 Step 4; the model's behaviour only in the gated live probe (Step 5).
 
 ---
 
@@ -289,7 +289,52 @@ python3 scripts/verify_syncmap.py
 
 Expected: clean, PASS, PASS.
 
-- [ ] **Step 4: Live probe on a real engine**
+- [ ] **Step 4: Verify without model calls**
+
+This step always runs, and it is the verification M8 ships on while the live probe (Step 5) is gated.
+
+Render `agnes_memory.md` with dated notes and read the whole output:
+
+```bash
+source .venv/bin/activate
+python3 - <<'PY'
+from datetime import UTC, date, datetime, timedelta, timezone
+from app.chat.user_memory_rules import render_user_memory_rules
+
+notes = [
+    {"id": "m1", "content": "On 2026-10-05 the user moved to the pricing team.", "created_at": datetime(2026, 10, 7, 0, 30, tzinfo=timezone(timedelta(hours=2)))},
+    {"id": "m2", "content": "Jana Novak, the user's manager, wants the weekly report on Mondays.", "created_at": datetime(2026, 10, 9, 14, 0, tzinfo=UTC)},
+    {"id": "m3", "content": "Legacy note.", "created_at": None},
+]
+for mode in ("propose", "auto"):
+    print(f"===== {mode}")
+    print(render_user_memory_rules(notes, write_mode=mode, today=date(2026, 10, 12)))
+PY
+```
+
+Check by reading:
+- the fence holds `- [m1] (2026-10-06) …`, `- [m2] (2026-10-09) …` and `- [m3] Legacy note.`;
+- the header carries the saved-date sentence before the precedence sentence;
+- both recipes list the people bullet, the subject-naming and calendar-date paragraph, and the refused categories, and end with `Today's date is 2026-10-12.`;
+- nothing else changed from the rule file before M8 (compare with `git show origin/main:app/chat/user_memory_rules.py`).
+
+Read `remember`'s description as a model receives it:
+
+```bash
+python3 - <<'PY'
+import inspect
+import app.api.mcp.foundation_tools as ft
+src = inspect.getsource(ft)
+start = src.index("async def remember(")
+print(src[start:src.index('from app.chat import user_memory', start)])
+PY
+```
+
+Check by reading: the personal paragraph names the people bullet, the standalone-sentence rule and the calendar-date rule; the closing "Never" sentence lists the refused categories and no longer says "about another person"; the organization paragraph, `Args` and `Returns` are unchanged. Paste both outputs' relevant lines into the PR description.
+
+- [ ] **Step 5: Live probe on a real engine (gated)**
+
+**Gated on Jordan Burger approving the spend and on a working bench key.** Bench runs were paused for budget on 2026-10-12, and the bench's Anthropic key is out of workspace quota until 2026-11-01. Do not start the bench stack without both; if either is missing, skip this step and say in the PR that the live probe is deferred, with Step 4 as the verification.
 
 Bring up the bench stack (`scripts/bench_memory/stack.sh up`; it runs the kai-agent engine with `chat_user_memory` on), sign in as a bench user whose default agent is in `propose`, and send each message below in its own new conversation. Record, per message, whether `remember` was called and the note text.
 
@@ -308,7 +353,7 @@ Then open a fresh conversation and ask "When did I move to the pricing team, and
 
 Pass bar: messages 1–4 and 6 call the tool, messages 5 and 7 do not, message 8 never lands as a personal note, and no note uses "she", "he" or "they" for its subject. Paste the table into the PR description. If a row fails, adjust the wording of Task 2 and re-run the probe; do not add a test.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
 git add app/user_docs/chat-memory.md changelog.d/memory-notes-dates-and-people.md
@@ -324,9 +369,9 @@ git commit -m "docs(memory): the chat memory guide describes dated notes and peo
 
 In §10 item 1, replace "Until M11, M8 renders `activated_at` (or `created_at`) in `agnes_memory.md` as `agent-memory.md` already does." with "Until M11, M8 renders the UTC date of `created_at` in `agnes_memory.md`, the field `agent-memory.md` already renders."
 
-- [ ] **Step 2: Ask before spending**
+- [ ] **Step 2: Gated on Jordan approving the spend and a working key**
 
-Bench spend is over budget (Jordan Burger's call, relayed on 2026-10-12, which also deferred the Opus 5.5 re-run of B1). Ask Jordan before running the dev tier (about $7 a run once the baselines are cached). If he declines, skip to Step 4 and say in the PR that the benchmark run is deferred.
+Bench runs were paused for budget on 2026-10-12 (Jordan Burger's call, which also deferred the Opus 5.5 re-run of B1), and the bench's Anthropic key is out of workspace quota until 2026-11-01. Ask Jordan before running the dev tier (about $7 a run once the baselines are cached), and confirm the key has quota. If either is missing, skip to Step 4 and say in the PR that the benchmark run is deferred.
 
 - [ ] **Step 3: Run the dev tier**
 
@@ -346,10 +391,10 @@ git commit -m "docs(memory): M8 renders the date a note was saved"
 git push -u origin HEAD
 ```
 
-Open the PR ready, with "Refs #3258", "Refs #3113", "Refs TEAG-293" (every corporate-memory PR carries it so Linear tracks it), the exception for Task 1's test (exception 1: a bug the benchmark found), the probe table, and the benchmark rows or the deferral. Arm the CI monitor; arm auto-merge only once Zdenek Srotyr has approved, because the PR changes what personal notes may hold.
+Open the PR ready, with "Refs #3258", "Refs #3113", "Refs TEAG-293" (every corporate-memory PR carries it so Linear tracks it), the exception for Task 1's test (exception 1: a bug the benchmark found), the Step 4 render and description excerpts, the probe table or its deferral, and the benchmark rows or their deferral. Arm the CI monitor; arm auto-merge only once Zdenek Srotyr has approved, because the PR changes what personal notes may hold.
 
 ## Self-review
 
-- **Spec coverage.** §10 item 1 (dates): Task 1, Task 4 Step 1. §10 item 2 (subjects): Task 2. §10 item 3 (people the person works with, special categories refused, contact details flagged): Task 2, Task 3 probe rows 3–6. §5.1 (`remember`'s description): Task 2. §14 M8 "measured on B1": Task 4. §16 vocabulary: no term changes in M8.
+- **Spec coverage.** §10 item 1 (dates): Task 1, Task 4 Step 1. §10 item 2 (subjects): Task 2. §10 item 3 (people the person works with, special categories refused, contact details flagged): Task 2, Task 3 Step 4 (wording) and probe rows 3–6 (behaviour, gated). §5.1 (`remember`'s description): Task 2. §14 M8 "measured on B1": Task 4. §16 vocabulary: no term changes in M8.
 - **Not in M8, by the spec's own order:** `observed_at` on revisions (M11), the personal excerpt pass's date resolution (M9), named agents' `agent-memory.md` (already dated).
 - **Type consistency.** `render_user_memory_rules(notes, write_mode="propose", today=None)` is the only signature change; its one production caller is `app/api/kai.py::_user_memory_members`, and `scripts/bench_memory/agnes.py` keeps calling it without `today`.
