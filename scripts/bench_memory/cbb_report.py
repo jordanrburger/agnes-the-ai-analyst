@@ -146,10 +146,11 @@ def _answers(ctx: Any, funnel: dict, matches: dict, decisions: list[dict]) -> di
     if not answers:
         return None
     judge_model = ctx.settings.judge_model
-    legacy_judge = ctx.state.judge_model
+    legacy_judge = ctx.state.judge_model or judge_model
     rows_judged = [
         r for r in read_jsonl(run_dir / "judged.jsonl") if (r.get("judge_model") or legacy_judge) == judge_model
     ]
+    unrecorded = 0 if ctx.state.judge_model else sum(1 for r in rows_judged if not r.get("judge_model"))
     rows_judged.sort(key=lambda r: r.get("judge_model") == judge_model)
     judged = {(r["arm"], r["question_id"], r["response"]): r["judge"] for r in rows_judged}
     approvals = None
@@ -165,6 +166,7 @@ def _answers(ctx: Any, funnel: dict, matches: dict, decisions: list[dict]) -> di
         funnel,
         approvals,
     )
+    scored["verdicts_without_judge"] = unrecorded
     rows = scored.pop("rows")
     for arm, head in scored["headline"].items():
         mine = [r for r in rows if r["arm"] == arm and r["kind"] == IN_AUDIENCE]
@@ -316,6 +318,11 @@ def _answer_lines(result: dict[str, Any]) -> list[str]:
             f"{sum(1 for c in capture if c['literal'])} answers held the one-off phrase"
         ),
         f"- Wrong M3 answers by the first stage that failed: {json.dumps(answers['first_failed'])}",
+        *(
+            [f"- Verdicts with no recorded judge, counted as `--judge-model`'s: {answers['verdicts_without_judge']}"]
+            if answers.get("verdicts_without_judge")
+            else []
+        ),
     ]
     if answers["leaked"]:
         lines += ["", "### Leaks", "", "| Question | Asker | Item reached | Phrase |", "|---|---|---|---|"]
