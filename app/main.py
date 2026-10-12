@@ -1796,6 +1796,9 @@ async def lifespan(app):
                         # restart. The seeded password must still be changed.
                         repo.update(id=user_id, password_hash=password_hash, must_change_password=True)
                         logger.info("Set password on existing seed admin: %s", seed_email)
+                from app.auth.provisioning import ensure_default_agent
+
+                ensure_default_agent(user_id)
                 # Make sure the seed admin is actually in the Admin group — this
                 # is what gives them admin access in v12. Idempotent. Look the
                 # group up through the factory so we get the ACTIVE backend's id

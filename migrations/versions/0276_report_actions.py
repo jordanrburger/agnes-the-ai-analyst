@@ -1,7 +1,7 @@
 """report actions: per-version declarations and durable action runs
 
-Revision ID: 0275_report_actions
-Revises: 0274_agent_memory_client_session
+Revision ID: 0276_report_actions
+Revises: 0275_collection_name_is_id
 Create Date: 2026-10-13
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0275_report_actions"
-down_revision: str | Sequence[str] | None = "0274_agent_memory_client_session"
+revision: str = "0276_report_actions"
+down_revision: str | Sequence[str] | None = "0275_collection_name_is_id"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
