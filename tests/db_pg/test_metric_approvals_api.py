@@ -211,13 +211,13 @@ def test_table_without_column_metadata_is_not_eligible(approvals_env):
 
 
 def test_text_time_column_is_not_eligible_until_a_cast_is_declared(approvals_env, tmp_path):
-    import duckdb
+    from src.duckdb_conn import _open_duckdb
 
     client, admin_token, _ = approvals_env
     _assign_owner(client, admin_token)
     parquet = tmp_path / "extracts" / "local" / "data" / "subs.parquet"
     parquet.parent.mkdir(parents=True)
-    seed = duckdb.connect()
+    seed = _open_duckdb(":memory:")
     seed.execute(
         f"COPY (SELECT 1.5 AS amount, 'active' AS status, '2026-10-05' AS billed_on, 'CZ' AS country) "
         f"TO '{parquet}' (FORMAT PARQUET)"
