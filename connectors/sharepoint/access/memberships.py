@@ -103,13 +103,14 @@ async def refresh_site(
                 )
             continue
         principals, skipped = map_site_group_members(list(users), tenant_id)
-        for login in skipped:
+        if skipped:
             logger.info(
-                "sharepoint site group member not mapped: connection=%s site=%s group=%s login=%s",
+                "sharepoint site group members not mapped: connection=%s site=%s group=%s count=%d claim_types=%s",
                 connection_id,
                 site_id,
                 group_id,
-                login,
+                len(skipped),
+                ",".join(sorted({login.split("|")[0] or "none" for login in skipped})),
             )
         repo.replace_site_group_snapshot(connection_id, site_id, group_id, title=title, status="ok", members=principals)
     return counts

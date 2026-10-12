@@ -116,7 +116,11 @@ async def _read_acl_sets(
             status = sub.status if sub is not None else 0
             reads[item] = AclSetRead(item, None, failed=True, error=f"/permissions answered HTTP {status}")
             continue
-        mapped = map_permissions(list(sub.body.get("value") or []), tenant_id=tenant_id, site_id=site_id)
+        entries = list(sub.body.get("value") or [])
+        if not entries:
+            reads[item] = AclSetRead(item, None, failed=True, error="/permissions answered no entries")
+            continue
+        mapped = map_permissions(entries, tenant_id=tenant_id, site_id=site_id)
         if item == root_id or mapped.has_direct_entry:
             reads[item] = AclSetRead(item, None, mapped.principals, mapped.exclusions)
     return reads, stats

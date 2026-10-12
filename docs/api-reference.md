@@ -8353,6 +8353,7 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/users/{user_id}
 - /api/users/{user_id}/activate
 - /api/users/{user_id}/deactivate
+- /api/users/{user_id}/identity-relink
 - /api/users/{user_id}/reset-password
 - /api/users/{user_id}/set-password
 

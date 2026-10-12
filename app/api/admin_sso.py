@@ -433,4 +433,7 @@ async def unlink_sso_identity(user_id: str, user: dict = Depends(require_admin))
     a mis-attach. Does not touch the user row itself."""
     if not user_external_identities_repo().unlink(user_id):
         raise HTTPException(status_code=404, detail="identity_not_found")
+    from src.repositories import sharepoint_memberships_repo
+
+    sharepoint_memberships_repo().drop_user_snapshot(user_id)
     _audit(user["id"], "sso.identity.unlinked", f"user:{user_id}")

@@ -321,6 +321,16 @@ def _evaluate_issuer_claims(user_info: dict, cfg: dict) -> tuple[str | None, str
     return None, email, subject, issuer
 
 
+def _audit_conflict(user_id: str, provider_type: str, bound_tenant: str, asserted_tenant: str) -> None:
+    params = {"provider_type": provider_type, "bound_tenant": bound_tenant, "asserted_tenant": asserted_tenant}
+    try:
+        _repositories.audit_repo().log(
+            user_id=user_id, action="sso.identity.conflict", resource=f"user:{user_id}", params=params
+        )
+    except Exception:
+        logger.warning("audit log failed for sso.identity.conflict")
+
+
 def _audit_linked(user_id: str, provider_type: str, subject: str, replaced_subject: str | None = None) -> None:
     """Best-effort ``sso.identity.linked`` audit row. Subjects are directory
     object IDs (not secrets — the admin identities API lists them); no email
@@ -391,6 +401,16 @@ def bind_external_identity(
 
     existing = ids_repo.get_by_user_id(user["id"])
     if existing:
+        if existing["provider_type"] == provider_type and existing["tenant_id"] != tenant_id:
+            logger.warning(
+                "sso identity conflict for user %s: bound to tenant %s, sign-in from tenant %s — refusing; "
+                "an admin must relink the identity",
+                user["id"],
+                existing["tenant_id"],
+                tenant_id,
+            )
+            _audit_conflict(user["id"], provider_type, existing["tenant_id"], tenant_id)
+            return None, "sso_identity_conflict"
         if (existing["provider_type"], existing["tenant_id"]) != (provider_type, tenant_id):
             # Stale binding from a config that no longer exists (tenant
             # re-point, future protocol cutover): the active config's
@@ -506,6 +526,8 @@ def preview_binding(*, provider_type: str, subject: str, tenant_id: str, email: 
         return {"outcome": "refused", "refusal": "deactivated", "account_email": existing_user["email"]}
     row = ids_repo.get_by_user_id(existing_user["id"])
     if row:
+        if row["provider_type"] == provider_type and row["tenant_id"] != tenant_id:
+            return {"outcome": "refused", "refusal": "sso_identity_conflict", "account_email": existing_user["email"]}
         if (row["provider_type"], row["tenant_id"]) != (provider_type, tenant_id):
             # Stale binding from a config that no longer exists — the real
             # callback replaces it (the binding algorithm's replacement rule).

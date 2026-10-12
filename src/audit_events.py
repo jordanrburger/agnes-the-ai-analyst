@@ -80,6 +80,11 @@ CATALOG: dict[str, AuditEvent] = {
         "cli_auth.surface_rescoped", "auth", "A CLI credential's data-read surface was rescoped."
     ),
     "sso.identity.linked": AuditEvent("sso.identity.linked", "auth", "An external SSO identity was linked."),
+    "sso.identity.conflict": AuditEvent(
+        "sso.identity.conflict",
+        "auth",
+        "A sign-in from another tenant of the bound SSO provider was refused; an admin relinks the identity.",
+    ),
     "slack.bind": AuditEvent("slack.bind", "auth", "A Slack account was bound to an Agnes user."),
     # -- read: catalog/query/data-access/downloads/observability-self-read -
     "activity.read": AuditEvent("activity.read", "read", "The Activity Center timeline/facets/KPIs were read."),
@@ -1338,6 +1343,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "sso.client_secret_clear": AuditEvent("sso.client_secret_clear", "mutation", "The SSO client secret was cleared."),
     "sso.config_delete": AuditEvent("sso.config_delete", "mutation", "The SSO configuration was deleted."),
+    "user.identity_relink": AuditEvent(
+        "user.identity_relink",
+        "mutation",
+        "An admin removed a user's linked SSO identity and SharePoint membership snapshot so the next sign-in relinks.",
+    ),
     "sso.identity_unlink": AuditEvent(
         "sso.identity_unlink", "mutation", "An admin unlinked a user's external SSO identity."
     ),
