@@ -3,5 +3,5 @@
   default agent used to appear only after you started your first chat, so a
   new user opening Agents saw an empty list. It is now created with the
   account, at first sign-in or when an admin adds the user. An existing
-  account that never chatted gets it at its next Google, Microsoft, SSO or
-  Keboola sign-in, or at its first chat as before.
+  account that never chatted gets it at its next sign-in through Google,
+  Microsoft, SSO, Keboola or an email link, or at its first chat as before.
