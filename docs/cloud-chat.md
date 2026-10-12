@@ -1223,7 +1223,13 @@ Requirements and semantics:
   sandbox infrastructure and credentials, `HOST_BROKER_MCP_URL` for the
   instance's MCP tool surface (paired with `kai.broker_mcp_enabled`, see
   `docs/feature-flags.md`). `ANTHROPIC_API_KEY` on the Agnes server is still
-  required: the engine's LLM traffic rides `/api/broker/anthropic`.
+  required: the engine's LLM traffic rides `/api/broker/anthropic`. The chat
+  model is the engine's `LLM_MODEL_NAME` (Agnes ships `claude-opus-5-5`; the
+  `customer-instance` module writes it from `kai_agent_model`, and an
+  `LLM_MODEL_NAME` entry in `kai_agent_env` overrides it). Unset, the engine's
+  own older default wins; the `/admin/server-config` overview shows the model
+  the last chat turn ran on and warns when it is outside
+  `connectors/llm/factory.py::CURRENT_CLAUDE_MODELS`.
 - **`HOST_BROKER_GIT_URL=<server>/api/broker/git`** is the engine's `git`
   egress upstream (the git broker for agents — see
   [`agent-credentials.md`](agent-credentials.md#git-broker)). The

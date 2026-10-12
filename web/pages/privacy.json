@@ -1,17 +1,19 @@
 {
   "path": "/privacy",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Privacy",
     "chrome": "bare",
     "admin": false,
     "public": true,
     "redirect": "privacy_policy"
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/privacy",
+    "flipped": "2026-10-12",
     "heads": {
       "jinja": [
         "app/web/templates/privacy.html",

@@ -436,6 +436,16 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                         "href": f"{IMPROVEMENT_PATH}/questions",
                         "match": [f"{IMPROVEMENT_PATH}/questions"],
                     },
+                    {
+                        "label": "Loop health",
+                        "href": f"{IMPROVEMENT_PATH}/health",
+                        "match": [f"{IMPROVEMENT_PATH}/health"],
+                    },
+                    {
+                        "label": "Impact",
+                        "href": f"{IMPROVEMENT_PATH}/impact",
+                        "match": [f"{IMPROVEMENT_PATH}/impact"],
+                    },
                 ],
             },
             {

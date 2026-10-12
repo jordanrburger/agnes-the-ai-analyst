@@ -19,7 +19,9 @@ from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
 TARGET_KIND_MEMORY = "memory"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 EVIDENCE_KIND_WITHDRAWAL = "withdrawal"
-EVIDENCE_KINDS = ("signal", "legacy_item", "reviewer", EVIDENCE_KIND_WITHDRAWAL)
+EVIDENCE_KIND_RECHECK = "recheck"
+EVIDENCE_KINDS = ("signal", "legacy_item", "reviewer", EVIDENCE_KIND_WITHDRAWAL, EVIDENCE_KIND_RECHECK)
+NOT_SUPPORT_KINDS = (EVIDENCE_KIND_WITHDRAWAL, EVIDENCE_KIND_RECHECK)
 STATUS_DRAFTED = "drafted"
 STATUS_EVALUATING = "evaluating"
 STATUS_UNVERIFIED = "unverified"
@@ -30,6 +32,37 @@ OPEN_STATUSES = (STATUS_DRAFTED, STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VE
 EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
 CHECKED_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY})
 _CHUNK = 500
+_OPEN_SQL = "('drafted', 'evaluating', 'unverified', 'verified')"
+_EDITED_COUNT = (
+    "COALESCE(jsonb_array_length(CASE WHEN jsonb_typeof(p.payload -> 'edited_fields') = 'array' "
+    "THEN p.payload -> 'edited_fields' END), 0)"
+)
+_JUDGEMENT = sa.text(
+    "SELECT e.signal_kind, "
+    "COUNT(DISTINCT p.id) FILTER (WHERE p.status = 'applied' AND p.decided_at >= :since "
+    f"AND {_EDITED_COUNT} = 0) AS approved_as_is, "
+    "COUNT(DISTINCT p.id) FILTER (WHERE p.status = 'applied' AND p.decided_at >= :since "
+    f"AND {_EDITED_COUNT} > 0) AS approved_edited, "
+    "COUNT(DISTINCT p.id) FILTER (WHERE p.status = 'rejected' AND p.decided_at >= :since) AS rejected, "
+    f"COUNT(DISTINCT p.id) FILTER (WHERE p.status IN {_OPEN_SQL} AND p.created_at >= :since) AS open "
+    "FROM improvement_proposals p JOIN improvement_proposal_evidence e ON e.proposal_id = p.id "
+    "WHERE p.target_kind = 'memory' AND e.evidence_kind = 'signal' AND e.signal_kind IS NOT NULL "
+    "GROUP BY e.signal_kind ORDER BY e.signal_kind"
+)
+_LATEST_CHECK = (
+    "(SELECT v.status FROM memory_check_evaluations v WHERE v.proposal_id = p.id AND v.trigger <> 'recheck' "
+    "AND v.status IN ('verified', 'unverified') ORDER BY v.started_at DESC, v.id DESC LIMIT 1)"
+)
+_IMPACT = sa.text(
+    "SELECT COUNT(*) AS created, "
+    f"COUNT(*) FILTER (WHERE p.status IN {_OPEN_SQL}) AS open, "
+    "COUNT(*) FILTER (WHERE p.status = 'applied') AS applied, "
+    "COUNT(*) FILTER (WHERE p.status IN ('applied', 'rejected')) AS decided, "
+    f"COUNT(*) FILTER (WHERE {_LATEST_CHECK} = 'verified') AS verified, "
+    f"COUNT(*) FILTER (WHERE {_LATEST_CHECK} IS NOT NULL) AS checked "
+    "FROM improvement_proposals p "
+    "WHERE p.target_kind = 'memory' AND p.created_at >= :since AND p.created_at < :until"
+)
 _EVIDENCE_FIELDS = (
     "source",
     "thread_id",
@@ -125,6 +158,7 @@ class ImprovementProposalsPgRepository:
                 self._evidence.c.user_id.is_not(None),
                 self._evidence.c.confirmed_by_user.is_not(False),
                 self._evidence.c.withdrawn_at.is_(None),
+                self._evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
             )
             .scalar_subquery()
         )
@@ -145,6 +179,7 @@ class ImprovementProposalsPgRepository:
         directive_findings: list[dict] | None = None,
         evidence: Sequence[dict] = (),
         target_kind: str = TARGET_KIND_MEMORY,
+        status: str | None = None,
         conn: Connection | None = None,
     ) -> dict:
         if action not in PROPOSAL_ACTIONS:
@@ -157,7 +192,7 @@ class ImprovementProposalsPgRepository:
                     target_kind=target_kind,
                     action=action,
                     target_id=target_id,
-                    status=initial_status(target_kind),
+                    status=status or initial_status(target_kind),
                     subject=subject,
                     payload=payload,
                     directive_findings=directive_findings or [],
@@ -185,7 +220,7 @@ class ImprovementProposalsPgRepository:
         matching = sa.and_(
             evidence.c.source == source,
             evidence.c.thread_id == thread_id,
-            evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+            evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
             state,
         )
         with self._conn(conn) as c:
@@ -264,7 +299,7 @@ class ImprovementProposalsPgRepository:
         stmt = sa.select(sa.distinct(evidence.c.proposal_id)).where(
             evidence.c.proposal_id.in_(wanted),
             evidence.c.withdrawn_at.is_(None),
-            evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+            evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
         )
         return {row[0] for row in conn.execute(stmt)}
 
@@ -313,7 +348,7 @@ class ImprovementProposalsPgRepository:
             .where(
                 evidence.c.source == source,
                 evidence.c.thread_id == thread_id,
-                evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+                evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
                 proposals.c.target_kind == TARGET_KIND_MEMORY,
             )
         )
@@ -329,7 +364,7 @@ class ImprovementProposalsPgRepository:
             .join(proposals, proposals.c.id == evidence.c.proposal_id)
             .where(
                 _normalised(evidence.c.statement) == statement_norm,
-                evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+                evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
                 proposals.c.target_kind == TARGET_KIND_MEMORY,
                 proposals.c.status.in_(OPEN_STATUSES),
             )
@@ -559,3 +594,18 @@ class ImprovementProposalsPgRepository:
         )
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    def judgement_since(self, since: datetime) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = [dict(r._mapping) for r in conn.execute(_JUDGEMENT, {"since": since})]
+        counts = ("approved_as_is", "approved_edited", "rejected", "open")
+        return [
+            {"signal_kind": r["signal_kind"], **{c: int(r[c]) for c in counts}}
+            for r in rows
+            if any(r[c] for c in counts)
+        ]
+
+    def impact_counts(self, *, since: datetime, until: datetime) -> dict[str, int]:
+        with self._engine.connect() as conn:
+            row = conn.execute(_IMPACT, {"since": since, "until": until}).one()
+        return {key: int(value or 0) for key, value in row._mapping.items()}

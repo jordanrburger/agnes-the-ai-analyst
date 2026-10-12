@@ -132,9 +132,15 @@ def test_migration_chain_is_linear_with_a_single_head():
 
     assert len(heads) == 1, (
         f"expected exactly one Alembic head, found {len(heads)}: {heads} — "
-        "reconcile the branches with a merge revision (see "
-        "migrations/versions/0091_merge_semantic_facts.py or "
-        "0093_merge_train23_semantic.py for the pattern)"
+        "run `python3 scripts/dev/renumber_migration.py` to re-parent this branch's own "
+        "revisions onto main's head; only a revision a branch image already ran against a "
+        "database needs a merge revision instead (see migrations/versions/0091_merge_semantic_facts.py)"
+    )
+    recorded = (REPO_ROOT / "migrations" / "HEAD").read_text(encoding="utf-8").strip()
+    assert recorded == heads[0], (
+        f"migrations/HEAD names {recorded!r} but the chain's head is {heads[0]!r}. Every migration PR "
+        "rewrites that one line, so two PRs on the same parent conflict in git instead of in the merge "
+        "queue. Run `python3 scripts/dev/renumber_migration.py` to re-parent, renumber and record it."
     )
 
 

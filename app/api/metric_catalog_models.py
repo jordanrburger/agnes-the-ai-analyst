@@ -57,6 +57,7 @@ class MetricCatalogRow(BaseModel):
     model: MetricModelRef | None = None
     approval: ApprovalBlock | None = None
     capabilities: ApprovalCapabilities | None = None
+    attention_reasons: list[str] | None = None
 
 
 class MetricCatalog(BaseModel):

@@ -18,9 +18,10 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime, timedelta, timezone
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.api.activity import _should_audit
@@ -43,6 +44,138 @@ _WINDOW_DELTAS = {
     "30d": timedelta(days=30),
 }
 _TREND_DAYS = 30
+
+AdoptionWindow = Literal["24h", "7d", "30d"]
+
+
+class AdoptionKpisResponse(BaseModel):
+    window: AdoptionWindow
+    cost_usd: float | None
+    active_users: int
+    active_seconds: int
+    wall_seconds: int
+    active_hours: float
+    wall_hours: float
+    sessions: int
+    prompts: int
+    skill_invocations: int
+    distinct_skills: int
+    tokens: int
+    tool_calls: int
+    tool_errors: int
+
+
+class AdoptionDay(BaseModel):
+    day: str
+    active_hours: float
+    wall_hours: float
+    sessions: int
+    prompts: int
+    tokens: int
+    skill_invocations: int
+    active_users: int
+
+
+class AdoptionSeriesResponse(BaseModel):
+    start_date: str
+    days: list[AdoptionDay]
+
+
+class AdoptionTopUserRow(BaseModel):
+    user_id: str | None
+    username: str | None
+    name: str | None
+    email: str | None
+    registered: bool
+    active_seconds: int
+    active_hours: float
+    sessions: int
+    prompts: int
+    tokens: int
+    last_active: str | None
+    cost_usd: float | None
+
+
+class AdoptionTopUsersResponse(BaseModel):
+    window: AdoptionWindow
+    rows: list[AdoptionTopUserRow]
+
+
+class AdoptionTopSkillRow(BaseModel):
+    skill_name: str
+    invocations: int
+    distinct_users: int
+
+
+class AdoptionTopSkillsResponse(BaseModel):
+    window: AdoptionWindow
+    rows: list[AdoptionTopSkillRow]
+
+
+class AdoptionModelCount(BaseModel):
+    model: str
+    count: int
+
+
+class AdoptionUserKpisResponse(BaseModel):
+    window: AdoptionWindow
+    user_id: str
+    username: str
+    email: str | None
+    active_seconds: int
+    wall_seconds: int
+    active_hours: float
+    wall_hours: float
+    sessions: int
+    prompts: int
+    tokens: int
+    tool_calls: int
+    tool_errors: int
+    last_active: str | None
+    distinct_tools: int
+    distinct_skills: int
+    active_days: int
+    models: list[AdoptionModelCount]
+    cost_usd: float | None
+    cost_unpriced_sessions: int
+    cost_unpriced_tokens: int
+
+
+class AdoptionUserDay(BaseModel):
+    day: str
+    active_hours: float
+    wall_hours: float
+    sessions: int
+    prompts: int
+    tokens: int
+    skill_invocations: int
+    tool_calls: int
+
+
+class AdoptionUserSeriesResponse(BaseModel):
+    start_date: str
+    days: list[AdoptionUserDay]
+
+
+class AdoptionUserSkillRow(BaseModel):
+    skill_name: str
+    invocations: int
+
+
+class AdoptionUserTopSkillsResponse(BaseModel):
+    window: AdoptionWindow
+    rows: list[AdoptionUserSkillRow]
+
+
+class AdoptionUserToolRow(BaseModel):
+    tool_name: str
+    invocations: int
+
+
+class AdoptionUserTopToolsResponse(BaseModel):
+    window: AdoptionWindow
+    rows: list[AdoptionUserToolRow]
+
 
 
 def _cutoff(window: str) -> datetime:
@@ -167,7 +300,7 @@ def _build_series(sessions_map: dict, events_map: dict, start: date, *, per_user
 # ===========================================================================
 
 
-@router.get("/kpis")
+@router.get("/kpis", response_model=AdoptionKpisResponse)
 def adoption_kpis(
     window: str = Query("7d"),
     user: dict = Depends(require_admin),
@@ -201,7 +334,7 @@ def adoption_kpis(
     }
 
 
-@router.get("/series")
+@router.get("/series", response_model=AdoptionSeriesResponse)
 def adoption_series(_user: dict = Depends(require_admin)):
     """Daily trend over the last 30 days (independent of the KPI window)."""
     start = _trend_start()
@@ -214,7 +347,7 @@ def adoption_series(_user: dict = Depends(require_admin)):
     return {"start_date": start.isoformat(), "days": days}
 
 
-@router.get("/top-users")
+@router.get("/top-users", response_model=AdoptionTopUsersResponse)
 def adoption_top_users(
     window: str = Query("7d"),
     q: Optional[str] = None,
@@ -266,7 +399,7 @@ def adoption_top_users(
     return {"window": window, "rows": rows}
 
 
-@router.get("/top-skills")
+@router.get("/top-skills", response_model=AdoptionTopSkillsResponse)
 def adoption_top_skills(
     window: str = Query("7d"),
     limit: int = Query(10, ge=1, le=100),
@@ -289,7 +422,7 @@ def _resolve(user_id: str) -> dict:
     return target
 
 
-@router.get("/users/{user_id}/kpis")
+@router.get("/users/{user_id}/kpis", response_model=AdoptionUserKpisResponse)
 def adoption_user_kpis(
     user_id: str,
     window: str = Query("7d"),
@@ -345,7 +478,7 @@ def adoption_user_kpis(
     }
 
 
-@router.get("/users/{user_id}/series")
+@router.get("/users/{user_id}/series", response_model=AdoptionUserSeriesResponse)
 def adoption_user_series(
     user_id: str,
     _user: dict = Depends(require_admin),
@@ -363,7 +496,7 @@ def adoption_user_series(
     return {"start_date": start.isoformat(), "days": days}
 
 
-@router.get("/users/{user_id}/top-skills")
+@router.get("/users/{user_id}/top-skills", response_model=AdoptionUserTopSkillsResponse)
 def adoption_user_top_skills(
     user_id: str,
     window: str = Query("7d"),
@@ -377,7 +510,7 @@ def adoption_user_top_skills(
     return {"window": window, "rows": rows}
 
 
-@router.get("/users/{user_id}/top-tools")
+@router.get("/users/{user_id}/top-tools", response_model=AdoptionUserTopToolsResponse)
 def adoption_user_top_tools(
     user_id: str,
     window: str = Query("7d"),

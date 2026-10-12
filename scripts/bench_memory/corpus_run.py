@@ -161,7 +161,7 @@ def _share_domains(corpus: Corpus, domain_ids: dict[str, str]) -> None:
             user_group_members_repo().add_member(user_id, group_ids[group], source="admin", added_by="corpus")
 
 
-def _seed(corpus: Corpus) -> tuple[dict[str, str], dict[str, str]]:
+def _seed(corpus: Corpus, descriptions: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]:
     from src.repositories import memory_domains_repo, memory_items_repo
     from src.repositories.memory_items_pg import new_item_id
 
@@ -170,7 +170,7 @@ def _seed(corpus: Corpus) -> tuple[dict[str, str], dict[str, str]]:
         slug: domains.create(
             name=slug.capitalize(),
             slug=slug,
-            description=f"{slug} knowledge",
+            description=descriptions.get(slug) or f"{slug} knowledge",
             icon=None,
             color=None,
             created_by="corpus",
@@ -298,7 +298,7 @@ def _candidates(corpus: Corpus, proposal: dict) -> dict[str, str]:
     return candidates
 
 
-def _judge(judge: Any, proposal: dict, candidates: dict[str, str], errors: dict[str, str]) -> str | None:
+def match_lesson(judge: Any, proposal: dict, candidates: dict[str, str], errors: dict[str, str]) -> str | None:
     from connectors.llm.exceptions import LLMError
     from src.observability.llm_context import llm_context
 
@@ -508,7 +508,8 @@ def run(args: argparse.Namespace) -> int:
     extractor = create_extractor_from_env_or_config(None, model=args.model)
     judge = create_extractor_from_env_or_config(None, model=args.judge_model)
 
-    _, seeded = _seed(corpus)
+    company = yaml.safe_load((args.corpus_root / "company.yaml").read_text(encoding="utf-8")) or {}
+    _, seeded = _seed(corpus, dict(company.get("domain_descriptions") or {}))
     captured = _capture(corpus, extractor, args.model, spend, args.limit)
     improvement_runs, improvement_stopped = _improve(extractor, spend)
     analysed = set(captured)
@@ -525,7 +526,7 @@ def run(args: argparse.Namespace) -> int:
             judge_skipped.append(proposal["id"])
             matches[proposal["id"]] = None
             continue
-        matches[proposal["id"]] = _judge(judge, proposal, _candidates(corpus, proposal), judge_errors)
+        matches[proposal["id"]] = match_lesson(judge, proposal, _candidates(corpus, proposal), judge_errors)
     extra = {
         "analysed_ids": sorted(analysed),
         "costs": _costs(ledger.snapshot(), len(analysed)),
