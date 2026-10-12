@@ -11446,44 +11446,14 @@ function _pendingApprovalForTool(toolKey) {
   return null;
 }
 
-const _APPROVAL_BUTTONS = {
-  plan: ["Approve plan", "Keep planning"],
-  Bash: ["Run", "Don't run"],
-  comment: ["Post comment", "Don't post"],
-  reply: ["Post reply", "Don't post"],
-  version: ["Publish version", "Don't publish"],
-  artifact_create: ["Publish", "Don't publish"],
-  artifact_share: ["Share", "Don't share"],
-  artifact_unshare: ["Stop sharing", "Keep sharing"],
-  artifact_password: ["Set password", "Don't set"],
-  artifact_rotate_link: ["Replace link", "Keep link"],
-  artifact_trash: ["Move to trash", "Keep it", true],
-  artifact_restore: ["Restore", "Leave in trash"],
-  artifact_purge: ["Delete forever", "Keep it", true],
-  artifact_version_delete: ["Delete version", "Keep it", true],
-  artifact_comment_delete: ["Delete comment", "Keep it", true],
-  artifact_decision_delete: ["Delete decision", "Keep it", true],
-  artifact_watch_channel_remove: ["Delete channel", "Keep it", true],
-  artifact_settings: ["Apply changes", "Don't change"],
-  artifact_data_settings: ["Apply changes", "Don't change"],
-  artifact_webhook_add: ["Connect", "Don't connect"],
-  artifact_webhook_remove: ["Disconnect", "Keep connected"],
-};
-
 function _approvalButtons(key, kind) {
-  const has = (k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(_APPROVAL_BUTTONS, k);
-  const entry = has(key) ? _APPROVAL_BUTTONS[key] : has(kind) ? _APPROVAL_BUTTONS[kind] : null;
-  return entry ? { allow: entry[0], deny: entry[1], danger: entry[2] === true } : { allow: "Allow", deny: "Deny", danger: false };
+  const api = window.ArtifactApprovalPreview;
+  return api && api.buttons ? api.buttons(key, kind) : { allow: "Allow", deny: "Deny", danger: false };
 }
 
 function _approvalQuestion(parts) {
-  const text = (parts || [])
-    .slice(1)
-    .map((p) => p.text)
-    .join("")
-    .trim()
-    .replace(/\.$/, "");
-  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}?` : "Allow this?";
+  const api = window.ArtifactApprovalPreview;
+  return api && api.question ? api.question(parts) : "Allow this?";
 }
 
 function _approvalObject({ planText, preview, described, previewApi }) {
