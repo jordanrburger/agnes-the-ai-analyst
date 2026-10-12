@@ -158,6 +158,9 @@ def prepare(
 
 
 def _settle(repo: Any, run: dict[str, Any]) -> dict[str, Any]:
+    if run["status"] == "prepared" and run["prepared_expires_at"] <= datetime.now(UTC):
+        expired = repo.finish(run["id"], "expired", from_statuses=("prepared",))
+        return expired or repo.get(run["id"]) or run
     if run["status"] == "running":
         stale = repo.mark_unknown_if_stale(run["id"], UNKNOWN_AFTER_SECONDS)
         if stale is not None:
@@ -171,8 +174,16 @@ def reserve(artifact: dict, reader: dict, run_id: str, payload_hash: str) -> tup
     run = repo.get(run_id)
     if run is None or run["artifact_id"] != artifact["id"] or run["reader_user_id"] != _reader_id(reader):
         raise _refuse("action_run_not_found", 404, "no such action run")
+    run = _settle(repo, run)
+    if run["status"] == "expired":
+        raise _refuse(
+            "action_prepare_expired",
+            409,
+            "this preview expired or was replaced by a newer one",
+            hint="prepare the action again",
+        )
     if run["status"] != "prepared":
-        return "existing", view(_settle(repo, run), owner=True)
+        return "existing", view(run, owner=True)
     if payload_hash != run["payload_hash"]:
         raise _refuse(
             "action_payload_changed",
@@ -194,7 +205,7 @@ def reserve(artifact: dict, reader: dict, run_id: str, payload_hash: str) -> tup
         )
     declared = _declared(version, run["action_id"])
     _check_template(declared, reader, frozen_fingerprint=run["template_fingerprint"])
-    outcome, row = repo.reserve(run_id, _reader_id(reader))
+    outcome, row = repo.reserve(run_id, _reader_id(reader), payload_hash)
     if outcome == "reserved" and row is not None:
         return "reserved", view(row, owner=True)
     if outcome == "conflict":
@@ -205,48 +216,82 @@ def reserve(artifact: dict, reader: dict, run_id: str, payload_hash: str) -> tup
     current = repo.get(run_id)
     if current is not None and current["status"] != "prepared":
         return "existing", view(current, owner=True)
+    if current is not None and current["payload_hash"] != payload_hash:
+        raise _refuse(
+            "action_payload_changed",
+            409,
+            "the task you confirmed is not the one that was prepared",
+            hint="prepare the action again and confirm what you see",
+        )
     raise _refuse("action_prepare_expired", 409, "this preview is no longer valid", hint="prepare the action again")
 
 
-async def confirm(
-    artifact: dict, reader: dict, run_id: str, payload_hash: str, manager: Any, origin: str | None = None
-) -> dict[str, Any]:
-    from src.artifacts.action_session import start_action_session
+JOB_KIND = "report-action-start"
 
-    outcome, shown = await asyncio.to_thread(reserve, artifact, reader, run_id, payload_hash)
+
+def confirm(artifact: dict, reader: dict, run_id: str, payload_hash: str) -> dict[str, Any]:
+    from src.artifacts.action_session import action_mode_available
+
+    actions.require_enabled()
+    if not action_mode_available():
+        raise _refuse(
+            "action_mode_unavailable",
+            409,
+            "agent actions cannot run until the restricted action mode is available on this server",
+        )
+    outcome, shown = reserve(artifact, reader, run_id, payload_hash)
     if outcome != "reserved":
         return {"state": "already_started", "run": shown}
     repo = _repo()
-    run = await asyncio.to_thread(repo.get, run_id)
-    payload = run["frozen_payload"]
     try:
-        if manager is None:
-            raise _refuse("action_runner_unavailable", 503, "agent sessions are not available on this server")
-        session = await start_action_session(
+        from src.repositories import jobs_repo
+
+        jobs_repo().enqueue(JOB_KIND, {"run_id": run_id}, max_attempts=1, idempotency_key=f"{JOB_KIND}:{run_id}")
+    except Exception as exc:
+        repo.finish(run_id, "failed", from_statuses=("running",), error_code="start_not_queued")
+        raise _refuse(
+            "action_start_failed", 503, "the action could not be queued", hint="try again in a moment"
+        ) from exc
+    return {"state": "started", "run": shown}
+
+
+async def start_run(manager: Any, run_id: str) -> str:
+    from app.chat.manager import UserMessagePersistedButUndelivered
+    from src.artifacts.action_session import start_action_session
+    from src.repositories import users_repo
+
+    repo = _repo()
+    run = await asyncio.to_thread(repo.get, run_id)
+    if run is None or run["status"] != "running" or run.get("session_id"):
+        return "skipped"
+    reader = await asyncio.to_thread(users_repo().get_by_id, run["reader_user_id"])
+    payload = run["frozen_payload"]
+
+    async def bind(session_id: str) -> None:
+        await asyncio.to_thread(repo.bind_session, run_id, session_id)
+
+    try:
+        await start_action_session(
             manager,
             agent_id=run["agent_id"],
-            reader=reader,
+            reader=dict(reader),
             task_text=payload["task"],
             frozen_inputs=payload["inputs"],
             run_id=run_id,
             title=f"Action: {run['action_id']}",
-            origin=origin,
+            on_created=bind,
         )
-    except Exception as exc:
+    except UserMessagePersistedButUndelivered:
+        await asyncio.to_thread(
+            repo.finish, run_id, "unknown", from_statuses=("running",), error_code="task_delivery_unconfirmed"
+        )
+        return "unknown"
+    except Exception:
         await asyncio.to_thread(
             repo.finish, run_id, "failed", from_statuses=("running",), error_code="session_start_failed"
         )
-        if isinstance(exc, ArtifactError):
-            raise
-        raise _refuse(
-            "action_start_failed", 503, "the agent session could not be started", hint="try again in a moment"
-        ) from exc
-    bound = await asyncio.to_thread(repo.bind_session, run_id, session.session_id)
-    return {
-        "state": "started",
-        "run": view(bound or run, owner=True),
-        "first_message": session.first_message,
-    }
+        return "failed"
+    return "started"
 
 
 def status(artifact: dict, reader: dict, run_id: str) -> dict[str, Any]:

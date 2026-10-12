@@ -33315,6 +33315,12 @@ export interface components {
          * @description One ``artifact_versions`` row.
          */
         ArtifactVersion: {
+            /** Actions */
+            actions?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Actions Hash */
+            actions_hash?: string | null;
             /** Artifact Id */
             artifact_id?: string | null;
             /** Author Agent Id */
@@ -33393,6 +33399,12 @@ export interface components {
          * @description ``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs.
          */
         ArtifactVersionPublished: {
+            /** Actions */
+            actions?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Actions Hash */
+            actions_hash?: string | null;
             /** Artifact Id */
             artifact_id?: string | null;
             /** Author Agent Id */

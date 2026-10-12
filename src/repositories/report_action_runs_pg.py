@@ -106,7 +106,7 @@ class ReportActionRunsPgRepository:
                 sa.text(
                     "UPDATE report_action_runs SET status = 'expired', finished_at = :now, updated_at = :now "
                     "WHERE artifact_id = :a AND version_number = :v AND action_id = :act "
-                    "AND reader_user_id = :r AND status = 'prepared' AND prepared_expires_at <= :now"
+                    "AND reader_user_id = :r AND status = 'prepared'"
                 ),
                 params,
             )
@@ -118,12 +118,6 @@ class ReportActionRunsPgRepository:
                         "payload_hash, status, prepared_expires_at, created_at, updated_at) "
                         "VALUES (:id, :a, :v, :act, :ah, :ag, :fp, :r, :sm, :sk, CAST(:fz AS JSONB), :ph, "
                         "'prepared', :exp, :now, :now) "
-                        "ON CONFLICT (artifact_id, version_number, action_id, reader_user_id) "
-                        "WHERE status = 'prepared' DO UPDATE SET actions_hash = EXCLUDED.actions_hash, "
-                        "agent_id = EXCLUDED.agent_id, template_fingerprint = EXCLUDED.template_fingerprint, "
-                        "scope_mode = EXCLUDED.scope_mode, scope_key = EXCLUDED.scope_key, "
-                        "frozen_payload = EXCLUDED.frozen_payload, payload_hash = EXCLUDED.payload_hash, "
-                        "prepared_expires_at = EXCLUDED.prepared_expires_at, updated_at = EXCLUDED.updated_at "
                         "RETURNING *"
                     ),
                     params,
@@ -133,7 +127,7 @@ class ReportActionRunsPgRepository:
             )
         return dict(row)
 
-    def reserve(self, run_id: str, reader_user_id: str) -> tuple[str, dict[str, Any] | None]:
+    def reserve(self, run_id: str, reader_user_id: str, payload_hash: str) -> tuple[str, dict[str, Any] | None]:
         now = _now()
         try:
             with self._engine.begin() as conn:
@@ -142,9 +136,9 @@ class ReportActionRunsPgRepository:
                         sa.text(
                             "UPDATE report_action_runs SET status = 'running', confirmed_at = :now, updated_at = :now "
                             "WHERE id = :id AND reader_user_id = :r AND status = 'prepared' "
-                            "AND prepared_expires_at > :now RETURNING *"
+                            "AND payload_hash = :ph AND prepared_expires_at > :now RETURNING *"
                         ),
-                        {"id": run_id, "r": reader_user_id, "now": now},
+                        {"id": run_id, "r": reader_user_id, "ph": payload_hash, "now": now},
                     )
                     .mappings()
                     .first()

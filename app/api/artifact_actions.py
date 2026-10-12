@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -96,7 +95,7 @@ def prepare_action(
 
 
 @router.post("/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm", status_code=200)
-async def confirm_action(
+def confirm_action(
     run_id: str,
     body: ConfirmBody,
     request: Request,
@@ -107,10 +106,9 @@ async def confirm_action(
     returns the same run."""
     user, pub, _level = ctx
     reader = _person(user, request, what="Confirming a report action is")
-    await asyncio.to_thread(_gate)
-    manager = getattr(request.app.state, "chat_manager", None)
+    _gate()
     try:
-        out = await action_runs.confirm(pub, reader, run_id, body.payload_hash, manager)
+        out = action_runs.confirm(pub, reader, run_id, body.payload_hash)
     except ArtifactError as exc:
         raise _translate(exc) from exc
     log_safe(

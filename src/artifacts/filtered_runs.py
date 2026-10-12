@@ -700,20 +700,27 @@ class FilteredRuns:
         ):
             return None
         mode = artifact.get("data_mode") or "none"
-        if mode == "viewer":
-            if not isinstance(reader, dict) or entry.get("credential") != result_records.credential_scope(reader):
-                return None
-            try:
-                principal, _budget = self._principal(artifact, reader)
-            except ArtifactError:
-                return None
-            if entry.get("principal") != principal:
-                return None
-        elif mode != "shared":
+        if mode not in ("viewer", "shared"):
+            return None
+        if mode == "viewer" and (
+            not isinstance(reader, dict) or entry.get("credential") != result_records.credential_scope(reader)
+        ):
+            return None
+        try:
+            require_governance()
+            self._gate(artifact, reader)
+            principal, _budget = self._principal(artifact, reader)
+        except ArtifactError:
+            return None
+        if entry.get("principal") != principal:
             return None
         expires = entry.get("expires_at")
         if expires and datetime.fromisoformat(expires) <= _now():
-            return {"state": "expired", "query": entry.get("query"), "reason": "this result expired and is not recomputed"}
+            return {
+                "state": "expired",
+                "query": entry.get("query"),
+                "reason": "this result expired and is not recomputed",
+            }
         body = self._body(artifact, str(run_key), entry, reader if mode == "viewer" else None, reader)
         if body["status"] != "ready" or body.get("error"):
             return {"state": "withheld", "query": entry.get("query"), "reason": body.get("error") or "unavailable"}

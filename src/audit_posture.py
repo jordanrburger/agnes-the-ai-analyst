@@ -2639,6 +2639,7 @@ JOB_POSTURE: dict[str, str] = {
     # -- see register_all_kinds()'s docstring) but still a real, enumerable
     # kind name when it IS registered, so it still needs an entry here.
     "agent_response": "job.run",
+    "report-action-start": "job.run",
     # The conversation-corpus export push sink (design 2026-09-08 §3.12,
     # Task 11) writes its OWN more-specific row -- `conversations.export`,
     # `delivery="push"` -- via `log_safe` on every run (success, partial,

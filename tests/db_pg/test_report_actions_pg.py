@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -23,12 +24,34 @@ ACTIONS = [
 
 
 class FakeManager:
-    def __init__(self) -> None:
+    def __init__(self, fail_send: bool = False) -> None:
         self.created: list[dict] = []
+        self.sent: list[tuple[str, str]] = []
+        self.fail_send = fail_send
 
     async def create_session(self, **kwargs):
         self.created.append(kwargs)
         return SimpleNamespace(id=f"sess-{len(self.created)}")
+
+    async def attach(self, session_id, sink, is_primary=True):
+        return None
+
+    async def send_user_message(self, session_id, text, sender_email=None):
+        if self.fail_send:
+            raise RuntimeError("runner down")
+        self.sent.append((session_id, text))
+
+
+class FakeJobs:
+    def __init__(self) -> None:
+        self.rows: list[dict] = []
+
+    def enqueue(self, kind, payload, *, max_attempts=3, idempotency_key=None):
+        if idempotency_key and any(r["key"] == idempotency_key for r in self.rows):
+            return None
+        row = {"kind": kind, "payload": payload, "key": idempotency_key}
+        self.rows.append(row)
+        return row
 
 
 @pytest.fixture
@@ -62,10 +85,18 @@ def actions_env(stack, pg_engine, monkeypatch):  # noqa: F811
                 {"u": uid},
             )
     ResourceGrantsPgRepository(pg_engine).create("grp-readers", "agent", "agent-linear", assigned_by=OWNER)
+    jobs = FakeJobs()
+    monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+    monkeypatch.setattr("src.artifacts.action_session.action_mode_available", lambda: True)
+    stack["action_jobs"] = jobs
     stack["state"] = state
     stack["agents"] = agents
     stack["runs"] = runs
     return stack
+
+
+def _starts(env):
+    return [row for row in env["action_jobs"].rows if row["kind"] == "report-action-start"]
 
 
 def _publish(env, actions_payload=ACTIONS, **extra):
@@ -157,7 +188,7 @@ def _prepared(env, reader=None, results=None):
     return action_runs.prepare(env["artifact"], reader or _reader(), "file-issue", results)
 
 
-def test_prepare_confirm_status_runs_once_and_returns_the_same_run_on_a_second_confirm(actions_env):
+def test_prepare_confirm_start_status_runs_once_and_returns_the_same_run_on_a_second_confirm(actions_env):
     env = actions_env
     _publish(env)
     manager = FakeManager()
@@ -166,15 +197,14 @@ def test_prepare_confirm_status_runs_once_and_returns_the_same_run_on_a_second_c
     assert prepared["state"] == "prepared"
     assert '"rows":[[1]]' in run["task"] and "{braces}" in run["task"]
 
-    async def confirm_twice():
-        first = await action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"], manager)
-        second = await action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"], manager)
-        return first, second
+    first = action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
+    second = action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
+    assert first["state"] == "started" and second["state"] == "already_started"
+    assert [row["payload"] for row in _starts(env)] == [{"run_id": run["id"]}]
 
-    first, second = asyncio.run(confirm_twice())
-    assert first["state"] == "started" and first["run"]["session_id"] == "sess-1"
-    assert second["state"] == "already_started" and second["run"]["id"] == run["id"]
-    assert len(manager.created) == 1
+    assert asyncio.run(action_runs.start_run(manager, run["id"])) == "started"
+    assert asyncio.run(action_runs.start_run(manager, run["id"])) == "skipped"
+    assert manager.sent == [("sess-1", run["task"])]
     shown = action_runs.status(env["artifact"], _reader(), run["id"])
     assert shown["status"] == "running" and shown["session_id"] == "sess-1"
     again = action_runs.prepare(env["artifact"], _reader(), "file-issue", None)
@@ -183,38 +213,106 @@ def test_prepare_confirm_status_runs_once_and_returns_the_same_run_on_a_second_c
     assert action_runs.status(env["artifact"], _reader(), run["id"])["external_link"] == "https://tracker.example/1"
 
 
-def test_concurrent_confirms_start_exactly_one_session(actions_env):
+def test_a_task_that_cannot_be_delivered_fails_the_run_and_frees_the_slot(actions_env):
     env = actions_env
     _publish(env)
-    manager = FakeManager()
     run = _prepared(env)["run"]
+    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
+    assert asyncio.run(action_runs.start_run(FakeManager(fail_send=True), run["id"])) == "failed"
+    assert action_runs.status(env["artifact"], _reader(), run["id"])["status"] == "failed"
+    retry = action_runs.prepare(env["artifact"], _reader(), "file-issue", None)
+    assert retry["state"] == "prepared" and retry["run"]["id"] != run["id"]
 
-    async def race():
-        return await asyncio.gather(
-            *[
-                action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"], manager)
-                for _ in range(6)
-            ]
+
+def test_concurrent_confirms_queue_exactly_one_start(actions_env):
+    env = actions_env
+    _publish(env)
+    run = _prepared(env)["run"]
+    with ThreadPoolExecutor(8) as pool:
+        results = list(
+            pool.map(
+                lambda _: action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"]), range(8)
+            )
         )
+    assert [r["state"] for r in results].count("started") == 1
+    assert len(_starts(env)) == 1
 
-    results = asyncio.run(race())
-    assert sorted(r["state"] for r in results).count("started") == 1
-    assert len(manager.created) == 1
+
+def test_a_newer_preview_supersedes_the_open_one_and_the_old_run_cannot_start(actions_env):
+    env = actions_env
+    _publish(env)
+    old = _prepared(env)["run"]
+    new = action_runs.prepare(env["artifact"], _reader(), "file-issue", None)["run"]
+    assert new["id"] != old["id"]
+    with pytest.raises(ArtifactError) as raised:
+        action_runs.confirm(env["artifact"], _reader(), old["id"], old["payload_hash"])
+    assert raised.value.code == "action_prepare_expired"
+    assert _starts(env) == []
+    assert env["runs"].reserve(new["id"], READER, "1" * 64) == ("not_prepared", None)
+    assert action_runs.confirm(env["artifact"], _reader(), new["id"], new["payload_hash"])["state"] == "started"
+
+
+def test_an_overdue_preview_reads_as_expired(actions_env):
+    env = actions_env
+    _publish(env)
+    run = _prepared(env)["run"]
+    with env["runs"]._engine.begin() as conn:
+        conn.execute(sa.text("UPDATE report_action_runs SET prepared_expires_at = now() - interval '1 minute'"))
+    assert action_runs.status(env["artifact"], _reader(), run["id"])["status"] == "expired"
+
+
+def test_confirm_fails_closed_while_the_restricted_action_mode_is_unavailable(actions_env, monkeypatch):
+    env = actions_env
+    _publish(env)
+    run = _prepared(env)["run"]
+    monkeypatch.setattr("src.artifacts.action_session.action_mode_available", lambda: False)
+    with pytest.raises(ArtifactError) as raised:
+        action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
+    assert raised.value.code == "action_mode_unavailable" and raised.value.status == 409
+    assert _starts(env) == []
+    assert action_runs.status(env["artifact"], _reader(), run["id"])["status"] == "prepared"
+
+
+def test_a_shared_filtered_result_of_another_principal_is_refused(actions_env, monkeypatch):
+    import json
+
+    from src.artifacts import filtered_runs as fr
+
+    env = actions_env
+    monkeypatch.setattr(fr, "require_governance", lambda: None)
+    monkeypatch.setattr(env["live"].cache, "kv_delete", lambda key: None, raising=False)
+    runs = fr.FilteredRuns(env["live"])
+    artifact = env["artifact"]
+
+    def seed(principal):
+        entry = {
+            "status": "ready",
+            "artifact_id": artifact["id"],
+            "result_id": "res-1",
+            "query": "revenue",
+            "principal": principal,
+            "columns": ["n"],
+            "rows": [[1]],
+        }
+        runs.index.put("res-1", "rk-1", 600)
+        runs.cache.kv_set(fr._entry_key("rk-1"), json.dumps(entry), ttl_s=600)
+
+    seed("shared:someone-else")
+    assert runs.action_result(artifact, "res-1", _reader()) is None
+    seed(f"shared:{SERVICE}")
+    assert runs.action_result(artifact, "res-1", _reader()) is not None
 
 
 def test_a_second_reader_of_the_same_shared_numbers_gets_the_run_that_holds_the_slot(actions_env):
     env = actions_env
     _publish(env)
-    manager = FakeManager()
     mine = _prepared(env)["run"]
     other = action_runs.prepare(env["artifact"], _reader(OTHER), "file-issue", None)
-    asyncio.run(action_runs.confirm(env["artifact"], _reader(), mine["id"], mine["payload_hash"], manager))
-    outcome = asyncio.run(
-        action_runs.confirm(env["artifact"], _reader(OTHER), other["run"]["id"], other["run"]["payload_hash"], manager)
-    )
+    action_runs.confirm(env["artifact"], _reader(), mine["id"], mine["payload_hash"])
+    outcome = action_runs.confirm(env["artifact"], _reader(OTHER), other["run"]["id"], other["run"]["payload_hash"])
     assert outcome["state"] == "already_started" and outcome["run"]["id"] == mine["id"]
     assert "session_id" not in outcome["run"] and not outcome["run"]["mine"]
-    assert len(manager.created) == 1
+    assert len(_starts(env)) == 1
 
 
 def test_a_confirm_for_a_different_payload_or_a_foreign_run_is_refused(actions_env):
@@ -222,10 +320,10 @@ def test_a_confirm_for_a_different_payload_or_a_foreign_run_is_refused(actions_e
     _publish(env)
     run = _prepared(env)["run"]
     with pytest.raises(ArtifactError) as bad_hash:
-        asyncio.run(action_runs.confirm(env["artifact"], _reader(), run["id"], "0" * 64, FakeManager()))
+        action_runs.confirm(env["artifact"], _reader(), run["id"], "0" * 64)
     assert bad_hash.value.code == "action_payload_changed"
     with pytest.raises(ArtifactError) as foreign:
-        asyncio.run(action_runs.confirm(env["artifact"], _reader(OTHER), run["id"], run["payload_hash"], FakeManager()))
+        action_runs.confirm(env["artifact"], _reader(OTHER), run["id"], run["payload_hash"])
     assert foreign.value.code == "action_run_not_found"
 
 

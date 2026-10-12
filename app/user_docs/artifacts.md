@@ -523,6 +523,10 @@ shared data, so a second click returns the same run. Its status is `running`,
 {{ brand }} never retries it on its own), `cancelled` or `expired`; read it with
 `agnes artifact actions <id> --run <run id>`.
 
+Publishing a new version without `actions` keeps the previous version's
+declarations, also while an administrator has report actions turned off, so
+nothing is lost while the feature is dark.
+
 If the agent's instructions or tools change after a version was published, its
 actions stop working until the author republishes them with `--actions`, which
 accepts the new agent.
