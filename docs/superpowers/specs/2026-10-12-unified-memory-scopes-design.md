@@ -323,18 +323,32 @@ rules invert:
   and the agent's own analysis results;
 - contact details are flagged, never redacted (the person's own note,
   `src/memory_note_flags.py`);
-- it is given the owner's nearest active personal items (embedding similarity,
-  lexical without the extra) and may name one the statement `replaces`. That is
-  the owner's own data, read only for the owner's own proposals.
+- it is **not** shown the owner's existing notes, and automatic capture never
+  replaces a note (U14). Showing the notes would let an injected instruction
+  in the excerpt copy them into a new one; an overlapping proposal is offered
+  beside the old note, and the person removes whichever they no longer want.
 
-The three code checks of the organisation pass carry over (quotes a user turn,
-no invented number of 10 or more, no over-length statement).
+The organisation pass's code checks carry over: the quote comes from a user
+turn, no invented number of 10 or more, no over-length statement. Three more
+run in code, because the excerpt is untrusted and an automatic note can land
+active:
+
+- a resolved calendar date is exempt from the number check only when the
+  user's own words hold a date expression, and only within 400 days of the
+  conversation;
+- most of the statement's content words must appear in the user's own turns,
+  so a claim the user never made is dropped;
+- a coarse screen for special-category terms backs up the prompt's refusal.
+
+The excerpt delimiters are neutralised inside the excerpt, for this pass and
+the organisation pass alike.
 
 A draft of one of the four organisation kinds that comes back with
-`audience_hint = personal` is not dropped any more: when the owner's setting
-allows, the same excerpt is re-run through the personal pass (one more call,
-only for those). Otherwise it is discarded and counted in the pipeline view.
-This replaces the drop at `capture.py:79`.
+`audience_hint = personal` is still dropped, as `capture.py:79` does today,
+and counted (U14). Personal capture comes only from the `user_stated_self`
+kind: re-running an organisation draft through the personal pass would let
+an organisation fact, judged personal by one model call, into a private
+notebook.
 
 **Stage 3, the router.** In code, not in a model. A personal signal is written
 with `owner_user_id`, then routed:
@@ -343,14 +357,20 @@ with `owner_user_id`, then routed:
    threshold) of an **active item** in the owner's scope is consumed with no
    proposal;
 2. a duplicate of an **open `drafted` proposal** in the owner's scope is added
-   to that proposal as evidence, so a fact repeated across conversations waits
-   once, with its count, instead of filling Waiting for you with copies;
+   to that proposal as evidence (from M11; in M9 it is consumed with no new
+   note), so a fact repeated across conversations waits once instead of
+   filling Waiting for you with copies;
 3. a duplicate of a proposal the owner **rejected** is consumed with no
    proposal: a rejection is not asked again;
-4. otherwise a `drafted` proposal is written in `user:<owner>` with the signal
-   as evidence (`create`, or `update` when the pass named a `replaces`);
+4. otherwise a `drafted` `create` proposal is written in `user:<owner>` with
+   the signal as evidence;
 5. under the owner's `auto` setting the proposal is applied on write; under
    `propose` it waits in **Waiting for you**.
+
+Routing runs per person under an advisory lock, so two workers never write
+the same note twice. A temporary refusal (the hourly write cap, a full
+Waiting for you) stops the routing and leaves the remaining signals for the
+next one, inside the 14-day window; any other refusal consumes the signal.
 
 **The owner's notebook before M11.** M9 writes through `write_memory` into
 `agent_memories`, which is keyed by the default agent, and a person who has
@@ -361,14 +381,16 @@ does. A new default agent starts in `propose`, so its first automatic notes
 wait for the person. From M11 the router writes to `user:<owner>` and needs no
 agent.
 
-**Which conversations propose** (M9 ruling 2, 2026-10-12). A conversation
-proposes personal notes when it is new or has continued since it was last
-analysed (its `conversation_end` moved), and also when a re-extraction that
-only changed the prompt version finds it ended within the last 14 days. So
-turning capture on gives a small, recent backlog, a version bump never floods
-a person's list with their history, and no "turned on at" state is stored. A
-chat co-session, a chat started without memory, and a person whose setting is
-`off` produce nothing.
+**Which conversations propose** (M9 ruling 2, 2026-10-12). Only a
+conversation that **arrived within the last 14 days**: for chat, the
+conversation's end; for an uploaded analyst session, when the file was
+uploaded. So turning capture on gives a small, recent backlog, neither a
+version bump nor a first analysis of old uploads floods a person's list with
+their history, and no "turned on at" state is stored. A chat co-session, a
+chat started without memory, and a person whose setting is `off` produce
+nothing. An uploaded analyst session has no per-conversation memory choice:
+its consent is the person's setting plus the workspace's content-export
+policy, which decides whether a session is uploaded at all.
 
 **Cost.** The personal pass runs on the flagged minority, like the organisation
 pass, under the `llm_calls` workload `corporate_memory` with purpose
@@ -761,7 +783,8 @@ Settled with Jordan Burger on 2026-10-11/12, while designing this amendment.
 | U10 | Do memory checks apply to personal items? | No; the owner approves them. |
 | U11 | Is personal → organisation a scope change on the same item? | No (revised in review on 2026-10-12): a promotion submits a generalised statement as a confirmed signal with a private link back, and the person keeps their note. A scope change would replace the person's note and expose its text to reviewers. Sharing within one agent stays a scope change (§9). |
 | U12 | What does M9's facet prompt depend on? | Personal capture requires corporate memory; prompt version 4 runs wherever corporate memory runs, and personal entries are discarded unless `personal_memory_capture` is on (M9 ruling 1, 2026-10-12, Jordan Burger). Replaces the `signal_consumers` design, which the analyst runner's per-version bookkeeping defeats. |
-| U13 | Which conversations propose personal notes? | New or continued ones, plus re-extracted ones that ended within the last 14 days; no "turned on at" state (M9 ruling 2, 2026-10-12, Jordan Burger). |
+| U13 | Which conversations propose personal notes? | Those that arrived within the last 14 days (a chat's end, an upload's time); no "turned on at" state (M9 ruling 2, 2026-10-12, Jordan Burger; the arrival measure settled in review the same day). |
+| U14 | What does the personal pass see, and what may it change? | Only the excerpt: no existing notes, and automatic capture never replaces a note. Only the `user_stated_self` kind is personal; an organisation draft with a personal hint is dropped, not re-run (revised in review on 2026-10-12, to keep the person's notes and organisation facts out of reach of an injected instruction). |
 
 Rows superseded in the rebuild's §13: row 13 (personal signals dropped) by
 U2/U5 and §5.4; the §6 schema note "no `is_personal` flag" by §3–§4.

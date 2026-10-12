@@ -346,11 +346,11 @@ memory_signal {
 This keeps the invariant that only session analysis reads transcripts, and
 bounds cost: the pass runs on the flagged minority, not the corpus. A signal
 whose `audience_hint` is `personal` is never proposed to the organisation. In
-phase 1 it is not stored at all (#3367 drops it, `capture.py`). From M9 (§14)
-the drop is replaced by a personal route: facet extraction gains a personal
-kind, `user_stated_self`, with its own excerpt pass whose rules invert this
-one's (it names its subject and resolves dates), and a personal-hint draft of
-an organisation kind is re-run through that pass. The result is a pending note
+phase 1 it is not stored at all (#3367 drops it, `capture.py`), and that drop
+stays for this pass's kinds. From M9 (§14) personal memory gets its own route:
+facet extraction gains a personal kind, `user_stated_self`, with its own
+excerpt pass whose rules invert this one's (it names its subject and resolves
+dates). The result is a pending note
 in "Waiting for you" on `/me/memories`, with the conversation as evidence,
 behind the "Remember things about me" setting, and is never readable by the
 organisation pipeline ([unified memory design](2026-10-12-unified-memory-scopes-design.md)
