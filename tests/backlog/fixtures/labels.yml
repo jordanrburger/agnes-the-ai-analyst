@@ -1,0 +1,186 @@
+version: 1
+
+definitions:
+  purpose: "The allowlist of labels in this repository. Every label on an issue must be listed here (rule C12 in rules.yml). Changing the list is a PR to this file, reviewed like code."
+  name: "The label as GitHub shows it."
+  color: "Six hex digits, no '#'."
+  description: "One line, shown in the GitHub label picker."
+  origin:
+    new: "Introduced by this file."
+    existing: "Already in GitHub; color and description copied from it, a description added only where GitHub had none."
+
+labels:
+  - name: "area:data"
+    color: "c5def5"
+    description: "Area: connectors, sync, extraction, DuckDB/parquet, the semantic layer and metrics"
+    origin: new
+  - name: "area:agents"
+    color: "c5def5"
+    description: "Area: agents, agent runs, schedules, tools and chat"
+    origin: new
+  - name: "area:skills"
+    color: "c5def5"
+    description: "Area: skills, the marketplace and plugin distribution"
+    origin: new
+  - name: "area:memory"
+    color: "c5def5"
+    description: "Area: memory, knowledge, collections and search"
+    origin: new
+  - name: "area:data-apps"
+    color: "c5def5"
+    description: "Area: data apps, their build, deploy and access"
+    origin: new
+  - name: "area:artifacts"
+    color: "c5def5"
+    description: "Area: artifacts, sharing, comments and versions"
+    origin: new
+  - name: "area:surfaces"
+    color: "c5def5"
+    description: "Area: web UI, CLI, MCP server and other user-facing surfaces"
+    origin: new
+  - name: "area:auth"
+    color: "c5def5"
+    description: "Area: authentication, RBAC, groups and access grants"
+    origin: new
+  - name: "area:infra"
+    color: "c5def5"
+    description: "Area: deployment, Docker, CI, releases and the dev environment"
+    origin: new
+  - name: "area:observability"
+    color: "c5def5"
+    description: "Area: logging, metrics, audit and monitoring"
+    origin: new
+
+  - name: "ready:r0"
+    color: "f9d0c4"
+    description: "Readiness R0: an idea, enough to place it"
+    origin: new
+  - name: "ready:r1"
+    color: "fef2c0"
+    description: "Readiness R1: common rules met, required sections present"
+    origin: new
+  - name: "ready:r2"
+    color: "bfdadc"
+    description: "Readiness R2: no rule errors, effort set, cause known"
+    origin: new
+  - name: "ready:r3"
+    color: "0e8a16"
+    description: "Readiness R3: approved by a person, an agent may take it"
+    origin: new
+  - name: "needs-shaping"
+    color: "d4c5f9"
+    description: "Too vague to place or estimate; needs an owner to shape it"
+    origin: new
+
+  - name: "bug"
+    color: "d73a4a"
+    description: "Something isn't working"
+    origin: existing
+  - name: "enhancement"
+    color: "a2eeef"
+    description: "New feature or request"
+    origin: existing
+  - name: "documentation"
+    color: "0075ca"
+    description: "Improvements or additions to documentation"
+    origin: existing
+  - name: "question"
+    color: "d876e3"
+    description: "Further information is requested"
+    origin: existing
+
+  - name: "x402"
+    color: "5319E7"
+    description: "Agent Wallet / x402 payments (incl. hackathon retro)"
+    origin: existing
+  - name: "qa-finding"
+    color: "5319E7"
+    description: "Found by QA testing (regression runs, automated test suites, code review)"
+    origin: existing
+  - name: "feedback-jun26"
+    color: "c87283"
+    description: "Agnes feedback round-up (Martin + Plaud 13.6.2026)"
+    origin: existing
+  - name: "feedback-jul24"
+    color: "c87283"
+    description: "Client feedback round-up (24.7.2026)"
+    origin: existing
+  - name: "feedback-sep26"
+    color: "1D76DB"
+    description: "Pilot-deployment user feedback batch, September 2026"
+    origin: existing
+
+  - name: "security-review"
+    color: "B60205"
+    description: "Finding from the 2026-08 security review (SR-*), tracked in #3554"
+    origin: existing
+  - name: "sr:ready"
+    color: "0E8A16"
+    description: "SR finding: no user-visible change, decided; an agent may take it"
+    origin: existing
+  - name: "sr:needs-decision"
+    color: "FBCA04"
+    description: "SR finding: changes behaviour; waits for an answer in the triage artifact"
+    origin: existing
+  - name: "sr:later"
+    color: "C5DEF5"
+    description: "SR finding: documented for later, not to be picked now"
+    origin: existing
+
+  - name: "factory:accepted"
+    color: "0E8A16"
+    description: "Factory: spec complete, dispatcher may pick it up"
+    origin: existing
+  - name: "factory:in-progress"
+    color: "FBCA04"
+    description: "Factory: a worker run is building it"
+    origin: existing
+  - name: "factory:pr-open"
+    color: "1D76DB"
+    description: "Factory: worker opened a PR, awaiting inspection"
+    origin: existing
+  - name: "factory:inspected"
+    color: "0052CC"
+    description: "Factory: inspector passed the PR"
+    origin: existing
+  - name: "factory:needs-fix"
+    color: "D93F0B"
+    description: "Factory: inspector sent it back to the worker"
+    origin: existing
+  - name: "factory:needs-human"
+    color: "B60205"
+    description: "Factory: escalated, a human decides"
+    origin: existing
+  - name: "factory:ready"
+    color: "5319E7"
+    description: "Factory: green, inspected, human merges"
+    origin: existing
+  - name: "factory:pause"
+    color: "000000"
+    description: "Factory kill switch: dispatcher skips everything while present"
+    origin: existing
+
+  - name: "agent-browser-nightly"
+    color: "ededed"
+    description: "Tracking issue for a failed nightly e2e smoke run (e2e-nightly.yml)"
+    origin: existing
+  - name: "dependencies"
+    color: "0366d6"
+    description: "Pull requests that update a dependency file"
+    origin: existing
+  - name: "python:uv"
+    color: "2b67c6"
+    description: "Pull requests that update python:uv code"
+    origin: existing
+  - name: "release-cut"
+    color: "0e8a16"
+    description: "Daily version bump + CHANGELOG rename — approved by release-cut-approve.yml; a human queues it"
+    origin: existing
+  - name: "rich-extras"
+    color: "0e8a16"
+    description: "Run the rich-extras CI job (docling+embeddings install) on this PR"
+    origin: existing
+  - name: "stale"
+    color: "ededed"
+    description: "PR without activity for 14 days; closed after 7 more (stale-prs.yml)"
+    origin: existing

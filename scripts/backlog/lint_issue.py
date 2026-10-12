@@ -128,7 +128,7 @@ class KindSpec:
     name: str
     required_sections: tuple[str, ...]
     rules: tuple[Rule, ...]
-    inherits: str | None
+    inherits: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -246,9 +246,12 @@ def _labels_with_prefix(issue: Issue, prefix: str) -> list[str]:
     return [label for label in issue.labels if label.startswith(prefix)]
 
 
-def _count_matching_lines(pattern: str, content: str) -> int:
-    compiled = re.compile(pattern)
-    return sum(1 for line in content.splitlines() if compiled.search(line.strip()))
+def _search(pattern: str, text: str) -> bool:
+    return re.search(pattern, text, re.MULTILINE) is not None
+
+
+def _count_matches(pattern: str, text: str) -> int:
+    return sum(1 for _ in re.finditer(pattern, text, re.MULTILINE))
 
 
 def check_title_format(rule: Rule, ctx: Context) -> Verdict:
@@ -258,11 +261,16 @@ def check_title_format(rule: Rule, ctx: Context) -> Verdict:
     if max_length is not None and len(title) > max_length:
         problems.append(f"title is {len(title)} characters, the limit is {max_length}")
     pattern = rule.params["pattern"]
-    if not re.search(pattern, title):
+    if not _search(pattern, title):
         problems.append(f"title does not match {pattern!r}")
+    outcome_words = len(title.partition(": ")[2].split())
+    min_words = rule.params.get("min_words")
+    max_words = rule.params.get("max_words")
+    if min_words is not None and outcome_words < min_words or max_words is not None and outcome_words > max_words:
+        problems.append(f"{outcome_words} word(s) after the colon, needs {min_words or 0}-{max_words or 'any'}")
     if problems:
         return FAIL, "; ".join(problems)
-    return PASS, "title has the '<Area>: <outcome>' form and fits the length limit"
+    return PASS, "title has the '<Area>: <outcome>' form and fits the length and word limits"
 
 
 def check_type(rule: Rule, ctx: Context) -> Verdict:
@@ -296,10 +304,9 @@ def check_field(rule: Rule, ctx: Context) -> Verdict:
 
 
 def check_header_line(rule: Rule, ctx: Context) -> Verdict:
-    first_line = next((line for line in ctx.issue.body.splitlines() if line.strip()), "")
-    if not first_line:
+    if not ctx.issue.body.strip():
         return FAIL, "body is empty"
-    if re.search(rule.params["pattern"], first_line.strip()):
+    if _search(rule.params["pattern"], ctx.issue.body):
         return PASS, "body starts with the Where / In short line"
     return FAIL, "first line of the body is not '**Where:** ...  **In short:** ...'"
 
@@ -338,7 +345,7 @@ def check_section_pattern(rule: Rule, ctx: Context) -> Verdict:
     content = _section(ctx, name)
     if content is None:
         return FAIL, f"no '## {name}' section"
-    if re.search(rule.params["pattern"], content):
+    if _search(rule.params["pattern"], content):
         return PASS, f"'## {name}' matches {rule.params['pattern']!r}"
     return FAIL, f"'## {name}' does not match {rule.params['pattern']!r}"
 
@@ -349,10 +356,10 @@ def check_section_min_matches(rule: Rule, ctx: Context) -> Verdict:
     if content is None:
         return FAIL, f"no '## {name}' section"
     wanted = int(rule.params["min_matches"])
-    found = _count_matching_lines(rule.params["pattern"], content)
+    found = _count_matches(rule.params["pattern"], content)
     if found < wanted:
-        return FAIL, f"'## {name}' has {found} line(s) matching {rule.params['pattern']!r}, needs {wanted}"
-    return PASS, f"'## {name}' has {found} matching line(s)"
+        return FAIL, f"'## {name}' has {found} match(es) of {rule.params['pattern']!r}, needs {wanted}"
+    return PASS, f"'## {name}' has {found} match(es)"
 
 
 def check_feature_label(rule: Rule, ctx: Context) -> Verdict:
@@ -616,15 +623,30 @@ def _validate_lint_rule(rule: Rule) -> None:
     pattern = rule.params.get("pattern")
     if pattern is not None:
         try:
-            re.compile(str(pattern))
+            re.compile(str(pattern), re.MULTILINE)
         except re.error as exc:
             raise LintConfigError(f"rule {rule.id}: invalid pattern {pattern!r}: {exc}") from exc
-    for name in ("max_length", "min_matches"):
+    for name in ("max_length", "min_matches", "min_words", "max_words"):
         value = rule.params.get(name)
         if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 1):
             raise LintConfigError(f"rule {rule.id}: {name} must be a positive integer")
+    min_words, max_words = rule.params.get("min_words"), rule.params.get("max_words")
+    if min_words is not None and max_words is not None and min_words > max_words:
+        raise LintConfigError(f"rule {rule.id}: min_words is larger than max_words")
     if "applies_if" in rule.params:
         _applies_if_text(rule)
+
+
+def _parse_inherits(raw: Any, kind: str, kinds: Mapping[str, Any]) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    names = [raw] if isinstance(raw, str) else raw
+    if not isinstance(names, list) or not all(isinstance(item, str) for item in names):
+        raise LintConfigError(f"kinds.{kind}.inherits must be a kind name or a list of kind names")
+    unknown = [item for item in names if item not in kinds]
+    if unknown:
+        raise LintConfigError(f"kinds.{kind}.inherits names unknown kind(s): {', '.join(unknown)}")
+    return tuple(names)
 
 
 def _parse_rule_list(raw: Any, where: str) -> tuple[Rule, ...]:
@@ -653,9 +675,7 @@ def load_rules(path: Path) -> RuleSet:
         sections = spec.get("required_sections", [])
         if not isinstance(sections, list) or not all(isinstance(section, str) for section in sections):
             raise LintConfigError(f"kinds.{name}.required_sections must be a list of section names")
-        inherits = spec.get("inherits")
-        if inherits is not None and inherits not in raw_kinds:
-            raise LintConfigError(f"kinds.{name}.inherits names unknown kind {inherits!r}")
+        inherits = _parse_inherits(spec.get("inherits"), str(name), raw_kinds)
         kinds[str(name)] = KindSpec(
             str(name), tuple(sections), _parse_rule_list(spec.get("rules"), f"kinds.{name}"), inherits
         )
@@ -733,12 +753,8 @@ def derive_kind(issue: Issue, features: tuple[Feature, ...] | None) -> str | Non
 
 
 def _base_kind(spec: KindSpec, issue: Issue, rules: RuleSet) -> str | None:
-    if spec.inherits is None:
-        return None
     issue_type = (issue.issue_type or "").casefold()
-    if issue_type in TYPED_KINDS and issue_type in rules.kinds:
-        return issue_type
-    return spec.inherits
+    return issue_type if issue_type in spec.inherits and issue_type in rules.kinds else None
 
 
 def _unique(items: Sequence[str]) -> tuple[str, ...]:
@@ -865,7 +881,7 @@ def issue_from_graphql(node: Mapping[str, Any]) -> Issue:
             fields[field_name] = str(field_value)
     return Issue(
         title=node.get("title") or "",
-        body=node.get("body") or "",
+        body=(node.get("body") or "").replace("\r\n", "\n"),
         issue_type=(node.get("issueType") or {}).get("name"),
         labels=tuple(label["name"] for label in (node.get("labels") or {}).get("nodes") or []),
         fields=fields,

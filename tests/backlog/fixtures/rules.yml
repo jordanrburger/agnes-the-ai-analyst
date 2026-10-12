@@ -1,22 +1,23 @@
-# .github/backlog/rules.yml
-#
-# One rule set for every issue in keboola/agnes-the-ai-analyst.
-# Read by:
-#   - the agnes-backlog skill, which drafts issues and lints its own drafts
-#     before showing them (Step 7b);
-#   - the backlog checker, which checks every new or edited issue.
-# Changing a rule is a PR to this file, reviewed like code.
-#
-# severity:
-#   error   - the issue cannot be above readiness R1 until it is fixed
-#   warning - reported, does not block readiness
-# check:
-#   lint    - deterministic, done by scripts/backlog/lint_issue.py
-#   review  - judgement, done by the checker agent (Claude), never auto-fixed
-
 version: 1
 
-# Rules every issue must meet, whatever its kind.
+definitions:
+  purpose: "One rule set for every issue in this repository, read by the agnes-backlog skill (it lints its own drafts before showing them) and by the backlog checker (it checks every new or edited issue). Changing a rule is a PR to this file, reviewed like code."
+  severity:
+    error: "Blocks readiness until fixed: a common error keeps the issue at R0, any other error at R1."
+    warning: "Reported, does not block readiness."
+  check:
+    lint: "Deterministic, done by the issue lint (scripts/backlog/lint_issue.py)."
+    review: "Judgement, done by the checker agent; never auto-fixed."
+  pattern: "A Python re expression, searched with re.MULTILINE. Title rules match the title; body rules match the section the rule names (Cause, Acceptance criteria, Done when) or, when it names none, the whole body."
+  kinds:
+    bug: "Issue type Bug, with no parent and no children of the same pattern."
+    feature: "Issue type Feature, with no parent and no children of the same pattern."
+    task: "Issue type Task, with no parent and no children of the same pattern."
+    pattern-parent: "Has sub-issues and a '## Pattern' section."
+    sub-issue: "Has a parent issue; also meets the kind its own issue type names (bug or feature)."
+    initiative: "The epic of a feature:* in features.yml."
+  readiness: "The checker downgrades the label proposal, never the label itself, when an issue does not meet its level."
+
 common:
   - id: C1-title-format
     severity: error
@@ -24,6 +25,8 @@ common:
     rule: "Title is '<Area>: <outcome>', 2-7 words after the colon, at most 72 characters."
     pattern: '^[A-Z][A-Za-z0-9 /&.-]{1,30}: .{3,}$'
     max_length: 72
+    min_words: 2
+    max_words: 7
   - id: C2-title-outcome
     severity: warning
     check: review
@@ -52,7 +55,7 @@ common:
     severity: warning
     check: lint
     rule: "Body starts with '**Where:** ...  **In short:** ...'."
-    pattern: '^\*\*Where:\*\* .+\*\*In short:\*\* .+'
+    pattern: '\A\*\*Where:\*\* .+\*\*In short:\*\* .+'
   - id: C9-related
     severity: error
     check: lint
@@ -76,11 +79,6 @@ common:
     applies_if: "body contains 'Filed via agnes-backlog'"
     rule: "Agent-filed issues end with the footer 'Filed via agnes-backlog for @<person> · Pattern: `<slug>`'."
 
-# Rules per kind of issue. Kind is derived from the issue type and links:
-#   bug / feature / task  - from the issue type, no parent or children of the same pattern
-#   pattern-parent        - has sub-issues and a '## Pattern' section
-#   sub-issue             - has a parent issue
-#   initiative            - the epic of a feature:* in features.yml
 kinds:
   bug:
     required_sections: [Problem, Cause, Acceptance criteria, Out of scope, Code pointers, Related]
@@ -152,7 +150,7 @@ kinds:
         check: review
         rule: "Not affected sites stay in the table with a reason."
   sub-issue:
-    inherits: bug   # or feature, by its own issue type
+    inherits: [bug, feature]
     rules:
       - id: S1-parent
         severity: error
@@ -182,8 +180,6 @@ kinds:
         check: lint
         rule: "Has at least one sub-issue once status is active."
 
-# What each readiness level requires. The checker downgrades the label
-# proposal (never the label itself) when an issue does not meet its level.
 readiness:
   r0: "Title, type, area, Where/In short. An idea; enough to place it."
   r1: "r0 + all common errors fixed + kind's required sections present (Cause may be Unknown)."

@@ -16,12 +16,16 @@ from scripts.backlog.lint_issue import (
     LintConfigError,
     derive_kind,
     lint,
+    load_labels,
     load_rules,
     main,
 )
 
-RULES_PATH = Path(__file__).parent / "backlog" / "fixtures" / "rules.yml"
+FIXTURES = Path(__file__).parent / "backlog" / "fixtures"
+RULES_PATH = FIXTURES / "rules.yml"
+LABELS_PATH = FIXTURES / "labels.yml"
 RULES = load_rules(RULES_PATH)
+ALLOWLIST = load_labels(LABELS_PATH)
 
 FOOTER = "---\nFiled via agnes-backlog for @jhvlk-keb · Pattern: `backlog-foundation`"
 HEADER = "**Where:** `scripts/backlog/`  **In short:** Lint issues against the rules."
@@ -134,16 +138,9 @@ BODIES = {
 }
 TYPES = {"pattern-parent": "Bug", "sub-issue": "Feature", "initiative": "Feature"}
 
-ALLOWLIST = {
-    name: LabelEntry(name, paths)
-    for name, paths in (
-        ("area:backlog", ("scripts/backlog/",)),
-        ("area:core", ("src/",)),
-        ("ready:r0", ()),
-        ("ready:r1", ()),
-        ("ready:r2", ()),
-        ("feature:memory-rebuild", ()),
-    )
+PATHED_ALLOWLIST = {
+    "area:infra": LabelEntry("area:infra", ("scripts/",)),
+    "area:data": LabelEntry("area:data", ("src/",)),
 }
 FEATURES = (
     Feature("memory-rebuild", "@owner-login", "active", 3258),
@@ -156,7 +153,7 @@ def _issue(kind: str, **overrides: Any) -> Issue:
         title="Backlog: lint checks issue bodies",
         body=BODIES[kind],
         issue_type=TYPES.get(kind, kind.capitalize()),
-        labels=("area:backlog", "ready:r1"),
+        labels=("area:infra", "ready:r1"),
         fields={"Priority": "High", "Effort": "Medium"},
         parent=4145 if kind == "sub-issue" else None,
         sub_issue_count=2 if kind in ("pattern-parent", "initiative") else 0,
@@ -164,7 +161,7 @@ def _issue(kind: str, **overrides: Any) -> Issue:
         number=3258 if kind == "initiative" else None,
     )
     if kind == "initiative":
-        base = replace(base, labels=("area:backlog", "ready:r1", "feature:memory-rebuild"))
+        base = replace(base, labels=("area:infra", "ready:r1", "feature:memory-rebuild"))
     return replace(base, **overrides)
 
 
@@ -183,11 +180,15 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
     ("C1-title-format", "feature", {}, "pass"),
     ("C1-title-format", "feature", {"title": "lint is broken"}, "fail"),
     ("C1-title-format", "feature", {"title": "Backlog: " + "x" * 70}, "fail"),
+    ("C1-title-format", "feature", {"title": "Backlog: linter"}, "fail"),
+    ("C1-title-format", "feature", {"title": "Backlog: one two three four five six seven eight"}, "fail"),
+    ("C1-title-format", "feature", {"title": "Backlog: one two three four five six seven"}, "pass"),
+    ("C1-title-format", "feature", {"title": "Backlog: lint issues"}, "pass"),
     ("C3-type", "feature", {}, "pass"),
     ("C3-type", "feature", {"issue_type": None}, "fail"),
     ("C3-type", "feature", {"issue_type": "Epic"}, "fail"),
     ("C4-area", "feature", {"allowlist": ALLOWLIST}, "pass"),
-    ("C4-area", "feature", {"labels": ("area:backlog", "area:core")}, "fail"),
+    ("C4-area", "feature", {"labels": ("area:infra", "area:data")}, "fail"),
     ("C4-area", "feature", {"allowlist": ALLOWLIST, "labels": ("area:nowhere",)}, "fail"),
     ("C4-area", "feature", {}, "n/a"),
     ("C5-priority", "feature", {}, "pass"),
@@ -195,22 +196,24 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
     ("C6-effort", "feature", {}, "pass"),
     ("C6-effort", "feature", {"fields": {"Priority": "High"}}, "fail"),
     ("C7-readiness", "feature", {}, "pass"),
-    ("C7-readiness", "feature", {"labels": ("area:backlog",)}, "fail"),
-    ("C7-readiness", "feature", {"labels": ("area:backlog", "ready:r1", "ready:r2")}, "fail"),
+    ("C7-readiness", "feature", {"labels": ("area:infra",)}, "fail"),
+    ("C7-readiness", "feature", {"labels": ("area:infra", "ready:r1", "ready:r2")}, "fail"),
     ("C7-readiness", "feature", {"title": "broken"}, "fail"),
     (
         "C7-readiness",
         "feature",
-        {"labels": ("area:backlog", "ready:r2"), "body": _body("feature", "- [ ] None.", "- [ ] JSON or YAML?")},
+        {"labels": ("area:infra", "ready:r2"), "body": _body("feature", "- [ ] None.", "- [ ] JSON or YAML?")},
         "fail",
     ),
-    ("C7-readiness", "feature", {"labels": ("area:backlog", "ready:r3"), "fields": {"Priority": "High"}}, "fail"),
+    ("C7-readiness", "feature", {"labels": ("area:infra", "ready:r3"), "fields": {"Priority": "High"}}, "fail"),
     ("C8-header-line", "feature", {}, "pass"),
     ("C8-header-line", "feature", {"body": _body("feature", HEADER, "Lint issues.")}, "fail"),
+    ("C8-header-line", "feature", {"body": "Some intro.\n\n" + FEATURE_BODY}, "fail"),
+    ("C8-header-line", "feature", {"body": "\n" + FEATURE_BODY}, "fail"),
     ("C9-related", "feature", {}, "pass"),
     ("C9-related", "feature", {"body": _body("feature", RELATED, "")}, "fail"),
     ("C12-labels-allowlist", "feature", {"allowlist": ALLOWLIST}, "pass"),
-    ("C12-labels-allowlist", "feature", {"allowlist": ALLOWLIST, "labels": ("area:backlog", "wontfix")}, "fail"),
+    ("C12-labels-allowlist", "feature", {"allowlist": ALLOWLIST, "labels": ("area:infra", "wontfix")}, "fail"),
     ("C12-labels-allowlist", "feature", {}, "n/a"),
     ("C13-agent-footer", "feature", {}, "pass"),
     ("C13-agent-footer", "feature", {"body": FEATURE_BODY + "\nThanks!\n"}, "fail"),
@@ -234,11 +237,12 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
     ("P2-children", "pattern-parent", {"body": _body("pattern-parent", "covered by #102", "todo")}, "fail"),
     ("S1-parent", "sub-issue", {}, "pass"),
     ("S1-parent", "sub-issue", {"parent": None}, "fail"),
-    ("S3-area-consistent", "sub-issue", {"allowlist": ALLOWLIST}, "pass"),
-    ("S3-area-consistent", "sub-issue", {"allowlist": ALLOWLIST, "labels": ("area:core",)}, "fail"),
+    ("S3-area-consistent", "sub-issue", {"allowlist": PATHED_ALLOWLIST}, "pass"),
+    ("S3-area-consistent", "sub-issue", {"allowlist": PATHED_ALLOWLIST, "labels": ("area:data",)}, "fail"),
+    ("S3-area-consistent", "sub-issue", {"allowlist": ALLOWLIST}, "n/a"),
     ("S3-area-consistent", "sub-issue", {}, "n/a"),
     ("I1-registry", "initiative", {"features": FEATURES}, "pass"),
-    ("I1-registry", "initiative", {"features": FEATURES, "labels": ("area:backlog",)}, "fail"),
+    ("I1-registry", "initiative", {"features": FEATURES, "labels": ("area:infra",)}, "fail"),
     ("I1-registry", "initiative", {}, "n/a"),
     ("I2-owner", "initiative", {"features": FEATURES}, "pass"),
     ("I2-owner", "initiative", {"features": FEATURES, "assignees": ("someone-else",)}, "fail"),
@@ -276,6 +280,12 @@ def test_sub_issue_inherits_the_rules_of_its_issue_type() -> None:
     report = lint(_issue("sub-issue", issue_type="Bug", body=BUG_BODY), "sub-issue", RULES)
     ids = [result["id"] for result in report["results"]]
     assert "B2-cause" in ids and "S1-parent" in ids and "F2-ears" not in ids
+
+
+def test_sub_issue_of_a_type_outside_inherits_gets_no_inherited_rules() -> None:
+    report = lint(_issue("sub-issue", issue_type="Task", body=TASK_BODY), "sub-issue", RULES)
+    ids = {result["id"] for result in report["results"]}
+    assert "S1-parent" in ids and not ids & {"B2-cause", "F2-ears", "T1-done-when"}
 
 
 @pytest.mark.parametrize(
@@ -322,17 +332,14 @@ def _file_args(
         "--kind",
         "feature",
         "--labels",
-        "area:backlog,ready:r1",
+        "area:infra,ready:r1",
         *[arg for field in fields for arg in ("--field", field)],
         *extra,
     ]
 
 
 def test_cli_passing_issue_exits_zero_with_json_report(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    labels = _write(
-        tmp_path, "labels.yml", "labels:\n  - name: area:backlog\n    paths: [scripts/backlog/]\n  - name: ready:r1\n"
-    )
-    code = main(_file_args(tmp_path, FEATURE_BODY, "--allowed-labels", str(labels)))
+    code = main(_file_args(tmp_path, FEATURE_BODY, "--allowed-labels", str(LABELS_PATH)))
     report = json.loads(capsys.readouterr().out)
     assert code == 0
     assert set(report) == {"kind", "results", "errors", "warnings"}
@@ -357,6 +364,16 @@ def test_cli_failing_warning_only_exits_zero(tmp_path: Path, capsys: pytest.Capt
 MINIMAL_TAIL = "kinds: {bug: {rules: []}}\nreadiness: {r0: a, r1: b, r2: c, r3: d}\n"
 
 
+def test_load_rules_ignores_unknown_top_level_keys_and_accepts_single_inherits(tmp_path: Path) -> None:
+    rules = _write(
+        tmp_path,
+        "rules.yml",
+        "definitions: {note: free text}\ncommon: []\nkinds:\n  bug: {rules: []}\n  sub-issue: {inherits: bug, rules: []}\n"
+        + "readiness: {r0: a, r1: b, r2: c, r3: d}\n",
+    )
+    assert load_rules(rules).kinds["sub-issue"].inherits == ("bug",)
+
+
 @pytest.mark.parametrize(
     ("rules_text", "message"),
     [
@@ -370,6 +387,21 @@ MINIMAL_TAIL = "kinds: {bug: {rules: []}}\nreadiness: {r0: a, r1: b, r2: c, r3: 
         (
             "common:\n  - {id: C1-title-format, severity: error, check: lint, pattern: '(', rule: r}\n" + MINIMAL_TAIL,
             "invalid pattern",
+        ),
+        (
+            "common:\n  - {id: C1-title-format, severity: error, check: lint, pattern: x, min_words: 0, rule: r}\n"
+            + MINIMAL_TAIL,
+            "min_words must be a positive integer",
+        ),
+        (
+            "common:\n  - {id: C1-title-format, severity: error, check: lint, pattern: x, min_words: 5, max_words: 2,"
+            + " rule: r}\n"
+            + MINIMAL_TAIL,
+            "min_words is larger than max_words",
+        ),
+        (
+            "common: []\nkinds: {sub-issue: {inherits: [bug], rules: []}}\nreadiness: {r0: a, r1: b, r2: c, r3: d}\n",
+            "unknown kind",
         ),
     ],
 )
@@ -414,7 +446,7 @@ def _graphql_node() -> dict[str, Any]:
         "parent": {"number": 4145},
         "subIssuesSummary": {"total": 0},
         "assignees": {"nodes": []},
-        "labels": {"nodes": [{"name": "area:backlog"}, {"name": "ready:r1"}]},
+        "labels": {"nodes": [{"name": "area:infra"}, {"name": "ready:r1"}]},
         "issueFieldValues": {
             "nodes": [
                 {"__typename": "IssueFieldSingleSelectValue", "name": "High", "field": {"name": "Priority"}},
