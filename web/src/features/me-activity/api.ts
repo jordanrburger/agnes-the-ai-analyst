@@ -9,6 +9,6 @@ export type ActivityLeaderboard = components['schemas']['ActivityLeaderboard']
 export function meActivityApi(api: ApiClient) {
   return {
     summary: (days: number): Promise<ActivitySummary> =>
-      unwrap(api.GET('/api/me/stats/summary', { params: { query: { days } } })),
+      unwrap(api.GET('/api/me/stats/summary', { params: { query: { days: String(days) } } })),
   }
 }
