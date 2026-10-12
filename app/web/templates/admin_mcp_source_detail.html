@@ -483,6 +483,7 @@
           <tr><th>Issuer</th><td id="oauthclient-issuer" class="mono">—</td></tr>
           <tr><th>Client ID</th><td id="oauthclient-clientid" class="mono">—</td></tr>
           <tr><th>Client secret</th><td id="oauthclient-hassecret">—</td></tr>
+          <tr><th>Redirect URL</th><td id="oauthclient-redirect" class="mono">—</td></tr>
         </table>
       </div>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -1174,7 +1175,10 @@ function renderOauthClientCard() {
     status.style.color = "var(--ds-accent-success-ink)";
     registeredBlock.style.display = "block";
     document.getElementById("oauthclient-issuer").textContent = client.issuer || "—";
-    document.getElementById("oauthclient-clientid").textContent = client.client_id || "—";
+    document.getElementById("oauthclient-clientid").textContent = client.google_sign_in_client
+      ? (client.client_id || "—") + " (this instance's Google sign-in app: add the redirect URL to it in Google Cloud)"
+      : (client.client_id || "—");
+    document.getElementById("oauthclient-redirect").textContent = client.redirect_uri || "—";
     document.getElementById("oauthclient-hassecret").textContent =
       client.has_client_secret ? "set (confidential client)" : "none (public/PKCE-only client)";
     registerBtn.style.display = "none";
@@ -1213,6 +1217,7 @@ async function registerOauthClient(btnId) {
         document.getElementById("oauthclient-manual-authz").value = info.authorization_endpoint || "";
         document.getElementById("oauthclient-manual-token").value = info.token_endpoint || "";
         document.getElementById("oauthclient-manual-issuer").value = info.issuer || "";
+        document.getElementById("oauthclient-manual-scopes").value = info.scopes || "";
       }
       showOauthClientResult(msg, "err");
     }

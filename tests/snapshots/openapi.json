@@ -2311,6 +2311,667 @@
         "title": "AdminTokenItem",
         "type": "object"
       },
+      "AdoptionDay": {
+        "properties": {
+          "active_hours": {
+            "title": "Active Hours",
+            "type": "number"
+          },
+          "active_users": {
+            "title": "Active Users",
+            "type": "integer"
+          },
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "skill_invocations": {
+            "title": "Skill Invocations",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "wall_hours": {
+            "title": "Wall Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "day",
+          "active_hours",
+          "wall_hours",
+          "sessions",
+          "prompts",
+          "tokens",
+          "skill_invocations",
+          "active_users"
+        ],
+        "title": "AdoptionDay",
+        "type": "object"
+      },
+      "AdoptionKpisResponse": {
+        "properties": {
+          "active_hours": {
+            "title": "Active Hours",
+            "type": "number"
+          },
+          "active_seconds": {
+            "title": "Active Seconds",
+            "type": "integer"
+          },
+          "active_users": {
+            "title": "Active Users",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "distinct_skills": {
+            "title": "Distinct Skills",
+            "type": "integer"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "skill_invocations": {
+            "title": "Skill Invocations",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "tool_calls": {
+            "title": "Tool Calls",
+            "type": "integer"
+          },
+          "tool_errors": {
+            "title": "Tool Errors",
+            "type": "integer"
+          },
+          "wall_hours": {
+            "title": "Wall Hours",
+            "type": "number"
+          },
+          "wall_seconds": {
+            "title": "Wall Seconds",
+            "type": "integer"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "cost_usd",
+          "active_users",
+          "active_seconds",
+          "wall_seconds",
+          "active_hours",
+          "wall_hours",
+          "sessions",
+          "prompts",
+          "skill_invocations",
+          "distinct_skills",
+          "tokens",
+          "tool_calls",
+          "tool_errors"
+        ],
+        "title": "AdoptionKpisResponse",
+        "type": "object"
+      },
+      "AdoptionModelCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "count"
+        ],
+        "title": "AdoptionModelCount",
+        "type": "object"
+      },
+      "AdoptionSeriesResponse": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "start_date": {
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_date",
+          "days"
+        ],
+        "title": "AdoptionSeriesResponse",
+        "type": "object"
+      },
+      "AdoptionTopSkillRow": {
+        "properties": {
+          "distinct_users": {
+            "title": "Distinct Users",
+            "type": "integer"
+          },
+          "invocations": {
+            "title": "Invocations",
+            "type": "integer"
+          },
+          "skill_name": {
+            "title": "Skill Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_name",
+          "invocations",
+          "distinct_users"
+        ],
+        "title": "AdoptionTopSkillRow",
+        "type": "object"
+      },
+      "AdoptionTopSkillsResponse": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionTopSkillRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "rows"
+        ],
+        "title": "AdoptionTopSkillsResponse",
+        "type": "object"
+      },
+      "AdoptionTopUserRow": {
+        "properties": {
+          "active_hours": {
+            "title": "Active Hours",
+            "type": "number"
+          },
+          "active_seconds": {
+            "title": "Active Seconds",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "last_active": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Active"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "registered": {
+            "title": "Registered",
+            "type": "boolean"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "name",
+          "email",
+          "registered",
+          "active_seconds",
+          "active_hours",
+          "sessions",
+          "prompts",
+          "tokens",
+          "last_active",
+          "cost_usd"
+        ],
+        "title": "AdoptionTopUserRow",
+        "type": "object"
+      },
+      "AdoptionTopUsersResponse": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionTopUserRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "rows"
+        ],
+        "title": "AdoptionTopUsersResponse",
+        "type": "object"
+      },
+      "AdoptionUserDay": {
+        "properties": {
+          "active_hours": {
+            "title": "Active Hours",
+            "type": "number"
+          },
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "skill_invocations": {
+            "title": "Skill Invocations",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "tool_calls": {
+            "title": "Tool Calls",
+            "type": "integer"
+          },
+          "wall_hours": {
+            "title": "Wall Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "day",
+          "active_hours",
+          "wall_hours",
+          "sessions",
+          "prompts",
+          "tokens",
+          "skill_invocations",
+          "tool_calls"
+        ],
+        "title": "AdoptionUserDay",
+        "type": "object"
+      },
+      "AdoptionUserKpisResponse": {
+        "properties": {
+          "active_days": {
+            "title": "Active Days",
+            "type": "integer"
+          },
+          "active_hours": {
+            "title": "Active Hours",
+            "type": "number"
+          },
+          "active_seconds": {
+            "title": "Active Seconds",
+            "type": "integer"
+          },
+          "cost_unpriced_sessions": {
+            "title": "Cost Unpriced Sessions",
+            "type": "integer"
+          },
+          "cost_unpriced_tokens": {
+            "title": "Cost Unpriced Tokens",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "distinct_skills": {
+            "title": "Distinct Skills",
+            "type": "integer"
+          },
+          "distinct_tools": {
+            "title": "Distinct Tools",
+            "type": "integer"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "last_active": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Active"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionModelCount"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "tool_calls": {
+            "title": "Tool Calls",
+            "type": "integer"
+          },
+          "tool_errors": {
+            "title": "Tool Errors",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          },
+          "wall_hours": {
+            "title": "Wall Hours",
+            "type": "number"
+          },
+          "wall_seconds": {
+            "title": "Wall Seconds",
+            "type": "integer"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "user_id",
+          "username",
+          "email",
+          "active_seconds",
+          "wall_seconds",
+          "active_hours",
+          "wall_hours",
+          "sessions",
+          "prompts",
+          "tokens",
+          "tool_calls",
+          "tool_errors",
+          "last_active",
+          "distinct_tools",
+          "distinct_skills",
+          "active_days",
+          "models",
+          "cost_usd",
+          "cost_unpriced_sessions",
+          "cost_unpriced_tokens"
+        ],
+        "title": "AdoptionUserKpisResponse",
+        "type": "object"
+      },
+      "AdoptionUserSeriesResponse": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionUserDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "start_date": {
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_date",
+          "days"
+        ],
+        "title": "AdoptionUserSeriesResponse",
+        "type": "object"
+      },
+      "AdoptionUserSkillRow": {
+        "properties": {
+          "invocations": {
+            "title": "Invocations",
+            "type": "integer"
+          },
+          "skill_name": {
+            "title": "Skill Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_name",
+          "invocations"
+        ],
+        "title": "AdoptionUserSkillRow",
+        "type": "object"
+      },
+      "AdoptionUserToolRow": {
+        "properties": {
+          "invocations": {
+            "title": "Invocations",
+            "type": "integer"
+          },
+          "tool_name": {
+            "title": "Tool Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_name",
+          "invocations"
+        ],
+        "title": "AdoptionUserToolRow",
+        "type": "object"
+      },
+      "AdoptionUserTopSkillsResponse": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionUserSkillRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "rows"
+        ],
+        "title": "AdoptionUserTopSkillsResponse",
+        "type": "object"
+      },
+      "AdoptionUserTopToolsResponse": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionUserToolRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "rows"
+        ],
+        "title": "AdoptionUserTopToolsResponse",
+        "type": "object"
+      },
       "AgentPromptBindingResponse": {
         "properties": {
           "agent_id": {
@@ -14610,6 +15271,19 @@
             ],
             "title": "Last Check At"
           },
+          "next_sweep_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Estimate of the next scheduled check sweep; null when no artifact uses the query, because an unused query is not checked automatically.",
+            "title": "Next Sweep At"
+          },
           "reason": {
             "anyOf": [
               {
@@ -17552,6 +18226,36 @@
           "plugin_count"
         ],
         "title": "ContributedSkillResponse",
+        "type": "object"
+      },
+      "CostRowOut": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          }
+        },
+        "required": [
+          "purpose",
+          "calls",
+          "cost_usd"
+        ],
+        "title": "CostRowOut",
         "type": "object"
       },
       "CoverUpdate": {
@@ -23852,6 +24556,31 @@
         "title": "EmbedCodesBody",
         "type": "object"
       },
+      "EmbeddingsOut": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback"
+          }
+        },
+        "required": [
+          "available",
+          "fallback"
+        ],
+        "title": "EmbeddingsOut",
+        "type": "object"
+      },
       "EngineReplyRequest": {
         "description": "One final reply from the engine session, raw, for parsing.\n\nThe page owns the transcript (the session's frames are its), so the page\nsends the reply and the SERVER does the parsing: the trailer is model\noutput and the sanitizer is the trust boundary, exactly as on the\none-shot path. ``config`` and ``plugin_candidates`` mean what they mean\non :class:`BuilderTurnRequest`.",
         "properties": {
@@ -27736,6 +28465,127 @@
         "title": "IdentityCounts",
         "type": "object"
       },
+      "ImpactComparisonOut": {
+        "properties": {
+          "basis": {
+            "enum": [
+              "same_topics",
+              "all_conversations"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "unattributed_conversations": {
+            "title": "Unattributed Conversations",
+            "type": "integer"
+          },
+          "unattributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unattributed Success Rate"
+          }
+        },
+        "required": [
+          "basis",
+          "unattributed_conversations",
+          "unattributed_success_rate"
+        ],
+        "title": "ImpactComparisonOut",
+        "type": "object"
+      },
+      "ImpactOut": {
+        "properties": {
+          "attributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributed Success Rate"
+          },
+          "comparison": {
+            "$ref": "#/components/schemas/ImpactComparisonOut"
+          },
+          "conversations_attributed": {
+            "title": "Conversations Attributed",
+            "type": "integer"
+          },
+          "corpus": {
+            "const": "chat",
+            "title": "Corpus",
+            "type": "string"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "items_delivered": {
+            "title": "Items Delivered",
+            "type": "integer"
+          },
+          "proposals_created": {
+            "title": "Proposals Created",
+            "type": "integer"
+          },
+          "proposals_open": {
+            "title": "Proposals Open",
+            "type": "integer"
+          },
+          "share_approved": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Approved"
+          },
+          "share_verified": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Verified"
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/TopicImpactOut"
+            },
+            "title": "Topics",
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "corpus",
+          "proposals_created",
+          "proposals_open",
+          "share_approved",
+          "share_verified",
+          "items_delivered",
+          "conversations_attributed",
+          "attributed_success_rate",
+          "comparison",
+          "topics"
+        ],
+        "title": "ImpactOut",
+        "type": "object"
+      },
       "ImportBody": {
         "properties": {
           "project_ids": {
@@ -29919,6 +30769,57 @@
         "title": "JourneyUpdateBody",
         "type": "object"
       },
+      "JudgementRowOut": {
+        "properties": {
+          "approved_as_is": {
+            "title": "Approved As Is",
+            "type": "integer"
+          },
+          "approved_edited": {
+            "title": "Approved Edited",
+            "type": "integer"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "rejected": {
+            "title": "Rejected",
+            "type": "integer"
+          },
+          "signal_kind": {
+            "title": "Signal Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signal_kind",
+          "approved_as_is",
+          "approved_edited",
+          "rejected",
+          "open"
+        ],
+        "title": "JudgementRowOut",
+        "type": "object"
+      },
+      "KaiOut": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "integer"
+          },
+          "withdrawn": {
+            "title": "Withdrawn",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "active",
+          "withdrawn"
+        ],
+        "title": "KaiOut",
+        "type": "object"
+      },
       "KaiSessionResponse": {
         "description": "What a client needs to start talking to the engine: the token to send\nas ``Authorization: Bearer``, and the chat id to send as ``body.id`` so\nthe engine's chat row and our ``chat_sessions`` row share a key.",
         "properties": {
@@ -31382,6 +32283,11 @@
             ],
             "title": "Created At"
           },
+          "google_sign_in_client": {
+            "default": false,
+            "title": "Google Sign In Client",
+            "type": "boolean"
+          },
           "has_client_secret": {
             "default": false,
             "title": "Has Client Secret",
@@ -31397,6 +32303,17 @@
               }
             ],
             "title": "Issuer"
+          },
+          "redirect_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redirect Uri"
           },
           "scopes": {
             "anyOf": [
@@ -40931,6 +41848,65 @@
           "pinned"
         ],
         "title": "PinSessionBody",
+        "type": "object"
+      },
+      "PipelineOut": {
+        "properties": {
+          "check_budget_usd": {
+            "title": "Check Budget Usd",
+            "type": "number"
+          },
+          "check_spent_today_usd": {
+            "title": "Check Spent Today Usd",
+            "type": "number"
+          },
+          "cost": {
+            "items": {
+              "$ref": "#/components/schemas/CostRowOut"
+            },
+            "title": "Cost",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "embeddings": {
+            "$ref": "#/components/schemas/EmbeddingsOut"
+          },
+          "judgement": {
+            "items": {
+              "$ref": "#/components/schemas/JudgementRowOut"
+            },
+            "title": "Judgement",
+            "type": "array"
+          },
+          "kai": {
+            "$ref": "#/components/schemas/KaiOut"
+          },
+          "signals": {
+            "$ref": "#/components/schemas/SignalVolumeOut"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageOut"
+            },
+            "title": "Stages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "stages",
+          "cost",
+          "check_budget_usd",
+          "check_spent_today_usd",
+          "signals",
+          "judgement",
+          "embeddings",
+          "kai"
+        ],
+        "title": "PipelineOut",
         "type": "object"
       },
       "PluginCandidate": {
@@ -51068,6 +52044,30 @@
         "title": "SheetPreview",
         "type": "object"
       },
+      "SignalVolumeOut": {
+        "properties": {
+          "by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Kind",
+            "type": "object"
+          },
+          "by_origin": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Origin",
+            "type": "object"
+          }
+        },
+        "required": [
+          "by_kind",
+          "by_origin"
+        ],
+        "title": "SignalVolumeOut",
+        "type": "object"
+      },
       "SkillEntry": {
         "properties": {
           "body": {
@@ -52270,6 +53270,105 @@
           "items"
         ],
         "title": "StackItemsResponse",
+        "type": "object"
+      },
+      "StageOut": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/StageRunOut"
+            },
+            "title": "Recent",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "counts",
+          "recent"
+        ],
+        "title": "StageOut",
+        "type": "object"
+      },
+      "StageRunOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "summary": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "title": "Summary",
+            "type": "object"
+          }
+        },
+        "required": [
+          "status",
+          "created_at",
+          "finished_at",
+          "summary"
+        ],
+        "title": "StageRunOut",
         "type": "object"
       },
       "StatsRebuildRequest": {
@@ -56031,6 +57130,44 @@
         "title": "TopSpendRow",
         "type": "object"
       },
+      "TopicImpactOut": {
+        "properties": {
+          "attributed": {
+            "title": "Attributed",
+            "type": "integer"
+          },
+          "attributed_succeeded": {
+            "title": "Attributed Succeeded",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "integer"
+          },
+          "unattributed": {
+            "title": "Unattributed",
+            "type": "integer"
+          },
+          "unattributed_succeeded": {
+            "title": "Unattributed Succeeded",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "topic_id",
+          "name",
+          "attributed",
+          "attributed_succeeded",
+          "unattributed",
+          "unattributed_succeeded"
+        ],
+        "title": "TopicImpactOut",
+        "type": "object"
+      },
       "TransferOwnershipBody": {
         "properties": {
           "new_owner_user_id": {
@@ -59643,6 +60780,18 @@
       },
       "VoiceTicketBody": {
         "properties": {
+          "chat_session_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Session Id"
+          },
           "lang": {
             "anyOf": [
               {
@@ -65744,7 +66893,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionKpisResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -65798,7 +66949,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionSeriesResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -65873,7 +67026,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionTopSkillsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -65965,7 +67120,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionTopUsersResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -66038,7 +67195,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionUserKpisResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -66100,7 +67259,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionUserSeriesResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -66184,7 +67345,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionUserTopSkillsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -66268,7 +67431,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionUserTopToolsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -120291,6 +121456,74 @@
         ]
       }
     },
+    "/api/memory/impact": {
+      "get": {
+        "description": "Corporate memory's impact on chat conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside comparable conversations without one. Admin only.",
+        "operationId": "memory_impact_api_memory_impact_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 14,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImpactOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Impact",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/items": {
       "get": {
         "description": "Memory items in the store. Admins see all; a domain curator sees items in their domains.",
@@ -120949,6 +122182,74 @@
         "summary": "Memory Overview",
         "tags": [
           "stack-views"
+        ]
+      }
+    },
+    "/api/memory/pipeline": {
+      "get": {
+        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
+        "operationId": "memory_pipeline_api_memory_pipeline_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Pipeline",
+        "tags": [
+          "memory"
         ]
       }
     },
@@ -134447,7 +135748,7 @@
     },
     "/api/v1/agents/{slug}/voice/ticket": {
       "post": {
-        "description": "Start a browser call to the agent: admit the call and mint the ticket that opens its audio socket.",
+        "description": "Start a browser call to the agent: admit the call and mint the ticket that opens its audio socket.\n\nWith `chat_session_id` (an open chat of the caller with the same agent) the call's transcript is written into\nthat chat and the voice agent hears its recent messages.",
         "operationId": "issue_voice_ticket_api_v1_agents__slug__voice_ticket_post",
         "parameters": [
           {
@@ -134510,8 +135811,11 @@
           "403": {
             "description": "agent_not_accessible, agent_owner_deactivated or instructions_not_accessible"
           },
+          "404": {
+            "description": "chat_session_not_found"
+          },
           "409": {
-            "description": "line_busy, agent_voice_disabled or instructions_too_long"
+            "description": "line_busy, agent_voice_disabled, instructions_too_long, chat_session_agent_mismatch or chat_session_not_attachable"
           },
           "422": {
             "content": {

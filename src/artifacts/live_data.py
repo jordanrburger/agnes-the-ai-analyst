@@ -323,22 +323,26 @@ class LiveDataService:
                 return None
             # Re-checked on every serve: rows cached while the viewer could
             # read the table must not outlive their access to it.
+            stored = result
             result = self._entitled(manifest, viewer, {name: result})[name]
             stamp = _viewer_refreshed_at(cached, result)
             refreshed = _aware_iso(stamp)
+            served = stored if result.get("result_id") == stored.get("result_id") else result
+            verification = verified_metrics.evaluate(
+                manifest.get(name), mode="viewer", row=served, has_object=True, now=now
+            )
+            withheld = verified_metrics.withholds_rows(verification)
             return {
-                "columns": result.get("columns") or [],
-                "rows": result.get("rows") or [],
-                "row_count": result.get("row_count") or 0,
-                "truncated": bool(result.get("truncated")),
+                "columns": [] if withheld else result.get("columns") or [],
+                "rows": [] if withheld else result.get("rows") or [],
+                "row_count": None if withheld else result.get("row_count") or 0,
+                "truncated": False if withheld else bool(result.get("truncated")),
                 "refreshed_at": stamp,
                 "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
                 "generation": 0,
-                "last_error": result.get("error"),
+                "last_error": (result.get("error") or verification["reason"]) if withheld else result.get("error"),
                 "result_id": result.get("result_id"),
-                "verification": verified_metrics.evaluate(
-                    manifest.get(name), mode="viewer", row=None, has_object=True, now=now
-                ),
+                "verification": verification,
             }
         self._refuse_shared_bigquery_in_passthrough(artifact)
         rows = self._current_rows(artifact, manifest)
@@ -380,7 +384,6 @@ class LiveDataService:
                     row=row,
                     has_object=False,
                     now=now,
-                    identity_user_id=artifact.get("data_identity_user_id"),
                 ),
             }
         verification = verified_metrics.evaluate(
@@ -389,7 +392,6 @@ class LiveDataService:
             row=row,
             has_object=has_object,
             now=now,
-            identity_user_id=artifact.get("data_identity_user_id"),
         )
         withheld = verified_metrics.withholds_rows(verification)
         return {
@@ -926,6 +928,18 @@ class LiveDataService:
             "share_generation": int(artifact.get("share_generation") or 0),
         }
 
+    def viewer_inspection_gate(
+        self, artifact: dict, user: dict | None, http_request: Any = None, rendered_version: Any = None
+    ) -> str | None:
+        if (artifact.get("data_mode") or "none") != "viewer" or not isinstance(user, dict):
+            raise _result_unavailable()
+        self.refuse_view_as_passthrough(artifact, user)
+        self.require_person_session(artifact, user, http_request)
+        hold = self._viewer_hold(artifact, rendered_version)
+        if hold is None:
+            return None
+        return str(hold.get("message") or "per-reader data is held for this report")
+
     def get_viewer_result(
         self,
         artifact: dict,
@@ -1214,13 +1228,20 @@ class LiveDataService:
     def verification_detail(self, artifact: dict, name: str, user: dict | None, result_id: str | None) -> dict | None:
         manifest = self.manifest(artifact)
         query = manifest.get(name)
-        if query is None or (query.metric is None and query.certified is None) or user is None:
+        if query is None or (query.metric is None and query.certified is None) or user is None or not result_id:
             return None
-        row = self._current_rows(artifact, manifest).get(name)
-        if not result_id or (row or {}).get("result_id") != result_id:
+        if (artifact.get("data_mode") or "none") == "viewer":
+            cached = self._viewer_cached(artifact, user) or {}
+            row = (cached.get("results") or {}).get(name)
+        else:
+            row = self._current_rows(artifact, manifest).get(name)
+        if (row or {}).get("result_id") != result_id:
             return None
-        detail = verified_metrics.detail((row or {}).get("evidence"))
-        if detail is None:
+        return self.evidence_detail((row or {}).get("evidence"), user)
+
+    def evidence_detail(self, evidence: Any, user: dict | None) -> dict | None:
+        detail = verified_metrics.detail(evidence)
+        if detail is None or user is None:
             return None
         tables = [str(d.get("table_id")) for d in detail["dependencies"]]
         if not tables or not all(self._can_read(user, table) for table in tables):

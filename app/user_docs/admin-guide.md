@@ -194,7 +194,8 @@ agnes admin metrics revoke revenue/mrr --reason "definition under review"
 Only admins assign owners. The owner or an admin can preview, approve and revoke.
 `approval-preview` prints a contract prefilled from the metric (its table, its
 aggregate expression, its filters as required predicates, its time column and
-dimensions) and the hash to pass as `--expected-hash`. The prefilled predicates
+dimensions) and the hash to pass as `--expected-hash` (the metric-only hash,
+`metric_definition_hash` in JSON, which stays valid after you edit the contract). The prefilled predicates
 come from the metric's filters, which can omit conditions that the metric's
 canonical SQL applies, so compare them with the SQL it prints before approving.
 The contract is a JSON file with `table`, `aggregate`, `required_predicates`,
@@ -237,6 +238,14 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   tools and gives them to those groups; tools that change data stay off until
   you allow them per tool on the source page. If the client cannot be
   registered automatically, you land on the source page to enter it by hand.
+  Google's own MCP servers (Google Calendar, Drive, Docs and Sheets) cannot
+  register a client automatically, so when Google sign-in is configured
+  Agnes signs people in with the instance's Google sign-in app instead and
+  requests the scopes the server publishes. Before anyone connects, add the
+  redirect URL shown on **Sign-in ready** to that app's authorized redirect
+  URIs in Google Cloud, and enable the service's MCP API in the same project.
+  Without Google sign-in you enter a client from your own Google Cloud
+  project by hand, with the scopes filled in.
   To let groups use a server without choosing its tools first, give it
   **Member Access** with `agnes admin mcp source member-access set <source>
   --group <group id>`: people in those groups see it under My connections

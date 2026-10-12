@@ -76,6 +76,16 @@ export { FactList, type Fact, type FactListProps } from './FactList'
 export { FitGuide, type FitGuideProps } from './FitGuide'
 export { FactStrip, type FactStripProps, type StripFact } from './FactStrip'
 export {
+  Chart,
+  ChartTile,
+  KpiTiles,
+  type ChartKind,
+  type ChartProps,
+  type ChartTileProps,
+  type KpiTile,
+  type KpiTilesProps,
+} from './KpiCharts'
+export {
   IndexBody,
   type ActionsColumn,
   type Column,

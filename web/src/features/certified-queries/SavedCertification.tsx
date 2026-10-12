@@ -3,6 +3,17 @@ import { StateBadge } from './columns'
 import { fmtTime, staleReason, toleranceText } from './state'
 import type { CertifiedQueryDetail } from './types'
 
+function checkOutcome(check: NonNullable<CertifiedQueryDetail['check']>): string {
+  if (!check.last_check_at) return 'Not checked yet'
+  const outcome =
+    check.status === 'ok'
+      ? 'Passed'
+      : check.status === 'mismatch'
+        ? 'Result differs'
+        : 'Failed to run'
+  return `${outcome} at ${fmtTime(check.last_check_at)}`
+}
+
 export function SavedCertification({ row }: { row: CertifiedQueryDetail }) {
   const { certification, reference } = row
   const facts: Fact[] = [{ label: 'State', value: <StateBadge state={certification.state} /> }]
@@ -20,6 +31,16 @@ export function SavedCertification({ row }: { row: CertifiedQueryDetail }) {
       },
       { label: 'Certified at', value: fmtTime(certification.certified_at) },
     )
+  }
+  const { check } = row
+  if (check) {
+    facts.push({ label: 'Last check', value: checkOutcome(check) })
+    facts.push({
+      label: 'Next scheduled sweep',
+      value: check.next_sweep_at
+        ? fmtTime(check.next_sweep_at)
+        : 'Not checked automatically: no artifact uses this query.',
+    })
   }
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">

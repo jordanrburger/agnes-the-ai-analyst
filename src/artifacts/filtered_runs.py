@@ -193,7 +193,9 @@ class FilteredRuns:
             "started_at": _now().isoformat(),
         }
 
-    def _serve_denial(self, artifact: dict, entry: dict, viewer: dict | None) -> str | None:
+    def _serve_denial(
+        self, artifact: dict, entry: dict, viewer: dict | None, *, check_approval: bool = True
+    ) -> str | None:
         live = self.live
         manifest = live.manifest(artifact)
         query = manifest.get(str(entry.get("query")))
@@ -201,9 +203,10 @@ class FilteredRuns:
             return "the data settings of this report changed after these numbers were computed"
         if query is None or manifest.hash != entry.get("manifest_hash"):
             return "a newer version of this report replaced the query these numbers came from"
-        approval, metric = verified_metrics.load_pinned(query)
-        if verified_metrics.lapse_reason(query, approval, metric) is not None:
-            return "the approval of this metric no longer holds"
+        if check_approval:
+            approval, metric = verified_metrics.load_pinned(query)
+            if verified_metrics.lapse_reason(query, approval, metric) is not None:
+                return "the approval of this metric no longer holds"
         try:
             _approval, allowed, allow_range = self._policy(query)
         except ArtifactError as exc:
@@ -271,13 +274,7 @@ class FilteredRuns:
         return body
 
     def _detail(self, entry: dict, reader: dict | None) -> dict | None:
-        detail = verified_metrics.detail(entry.get("evidence"))
-        if detail is None or not isinstance(reader, dict):
-            return None
-        tables = [str(d.get("table_id")) for d in detail["dependencies"]]
-        if not tables or not all(self.live._can_read(reader, table) for table in tables):
-            return None
-        return detail
+        return self.live.evidence_detail(entry.get("evidence"), reader if isinstance(reader, dict) else None)
 
     def admit(
         self,
@@ -531,19 +528,17 @@ class FilteredRuns:
         with bq_references.collect_source_bases() as bases:
             result = live._run(query, user, shared_identity=shared, http_request=http_request, sql=sql)
         scope = result_records.execution_scope(getattr(result, "row_scope", None))
-        evidence = None
-        if shared:
-            invalid_time = verified_metrics.invalid_time_value_count(
-                resolution,
-                lambda check_sql: live._run(
-                    query, user, shared_identity=shared, http_request=http_request, sql=check_sql
-                ),
-            )
-            after = provenance.read_versions(tables, registry_rows)
-            evidence = result_records.run_evidence(
-                resolution, provenance.pinned_through_run(before, after), clock, None, scope, invalid_time
-            )
+        invalid_time = result_records.invalid_time_count(
+            resolution,
+            lambda check_sql: live._run(query, user, shared_identity=shared, http_request=http_request, sql=check_sql),
+        )
+        after = provenance.read_versions(tables, registry_rows)
+        evidence = result_records.run_evidence(
+            resolution, provenance.pinned_through_run(before, after), clock, None, scope, invalid_time
+        )
         core = result_records.result_core(result, clock=clock, ttl_s=plan.ttl_s, evidence=evidence, scope=scope)
+        if not shared:
+            core["credential"] = result_records.credential_scope(user)
         echo = resolution.compiled.params_echo
         return {
             "status": "ready",
@@ -603,6 +598,76 @@ class FilteredRuns:
             return {"status": entry["status"]}
         finally:
             self.cache.lease_release(lease, holder)
+
+    def viewer_numbers_item(self, artifact: dict, result_id: str, reader: dict | None) -> dict | None:
+        from app.api.artifacts_reader import NUMBERS_COLUMN_LIMIT, NUMBERS_ROW_LIMIT
+
+        run_key = self.index.get(result_id)
+        entry = self._load(run_key) if run_key else None
+        if (
+            entry is None
+            or entry.get("status") != "ready"
+            or entry.get("artifact_id") != artifact["id"]
+            or entry.get("result_id") != result_id
+            or (artifact.get("data_mode") or "none") != "viewer"
+            or not isinstance(reader, dict)
+            or entry.get("credential") != result_records.credential_scope(reader)
+        ):
+            return None
+        try:
+            principal, _budget = self._principal(artifact, reader)
+        except ArtifactError:
+            return None
+        if entry.get("principal") != principal:
+            return None
+        now = _now()
+        query = self.live.manifest(artifact).get(str(entry.get("query")))
+        item: dict[str, Any] = {
+            "name": str(entry.get("query")),
+            "columns": [],
+            "rows": [],
+            "total_rows": 0,
+            "mode": "viewer",
+            "exact": True,
+            "refreshed_at": entry.get("computed_at"),
+            "verification": verified_metrics.unavailable(query, now),
+        }
+        expires = entry.get("expires_at")
+        if expires and datetime.fromisoformat(expires) <= now:
+            item["error"] = "this result expired and is not recomputed"
+            return item
+        verification = verified_metrics.evaluate(
+            query,
+            mode="viewer",
+            row={
+                "evidence": entry.get("evidence"),
+                "result_id": result_id,
+                "truncated": entry.get("truncated"),
+            },
+            has_object=True,
+            now=now,
+        )
+        item["verification"] = verification
+        item["filters"] = entry.get("echo")
+        if verified_metrics.withholds_rows(verification):
+            item["error"] = verification["reason"]
+            return item
+        try:
+            denial = self._serve_denial(artifact, entry, reader, check_approval=False)
+        except Exception:
+            log.warning("artifacts: could not re-check a filtered result", exc_info=True)
+            denial = "your access to this query's tables could not be verified"
+        if denial is not None:
+            item["error"] = denial
+            item["verification"] = verified_metrics.unavailable(query, now)
+            return item
+        columns = [c.get("name") if isinstance(c, dict) else c for c in entry.get("columns") or []]
+        rows = entry.get("rows") or []
+        item["columns"] = columns[:NUMBERS_COLUMN_LIMIT]
+        item["rows"] = [list(row)[:NUMBERS_COLUMN_LIMIT] for row in rows[:NUMBERS_ROW_LIMIT]]
+        item["total_rows"] = len(rows)
+        item["detail"] = self.live.evidence_detail(entry.get("evidence"), reader)
+        return item
 
     def numbers_item(self, artifact: dict, result_id: str, reader: dict | None) -> dict:
         now = _now()

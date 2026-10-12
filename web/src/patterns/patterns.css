@@ -4414,3 +4414,12 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   margin-right: 0.35em;
   font-weight: 700;
 }
+
+.kpi-spark {
+  margin: 8px 0 -24px;
+}
+
+.kpi-spark .recharts-xAxis,
+.kpi-spark .recharts-xAxis-tick-labels {
+  display: none;
+}

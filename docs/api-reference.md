@@ -5622,7 +5622,7 @@ needs an outermost ORDER BY (`422 order_by_required`).
 
 Daily check. A certification of a query an artifact uses (rows in
 `artifact_certified_query_usage`, filled by the artifact integration) is re-run every day at
-02:30 UTC by the `certified-queries-check` job: the reference parameters run as the
+the time in `certified_queries.check_time` (HH:MM UTC, default 02:30, daily only, read on every scheduler reconcile) by the `certified-queries-check` job: the reference parameters run as the
 certification's owner, freshly resolved and active, with the same limits as certifying, and the
 result is compared with the stored expected result. The outcome (`ok`, `mismatch` or `error`,
 with a reason code and counts, never cell values) is recorded only while that certification is
@@ -5630,7 +5630,7 @@ still the query's current one and only if the run started after the last recorde
 older job never overwrites a newer outcome. `GET /api/certified-queries/{query_id}` returns it as
 `check`: `health` is `healthy`, `missing` (no check yet) or `lapsed` with `reason` `mismatch`,
 `error`, `overdue` (last check older than 26 hours), `revoked` or `stale`; `status` and
-`last_check_at` are the last recorded check. The owner gets an inbox notification when the status
+`last_check_at` are the last recorded check, and `next_sweep_at` estimates the next sweep (null for a query no artifact uses, which is not checked automatically). The owner gets an inbox notification when the status
 changes to `mismatch` or `error` and when it recovers, not on repeats.
 `POST /api/admin/certified-queries/{query_id}/check` (admin) answers `202` after queueing an
 immediate check of the current certification (`404 no_active_certification` when there is none).
@@ -7427,6 +7427,7 @@ the page is `/me/profile`.
   caller (an admin sees every active item), each
   `{id, title, content, status, revision, audience}`. Empty while
   `corporate_memory_v2` is off.
+- /api/memory/impact
 - /api/memory/items
 - /api/memory/items/{item_id}
 - /api/memory/items/{item_id}/retire
@@ -7438,6 +7439,7 @@ the page is `/me/profile`.
   Browse/Yours memory-domain overview (`entries`, `stack_entries`), each
   domain with `items_count`, the number of its active memory items that reach
   the caller.
+- /api/memory/pipeline
 - /api/memory/proposals
 - /api/memory/proposals/{proposal_id}
 - /api/memory/proposals/{proposal_id}/evaluations
@@ -7505,6 +7507,28 @@ already answered or dismissed (reopen it first). All three need an admin's own c
 `memory.open_question_answered`, `memory.open_question_dismissed` and
 `memory.open_question_reopened`. Postgres-only: the typed `501` on the DuckDB
 app-state backend.
+
+`GET /api/memory/pipeline` (`days`, 1-90, default 7) is the improvement
+loop's health, admin only: `stages` (one per job kind — `session-facets`,
+`corporate-memory-improve`, `corporate-memory-check`,
+`corporate-memory-recheck` — with queued/running `counts` and the last ten
+runs' `status`, `created_at`, `finished_at`, `error` and a `summary` of their
+counters), `cost` (corporate-memory LLM spend per purpose in the window),
+`check_budget_usd` and `check_spent_today_usd`, `signals` (`by_kind`,
+`by_origin`), `judgement` (per signal kind, the memory proposals approved as
+they were, approved with edits and rejected in the window, plus those still
+open), `embeddings` (`available`, and `fallback: "lexical"` when they are
+not) and `kai` (active and withdrawn Kai-note signals).
+`GET /api/memory/impact` (`days`, 1-90, default 14) is the improvement loop's
+impact, admin only, over chat conversations only (`corpus: "chat"`):
+`proposals_created`, `proposals_open`, `share_approved` (applied ÷ decided
+among the window's proposals), `share_verified` (verified ÷ checked by their
+memory checks), `items_delivered`, `conversations_attributed` and
+`attributed_success_rate`, a `comparison` with conversations that used no
+item (`basis` is `same_topics` when topic clustering has an active run, else
+`all_conversations`) and every `topic` with an attributed conversation, with both counts. A share is `null`
+when there is nothing to divide. Both are Postgres-only: the typed `501` on
+the DuckDB app-state backend.
 
 `GET /api/memory/proposals` (`status`, `limit`, `action` — one of `create`,
 `update`, `retire` or `resolve_conflict`), `GET /api/memory/proposals/{proposal_id}`
@@ -8591,11 +8615,16 @@ calls; running calls finish. `require_pin: true` makes every phone call to the
 agent ask for the caller's Phone PIN; browser calls do not.
 
 `POST /api/v1/agents/{slug}/voice/ticket` — anyone who may run the agent
-(owner, grantee, admin), session token or user PAT. Body `{lang?}` (the
-browser's language, used when the agent's hint is `auto`). Admits the call and
+(owner, grantee, admin), session token or user PAT. Body `{lang?, chat_session_id?}` (the
+browser's language, used when the agent's hint is `auto`; `chat_session_id` is
+the open chat the call starts from — its recent messages are given to the voice
+agent as context and the transcript is written into that chat instead of a new
+one). Admits the call and
 → `201 {call_id, ticket, ws_url, allowance_seconds, agent: {id, slug, name}}`;
 the ticket is single-use and lives 60 seconds. Refusals are `{"error",
-"message"}`: `403 agent_not_accessible`, `403 instructions_not_accessible`, `409 agent_voice_disabled`,
+"message"}`: `403 agent_not_accessible`, `403 instructions_not_accessible`, `404 chat_session_not_found` (unknown, or not
+the caller's chat), `409 chat_session_agent_mismatch` (the chat is with a
+different agent), `409 chat_session_not_attachable` (the chat has other participants), `409 agent_voice_disabled`,
 `409 instructions_too_long`, `409 line_busy` (instance, agent or caller at its
 concurrency limit, or less than two minutes left under a minute cap), `503
 instructions_unavailable`, `503 voice_not_configured`, `503

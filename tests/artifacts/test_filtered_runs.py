@@ -264,12 +264,26 @@ def test_a_cached_result_is_re_checked_against_the_approval_and_the_live_policy(
     assert lapsed.value.code == "metric_lapsed"
 
 
-def test_a_viewer_mode_filtered_result_runs_as_the_reader_and_stays_unverified(svc, repos, metrics, runs, runner):
+def test_a_viewer_mode_filtered_result_runs_as_the_reader_and_verifies(svc, repos, metrics, runs, runner):
     pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
     status, body, _plan = runs.admit(pub, NAME, {"country": ["CZ"]}, None, viewer=VIEWER, requested_by="u2")
     assert (status, body["status"]) == (200, "ready")
-    assert (body["verification"]["status"], body["verification"]["reason"]) == ("unverified", "viewer_mode")
+    assert (body["verification"]["status"], body["verification"]["reason"]) == ("verified", None)
     assert runner.calls[-1]["user"]["id"] == "u2" and runner.calls[-1]["shared_identity"] is False
+
+
+def test_the_inspection_page_finds_a_viewer_filtered_result_for_its_owner_only(svc, repos, metrics, runs, runner):
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    _status, body, _plan = runs.admit(pub, NAME, {"country": ["CZ"]}, None, viewer=VIEWER, requested_by="u2")
+    result_id = body["verification"]["result_id"]
+    owned = runs.viewer_numbers_item(pub, result_id, VIEWER)
+    assert owned["rows"] and owned["verification"]["status"] == "verified"
+    assert owned["refreshed_at"] and owned["detail"]["compiled_sql"]
+    assert runs.viewer_numbers_item(pub, result_id, {**VIEWER, "id": "u9"}) is None
+    assert runs.viewer_numbers_item(pub, result_id, {**VIEWER, "token_type": "pat"}) is None
+    metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+    lapsed = runs.viewer_numbers_item(pub, result_id, VIEWER)
+    assert lapsed["rows"] == [] and lapsed["verification"]["status"] == "lapsed"
 
 
 def test_filtered_runs_and_manifest_capability_are_off_with_the_switch(runs, metrics, monkeypatch):
