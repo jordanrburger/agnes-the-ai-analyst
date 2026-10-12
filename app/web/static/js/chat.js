@@ -7370,6 +7370,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // draw — see `_openGeneration`.
   const gen = _openGeneration;
   $("chat-messages").innerHTML = "";
+  _clearTranscriptItems();
   _flushUserNoteDismissals();
   _resetUserNoteIndex();
   _endToolGroup();
@@ -13305,6 +13306,11 @@ function _collapseFinishedToolCalls() {
   // from the server's own frame, and inventing one here would be a worse lie
   // than the one being fixed.
   for (const id of [..._islandQuestionIds]) _settleViaQuestionIsland(id, "cancelled", null);
+  for (const id of [..._islandApprovalIds]) {
+    pendingApprovalFrames.delete(id);
+    answeredApprovalIds.add(id);
+    _settleApprovalViaDecisionIsland({ request_id: id, decision: "cancelled" });
+  }
   for (const card of document.querySelectorAll(
     ".cloud-chat-approval.is-running, .cloud-chat-question.is-running",
   )) {

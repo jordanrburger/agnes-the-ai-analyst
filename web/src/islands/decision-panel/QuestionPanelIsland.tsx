@@ -173,8 +173,17 @@ export function QuestionPanelIsland({ mount }: { mount: HTMLElement }) {
     send({ requestId: p.requestId, dismissed: true })
   }
 
+  const announcement = !asking
+    ? ''
+    : current.kind === 'approval'
+      ? `${current.brand} needs your OK: ${current.question}`
+      : `${askTitle(current)}: ${current.questions[0].question}`
+
   return (
     <>
+      <div className="decision-panel__announce" role="status" aria-live="polite">
+        {announcement}
+      </div>
       {current && (
         <div className="question-panel-frame" hidden={current.sending}>
           {current.kind === 'approval' ? (
