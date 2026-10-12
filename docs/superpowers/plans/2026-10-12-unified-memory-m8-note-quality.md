@@ -346,7 +346,7 @@ git commit -m "docs(memory): M8 renders the date a note was saved"
 git push -u origin HEAD
 ```
 
-Open the PR ready, with "Refs #3258", "Refs #3113", the exception for Task 1's test (exception 1: a bug the benchmark found), the probe table, and the benchmark rows or the deferral. Arm the CI monitor; arm auto-merge only once Zdenek Srotyr has approved, because the PR changes what personal notes may hold.
+Open the PR ready, with "Refs #3258", "Refs #3113", "Refs TEAG-293" (every corporate-memory PR carries it so Linear tracks it), the exception for Task 1's test (exception 1: a bug the benchmark found), the probe table, and the benchmark rows or the deferral. Arm the CI monitor; arm auto-merge only once Zdenek Srotyr has approved, because the PR changes what personal notes may hold.
 
 ## Self-review
 
