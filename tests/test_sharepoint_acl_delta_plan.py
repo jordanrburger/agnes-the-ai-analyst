@@ -66,3 +66,10 @@ def test_drive_sync_predicates():
     assert not renews_synced_at(False, False, 0)
     assert not renews_synced_at(True, True, 0)
     assert not renews_synced_at(True, False, 1)
+
+
+def test_a_page_whose_drive_root_lacks_shared_is_refused():
+    from connectors.sharepoint.access.enumerate import EnumerationInvalid
+
+    with pytest.raises(EnumerationInvalid):
+        plan_acl_page([{"id": "root", "root": {}, "folder": {}}, folder("b", "a")], ROOTS, FOLDERS)

@@ -4,6 +4,7 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 
 from connectors.sharepoint.access.ancestry import nearest_acl_root
+from connectors.sharepoint.access.enumerate import EnumerationInvalid
 from src.sharepoint_access.store_types import AclPageEffects, AclSetRead, FileMove, FolderParent
 
 
@@ -57,6 +58,8 @@ def plan_acl_page(
             continue
         is_root = "root" in row
         if is_root:
+            if "shared" not in row:
+                raise EnumerationInvalid("acl_cursor page lists the drive root without the shared facet")
             drive_root = item_id
         if "shared" in row:
             reads.add(item_id)
