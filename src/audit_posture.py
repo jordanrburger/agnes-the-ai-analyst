@@ -1987,6 +1987,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/access": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
+    "GET /_legacy/admin/adoption": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     # Lists other people's agents (owner, reach, grants, live tokens) — new
     # admin reach, so a real read action rather than the HTML-shell exemption.
@@ -2148,6 +2149,7 @@ READ_POSTURE: dict[str, str] = {
     # the action for a visit where NO cross-user data was read (switch off, or
     # nothing to rank) — which is every visit on a default instance.
     "GET /me/activity": "usage.leaderboard_view",
+    "GET /_legacy/me/activity": "usage.leaderboard_view",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
@@ -2421,6 +2423,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         # must not claim otherwise. Verified by
         # tests/test_web_me_activity_summary.py::TestLeaderboardAudit.
         "GET /me/activity",
+        "GET /_legacy/me/activity",
         "GET /api/me/stats/summary",
     }
 )
