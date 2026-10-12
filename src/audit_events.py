@@ -2430,6 +2430,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin manually triggered a SharePoint subtree sweep for one connection (POST .../subtree-sweep).",
     ),
+    "sharepoint_acl.sweep_refused": AuditEvent(
+        "sharepoint_acl.sweep_refused",
+        "mutation",
+        "An admin asked for a SharePoint subtree sweep (POST .../subtree-sweep); refused because the sweep is retired.",
+    ),
     # Standalone fact-graph trigger — build the graph over an already-indexed
     # corpus, no crawl required. Mirrors sweep_triggered's own "handler
     # writes nothing itself; fallback middleware emits this" posture

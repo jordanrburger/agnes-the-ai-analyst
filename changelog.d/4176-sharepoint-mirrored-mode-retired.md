@@ -1,5 +1,5 @@
 ### Fixed
-- **SharePoint: switching a scope to mirrored access mode is refused, and the
+- **BREAKING** **SharePoint: switching a scope to mirrored access mode is refused, and the
   subtree sweep no longer runs, because both removed the scope's documents.**
   `POST …/scopes`, `POST …/scopes/bulk` and `PATCH …/scopes/bulk` (`agnes
   admin sharepoint scope set-mode`) answer `409 mirrored_mode_retired` when

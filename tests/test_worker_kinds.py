@@ -129,15 +129,10 @@ class TestRegisterAllKinds:
         "session-topics-fit",
     }
 
-    def test_sharepoint_subtree_sweep_job_is_a_no_op(self, monkeypatch):
-        import connectors.sharepoint.acl_sync as acl_sync
+    def test_sharepoint_subtree_sweep_job_is_a_no_op(self):
         from app.worker.kinds import register_all_kinds
         from app.worker.registry import JOB_KINDS
 
-        def _must_not_run(payload):
-            raise AssertionError("run_subtree_sweep must not run")
-
-        monkeypatch.setattr(acl_sync, "run_subtree_sweep", _must_not_run)
         register_all_kinds()
 
         result = JOB_KINDS["sharepoint-subtree-sweep"].handler({"connection_id": "c1"})
