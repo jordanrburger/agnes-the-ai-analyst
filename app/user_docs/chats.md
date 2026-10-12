@@ -128,11 +128,14 @@ at all, its artifacts come back to the box even when you had staged others
 meanwhile — nothing is dropped; the strip then says, for example, "6 of 5 —
 remove one to send", and Send waits until you are back under five. When you send into a
 conversation that is still reconnecting, your text stays in the message box,
-dimmed, until the connection is back; if it does not come back, or you open
-another conversation meanwhile, the text is still there to send again. What you
-are typing is also kept if you reload the page in the same browser tab, until
-the message has actually gone out; opening a link that starts the chat with a
-question puts that question in the box instead.
+dimmed, until the connection is back; if it does not come back, the text is
+still there to send again, and if you open another conversation meanwhile it
+waits in the conversation you wrote it for. Each conversation keeps its own
+unsent text: switching conversations shows the text you left in that one, and
+what you typed in a new chat you did not send comes back with your next new
+chat. Unsent text is also kept if you reload the page in the same browser tab,
+until the message has actually gone out; opening a link that starts the chat
+with a question puts that question in the box instead.
 
 ### If you reload while an answer is being written
 

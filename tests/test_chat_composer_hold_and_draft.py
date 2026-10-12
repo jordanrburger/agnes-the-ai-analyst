@@ -40,7 +40,7 @@ def _read() -> str:
 
 def _draft_block() -> str:
     js = _read()
-    return js[js.index("const COMPOSER_DRAFT_KEY = `agnes-chat-composer:${currentUserEmail}`;") : js.index("// Gap C (TEAG-126, minimal)")]
+    return js[js.index("const COMPOSER_DRAFT_PREFIX = `agnes-chat-composer:${currentUserEmail}:`;") : js.index("// Gap C (TEAG-126, minimal)")]
 
 
 def _hold_block() -> str:
@@ -63,6 +63,7 @@ def _node(script: str) -> dict:
         pytest.skip("node not available")
     harness = (
         "const currentUserEmail = 'a@example.com';\n"
+        "let _initialSessionId = null;\n"
         "const store = new Map();\n"
         "let storageBroken = false;\n"
         "const sessionStorage = {\n"
@@ -73,6 +74,7 @@ def _node(script: str) -> dict:
         "const attrs = new Map();\n"
         "const ta = { value: '', readOnly: false,\n"
         "  setAttribute: (k, v) => attrs.set(k, v), removeAttribute: (k) => attrs.delete(k) };\n"
+        "const $ = () => ta;\n"
         # The real autosizeComposer's only effect that matters here: it mirrors the draft.
         "function autosizeComposer() { _saveComposerDraft(ta.value); }\n" + _draft_block() + _hold_block()
     )
@@ -91,9 +93,46 @@ def test_the_draft_is_written_and_an_empty_composer_removes_it():
         "_saveComposerDraft('half a question');\n"
         "const saved = _readComposerDraft();\n"
         "_saveComposerDraft('   ');\n"
-        "console.log(JSON.stringify({ saved, after: _readComposerDraft(), has: store.has(COMPOSER_DRAFT_KEY) }));\n"
+        "console.log(JSON.stringify({ saved, after: _readComposerDraft(), has: store.has(_composerDraftKey(null)) }));\n"
     )
     assert res == {"saved": "half a question", "after": "", "has": False}
+
+
+def test_each_conversation_keeps_its_own_draft():
+    res = _node(
+        "_switchComposerDraft('a', { fresh: false, fromStarted: true });\n"
+        "ta.value = 'for a'; autosizeComposer();\n"
+        "_switchComposerDraft('b', { fresh: false, fromStarted: true });\n"
+        "const inB = ta.value;\n"
+        "ta.value = 'for b'; autosizeComposer();\n"
+        "_switchComposerDraft('a', { fresh: false, fromStarted: true });\n"
+        "const backInA = ta.value;\n"
+        "_switchComposerDraft('b', { fresh: false, fromStarted: true });\n"
+        "console.log(JSON.stringify({ inB, backInA, backInB: ta.value }));\n"
+    )
+    assert res == {"inB": "", "backInA": "for a", "backInB": "for b"}
+
+
+def test_a_draft_typed_before_the_conversation_existed_moves_into_it():
+    res = _node(
+        "ta.value = 'first question'; autosizeComposer();\n"
+        "_switchComposerDraft('fresh', { fresh: true, fromStarted: false });\n"
+        "console.log(JSON.stringify({\n"
+        "  composer: ta.value, fresh: _readComposerDraft('fresh'), landing: _readComposerDraft(null) }));\n"
+    )
+    assert res == {"composer": "first question", "fresh": "first question", "landing": ""}
+
+
+def test_an_unsent_new_chat_comes_back_with_the_next_new_chat():
+    res = _node(
+        "_composerDraftOwner = 'empty';\n"
+        "ta.value = 'half a new question'; autosizeComposer();\n"
+        "_switchComposerDraft('started', { fresh: false, fromStarted: false });\n"
+        "const inStarted = ta.value;\n"
+        "_switchComposerDraft('next-new', { fresh: true, fromStarted: true });\n"
+        "console.log(JSON.stringify({ inStarted, inNextNew: ta.value, orphan: _readComposerDraft('empty') }));\n"
+    )
+    assert res == {"inStarted": "", "inNextNew": "half a new question", "orphan": ""}
 
 
 def test_storage_that_throws_never_breaks_the_composer():
@@ -178,7 +217,7 @@ def test_a_draft_typed_behind_a_refused_send_survives_the_sign_in_recovery():
 def test_the_draft_key_is_not_the_sign_in_stash():
     """Sharing the 401 key would restore the lost text twice: the stash
     merges what was already lost with what was typed."""
-    assert "`agnes-chat-composer:${currentUserEmail}`" in _draft_block()
+    assert "`agnes-chat-composer:${currentUserEmail}:`" in _draft_block()
     assert "agnes-chat-draft" not in _draft_block()
 
 

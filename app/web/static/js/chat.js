@@ -802,33 +802,56 @@ const currentUserEmail = document.body.dataset.userEmail || "";
 // in an empty/error state, which is acceptable and RBAC-safe.)
 let _initialSessionId = (document.body.dataset.initialSession || "").trim() || null;
 
-// TEAG-205: the composer's text is mirrored into this tab's sessionStorage on
-// every change, so a reload — or a sign-in round trip, or a detour to another
-// page and back — gives back what the reader was typing. One key per tab, not
-// per conversation: the composer keeps its text across conversation switches,
-// so its draft does too. Separate from the 401 stash below
-// (`agnes-chat-draft:<id>`), which also carries what was already lost and
-// would otherwise be restored twice. Keyed by the signed-in user as well, so a
-// sign-out and someone else's sign-in in the same tab starts with an empty box.
-const COMPOSER_DRAFT_KEY = `agnes-chat-composer:${currentUserEmail}`;
+const COMPOSER_DRAFT_PREFIX = `agnes-chat-composer:${currentUserEmail}:`;
+let _composerDraftOwner = _initialSessionId;
+let _freshSessionId = null;
+
+const _composerDraftKey = (chatId) => COMPOSER_DRAFT_PREFIX + (chatId || "new");
 
 /** Write `value` as this tab's composer draft; an empty value removes it. */
-function _saveComposerDraft(value) {
+function _saveComposerDraft(value, chatId = _composerDraftOwner) {
   try {
-    if (value && value.trim()) sessionStorage.setItem(COMPOSER_DRAFT_KEY, value);
-    else sessionStorage.removeItem(COMPOSER_DRAFT_KEY);
+    if (value && value.trim()) sessionStorage.setItem(_composerDraftKey(chatId), value);
+    else sessionStorage.removeItem(_composerDraftKey(chatId));
   } catch (_) {
     /* storage unavailable (private browsing, quota) — the draft lives on screen only */
   }
 }
 
 /** This tab's saved composer draft, or "" when there is none. */
-function _readComposerDraft() {
+function _readComposerDraft(chatId = _composerDraftOwner) {
   try {
-    return sessionStorage.getItem(COMPOSER_DRAFT_KEY) || "";
+    return sessionStorage.getItem(_composerDraftKey(chatId)) || "";
   } catch (_) {
     return "";
   }
+}
+
+function _moveComposerDraft(fromChatId, toChatId) {
+  const draft = _readComposerDraft(fromChatId);
+  _saveComposerDraft("", fromChatId);
+  if (draft) _saveComposerDraft(draft, toChatId);
+}
+
+function _switchComposerDraft(toChatId, { fresh, fromStarted }) {
+  const from = _composerDraftOwner;
+  if (from === toChatId) return;
+  _composerDraftOwner = toChatId;
+  if (fresh && !fromStarted) {
+    _moveComposerDraft(from, toChatId);
+    return;
+  }
+  const ta = $("chat-input");
+  if (fromStarted) {
+    if (ta) _saveComposerDraft(ta.value, from);
+  } else {
+    _moveComposerDraft(from, null);
+    if (ta) _saveComposerDraft(ta.value, null);
+  }
+  if (fresh) _moveComposerDraft(null, toChatId);
+  if (!ta) return;
+  ta.value = _readComposerDraft();
+  autosizeComposer();
 }
 
 // Gap C (TEAG-126, minimal): the composer refill a 401 mid-submit wrote is
@@ -7098,7 +7121,9 @@ async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null,
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
   if (dockVersion) _pendingDockVersion = { chatId: created.id, version: dockVersion };
+  _freshSessionId = created.id;
   openSession(created.id, created.ws_url);
+  _freshSessionId = null;
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;
   // …and show the landing NOW. The session has nothing in it by construction,
@@ -7906,6 +7931,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // and a reconnect of THIS one (currentChatId already equals chatId) keeps
   // spending the budget it is on.
   if (_switchingSession) _resetWsReconnect();
+  if (_switchingSession) _switchComposerDraft(chatId, { fresh: chatId === _freshSessionId, fromStarted: _sessionHasTurns });
   currentChatId = chatId;
   ChatAttachments.setChatId(currentChatId);
   _setAgentRefusal(false);
