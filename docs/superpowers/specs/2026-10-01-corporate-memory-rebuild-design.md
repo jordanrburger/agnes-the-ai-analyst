@@ -1230,5 +1230,5 @@ it is built, after M6's. None changes M6 PR 2 (#4084), M6 PR 4 (re-checks) or
 | M13 | Moving between scopes | Promotion through a generalising dialog with a private link back; share and unshare as `rescope`; the conflict card. | small |
 | M14 | Surfaces | **What Agnes remembers** at `/me/memories` (`/memory/items` redirects), `/api/me/memory/*`, `agnes memory notes …`, admin erase in the CLI, user docs. | none |
 
-M9 depends on M8; M10 on M6; M11 on M9 and M10; M12 and M13 on M11; M14 on M11
+M9 depends on M8; M10 on M6 and M9; M11 on M9 and M10; M12 and M13 on M11; M14 on M11
 and M13.
