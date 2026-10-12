@@ -392,7 +392,11 @@ ways they can run:
 
 - **Shared** — the queries run once for everyone, under an account your
   admin manages, and every reader sees the same numbers. Good for a team
-  dashboard.
+  dashboard. That account has to be able to read every table your queries
+  use. The account picker on the artifact's Data panel marks an account
+  that cannot, and switching to shared (or publishing a new version) with
+  it is refused and names the tables; an admin has to give the account
+  access to them.
 - **Per reader** — each query runs as the person reading, so everyone sees
   only the rows they are allowed to see. Good for a "my accounts" report.
   Publishing per-reader data needs an admin to approve you as a live-data
@@ -404,6 +408,18 @@ ways they can run:
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
 
+Per-reader data is the recommended mode, and a new report uses it unless you
+name an account for shared data that covers everyone the report is shared
+with. A report starts with live data off, so its numbers appear once its
+queries are published and a mode is chosen. Per-reader numbers are computed
+when a reader first opens the report: nothing runs when you publish. If the
+version's security check is still running, the page shows the data as held and
+loads the numbers by itself when the check passes. For shared data, the first
+run is queued as soon as the queries and settings are valid. A new version
+with unchanged queries keeps its numbers; with changed queries the numbers are
+computed again on the next open (per reader) or queued when you publish
+(shared).
+
 **Verified numbers.** A query can name an approved metric instead of
 carrying SQL of its own. {{ brand }} then writes the SQL from the metric's
 approved definition, and each number is marked *verified* only while the
@@ -412,7 +428,16 @@ enough. A number from your own SQL is never verified; if the approval is
 revoked or the metric changes, its rows are withheld until you publish a new
 version. Readers open *Check numbers* in the document menu to see, on a page
 the document's author cannot change, who approved the metric, how old the data
-is and when it expires. An approved metric is needed to publish one; ask the
+is and when it expires. This works the same in shared and per-reader reports:
+a number is verified because of how it is computed, not because of who looks.
+In a per-reader report each reader sees their own latest numbers on that
+page, and a number that has not been computed yet is shown as pending; open
+the document to run it. When a reader's access limits the rows or columns a
+calculation could read, the number is marked *Verified calculation · your
+data* (*Verified calculation · shared data* in a shared report): the right
+approved calculation ran, but it covers only the data that access permits.
+Numbers stored before this state existed need one refresh before they can
+show it. A number that reads a remote table stays unverified. An approved metric is needed to publish one; ask the
 metric's owner in the metric catalog. The owner can also let reports refresh
 that metric's numbers when someone opens a report (**Refresh when a reader opens
 a report** on the metric's page); only numbers from approved metrics that are
@@ -424,33 +449,46 @@ narrow its numbers: list the dimensions in `reader_filters` (and set
 metric's owner decides which of its approved dimensions readers may really
 filter by, on the metric's page, and can switch that off at any time. A
 reader's filter narrows what the entry already shows and can never widen it;
-a filter that matches nothing returns no rows. A filtered number in a shared
-report is verified like any other and can be inspected in *Check numbers*
-while it is kept; a number computed for one reader in a per-reader report
-stays unverified. From the command line use `agnes artifact query <id> <name>
+a filter that matches nothing returns no rows. A filtered number is verified
+like any other and can be inspected in *Check numbers* while it is kept; the
+filter a reader chose is shown separately from any limit their access puts on
+the data. From the command line use `agnes artifact query <id> <name>
 --filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
 
 A query can also name a certified query by its slug, with fixed parameters.
 It needs a current certification to publish, and its number is marked
-*verified* only while that certification stands, its daily check passes and
-the artifact's data runs under the account the query was certified as. If the
-artifact runs as a different account, such as a service account, the number is
-shown as unverified.
+*verified* only while that certification stands and its daily check passes.
+It does not matter which account runs it: a reader's own result need not equal
+the certified reference answer.
 
 **Report components.** When an assistant builds a report for you, it can use
 ready-made elements for live numbers: a KPI card with a target, a table, a
 chart and a provenance block. A KPI shows two separate things. *On track*,
 *At risk* or *Off track* is the author's own assessment of the number against
 a target the author chose. *Verified number*, *Not verified* or *Lapsed* is
-{{ brand }}'s statement about where the number comes from. A number is shown
+{{ brand }}'s statement about where the number comes from (*Verified
+calculation · your data* when the reader's access limits what it covered). A number is shown
 as *Unknown* rather than green whenever the data cannot support a status.
-Open *Check numbers* in the document menu to see the proof.
+Open *Check numbers* in the document menu to see the proof. For a number that
+is not verified, that page says why (the data is too old, it reads a remote
+table, it comes from the author's own SQL, or its approval was withdrawn) and
+what to do next: refresh the numbers, ask the author to change the report, or,
+when certification would help, choose **Request certification**. That opens a
+short form where you choose what the number should come from, an existing
+metric, a certified query or a new metric you describe. The report you came
+from is recorded with the request, and if someone already asked for the same
+thing your request is added to theirs as a vote.
+
+In a report built from the starter, key numbers sit in a grid that wraps on a
+narrow screen, and the kit keeps cards, tables and charts inside their
+container; a design system can restyle the grid and card sizes.
 
 A report can also offer filters, such as a region or a period. Choosing one
 re-runs the numbers it covers and shows what was applied; while it runs the
 cards say so instead of showing old numbers. A card the filter does not
-apply to says *Filter not applicable*, and a target that ignores the filter
-says so. *Reset* returns to the report as published, and *Check numbers*
+apply to says which restriction stops it: the metric's owner has switched that
+filter off, the number does not support that dimension, or the report does not
+offer that filter for it. A target that ignores the filter says so. *Reset* returns to the report as published, and *Check numbers*
 opens the proof of exactly the filtered result.
 
 **For authors: binding charts to their data.** For **Pick** and **Region**

@@ -6469,7 +6469,13 @@ def register_foundation_tools(
 
     @tool(read_only=False, idempotent=False)
     async def remember(
-        content: str, origin: str = "stated", reason: str = "", replaces: str = "", scope: str = "personal"
+        content: str,
+        origin: str = "stated",
+        reason: str = "",
+        replaces: str = "",
+        scope: str = "personal",
+        client: str = "",
+        client_session_id: str = "",
     ) -> dict:
         """Remember something the user told you: a note about them, or a fact for the whole organization.
 
@@ -6515,13 +6521,18 @@ def register_foundation_tools(
                 you were given) that this note supersedes (personal notes only). Approving the new
                 note retires that one.
             scope: ``personal`` (the default) or ``organization``.
+            client: From a laptop session only: ``claude_code`` or ``codex``, the client you run in.
+            client_session_id: From a laptop session only: the id of the session you run in, so the
+                note records where it came from. Leave both empty when you do not know them.
 
         Returns ``{"ok": true, "id", "status", "scope", "can_suggest", "replaces", "agent_id",
         "flags", "message"}`` (``message`` states the outcome in a sentence; ``flags`` lists the
         parts of the text that read as an order to the assistant rather than a fact; it is empty for
-        an ordinary note and never blocks it) or ``{"ok": false, "code"}``. It works only inside a
-        chat conversation on an instance where user memory is turned on: ``memory_unavailable``,
-        ``not_a_chat_session``, ``not_your_notebook``, ``chat_not_granted``,
+        an ordinary note and never blocks it) or ``{"ok": false, "code"}``. It works inside a chat
+        conversation, or from a laptop session (Claude Code, Codex) signed in with a personal access
+        token, on an instance where user memory is turned on: ``memory_unavailable``,
+        ``not_a_chat_session`` (neither a chat session nor a personal token), ``not_your_notebook``,
+        ``chat_not_granted``,
         ``memory_off_for_session`` (the user started this conversation without memory),
         ``memory_writes_disabled`` (the user turned their notebook off) and
         ``organization_scope_unavailable`` (sharing with everyone is not turned on here) mean the
@@ -6533,6 +6544,13 @@ def register_foundation_tools(
         The conversation, the user and the turn are taken from the caller's own session token, never
         from an argument. Its personal scope mirrors ``POST /api/v1/sessions/{id}/memories``; there,
         ``organization`` queues an unconfirmed suggestion because that route has no line.
+
+        From a laptop session there is no line either: call it only after the person answered yes to
+        "shall I remember this in Agnes?". A ``personal`` note is then saved at once (``status``
+        ``active``; the person takes it back with ``agnes memory notes remove <id>`` or on their notes
+        page) and an ``organization`` fact is queued for a reviewer (``status`` ``suggested``). Pass
+        ``client`` and ``client_session_id`` when you know them; they are refused when that session is
+        someone else's. It mirrors ``POST /api/me/memory/notes`` and ``agnes memory notes add|suggest``.
         """
         from app.chat import user_memory
 
@@ -6544,6 +6562,8 @@ def register_foundation_tools(
             reason=reason,
             replaces=replaces,
             scope=scope,
+            client=client,
+            client_session_id=client_session_id,
         )
 
     @tool(read_only=True)

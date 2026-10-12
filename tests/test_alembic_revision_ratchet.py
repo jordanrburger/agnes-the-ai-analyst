@@ -244,3 +244,13 @@ def test_a_repair_only_names_revisions_that_still_exist():
         "a repair may only reference revisions the current chain still has — "
         f"otherwise it strands the database it was meant to rescue: {missing}"
     )
+
+
+def test_a_renumbered_repair_file_never_shadows_a_cataloged_repair():
+    from src.db_pg import CATALOGED_REVISION_REPAIRS, RENUMBERED_REPAIRS_DIR, load_renumbered_revision_repairs
+
+    shadowed = sorted(set(load_renumbered_revision_repairs(RENUMBERED_REPAIRS_DIR)) & set(CATALOGED_REVISION_REPAIRS))
+    assert not shadowed, (
+        f"migrations/renumbered/ repeats keys CATALOGED_REVISION_REPAIRS already repairs: {shadowed}; "
+        "keep one repair per stranded id"
+    )

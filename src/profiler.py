@@ -23,6 +23,7 @@ import duckdb
 import yaml
 
 from src.db import _open_duckdb
+from src.profile_json import profile_json_safe
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -1218,7 +1219,7 @@ def profile_table(
 
     con.close()
 
-    return {
+    profile = {
         "table_id": table.id,
         "description": table.description,
         "primary_key": table.primary_key,
@@ -1240,6 +1241,7 @@ def profile_table(
         "columns": columns,
         "sample_rows": sample_rows,
     }
+    return profile_json_safe(profile)
 
 
 # ---------------------------------------------------------------------------

@@ -669,6 +669,19 @@ def test_fail_with_retry_requeues(repo):
     assert row["lease_token"] is None
 
 
+def test_retry_claim_and_completion_clear_the_previous_error(repo):
+    repo.enqueue("retry_clear_kind", {}, max_attempts=5)
+    first = repo.claim_next(kinds=["retry_clear_kind"], worker_id="w1")
+    repo.fail(first["id"], "w1", first["lease_token"], "boom", retry_in_seconds=0)
+    second = repo.claim_next(kinds=["retry_clear_kind"], worker_id="w1")
+    assert second["status"] == "running"
+    assert second["error"] is None
+    assert repo.complete(second["id"], "w1", second["lease_token"]) is True
+    row = repo.get(second["id"])
+    assert row["status"] == "done"
+    assert row["error"] is None
+
+
 def test_fail_at_max_attempts_finalizes(repo):
     repo.enqueue("fail_kind", {}, max_attempts=1)
     claimed = repo.claim_next(kinds=["fail_kind"], worker_id="w1")

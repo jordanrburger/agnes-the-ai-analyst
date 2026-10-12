@@ -1666,6 +1666,8 @@ class MemoryRow(BaseModel):
     replaces_id: str | None = None
     written_by_user_id: str | None = None
     shared_at: str | None = None
+    client: str | None = None
+    client_session_id: str | None = None
     flags: list[dict[str, Any]] = []
     in_budget: bool | None = None
 
@@ -1722,6 +1724,8 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
         "replaces_id": row.get("replaces_id"),
         "written_by_user_id": row.get("written_by_user_id"),
         "shared_at": str(row["shared_at"]) if row.get("shared_at") is not None else None,
+        "client": row.get("client"),
+        "client_session_id": row.get("client_session_id"),
         "flags": note_flags(row["content"]),
     }
     # Only meaningful for active rows — pending/archived memories never

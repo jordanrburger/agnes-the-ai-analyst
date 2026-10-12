@@ -1181,7 +1181,9 @@ def audit_repo() -> Any:
 
 # ops triad
 def table_registry_repo() -> Any:
-    return _build("table_registry")
+    from src.table_registry_read_scope import within_read_scope
+
+    return within_read_scope(_build("table_registry"))
 
 
 def sync_state_repo() -> Any:

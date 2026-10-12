@@ -415,6 +415,29 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
+    def evidence_summary(self, proposal_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        wanted = list(dict.fromkeys(proposal_ids))
+        summary: dict[str, dict[str, Any]] = {pid: {"evidence_count": 0, "signal_kinds": {}} for pid in wanted}
+        if not wanted:
+            return summary
+        evidence = self._evidence
+        stmt = (
+            sa.select(evidence.c.proposal_id, evidence.c.evidence_kind, evidence.c.signal_kind, sa.func.count())
+            .where(
+                evidence.c.proposal_id.in_(wanted),
+                evidence.c.withdrawn_at.is_(None),
+                evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+            )
+            .group_by(evidence.c.proposal_id, evidence.c.evidence_kind, evidence.c.signal_kind)
+        )
+        with self._engine.connect() as conn:
+            for proposal_id, evidence_kind, signal_kind, count in conn.execute(stmt):
+                entry = summary[proposal_id]
+                entry["evidence_count"] += count
+                kind = signal_kind or evidence_kind
+                entry["signal_kinds"][kind] = entry["signal_kinds"].get(kind, 0) + count
+        return summary
+
     def get(self, proposal_id: str) -> dict | None:
         with self._engine.connect() as conn:
             return self._get(conn, proposal_id)

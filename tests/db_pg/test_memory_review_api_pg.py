@@ -179,6 +179,38 @@ def test_a_proposal_shows_its_audience_hint_to_the_reviewer(api):
     assert listed[plain["id"]]["audience_hint"] is None
 
 
+def test_the_list_says_who_a_proposal_and_its_item_are_shared_with(api):
+    from src.repositories import resource_grants_repo, user_groups_repo
+
+    c, admin = api["client"], api["admin"]
+    proposal = api["propose"](domains=("md_finance",))
+    listed = {p["id"]: p for p in c.get("/api/memory/proposals", headers=admin).json()["proposals"]}[proposal["id"]]
+    assert listed["shared_with"] == {
+        "kind": "admins_only",
+        "groups": [],
+        "unshared_domains": ["md_finance"],
+        "narrowed_by": [],
+    }
+    assert listed["evidence_count"] == 1
+    assert listed["signal_kinds"] == {"signal": 1}
+
+    readers = user_groups_repo().create("Finance readers", created_by="admin1")
+    resource_grants_repo().create(readers["id"], "memory_domain", "md_finance", assigned_by="admin1")
+    item_id = api["approve"](("md_finance",))
+    item = {i["id"]: i for i in c.get("/api/memory/items", headers=admin).json()["items"]}[item_id]
+    assert item["shared_with"] == {
+        "kind": "groups",
+        "groups": ["Finance readers"],
+        "unshared_domains": [],
+        "narrowed_by": [],
+    }
+
+    resource_grants_repo().create(readers["id"], "memory_domain", "md_data", assigned_by="admin1", scope="everyone")
+    everyone = api["propose"](domains=("md_data",))
+    detail = c.get(f"/api/memory/proposals/{everyone['id']}", headers=admin).json()
+    assert detail["shared_with"]["kind"] == "everyone"
+
+
 def test_approving_creates_an_item_visible_in_the_item_list(api):
     proposal = api["propose"]()
     c = api["client"]
