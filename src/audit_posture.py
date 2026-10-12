@@ -312,7 +312,7 @@ POSTURE: dict[str, str] = {
     # SharePoint subtree sweep (2026-08-31 plan, Task 8) — admin "re-check
     # subtrees now" trigger. Same "handler writes nothing itself; fallback
     # middleware emits" posture as the acl-sync trigger right above.
-    "POST /api/admin/sharepoint/connections/{connection_id}/subtree-sweep": "sharepoint_acl.sweep_triggered",
+    "POST /api/admin/sharepoint/connections/{connection_id}/subtree-sweep": "sharepoint_acl.sweep_refused",
     # Standalone fact-graph trigger (build the graph over an already-indexed
     # corpus, no crawl required) — admin "run facts extraction now" trigger.
     # Same "handler writes nothing itself; fallback middleware emits"
@@ -1789,6 +1789,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/items/{item_id}": "memory.items_browse",
     "GET /api/memory/items/{item_id}/usage": "memory.items_browse",
     "GET /api/memory/open-questions": "memory.signals_browse",
+    "GET /api/memory/pipeline": "exempt:ui_support",
+    "GET /api/memory/impact": "exempt:ui_support",
     "GET /api/memory/checks": "memory_check.browse",
     "GET /api/memory/checks/{check_id}": "memory_check.browse",
     "GET /api/memory/received": "exempt:self",
@@ -1993,6 +1995,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/agents/requests": "exempt:ui_support",
     "GET /admin/improvement": "exempt:ui_support",
     "GET /admin/improvement/conflicts": "exempt:ui_support",
+    "GET /admin/improvement/health": "exempt:ui_support",
+    "GET /admin/improvement/impact": "exempt:ui_support",
     "GET /admin/improvement/items": "exempt:ui_support",
     "GET /admin/improvement/items/{item_id}": "exempt:ui_support",
     "GET /admin/improvement/proposals/{proposal_id}": "exempt:ui_support",
@@ -2558,6 +2562,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-collector": "job.run",
     "corporate-memory-improve": "job.run",
     "corporate-memory-check": "job.run",
+    "corporate-memory-recheck": "job.run",
     "jira-refresh": "job.run",
     "jira-org-refresh": "job.run",
     "ducklake-maintenance": "job.run",

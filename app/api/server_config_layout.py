@@ -775,6 +775,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many filtered runs one backing account or viewer may start per hour across all reports. 0 means no cap.",
     },
+    "artifacts.limits.viewer_results_per_query": {
+        "label": "Per-reader results kept per query",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many recent per-reader results of each query stay inspectable by id, 1 to 50.",
+    },
     "artifacts.limits.max_filtered_cache_bytes_per_artifact": {
         "label": "Filtered result cache per report",
         "area": "server",
@@ -2595,6 +2602,20 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "Seconds a stopping server lets running calls finish before ending them.",
     },
+    "voice.context_turns": {
+        "label": "Chat messages a call hears about",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "How many of the latest messages of an open chat the voice agent is told about when you call from that chat.",
+    },
+    "voice.context_max_chars": {
+        "label": "Characters of chat a call hears about",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "The most chat text, in characters, the voice agent is given when you call from an open chat. Older messages are dropped first.",
+    },
     "agents.run_start_deadline_seconds": {
         "label": "Start a queued agent run within",
         "area": "server",
@@ -2833,6 +2854,23 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many attempts of one proposal's memory check run at the same time. The check runner may hold "
         "this many chat sessions at once. Between 1 and 16.",
+    },
+    "corporate_memory_v2.recheck_interval_days": {
+        "label": "Re-check memory items every",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Days between re-runs of each memory item's checks, within the daily check budget. A check that "
+        "stops passing opens a proposal to update the item. 0 re-checks only when one is requested. Between 0 and "
+        "365.",
+    },
+    "corporate_memory_v2.stale_after_days": {
+        "label": "Propose retiring unused items after",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Days without use and without a passing re-check before an item is proposed for retirement. A "
+        "person decides each proposal. 0 never proposes it. Between 0 and 3650.",
     },
     "voice.switchboard_number": {
         "label": "Switchboard number",

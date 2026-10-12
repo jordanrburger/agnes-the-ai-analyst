@@ -1,0 +1,3 @@
+### Added
+
+- A voice call started from the Call button of an open chat now belongs to that chat: the voice agent hears the chat's recent messages, the call transcript is written into the same chat, the chat shows it right after hang-up, and the next typed message continues from the call. Calls from the Agents page, an empty chat and by phone keep creating their own chat. New settings `voice.context_turns` and `voice.context_max_chars` bound the chat history given to the voice agent. `POST /api/v1/agents/{slug}/voice/ticket` accepts an optional `chat_session_id` and answers `404 chat_session_not_found` or `409 chat_session_agent_mismatch`.

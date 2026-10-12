@@ -57,6 +57,7 @@ reason. The list is meant to stay around five entries.
 | Pick one item from a vertical list beside its detail                   | `ChoiceList`                                                                                         |
 | Rows edited in place and saved together                                | `EditableRows`                                                                                       |
 | Related records (rows, chips or inline)                                | `RelatedList`                                                                                        |
+| A row's title cell: the link, an optional badge, one line of its text  | `TitleCell`                                                                                          |
 
 ### Search and filters
 

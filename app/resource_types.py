@@ -1415,7 +1415,8 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         display_name="Agents",
         description=(
             "An assistant composed in the Agent builder. Grant a group access "
-            "so its members can use the agent, on its owner's access. Owners "
+            "so its members can use the agent with their own access, limited to "
+            "the agent's. Owners "
             "share their own agents from the Agents page; each new group waits "
             "for an admin's approval on Content → Agents."
         ),
