@@ -571,13 +571,12 @@ def _corporate_memory_improve_schedule() -> "str | None":
 
 def _corporate_memory_check_schedule() -> "str | None":
     try:
-        from app.instance_config import get_memory_config
         from src.repositories import use_pg
 
-        if not use_pg() or get_memory_config() is None:
+        if not use_pg():
             return None
     except Exception:
-        logger.exception("scheduler: could not read corporate memory config; no corporate-memory-check row")
+        logger.exception("scheduler: could not tell the app-state backend; no corporate-memory-check row")
         return None
     return _seconds_to_schedule(600)
 

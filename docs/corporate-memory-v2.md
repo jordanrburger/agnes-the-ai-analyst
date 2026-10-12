@@ -705,7 +705,10 @@ criterion 9's five-minute target needs.
 ### The job and re-queues
 
 `corporate-memory-check` runs every 10 minutes on processes that run chat
-(`all` and the gateway role), on the agent lane, one run at a time: a run that
+(`all` and the gateway role), on the agent lane, one run at a time. The
+scheduler registers it whenever the backend is Postgres and the job reads the
+switch itself, answering `skipped` while memory is off, so turning memory on
+needs no scheduler restart. A run that
 starts while another holds the instance-wide lock ends at once with
 `another check run is in progress`. A run first resumes any evaluation left
 running and claims new proposals only when there is none. `POST /api/jobs` accepts it on role-split
@@ -982,13 +985,12 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 
 ### Operator steps after the settings
 
-1. **Restart the scheduler process once.** The settings themselves are live: every request and every job reads them on each call. What is not live is the scheduler's own job list, which it builds at start-up. Two rows are added there only when their feature is on at that moment:
+1. **Restart the scheduler process once, if session analysis was off.** The settings themselves are live: every request and every job reads them on each call. What is not live is the scheduler's own job list, which it builds at start-up. One row is added there only when its feature is on at that moment:
    - `session-facets`: session analysis. `config/instance.yaml.example` documents this under `session_analysis.interval`.
-   - `corporate-memory-check`: M4's memory checks, every 10 minutes.
 
-   Without a restart, those two jobs never run on schedule. The `corporate-memory-improve` job is enqueued by session analysis and capture, not by a schedule row. The `corporate-memory-recheck` row is registered whenever the backend is Postgres and reads the switch itself, so it needs no restart.
+   Without a restart, that job never runs on schedule. The `corporate-memory-check` and `corporate-memory-recheck` rows are registered whenever the backend is Postgres and read the switch themselves, so they need no restart.
 
-   **Verify they started:** open `/admin/improvement/health` → *Runs*, or run `agnes admin memory pipeline --json`. Within an hour `session-facets` has a recent run, and within 10 minutes `corporate-memory-check` does. If a restart is not possible right away, "Run now" on `/admin/session-analysis` starts one session-analysis pass, but the checks still wait for the restart.
+   **Verify they started:** open `/admin/improvement/health` → *Runs*, or run `agnes admin memory pipeline --json`. Within an hour `session-facets` has a recent run, and within 10 minutes `corporate-memory-check` does. If a restart is not possible right away, "Run now" on `/admin/session-analysis` starts one session-analysis pass.
 2. **Create memory domains** in `/admin/corporate-memory`. At least one is shared with **Everyone**, because a memory check runs only on everyone-addressed proposals and sees everyone's domains (spec rows 21 and 32). Share the group domains with their groups.
 3. **Name curators** in `/admin/access`: grant `memory_domain_curation` on a domain to the people who review it.
 4. **Kai notes** (instances with a Keboola connection only). In `/admin/semantic-layer`, make sure a Keboola Metastore semantic source with a `connection_id` is enabled. Its sweep imports approved Kai notes (M5b). Without one, the source is absent, not failing.
