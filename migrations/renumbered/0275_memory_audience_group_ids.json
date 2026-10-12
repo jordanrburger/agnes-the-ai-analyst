@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0273_memory_rechecks"
+    "0273_memory_rechecks",
+    "0274_agent_memory_client_session"
   ],
-  "stamp": "0274_memory_audience_group_ids"
+  "stamp": "0276_memory_audience_group_ids"
 }
