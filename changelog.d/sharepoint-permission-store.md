@@ -1,0 +1,20 @@
+### Added
+- **SharePoint document permissions are now read, not yet used.** *Read permissions now* on a SharePoint
+  connection's card (or `agnes admin sharepoint access walk <connection>`) walks every library its scopes cover,
+  reads who may open each folder and file with its own permissions, and links every held document to the
+  permissions that apply to it. Members of Entra groups, owners of Microsoft 365 groups and SharePoint site groups
+  are kept as membership snapshots of everyone who signs in through the Microsoft SSO sign-in, renewed in the
+  background once a walk has run. A *Document permissions* panel (and `agnes admin sharepoint access status`) shows
+  walks, ignored permission entries, documents with redeemed organization links, membership snapshots and readiness
+  for the `document` read model; *Check consent* (`agnes admin sharepoint access consent-check`) tests the
+  read-only Microsoft consent the feature needs. Nothing runs until an admin starts a walk, and who can read what
+  does not change in this release.
+- New `sharepoint.access` settings: `rate_limit_ru_per_minute`, `refresh_interval_hours`, `max_age_hours`.
+- `agnes admin relink-identity <email>` (`POST /api/users/{user_id}/identity-relink`) removes a person's linked SSO
+  identity and SharePoint membership snapshot, so their next sign-in links the identity it asserts.
+
+### Changed
+- A sign-in through the SSO provider from another tenant than the one an account is linked to is now refused with
+  `sso_identity_conflict` instead of silently replacing the link; an admin relinks it. Moving the SSO sign-in to
+  another tenant therefore needs a relink of every person who signed in before. Moving it to another protocol (for
+  example from Okta to Entra) still replaces the link at the next sign-in.

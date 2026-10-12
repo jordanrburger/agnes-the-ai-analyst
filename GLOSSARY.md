@@ -243,13 +243,21 @@ _Avoid_: Permission model, access mode, ACL mode
 Whether a Document came from SharePoint or not. It is fixed by where the Document came from and never by the Collection it later sits in, so moving a Document out of its Collection does not make it an ordinary one. A Document that cannot be shown to have a non-SharePoint origin is treated as coming from SharePoint.
 _Avoid_: Source type, SharePoint flag, SharePoint-backed
 
-**ACL Set** _(not built yet)_:
+**ACL Set**:
 The list of people and groups SharePoint lets open a Document, read from the nearest folder or file above it that has its own permissions. Documents that inherit their permissions share one ACL Set.
 _Avoid_: Permission set, access list, ACL (unqualified)
 
-**ACL Binding** _(not built yet)_:
+**ACL Binding**:
 The link from one Document to the ACL Set that applies to it. A Document with no current ACL Binding is hidden from everyone while the Document model is on.
 _Avoid_: Binding (unqualified, it also means a person's linked Entra identity), permission link
+
+**Permission Walk**:
+One full listing of a SharePoint library that finds every folder and file with its own permissions, reads their ACL Sets and links every held Document to its ACL Set. An admin starts it.
+_Avoid_: ACL sync, crawl (a crawl reads content), sweep
+
+**Membership Snapshot**:
+The last complete copy of what a person is a member of for SharePoint access: their Entra groups, the Microsoft 365 groups they own and whether their account is enabled, kept per person, plus the members of each SharePoint site group, kept per group. A failed refresh keeps the last complete copy.
+_Avoid_: Group sync (that is the sign-in group sync), membership cache
 
 ## Store
 
