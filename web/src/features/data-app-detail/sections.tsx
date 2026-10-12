@@ -556,7 +556,11 @@ function DataTablesSection({ api, app }: { api: ApiClient; app: DataAppDetail })
 
   const columns: Column<DataAppTable>[] = [
     { id: 'table', header: 'Table', cell: (t) => <code>{t.table_name}</code> },
-    { id: 'columns', header: 'Columns', cell: (t) => (t.columns || []).join(', ') },
+    {
+      id: 'columns',
+      header: 'Columns',
+      cell: (t) => (t.columns || []).map((c) => c.name).join(', '),
+    },
     { id: 'rows', header: 'Rows', className: 'num', cell: (t) => t.row_count },
   ]
 

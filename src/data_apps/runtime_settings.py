@@ -6,6 +6,9 @@ import re
 
 VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 PLATFORM_PREFIX = "AGNES_"
+RESERVED_EXACT_NAMES = frozenset(
+    {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"}
+)
 
 MAX_ENV_VARS = 64
 MAX_ENV_VALUE_BYTES = 2048
@@ -24,7 +27,7 @@ class SettingsError(Exception):
 def check_var_name(name: str, kind: str) -> str | None:
     if not VAR_NAME_RE.match(name):
         return f"invalid_{kind}_name"
-    if name.upper().startswith(PLATFORM_PREFIX):
+    if name.upper().startswith(PLATFORM_PREFIX) or name in RESERVED_EXACT_NAMES:
         return f"reserved_{kind}_name"
     return None
 

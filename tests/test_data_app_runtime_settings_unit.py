@@ -27,6 +27,11 @@ class TestVarNames:
             "AGNES_DATA_IDENTITY",
             "AGNES_X",
             "agnes_x",
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "ALL_PROXY",
+            "NO_PROXY",
+            "https_proxy",
         ],
     )
     def test_rejects_platform_namespace(self, name):

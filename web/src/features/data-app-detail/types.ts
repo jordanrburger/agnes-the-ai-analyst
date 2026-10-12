@@ -24,7 +24,7 @@ export interface DataAppReadiness {
 export interface DataAppTable {
   id: string
   table_name: string
-  columns: string[]
+  columns: { name: string; type: string }[]
   row_count: number
   size_bytes: number
 }

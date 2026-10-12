@@ -4299,31 +4299,10 @@ async def _consume_turn(
         frame = {
             "type": "tool_result",
             "id": block.tool_use_id,
-            # Dedicated pairing key: the manager's frame envelope
-            # (frame_seq.stamp_frame) OVERWRITES ``id`` with
-            # ``chat_id:seq`` before fan-out, so the UI can never pair
-            # tool_call↔tool_result via ``id`` — every tool block was
-            # stuck on "running…" forever. ``tool_use_id`` survives the
-            # stamp untouched.
             "tool_use_id": block.tool_use_id,
-            # The tool NAME, same value as the paired tool_call's `tool`
-            # (the id lives in `tool_use_id`, above). Left out when this
-            # process never saw the call, never filled with the id.
             "tool": tool_names_by_id.get(block.tool_use_id),
             "result": result,
-            # Pairing clock for the manager's `chat.tool_call` duration:
-            # the difference between this and the call frame's stamp is
-            # the tool's real wall time, measured HERE where both frames
-            # are born, so nothing the manager does in between (a slow
-            # sink, a busy pump) can leak into it. Monotonic, this
-            # process only — meaningless on its own, never compared
-            # across processes.
             "emitted_at": time.monotonic(),
-            # The SDK already knows whether the tool failed; forwarding it
-            # spares the client a guess. Without this the UI fell back to
-            # sniffing the payload for a leading "error"/"traceback", so a
-            # real failure whose text starts anywhere else ("Catalog Error:
-            # Table … does not exist") rendered with a success tick.
             "is_error": bool(getattr(block, "is_error", False)),
         }
         if frame["tool"] is None:
