@@ -248,7 +248,7 @@ class CorpusFilesRepository:
         readable = _readable_ids(scope)
         return {r[0]: int(r[1]) for r in rows if readable is None or r[0] in readable}
 
-    def search_across_corpora(self, q: str, *, limit: int = 50) -> list[dict[str, Any]]:
+    def search_across_corpora(self, q: str, *, limit: int = 50, scope: ReadScope | None = None) -> list[dict[str, Any]]:
         """Files across EVERY corpus whose filename or path matches ``q``.
 
         The bounded, on-demand counterpart to the admin ``/access`` overview
@@ -272,7 +272,9 @@ class CorpusFilesRepository:
             "ORDER BY LOWER(filename) ASC, id ASC LIMIT ?",
             [pattern, pattern, limit],
         ).fetchall()
-        return [self._decode_row(dict(zip(self._COLS, r))) for r in rows]
+        files = [self._decode_row(dict(zip(self._COLS, r))) for r in rows]
+        readable = _readable_ids(scope)
+        return files if readable is None else [f for f in files if f["corpus_id"] in readable]
 
     def match_filenames(
         self,

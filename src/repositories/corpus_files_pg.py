@@ -283,21 +283,22 @@ class CorpusFilesPgRepository:
             ).all()
         return {r[0]: int(r[1]) for r in rows}
 
-    def search_across_corpora(self, q: str, *, limit: int = 50) -> list[dict[str, Any]]:
+    def search_across_corpora(self, q: str, *, limit: int = 50, scope: ReadScope | None = None) -> list[dict[str, Any]]:
         """Mirrors the DuckDB sibling — see its docstring."""
         q_norm = (q or "").strip()
         if not q_norm:
             return []
         pattern = f"%{self._escape_like(q_norm)}%"
+        source_sql, params = self._source(scope)
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT * FROM corpus_files "
+                        f"SELECT * FROM {source_sql} "
                         "WHERE LOWER(filename) LIKE LOWER(:q) ESCAPE '\\' OR LOWER(path) LIKE LOWER(:q) ESCAPE '\\' "
                         "ORDER BY LOWER(filename) ASC, id ASC LIMIT :limit"
                     ),
-                    {"q": pattern, "limit": limit},
+                    {**params, "q": pattern, "limit": limit},
                 )
                 .mappings()
                 .all()
