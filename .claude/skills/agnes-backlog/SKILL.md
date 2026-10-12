@@ -652,7 +652,23 @@ gh search prs    --repo "$R" --created ">=<run start>" --limit 10 --json number,
 # 1. A private temp dir for the texts
 D=$(mktemp -d -t agnes-backlog-write.XXXXXX) && chmod 700 "$D"
 
-# 2. Parent first, with "#<new 1>", "#<new 2>" ... placeholders in its sweep table
+# Print ONLY the block for the approved shape (Step 6), and give every issue
+# the type approved for it in Step 8 (Bug, Feature or Task); <Type> below is
+# that value, never a default.
+
+# 2a. Shape "one issue" (also "one issue fixing the root"): file it, then go to 5
+cat > "$D/title" <<'AGNES_TITLE'
+<issue title>
+AGNES_TITLE
+cat > "$D/body" <<'AGNES_BODY'
+<full Markdown of the issue>
+AGNES_BODY
+jq -n --rawfile title "$D/title" --rawfile body "$D/body" \
+  '{title: ($title|rtrimstr("\n")), body: $body, type: "<Type>", labels: ["<existing label>"]}' \
+  | gh api "repos/$R/issues" --input - --jq '"\(.number) \(.node_id)"' > "$D/issue"
+read -r ISSUE ISSUE_NODE < "$D/issue"
+
+# 2b. Shape "parent with sub-issues": parent first, with "#<new 1>", "#<new 2>" ... placeholders in its sweep table
 cat > "$D/title" <<'AGNES_TITLE'
 <parent title>
 AGNES_TITLE
@@ -660,11 +676,11 @@ cat > "$D/body" <<'AGNES_BODY'
 <full Markdown of the parent, sub-issue cells written as #<new 1>, #<new 2>>
 AGNES_BODY
 jq -n --rawfile title "$D/title" --rawfile body "$D/body" \
-  '{title: ($title|rtrimstr("\n")), body: $body, type: "Bug", labels: ["<existing label>"]}' \
+  '{title: ($title|rtrimstr("\n")), body: $body, type: "<Type>", labels: ["<existing label>"]}' \
   | gh api "repos/$R/issues" --input - --jq '"\(.number) \(.node_id)"' > "$D/parent"
 read -r PARENT PARENT_NODE < "$D/parent"
 
-# 3. Each child (repeat per sub-issue); "#<parent>" in its body becomes the real number
+# 3. (shape 2b only) Each child (repeat per sub-issue); "#<parent>" in its body becomes the real number
 cat > "$D/title" <<'AGNES_TITLE'
 <child 1 title>
 AGNES_TITLE
@@ -672,30 +688,31 @@ cat > "$D/body" <<'AGNES_BODY'
 <full Markdown of child 1, referring to its parent as #<parent>>
 AGNES_BODY
 jq -n --rawfile title "$D/title" --rawfile body "$D/body" --arg p "$PARENT" \
-  '{title: ($title|rtrimstr("\n")), body: ($body|gsub("#<parent>"; "#" + $p)), type: "Bug", labels: ["<existing label>"]}' \
+  '{title: ($title|rtrimstr("\n")), body: ($body|gsub("#<parent>"; "#" + $p)), type: "<Type>", labels: ["<existing label>"]}' \
   | gh api "repos/$R/issues" --input - --jq '"\(.number) \(.id) \(.node_id)"' > "$D/child1"
 read -r CHILD1 CHILD1_ID CHILD1_NODE < "$D/child1"
 # attach it (REST wants the child's numeric id, not its number)
 jq -n --argjson id "$CHILD1_ID" '{sub_issue_id: $id}' \
   | gh api "repos/$R/issues/$PARENT/sub_issues" --input -
 
-# 4. Update the parent once, with the real sub-issue numbers (an issue this run created)
+# 4. (shape 2b only) Update the parent once, with the real sub-issue numbers (an issue this run created)
 gh api "repos/$R/issues/$PARENT" --jq .body > "$D/parent-body"
 jq -n --rawfile body "$D/parent-body" --arg c1 "$CHILD1" \
   '{body: ($body | rtrimstr("\n") | gsub("#<new 1>"; "#" + $c1))}' \
   | gh api -X PATCH "repos/$R/issues/$PARENT" --input -
 
-# 5. Priority / Effort per issue, with the field and option ids resolved above
+# 5. Priority / Effort for every created issue ($ISSUE_NODE, $PARENT_NODE, each
+#    child's node id), with the field and option ids resolved above
 cat > "$D/why" <<'AGNES_WHY'
 <one-line rationale>
 AGNES_WHY
-jq -n --rawfile r "$D/why" --arg i "$PARENT_NODE" --arg f "<Priority field id>" --arg o "<option id>" \
+jq -n --rawfile r "$D/why" --arg i "<node id of the issue>" --arg f "<Priority field id>" --arg o "<option id>" \
   '{query: "mutation($i:ID!,$f:ID!,$o:ID!,$r:String){setIssueFieldValue(input:{issueId:$i,issueFields:[{fieldId:$f,singleSelectOptionId:$o,rationale:$r}]}){clientMutationId}}",
     variables: {i: $i, f: $f, o: $o, r: ($r|rtrimstr("\n"))}}' \
   | gh api graphql --input -
 
 # 6. Assign the person who will work on it (team rule: assign yourself before starting)
-gh issue edit "$PARENT" --repo "$R" --add-assignee @me
+gh issue edit "<number of the issue the person will work on>" --repo "$R" --add-assignee @me
 
 # 7. Approved comments on existing issues: body on stdin
 gh issue comment <n> --repo "$R" --body-file - <<'AGNES_COMMENT'
