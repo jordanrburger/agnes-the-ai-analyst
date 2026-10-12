@@ -88,6 +88,8 @@ waits for a person until an admin opts in to `auto`.
 Four more keys, `check_daily_budget_usd`, `check_runs_per_arm`,
 `check_margin` and `check_parallel_attempts`, tune the memory checks; they are described under
 [Memory checks](#memory-checks-m4) and in `CONFIGURATION.md`.
+`model` picks the memory pipeline's model; see
+[The improvement agent](#the-improvement-agent).
 
 ## Who can decide a proposal
 
@@ -153,13 +155,23 @@ server-side.
 An hourly job, `corporate-memory-improve`, turns memory signals into proposals
 in the review queue. It runs only when `corporate_memory_v2` and
 `session_analysis` are both on and the instance runs Postgres; on any other
-instance it reports `skipped` with the reason. A tick has a 240-second budget
-and builds its model client exactly as session analysis does: when the
-instance has an `ai:` block, that block is used with its model replaced by
-`session_analysis.model` if one is set; without an `ai:` block the client falls
-back to the environment credentials (`ANTHROPIC_API_KEY`, `LLM_API_KEY`, or the
-Vertex project) with the default model, and `session_analysis.model` does not
-apply.
+instance it reports `skipped` with the reason. A tick has a 240-second budget.
+
+The improvement agent, the signal pass that drafts each signal and the drafting
+of memory checks share one model, `corporate_memory_v2.model`, editable in
+`/admin/server-config` and read on every run. The client is the instance's
+`ai:` block with that model in place, or the environment credentials
+(`ANTHROPIC_API_KEY`, `LLM_API_KEY`, or the Vertex project) when there is no
+`ai:` block. Left blank, it is `claude-haiku-5-5` on Anthropic and Vertex, the
+model every criterion-2 corpus run was measured on. If the provider reports
+that model not found or not permitted (a Vertex project that hasn't enabled
+Haiku 5.5, for instance), the run falls back to `session_analysis.model`, then
+`ai.model`, and logs a warning. With an OpenAI-compatible provider, a blank key
+keeps using `session_analysis.model`, then `ai.model`. Session facet extraction
+itself stays on `session_analysis.model`, so an instance that pinned
+`claude-haiku-4-5` there keeps it for facets while memory moves to Haiku 5.5;
+set `corporate_memory_v2.model: claude-haiku-4-5-20251001` to keep memory on
+4.5 too. The routing table is in `docs/llm-routing.md`.
 
 It reads only `memory_signals` — the lessons session analysis already
 extracted — never conversation transcripts. Signals are handled one

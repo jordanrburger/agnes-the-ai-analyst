@@ -56,7 +56,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--database-url", default=None, help="a local database whose name ends in _bench; required unless --rescore"
     )
-    parser.add_argument("--model", default="claude-haiku-5-5", help="model for facets, the signal pass and the agent")
+    parser.add_argument("--model", default="claude-haiku-5-5", help="model for the signal pass and the agent")
+    parser.add_argument("--facets-model", default=None, help="model for facet extraction; default: --model")
     parser.add_argument("--judge-model", default="claude-opus-5-5", help="model that matches proposals to lessons")
     parser.add_argument("--max-usd", type=float, default=15.0, help="stop before the next conversation past this")
     parser.add_argument("--run-dir", type=Path, default=None, help="default: .bench-runs/corpus/<UTC time>")
@@ -184,7 +185,15 @@ class _Spend:
         return self.ledger.total_usd >= self.max_usd
 
 
-def _capture(corpus: Corpus, extractor: Any, model: str, spend: _Spend, limit: int | None) -> dict[str, dict]:
+def _capture(
+    corpus: Corpus,
+    facets_extractor: Any,
+    facets_model: str,
+    extractor: Any,
+    model: str,
+    spend: _Spend,
+    limit: int | None,
+) -> dict[str, dict]:
     from services.session_processors.facets import record_from_turns
     from src.corporate_memory.capture import capture_memory_signals
     from src.session_analysis.extract import FacetExtractionError, extract_facets
@@ -199,7 +208,7 @@ def _capture(corpus: Corpus, extractor: Any, model: str, spend: _Spend, limit: i
             break
         record = record_from_turns(conversation.turns, thread_id=conversation.id, user_id=_user_id(conversation.author))
         try:
-            facets = extract_facets(record, extractor, model=model, knowledge_signals=True)
+            facets = extract_facets(record, facets_extractor, model=facets_model, knowledge_signals=True)
         except FacetExtractionError as exc:
             captured[conversation.id] = {"error": str(exc), "refs": [], "status": "facet_error"}
             continue
@@ -359,7 +368,8 @@ def _markdown(report: Report, costs: dict, diagnostics: dict, meta: dict) -> str
     lines = [
         "# Labelled corpus run",
         "",
-        f"- Run: {meta['started_at']}, model `{meta['model']}`, judge `{meta['judge_model']}`",
+        f"- Run: {meta['started_at']}, model `{meta['model']}`, facets `{meta.get('facets_model', meta['model'])}`, "
+        f"judge `{meta['judge_model']}`",
         f"- Conversations analysed: {meta['analysed']} of {meta['total']}; proposals: {report.proposals}",
         f"- **Result: {_verdict(report)}**",
         f"- Judge failures (scored as unmatched; fix with matches-override.json): {len(meta.get('judge_errors') or {})}",
@@ -485,10 +495,12 @@ def run(args: argparse.Namespace) -> int:
     ledger = cost.install()
     spend = _Spend(ledger, args.max_usd)
     extractor = create_extractor_from_env_or_config(None, model=args.model)
+    facets_model = args.facets_model or args.model
+    facets_extractor = create_extractor_from_env_or_config(None, model=facets_model)
     judge = create_extractor_from_env_or_config(None, model=args.judge_model)
 
     _, seeded = _seed(corpus)
-    captured = _capture(corpus, extractor, args.model, spend, args.limit)
+    captured = _capture(corpus, facets_extractor, facets_model, extractor, args.model, spend, args.limit)
     improvement_runs, improvement_stopped = _improve(extractor, spend)
     analysed = set(captured)
     proposals = _proposals(seeded, analysed)
@@ -512,6 +524,7 @@ def run(args: argparse.Namespace) -> int:
         "meta": {
             "started_at": started.isoformat(),
             "model": args.model,
+            "facets_model": facets_model,
             "judge_model": args.judge_model,
             "analysed": len(analysed),
             "total": len(corpus.conversations),

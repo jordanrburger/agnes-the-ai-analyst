@@ -202,6 +202,8 @@ export function inUse(key: string, view: SettingsView): string | undefined {
       return `The default AI model (${text(view('ai.model')) || BUILT_IN_MODEL})`
     case 'extraction.facts.model':
       return BUILT_IN_MODEL
+    case 'corporate_memory_v2.model':
+      return 'claude-haiku-5-5 (built-in default for memory)'
     case 'auth.allowed_domain':
       return 'Any domain'
     case 'instance.name':
