@@ -526,12 +526,15 @@ cat > "$RUN/drafts/title-1.txt" <<'AGNES_TITLE'
 <title>
 AGNES_TITLE
 python scripts/backlog/lint_issue.py --rules .github/backlog/rules.yml \
-  --kind bug --title-file "$RUN/drafts/title-1.txt" --body "$RUN/drafts/issue-1.md"   # flag names per #4149
+  --allowed-labels .github/backlog/labels.yml --kind bug \
+  --title "$(cat "$RUN/drafts/title-1.txt")" --body-file "$RUN/drafts/issue-1.md"
 ```
 
-The script's interface is defined by #4149; pass the title through a file or
-stdin, never as a literal argument (hard rule 9). If the lint script does not
-exist yet (#4149), go through the rules by hand.
+The lint (#4149) reads the body from a file but takes the title as an
+argument. This is the one local exception to hard rule 9: the title is already
+checked against C11 (no credentials or personal data) and the command runs
+only on this machine; a `--title-file` flag is tracked in #4220. If the lint
+script does not exist yet (#4149), go through the rules by hand.
 If `rules.yml` does not exist yet either (#4146), check the draft against its
 template in Step 7 instead: every section present, ACs in WHEN/IF ... SHALL
 form, a `path:line` for every code claim, the title at most 72 characters, the
