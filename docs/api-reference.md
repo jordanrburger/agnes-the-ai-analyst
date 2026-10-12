@@ -7525,7 +7525,7 @@ among the window's proposals), `share_verified` (verified ÷ checked by their
 memory checks), `items_delivered`, `conversations_attributed` and
 `attributed_success_rate`, a `comparison` with conversations that used no
 item (`basis` is `same_topics` when topic clustering has an active run, else
-`all_conversations`) and up to 20 `topics` with both counts. A share is `null`
+`all_conversations`) and every `topic` with an attributed conversation, with both counts. A share is `null`
 when there is nothing to divide. Both are Postgres-only: the typed `501` on
 the DuckDB app-state backend.
 

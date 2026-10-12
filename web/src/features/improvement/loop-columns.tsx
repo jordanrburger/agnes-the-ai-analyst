@@ -9,12 +9,18 @@ export function windowSearch(raw: Record<string, unknown>): { days?: number } {
   return WINDOWS.some((w) => w === days) ? { days } : {}
 }
 
-export function windowTabs(path: string, fallback: number): ViewTab[] {
-  return WINDOWS.map((days) => ({
-    id: String(days),
-    label: `${days} days`,
-    href: days === fallback ? path : `${path}?days=${days}`,
-  }))
+export function windowTabs(
+  path: string,
+  fallback: number,
+  keep: Record<string, string | undefined> = {},
+): ViewTab[] {
+  return WINDOWS.map((days) => {
+    const params = new URLSearchParams()
+    if (days !== fallback) params.set('days', String(days))
+    for (const [key, value] of Object.entries(keep)) if (value) params.set(key, value)
+    const query = params.toString()
+    return { id: String(days), label: `${days} days`, href: query ? `${path}?${query}` : path }
+  })
 }
 
 export function percent(value: number | null | undefined): string {

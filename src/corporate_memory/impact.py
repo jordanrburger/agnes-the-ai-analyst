@@ -8,7 +8,6 @@ from src.repositories import improvement_proposals_repo, memory_items_repo, sess
 CORPUS = "chat"
 BASIS_SAME_TOPICS = "same_topics"
 BASIS_ALL = "all_conversations"
-MAX_TOPICS = 20
 
 
 def _rate(rows: Sequence[dict]) -> float | None:
@@ -59,7 +58,7 @@ def _topics(rows: Sequence[dict], run_id: str | None) -> list[dict]:
         entry[f"{prefix}_succeeded"] += 1 if row["task_succeeded"] else 0
     ranked = [t for t in by_topic.values() if t["attributed"]]
     ranked.sort(key=lambda t: (-t["attributed"], t["topic_id"]))
-    return ranked[:MAX_TOPICS]
+    return ranked
 
 
 def compute_impact(days: int, now: datetime) -> dict:

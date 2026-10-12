@@ -54,7 +54,7 @@ function ImpactRoute() {
       tabs={<SectionTabs items={improvementTabs(bootstrap, IMPACT_PATH)} />}
       views={
         <ViewTabs
-          views={windowTabs(IMPACT_PATH, DEFAULT_DAYS)}
+          views={windowTabs(IMPACT_PATH, DEFAULT_DAYS, { q: search.q })}
           activeId={String(days)}
           onSelect={(id) =>
             void navigate({
