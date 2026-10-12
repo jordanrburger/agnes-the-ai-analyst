@@ -1,7 +1,7 @@
 """sharepoint read foundation: corpus_files.sp_origin and the sp_content_dependencies store
 
 Revision ID: 0274_sharepoint_read_foundation
-Revises: 0272_memory_open_questions
+Revises: 0273_memory_rechecks
 Create Date: 2026-10-12
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0274_sharepoint_read_foundation"
-down_revision: str | Sequence[str] | None = "0272_memory_open_questions"
+down_revision: str | Sequence[str] | None = "0273_memory_rechecks"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
