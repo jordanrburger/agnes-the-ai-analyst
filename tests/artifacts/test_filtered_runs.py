@@ -31,6 +31,7 @@ from tests.artifacts.test_verified_numbers import (  # noqa: F401
     METRIC_ID,
     _metric_governance_on,
     catalog,
+    live,
     metrics,
     sync_states,
 )
