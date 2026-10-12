@@ -52,6 +52,7 @@ class RunState:
     elapsed_s: float = 0.0
     instance: str = ""
     baselines_done: bool = False
+    ingested_epochs: list[int] = field(default_factory=list)
     workload_costs: dict[str, float] = field(default_factory=dict)
     snapshots: dict[str, dict] = field(default_factory=dict)
 
@@ -283,8 +284,10 @@ def run_epochs(ctx: Context, on_epoch: Any = None) -> None:
         if epoch.index in ctx.state.epochs_done:
             continue
         until = max((q.asked_at for q in epoch.questions), default=max(u.at for u in epoch.uploads))
-        if epoch.uploads:
+        if epoch.uploads and epoch.index not in ctx.state.ingested_epochs:
             ingest_epoch(ctx, f"epoch-{epoch.index}", epoch.uploads, seed_phase=False, until=until)
+            ctx.state.ingested_epochs.append(epoch.index)
+            ctx.save()
         if on_epoch is not None:
             on_epoch(ctx, epoch)
         ctx.state.epochs_done.append(epoch.index)
@@ -320,17 +323,30 @@ def ask_epoch(ctx: Context, epoch: Epoch) -> None:
     ctx.save()
     if M3 not in ctx.settings.arms or not epoch.questions:
         return
+    path = ctx.settings.run_dir / "answers.jsonl"
     ask_batch(
         ctx.driver,
         ctx.people,
         ctx.settings.tier,
         M3,
         epoch.questions,
-        ctx.settings.run_dir / "answers.jsonl",
+        path,
         workers=ctx.settings.workers,
         timeout_s=ctx.settings.relay_timeout_s,
         budget=ctx.budget,
     )
+    _require_answered(path, M3, epoch.questions)
+
+
+def _require_answered(path: Path, arm: str, questions: Any) -> None:
+    from scripts.bench_memory.cbb_agnes import IngestFailed
+    from scripts.bench_memory.cbb_ask import answered, questions_for
+
+    missing = [q.id for q in questions_for(arm, questions) if (arm, q.id) not in answered(path)]
+    if missing:
+        raise IngestFailed(
+            f"{arm}: {len(missing)} questions have no answer yet ({', '.join(missing[:8])}); rerun to retry"
+        )
 
 
 def run_baselines(ctx: Context) -> None:
@@ -370,6 +386,7 @@ def run_baselines(ctx: Context) -> None:
                 timeout_s=ctx.settings.relay_timeout_s,
                 budget=ctx.budget,
             )
+            _require_answered(answers, arm, ctx.settings.tier.questions)
     ctx.state.baselines_done = True
     ctx.save()
 

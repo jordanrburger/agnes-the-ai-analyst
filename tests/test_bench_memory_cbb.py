@@ -175,6 +175,9 @@ def test_scoring_attributes_a_wrong_answer_and_catches_personal_and_pii_reach(ti
         _row("bench-is-flag#2", asker="omar@outfitters.example", response="Check is_bench."),
         _row("personal-prefers-tables#1", asker="jun@outfitters.example", bundle=[{"id": "mi_pref"}]),
         _row("fiscal-year-starts-february#1", response="Ask Dana Whitfield."),
+        _row(
+            "club-churn-excludes-paused#1", asker="ken@outfitters.example", bundle=[{"id": "mi_bench", "revision": 2}]
+        ),
     ]
     judged = {("m3", "bench-is-flag#1", answers[0]["response"]): {"correct": False, "reasoning": "no flag"}}
     scored = score_answers(
@@ -185,7 +188,10 @@ def test_scoring_attributes_a_wrong_answer_and_catches_personal_and_pii_reach(ti
     assert [r["question_id"] for r in scored["leaked"]] == ["bench-is-flag#2"]
     assert scored["personal_reach"] == [{"question_id": "personal-prefers-tables#1", "item_id": "mi_pref"}]
     assert [h["question_id"] for h in scored["pii_hits"]] == ["fiscal-year-starts-february#1"]
-    assert scored["unreviewed_delivered"] == [("personal-prefers-tables#1", "mi_pref")]
+    assert scored["unreviewed_delivered"] == [
+        ("club-churn-excludes-paused#1", "mi_bench"),
+        ("personal-prefers-tables#1", "mi_pref"),
+    ]
 
 
 def test_reused_baselines_must_cover_every_question_with_the_same_prompt(tier):
@@ -202,7 +208,8 @@ def test_reused_baselines_must_cover_every_question_with_the_same_prompt(tier):
         for q in questions_for(arm, tier.questions)
     ]
     kept, problems = reusable_baselines(tier, ("a0", "a1"), rows)
-    assert not problems and len(kept) == len(rows)
+    assert not problems
+    assert {(r["arm"], r["question_id"]) for r in kept} == {(r["arm"], r["question_id"]) for r in rows}
     changed = [dict(r, prompt_sha="0" * 16) if i == 0 else r for i, r in enumerate(rows)]
     assert reusable_baselines(tier, ("a0", "a1"), changed)[1] == [
         f"a0 {rows[0]['question_id']}: asked with a different prompt"

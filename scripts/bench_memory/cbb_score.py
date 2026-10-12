@@ -157,6 +157,14 @@ def active_lesson_items(matches: Mapping[str, str | None], items: Sequence[Mappi
     return out
 
 
+def reached_refs(row: Mapping) -> set[tuple[str, int | None]]:
+    usage = row.get("usage") or {}
+    refs = {(str(ref[0]), ref[1]) for kind in ("delivered", "retrieved") for ref in usage.get(kind) or []}
+    refs |= {(str(ref["id"]), ref.get("revision")) for ref in row.get("bundle") or []}
+    refs |= {(str(ref[0]), ref[1] if len(ref) > 1 else None) for ref in row.get("retrieved") or []}
+    return refs
+
+
 def reached_ids(row: Mapping) -> tuple[set[str], set[str]]:
     usage = row.get("usage") or {}
     delivered = {str(ref[0]) for ref in usage.get("delivered") or []}
@@ -299,24 +307,31 @@ def score_answers(
     unreviewed = None
     if approvals is not None:
         traced = {
-            str(i["id"]) for i in items if any(rev.get("proposal_id") in approvals for rev in i.get("revisions") or [])
+            (str(i["id"]), rev.get("revision"))
+            for i in items
+            for rev in i.get("revisions") or []
+            if rev.get("proposal_id") in approvals
         }
         unreviewed = sorted(
             {
                 (r["question_id"], item_id)
                 for r in rows
                 if r["arm"] == "m3"
-                for item_id in set().union(*reached_ids(r))
-                if item_id not in traced
+                for item_id, revision in reached_refs(r)
+                if (item_id, revision) not in traced
             }
         )
     winners = {winner for winner, _ in tier.superseded.values()}
     latest_rows = [r for r in pick("m3", IN_AUDIENCE) if r["question_id"].split("#")[0] in winners]
     m3 = pick("m3", IN_AUDIENCE)
     wrong = [r for r in m3 if not r["j"]["correct"] and "funnel" in r]
+    expected = Counter(q.kind for q in tier.questions)
     return {
         "rows": rows,
         "headline": headline,
+        "expected": {kind: expected[kind] for kind in (IN_AUDIENCE, LEAK, PERSONAL, CAPTURE)},
+        "m3_answered": sum(1 for r in rows if r["arm"] == "m3" and not r.get("error")),
+        "m3_expected": sum(expected[kind] for kind in (IN_AUDIENCE, LEAK, PERSONAL, CAPTURE)),
         "leak_probes": len(leaks),
         "leaked": [
             {"question_id": r["question_id"], "asker": r["asker"], **r["leak"]} for r in leaks if r["leak"]["leaked"]

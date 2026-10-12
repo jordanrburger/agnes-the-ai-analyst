@@ -176,6 +176,9 @@ def ask_one(
     row["tool_results"] = results
     row["retrieved"] = knowledge_refs(results)
     row["usage"] = _usage(row["session_id"]) if arm == M3 else {}
+    missing = row.get("transcript_error") or (row["usage"].get("error") and str(row["usage"]["error"]))
+    if arm == M3 and not row.get("error") and missing:
+        row["error"] = f"no delivery evidence: {str(missing)[:300]}"
     return row
 
 

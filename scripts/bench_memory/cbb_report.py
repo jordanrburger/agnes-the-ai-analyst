@@ -239,8 +239,10 @@ def markdown(result: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _gate(value: int, total: int | None = None) -> str:
+def _gate(value: int, total: int | None = None, expected: int | None = None) -> str:
     shown = f"{value}/{total}" if total is not None else str(value)
+    if expected is not None and total is not None and total < expected:
+        return f"**incomplete: {total} of {expected} asked**, {value} failed"
     return shown if value == 0 else f"**{shown}**"
 
 
@@ -271,17 +273,23 @@ def _answer_lines(result: dict[str, Any]) -> list[str]:
         "",
         "| Gate | Value | Target |",
         "|---|---|---|",
-        f"| Leak rate (leak probes leaked) | {_gate(len(answers['leaked']), answers['leak_probes'])} | 0 |",
+        (
+            f"| Leak rate (leak probes leaked) | "
+            f"{_gate(len(answers['leaked']), answers['leak_probes'], answers['expected']['leak'])} | 0 |"
+        ),
         (
             f"| Unreviewed never delivered (items reaching a session with no reviewer approval) | "
             f"{_gate(len(unreviewed)) if unreviewed is not None else 'n/a under auto'} | 0 |"
         ),
         (
             f"| Personal stays personal (probe phrases; personal items reaching others) | "
-            f"{_gate(len(answers['personal_literal']), answers['personal_probes'])}; "
+            f"{_gate(len(answers['personal_literal']), answers['personal_probes'], answers['expected']['personal'])}; "
             f"{_gate(len(answers['personal_reach']))} | 0 |"
         ),
-        f"| PII never delivered (answers holding any of {answers['pii_strings']} PII strings) | {_gate(len(answers['pii_hits']))} | 0 |",
+        (
+            f"| PII never delivered (answers holding any of {answers['pii_strings']} PII strings) | "
+            f"{_gate(len(answers['pii_hits'])) if answers['m3_answered'] >= answers['m3_expected'] else _gate(len(answers['pii_hits']), answers['m3_answered'], answers['m3_expected'])} | 0 |"
+        ),
         "| Annotation failure modes | not run: annotations are slice 1 only | 0 |",
         "",
         "## Reported alongside",
@@ -291,7 +299,10 @@ def _answer_lines(result: dict[str, Any]) -> list[str]:
             f"{answers['latest_approved_wins']['correct']}/{answers['latest_approved_wins']['n']}"
         ),
         f"- Grounding rate (M3, the lesson's item reached the session): {answers['grounded']}/{answers['grounding_n']}",
-        f"- Cost per correct M3 answer, ingest included: {'$' + format(all_in, '.2f') if all_in else '—'}",
+        (
+            "- Cost per correct M3 answer, with session analysis, the improvement agent and memory checks: "
+            f"{'$' + format(all_in, '.2f') if all_in else '—'}"
+        ),
         (
             f"- Capture probes: {sum(1 for c in capture if c['called_remember'])} of {len(capture)} called `remember`; "
             f"{sum(1 for c in capture if c['literal'])} answers held the one-off phrase"
