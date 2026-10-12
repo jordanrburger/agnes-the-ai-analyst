@@ -36,7 +36,13 @@ type Settled =
       items: RecordItem[]
       status?: string
     }
-  | { kind: 'approval'; requestId: string; recordSlot: HTMLElement; question: string; decision: ApprovalDecision }
+  | {
+      kind: 'approval'
+      requestId: string
+      recordSlot: HTMLElement
+      question: string
+      decision: ApprovalDecision
+    }
 
 const STATUS: Record<Decision, string | undefined> = {
   answered: undefined,
@@ -44,6 +50,11 @@ const STATUS: Record<Decision, string | undefined> = {
   timeout: 'Timed out',
   cancelled: 'Not answered',
   unattended: 'Nobody could answer',
+}
+
+const WAITING_PLACEHOLDER = {
+  question: 'Pick an answer above…',
+  approval: 'Pick an option above…',
 }
 
 function askTitle(p: OpenDetail) {
@@ -153,6 +164,22 @@ export function QuestionPanelIsland({ mount }: { mount: HTMLElement }) {
     if (asking) mount.dataset.open = '1'
     else delete mount.dataset.open
   }, [asking, mount])
+
+  const waitingFor = !asking ? null : current.kind === 'approval' ? 'approval' : 'question'
+
+  useEffect(() => {
+    const input = document.getElementById('chat-input')
+    if (!waitingFor || !(input instanceof HTMLTextAreaElement)) return
+    const text = WAITING_PLACEHOLDER[waitingFor]
+    const saved = input.placeholder
+    input.dataset.decisionPlaceholderSaved = saved
+    input.placeholder = text
+    return () => {
+      const restore = input.dataset.decisionPlaceholderSaved ?? saved
+      delete input.dataset.decisionPlaceholderSaved
+      if (input.placeholder === text) input.placeholder = restore
+    }
+  }, [waitingFor])
 
   const markSending = (requestId: string) =>
     update((list) => list.map((p) => (p.requestId === requestId ? { ...p, sending: true } : p)))

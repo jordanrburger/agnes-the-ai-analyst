@@ -1,6 +1,6 @@
 import { Badge, Button, Checkbox, RadioGroup, TextInput } from '@keboola/design'
-import { CircleHelp } from '@keboola/design/icons'
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { ChevronDown, ChevronUp, CircleHelp } from '@keboola/design/icons'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import type { QuestionSpec } from './events'
 
 export const OTHER = '__other__'
@@ -45,8 +45,11 @@ export function QuestionPanel({ title, questions, brand, onSubmit, onSkip }: Pro
   const [step, setStep] = useState(0)
   const [picks, setPicks] = useState<string[][]>(() => questions.map(() => []))
   const [others, setOthers] = useState<string[]>(() => questions.map(() => ''))
+  const [collapsed, setCollapsed] = useState(false)
+  const baseId = useId()
   const panel = useRef<HTMLElement>(null)
   const focusFollows = useRef(false)
+  const toggleButton = useRef<HTMLButtonElement>(null)
 
   const q = questions[step] ?? questions[0]
   const last = step === questions.length - 1
@@ -63,6 +66,11 @@ export function QuestionPanel({ title, questions, brand, onSubmit, onSkip }: Pro
   }, [step])
 
   if (!q) return null
+
+  const toggleCollapsed = () => {
+    if (!collapsed && panel.current?.contains(document.activeElement)) toggleButton.current?.focus()
+    setCollapsed(!collapsed)
+  }
 
   const goTo = (next: number) => {
     focusFollows.current = panel.current?.contains(document.activeElement) ?? false
@@ -122,10 +130,20 @@ export function QuestionPanel({ title, questions, brand, onSubmit, onSkip }: Pro
 
   const picked = picks[step] ?? []
   const questionId = `question-panel-q${step}`
+  const bodyId = `${baseId}-body`
 
   return (
-    <section ref={panel} className="question-panel" aria-label={title}>
-      <header className="question-panel__head">
+    <section
+      ref={panel}
+      className="question-panel"
+      aria-label={title}
+      data-collapsed={collapsed || undefined}
+    >
+      <header
+        className="question-panel__head"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={toggleCollapsed}
+      >
         <CircleHelp className="question-panel__icon" aria-hidden />
         <span className="question-panel__title">{title}</span>
         {questions.length > 1 && (
@@ -133,79 +151,102 @@ export function QuestionPanel({ title, questions, brand, onSubmit, onSkip }: Pro
             {step + 1} of {questions.length}
           </span>
         )}
-      </header>
-      <div className="question-panel__body">
-        {q.header && <span className="question-panel__kicker">{q.header}</span>}
-        <span id={questionId} className="question-panel__question">
-          {q.question}
-        </span>
-        {q.multiSelect && <span className="question-panel__hint">Select all that apply</span>}
-        <div className="question-panel__options">
-          {q.multiSelect ? (
-            <div key={step} role="group" aria-labelledby={questionId} className="question-panel__list">
-              {q.options.map((o, i) => (
-                <div key={i} className="question-panel__row">
-                  <Checkbox
-                    checked={picked.includes(String(i))}
-                    onCheckedChange={(on) => toggle(String(i), on)}
-                    description={o.description}
-                  >
-                    <OptionText label={o.label} />
-                  </Checkbox>
-                </div>
-              ))}
-              <div className="question-panel__row question-panel__row--other">
-                <Checkbox
-                  checked={picked.includes(OTHER)}
-                  onCheckedChange={(on) => toggle(OTHER, on)}
-                  aria-label="Other"
-                />
-                {otherInput}
-              </div>
-            </div>
-          ) : (
-            <RadioGroup
-              key={step}
-              orientation="vertical"
-              aria-labelledby={questionId}
-              value={picked[0] ?? null}
-              onValueChange={pickOne}
-              className="question-panel__list"
-            >
-              {q.options.map((o, i) => (
-                <div key={i} className="question-panel__row">
-                  <RadioGroup.Item value={String(i)} description={o.description}>
-                    <OptionText label={o.label} />
-                  </RadioGroup.Item>
-                </div>
-              ))}
-              <div className="question-panel__row question-panel__row--other">
-                <RadioGroup.Item value={OTHER} aria-label="Other" />
-                {otherInput}
-              </div>
-            </RadioGroup>
-          )}
-        </div>
-      </div>
-      <footer className="question-panel__actions">
         <Button
+          type="button"
           variant="invisible"
-          size="small"
-          onClick={onSkip}
-          title={`${brand} continues with its best judgment`}
+          size="icon-sm"
+          className="question-panel__toggle"
+          aria-expanded={!collapsed}
+          aria-controls={bodyId}
+          aria-label={collapsed ? 'Show questions' : 'Hide questions'}
+          ref={toggleButton}
+          onClick={(e) => {
+            e.stopPropagation()
+            toggleCollapsed()
+          }}
         >
-          Skip
+          {collapsed ? <ChevronUp aria-hidden size={16} /> : <ChevronDown aria-hidden size={16} />}
         </Button>
-        <span className="question-panel__spacer" />
-        {step > 0 && (
-          <Button variant="secondary" size="small" onClick={() => goTo(step - 1)}>
-            Back
+      </header>
+      <div id={bodyId} className="question-panel__collapsible" hidden={collapsed}>
+        <div className="question-panel__body">
+          {q.header && <span className="question-panel__kicker">{q.header}</span>}
+          <span id={questionId} className="question-panel__question">
+            {q.question}
+          </span>
+          {q.multiSelect && <span className="question-panel__hint">Select all that apply</span>}
+          <div className="question-panel__options">
+            {q.multiSelect ? (
+              <div
+                key={step}
+                role="group"
+                aria-labelledby={questionId}
+                className="question-panel__list"
+              >
+                {q.options.map((o, i) => (
+                  <div key={i} className="question-panel__row">
+                    <Checkbox
+                      checked={picked.includes(String(i))}
+                      onCheckedChange={(on) => toggle(String(i), on)}
+                      description={o.description}
+                    >
+                      <OptionText label={o.label} />
+                    </Checkbox>
+                  </div>
+                ))}
+                <div className="question-panel__row question-panel__row--other">
+                  <Checkbox
+                    checked={picked.includes(OTHER)}
+                    onCheckedChange={(on) => toggle(OTHER, on)}
+                    aria-label="Other"
+                  />
+                  {otherInput}
+                </div>
+              </div>
+            ) : (
+              <RadioGroup
+                key={step}
+                orientation="vertical"
+                aria-labelledby={questionId}
+                value={picked[0] ?? null}
+                onValueChange={pickOne}
+                className="question-panel__list"
+              >
+                {q.options.map((o, i) => (
+                  <div key={i} className="question-panel__row">
+                    <RadioGroup.Item value={String(i)} description={o.description}>
+                      <OptionText label={o.label} />
+                    </RadioGroup.Item>
+                  </div>
+                ))}
+                <div className="question-panel__row question-panel__row--other">
+                  <RadioGroup.Item value={OTHER} aria-label="Other" />
+                  {otherInput}
+                </div>
+              </RadioGroup>
+            )}
+          </div>
+        </div>
+        <footer className="question-panel__actions">
+          <Button
+            variant="invisible"
+            size="small"
+            onClick={onSkip}
+            title={`${brand} continues with its best judgment`}
+          >
+            Skip
           </Button>
-        )}
-        <Button variant="primary" size="small" disabled={!ready} onClick={next}>
-          {last ? 'Submit' : 'Next'}
-        </Button>
-      </footer>
+          <span className="question-panel__spacer" />
+          {step > 0 && (
+            <Button variant="secondary" size="small" onClick={() => goTo(step - 1)}>
+              Back
+            </Button>
+          )}
+          <Button variant="primary" size="small" disabled={!ready} onClick={next}>
+            {last ? 'Submit' : 'Next'}
+          </Button>
+        </footer>
+      </div>
     </section>
   )
 }

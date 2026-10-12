@@ -80,6 +80,8 @@ describe('approvals in the decision panel', () => {
   it('announces the request to screen readers while it waits', () => {
     render(<QuestionPanelIsland mount={mount} />)
     openApproval()
-    expect(screen.getByRole('status').textContent).toBe('Agnes needs your OK: Permanently delete Q3 board deck?')
+    expect(screen.getByRole('status').textContent).toBe(
+      'Agnes needs your OK: Permanently delete Q3 board deck?',
+    )
   })
 })
