@@ -391,7 +391,7 @@ git commit -m "feat(memory): notes move into memory_items with their ids, scopes
   - `mark_suggested(id: str, *, reader: MemoryReader, content: str | None, conn) -> bool`: used by `suggest_note`.
   - `erase(id: str, *, reader: MemoryReader) -> None`: the hard erase (Task 7).
   - `count_recent(*, reader: MemoryReader, since: datetime) -> int` and `count_pending(*, reader: MemoryReader) -> int`.
-  - `list_for_sessions(session_ids: list[str], *, reader: MemoryReader) -> list[dict]`: rows of `id`, `source_turn_id`, `status` and `content_length` only, for the conversation export.
+  - `list_for_sessions(session_ids: list[str], *, reader: MemoryReader) -> dict[str, list[dict]]`: keyed by `source_session_id`, exactly the shape `agent_memories_pg.list_for_sessions` returns today (the export calls `.get(sid, [])` on it). Each row has `id`, `source_turn_id`, `status` and `content_length` only, for the conversation export.
 
   Every row a read returns is shaped like `agent_memories` rows, so the façade's serializer is unchanged:
 
@@ -548,6 +548,7 @@ git commit -m "feat(memory): Remember things about me is a per-user setting"
 - Produces: `notebook_scope(agent: dict, caller_user_id: str) -> str` and `notebook_reader(agent: dict, caller_user_id: str) -> MemoryReader`, in a new `src/corporate_memory/notebook.py`:
   - a default agent gives `user:<owner>`, read by `notebook_of_user(owner)`;
   - for a named agent, its owner reads with `notebook_of_agent(agent_id)`, and any other caller with `agent_run(agent_id, [caller])`;
+  - an admin who is not the owner, on an admin-manageable system agent (`may_manage_agent`), reads with `MemoryReader.agent_shared(agent_id)`: the agent's shared notes only, never a caller's. Add the constructor in Task 1 as `cls(everyone=False, agent_callers=((agent_id, frozenset()),))`. An empty caller set admits `agent:<id>` and no `agent:<id>/user:*` note, so admin curation of a system agent never shows a person's private notes;
   - a named agent writes into `agent:<agent_id>/user:<caller>`.
 
 - [ ] **Step 1: Write the failing test** (exception 2: the admin read removal)
@@ -649,7 +650,10 @@ Expected: FAIL. `ids(["u1"])` includes `n-caller` while it reads `agent_memories
 - **`active_memories_for_readers(agent_row, reader_ids)`** returns `memory_notes_repo().list_active(reader=MemoryReader.agent_run(agent_row["id"], reader_ids))`. An empty `reader_ids` returns `[]`, as today. `memory_visible_to` is deleted; grep its callers first and re-point each.
 - **`kai._active_notes_in_budget(agent, session)`** reads a default agent's notes with `notebook_of_user(owner)`, only when the session's readers are exactly `[owner]`. It keeps the `activated_at <= session.started_at` cutoff and the budget.
 - **The composer count** uses `notebook_of_user(user_id)`.
-- **The conversation export** reads `memory_notes_repo().list_for_sessions(ids, reader=MemoryReader.export_metadata())`. Add to Task 1's reader a constructor `export_metadata()` that admits every notebook scope and is accepted only by `list_for_sessions`, which returns no text. Every other read refuses it: in `get`, `list` and `list_active`, `if reader.export_only: raise ValueError`. Put the attribute `export_only: bool = False` on `MemoryReader`.
+- **The conversation export.**
+  - **The reader.** It reads `memory_notes_repo().list_for_sessions(ids, reader=MemoryReader.export_metadata(ids))`. Add to Task 1's reader `export_sessions: frozenset[str] = frozenset()` and `export_only: bool = False`, and a constructor `export_metadata(session_ids)` that sets both.
+  - **Who accepts it.** `list_for_sessions` accepts only an export reader, and only for ids inside `reader.export_sessions`; any other id raises `ValueError`. So the reader is bound to the sessions the export already selected, never global. Every other read refuses it (`if reader.export_only: raise ValueError` in `get`, `list` and `list_active`).
+  - **The shape.** The result keeps today's `{session_id: [row, ...]}` shape. Rows carry `content_length` computed in SQL (`length(r.statement)`) instead of the text, so `src/conversation_export.py::_memory_entry` (`:502-511`) reads `row["content_length"]` where it computed `len(row["content"])`; it is the one line that changes there. The exported fields stay `memory_id`, `turn_id`, `status` and `content_length`.
 - **The benchmark helpers** use `memory_notes_repo()` with `notebook_of_user(owner)`, and `erase` for the reset.
 
 - [ ] **Step 4: Run the materializer suites**

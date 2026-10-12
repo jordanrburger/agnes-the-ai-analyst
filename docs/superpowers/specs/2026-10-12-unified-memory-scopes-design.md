@@ -201,7 +201,7 @@ One Alembic revision in M11, idempotent, run once:
 | named agent's note with `shared_at` | an item in `agent:<agent_id>` |
 | named agent's note without `shared_at` | an item in `agent:<agent_id>/user:<written_by_user_id>` |
 | … with `written_by_user_id` NULL | an item in `agent:<agent_id>/user:<owner_user_id>` (the 0270 backfill's fail-closed default) |
-| `status = active` | an active item, revision 1, `observed_at = activated_at` |
+| `status = active` | an active item, revision 1, `observed_at = created_at`: the moment the person stated it, the date M8 already renders; approval can come days later and is kept as `activated_at` |
 | `status = pending` | a pending item in the same scope, with `source_session_id` / `source_turn_id` on its revision (U15) |
 | `status = archived` | a retired item |
 | `status = suggested` | a retired item, linked to the signal whose `capture_id` is the note's id |
