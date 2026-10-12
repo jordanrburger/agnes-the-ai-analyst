@@ -13,6 +13,7 @@ import {
   typeComment,
 } from '../../features/issues/commentEditorTesting'
 import { createAppRouter } from '../../router'
+import { toastShown } from '../../test-toasts'
 
 const PILOT = '/me/issues'
 
@@ -36,16 +37,10 @@ function readBlob(blob: Blob): Promise<ArrayBuffer> {
   })
 }
 
-const toasts: { msg: string; kind?: string }[] = []
-
 beforeEach(() => {
   handlers.clear()
   calls.length = 0
-  toasts.length = 0
   window.AgnesIssueReport = { open: vi.fn() }
-  vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-    toasts.push(opts)
-  })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const target = typeof input === 'string' ? new URL(input, 'http://localhost').href : input
     const body = init?.body instanceof Blob ? await readBlob(init.body) : init?.body
@@ -366,9 +361,9 @@ describe('MyIssuesPage', () => {
   })
 
   it('reports a load failure through the shared toast', async () => {
-    mount({ 'GET /api/issues/mine': () => json({ detail: 'boom' }, 500) })
-    await screen.findByText(/Failed to load/)
-    expect(toasts.at(-1)?.kind).toBe('error')
+    const view = mount({ 'GET /api/issues/mine': () => json({ detail: 'boom' }, 500) })
+    await within(view.container).findByText(/Failed to load/)
+    await toastShown('Failed to load: boom', 'error')
   })
 })
 
@@ -434,7 +429,7 @@ describe('MyIssuesPage closed report', () => {
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
     await within(panel).findByRole('link', { name: 'report a new problem' })
     expect(within(panel).queryByLabelText('Add a comment')).toBeNull()
-    expect(toasts.at(-1)).toEqual({ msg: 'Comment failed: ' + CLOSED, kind: 'error' })
+    await toastShown('Comment failed: ' + CLOSED, 'error')
     expect(within(panel).queryByText('draft.txt')).toBeNull()
   })
 
@@ -785,7 +780,7 @@ describe('MyIssuesPage attachments', () => {
     const big = new File(['x'], 'trace.zip')
     Object.defineProperty(big, 'size', { value: 3_500_001 })
     await userEvent.upload(picker(), big)
-    expect(toasts.at(-1)?.msg).toBe('"trace.zip" is over 3.5 MB, too large to attach.')
+    await toastShown('"trace.zip" is over 3.5 MB, too large to attach.')
   })
 
   it('accepts a file at the 50 MB cap, past the old 3.5 MB one', async () => {
@@ -799,11 +794,11 @@ describe('MyIssuesPage attachments', () => {
   it('refuses empty, oversized and surplus files with a toast', async () => {
     const panel = await openPanel()
     await userEvent.upload(picker(), new File([], 'empty.txt', { type: 'text/plain' }))
-    expect(toasts.at(-1)?.msg).toContain('"empty.txt" is empty')
+    await toastShown(/"empty\.txt" is empty/)
     const big = new File(['x'], 'big.bin')
     Object.defineProperty(big, 'size', { value: 50_000_001 })
     await userEvent.upload(picker(), big)
-    expect(toasts.at(-1)?.msg).toBe('"big.bin" is over 50 MB, too large to attach.')
+    await toastShown('"big.bin" is over 50 MB, too large to attach.')
     expect(within(panel).queryByText('empty.txt')).toBeNull()
     expect(within(panel).queryByText('big.bin')).toBeNull()
     await userEvent.upload(
@@ -813,7 +808,7 @@ describe('MyIssuesPage attachments', () => {
         (_, i) => new File(['x'], 'f' + i + '.txt', { type: 'text/plain' }),
       ),
     )
-    expect(toasts.at(-1)?.msg).toContain('only 5 files fit on one comment')
+    await toastShown(/only 5 files fit on one comment/)
     expect(within(panel).getByText('f4.txt')).toBeInTheDocument()
     expect(within(panel).queryByText('f5.txt')).toBeNull()
   })
@@ -966,11 +961,7 @@ describe('MyIssuesPage attachments', () => {
     })
     await userEvent.click(within(panel).getByRole('button', { name: 'Delete trace.log' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Delete' }))
-    await vi.waitFor(() =>
-      expect(toasts.at(-1)?.msg).toBe(
-        'Support already has this file. Reply to ask them to disregard it.',
-      ),
-    )
+    await toastShown('Support already has this file. Reply to ask them to disregard it.')
   })
 })
 

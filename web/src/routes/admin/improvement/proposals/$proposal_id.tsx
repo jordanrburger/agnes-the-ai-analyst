@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { ApiError } from '../../../../api/errors'
-import { useAppToast } from '../../../../components/Toaster'
+import { toast } from '../../../../patterns/toast'
 import { ConfirmAction, DetailPage, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import { DecisionDialog } from '../../../../features/improvement/DecisionDialog'
@@ -37,7 +37,6 @@ function ProposalRoute() {
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const [dialog, setDialog] = useState<Dialog>(null)
   const [rejectNote, setRejectNote] = useState('')
 

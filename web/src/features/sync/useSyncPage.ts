@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ApiError } from '../../api/errors'
 import { RegistryBusyError, syncApi } from './api'
 import type { JobRecord, TableRegistryRow } from './types'
@@ -12,7 +12,6 @@ const POLL_IDLE_MS = 5000
 
 export function useSyncPage(api: ApiClient) {
   const client = useMemo(() => syncApi(api), [api])
-  const toast = useAppToast()
 
   const [rows, setRows] = useState<TableRegistryRow[] | undefined>(undefined)
   const [loadError, setLoadError] = useState<Error | undefined>(undefined)
@@ -49,7 +48,7 @@ export function useSyncPage(api: ApiClient) {
       setLoadError(error)
       toast('Failed to load tables: ' + error.message, 'error')
     }
-  }, [client, toast])
+  }, [client])
 
   const reportJobOutcome = useCallback(async (): Promise<boolean> => {
     const jobId = lastJobIdRef.current
@@ -81,7 +80,7 @@ export function useSyncPage(api: ApiClient) {
       }
       return false
     }
-  }, [client, toast])
+  }, [client])
 
   const checkStatus = useCallback(async () => {
     if (statusPendingRef.current || !mountedRef.current) return
@@ -166,7 +165,7 @@ export function useSyncPage(api: ApiClient) {
         if (mountedRef.current) setBusy(false)
       }
     },
-    [client, checkStatus, toast],
+    [client, checkStatus],
   )
 
   return {

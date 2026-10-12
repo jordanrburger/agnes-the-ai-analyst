@@ -2,7 +2,7 @@ import { Button, ClipboardButton } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, type OverflowMenuItem } from '../../patterns'
 import { dataAppDetailApi } from './api'
 import { handoffPrompt } from './handoff'
@@ -28,7 +28,6 @@ export function useDataAppHeaderActions(
 ): DataAppHeaderActions | undefined {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const [confirmingStop, setConfirmingStop] = useState(false)
   const invalidate = () =>
     Promise.all([

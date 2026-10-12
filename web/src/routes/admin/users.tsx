@@ -8,7 +8,7 @@ import {
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import {
   ConfirmAction,
   IndexPage,
@@ -67,7 +67,6 @@ function AdminUsersRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminUsersApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
 
   const [searchText, setSearchText] = useState('')
   const [accountFilter, setAccountFilter] = useState('')
@@ -121,7 +120,7 @@ function AdminUsersRoute() {
 
   useEffect(() => {
     if (users.error) toast('Failed to load users', 'error')
-  }, [users.error, toast])
+  }, [users.error])
 
   const invalidate = (...key: string[]) =>
     queryClient.invalidateQueries({ queryKey: ['admin-users', ...key] })
@@ -571,7 +570,6 @@ function AdminUsersRoute() {
         onCancel={() => setAudienceAccount(null)}
         onSubmit={(ids) => saveAudience.mutate(ids)}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

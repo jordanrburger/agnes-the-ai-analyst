@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { IndexPage } from '../../patterns'
 import { useCertificationQueue } from '../../features/metrics/useCertificationQueue'
 import { METRICS_PATH } from '../../features/metrics/url'
@@ -11,7 +11,6 @@ export const Route = createFileRoute('/metric-catalog/requests')({
 
 function CertificationRequestsRoute() {
   const { api } = Route.useRouteContext()
-  const toast = useAppToast()
   const queue = useCertificationQueue(api, true, toast)
   const [term, setTerm] = useState('')
 
