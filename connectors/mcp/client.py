@@ -649,6 +649,7 @@ async def _refresh_oauth_token_with_lease(
 
     try:
         from app.secrets_vault import VaultKeyNotConfiguredError
+        from connectors.mcp.google_oauth import client_secret_for
         from connectors.mcp.oauth_client import (
             OAuthTokenError,
             build_oauth_http_client,
@@ -676,7 +677,7 @@ async def _refresh_oauth_token_with_lease(
                 token_set = await refresh_access_token(
                     token_endpoint=client_row["token_endpoint"],
                     client_id=client_row["client_id"],
-                    client_secret=client_row.get("client_secret"),
+                    client_secret=client_secret_for(client_row),
                     refresh_token=refresh_token,
                     client=http_client,
                 )

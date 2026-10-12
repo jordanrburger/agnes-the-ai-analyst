@@ -105,7 +105,7 @@ function fakeClient(patch: Partial<McpSourcesApi> = {}): Client {
     adoptExistingTool: vi.fn(async () => undefined),
     groups: vi.fn(async () => GROUPS),
     grant: vi.fn(async () => ({ granted: 1, alreadyGranted: 0, total: 1, adminOnly: 1 })),
-    registerOAuthClient: vi.fn(async () => undefined),
+    registerOAuthClient: vi.fn(async () => ({ source_id: 'new-id' })),
     setOAuthClient: vi.fn(async () => undefined),
   } as unknown as McpSourcesApi
   return { ...base, ...patch } as unknown as Client
@@ -662,6 +662,24 @@ describe('connecting a server that signs each person in with OAuth', () => {
     expect(assign).toHaveBeenCalledWith('/api/mcp/sources/new-id/oauth/authorize?origin=admin')
   })
 
+  it("shows the redirect URL to add when people sign in with the instance's Google app", async () => {
+    const client = fakeClient({
+      registerOAuthClient: vi.fn(async () => ({
+        source_id: 'new-id',
+        has_client_secret: true,
+        google_sign_in_client: true,
+        redirect_uri: 'https://agnes.example/api/mcp/oauth-client/callback',
+      })),
+    })
+    mount(client)
+    await openForm('Linear')
+    await click('Set up sign-in')
+    await screen.findByText('Linear is set up')
+    expect(screen.getByRole('button', { name: 'Redirect URL to add' })).toHaveTextContent(
+      'https://agnes.example/api/mcp/oauth-client/callback',
+    )
+  })
+
   it('can be left for later, keeping the registration', async () => {
     const client = fakeClient()
     const { notify, onClose } = mount(client)
@@ -808,7 +826,11 @@ describe('connecting a server that signs each person in with OAuth', () => {
       registerOAuthClient: vi
         .fn()
         .mockRejectedValueOnce(new ApiError(JSON.stringify(detail), 409, [], detail))
-        .mockResolvedValue(undefined),
+        .mockResolvedValue({
+          source_id: 'new-id',
+          has_client_secret: true,
+          google_sign_in_client: false,
+        }),
     })
     const { onClose } = mount(client)
     await openForm('Linear')

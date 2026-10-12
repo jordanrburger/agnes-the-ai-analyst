@@ -40335,12 +40335,19 @@ export interface components {
             /** Created At */
             created_at?: string | null;
             /**
+             * Google Sign In Client
+             * @default false
+             */
+            google_sign_in_client: boolean;
+            /**
              * Has Client Secret
              * @default false
              */
             has_client_secret: boolean;
             /** Issuer */
             issuer?: string | null;
+            /** Redirect Uri */
+            redirect_uri?: string | null;
             /** Scopes */
             scopes?: string | null;
             /** Source Id */
