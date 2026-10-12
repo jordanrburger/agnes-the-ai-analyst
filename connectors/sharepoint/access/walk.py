@@ -101,10 +101,31 @@ def _log_exclusions(connection_id: str, site_id: str, drive_id: str, changed: tu
                 )
 
 
+def _log_hidden_membership_entries(
+    connection_id: str, site_id: str, drive_id: str, entries: list[tuple[str, str, str]]
+) -> None:
+    from src.repositories import sharepoint_memberships_repo
+
+    forbidden = sharepoint_memberships_repo().forbidden_site_groups(connection_id, site_id)
+    for item_id, permission_id, group_id in entries:
+        if group_id in forbidden:
+            logger.info(
+                "sharepoint permission entry ignored: connection=%s site=%s drive=%s item=%s permission=%s "
+                "entry_kind=siteGroup principal=%s reason=hidden_membership (members answer 403)",
+                connection_id,
+                site_id,
+                drive_id,
+                item_id,
+                permission_id,
+                group_id,
+            )
+
+
 async def _read_acl_sets(
     http: AccessHttp, drive_id: str, candidates: list[str], root_id: str, tenant_id: str, site_id: str
-) -> tuple[dict[str, AclSetRead], BatchStats]:
+) -> tuple[dict[str, AclSetRead], BatchStats, list[tuple[str, str, str]]]:
     stats = BatchStats()
+    site_group_entries: list[tuple[str, str, str]] = []
     paths = {
         item: f"/drives/{quote(drive_id, safe='!')}/items/{quote(item, safe='!')}/permissions" for item in candidates
     }
@@ -123,7 +144,13 @@ async def _read_acl_sets(
         mapped = map_permissions(entries, tenant_id=tenant_id, site_id=site_id)
         if item == root_id or mapped.has_direct_entry:
             reads[item] = AclSetRead(item, None, mapped.principals, mapped.exclusions)
-    return reads, stats
+            site_group_entries.extend(
+                (item, str(entry.get("id") or ""), str(entry["grantedToV2"]["siteGroup"]["id"]))
+                for entry in entries
+                if isinstance((entry.get("grantedToV2") or {}).get("siteGroup"), dict)
+                and entry["grantedToV2"]["siteGroup"].get("id") is not None
+            )
+    return reads, stats, site_group_entries
 
 
 async def run_walk(connection_id: str, drive_id: str) -> dict[str, Any]:
@@ -164,7 +191,7 @@ async def _walk(
     ingested = repo.ingested_items(connection_collection_ids(config))
     inventory = await enumerate_drive(http, drive_id, ingested.keys())
     candidates = sorted(inventory.shared)
-    reads, batch_stats = await _read_acl_sets(
+    reads, batch_stats, site_group_entries = await _read_acl_sets(
         http, drive_id, candidates, inventory.root_id or "", settings.tenant_id, site.site_id
     )
     plan = plan_bindings(inventory, reads.keys(), ingested)
@@ -208,4 +235,5 @@ async def _walk(
         stats=stats,
     )
     report = repo.commit_walk(connection_id, drive_id, epoch, result)
+    _log_hidden_membership_entries(connection_id, site.site_id, drive_id, site_group_entries)
     return report, stats

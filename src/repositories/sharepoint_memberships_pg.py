@@ -258,6 +258,14 @@ class SharePointMembershipsPgRepository:
         with self._engine.connect() as conn:
             return sorted(Principal(k, r) for k, r in conn.execute(stmt))
 
+    def forbidden_site_groups(self, connection_id: str, site_id: str) -> set[str]:
+        g = self._groups
+        stmt = sa.select(g.c.group_id).where(
+            g.c.connection_id == connection_id, g.c.site_id == site_id, g.c.status == "forbidden"
+        )
+        with self._engine.connect() as conn:
+            return {str(r) for r in conn.execute(stmt).scalars()}
+
     def site_group_status(self, connection_id: str) -> dict[str, int]:
         g = self._groups
         stmt = sa.select(g.c.status, sa.func.count()).where(g.c.connection_id == connection_id).group_by(g.c.status)

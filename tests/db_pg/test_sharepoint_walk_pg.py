@@ -269,3 +269,14 @@ def test_failed_membership_refresh_keeps_the_last_complete_snapshot(graph, pg_en
     assert summary["users_failed"] == 1
     assert after["generation"] == before["generation"] and after["members"] == before["members"]
     assert after["last_attempt_status"] == "failed"
+
+
+def test_walk_logs_each_entry_of_a_hidden_membership_group(graph, pg_env, caplog):  # noqa: F811
+    graph.permissions["folder-b"].append(_perm("p-hidden", {"siteGroup": {"id": "9"}}))
+    asyncio.run(walk.run_walk("conn1", DRIVE))
+    asyncio.run(memberships.refresh_connection("conn1"))
+    with caplog.at_level("INFO", logger="connectors.sharepoint.access.walk"):
+        asyncio.run(walk.run_walk("conn1", DRIVE))
+    lines = [r.getMessage() for r in caplog.records if "hidden_membership" in r.getMessage()]
+    assert len(lines) == 1
+    assert "item=folder-b permission=p-hidden" in lines[0] and "principal=9" in lines[0]
