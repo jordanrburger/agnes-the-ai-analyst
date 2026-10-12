@@ -705,3 +705,50 @@ def test_voice_instruction_never_names_the_owner(env, fake_provider):
     instruction = fake_provider.connect_configs[0].system_instruction
     assert owner.get("name") and owner["name"] not in instruction
     assert "question for" not in instruction and "end_call" in instruction
+
+
+def _chat_session_for(user_email: str, agent_id: str) -> str:
+    import uuid
+
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    session_id = str(uuid.uuid4())
+    chat_session_repo().create_session(
+        user_email=user_email, surface=Surface.WEB, agent_id=agent_id, session_id=session_id
+    )
+    return session_id
+
+
+def _post_ticket(env, session_id):
+    return env["c"].post(
+        f"/api/v1/agents/{SLUG}/voice/ticket", json={"chat_session_id": session_id}, headers=env["analyst"]
+    )
+
+
+def test_ticket_accepts_an_own_session_of_the_same_agent(env):
+    session_id = _chat_session_for("analyst@test.com", "agent-ceo")
+    r = _post_ticket(env, session_id)
+    assert r.status_code == 201, r.text
+    assert _call(r.json()["call_id"])["config_snapshot"]["attach_session_id"] == session_id
+
+
+def test_ticket_refuses_a_foreign_session(env):
+    r = _post_ticket(env, _chat_session_for("admin@test.com", "agent-ceo"))
+    assert r.status_code == 404
+    assert r.json()["error"] == "chat_session_not_found"
+
+
+def test_ticket_refuses_a_session_of_another_agent(env):
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="agent-two", owner_user_id="analyst1", name="Two", slug="two")
+    r = _post_ticket(env, _chat_session_for("analyst@test.com", "agent-two"))
+    assert r.status_code == 409
+    assert r.json()["error"] == "chat_session_agent_mismatch"
+
+
+def test_ticket_without_a_session_still_works(env):
+    r = env["c"].post(f"/api/v1/agents/{SLUG}/voice/ticket", headers=env["analyst"])
+    assert r.status_code == 201, r.text
+    assert "attach_session_id" not in _call(r.json()["call_id"])["config_snapshot"]

@@ -4461,6 +4461,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 120,
             "hint": "Seconds a stopping gateway lets running calls finish before it ends them.",
         },
+        "context_turns": {
+            "kind": "int",
+            "default": 12,
+            "hint": "How many of the latest chat messages the voice agent hears about when a call starts from an open chat.",
+        },
+        "context_max_chars": {
+            "kind": "int",
+            "default": 6000,
+            "hint": "Upper bound on the characters of chat history given to the voice agent when a call starts from an open chat.",
+        },
     },
     "graph": {
         "enabled": {

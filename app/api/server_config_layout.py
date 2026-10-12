@@ -2602,6 +2602,20 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "Seconds a stopping server lets running calls finish before ending them.",
     },
+    "voice.context_turns": {
+        "label": "Chat messages a call hears about",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "How many of the latest messages of an open chat the voice agent is told about when you call from that chat.",
+    },
+    "voice.context_max_chars": {
+        "label": "Characters of chat a call hears about",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "The most chat text, in characters, the voice agent is given when you call from an open chat. Older messages are dropped first.",
+    },
     "agents.run_start_deadline_seconds": {
         "label": "Start a queued agent run within",
         "area": "server",

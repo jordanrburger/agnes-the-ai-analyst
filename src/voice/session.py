@@ -290,6 +290,18 @@ class VoiceSession:
 
         return voice_calls_repo().acquire_lease(self.call_id, self.process_id, LEASE_TTL_SECONDS)
 
+    def _conversation_context(self) -> str | None:
+        from src.voice.lifecycle import conversation_context_block
+
+        session_id = self._snapshot.get("attach_session_id")
+        if not session_id:
+            return None
+        try:
+            return conversation_context_block(str(session_id))
+        except Exception:
+            logger.warning("voice call %s: chat context unavailable", self.call_id, exc_info=True)
+            return None
+
     def _prepare(self) -> _Prepared | None:
         from src.voice.config import voice_config, voice_credentials
 
@@ -301,6 +313,7 @@ class VoiceSession:
             resolved_text=str(self._snapshot.get("instruction_text") or ""),
             agent_name=agent_name,
             language=self.language,
+            conversation_context=self._conversation_context(),
         )
         config = voice_config()
         return _Prepared(
