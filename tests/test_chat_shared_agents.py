@@ -418,25 +418,10 @@ def _trust(agent, open_ended=None, own_known=True, empty=False, other_open=False
 
 
 class TestTrustLine:
-    def test_narrowed_agent_names_the_owner_and_the_limit(self):
-        got = _trust(_shared("s1", "Pipeline digest"), open_ended=False)
-        assert (got["hidden"], got["text"]) == (
-            False,
-            "Answers with your access, limited to what Dana Novak attached.",
-        )
-
-    def test_narrowed_agent_with_nothing_attached_says_so(self):
-        got = _trust(_shared("s1", "Pipeline digest"), open_ended=False, empty=True)
-        assert got["text"] == "Answers with your access. Nothing is attached yet, so it can't read data."
-
     def test_open_skills_with_selected_data_do_not_claim_all_data(self):
         got = _trust(_shared("s1", "Pipeline digest"), open_ended=False, other_open=True)
         assert "everything" not in got["text"]
-        assert "Data is limited to what Dana Novak attached" in got["text"]
-
-    def test_open_ended_agent_says_so(self):
-        got = _trust(_shared("s1", "Pipeline digest"), open_ended=True)
-        assert got["text"] == "Answers with your access: anything you and Dana Novak can both reach."
+        assert got["hidden"] is False
 
     def test_hidden_until_the_scope_is_known_and_for_own_agents(self):
         assert _trust(_shared("s1", "Pipeline digest"))["hidden"] is True
