@@ -50,7 +50,7 @@ AdoptionWindow = Literal["24h", "7d", "30d"]
 
 class AdoptionKpisResponse(BaseModel):
     window: AdoptionWindow
-    cost_usd: float | None = None
+    cost_usd: float | None
     active_users: int
     active_seconds: int
     wall_seconds: int
@@ -82,18 +82,18 @@ class AdoptionSeriesResponse(BaseModel):
 
 
 class AdoptionTopUserRow(BaseModel):
-    user_id: str | None = None
-    username: str | None = None
-    name: str | None = None
-    email: str | None = None
+    user_id: str | None
+    username: str | None
+    name: str | None
+    email: str | None
     registered: bool
     active_seconds: int
     active_hours: float
     sessions: int
     prompts: int
     tokens: int
-    last_active: str | None = None
-    cost_usd: float | None = None
+    last_active: str | None
+    cost_usd: float | None
 
 
 class AdoptionTopUsersResponse(BaseModel):
@@ -121,7 +121,7 @@ class AdoptionUserKpisResponse(BaseModel):
     window: AdoptionWindow
     user_id: str
     username: str
-    email: str | None = None
+    email: str | None
     active_seconds: int
     wall_seconds: int
     active_hours: float
@@ -131,12 +131,12 @@ class AdoptionUserKpisResponse(BaseModel):
     tokens: int
     tool_calls: int
     tool_errors: int
-    last_active: str | None = None
+    last_active: str | None
     distinct_tools: int
     distinct_skills: int
     active_days: int
     models: list[AdoptionModelCount]
-    cost_usd: float | None = None
+    cost_usd: float | None
     cost_unpriced_sessions: int
     cost_unpriced_tokens: int
 

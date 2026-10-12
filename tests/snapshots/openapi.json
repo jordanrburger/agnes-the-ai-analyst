@@ -2432,6 +2432,7 @@
         },
         "required": [
           "window",
+          "cost_usd",
           "active_users",
           "active_seconds",
           "wall_seconds",
@@ -2630,12 +2631,18 @@
           }
         },
         "required": [
+          "user_id",
+          "username",
+          "name",
+          "email",
           "registered",
           "active_seconds",
           "active_hours",
           "sessions",
           "prompts",
-          "tokens"
+          "tokens",
+          "last_active",
+          "cost_usd"
         ],
         "title": "AdoptionTopUserRow",
         "type": "object"
@@ -2834,6 +2841,7 @@
           "window",
           "user_id",
           "username",
+          "email",
           "active_seconds",
           "wall_seconds",
           "active_hours",
@@ -2843,10 +2851,12 @@
           "tokens",
           "tool_calls",
           "tool_errors",
+          "last_active",
           "distinct_tools",
           "distinct_skills",
           "active_days",
           "models",
+          "cost_usd",
           "cost_unpriced_sessions",
           "cost_unpriced_tokens"
         ],

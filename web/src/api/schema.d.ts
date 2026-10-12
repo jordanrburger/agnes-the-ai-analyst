@@ -30764,7 +30764,7 @@ export interface components {
             /** Active Users */
             active_users: number;
             /** Cost Usd */
-            cost_usd?: number | null;
+            cost_usd: number | null;
             /** Distinct Skills */
             distinct_skills: number;
             /** Prompts */
@@ -30829,13 +30829,13 @@ export interface components {
             /** Active Seconds */
             active_seconds: number;
             /** Cost Usd */
-            cost_usd?: number | null;
+            cost_usd: number | null;
             /** Email */
-            email?: string | null;
+            email: string | null;
             /** Last Active */
-            last_active?: string | null;
+            last_active: string | null;
             /** Name */
-            name?: string | null;
+            name: string | null;
             /** Prompts */
             prompts: number;
             /** Registered */
@@ -30845,9 +30845,9 @@ export interface components {
             /** Tokens */
             tokens: number;
             /** User Id */
-            user_id?: string | null;
+            user_id: string | null;
             /** Username */
-            username?: string | null;
+            username: string | null;
         };
         /** AdoptionTopUsersResponse */
         AdoptionTopUsersResponse: {
@@ -30891,15 +30891,15 @@ export interface components {
             /** Cost Unpriced Tokens */
             cost_unpriced_tokens: number;
             /** Cost Usd */
-            cost_usd?: number | null;
+            cost_usd: number | null;
             /** Distinct Skills */
             distinct_skills: number;
             /** Distinct Tools */
             distinct_tools: number;
             /** Email */
-            email?: string | null;
+            email: string | null;
             /** Last Active */
-            last_active?: string | null;
+            last_active: string | null;
             /** Models */
             models: components["schemas"]["AdoptionModelCount"][];
             /** Prompts */
