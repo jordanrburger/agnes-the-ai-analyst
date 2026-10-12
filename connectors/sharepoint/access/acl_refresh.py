@@ -46,12 +46,12 @@ async def run_acl_refresh(connection_id: str, drive_id: str, *, all_sets: bool =
             http, drive_id, [str(s["root_item_id"]) for s in due], root, settings.tenant_id, site.site_id
         )
     changed = []
-    inherited: list[str] = []
+    inherited: dict[str, int] = {}
     for target in due:
         read = reads.get(str(target["root_item_id"]))
         if read is None:
             if target["parent_acl_set_id"] is not None:
-                inherited.append(str(target["root_item_id"]))
+                inherited[str(target["root_item_id"])] = int(target["version"])
             continue
         applied, change = repo.refresh_set(int(target["id"]), int(target["version"]), read)
         if not applied:
@@ -68,14 +68,22 @@ async def run_acl_refresh(connection_id: str, drive_id: str, *, all_sets: bool =
     return stats
 
 
-def _remove_inherited_roots(connection_id: str, drive_id: str, roots: list[str]) -> int:
+def _remove_inherited_roots(connection_id: str, drive_id: str, read_versions: dict[str, int]) -> int:
     from src.repositories import sharepoint_acl_repo, sharepoint_drive_sync_repo
 
-    if not roots:
+    if not read_versions:
         return 0
     sync_repo = sharepoint_drive_sync_repo()
     epoch = sync_repo.acquire_stream(connection_id, drive_id, Stream.ACL)
+    current = {
+        str(s["root_item_id"]): int(s["version"])
+        for s in sharepoint_acl_repo().sets_due_refresh(connection_id, drive_id, None)
+    }
+    roots = [root for root, version in read_versions.items() if current.get(root) == version]
     sync = sync_repo.drive_sync(connection_id, drive_id) or {}
+    if not roots:
+        sync_repo.request_delta(connection_id, drive_id)
+        return 0
     try:
         sharepoint_acl_repo().commit_acl_page(
             connection_id, drive_id, epoch, AclPageEffects(removed_roots=tuple(roots)), sync.get("acl_cursor")

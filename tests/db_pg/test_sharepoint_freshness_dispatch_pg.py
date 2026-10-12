@@ -182,3 +182,21 @@ def test_refresh_of_a_root_that_now_inherits_rebinds_its_files_to_the_parent(ref
             )
         ).scalar()
     assert bound_to == "root"
+
+
+def test_an_inherited_root_changed_after_the_read_is_kept(refreshed, pg_env, monkeypatch):  # noqa: F811
+    from tests.db_pg.test_sharepoint_walk_pg import _perm
+
+    refreshed.permissions["folder-b"] = [_perm("p-g", {"group": {"id": "group-oid"}}, inherited=True)]
+    real = acl_refresh.read_acl_sets
+
+    async def read_then_bump(*args, **kwargs):
+        result = await real(*args, **kwargs)
+        with pg_env.begin() as conn:
+            conn.execute(sa.text("UPDATE sp_acl_sets SET version = version + 1 WHERE root_item_id = 'folder-b'"))
+        return result
+
+    monkeypatch.setattr(acl_refresh, "read_acl_sets", read_then_bump)
+    stats = asyncio.run(acl_refresh.run_acl_refresh("conn1", DRIVE, all_sets=True))
+    assert stats["inherited"] == 0
+    assert _set_row(pg_env, "folder-b")[0] == 2
