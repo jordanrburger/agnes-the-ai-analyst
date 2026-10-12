@@ -67,6 +67,7 @@ class CorpusFilesRepository:
         storage_path: str | None,
         parent_file_id: str | None = None,
         path: str | None = None,
+        sp_origin: str | None = None,
     ) -> str:
         """Insert a new file row with default status 'pending'.
 
@@ -542,6 +543,7 @@ class CorpusFilesRepository:
         size_bytes: int | None,
         storage_path: str | None,
         path: str | None,
+        sp_origin: str | None = None,
     ) -> None:
         """Upsert-in-place: refresh identity/content fields on an EXISTING
         row, preserving its id (fact-graph-over-Collections §6 prerequisite —
