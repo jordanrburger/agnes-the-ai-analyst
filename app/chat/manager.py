@@ -3906,10 +3906,12 @@ class ChatManager:
             self._audit_companion_denied(session, refused.reason, stage=stage)
             raise
 
-    def _action_workspace_reusable(self, session: ChatSession) -> bool:
+    def _action_resume_rejected(self, session: ChatSession) -> bool:
+        if not is_action_mode_session(session):
+            return False
         require_enforcing_provider(self._provider)
         validate_action_session(session)
-        return self._workdir_mgr.existing_action_session_dir(session.id) is not None
+        return self._workdir_mgr.existing_action_session_dir(session.id) is None
 
     def _prepare_action_session_dir(self, session: ChatSession, *, reuse: bool = False) -> Path:
         require_enforcing_provider(self._provider)
@@ -4777,7 +4779,11 @@ class ChatManager:
             # runner back — reconnect or fresh spawn alike (B6). The live
             # stays PAUSED on refusal; nothing is destroyed or minted.
             await self._assert_companion_ok(session, stage="resume")
-            if session is None or not self._is_current_protocol(session):
+            if (
+                session is None
+                or not self._is_current_protocol(session)
+                or self._action_resume_rejected(session)
+            ):
                 # Destroy the old (paused, billable) sandbox BEFORE respawning —
                 # _respawn_fresh overwrites sandbox_id via set_sandbox_ref, so
                 # without this the paused microVM is orphaned and leaks until its
@@ -4882,9 +4888,7 @@ class ChatManager:
         cancelled_run = await self._refuse_cancelled_respawn(session.id, sandbox_id=session.sandbox_id)
         if cancelled_run is not None:
             raise AgentRunCancelled(session.id, cancelled_run)
-        if is_action_mode_session(session) and (
-            not self._action_workspace_reusable(session) or not self._is_current_protocol(session)
-        ):
+        if self._action_resume_rejected(session):
             await self._destroy_old_sandbox(session)
             self._repo.clear_sandbox_ref(session.id)
             return await self._spawn_live(session)

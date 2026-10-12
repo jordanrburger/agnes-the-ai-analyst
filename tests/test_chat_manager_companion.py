@@ -987,6 +987,8 @@ def test_a_rejected_action_workspace_is_never_reattached(manager, tmp_path):
     from types import SimpleNamespace
     from unittest.mock import Mock
 
+    from app.chat.types import SessionState
+
     session = SimpleNamespace(
         id="chat_act1",
         user_email="u@x",
@@ -996,6 +998,7 @@ def test_a_rejected_action_workspace_is_never_reattached(manager, tmp_path):
         is_co_session=False,
         sandbox_id="sbx-1",
         runner_pid=42,
+        relay_protocol_version=None,
     )
 
     async def _run():
@@ -1011,5 +1014,16 @@ def test_a_rejected_action_workspace_is_never_reattached(manager, tmp_path):
         assert await manager._resume_from_row(session) == "fresh"
         assert manager._provider.resume.await_count == 0
         manager._destroy_old_sandbox.assert_awaited_once()
+
+        manager._destroy_old_sandbox.reset_mock()
+        manager._known_protocol_sessions.add(session.id)
+        manager._repo.get_session = Mock(return_value=session)
+        manager._revoke_native_tickets = Mock()
+        manager._respawn_fresh = AsyncMock()
+        paused = SimpleNamespace(chat_id=session.id, state=SessionState.PAUSED, _resume_lock=asyncio.Lock())
+        await manager._resume_live(paused)
+        assert manager._provider.resume.await_count == 0
+        manager._destroy_old_sandbox.assert_awaited_once()
+        manager._respawn_fresh.assert_awaited_once()
 
     asyncio.run(_run())
