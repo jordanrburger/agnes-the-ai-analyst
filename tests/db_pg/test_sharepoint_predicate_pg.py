@@ -11,7 +11,7 @@ from tests.db_pg.test_graph_audience import (  # noqa: F401
 )
 
 CONN, TENANT = "conn1", "tenant-1"
-SITE, OTHER_SITE, UNKNOWN_SITE = "host,site,web", "host,site2,web", "host,site3,web"
+SITE, OTHER_SITE, UNKNOWN_SITE, RESTRICTED_SITE = "host,site,web", "host,site2,web", "host,site3,web", "host,site4,web"
 FRESH, STALE = "now() - interval '1 hour'", "now() - interval '30 hours'"
 
 DRIVES = {
@@ -22,6 +22,7 @@ DRIVES = {
     "d_never": (SITE, None, "never"),
     "d_other_site": (OTHER_SITE, FRESH, "ok"),
     "d_unknown_site": (UNKNOWN_SITE, FRESH, "ok"),
+    "d_restricted_site": (RESTRICTED_SITE, FRESH, "ok"),
 }
 
 SETS = {
@@ -37,6 +38,7 @@ SETS = {
     10: ("d_never", "ok", FRESH, [("entra_group", "g-proj")]),
     11: ("d_other_site", "ok", FRESH, [("sp_site_group", f"{OTHER_SITE}|8")]),
     12: ("d_unknown_site", "ok", FRESH, [("entra_group", "g-proj")]),
+    13: ("d_restricted_site", "ok", FRESH, [("tenant_members", TENANT), ("entra_user", "oid-guest")]),
 }
 
 FILES = {
@@ -52,6 +54,7 @@ FILES = {
     "f_never_walked": (10, "verified"),
     "f_stale_site_group": (11, "verified"),
     "f_unknown_site": (12, "verified"),
+    "f_restricted_site": (13, "verified"),
     "f_unverified": (2, "unverified"),
 }
 
@@ -117,6 +120,18 @@ def _seed() -> None:
         f"VALUES (:c, :s, 'https://x', 'unknown', {FRESH})",
         c=CONN,
         s=UNKNOWN_SITE,
+    )
+    _exec(
+        "INSERT INTO sp_site_policies (connection_id, site_id, web_url, restricted_access, restricted_discovery, "
+        f"status, fetched_at) VALUES (:c, :s, 'https://x', TRUE, FALSE, 'ok', {FRESH})",
+        c=CONN,
+        s=RESTRICTED_SITE,
+    )
+    _exec(
+        "INSERT INTO sp_site_policy_principals (connection_id, site_id, list, principal_kind, principal_ref) "
+        "VALUES (:c, :s, 'access_allowed', 'entra_group', 'g-proj')",
+        c=CONN,
+        s=RESTRICTED_SITE,
     )
     for set_id, (drive_id, status, fetched, principals) in SETS.items():
         _exec(
@@ -211,7 +226,7 @@ def _readable_files(user_id: str) -> set[str]:
         if not sets.set_ids:
             return set()
         text, params = bound_file_ids_sql(sets)
-        return {row[0] for row in conn.execute(sa.text(f"SELECT * FROM {text} AS r"), params)}
+        return {row[0] for row in conn.execute(sa.text(f"SELECT * FROM ({text}) AS r"), params)}
 
 
 @pytest.fixture
@@ -224,14 +239,14 @@ def store(pg_env):  # noqa: F811
     readability_cache.invalidate()
 
 
-GROUP_READABLE = {"f_group", "f_site_group", "f_walking", "f_failed"}
+GROUP_READABLE = {"f_group", "f_site_group", "f_walking", "f_failed", "f_unknown_site"}
 
 
 @pytest.mark.parametrize(
     ("user_id", "expected"),
     [
         ("u_direct", {"f_direct"}),
-        ("u_member", GROUP_READABLE | {"f_tenant"}),
+        ("u_member", GROUP_READABLE | {"f_tenant", "f_restricted_site"}),
         ("u_guest", {"f_site_group"}),
         ("u_disabled", set()),
         ("u_stale", set()),
@@ -244,6 +259,7 @@ def test_readable_files_follow_the_permission_store(store, user_id, expected):
     assert _readable_files(user_id) == expected
 
 
+@pytest.mark.parametrize("narrow_share", [0.0, 1.0], ids=["broad_shape", "narrow_shape"])
 @pytest.mark.parametrize(
     ("mode", "user_id", "expected"),
     [
@@ -253,12 +269,15 @@ def test_readable_files_follow_the_permission_store(store, user_id, expected):
         ("collection", "u_none", {"col_a", "col_b", "col_empty", "col_up"}),
     ],
 )
-def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, mode, user_id, expected):
+def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, narrow_share, mode, user_id, expected):
     import dataclasses
 
+    from src.db_pg import get_engine
     from src.repositories import users_repo
-    from src.sharepoint_access import read_model
+    from src.sharepoint_access import predicate, read_model
     from src.sharepoint_access.scope import read_scope_for_user
+
+    monkeypatch.setattr(predicate, "NARROW_READER_SHARE", narrow_share)
 
     if users_repo().get_by_id(user_id) is None:
         users_repo().create(id=user_id, email=f"{user_id}@test.com", name=user_id)
@@ -268,3 +287,10 @@ def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, 
         known_readable={"col_a", "col_b", "col_empty", "col_up"},
     )
     assert scope.accessible_collection_ids == expected
+    files = scope.readable_files("f")
+    chunks_rule = scope.readable_chunks("c")
+    with get_engine().connect() as conn:
+        listed = {r[0] for r in conn.execute(sa.text(f"SELECT f.id FROM {files.text}"), files.params)}
+        conn.execute(sa.text(f"SELECT count(*) FROM {chunks_rule.text}"), chunks_rule.params)
+    if mode == "document":
+        assert listed & set(FILES) == _readable_files(user_id)

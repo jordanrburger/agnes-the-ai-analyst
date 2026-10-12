@@ -25,17 +25,31 @@ class Principals:
     empty_reason: str | None = None
 
 
+NARROW_READER_SHARE = 0.1
+
+
 @dataclass(frozen=True)
 class ReadableSets:
     set_ids: tuple[int, ...]
     expires_at: datetime | None
+    readable_files: int = 0
+    bound_files: int = 0
 
     @property
     def digest(self) -> str:
         return hashlib.sha256(",".join(map(str, self.set_ids)).encode()).hexdigest()[:16]
 
+    @property
+    def narrow(self) -> bool:
+        return self.readable_files < NARROW_READER_SHARE * self.bound_files
+
 
 NO_SETS = ReadableSets(set_ids=(), expires_at=None)
+
+_FILE_COUNTS = sa.text(
+    "SELECT count(*) FILTER (WHERE acl_set_id = ANY(:rs_sp_sets)), count(*) "
+    "FROM sp_file_bindings WHERE binding_state = 'verified'"
+)
 
 
 def _empty(reason: str) -> Principals:
@@ -75,33 +89,26 @@ _SITE_GROUPS = sa.text(
 )
 
 
-def _site_condition_sql() -> str:
+def _restriction_held_sql(flag: str, policy_list: str) -> str:
     return (
-        "EXISTS (SELECT 1 FROM sp_site_policies sp "
-        "WHERE (sp.connection_id, sp.site_id) = (s.connection_id, d.site_id) "
-        "AND sp.status = 'ok' AND sp.fetched_at >= :fresh_after "
-        "AND (sp.restricted_access IS FALSE OR (sp.restricted_access IS TRUE AND EXISTS ("
-        "SELECT 1 FROM sp_site_policy_principals a "
+        f"(sp.{flag} IS TRUE AND NOT EXISTS (SELECT 1 FROM sp_site_policy_principals a "
         f"JOIN {_PRINCIPALS_JOIN} ON (a.principal_kind, a.principal_ref) = (ep.kind, ep.ref) "
-        "WHERE (a.connection_id, a.site_id) = (sp.connection_id, sp.site_id) AND a.list = 'access_allowed'))) "
-        "AND (sp.restricted_discovery IS FALSE OR (sp.restricted_discovery IS TRUE AND EXISTS ("
-        "SELECT 1 FROM sp_site_policy_principals r "
-        f"JOIN {_PRINCIPALS_JOIN} ON (r.principal_kind, r.principal_ref) = (ep.kind, ep.ref) "
-        "WHERE (r.connection_id, r.site_id) = (sp.connection_id, sp.site_id) AND r.list = 'root_granted'))))"
+        f"WHERE (a.connection_id, a.site_id) = (sp.connection_id, sp.site_id) AND a.list = '{policy_list}'))"
     )
 
 
-def _site_freshness_sql() -> str:
+def _site_condition_sql() -> str:
     return (
-        "(SELECT sp.fetched_at FROM sp_site_policies sp "
-        "WHERE (sp.connection_id, sp.site_id) = (s.connection_id, d.site_id))"
+        "NOT EXISTS (SELECT 1 FROM sp_site_policies sp "
+        "WHERE (sp.connection_id, sp.site_id) = (s.connection_id, d.site_id) AND sp.status = 'ok' "
+        f"AND ({_restriction_held_sql('restricted_access', 'access_allowed')} "
+        f"OR {_restriction_held_sql('restricted_discovery', 'root_granted')}))"
     )
 
 
 def _readable_sets_query() -> sa.TextClause:
     return sa.text(
-        "SELECT s.id, LEAST(s.fetched_at, d.delta_synced_at, "
-        f"{_site_freshness_sql()}) AS fresh_since "
+        "SELECT s.id, LEAST(s.fetched_at, d.delta_synced_at) AS fresh_since "
         "FROM sp_acl_sets s JOIN sp_drives d ON (d.connection_id, d.drive_id) = (s.connection_id, s.drive_id) "
         "WHERE s.status = 'ok' AND s.fetched_at >= :fresh_after "
         "AND d.delta_synced_at IS NOT NULL AND d.delta_synced_at >= :fresh_after "
@@ -155,7 +162,13 @@ def readable_sp_sets(conn: Any, user_id: str | None, *, now: datetime | None = N
         return ReadableSets(set_ids=(), expires_at=principals.expires_at)
     rows = conn.execute(_readable_sets_query(), {"fresh_after": now - max_age, **_arrays(principals.members)}).all()
     expires_at = _earliest(principals.expires_at, *(r[1] + max_age for r in rows if r[1] is not None))
-    return ReadableSets(set_ids=tuple(int(r[0]) for r in rows), expires_at=expires_at)
+    set_ids = tuple(int(r[0]) for r in rows)
+    if not set_ids:
+        return ReadableSets(set_ids=(), expires_at=expires_at)
+    readable_files, bound_files = conn.execute(_FILE_COUNTS, {"rs_sp_sets": list(set_ids)}).one()
+    return ReadableSets(
+        set_ids=set_ids, expires_at=expires_at, readable_files=int(readable_files), bound_files=int(bound_files)
+    )
 
 
 def _sets_param(sets: ReadableSets) -> dict[str, list[int]]:
@@ -163,10 +176,26 @@ def _sets_param(sets: ReadableSets) -> dict[str, list[int]]:
 
 
 _BOUND_FILE_IDS = (
-    "(SELECT b.corpus_file_id FROM sp_file_bindings b "
-    "WHERE b.binding_state = 'verified' AND b.acl_set_id = ANY(:rs_sp_sets))"
+    "SELECT b.corpus_file_id FROM sp_file_bindings b "
+    "WHERE b.binding_state = 'verified' AND b.acl_set_id = ANY(:rs_sp_sets)"
 )
 
 
 def bound_file_ids_sql(sets: ReadableSets) -> tuple[str, dict[str, Any]]:
     return _BOUND_FILE_IDS, _sets_param(sets)
+
+
+def bound_file_left_join_sql(file_id_col: str, sets: ReadableSets) -> tuple[str, dict[str, Any]]:
+    text = (
+        f"LEFT JOIN sp_file_bindings rs_b ON rs_b.corpus_file_id = {file_id_col} "
+        "AND rs_b.binding_state = 'verified' AND rs_b.acl_set_id = ANY(:rs_sp_sets)"
+    )
+    return text, _sets_param(sets)
+
+
+def bound_file_exists_sql(file_id_col: str, sets: ReadableSets) -> tuple[str, dict[str, Any]]:
+    text = (
+        f"EXISTS (SELECT 1 FROM sp_file_bindings b WHERE b.corpus_file_id = {file_id_col} "
+        "AND b.binding_state = 'verified' AND b.acl_set_id = ANY(:rs_sp_sets))"
+    )
+    return text, _sets_param(sets)

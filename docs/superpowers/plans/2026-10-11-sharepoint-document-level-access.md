@@ -643,7 +643,9 @@ lost; every SharePoint file still bound; the leak matrix unchanged before and af
    SharePoint-API `Sites.Selected` (the existing site grants cover it) and Graph `User.Read.All`.
 3. Slices 3–7 deployed (6a, 6b and 7 are built alongside 4 and 5); Run B of the whole test plan passes on the test
    tenant.
-4. Announce (D18), then switch the customer instance to `document`. TEAG-314's reworded negative test (O1(b)) runs
+4. Before the switch, confirm with the customer's IT that they use neither restricted site access nor restricted
+   content discovery on the connected sites (Agnes cannot read either with read-only consent and treats an unread
+   policy as not restricted, design §3.4). Announce (D18), then switch the customer instance to `document`. TEAG-314's reworded negative test (O1(b)) runs
    there with `p-none`-like users, read-only.
 5. Slice 8 after two weeks on `document` without a rollback.
 6. Libraries with sensitive documents are added after slice 8 (§2).

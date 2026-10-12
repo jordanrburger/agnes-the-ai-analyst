@@ -431,6 +431,15 @@ person's right to read a SharePoint document is based on. It has two values.
   a walk, so the data turns stale after `max_age_hours`; keep `collection`
   until the release that refreshes permissions continuously.
 
+**Restricted site access and restricted content discovery are not
+enforced.** SharePoint Advanced Management can limit a whole site to some
+groups or hide it from search. {{ brand }} cannot read either setting with
+read-only consent, so it treats a site as unrestricted: a file there is
+readable in {{ brand }} by everyone its own permissions name, even when the
+site policy would stop them in SharePoint. Before you switch to `document`,
+confirm with your tenant's IT that neither policy is used on the connected
+sites.
+
 Before the switch to `document`, {{ brand }} has to know which existing
 documents came from SharePoint. A background job works this out for every
 document, including documents that were moved to another collection and the

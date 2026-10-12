@@ -1283,7 +1283,9 @@ SWITCHES: tuple[Switch, ...] = (
             "collection it was ingested into. document = each document is visible "
             "according to its own SharePoint permissions. Switching to document is "
             "refused until every ingested SharePoint item has been classified by "
-            "origin, and needs the Postgres app-state backend."
+            "origin, and needs the Postgres app-state backend. Restricted site "
+            "access and restricted content discovery are not enforced: confirm with "
+            "the tenant's IT that neither is used before you switch to document."
         ),
     ),
     Switch(

@@ -1158,13 +1158,19 @@ FIELDS: dict[str, _Field] = {
         "group": "Document permissions",
         "tier": "advanced",
         "help": "Under the collection model SharePoint content is shown to the readers of the collection it "
-        "sits in. The document model will judge each document by its own SharePoint permissions; until "
-        "those checks ship it hides SharePoint content from everyone except an admin with full access. "
+        "sits in. The document model judges each document by its own SharePoint permissions, on top of the "
+        "collection grant; a library whose permissions were not read recently is hidden. "
+        "Agnes does not enforce SharePoint's restricted site access or restricted content discovery: a file "
+        "on such a site is readable in Agnes by everyone its own permissions name. Confirm with the tenant's "
+        "IT that neither policy is used before you switch to document. "
         "Switching to the document model is refused until every document's origin has been classified.",
         "control": "radio",
         "option_labels": {
             "collection": ["Collection model", "The current behavior. Keep it until the document model is complete"],
-            "document": ["Document model", "Not complete yet: hides SharePoint content from everyone except full-access admins"],
+            "document": [
+                "Document model",
+                "Each SharePoint document is shown to the people its SharePoint permissions name",
+            ],
         },
     },
     "acl_sync.guarantee_mode": {

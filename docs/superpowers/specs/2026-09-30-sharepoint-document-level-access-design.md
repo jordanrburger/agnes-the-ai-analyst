@@ -45,7 +45,7 @@ Decisions taken by the product owner (2026-09-30):
 | D12 | The customer's instance has a public HTTPS URL, so the webhook fast path applies. An instance without one runs on the 3 h reconcile, and that is accepted. |
 | D13 | A user who cannot read any document in a collection or folder does not learn it exists: no name, no count. **v5: applies to Folder Reindex responses and notifications too (§4).** |
 | D14 | Digests and agent memories are served only to a caller who can read every source document. |
-| D15 | Conditional Access is not modelled; that is a documented residual. A site-level access restriction is modelled as an extra condition, not by hiding the site (§3.4). |
+| D15 | Conditional Access is not modelled; that is a documented residual. A site-level access restriction is modelled as an extra condition, not by hiding the site (§3.4). v7 addendum (product owner, 2026-10-12): a policy that cannot be read counts as not restricted; the admin is warned, and the customer's IT confirms before the switch that neither policy is used. |
 | D16 | A run with no human identity reads no SharePoint content. A run authenticated with a user's PAT, scheduled or not, acts as that user. An agent PAT acts as the user who issued it, narrowed by the agent's scope. **v7, refined by N3 (2026-10-11), as for tables:** scheduled runs, "run now" and inbound webhook triggers act as the agent owner (only the owner can create or start them, and only the owner sees their output); an artifact-watch run acts as the watching user. A system job with no user behind it reads no SharePoint content. |
 | D17 | An author may copy SharePoint content into a published artifact; the author is accountable. |
 | D18 | SharePoint content is hidden during the cut-over backfill, announced in advance. |
@@ -514,8 +514,13 @@ shared with someone outside them**. So a file-level ACL alone would over-grant t
 - *Restricted content discovery* removes a site from organization-wide search and Copilot, while access stays
   unchanged. We model it as discovery: files on such a site are shown only to callers who hold a principal granted
   on the site root.
-- If the policy state cannot be read or is stale, the site's files are hidden. That is the fail-closed fallback,
-  not the normal case.
+- **v7 addendum (product owner, 2026-10-12): if the policy state cannot be read, the site counts as not
+  restricted.** With read-only consent (O2) restricted site access is never readable app-only, so the fail-closed
+  fallback this line used to describe would hide every SharePoint file on the first customer's tenant. Instead Agnes
+  warns where an admin adds a SharePoint connection or scope and next to the `read_model` switch, and the customer's
+  IT confirms before the switch that neither policy is used. A policy that is read (`status = 'ok'`) and restricts
+  the site is still applied as described above. Custom permission levels without "Open Items" (plan §1) keep their
+  own rule.
 - On a tenant that does not use either policy, which is probably the customer's case, nothing changes.
 - Whether both policies are readable app-only is a precondition (§9).
 
