@@ -20,6 +20,10 @@ def normalise_name(value: Any) -> str:
     return _SPACING.sub(" ", _NOISE.sub("", str(value or "")).casefold()).strip()
 
 
+def _singular(name: str) -> str:
+    return name[:-1] if name.endswith("s") and not name.endswith("ss") else name
+
+
 def _dataset_names(dataset: Mapping) -> set[str]:
     names = {normalise_name(dataset.get("name"))}
     source = normalise_name(dataset.get("source"))
@@ -38,7 +42,7 @@ def model_names(model: Mapping) -> set[str]:
         if isinstance(metric, Mapping):
             names.add(normalise_name(metric.get("name")))
     names.update(normalise_name(entry.get("term")) for entry in glossary_entries(dict(model)))
-    return names - {""}
+    return {_singular(name) for name in names} - {""}
 
 
 def semantic_layer_names(rows: Iterable[Mapping]) -> frozenset[str]:
@@ -70,7 +74,7 @@ def _variants(entity: Any) -> set[str]:
         if name.endswith(suffix):
             variants.add(name[: -len(suffix)].strip())
     variants.update(v.split(".", 1)[0] for v in list(variants) if "." in v)
-    return variants - {""}
+    return {_singular(v) for v in variants} - {""}
 
 
 def belongs_to_semantic_layer(signal: Mapping, names: frozenset[str]) -> bool:

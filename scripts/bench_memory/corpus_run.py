@@ -269,7 +269,12 @@ def _signals_by_conversation() -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {}
     for row in rows:
         out.setdefault(row["thread_id"], []).append(
-            {"kind": row["signal_kind"], "subject": row["subject"], "statement": row["statement"]}
+            {
+                "kind": row["signal_kind"],
+                "subject": row["subject"],
+                "statement": row["statement"],
+                "entities": list(row.get("entities") or []),
+            }
         )
     return out
 

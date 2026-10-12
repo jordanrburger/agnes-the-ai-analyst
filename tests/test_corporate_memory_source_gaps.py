@@ -23,7 +23,7 @@ def test_a_source_gap_naming_a_modelled_object_is_held_for_the_semantic_layer():
     names = semantic_layer_names([_row()])
     assert belongs_to_semantic_layer(_gap("`orders`.status"), names)
     assert belongs_to_semantic_layer(_gap("return rate"), names)
-    assert belongs_to_semantic_layer(_gap("active member"), names)
+    assert belongs_to_semantic_layer(_gap("active members"), names)
     assert belongs_to_semantic_layer(_gap("in.c-shop.orders table"), names)
 
 
