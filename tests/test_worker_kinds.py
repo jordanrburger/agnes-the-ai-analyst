@@ -116,7 +116,6 @@ class TestRegisterAllKinds:
         "sharepoint-origin-classify",
         "sp-acl-walk",
         "sp-membership-refresh",
-        "sp-membership-dispatch",
         "wallet-catalog-sync",
         "agent-job-deliveries",
         "agent-job-sweep",
