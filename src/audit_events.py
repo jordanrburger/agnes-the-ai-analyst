@@ -2433,7 +2433,9 @@ CATALOG: dict[str, AuditEvent] = {
     "sharepoint_acl.sweep_refused": AuditEvent(
         "sharepoint_acl.sweep_refused",
         "mutation",
-        "An admin asked for a SharePoint subtree sweep (POST .../subtree-sweep); refused because the sweep is retired.",
+        "An admin asked for a SharePoint subtree sweep (POST .../subtree-sweep). The sweep is retired, so every "
+        "request is refused: 409 subtree_sweep_retired, or earlier 404 for an unknown connection or 409 "
+        "feature_disabled when SharePoint is off. No sweep runs in any case.",
     ),
     # Standalone fact-graph trigger — build the graph over an already-indexed
     # corpus, no crawl required. Mirrors sweep_triggered's own "handler
