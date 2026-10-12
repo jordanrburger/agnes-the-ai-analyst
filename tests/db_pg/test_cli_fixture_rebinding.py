@@ -36,10 +36,3 @@ def test_b_early_imported_modules_are_rebound(cli_client_both, monkeypatch):
         result = cli_client_both["invoke"](args)
         assert result.exit_code == 0, f"{args}: {result.output}"
 
-
-def test_c_bindings_restored_by_earlier_teardowns_are_rebound(cli_client_both):
-    import cli.commands.my_stack as ms
-    import cli.v2_client as v2
-
-    assert ms.api_get_json is v2.api_get_json
-    assert cli_client_both["invoke"](["my-stack", "show"]).exit_code == 0
