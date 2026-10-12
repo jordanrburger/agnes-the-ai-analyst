@@ -1107,6 +1107,21 @@ class LiveDataService:
         )
         return str(row["id"])
 
+    def enqueue_initial_run(self, artifact: dict, actor_user_id: str | None = None) -> str | None:
+        if (artifact.get("data_mode") or "none") != "shared" or not artifact.get("data_identity_user_id"):
+            return None
+        manifest = self.manifest(artifact)
+        if not manifest.queries:
+            return None
+        current = self._current_rows(artifact, manifest)
+        if all(query.name in current for query in manifest.queries):
+            return None
+        try:
+            self._require_audience(artifact)
+        except ArtifactError:
+            return None
+        return self.enqueue_refresh(str(artifact["id"]), actor_user_id)
+
     # ------------------------------------------------------------------
     # internals
     # ------------------------------------------------------------------

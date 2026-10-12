@@ -1575,6 +1575,27 @@ def test_enqueue_refresh_carries_whether_a_principal_asked(live, repos):
     assert [p["requested_by_principal"] for p in payloads] == [True, False]
 
 
+def test_initial_shared_run_is_enqueued_once_and_only_when_nothing_is_current(svc, repos, live, audience):
+    jobs: list[dict] = []
+
+    class _Jobs:
+        def enqueue(self, kind, payload, **_kw):
+            jobs.append(payload)
+            return {"id": f"job{len(jobs)}"}
+
+    live._jobs = _Jobs()
+    pub = _artifact(svc, repos, mode="shared")
+    assert live.enqueue_initial_run(pub, "u1") == "job1"
+    audience.ok = False
+    assert live.enqueue_initial_run(pub, "u1") is None
+    audience.ok = True
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert live.enqueue_initial_run(pub, "u1") is None
+    viewer_pub = _artifact(svc, repos, mode="viewer")
+    assert live.enqueue_initial_run(viewer_pub, "u1") is None
+    assert len(jobs) == 1
+
+
 def test_a_completed_viewer_refresh_emits_one_event_as_the_viewer(svc, repos, live, emitted):
     pub = _artifact(svc, repos, mode="viewer")
     live.refresh_viewer(pub, viewer=VIEWER)

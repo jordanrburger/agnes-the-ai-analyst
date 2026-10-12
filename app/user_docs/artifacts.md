@@ -404,6 +404,18 @@ ways they can run:
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
 
+Per-reader data is the recommended mode, and a new report uses it unless you
+name an account for shared data that covers everyone the report is shared
+with. A report starts with live data off, so its numbers appear once its
+queries are published and a mode is chosen. Per-reader numbers are computed
+when a reader first opens the report: nothing runs when you publish. If the
+version's security check is still running, the page shows the data as held and
+loads the numbers by itself when the check passes. For shared data, the first
+run is queued as soon as the queries and settings are valid. A new version
+with unchanged queries keeps its numbers; with changed queries the numbers are
+computed again on the next open (per reader) or queued when you publish
+(shared).
+
 **Verified numbers.** A query can name an approved metric instead of
 carrying SQL of its own. {{ brand }} then writes the SQL from the metric's
 approved definition, and each number is marked *verified* only while the

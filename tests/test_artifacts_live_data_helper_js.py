@@ -265,6 +265,22 @@ Object.assign(scenarios, {
             renewals: count('POST /token'), events};
   },
 
+  async held_page_reloads_data_when_released() {
+    const held = {state: 'pending', error: 'code_review_pending', message: 'wait'};
+    routes = {'GET /': [[200, {mode: 'viewer', held, queries: [{name: 'a'}]}]],
+              'GET /a': [[409, {error: 'code_review_pending'}]]};
+    const Agnes = load();
+    await settle();
+    const seen = [];
+    Agnes.onData(f => seen.push(f.held ? f.held.state : null));
+    let first = null;
+    try { await Agnes.data('a'); } catch (e) { first = e.code; }
+    routes['GET /'] = [[200, {mode: 'viewer', held: null, queries: [{name: 'a'}]}]];
+    let guard = 0;
+    while (seen[seen.length - 1] !== null && guard++ < 50 && await runNext()) {}
+    return {first, seen, released: seen[seen.length - 1] === null};
+  },
+
   // A job still pending after the 60 s wait is followed until it lands.
   async pending_job_is_followed() {
     let jobPolls = 0;
@@ -491,3 +507,9 @@ def test_bind_marks_an_element_with_its_query_and_row_key():
     # A rebind to another query without a key drops the earlier key.
     assert result["stale"] == {"data-agnes-query": "revenue_by_region"}
     assert result["nothing"] is True
+
+
+def test_a_page_held_for_review_loads_its_data_once_released():
+    result = _run("held_page_reloads_data_when_released")
+    assert result["first"] == "code_review_pending"
+    assert result["released"] is True

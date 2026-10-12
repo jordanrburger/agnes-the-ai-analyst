@@ -1161,6 +1161,20 @@ through `GET /skill`.
 
 ### Viewer data: approved authors and a security check per version
 
+**Activation.** Creation sets no data mode (`none`), so a report starter has
+no data until `artifact_data_settings` selects one; the starter and the
+publisher skill recommend `viewer` and `shared` only with an explicitly chosen
+audience-covering service account. `viewer` runs on the reader's first data
+request: `GET /data/{name}` answers `409 refresh_required`, the helper follows
+it with `POST /data/refresh`. While the version's security check is pending
+the same request answers `409 code_review_pending`; the helper then polls
+`GET /data` (5 s, backing off, at most five minutes) and re-announces its
+data when the hold lifts, so panels load without a page reload. `shared`
+enqueues one deduplicated refresh (`LiveDataService.enqueue_initial_run`) when
+a published head carries queries or the mode is switched to `shared`, only if
+the audience rule holds and some query has no current snapshot; an unchanged
+manifest keeps its snapshot, a changed one is run again.
+
 In `viewer` mode each query runs as the reader and **the reader's own rows
 are handed to the author's JavaScript**. The document is sandboxed (opaque
 origin, CSP `default-src 'none'`, `connect-src` = the reader host only,

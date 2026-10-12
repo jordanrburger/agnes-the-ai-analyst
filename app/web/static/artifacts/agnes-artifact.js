@@ -374,6 +374,31 @@
     }).catch(function () {});
   }
 
+  var HOLD_POLL_MS = 5000;
+  var HOLD_POLL_MAX_MS = 300000;
+  var holdPolling = false;
+
+  function followHold() {
+    if (holdPolling || disconnected) { return; }
+    holdPolling = true;
+    var started = Date.now();
+    var delay = HOLD_POLL_MS;
+    function poll() {
+      loadManifest().then(function () {
+        var held = manifest && manifest.held;
+        if (held && held.state === "pending" && Date.now() - started + delay <= HOLD_POLL_MAX_MS && !disconnected) {
+          window.setTimeout(poll, delay);
+          delay = Math.min(Math.round(delay * 1.5), 15000);
+          return;
+        }
+        holdPolling = false;
+        cache = {};
+        announce();
+      }, function () { holdPolling = false; });
+    }
+    window.setTimeout(poll, delay);
+  }
+
   function queryEntry(name) {
     var queries = (manifest && manifest.queries) || [];
     for (var i = 0; i < queries.length; i++) {
@@ -395,6 +420,7 @@
               return call("/" + encodeURIComponent(name), { method: "GET" });
             });
           }
+          if (error.status === 409 && error.code === "code_review_pending") { followHold(); }
           throw error;
         })
         .then(function (body) {
