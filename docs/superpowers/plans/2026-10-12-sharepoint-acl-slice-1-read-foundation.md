@@ -311,8 +311,8 @@ Order: 1 → 2 → 3 (interface) → 3a–3d in parallel → 4 → 5 → 6 → 7
 ## Residual mode checks (for the PR description)
 
 `sp_enforced` is read outside `ReadScope` only in: (1) `manifest_readable` for a subject with no record (this
-slice); (2) the `agnes pull` package build and download (slice 6a); (3) the H2 hold in channels not bound to an
-agent (slice 6b); (4) hiding legacy alias rows without a file (slice 4). Inside `ReadScope`, the mode also decides
+slice); (2) the `agnes pull` package build and download (slice 6a); (3) hiding legacy alias rows without a file
+(slice 4). The H2 hold in unbound channels was dropped when N4 was re-decided (#4223). Inside `ReadScope`, the mode also decides
 `unrestricted` and `membership_shortcuts_valid`; repositories read those properties, never `sp_enforced`.
 
 ## Deviations from the programme plan (to agree with sp-acl-impl-lead before build)
