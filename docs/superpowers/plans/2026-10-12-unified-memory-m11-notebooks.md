@@ -19,7 +19,7 @@
 
 ## Global Constraints
 
-- **Order.** Build after M9 and M10 are merged, and once PR #4123 (the spec) is agreed by Zdenek Srotyr and Jordan Burger. This milestone moves code Zdenek owns (`agent_memories`, `write_memory`, the notebook routes, `/me/memories`); ask him for review.
+- **Order.** Build after M9 and M10 are merged, and after spec §14's go/no-go (B1 re-run on a pinned model, then B2 on the dev tier). This milestone moves code Zdenek owns (`agent_memories`, `write_memory`, the notebook routes, `/me/memories`); ask him for review.
 - **Note model (U15).** One note is one item. Its id never changes: the chat line reuses a note's id for approve, revert, suggest, archive and delete, and stored transcripts carry ids from before the migration. A note keeps the id it had in `agent_memories`.
 - **Façade compatibility is the acceptance test.** Every existing test of the notebook routes, the remember tool and the chat line passes **unchanged**, except where this plan names a deliberate behaviour change:
   - `tests/test_agent_memory_admin_api.py`
@@ -37,7 +37,7 @@
   - `in_budget` is computed over every active note of the notebook;
   - revert brings back exactly the notes its approval retired, matched by timestamp.
 - **Behaviour changes, each one deliberate:**
-  - **Admins stop reading notebooks** (U3). The list route admits the owner only, plus an admin for an admin-manageable system agent.
+  - **Admins stop reading private notes** (U3, revised 2026-10-12). For a person's default agent (`user:*`) and for callers' notes (`agent:<id>/user:*`), the list route admits the owner only. Admins keep reading an agent's **shared** notes (`agent:<id>`) on every agent, for governance (directive flags). `docs/RBAC.md` names the withheld part as the first content exemption from the Admin short-circuit (Task 9).
   - **An agent owner's runs stop receiving callers' unshared notes** (spec §7.2, open question 11). The owner still lists and shares them.
   - **The consent moves to a per-user setting.** It is migrated from the default agent's `memory_write_mode`, and `PUT /api/v1/agents/{default_id}` with `memory_write_mode` mirrors into it.
   - **A person with personal memory `off` can still suggest an organisation fact** from the chat line (spec §5.1).
@@ -59,7 +59,7 @@
 1. **A transcript stored before the migration.** Its remember-tool result holds an `agent_memories` id. GET, PATCH and DELETE on that id must still find the note. Pinned in Task 2's migration test: ids are copied verbatim.
 2. **Revert after a replacement.** Approving a replacement retires the old note. Reverting it must bring back exactly that note and no other, including a note the person archived by hand. Pinned in Task 3's lineage test, ported from today's repository tests.
 3. **A caller's note in a shared agent.** A colleague's `auto` note must reach the colleague's runs, not the owner's, nor a co-session with someone else. Pinned in Task 6's test.
-4. **An admin opening someone's notebook.** It must be refused, except for an admin-manageable system agent. Pinned in Task 5's test.
+4. **An admin opening someone's notebook.** Someone's personal notebook must be refused. A named agent's list must show the admin its shared notes and none of its callers' notes. Pinned in Task 5's test.
 5. **An erase that leaves traces.** No revision, usage row, dismissal or personal signal of an erased note or user may remain. Pinned in Task 7's test.
 
 ---
@@ -419,7 +419,7 @@ Port the recursive CTEs from `src/repositories/agent_memories_pg.py:125-349` ont
 - `archived_at` becomes `retired_at`;
 - `agent_id = :agent_id` becomes "the same notebook", i.e. the same `scope_kind`, `scope_user_id` and `scope_agent_id` as the target. A user note's lineage stays in that user's scope, and an agent note's in that agent.
 
-The notebook lock is `pg_advisory_xact_lock(hashtext('memory-notes:' || :notebook_key))`, where the key is `user:<id>` or `agent:<id>`. Every multi-row mutation takes it, as `_lock_agent_memories` does today.
+The notebook lock is `pg_advisory_xact_lock(hashtext('memory-notes:' || :notebook_key))`, where the key is `user:<id>` or `agent:<id>`. Every multi-row mutation takes it, as `_lock_agent_memories` does today. Each one takes its timestamp **after** acquiring the lock, as `agent_memories_pg` does: a chat that started during the wait must not load a note activated "before" it (#3352's race). The ported tests include that race test, if one exists; if none does, port the ordering exactly and say so in the PR.
 
 The retire step, for one:
 
@@ -548,7 +548,7 @@ git commit -m "feat(memory): Remember things about me is a per-user setting"
 - Produces: `notebook_scope(agent: dict, caller_user_id: str) -> str` and `notebook_reader(agent: dict, caller_user_id: str) -> MemoryReader`, in a new `src/corporate_memory/notebook.py`:
   - a default agent gives `user:<owner>`, read by `notebook_of_user(owner)`;
   - for a named agent, its owner reads with `notebook_of_agent(agent_id)`, and any other caller with `agent_run(agent_id, [caller])`;
-  - an admin who is not the owner, on an admin-manageable system agent (`may_manage_agent`), reads with `MemoryReader.agent_shared(agent_id)`: the agent's shared notes only, never a caller's. Add the constructor in Task 1 as `cls(everyone=False, agent_callers=((agent_id, frozenset()),))`. An empty caller set admits `agent:<id>` and no `agent:<id>/user:*` note, so admin curation of a system agent never shows a person's private notes;
+  - an admin who is not the owner, on any named agent, reads with `MemoryReader.agent_shared(agent_id)`: the agent's shared notes only, never a caller's (U3, revised 2026-10-12). On a person's default agent an admin gets nothing. Add the constructor in Task 1 as `cls(everyone=False, agent_callers=((agent_id, frozenset()),))`. An empty caller set admits `agent:<id>` and no `agent:<id>/user:*` note, so admin curation of a system agent never shows a person's private notes;
   - a named agent writes into `agent:<agent_id>/user:<caller>`.
 
 - [ ] **Step 1: Write the failing test** (exception 2: the admin read removal)
@@ -556,11 +556,14 @@ git commit -m "feat(memory): Remember things about me is a per-user setting"
 Append to `tests/test_agent_memory_admin_api.py`, using the file's fixtures:
 
 ```python
-def test_an_admin_cannot_list_another_persons_notebook(client_with_owner_and_admin):
+def test_an_admin_sees_an_agents_shared_notes_and_nobodys_private_ones(client_with_owner_and_admin):
     world = client_with_owner_and_admin
     response = world.client.get(f"/api/v1/agents/{world.owner_default_agent_id}/memories", headers=world.admin_headers)
     assert response.status_code == 404
     assert world.client.get(f"/api/v1/agents/{world.owner_default_agent_id}/memories", headers=world.owner_headers).status_code == 200
+    listed = world.client.get(f"/api/v1/agents/{world.named_agent_id}/memories", headers=world.admin_headers)
+    assert listed.status_code == 200
+    assert {note["id"] for note in listed.json()["data"]} == {world.shared_note_id}
 ```
 
 Name the fixture after what the file provides. Check how it builds an owner and an admin, and whether a non-owner gets 404 (`agent_not_found`) or 403 (`agent_not_owned`); assert the code the route returns for a non-owner non-admin, so the admin is indistinguishable from any other non-owner.
@@ -583,7 +586,7 @@ Expected: the new test FAILS (200 for the admin); every existing test PASSES.
 - **The routes.**
   - `_load_agent_memory` becomes `memory_notes_repo().get(memory_id, reader=notebook_reader(agent, user["id"]))`.
   - The list, create, PATCH and DELETE handlers call the Task 3 methods with that reader, and `_in_budget_ids` lists with it.
-  - The GET list's `_load_agent(..., require_owner=False, allow_grantee=False)` becomes `require_owner=True`, which admits an admin only for `may_manage_agent` system agents.
+  - The GET list keeps admitting an admin (`_load_agent(..., require_owner=False, allow_grantee=False)`), but with `notebook_reader`. For a default agent that reader admits nothing for a non-owner, and the route then answers 404 exactly as for any non-owner. For a named agent it admits only the shared notes. PATCH and DELETE stay owner-only, so an admin governs a shared note by reading its directive flags, not by editing it.
   - The serializer and every refusal code stay as they are. DELETE calls `erase` (Task 7).
 - **The cascade.** Deleting an agent erases its notebook: every item with `scope_agent_id = <id>`, through `erase`.
 - **`suggest_note`.** Read the note with `SELECT ... FROM memory_items i JOIN memory_item_revisions r ... WHERE i.id = :id AND i.status = 'pending' AND i.scope_user_id = :owner FOR UPDATE`, then call `memory_notes_repo().mark_suggested(..., conn=conn)` in the same transaction. The signal is written as today.
@@ -833,6 +836,8 @@ Through `agnes-domain-language`, replace the Memory section intro and the three 
 
 Keep the _Avoid_ lists.
 
+In `docs/RBAC.md`, under the Admin short-circuit, add the exemption: "Admin does not read a person's personal Memory Notes (`user:*`) or the notes a caller's runs wrote in an agent (`agent:<id>/user:<caller>`); it sees counts and may erase them. It does read an agent's shared notes (`agent:<id>`), which every caller receives." Say it is deliberate, so nobody restores the short-circuit for them.
+
 - [ ] **Step 2: The user guide**
 
 - `app/user_docs/agents.md`: who gets which notes of a shared agent (the new rule), and that an admin cannot open someone's notebook.
@@ -847,9 +852,10 @@ Keep the _Avoid_ lists.
   line, the `remember` tool and `agnes agent memory` work as before. "Remember things about me" is
   now a setting of the person, not of their default agent. With it off, a fact can still be
   suggested for everyone from the chat line.
-- **BREAKING: admins can no longer list another person's notebook.** They see counts per person
-  and can erase one person's personal memory (`agnes admin user memory summary|erase`); a hard
-  account delete erases it too.
+- **BREAKING: admins can no longer read a person's own notes, or the notes a caller's runs wrote
+  in an agent.** They still read an agent's shared notes, see counts per person, and can erase one
+  person's personal memory (`agnes admin user memory summary|erase`); a hard account delete erases
+  it too.
 - **BREAKING: an agent owner's own runs no longer use notes a colleague's runs wrote** unless the
   owner shares them; the owner still sees them and can share them.
 

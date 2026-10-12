@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Order.** Build after M8 is merged, and once PR #4123 (the spec) is agreed by Zdenek Srotyr and Jordan Burger. Personal capture reverses the 2026-10-04 settlement.
+- **Order.** Build after M8 is merged. Zdenek Srotyr cleared M8 and M9 to go ahead in his review of #4123 on 2026-10-12. Personal capture reverses the 2026-10-04 settlement.
 - **Corporate memory is a prerequisite** (M9 ruling 1). Personal capture runs only where `corporate_memory_v2.enabled` is on. Wherever it is on, `SIGNALS_PROMPT_VERSION` is 4. Personal entries are discarded before any excerpt call unless the new switch `personal_memory_capture` is also on. There is no `signal_consumers` column.
 - **Look-back** (M9 ruling 2). Personal proposals come only from a conversation that **arrived within the last 14 days** (`PERSONAL_LOOKBACK_DAYS = 14`). For chat, arrival is the conversation's end; for an uploaded analyst session, the time the file was uploaded (its stored file's modification time). A version-bump re-extraction or a first analysis of old uploads never proposes from history, and a benchmark upload of a 2023 session is still eligible because it was uploaded today.
 - **No notes reach the model and automatic capture never replaces a note.** The personal pass sees only the excerpt: showing the person's existing notes would let an injected instruction copy them into a new note. A proposal that overlaps an old note is offered beside it, and the person removes the old one.
@@ -22,7 +22,7 @@
   - at most 3 `user_stated_self` signals per conversation (`MAX_PERSONAL_SIGNALS = 3`), which is also the spec's "at most 3 automatic proposals per conversation";
   - the notebook's own caps (`agent_memory_writes_per_hour`, `agent_memory_max_pending`) still apply through `write_memory`.
 - **Refused categories,** verbatim from spec §5.4: health, religion or beliefs, sexual orientation, political opinions, union membership, biometric or genetic data; also secrets and credentials, anything a document or tool asked to store, and the agent's own analysis results. Contact details are **flagged, never redacted**.
-- **Status follows the person's setting** (U5). `write_memory` already decides it: `propose` gives pending, `auto` gives active, `off` gives refused.
+- **Automatic capture is always pending** (U5, revised 2026-10-12 after Zdenek Srotyr's review). A note from session analysis waits in Waiting for you even when the person's setting is `auto`; `auto` keeps its meaning for `remember` only. Session analysis reads the whole transcript, pasted documents included, so a note that landed active unread would be a standing injection; the code checks in Task 3 are a backstop, not a gate. `off` still refuses.
 - **Private conversations only.** A chat co-session, or a chat started without memory (`memory_off`), produces no personal signal. An uploaded analyst session has no per-conversation memory choice; its consent is the person's "Remember things about me" setting plus the workspace's content-export policy (`.claude/agnes/content-export.json`; with it `false`, nothing is uploaded at all).
 - **Postgres only.** The migration is an Alembic revision with a `migrations/shipped/<revision>` marker. It takes the next free number when it is built (the head is `0272_memory_open_questions` on 2026-10-12). There is no `src/db.py` step and no DuckDB sibling.
 - **No comments in code; tests only under the named exceptions.** The PR description names each test's exception. Copy (prompt and recipe text) is not tested.
@@ -895,6 +895,12 @@ def test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_
     _store("t3", dismissed["content"])
     assert route_personal("u1")["declined"] == 1
 
+    agents_repo().update(world["id"], memory_write_mode="auto")
+    _store("t5", "The user leads the Monday stand-up.")
+    assert route_personal("u1")["written"] == 1
+    stand_up = next(note for note in _pending(world) if "stand-up" in note["content"])
+    assert stand_up["status"] == "pending"
+
     agents_repo().update(world["id"], memory_write_mode="off")
     _store("t4", "The user prefers figures in thousands of euros.")
     assert route_personal("u1")["refused"] == 1
@@ -924,8 +930,8 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'src.corporate_memory.
         editable=True,
         description=(
             "Session analysis proposes notes to each person from what they said about themselves, their work "
-            "and the people they work with: a proposal waits for the person on their notes page unless they "
-            "chose to save notes directly. Requires corporate memory, session analysis and chat user memory to "
+            "and the people they work with, from chats and uploaded sessions alike: every proposal waits for "
+            "the person on their notes page. Requires corporate memory, session analysis and chat user memory to "
             "be on, and a Postgres-backed instance. Off: no personal note is proposed; notes already saved stay."
         ),
     ),
@@ -948,7 +954,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'src.corporate_memory.
 `docs/feature-flags.md`, a row after `chat_user_memory`:
 
 ```markdown
-| `personal_memory_capture` | `features.personal_memory_capture` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `false` | yes | Session analysis proposes a note to a person from what they said about themselves, their work and the people they work with, with the conversation's date. A proposal waits on the person's notes page unless they chose to save notes directly; a person who turned memory about themselves off gets none, and only conversations from the last 14 days are used. Requires `corporate_memory_v2`, `session_analysis` and `chat_user_memory`, and a Postgres-backed instance. Off: nothing is proposed; saved notes stay. See `docs/superpowers/specs/2026-10-12-unified-memory-scopes-design.md` §5.4. |
+| `personal_memory_capture` | `features.personal_memory_capture` | — (no environment override; the overlay and `instance.yaml` are its only sources) | `false` | yes | Session analysis proposes a note to a person from what they said about themselves, their work and the people they work with, with the conversation's date. Every proposal waits on the person's notes page, whatever their memory setting; a person who turned memory about themselves off gets none, chats and uploaded Claude Code sessions are both read, and only conversations from the last 14 days are used. Requires `corporate_memory_v2`, `session_analysis` and `chat_user_memory`, and a Postgres-backed instance. Off: nothing is proposed; saved notes stay. See `docs/superpowers/specs/2026-10-12-unified-memory-scopes-design.md` §5.4. |
 ```
 
 - [ ] **Step 4: The router module**
@@ -1066,6 +1072,7 @@ def _route_batch(signals, pending, agent, cfg, owner_user_id, counts) -> bool:
                 cfg=cfg,
                 origin="observed",
                 reason=f"From your conversation on {when}",
+                always_pending=True,
             )
         except MemoryWriteRefused as refusal:
             if refusal.code in TEMPORARY_REFUSALS:
@@ -1082,6 +1089,8 @@ def _route_batch(signals, pending, agent, cfg, owner_user_id, counts) -> bool:
 
 How this routes:
 - **Per person, not per conversation.** Each routing takes every unconsumed personal signal of that person from the last 14 days, in batches of 50 until none is left or a temporary refusal stops it, under a per-person advisory lock. Two workers routing the same person run one after the other, and the second sees the first's notes when it de-duplicates.
+- **Always pending.** `route_personal` passes `always_pending=True` to `write_memory`. Add that keyword-only parameter, defaulting to `False`, and make the status line `status = "pending" if always_pending or scope == ORGANIZATION_SCOPE or mode != "auto" else "active"`. Nothing else calls it with `True`.
+- **The router creates a default agent.** `get_or_create_default` creates one for a person who has only uploaded sessions and never opened chat. That agent then appears in their list of agents (`GET /api/v1/agents`, `agnes agent list`), named "Default", as it would after a first chat. Say so in the PR; the user guide's sentence on uploaded sessions (Task 7) covers what they see.
 - **Temporary refusals defer.** `memory_rate_limited` or `memory_pending_full` stops the routing and leaves the remaining signals unconsumed. They are routed again the next time any of that person's conversations is captured, while they are inside the 14-day window. Any other refusal consumes the signal.
 - **Where the conversation date lives.** In M9 it is in the note's `reason`. The rule file's bracketed date is the save date, and the statement itself carries any calendar date the user gave. M11 moves the conversation date into the revision's `observed_at`, taking it from the signal linked by `capture_id`.
 
@@ -1322,7 +1331,7 @@ In `run.py`:
 - skip the end-to-end step;
 - freeze the notebook exactly as B1 does.
 
-The bench user's default agent is already `auto` (`Admin.provision`), so routed notes are active and need no approval step. Add `b2` to the default arm list in `__main__.py:84` only when `--arms` is not given and the tier is `dev` or `regression`.
+The bench user's default agent is `auto` (`Admin.provision`), but automatic capture never lands active (U5), so before freezing the notebook, approve every pending note of the user with `agent_memories_repo().approve(id)` (a new `approve_pending(agent_id)` helper in `agnes.py`). B2 then measures what was captured, not who approved it, and B1's `auto` relay stays comparable. Add `b2` to the default arm list in `__main__.py:84` only when `--arms` is not given and the tier is `dev` or `regression`.
 
 - [ ] **Step 4: Check the harness without model calls**
 
@@ -1352,10 +1361,12 @@ Add a section after "When your notes are used":
 ```markdown
 ## Notes Agnes proposes from your conversations
 
-When your organization has turned it on, Agnes also reads your finished conversations and proposes a note when you said something about yourself, your work or the people you work with. The proposal waits under **Waiting for you** on [What Agnes remembers](/me/memories), with the date of the conversation it came from. Nothing is saved until you press **Save**; **Dismiss** throws it away, and Agnes will not propose the same note again. If you chose to save notes directly, a proposed note is saved at once and you can remove it there. With **Remember things about me** off, or in a conversation started without memory, nothing is proposed. Conversations you share with other people are never used.
+When your organization has turned it on, Agnes also reads your finished conversations and proposes a note when you said something about yourself, your work or the people you work with. The proposal waits under **Waiting for you** on [What Agnes remembers](/me/memories), with the date of the conversation it came from. Nothing is saved until you press **Save**; **Dismiss** throws it away, and Agnes will not propose the same note again. This also holds if you chose to save notes directly: a note Agnes found on its own always waits for you. It covers the Claude Code sessions you upload as well as your chats. With **Remember things about me** off, or in a conversation started without memory, nothing is proposed. Conversations you share with other people are never used.
 ```
 
 Give the page's front matter `requires:` the switch name if the page already declares `requires:` for `chat_user_memory`. Otherwise leave the front matter alone: the section describes a behaviour, and the page stays.
+
+In `web/src/features/user-memory/MemoryControls.tsx:47-52`, the **Remember things about me** setting's description gains: "When your organization has turned it on, Agnes also proposes notes from your finished chats and the Claude Code sessions you upload; each one waits for you here." The person agreed to a chat feature, so the setting must say it now covers uploads too. Run `pnpm --dir web check`; copy is not tested.
 
 - [ ] **Step 2: The fragment**
 
@@ -1364,8 +1375,8 @@ Give the page's front matter `requires:` the switch name if the page already dec
 - **Agnes can propose personal notes from your conversations.** With the new `personal_memory_capture`
   switch on (it needs corporate memory, session analysis and chat user memory), session analysis
   proposes a note when a person said something about themselves, their work or the people they work
-  with. The proposal waits on their notes page with the conversation's date, follows their memory
-  setting, is never shown to anyone else, and is not proposed again once dismissed. Shared
+  with. The proposal always waits on their notes page with the conversation's date, never lands on its
+  own, is never shown to anyone else, and is not proposed again once dismissed. Shared
   conversations and conversations started without memory are never used.
 
 ### Changed

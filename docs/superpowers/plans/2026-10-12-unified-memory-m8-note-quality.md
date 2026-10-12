@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Wait for U4.** M8 replaces #3113's "never anything about another person" with decision U4 (people the person works with, as they bear on the person). Build M8 only once the spec PR #4123 is agreed by Zdenek Srotyr and Jordan Burger, or once Zdenek agrees to U4 on its own. M8 does not depend on any other part of the spec.
+- **Cleared to build.** M8 replaces #3113's "never anything about another person" with decision U4 (people the person works with, as they bear on the person). Zdenek Srotyr agreed to U4, and said M8 and M9 may go ahead, in his review of #4123 on 2026-10-12. M8 does not depend on any other part of the spec.
 - **No store change.** No migration, no new column, no new repository method, no new configuration key or switch.
 - **No comments in code** on added or changed lines (CLAUDE.md). Docstrings the program consumes at runtime (the MCP tool docstring) are allowed and are the point of Task 2.
 - **Tests are the exception.** Task 1 adds one test under exception 1 (the benchmark found the bug: notes carry no date, temporal recall 0%). Task 2 adds none: tool descriptions and recipe wording are copy, which the rule bans testing. The PR description names the exception.

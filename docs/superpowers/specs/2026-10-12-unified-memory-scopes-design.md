@@ -102,7 +102,7 @@ scope. Checked against `main` at `3d6e3e775c`:
 - `knowledge_search` already searches `memory_items` by reader
   (`src/corporate_memory/search.py`). Moving notes into the store gives
   personal recall a long tail; today a note outside the 24,000-character budget
-  is shadowed and unreachable (`app/chat/agent_profile.py:75`, `select_in_budget`).
+  is shadowed and unreachable (`_MEMORY_BUDGET_CHARS`, `app/chat/agent_profile.py:75`; `select_in_budget`, `:1077`).
 
 **Wrong or incomplete.**
 
@@ -226,7 +226,31 @@ receive no notebook; nothing else about agents changes.
 
 `/api/v1/agents/{agent_id}/memories*` keeps its paths, actions and response
 shape as a façade over the new store (§11), so the CLI, `/me/memories` and the
-chat line keep working through M11. The façade stops admitting admins (§7.3).
+chat line keep working through M11. Admins keep reading an agent's shared
+notes and lose the read of everything else (§7.3).
+
+What the façade keeps from #3352, because these are the subtle parts:
+
+- **Ids.** A note's id never changes: pending, active, reverted, suggested,
+  archived (U15). The line holds the id the remember tool returned and uses it
+  for every later call, stored transcripts hold it, and `replaces` holds the
+  id of the note being replaced, which stays listed under that id once
+  retired.
+- **Undo of an approval** (`revert`, the line's Undo). It returns the note to
+  pending and brings back exactly the notes its activation retired. Those are
+  matched by the retirement timestamp equal to the note's activation time, so
+  a note the person archived by hand, or one a later activation retired,
+  stays retired. Notes are items with their own lifecycle (U15), so this is
+  a transition on the item, not an applied proposal going back to drafted.
+- **The lineage lock.** Approving a replacement, its undo, and an `auto`-mode
+  replacement each hold a per-notebook transaction lock. Each takes its
+  timestamp after acquiring the lock, so a chat that started during the wait
+  does not load a note activated "before" it (#3352's race).
+- **Forks.** Two notes can replace one target, and approving one retires the
+  other branch. Each note stays its own item, so the retired branch is a
+  restorable item, and `restore` refuses while a descendant is active.
+- **`in_budget`.** It stays a per-note flag on the list, computed over the
+  notebook's active notes, which the page uses for its over-limit notice.
 
 ## 5. Write paths
 
@@ -240,7 +264,7 @@ scans and refusals are enforced in one place.
 | `remember`, `scope: personal` | `user:<me>` | a pending note (an item, U15) with the turn as provenance. **Save for me** activates it. In `auto` mode it is active on write. |
 | `remember`, `scope: organization` | organisation | unchanged from M5a: on the line, the draft is a pending note; **Suggest for everyone** writes the `explicit_capture` signal and marks the draft `suggested` in one transaction (§5.8 of the rebuild). Off the line, the unconfirmed signal is written directly. |
 | a named agent's write, by its `memory_write_mode` | `agent:<id>/user:<caller>` | `propose`: a pending note for the caller's review on the line, or for the owner; `auto`: active on write; `off`: `403 memory_writes_disabled`. Only the owner moves a note to `agent:<id>` (§9). |
-| session analysis, personal (new, §5.4) | `user:<owner>` | a personal signal, then a pending note with the conversation's date; active on write in `auto` mode. |
+| session analysis, personal (new, §5.4) | `user:<owner>` | a personal signal, then a pending note with the conversation's date. **Always pending, whatever the person's setting** (U5): `auto` keeps its meaning for `remember` only. |
 | session analysis, organisation (M1) | organisation | unchanged. |
 | explicit organisation capture (M5a), Kai's approved notes (M5b) | organisation | unchanged. |
 
@@ -362,8 +386,12 @@ with `owner_user_id`, then routed:
 3. a duplicate of a note the owner **dismissed** is consumed with no new note:
    a dismissal is not asked again;
 4. otherwise a pending note is written in `user:<owner>`, linked to its signal;
-5. under the owner's `auto` setting the note is active on write; under
-   `propose` it waits in **Waiting for you** (U15: a note is an item with its
+5. the note always waits in **Waiting for you**, also under the owner's `auto`
+   setting (U5, revised 2026-10-12). `auto` was designed for `remember`, where
+   the person is in the turn and sees the line. Session analysis reads the
+   whole transcript, pasted documents included, so a note that landed active
+   unread would be a standing injection into every later conversation of
+   that person. The code checks above are a backstop, not a gate (U15: a note is an item with its
    own lifecycle, not a proposal).
 
 Personal signals are stored under their own origin, idempotent on the owner,
@@ -403,7 +431,7 @@ pass, under the `llm_calls` workload `corporate_memory` with purpose
 
 | | `user:*`, `agent:*`, `agent:*/user:*` | `all`, `group:*` |
 |---|---|---|
-| Who approves | the scope's owner (the person; for an agent scope, the caller on the line or the agent's owner), one click; `auto` applies on write | a curator of the domain or an admin; the `auto` policy of rebuild §5.5 |
+| Who approves | the scope's owner (the person; for an agent scope, the caller on the line or the agent's owner), one click; `auto` applies a `remember` or agent write on write, never an automatic capture (U5) | a curator of the domain or an admin; the `auto` policy of rebuild §5.5 |
 | Evidence needed | one conversation or one turn | distinct-user support; an unconfirmed capture counts for nothing |
 | Memory checks, re-checks | none (§2.4) | yes (rebuild §5.4, M6 PR 4) |
 | Personal data | facts about the person and about the people they work with, as they bear on the person; contact details flagged; special categories refused | PII-free; contact details redacted; never names a person |
@@ -460,10 +488,19 @@ forget to filter, because it cannot read without saying who is reading.
 
 ### 7.3 Admins and curators
 
-Nobody but the owner reads a person's personal items or personal signals: no
-admin or curator surface lists them, and the façade route stops admitting
-admins (today `GET /api/v1/agents/{id}/memories` admits the owner or an admin,
-`app/api/agents_admin.py:1742`). An admin may:
+Nobody but the owner reads a person's personal items (`user:*`), a caller's
+agent notes (`agent:<id>/user:<caller>`) or personal signals: no admin or
+curator surface lists them, and the façade route stops admitting admins for
+them (today `GET /api/v1/agents/{id}/memories` admits the owner or an admin,
+`app/api/agents_admin.py:1742`).
+
+Admins keep reading an agent's **shared** notes (`agent:<id>`), on every agent.
+Those notes reach every caller of the agent: they are what the agent tells
+colleagues, not anyone's private notes, and admins need them for governance
+(directive flags). Withholding `user:*` and `agent:<id>/user:<caller>` from
+admins is the first content exemption from the Admin short-circuit, so
+`docs/RBAC.md` names it (in M11), and nobody "fixes" it back (U3, revised
+2026-10-12). An admin may also:
 
 - see **counts** per user (items, waiting proposals, last write), for support;
 - **erase** one user's whole personal memory (offboarding, a data-subject
@@ -492,14 +529,24 @@ dismissals. The reader set depends on the session:
 
 | Session | Scopes delivered |
 |---|---|
-| **Private**: one reader, whose output reaches only them (a solo web chat, a CLI session, the person's own one-shot call), with the default agent or a named agent | `all` and the person's groups (by domains, as today), `user:<me>`, `agent:<A>`, `agent:<A>/user:<me>` |
+| **Private**: one reader, whose output reaches only them (a solo web chat, a CLI session, the person's own one-shot call), with the default agent or a named agent | `all` and the person's groups (by domains, as today), `agent:<A>`, `agent:<A>/user:<me>`, and `user:<me>` on the agents the rule below allows |
 | Co-session | organisation scopes by the intersection rule of today's `audience_for`, plus `agent:<A>` |
 | Slack channel, schedule, one-shot call on someone else's behalf | organisation scopes for the session's people, plus `agent:<A>` |
 | Memory check run | organisation scopes plus the candidate overlay, as today |
 
-Personal scopes reach only private sessions, on any agent, unless the agent's
-profile turns personal memory off (a new profile flag, on by default). A
-conversation started without memory receives no personal or agent scope.
+Personal scopes reach only private sessions, and only on these agents (U6,
+revised 2026-10-12):
+
+- the person's default agent, and agents the person owns;
+- anyone else's agent only when the person turned personal memory on for that
+  agent, and the agent's owner did not refuse it for the agent (a profile flag,
+  "callers' personal memory", on by default).
+
+The agent's prompt, skills and tools belong to its owner, and "output reaches
+only them" covers the answer, not a tool's side effects (an artifact, a data
+app, a Slack post through an MCP tool, a delegation). So the caller's opt-in
+is per agent and the owner can refuse. A conversation started without memory
+receives no personal or agent scope.
 
 ### 8.2 One allocator, one renderer
 
@@ -507,7 +554,7 @@ The three budgets (6,000 tokens for the organisation bundle,
 `BUNDLE_TOKEN_BUDGET`; 24,000 characters each for `agnes_memory.md` and
 `agent-memory.md`) become one allocation over the session's selection:
 
-- default 12,000 tokens: organisation 6,000, personal 3,000, agent 3,000;
+- default 15,000 tokens: organisation 6,000, personal 6,000, agent 3,000 (0.4, 0.4, 0.2), so the personal share is today's 24,000-character notebook budget;
 - a share a scope does not use flows to the others;
 - within a scope, items are ranked as today (organisation: support, recent
   use, freshness; notes: newest first);
@@ -658,8 +705,9 @@ an MCP classification, per the `CONTRIBUTING.md` sync-map.
 
 **B2 against B1.** From M9, the memory benchmark's B2 arm runs as designed
 (benchmarks design §3.3, §4.1): sessions uploaded as analyst JSONL with their
-dates, session analysis run, personal proposals applied under the bench user's
-`auto` setting, then the same retrieval as B1 (§4.2 there), which reads the
+dates, session analysis run, then every waiting proposal approved by the
+harness (automatic capture never lands active, U5, so B2 measures what is
+captured, not who approves it), then the same retrieval as B1 (§4.2 there), which reads the
 real selection. Targets on the dev tier, then the regression tier:
 
 - temporal above 0 on B1 after M8, and on B2;
@@ -695,8 +743,8 @@ The existing "personal stays personal" check stays.
   `_STATIC_EDITABLE_SECTIONS` and classified in `_SECTION_BASELINE_EFFECT`
   (`app/api/admin.py`), so it is editable in `/admin/server-config`; every key
   is read on every call: `rules_budget_tokens`
-  (default 12,000), `rules_share_organisation`, `rules_share_personal`,
-  `rules_share_agent` (defaults 0.5, 0.25, 0.25), from M12. The cap of three
+  (default 15,000), `rules_share_organisation`, `rules_share_personal`,
+  `rules_share_agent` (defaults 0.4, 0.4, 0.2), from M12. The cap of three
   automatic proposals per conversation is a code constant (the facet output's
   personal cap), not a setting.
 - No environment variable, Terraform variable or secret.
@@ -722,6 +770,16 @@ M9 does not wait for the store: the router calls `write_memory`, which M11
 re-points, so M9's behaviour is the same before and after M11. The B2 arm
 therefore runs within a milestone of this spec, and its results can still change
 M11 before it is built.
+
+**Go/no-go before M10** (agreed in review, 2026-10-12). M8 and M9 do not touch
+the store and go ahead. M10 and M11 start only after:
+
+1. B1 has been re-run on a pinned model (Opus 5.5; the "no note on its own"
+   result is on the unpinned `claude-opus-4-6`), and
+2. B2 has run on the dev tier against it.
+
+If B1 on the pinned model writes notes on its own and B2 adds little, the
+store move is re-argued before it is built.
 
 ## 15. In-flight work
 
@@ -776,10 +834,10 @@ Settled with Jordan Burger on 2026-10-11/12, while designing this amendment.
 |---|---|---|
 | U1 | One store, or a shared pipeline over two stores? | One store, `memory_items`, with Memory Scopes. A shared pipeline over two stores would keep two access paths (the #4088 cost), two budgets with no allocator, two erase paths and no long-tail retrieval for notes. |
 | U2 | In what order? | Measure first: note quality (M8) and personal signals into today's notebook (M9) before the store moves (M10, M11). |
-| U3 | Who besides the owner reads personal items? | Nobody. Admins see counts and can erase, audited; curators see nothing. Today's admin read is removed. |
+| U3 | Who besides the owner reads personal items? | Nobody, for `user:*` and `agent:<id>/user:<caller>`: admins see counts and can erase, audited; curators see nothing. Admins keep reading an agent's shared notes (`agent:<id>`), named in `docs/RBAC.md` as an exemption (revised 2026-10-12 after Zdenek Srotyr's review). |
 | U4 | May a personal item be about another person? | Yes, when the person stated it and it bears on their work or relationship, with the subject named; never special categories; contact details flagged. |
-| U5 | Does an automatically captured personal item become active on its own? | It follows the person's setting: `propose` → Waiting for you; `auto` → active; `off` → nothing is stored. |
-| U6 | Which sessions receive personal items? | Private conversations, on any agent, unless the agent's profile turns it off. Never co-sessions, Slack channels, schedules, someone else's one-shot calls or check runs. |
+| U5 | Does an automatically captured personal item become active on its own? | Never: it always waits in Waiting for you; `off` stores nothing; `auto` keeps its meaning for `remember` only (revised 2026-10-12 after Zdenek Srotyr's review: an unread active note from a transcript is a standing injection). |
+| U6 | Which sessions receive personal items? | Private conversations with the default agent or an agent the person owns; anyone else's agent only by the caller's per-agent opt-in, which its owner may refuse. Never co-sessions, Slack channels, schedules, someone else's one-shot calls or check runs (revised 2026-10-12 after Zdenek Srotyr's review). |
 | U7 | What happens to agent notebooks on DuckDB app-state? | The frozen pair is deleted in M11; the routes answer the typed 501. |
 | U8 | One page or two? | One: **What Agnes remembers** at `/me/memories`, with *About you* and *From your organisation*; `/memory/items` redirects. |
 | U9 | Is `team`/`domain` a scope? | No. Scope is who; domains stay what, as today. |
@@ -798,24 +856,30 @@ Row 12 (one capture tool, the person chooses the scope) stands.
 
 Each has the design's default, which stands unless the review changes it.
 
-1. **Rules budget.** Default: 12,000 tokens, split organisation 0.5, personal
-   0.25, agent 0.25, unused share flowing to the others (§8.2).
+1. **Rules budget.** Default: 15,000 tokens, split organisation 0.4, personal
+   0.4, agent 0.2, unused share flowing to the others (§8.2). The personal
+   share equals today's notebook budget (revised in review on 2026-10-12).
 2. **Personal capture without corporate memory.** Decided for M9 (ruling 1):
    not supported; personal capture requires `corporate_memory_v2`. Open for a
    later milestone, which needs a per-consumer done state in the analyst
    runner and the capture ledger (§5.4).
-3. **Named agents and personal memory.** Default: a profile flag, on by
-   default, that the agent's owner may turn off; personal items then reach a
-   private conversation with that agent only while it is on (§8.1).
+3. **Named agents and personal memory.** Decided (U6, revised 2026-10-12):
+   the default agent and the person's own agents get it; anyone else's agent
+   only when the caller turns it on for that agent and its owner has not
+   refused it (§8.1).
 4. **Backfill of personal capture.** Decided for M9 (ruling 2): new or
    continued conversations, plus re-extracted ones that ended within the last
    14 days (§5.4).
 5. **Both corpora.** Default: personal capture reads chat and uploaded analyst
    sessions alike, with the uploader as the owner. B2 depends on the analyst
    corpus.
-6. **Personal items in `agnes pull`.** Default: yes from M12. A person's local
-   Claude Code workspace is a private conversation, so `agnes pull` writes
-   `.claude/rules/agnes_memory.md` while their setting is not `off`.
+6. **Personal items in `agnes pull`.** Default: yes from M12, but never into a
+   file a repository commits. The analyst workspace is usually a git
+   repository, and `agnes init` writes no `.gitignore` for `.claude/rules/`, so
+   a person's notes there would be a new leak. `agnes pull` writes
+   `agnes_memory.md` outside the repository (the user-scope Claude Code rules
+   directory), or into `.claude/rules/` only after it has added the file to the
+   workspace's `.gitignore`.
 7. **Automatic proposals per conversation.** Default: at most 3, a code
    constant (§6, §13).
 8. **`auto` for the personal setting.** Default: stays API-only, as today; the

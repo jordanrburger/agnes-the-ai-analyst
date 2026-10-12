@@ -21,7 +21,7 @@
 
 ## Global Constraints
 
-- **Order.** Build after M9 is merged (the signal reads filter on M9's `memory_signals.owner_user_id`), after M6 PR 4 (#4133, which adds reads to the same three repositories) is merged, and once PR #4123 (the spec) is agreed.
+- **Order.** Build after M9 is merged (the signal reads filter on M9's `memory_signals.owner_user_id`), after M6 PR 4 (#4133, which adds reads to the same three repositories) is merged, and only after the **go/no-go** of spec §14. B1 must have been re-run on a pinned model (Opus 5.5) and B2 must have run on the dev tier. If B1 on the pinned model writes notes on its own and B2 adds little, the store move is re-argued before it is built.
 - **The group-id fix may land first.** A separate task fixes group audiences reaching nobody: the review dialog writes `group:<id>` while delivery matches names. If it has landed, Task 2's name-to-id rewrite finds nothing to do; the rewrite is written so it is correct either way.
 - **Scope grammar,** verbatim from spec §3: `all`, `group:<group_id>`, `user:<user_id>`, `agent:<agent_id>`, `agent:<agent_id>/user:<user_id>`. An id is any run of characters other than whitespace, `:` and `/`, at most 128 long (agent ids are dashed UUIDs, group ids 32-hex, user ids vary).
 - **Domains stay a separate axis** (spec §2.2, U9). `domain_ids` and the domain checks in `admits` and `sees_proposal` are unchanged.
