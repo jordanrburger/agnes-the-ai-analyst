@@ -1,9 +1,3 @@
-"""Lint a GitHub issue against the `check: lint` rules of a backlog rules file.
-
-Prints one JSON report: {"kind", "results": [{"id", "severity", "verdict", "message"}], "errors", "warnings"}.
-Exit code 0 when no `error` rule fails, 1 when one does, 2 on a usage, configuration or fetch error.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -62,7 +56,9 @@ APPLIES_IF_PATTERN = re.compile(r"^body contains '(?P<text>.+)'$")
 HEADING_PATTERN = re.compile(r"^##[ \t]+(?P<title>.+?)[ \t]*#*[ \t]*$")
 FENCE_PREFIXES = ("```", "~~~")
 CAUSE_UNKNOWN_PATTERN = re.compile(r"\bUnknown\b")
-UNCHECKED_ITEM_PATTERN = re.compile(r"^\s*[-*] \[ \] (?P<text>.*)$")
+TASK_ITEM_MARKER = r"(?:[-*+]|\d+[.)])"
+UNCHECKED_ITEM_PATTERN = re.compile(rf"^\s*{TASK_ITEM_MARKER} \[ \] (?P<text>.*)$")
+TASK_ITEM_NORMALIZE_PATTERN = re.compile(rf"^(?P<indent>[ \t]*){TASK_ITEM_MARKER}(?= \[[ xX]\] )", re.MULTILINE)
 NO_OPEN_QUESTION_TEXTS = ("none",)
 ISSUE_REFERENCE_PATTERN = re.compile(r"#\d+")
 COMMIT_PATTERN = re.compile(r"\b[0-9a-f]{7,40}\b")
@@ -233,6 +229,8 @@ def parse_table(content: str) -> tuple[list[str], list[dict[str, str]]] | None:
         if not header_line.startswith("|") or not TABLE_SEPARATOR_PATTERN.match(lines[index + 1].strip()):
             continue
         header = _split_row(header_line)
+        if not _valid_table_header(header, _split_row(lines[index + 1].strip())):
+            continue
         rows: list[dict[str, str]] = []
         for row_line in lines[index + 2 :]:
             stripped = row_line.strip()
@@ -242,6 +240,11 @@ def parse_table(content: str) -> tuple[list[str], list[dict[str, str]]] | None:
             rows.append({column.casefold(): cells[i] if i < len(cells) else "" for i, column in enumerate(header)})
         return header, rows
     return None
+
+
+def _valid_table_header(header: list[str], delimiter: list[str]) -> bool:
+    names = [column.casefold() for column in header]
+    return len(delimiter) == len(header) and all(names) and len(set(names)) == len(names)
 
 
 def _split_row(line: str) -> list[str]:
@@ -380,11 +383,21 @@ def check_section_pattern(rule: Rule, ctx: Context) -> Verdict:
     return FAIL, f"'## {name}' does not match {rule.params['pattern']!r}"
 
 
-def check_section_min_matches(rule: Rule, ctx: Context) -> Verdict:
+def check_task_items(rule: Rule, ctx: Context) -> Verdict:
+    return check_section_min_matches(rule, ctx, normalize_task_items)
+
+
+def normalize_task_items(content: str) -> str:
+    return TASK_ITEM_NORMALIZE_PATTERN.sub(r"\g<indent>-", content)
+
+
+def check_section_min_matches(rule: Rule, ctx: Context, normalize: Callable[[str], str] | None = None) -> Verdict:
     name = _section_name(rule)
     content = _section(ctx, name)
     if content is None:
         return FAIL, f"no '## {name}' section"
+    if normalize is not None:
+        content = normalize(content)
     wanted = int(rule.params["min_matches"])
     found = _count_matches(rule.params["pattern"], content)
     if found < wanted:
@@ -624,7 +637,7 @@ CHECKERS: dict[str, Checker] = {
     "B2-cause": check_section_pattern,
     "F2-ears": check_section_min_matches,
     "F4-feature-label": check_feature_label,
-    "T1-done-when": check_section_min_matches,
+    "T1-done-when": check_task_items,
     "P1-sweep-table": check_sweep_table,
     "P2-children": check_sweep_children,
     "S1-parent": check_parent,
@@ -679,6 +692,8 @@ def _validate_lint_rule(rule: Rule) -> None:
         raise LintConfigError(f"rule {rule.id}: missing {', '.join(missing)}")
     pattern = rule.params.get("pattern")
     if pattern is not None:
+        if not isinstance(pattern, str):
+            raise LintConfigError(f"rule {rule.id}: pattern must be a string, got {type(pattern).__name__}")
         try:
             re.compile(str(pattern), re.MULTILINE)
         except re.error as exc:

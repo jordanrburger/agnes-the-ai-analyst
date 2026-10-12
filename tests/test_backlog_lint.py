@@ -236,6 +236,43 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
     ("P1-sweep-table", "pattern-parent", {"body": _body("pattern-parent", "Swept main @ 0c31248ae4.", "")}, "fail"),
     ("P2-children", "pattern-parent", {}, "pass"),
     ("P2-children", "pattern-parent", {"body": _body("pattern-parent", "covered by #102", "todo")}, "fail"),
+    *[
+        (rule_id, "pattern-parent", {"body": _body("pattern-parent", old, new)}, "fail")
+        for rule_id in ("P1-sweep-table", "P2-children")
+        for old, new in (
+            ("|------|---------|-----------|", "|---|"),
+            ("| Site | Verdict | Sub-issue |", "| Site | Verdict | Verdict |"),
+            ("| Site | Verdict | Sub-issue |", "| Site | | Sub-issue |"),
+        )
+    ],
+    *[
+        (
+            "T1-done-when",
+            "task",
+            {"body": _body("task", "- [ ] The lint runs in CI.", f"{marker} [ ] The lint runs.")},
+            "pass",
+        )
+        for marker in ("*", "+", "1.")
+    ],
+    ("T1-done-when", "task", {"body": _body("task", "- [ ] The lint runs in CI.", "1. The lint runs.")}, "fail"),
+    *[
+        (
+            "C7-readiness",
+            "feature",
+            {
+                "labels": ("area:infra", "ready:r2"),
+                "body": _body("feature", "- [ ] None.", f"{marker} [ ] Decide owner"),
+            },
+            "fail",
+        )
+        for marker in ("-", "*", "+", "1.")
+    ],
+    (
+        "C7-readiness",
+        "feature",
+        {"labels": ("area:infra", "ready:r2"), "body": _body("feature", "- [ ] None.", "1. [ ] None.")},
+        "pass",
+    ),
     ("S1-parent", "sub-issue", {}, "pass"),
     ("S1-parent", "sub-issue", {"parent": None}, "fail"),
     ("S3-area-consistent", "sub-issue", {"allowlist": ALLOWLIST, "changed_files": CHANGED_FILES}, "pass"),
@@ -462,6 +499,10 @@ def test_load_rules_ignores_unknown_top_level_keys_and_accepts_single_inherits(t
         (
             "common:\n  - {id: C1-title-format, severity: error, check: lint, pattern: '(', rule: r}\n" + MINIMAL_TAIL,
             "invalid pattern",
+        ),
+        (
+            "common:\n  - {id: C1-title-format, severity: error, check: lint, pattern: 3, rule: r}\n" + MINIMAL_TAIL,
+            "pattern must be a string, got int",
         ),
         (
             "common:\n  - {id: C1-title-format, severity: error, check: lint, pattern: x, min_words: 0, rule: r}\n"
