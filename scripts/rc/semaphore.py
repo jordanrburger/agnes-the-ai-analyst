@@ -158,7 +158,7 @@ def classify(
 ) -> Verdict:
     verdict = Verdict(colour=GREEN, unfinished=list(unfinished))
     if cases is None:
-        verdict.colour = AMBER
+        verdict.colour = RED if verdict.unfinished else AMBER
         return verdict
     summary = summ.summarize(cases, known)
     verdict.passed, verdict.total = summary.passed, summary.total
@@ -188,9 +188,9 @@ def classify(
         )
         verdict.known_failing.append((case.node_id, label, baseline_word))
     verdict.known_passing = [(case.node_id, entry.finding) for case, entry in summary.known_passing]
-    if verdict.of(CLASS_REGRESSION):
+    if verdict.of(CLASS_REGRESSION) or verdict.unfinished:
         verdict.colour = RED
-    elif verdict.unfinished or verdict.failures or not compared:
+    elif verdict.failures or not compared:
         verdict.colour = AMBER
     return verdict
 
