@@ -8,12 +8,14 @@ import {
 } from '@keboola/design/charts'
 import type { ReactNode } from 'react'
 import { StateView } from './StateView'
+import './patterns.css'
 
 export interface KpiTile {
   label: string
   value: ReactNode
   footnote?: ReactNode
   trend?: { direction: 'up' | 'down' | 'flat'; text: ReactNode }
+  spark?: { data: ChartDatum[]; xKey: string; dataKey: string; name: string }
 }
 
 export interface KpiTilesProps {
@@ -35,6 +37,20 @@ export function KpiTiles({ label, tiles, columns }: KpiTilesProps) {
             <StatCard.Trend direction={tile.trend.direction}>{tile.trend.text}</StatCard.Trend>
           ) : null}
           {tile.footnote ? <StatCard.Footnote>{tile.footnote}</StatCard.Footnote> : null}
+          {tile.spark ? (
+            <div className="kpi-spark" aria-hidden="true">
+              <AreaChart
+                data={tile.spark.data}
+                xKey={tile.spark.xKey}
+                series={[{ dataKey: tile.spark.dataKey, name: tile.spark.name, color: 1 }]}
+                height={72}
+                showGrid={false}
+                showYAxis={false}
+                showLegend={false}
+                showTooltip={false}
+              />
+            </div>
+          ) : null}
         </StatCard>
       ))}
     </StatCardGrid>

@@ -1,9 +1,8 @@
-import { Avatar } from '@keboola/design'
+import { Avatar, Select } from '@keboola/design'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
-  Chart,
   IndexBody,
   KpiTiles,
   ListSearch,
@@ -14,6 +13,7 @@ import {
 } from '../../patterns'
 import { formatRelative } from '../admin-users/format'
 import {
+  ADOPTION_WINDOWS,
   adoptionApi,
   type AdoptionDay,
   type AdoptionKpis,
@@ -75,37 +75,34 @@ function kpiTiles(kpis: AdoptionKpis): KpiTile[] {
 
 type TrendMetric = Exclude<keyof AdoptionDay, 'day' | 'wall_hours'>
 
-const TRENDS: { metric: TrendMetric; title: string; name: string }[] = [
-  { metric: 'active_users', title: 'Active users / day', name: 'Active users' },
-  { metric: 'active_hours', title: 'Active hours / day', name: 'Active hours' },
-  { metric: 'sessions', title: 'Sessions / day', name: 'Sessions' },
-  { metric: 'skill_invocations', title: 'Skill invocations / day', name: 'Skill invocations' },
-  { metric: 'prompts', title: 'Prompts / day', name: 'Prompts' },
-  { metric: 'tokens', title: 'Tokens / day', name: 'Tokens' },
+const TRENDS: { metric: TrendMetric; label: string; format: (value: number) => string }[] = [
+  { metric: 'active_users', label: 'Active users / day', format: formatCount },
+  { metric: 'active_hours', label: 'Active hours / day', format: (value) => `${value}h` },
+  { metric: 'sessions', label: 'Sessions / day', format: formatCount },
+  { metric: 'skill_invocations', label: 'Skill invocations / day', format: formatCount },
+  { metric: 'prompts', label: 'Prompts / day', format: formatCount },
+  { metric: 'tokens', label: 'Tokens / day', format: formatCount },
 ]
 
-function TrendChart({ api, metric, name }: { api: ApiClient; metric: TrendMetric; name: string }) {
+function trendTiles(days: AdoptionDay[]): KpiTile[] {
+  const data = days.map((day) => ({ ...day, label: dayLabel.format(new Date(day.day)) }))
+  const today = days.at(-1)
+  return TRENDS.map(({ metric, label, format }) => ({
+    label,
+    value: format(today?.[metric] ?? 0),
+    footnote: 'today',
+    spark: { data, xKey: 'label', dataKey: metric, name: label },
+  }))
+}
+
+function Trends({ api }: { api: ApiClient }) {
   const query = useQuery({
     queryKey: ['admin-adoption', 'series'],
     queryFn: () => adoptionApi(api).series(),
   })
   if (query.isPending) return <StateView state="loading" message="Loading trends…" />
   if (query.isError) return <StateView state="failed" message="Failed to load trends." />
-  const active = query.data.some((day) => day[metric] > 0)
-  return (
-    <Chart
-      kind="line"
-      data={
-        active
-          ? query.data.map((day) => ({ ...day, label: dayLabel.format(new Date(day.day)) }))
-          : []
-      }
-      xKey="label"
-      series={[{ dataKey: metric, name, color: 1 }]}
-      valueFormatter={formatCount}
-      empty={`No ${name.toLowerCase()} in the last 30 days.`}
-    />
-  )
+  return <KpiTiles label="Daily trends" tiles={trendTiles(query.data)} columns={3} />
 }
 
 const SKILL_COLUMNS: Column<AdoptionSkillRow>[] = [
@@ -214,28 +211,57 @@ function UsersTable({
   )
 }
 
+const WINDOW_LABELS: Record<AdoptionWindow, string> = {
+  '24h': 'Last 24h',
+  '7d': 'Last 7d',
+  '30d': 'Last 30d',
+}
+
+function WindowSelect({
+  window,
+  onChange,
+}: {
+  window: AdoptionWindow
+  onChange: (window: AdoptionWindow) => void
+}) {
+  return (
+    <div className="tw:w-40">
+      <Select
+        aria-label="Time range"
+        sizing="medium"
+        items={ADOPTION_WINDOWS.map((choice) => ({ value: choice, label: WINDOW_LABELS[choice] }))}
+        value={window}
+        onValueChange={(value) => onChange(value as AdoptionWindow)}
+      />
+    </div>
+  )
+}
+
 export interface AdoptionContext {
   api: ApiClient
   window: AdoptionWindow
+  onWindowChange: (window: AdoptionWindow) => void
   term: string
   setTerm: (term: string) => void
 }
 
 export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): DetailSection[] {
-  const { api, window, term, setTerm } = context
+  const { api, window, onWindowChange, term, setTerm } = context
   return [
     {
       id: 'overview',
       title: 'This window',
       frame: false,
+      actions: <WindowSelect window={window} onChange={onWindowChange} />,
       body: <KpiTiles label="Adoption in the selected window" tiles={kpiTiles(kpis)} columns={4} />,
     },
-    ...TRENDS.map(({ metric, title, name }) => ({
-      id: `trend-${metric}`,
-      title,
-      meta: 'Last 30 days',
-      body: <TrendChart api={api} metric={metric} name={name} />,
-    })),
+    {
+      id: 'trends',
+      title: 'Daily trends',
+      meta: 'Last 30 days · per day',
+      frame: false,
+      body: <Trends api={api} />,
+    },
     {
       id: 'skills',
       title: 'Top skills',

@@ -167,7 +167,7 @@ tr.is-checked:hover,
 }
 
 .page-header--plain .page-header__subtitle {
-  margin-top: 8px;
+  margin: 8px 0 -24px;
 }
 
 .detail-page > .page-header--plain {
@@ -312,7 +312,7 @@ tr.is-checked:hover,
 }
 
 .pattern-section__body :where(p + p, p + ul, ul + p, p + ol, ol + p) {
-  margin-top: 8px;
+  margin: 8px 0 -24px;
 }
 
 .pattern-section :is(.data-table, .ds-table) {
@@ -4044,7 +4044,7 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
 }
 
 .page-skeleton__header {
-  margin-top: 8px;
+  margin: 8px 0 -24px;
   padding-bottom: 22px;
 }
 
@@ -4067,7 +4067,7 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
 .page-skeleton__subtitle {
   width: min(520px, 90%);
   height: 19px;
-  margin-top: 8px;
+  margin: 8px 0 -24px;
 }
 
 .page-skeleton[data-kind='detail'] .page-skeleton__header {
@@ -4363,4 +4363,13 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   font-size: revert-layer;
   font-weight: revert-layer;
   color: revert-layer;
+}
+
+.kpi-spark {
+  margin: 8px 0 -24px;
+}
+
+.kpi-spark .recharts-xAxis,
+.kpi-spark .recharts-xAxis-tick-labels {
+  display: none;
 }
