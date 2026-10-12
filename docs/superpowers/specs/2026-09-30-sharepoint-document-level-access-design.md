@@ -810,7 +810,11 @@ webhooks. One revoke in PR #3319's tests produced no security notification; the 
     with Graph `Sites.Selected` at `read` as with `Sites.FullControl.All` (experiment E-I); `read` still gets the
     `410` path for folder, library and web permission changes (O2). Adding SharePoint-API `Sites.Selected` to an
     app that already has Graph `Sites.Selected` and a Graph-made `read` grant makes SharePoint REST answer within a
-    minute, with no new grant (experiment E-K).
+    minute, with no new grant (experiment E-K). Caveat from the documentation check: Microsoft documents the full
+    `/permissions` list only for the owner (full control); that `read` returns it is observed, not documented, and
+    could narrow. Fail closed covers it (affected files hide), and full control is the documented path, so the
+    first customer is asked for `fullcontrol` (O2), with `read` as the fallback. A newly created app may answer Graph
+    `401` for about 40 minutes while SharePoint REST already works; onboarding tests Graph explicitly.
 - **Graph's `sharePointGroup` resource is not usable here.** It covers SharePoint Embedded containers, not
   classic-site groups.
 
