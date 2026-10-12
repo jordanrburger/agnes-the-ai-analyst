@@ -145,7 +145,7 @@ migration.
 | Module | Responsibility |
 |---|---|
 | `app/auth/human_caller.py` | `resolve_human_caller(principal) -> HumanCaller | None`; `src/access_policy.py:578-625` and `src/source_access/principal.py:120-141` call it (the owner fallback stays an explicit parameter of the access-policy caller) |
-| `src/sharepoint_access/scope.py` | `ReadScope` (with `sp_enforced`), `SharePointReader` (human caller + Entra binding + agent scope), `readable_files()` and `readable_claims()` relations with their parameters, `can_open_folder()` |
+| `src/sharepoint_access/scope.py` | `ReadScope` (with `sp_enforced`), `SharePointReader` (human caller + Entra binding + agent scope), `readable_files(alias)` and `readable_claims(alias)` relations with their parameters, `claim_visible(alias)`, `can_open_folder()` |
 | `src/sharepoint_access/predicate.py` | `readable_sp_sets`, `effective_principals`, the one readability cache (keyed by reader, snapshot generation and binding version, invalidated through coordination pub/sub); the only reader of `sp_*` tables |
 | `src/sharepoint_access/dependencies.py` | the dependency store `sp_content_dependencies(subject_kind, subject_id, corpus_file_id, sha256)` with a `legacy` marker, one PG-only repository, `record()`; `subject_kind` is a closed `StrEnum` (digest version, memory revision, agent memory, chat turn). SharePoint-named on purpose: the source-native design (§3.6) plans generic `provenance` on derived artifacts, so this store does not claim a generic name; at the O3 move each row becomes a `provenance` entry (connection = the SharePoint connection, object = the file) |
 | `src/sharepoint_access/manifest.py` | `manifest_readable(scope, subjects)`, the SharePoint-aware reader of the dependency store |
@@ -302,7 +302,7 @@ predicate. Nothing changes in `collection` mode.
    replaces `readable` and `is_admin` on every read method listed in the code map (§1, §2.1–§2.4, §2.11, §2.12):
    `corpus_chunks_pg` (all candidate legs, filename, counts, embeddings), `corpus_files_pg._filter_clause` and
    `count_by_corpus`, `match_filenames`, every `graph_pg` read method, Library facets, `count_under_folder`. Methods
-   read from `scope.readable_files()` / `scope.readable_claims()` (§2), which replace `_visibility_predicate` and
+   read from `scope.readable_files(alias)` / `scope.readable_claims(alias)` (§2), which replace `_visibility_predicate` and
    `_alias_readable_sql` and their hand-bound parameters; the filter is therefore before any `LIMIT`, count or rank.
    An admin with a `surface=all` credential gets "all" for both parts through `access_policy._is_admin_bypass`, made
    public in this PR so the scope calls the table check and does not copy it; a `surface=stack` credential is
@@ -597,7 +597,7 @@ allowed only when `scope.can_open_folder(drive_id, folder_item_id)` holds: the A
 resolver walks the folder's ancestors; for a pasted link to a folder the walk has not seen yet, it follows Graph
 `parentReference` until it reaches a known ACL root. In `collection` mode `can_open_folder` is `TRUE` (today's rule).
 The collection gate stays as an outer check; the worker re-checks at run time; every count, page and notification
-counts readable documents only, per caller (from `scope.readable_files()` over the job's file list, not a
+counts readable documents only, per caller (from `scope.readable_files(alias)` over the job's file list, not a
 reindex-specific count), also when two callers share a job, and no status, progress or error answer carries a file
 path or name; reindexed files are
 written `unverified` with `requested_gen += 1` (slice 5's `sp-delta` verifies them) and reported as "waiting for a
