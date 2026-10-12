@@ -12787,7 +12787,8 @@ function _artifactResultOf(toolName, args, result) {
   if (typeof toolName !== "string" || !_ARTIFACT_TOOL_SERVERS.some((prefix) => toolName.startsWith(prefix))) return null;
   const tool = _bareToolName(toolName);
   if (!_ARTIFACT_RESULT_TOOLS.has(tool)) return null;
-  const out = _asToolResultObject(result);
+  const parsed = _asToolResultObject(result);
+  const out = parsed && typeof parsed === "object" && Array.isArray(parsed.content) ? _unwrapMcpEnvelope(parsed) : parsed;
   if (!out || typeof out !== "object") return null;
   const url = typeof out.url === "string" && /^https:\/\/[^/]+\/p\/[A-Za-z0-9_-]+\/?$/.test(out.url) ? out.url.replace(/\/+$/, "") : "";
   const created = tool === "artifact_create";

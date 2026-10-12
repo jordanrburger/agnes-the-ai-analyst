@@ -487,7 +487,7 @@
       markdownSource: markdownSource(preview),
       markdownSourceLabel: markdownSource(preview) ? "Markdown export" : null,
       markdownSourceNote: markdownSourceNote(preview),
-      link: preview.readable && preview.artifact_url ? String(preview.artifact_url) : null,
+      link: preview.readable && /^https?:\/\//i.test(String(preview.artifact_url || "")) ? String(preview.artifact_url) : null,
       linkLabel: "Open the artifact",
     };
   }
@@ -535,7 +535,7 @@
       listingNote: listingNote(preview),
       extras: extras(preview),
       ignored: ignored(preview),
-      link: preview.readable && preview.artifact_url ? String(preview.artifact_url) : null,
+      link: preview.readable && /^https?:\/\//i.test(String(preview.artifact_url || "")) ? String(preview.artifact_url) : null,
       linkLabel: preview.kind === "version" ? "Open current version" : "Open the artifact",
     };
     if (out.title) {
