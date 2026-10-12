@@ -583,7 +583,7 @@ function FileThumbnail({ file }: { file: DataAppFile }) {
   if (!isImageFile(file.path)) return <code>{file.path}</code>
   return (
     <span className="tw:flex tw:items-center tw:gap-2">
-      <img src={file.url} alt={file.path} className="tw:h-8 tw:w-8 tw:rounded tw:object-cover" />
+      <img src={file.url} alt={file.path} className="tw:size-8 tw:rounded tw:object-cover" />
       <code>{file.path}</code>
     </span>
   )
