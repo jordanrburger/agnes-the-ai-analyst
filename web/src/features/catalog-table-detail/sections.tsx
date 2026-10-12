@@ -218,7 +218,7 @@ export function asideSections(table: CatalogTableDetail): DetailSection[] {
 
   const reference = [
     ...(headerFacts(table).length < 2 ? [{ label: 'Query mode', value: table.query_mode }] : []),
-    ...(table.id !== table.name ? [{ label: 'Identifier', value: <code>{table.id}</code> }] : []),
+    ...(table.id !== (table.display_name || table.name) ? [{ label: 'Identifier', value: <code>{table.id}</code> }] : []),
   ]
   if (reference.length > 0)
     sections.push({
