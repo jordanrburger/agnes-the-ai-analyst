@@ -24,7 +24,7 @@ def upgrade() -> None:
         sa.Column("client_session_id", sa.String(), nullable=False),
         sa.Column("user_id", sa.String(), nullable=False),
         sa.Column("marked_at", sa.DateTime(timezone=True), nullable=False),
-        sa.PrimaryKeyConstraint("client_session_id"),
+        sa.PrimaryKeyConstraint("client_session_id", "user_id"),
     )
     op.create_index("ix_private_client_sessions_user", "private_client_sessions", ["user_id"])
 

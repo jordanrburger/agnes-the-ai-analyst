@@ -266,8 +266,9 @@ def mark_session_private(
     carry them are deleted, the analysis derived from them (facets, memory
     signals, improvement-proposal evidence) is deleted, and telemetry that
     arrives later is stored the same way. Idempotent; a
-    session id the server has not seen yet is recorded too. Answers 404 when
-    the session belongs to another account.
+    session id the server has not seen yet is recorded too and applies only to
+    telemetry that arrives attributed to the caller. Answers 404 when a stored
+    copy of the session is not attributed to the caller.
     """
     if not _SESSION_ID_RE.match(session_id):
         raise HTTPException(status_code=400, detail="session_id must match [A-Za-z0-9_-]{1,150}")

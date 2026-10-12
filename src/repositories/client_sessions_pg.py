@@ -53,7 +53,7 @@ _LOCK_NOT_AVAILABLE = "55P03"
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
 _PRIVATE_LOCK_NAMESPACE = 7_301_301
 _CONVERSATION_KINDS = ("prompt", "response", "thinking")
-_PRIVATE_SCRUBBED_KINDS = (*_CONVERSATION_KINDS, "tool_call", "tool_result")
+_PRIVATE_SCRUBBED_KINDS = (*_CONVERSATION_KINDS, "tool_call", "tool_result", "error", "note")
 _TOOL_IDENTITY_KEYS = {"Skill": ("skill", "name"), "Task": ("subagent_type",), "Agent": ("subagent_type",)}
 _CONTENT_ATTRS = ("command",)
 VERIFIED_SOURCES = frozenset({"token", "upload"})
@@ -219,11 +219,13 @@ def _lock_private_mark(conn: Connection, client_session_id: str) -> None:
     )
 
 
-def _private_owner(conn: Connection, client_session_id: str) -> str | None:
-    return conn.execute(
-        sa.text("select user_id from private_client_sessions where client_session_id = :s"),
-        {"s": client_session_id},
-    ).scalar()
+def _private_markers(conn: Connection, client_session_id: str) -> set[str]:
+    return set(
+        conn.execute(
+            sa.text("select user_id from private_client_sessions where client_session_id = :s"),
+            {"s": client_session_id},
+        ).scalars()
+    )
 
 
 def _tool_identity(tool_name: str | None, content: str | None) -> str | None:
@@ -394,9 +396,7 @@ class ClientSessionsPgRepository:
     ) -> AppendResult:
         lower, _ = _month(now.date())
         _lock_private_mark(conn, client_session_id)
-        private = _private_owner(conn, client_session_id) is not None
-        if private:
-            events = [_private_event(event) for event in events]
+        markers = _private_markers(conn, client_session_id)
         created_row = conn.execute(
             sa.text(
                 "insert into client_sessions (id, client, client_session_id, part, owner_user_id, owner_source, "
@@ -428,6 +428,9 @@ class ClientSessionsPgRepository:
         sid, part = session["id"], session["part"]
         current = Owner(session["owner_user_id"], session["owner_source"], session["identity_id"])
         resolved = _resolve_owner(client, client_session_id, current, owner)
+        private = resolved.user_id is not None and resolved.user_id in markers
+        if private:
+            events = [_private_event(event) for event in events]
         removed = 0
         if replace_source:
             removed = conn.execute(
@@ -737,9 +740,6 @@ class ClientSessionsPgRepository:
     def mark_private(self, client_session_id: str, user_id: str, *, at: datetime | None = None) -> PrivateMark | None:
         with self._engine.begin() as conn:
             _lock_private_mark(conn, client_session_id)
-            marked_by = _private_owner(conn, client_session_id)
-            if marked_by is not None and marked_by != user_id:
-                return None
             sessions = conn.execute(
                 sa.text(
                     "select id, part, legacy_key, owner_user_id, first_received_at from client_sessions "
@@ -747,12 +747,12 @@ class ClientSessionsPgRepository:
                 ),
                 {"s": client_session_id},
             ).all()
-            if any(row.owner_user_id not in (None, user_id) for row in sessions):
+            if any(row.owner_user_id != user_id for row in sessions):
                 return None
             conn.execute(
                 sa.text(
                     "insert into private_client_sessions (client_session_id, user_id, marked_at) "
-                    "values (:s, :u, :at) on conflict (client_session_id) do nothing"
+                    "values (:s, :u, :at) on conflict (client_session_id, user_id) do nothing"
                 ),
                 {"s": client_session_id, "u": user_id, "at": _utc(at)},
             )

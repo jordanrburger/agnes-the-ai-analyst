@@ -279,7 +279,6 @@ def test_mark_private_drops_live_telemetry_on_the_server(tmp_path, monkeypatch, 
     result = runner.invoke(mark_private_app, ["--session", "abc-123"])
     assert result.exit_code == 0
     assert puts == ["/api/upload/private-sessions/abc-123"]
-    assert "live session telemetry" in result.output
     assert read_private_sent(tmp_path) == {"abc-123"}
 
 

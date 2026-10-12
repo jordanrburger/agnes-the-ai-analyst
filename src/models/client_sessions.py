@@ -115,7 +115,7 @@ class PrivateClientSession(Base):
     __tablename__ = "private_client_sessions"
 
     client_session_id: Mapped[str] = mapped_column(String, primary_key=True)
-    user_id: Mapped[str] = mapped_column(String, nullable=False)
+    user_id: Mapped[str] = mapped_column(String, primary_key=True)
     marked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     __table_args__ = (Index("ix_private_client_sessions_user", "user_id"),)
