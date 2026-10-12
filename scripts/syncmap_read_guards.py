@@ -130,6 +130,11 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 *_CORPUS_FILE_SOURCES_UNSCOPED.format("CorpusFileSourcesPgRepository"),
             ),
             *_pairs(
+                "src/repositories/sharepoint_acl_pg.py",
+                "SharePointAclPgRepository.ingested_items",
+                "SharePointAclPgRepository.unbound_sharepoint_files",
+            ),
+            *_pairs(
                 "src/repositories/sharepoint_collection_consolidation_pg.py",
                 "SharePointCollectionConsolidationPgRepository.consolidate",
                 "SharePointCollectionConsolidationPgRepository.preview",
@@ -152,8 +157,8 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "src/repositories/__init__.py",
             "src/sharepoint_access/predicate.py",
             "src/sharepoint_access/dependencies.py",
-            "connectors/sharepoint/access/bindings.py",
-            "connectors/sharepoint/access/memberships.py",
+            "src/repositories/sharepoint_acl_pg.py",
+            "src/repositories/sharepoint_memberships_pg.py",
             "migrations/",
             "src/models/",
             "tests/",

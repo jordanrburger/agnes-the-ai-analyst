@@ -1,0 +1,296 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any, cast
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Engine
+
+from src.models.sharepoint_access import (
+    SpMembershipSnapshot,
+    SpMembershipSnapshotMember,
+    SpSiteGroupSnapshot,
+    SpSiteGroupSnapshotMember,
+    SpSitePolicy,
+)
+from src.sharepoint_access.store_types import Principal
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+class SharePointMembershipsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+        self._snapshots = cast(sa.Table, SpMembershipSnapshot.__table__)
+        self._members = cast(sa.Table, SpMembershipSnapshotMember.__table__)
+        self._groups = cast(sa.Table, SpSiteGroupSnapshot.__table__)
+        self._group_members = cast(sa.Table, SpSiteGroupSnapshotMember.__table__)
+        self._policies = cast(sa.Table, SpSitePolicy.__table__)
+
+    def replace_user_snapshot(
+        self,
+        user_id: str,
+        *,
+        tenant_id: str,
+        object_id: str,
+        account_enabled: bool,
+        user_type: str | None,
+        members: Iterable[Principal],
+    ) -> int:
+        s, m = self._snapshots, self._members
+        now = _now()
+        with self._engine.begin() as conn:
+            current = conn.execute(
+                sa.select(s.c.generation, s.c.object_id).where(s.c.user_id == user_id).with_for_update()
+            ).one_or_none()
+            if current is None:
+                generation = 1
+                conn.execute(
+                    sa.insert(s).values(
+                        user_id=user_id,
+                        tenant_id=tenant_id,
+                        object_id=object_id,
+                        generation=generation,
+                        completed_at=now,
+                        account_enabled=account_enabled,
+                        user_type=user_type,
+                        last_attempt_at=now,
+                        last_attempt_status="ok",
+                    )
+                )
+            else:
+                generation = int(current.generation) + 1
+                conn.execute(
+                    sa.update(s)
+                    .where(s.c.user_id == user_id)
+                    .values(
+                        tenant_id=tenant_id,
+                        object_id=object_id,
+                        generation=generation,
+                        completed_at=now,
+                        account_enabled=account_enabled,
+                        user_type=user_type,
+                        last_attempt_at=now,
+                        last_attempt_status="ok",
+                        last_error=None,
+                    )
+                )
+            rows = [
+                {"user_id": user_id, "generation": generation, "principal_kind": p.kind, "principal_ref": p.ref}
+                for p in sorted(set(members))
+            ]
+            if rows:
+                conn.execute(sa.insert(m), rows)
+            conn.execute(sa.delete(m).where(m.c.user_id == user_id, m.c.generation < generation))
+        return generation
+
+    def record_user_attempt_failed(self, user_id: str, *, tenant_id: str, object_id: str, error: str) -> None:
+        s = self._snapshots
+        now = _now()
+        stmt = pg_insert(s).values(
+            user_id=user_id,
+            tenant_id=tenant_id,
+            object_id=object_id,
+            last_attempt_at=now,
+            last_attempt_status="failed",
+            last_error=error[:2000],
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["user_id"],
+            set_={"last_attempt_at": now, "last_attempt_status": "failed", "last_error": error[:2000]},
+        )
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
+
+    def drop_user_snapshot(self, user_id: str) -> bool:
+        s = self._snapshots
+        with self._engine.begin() as conn:
+            return bool(conn.execute(sa.delete(s).where(s.c.user_id == user_id)).rowcount)
+
+    def users_due(self, tenant_id: str, older_than: datetime, *, provider_type: str) -> list[dict[str, Any]]:
+        sql = sa.text(
+            "SELECT i.user_id, i.tenant_id, i.subject AS object_id FROM user_external_identities i "
+            "LEFT JOIN sp_membership_snapshots s ON s.user_id = i.user_id "
+            "AND s.tenant_id = i.tenant_id AND s.object_id = lower(i.subject) "
+            "WHERE i.provider_type = :pt AND lower(i.tenant_id) = lower(:tid) "
+            "AND (s.completed_at IS NULL OR s.completed_at < :older) "
+            "AND (s.last_attempt_at IS NULL OR s.last_attempt_at < :older OR s.completed_at IS NULL) "
+            "ORDER BY s.completed_at NULLS FIRST, i.user_id"
+        )
+        with self._engine.connect() as conn:
+            return [
+                dict(r)
+                for r in conn.execute(sql, {"pt": provider_type, "tid": tenant_id, "older": older_than}).mappings()
+            ]
+
+    def user_snapshot(self, user_id: str) -> dict[str, Any] | None:
+        s, m = self._snapshots, self._members
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.select(s).where(s.c.user_id == user_id)).mappings().one_or_none()
+            if row is None:
+                return None
+            members = [
+                Principal(kind, ref)
+                for kind, ref in conn.execute(
+                    sa.select(m.c.principal_kind, m.c.principal_ref).where(
+                        m.c.user_id == user_id, m.c.generation == row["generation"]
+                    )
+                )
+            ]
+        return {**dict(row), "members": sorted(members)}
+
+    def snapshot_counts(self, tenant_id: str, stale_before: datetime) -> dict[str, int]:
+        s = self._snapshots
+        stmt = sa.select(
+            sa.func.count().filter(s.c.completed_at.is_not(None)).label("complete"),
+            sa.func.count().filter(s.c.completed_at.is_(None)).label("never_complete"),
+            sa.func.count().filter(s.c.last_attempt_status == "failed").label("last_attempt_failed"),
+            sa.func.count().filter(s.c.completed_at < stale_before).label("stale"),
+            sa.func.count().filter(s.c.account_enabled.is_(False)).label("disabled"),
+        ).where(sa.func.lower(s.c.tenant_id) == tenant_id.lower())
+        with self._engine.connect() as conn:
+            row = conn.execute(stmt).mappings().one()
+        return {k: int(v or 0) for k, v in row.items()}
+
+    def replace_site_group_snapshot(
+        self,
+        connection_id: str,
+        site_id: str,
+        group_id: str,
+        *,
+        title: str | None,
+        status: str,
+        members: Iterable[Principal],
+    ) -> str | None:
+        g, m = self._groups, self._group_members
+        now = _now()
+        key = {"connection_id": connection_id, "site_id": site_id, "group_id": group_id}
+        with self._engine.begin() as conn:
+            current = conn.execute(
+                sa.select(g.c.generation, g.c.status)
+                .where(g.c.connection_id == connection_id, g.c.site_id == site_id, g.c.group_id == group_id)
+                .with_for_update()
+            ).one_or_none()
+            generation = 1 if current is None else int(current.generation) + 1
+            values = {
+                "title": title,
+                "generation": generation,
+                "status": status,
+                "completed_at": now,
+                "last_attempt_at": now,
+                "last_attempt_status": "ok",
+                "last_error": None,
+            }
+            if current is None:
+                conn.execute(sa.insert(g).values(**key, **values))
+            else:
+                conn.execute(
+                    sa.update(g)
+                    .where(g.c.connection_id == connection_id, g.c.site_id == site_id, g.c.group_id == group_id)
+                    .values(**values)
+                )
+            rows = [
+                {**key, "generation": generation, "principal_kind": p.kind, "principal_ref": p.ref}
+                for p in sorted(set(members))
+            ]
+            if rows:
+                conn.execute(sa.insert(m), rows)
+            conn.execute(
+                sa.delete(m).where(
+                    m.c.connection_id == connection_id,
+                    m.c.site_id == site_id,
+                    m.c.group_id == group_id,
+                    m.c.generation < generation,
+                )
+            )
+        return None if current is None else str(current.status)
+
+    def record_site_group_attempt_failed(
+        self, connection_id: str, site_id: str, group_id: str, *, title: str | None, error: str
+    ) -> None:
+        g = self._groups
+        now = _now()
+        stmt = pg_insert(g).values(
+            connection_id=connection_id,
+            site_id=site_id,
+            group_id=group_id,
+            title=title,
+            status="error",
+            last_attempt_at=now,
+            last_attempt_status="failed",
+            last_error=error[:2000],
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["connection_id", "site_id", "group_id"],
+            set_={"last_attempt_at": now, "last_attempt_status": "failed", "last_error": error[:2000]},
+        )
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
+
+    def site_group_members(self, connection_id: str, site_id: str, group_id: str) -> list[Principal]:
+        g, m = self._groups, self._group_members
+        stmt = (
+            sa.select(m.c.principal_kind, m.c.principal_ref)
+            .join(
+                g,
+                sa.and_(
+                    g.c.connection_id == m.c.connection_id,
+                    g.c.site_id == m.c.site_id,
+                    g.c.group_id == m.c.group_id,
+                    g.c.generation == m.c.generation,
+                ),
+            )
+            .where(m.c.connection_id == connection_id, m.c.site_id == site_id, m.c.group_id == group_id)
+        )
+        with self._engine.connect() as conn:
+            return sorted(Principal(k, r) for k, r in conn.execute(stmt))
+
+    def site_group_status(self, connection_id: str) -> dict[str, int]:
+        g = self._groups
+        stmt = sa.select(g.c.status, sa.func.count()).where(g.c.connection_id == connection_id).group_by(g.c.status)
+        with self._engine.connect() as conn:
+            return {status: int(n) for status, n in conn.execute(stmt)}
+
+    def upsert_site_policy(
+        self,
+        connection_id: str,
+        site_id: str,
+        *,
+        web_url: str,
+        status: str,
+        role_definitions_status: str,
+        levels_without_open_items: list[str] | None,
+    ) -> None:
+        p = self._policies
+        values = {
+            "web_url": web_url,
+            "status": status,
+            "fetched_at": _now(),
+            "role_definitions_status": role_definitions_status,
+            "levels_without_open_items": levels_without_open_items,
+        }
+        stmt = pg_insert(p).values(connection_id=connection_id, site_id=site_id, **values)
+        stmt = stmt.on_conflict_do_update(index_elements=["connection_id", "site_id"], set_=values)
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
+
+    def site_policies(self, connection_id: str) -> list[dict[str, Any]]:
+        p = self._policies
+        with self._engine.connect() as conn:
+            return [
+                dict(r)
+                for r in conn.execute(
+                    sa.select(
+                        p.c.site_id,
+                        p.c.web_url,
+                        p.c.status,
+                        p.c.fetched_at,
+                        p.c.role_definitions_status,
+                        p.c.levels_without_open_items,
+                    ).where(p.c.connection_id == connection_id)
+                ).mappings()
+            ]
