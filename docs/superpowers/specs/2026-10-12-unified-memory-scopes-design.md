@@ -367,8 +367,12 @@ with `owner_user_id`, then routed:
 5. under the owner's `auto` setting the proposal is applied on write; under
    `propose` it waits in **Waiting for you**.
 
-Routing runs per person under an advisory lock, so two workers never write
-the same note twice. A temporary refusal (the hourly write cap, a full
+Personal signals are stored under their own origin, idempotent on the owner,
+the conversation and the statement, outside the per-conversation replace the
+organisation signals use: a re-capture never deletes a personal signal that is
+still waiting to be routed, and never routes the same statement twice from
+one conversation. Routing runs per person under an advisory lock, in batches
+until nothing is left, so two workers never write the same note twice. A temporary refusal (the hourly write cap, a full
 Waiting for you) stops the routing and leaves the remaining signals for the
 next one, inside the 14-day window; any other refusal consumes the signal.
 
