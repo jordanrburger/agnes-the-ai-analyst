@@ -19983,6 +19983,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/memory/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Notes
+         * @description Your own Memory Notes, newest first: the notebook your conversations use. `status` keeps one of `pending`, `active`, `archived` or `suggested`.
+         */
+        get: operations["list_notes_api_me_memory_notes_get"];
+        put?: never;
+        /**
+         * Create Note
+         * @description Save a Memory Note you confirmed outside a chat, for instance in a Claude Code or Codex session. `personal` is active at once; `organization` is suggested for everyone and waits for a reviewer. `client` and `client_session_id` record the session it came from.
+         */
+        post: operations["create_note_api_me_memory_notes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/memory/notes/{memory_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Note
+         * @description Take one of your notes out of use. It moves to Removed on your notes page, where Restore brings it back.
+         */
+        delete: operations["remove_note_api_me_memory_notes__memory_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/onboarded": {
         parameters: {
             query?: never;
@@ -42264,6 +42308,10 @@ export interface components {
             agent_id: string;
             /** Archived At */
             archived_at?: string | null;
+            /** Client */
+            client?: string | null;
+            /** Client Session Id */
+            client_session_id?: string | null;
             /** Content */
             content: string;
             /** Created At */
@@ -42854,6 +42902,57 @@ export interface components {
             text: string;
             /** Turn Id */
             turn_id: string;
+        };
+        /** NoteCreateRequest */
+        NoteCreateRequest: {
+            /** Client */
+            client?: ("claude_code" | "codex") | null;
+            /** Client Session Id */
+            client_session_id?: string | null;
+            /** Content */
+            content: string;
+            /**
+             * Origin
+             * @default stated
+             * @enum {string}
+             */
+            origin: "stated" | "observed";
+            /** Reason */
+            reason?: string | null;
+            /** Replaces */
+            replaces?: string | null;
+            /**
+             * Scope
+             * @default personal
+             * @enum {string}
+             */
+            scope: "personal" | "organization";
+        };
+        /** NoteWritten */
+        NoteWritten: {
+            /** Agent Id */
+            agent_id: string;
+            /** Client */
+            client?: string | null;
+            /** Client Session Id */
+            client_session_id?: string | null;
+            /**
+             * Flags
+             * @default []
+             */
+            flags: {
+                [key: string]: unknown;
+            }[];
+            /** Id */
+            id: string;
+            /** Replaces */
+            replaces?: string | null;
+            /** Scope */
+            scope: string;
+            /** Signal Id */
+            signal_id?: string | null;
+            /** Status */
+            status: string;
         };
         /** NoticeControlResult */
         NoticeControlResult: {
@@ -89139,6 +89238,147 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_notes_api_me_memory_notes_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_note_api_me_memory_notes_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteWritten"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_note_api_me_memory_notes__memory_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

@@ -1666,6 +1666,8 @@ class MemoryRow(BaseModel):
     replaces_id: str | None = None
     written_by_user_id: str | None = None
     shared_at: str | None = None
+    client: str | None = None
+    client_session_id: str | None = None
     flags: list[dict[str, Any]] = []
     in_budget: bool | None = None
 
@@ -1722,6 +1724,8 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
         "replaces_id": row.get("replaces_id"),
         "written_by_user_id": row.get("written_by_user_id"),
         "shared_at": str(row["shared_at"]) if row.get("shared_at") is not None else None,
+        "client": row.get("client"),
+        "client_session_id": row.get("client_session_id"),
         "flags": note_flags(row["content"]),
     }
     # Only meaningful for active rows — pending/archived memories never
@@ -1807,14 +1811,10 @@ async def update_agent_memory(
             f"action must be one of {sorted(_MEMORY_ACTIONS)}, got '{payload.action}'",
         )
     if target["status"] == "suggested":
-        raise _err(
-            409, "memory_suggested", "This note was suggested for everyone; it is no longer in your notebook"
-        )
+        raise _err(409, "memory_suggested", "This note was suggested for everyone; it is no longer in your notebook")
 
     if payload.content is not None and payload.action not in ("approve", "edit", "suggest"):
-        raise _err(
-            400, "content_not_allowed", "content can only be sent with the approve, edit or suggest action"
-        )
+        raise _err(400, "content_not_allowed", "content can only be sent with the approve, edit or suggest action")
     if payload.action == "edit" and payload.content is None:
         raise _err(400, "content_required", "The edit action needs the new text")
     if payload.action == "approve" and payload.content is not None and target["status"] != "pending":

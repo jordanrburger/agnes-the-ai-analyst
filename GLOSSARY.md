@@ -414,7 +414,7 @@ One short statement in a Memory Notebook, such as a standing preference for how 
 _Avoid_: Memory (for one item), fact, preference, Decision
 
 **User Memory**:
-The Memory Notebook of a person's default agent, as their own conversations with it use it: the active notes are read when a conversation starts, and the agent may propose new ones. It exists only on an instance that turned it on; a person can turn it off for themselves, and can start a single conversation without it.
+The Memory Notebook of a person's default agent, as their own conversations with it use it: the active notes are read when a conversation starts, and the agent may propose new ones. A Claude Code or Codex session on the person's own computer writes to the same notebook once the person says yes, and records which session the note came from. It exists only on an instance that turned it on; a person can turn it off for themselves, and can start a single conversation without it.
 _Avoid_: Personalization, profile, chat history, long-term memory
 
 **Conversation without memory**:

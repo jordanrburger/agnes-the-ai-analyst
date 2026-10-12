@@ -584,6 +584,21 @@ when the first message creates the session.
 
 The tool and the REST route also take `scope`: `personal` (the default) saves the note for the user, and `organization` proposes a fact for everyone: with the confirm line the user chooses **Save for me** or **Suggest for everyone**, which queues it for review; through the REST route it is queued for review directly. It is refused with `organization_scope_unavailable` while corporate memory is off or the backend is DuckDB.
 
+The same notebook is reachable from a laptop (#4235). A Claude Code or Codex
+session holds a personal access token, not a chat session, so `remember`
+over the hosted MCP resolves such a caller to their default agent
+(`app/chat/user_memory.py::_local_caller`), and `POST /api/me/memory/notes`
+with `agnes memory notes add|suggest` do the same over REST
+(`app/api/me_memory.py`, which accepts the stack-surface PAT `agnes auth
+login` stores). There is no line: the person answered yes in their terminal,
+so a `personal` note is written and approved in one call (`active`) and an
+`organization` fact is written and suggested at once (`suggested`). The note
+records `client` and `client_session_id` (Postgres-only columns, migration
+`0274`): the laptop session the note came from, verified against
+`client_sessions` when telemetry already knows it. The rendered workspace
+`CLAUDE.md` carries the recipe (ask once, write only after a yes, repeat the
+undo line) when user memory is available on the instance.
+
 Two ways to be without it: the user's default agent in
 `memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
 and a conversation created with `memory_off: true` (the same, for that

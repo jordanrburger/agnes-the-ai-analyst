@@ -62,6 +62,16 @@ To write a note yourself, type it into the **Add a note** field and press **Add*
 
 The setting **Remember things about me** turns memory on or off for you. When it is off, the chat does not use your saved notes and does not propose new ones, and your notes stay on the page until you turn it on again.
 
+## From Claude Code or Codex
+
+The same notes are used when you work with {{ brand }} from Claude Code or Codex on your own computer, and they can be written from there too. When you state a preference or what you work on, the agent asks once: "Shall I remember this in Agnes?" Nothing is saved until you say yes. After a yes it runs `agnes memory notes add` and tells you the note was saved and how to take it back:
+
+```bash
+agnes memory notes remove <id>
+```
+
+A fact for everyone goes through `agnes memory notes suggest` instead and waits for a reviewer, exactly like **Suggest for everyone** in the chat. `agnes memory notes list` shows what is saved, and the notes page at [/me/memories](/me/memories) shows the same notes with the session each one came from. A note saved from your computer applies from your next conversation on every surface, the web chat included. With **Remember things about me** off, the command is refused and the agent stops asking.
+
 ## What it will not remember
 
 The chat is told to leave these out:
