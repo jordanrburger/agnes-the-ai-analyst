@@ -10234,7 +10234,7 @@ function setTurnInFlight(on, { immediate = false } = {}) {
   // of those would let a late `ready` frame call off a running turn.
   if (!_turnInFlight) _reattachGuessedTurn = false;
   if (!_turnInFlight) clearActivityHint();
-  if (!_turnInFlight) _voiceRefresh.onTurnEnd();
+  if (!_turnInFlight && typeof _voiceRefresh !== "undefined") _voiceRefresh.onTurnEnd();
   syncActivityIndicator({ immediate });
   // Complaint 2 on #2156: the indicator at the foot of the transcript is
   // invisible to the one reader who most needs it — whoever scrolled up to

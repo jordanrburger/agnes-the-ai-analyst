@@ -42,11 +42,16 @@ def test_a_finished_call_refreshes_the_open_chat_at_once():
     assert out == ["s1"]
 
 
-def test_a_call_of_another_chat_or_a_running_call_does_not_refresh():
-    out = _run(
-        "refresh.onVoiceFrame(ended('other')); refresh.onVoiceFrame({chat_session_id: 's1', state: 'connected'});"
-        "await tick(); console.log(JSON.stringify(h.refreshed));"
-    )
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "refresh.onVoiceFrame(ended('other')); refresh.onVoiceFrame({chat_session_id: 's1', state: 'connected'});",
+        "h.busy = true; refresh.onVoiceFrame(ended('s1')); h.busy = false; h.chat = 's2'; refresh.onTurnEnd();",
+    ],
+    ids=["another_chat_or_running_call", "reader_moved_to_another_chat"],
+)
+def test_frames_that_must_not_refresh_the_open_chat(scenario):
+    out = _run(scenario + "await tick(); console.log(JSON.stringify(h.refreshed));")
     assert out == []
 
 
@@ -69,14 +74,6 @@ def test_a_refresh_invalidated_by_a_new_turn_is_retried_after_that_turn():
         "console.log(JSON.stringify({ afterFirst, after: h.refreshed, pending: refresh.isPending() }));"
     )
     assert out == {"afterFirst": ["s1", True], "after": ["s1", "s1"], "pending": False}
-
-
-def test_a_deferred_refresh_is_dropped_when_the_reader_moved_to_another_chat():
-    out = _run(
-        "h.busy = true; refresh.onVoiceFrame(ended('s1')); h.busy = false; h.chat = 's2'; refresh.onTurnEnd();"
-        "await tick(); console.log(JSON.stringify(h.refreshed));"
-    )
-    assert out == []
 
 
 def test_local_notes_survive_a_history_redraw():
