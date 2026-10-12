@@ -6,3 +6,6 @@
   gives accuracy with a bootstrap interval, the leak, unreviewed, personal and PII zero-gates,
   latest-approved-wins, grounding, cost per correct answer and the funnel from signal to used, attributing each
   wrong answer to the first stage that failed. `--baselines-from` reuses A0 and A1 across review policies.
+- **The bench stack pins the chat engine's model.** `scripts/bench_memory/stack.sh up` requires
+  `--engine-model`, sets it as the engine's `LLM_MODEL_NAME` and records it; the company-brain runner refuses
+  to start without it, records each answer's model from the `llm_calls` ledger and stops on any other model.
