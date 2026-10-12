@@ -376,7 +376,8 @@ which principals each signed-in user holds. Reads do not use it yet.
 7. **Membership snapshots** (`sp-membership-refresh`): for every user with an `sso` binding (bound at their first
    Entra sign-in; afterwards refreshed every 3 h whether they use the web, a PAT or MCP), `transitiveMemberOf`,
    `ownedObjects` and `accountEnabled` (Graph `User.Read.All`; ids only, group names are not needed, design §6); per site, the group snapshot.
-   Atomic replacement, generation and status; a failed page keeps the old snapshot and marks it `failed`.
+   Atomic replacement, generation and status; a failed page keeps the last complete snapshot in use and records the
+   attempt as `failed` (shown on the connection page; the snapshot stays valid until the staleness limit).
 8. **Identity hardening** (`app/auth/providers/sso.py:391-418`): a sign-in from another tenant or provider no longer
    replaces the binding silently; it is refused and an admin relinks (audited, drops snapshots). Relink is a user
    admin route next to the existing ones, with an `agnes admin user` CLI command, not a SharePoint route: it affects
@@ -402,7 +403,8 @@ ACL set's version.
 **Tasks.**
 
 1. **`readable_sp_sets(reader)`** as design §3.6 (v6): readable ACL set ids from fresh drives and sets, the reader's
-   `effective_principals` (empty for no binding, disabled, failed or stale snapshot), the site policy conditions. The
+   `effective_principals` (empty for no binding, a disabled account, no complete snapshot, or a complete snapshot
+   older than the staleness limit), the site policy conditions. The
    surface predicate joins `sp_file_bindings` on the file and `binding_state = 'verified'` and `acl_set_id` in the
    readable sets. This replaces slice 1's `FALSE` inside `ReadScope`, in one place. One cache in
    `src/sharepoint_access/predicate.py`: invalidated through coordination pub/sub, and in any case at most 60 s old

@@ -536,8 +536,9 @@ all taken from the **last complete snapshot**.
 
 How snapshots are built:
 
-- **Built from complete enumerations only.** A paginated read that fails midway keeps the previous snapshot and marks
-  it `failed`. Membership is replaced **atomically** and never merged. That is how revocations are applied.
+- **Built from complete enumerations only.** A paginated read that fails midway keeps the previous complete snapshot
+  in use and records the attempt as `failed` (v7: the attempt, not the snapshot; the snapshot stays valid until it
+  is older than the staleness limit, so a Graph outage hides nothing before the limit, as §5 says). Membership is replaced **atomically** and never merged. That is how revocations are applied.
 - **Kinds:**
   - A per-user Entra snapshot: `/users/{oid}/transitiveMemberOf`, `/users/{oid}/ownedObjects`, and `accountEnabled`.
   - A per-site SharePoint group snapshot.
@@ -608,8 +609,9 @@ readable_sp_files(user) :=
 - **`effective_principals(user)`** returns the empty set when any of these holds:
   - the user has no verified identity;
   - the account is disabled;
-  - any input snapshot is `failed`;
-  - any input snapshot is older than `:max_age`.
+  - an input snapshot has never completed (no complete generation exists);
+  - the last complete input snapshot is older than `:max_age` (v7: a failed refresh attempt alone does not empty
+    the set; it only shows on the connection page).
 - **`:max_age` is the staleness limit (D5): 24 h by default, set by an admin, clamped to 1–72 h.** (v4: ≤ 3 h; changed by H8b.)
 - `can_read_file(user, file)` is defined by `sp_origin`:
   - **SharePoint origin (`sharepoint_bound` or `sharepoint_pending`; v7: `sharepoint`):** the file is in `readable_sp_files` AND the collection-grant rule
@@ -1093,6 +1095,7 @@ data's own rules (owner-run triggers and bound Slack channels, admin bypass)).
 | The dependency store keeps a SharePoint name (`sp_content_dependencies`) and maps onto the source-native `provenance` at the O3 move | §4, plan §2a | Product owner, 2026-10-12: a generic name now would compete with the source-native design's own `provenance` (§3.6 there). |
 | Plan review (Gemini, structural, 2026-10-12): no switch guard or process registry; one typed `sp_enforced` field and four named mode checks; the scope emits readable relations; `sp_origin` holds only the origin; one ancestry resolver with `parent_acl_set_id`; `sp-delta` verifies `unverified` bindings; existing subscriptions recreated with `includesecuritywebhooks`; generic dependency store with `legacy` records | §3.3, §7 | The guard protected availability, not security, once `collection` mode became today's rule; Folder Reindex files would otherwise stay hidden; the other changes delete duplicated state and helpers. |
 | H2 unchanged: in a channel not bound to an agent, the whole turn is buffered | §4, H2 | Gemini review 2026-10-12 proposed streaming until the first SharePoint mark and holding only the rest; the product owner rejected it on 2026-10-12 in favour of the simpler always-buffer flow. |
+| A failed snapshot refresh attempt does not empty `effective_principals`; only a missing or too old complete snapshot does | §3.5, §3.6 | Devin review on #4162: "any input snapshot is `failed`" contradicted the 24 h staleness window (§5), since one transient Graph error would hide everything at once. |
 | SharePoint-API `Sites.Selected` (site role `read`) is enough for site groups and role definitions | §6 | Research experiment E-H, 2026-10-12; the client already uses `Sites.Selected` for Graph. |
 | `collection` mode stays exactly today's rule; sensitive libraries are added after the switch is removed | §7 | Product owner, 2026-10-11: today every user may read every ingested document, so S21 is not a leak there; hiding files before the switch would only take content away. |
 
