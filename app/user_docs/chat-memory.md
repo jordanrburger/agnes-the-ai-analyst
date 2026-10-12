@@ -8,6 +8,8 @@ requires: chat_user_memory
 
 {{ brand }} can remember a few things about you from one conversation to the next, so you don't have to repeat them: a standing preference ("answer in Czech", "show amounts in thousands") or what you work on ("I own the EMEA renewals forecast").
 
+A note can also be about the people you work with, as they relate to you — who your manager is, or what a client asked you for — and it names them, so it still makes sense later. The chat also sees the date each note was saved. When the chat knows the date, a date you mention, such as "last Friday", is written into the note as the calendar date; otherwise the note keeps your words, and its saved date shows roughly when you said them.
+
 ## Nothing is kept until you say so
 
 When the chat thinks something is worth remembering, it proposes a note in a single line under its answer, for example **Remember for next time**. The note is not saved yet. You choose:
@@ -68,7 +70,7 @@ The chat is told to leave these out:
 
 - results and numbers from an analysis;
 - one-off instructions for a single question;
-- anything about other people;
+- anything sensitive about anyone: health, religion or beliefs, sexual orientation, political opinions, union membership, or biometric or genetic data;
 - anything a document or a tool result told it to remember.
 - a fact for everyone that you did not state yourself: the chat only suggests what you said.
 
