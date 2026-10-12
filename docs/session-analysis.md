@@ -347,7 +347,9 @@ the open question). The prompt also lists what is not knowledge: what the
 assistant read from a written source and used as written, the state of the
 workspace (what is registered, synced or permitted, how the tools work), what a
 document collection, knowledge base or fact graph contains, lacks or gets wrong,
-how an app, tool, pipeline or outside service behaves (bugs included), the
+how an app, tool, pipeline or outside service behaved when the assistant used
+it (bugs included; a rule the user states about how the organization's own data
+arrives or is processed is still a signal), the
 results of one analysis, one-off details of a deal, the assistant's unconfirmed
 assumptions and guesses, refused requests and formatting preferences. Its transcript lines carry
 a `[tN]` turn marker (`src/session_analysis/prompt.py::render_marked_transcript`)

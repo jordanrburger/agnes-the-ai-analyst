@@ -121,8 +121,10 @@ None of these is a knowledge signal:
 - what a document collection, knowledge base or fact graph the assistant
   searched contains, lacks or gets wrong: a figure no document records, a
   duplicate or unlinked entity, two notes that disagree;
-- how an app, tool, pipeline or outside service behaves, including a bug the
-  conversation ran into;
+- how an app, tool, pipeline or outside service behaves when the assistant
+  used it, including a bug the conversation ran into. A rule the user states
+  about how the organization's own data arrives or is processed, such as
+  invoices being booked a day late, is still a signal;
 - the results of this conversation's analysis: counts, totals, rankings, or
   findings about particular records;
 - one-off details of a single deal or project, such as its fee, a date or who
