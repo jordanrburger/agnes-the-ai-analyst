@@ -31,6 +31,16 @@ CHECK_JOB_KIND = "corporate-memory-check"
 IMPROVE_JOB_KIND = "corporate-memory-improve"
 JOBS_READ = 200
 JOBS_WITH_CALLS = 20
+PAGE = 200
+CHECK_STATUSES = ("active", "superseded", "retired")
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _server(raw: str) -> str:
+    url = httpx.URL(raw)
+    if url.scheme != "https" and url.host not in LOCAL_HOSTS:
+        sys.exit("--server must be an https URL (plain http only for localhost)")
+    return str(url).rstrip("/")
 
 
 def _token(server: str) -> str:
@@ -57,20 +67,30 @@ class Probe:
         return response.json()
 
 
-def _proposals(probe: Probe) -> list[dict]:
+def _proposals(probe: Probe) -> tuple[list[dict], list[str]]:
     seen: dict[str, dict] = {}
+    truncated: list[str] = []
     for status in ("drafted", "evaluating", "unverified", "verified", "applied", "rejected"):
-        body = probe.get("/api/memory/proposals", status=status, limit=200, target_kind="memory") or {}
-        for row in body.get("proposals") or []:
+        rows = (probe.get("/api/memory/proposals", status=status, limit=PAGE, target_kind="memory") or {}).get(
+            "proposals"
+        ) or []
+        if len(rows) >= PAGE:
+            truncated.append(status)
+        for row in rows:
             seen[row["id"]] = row
-    return sorted(seen.values(), key=lambda r: r.get("created_at") or "")
+    return sorted(seen.values(), key=lambda r: r.get("created_at") or ""), truncated
 
 
 def _detail(probe: Probe, proposal_id: str) -> dict:
     detail = probe.get(f"/api/memory/proposals/{proposal_id}") or {}
-    checks = (probe.get("/api/memory/checks", proposal_id=proposal_id, status="active", limit=50) or {}).get(
-        "checks"
-    ) or []
+    checks = [
+        check
+        for status in CHECK_STATUSES
+        for check in (probe.get("/api/memory/checks", proposal_id=proposal_id, status=status, limit=50) or {}).get(
+            "checks"
+        )
+        or []
+    ]
     runs: list[dict] = []
     for check in checks:
         body = probe.get(f"/api/memory/checks/{check['id']}") or {}
@@ -106,6 +126,12 @@ def _redacted(text: Any, redact: bool) -> Any:
     return f"<{len(text)} chars>"
 
 
+def _run_detail(detail: Any, redact: bool) -> Any:
+    if not redact or not isinstance(detail, dict):
+        return detail
+    return {key: len(value) if isinstance(value, list) else value for key, value in detail.items()}
+
+
 def _summarise(row: dict, extra: dict, reasons: dict, redact: bool) -> dict:
     detail = extra["detail"]
     evidence = detail.get("evidence") or []
@@ -131,7 +157,7 @@ def _summarise(row: dict, extra: dict, reasons: dict, redact: bool) -> dict:
         "verification": detail.get("verification"),
         "checks_drafted": len(extra["checks"]),
         "check_questions": [_redacted(c.get("question"), redact) for c in extra["checks"]],
-        "runs": extra["runs"],
+        "runs": [{**run, "detail": _run_detail(run.get("detail"), redact)} for run in extra["runs"]],
     }
 
 
@@ -156,21 +182,31 @@ def _job_totals(jobs: list[dict]) -> dict:
 
 
 def _did_work(job: dict) -> bool:
+    if job.get("status") == "failed" or job.get("error"):
+        return True
     return any(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in (job.get("result") or {}).values())
 
 
 def _model_calls(probe: Probe, jobs: list[dict]) -> dict:
     calls: Counter = Counter()
     for job in [j for j in jobs if _did_work(j)][:JOBS_WITH_CALLS]:
-        body = probe.get("/api/admin/telemetry/llm-calls", job_id=job["id"], limit=200) or {}
-        for row in body.get("rows") or []:
-            calls[" ".join(str(row.get(k)) for k in ("purpose", "model_requested", "status", "error_type"))] += 1
+        cursor: dict = {}
+        while True:
+            body = probe.get("/api/admin/telemetry/llm-calls", job_id=job["id"], limit=PAGE, **cursor) or {}
+            rows = body.get("rows") or []
+            for row in rows:
+                calls[" ".join(str(row.get(k)) for k in ("purpose", "model_requested", "status", "error_type"))] += 1
+            if len(rows) < PAGE or not body.get("next_before"):
+                break
+            cursor = {"before": body["next_before"], "before_id": body.get("next_before_id")}
     return dict(calls)
 
 
 def _print(report: dict) -> None:
     proposals = report["proposals"]
     print(f"memory proposals: {len(proposals)}")
+    if report["truncated_statuses"]:
+        print(f"  TRUNCATED: only the newest {PAGE} were read for {', '.join(report['truncated_statuses'])}")
     print("  by status:", dict(Counter(p["status"] for p in proposals)))
     print("  by signal kind:", dict(Counter(",".join(p["signal_kinds"]) for p in proposals)))
     print("  by evaluation:", dict(Counter(f"{p['evaluation_status']}/{p['evaluation_reason']}" for p in proposals)))
@@ -188,6 +224,8 @@ def _print(report: dict) -> None:
             f"  check: {p['evaluation_status']} / {p['evaluation_reason']} at {p['evaluation_finished_at']}; "
             f"{p['checks_drafted']} checks drafted, {len(p['runs'])} runs"
         )
+        for question in p["check_questions"]:
+            print(f"    check question: {question}")
         for run in p["runs"]:
             print(
                 f"    run {run['check_id']} {run['role']}/{run['arm']}: {run['verdict']} {run['passes']}/{run['attempts']} {run['detail']}"
@@ -215,18 +253,22 @@ def main() -> None:
     parser.add_argument("--server", required=True)
     parser.add_argument("--dsn", help="Postgres DSN, opened read-only, for the improvement agent's decision reason")
     parser.add_argument(
-        "--redact", action="store_true", help="replace statements, titles and questions by their length"
+        "--redact",
+        action="store_true",
+        help="replace statements, titles and questions by their length, and check-run phrases by their count",
     )
     parser.add_argument("--json", dest="json_path", help="also write the full report to this file")
     args = parser.parse_args()
 
-    probe = Probe(args.server, _token(args.server))
-    rows = _proposals(probe)
+    server = _server(args.server)
+    probe = Probe(server, _token(server))
+    rows, truncated = _proposals(probe)
     extras = {row["id"]: _detail(probe, row["id"]) for row in rows}
     reasons = _decision_reasons(args.dsn, [r["id"] for r in rows]) if args.dsn and rows else {}
     jobs = {kind: _jobs(probe, kind) for kind in (CHECK_JOB_KIND, IMPROVE_JOB_KIND)}
     report = {
         "proposals": [_summarise(row, extras[row["id"]], reasons, args.redact) for row in rows],
+        "truncated_statuses": truncated,
         "config": _config(probe),
         "process": (probe.get("/api/admin/processes/restarts") or {}).get("this_process"),
         "jobs": jobs,
@@ -238,6 +280,8 @@ def main() -> None:
     if args.json_path:
         with open(args.json_path, "w", encoding="utf-8") as handle:
             json.dump(report, handle, indent=2, default=str)
+    if probe.errors:
+        sys.exit(f"{len(probe.errors)} request(s) failed; the report above is incomplete")
 
 
 if __name__ == "__main__":

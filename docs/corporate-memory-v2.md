@@ -756,9 +756,13 @@ model, status and error type.
 AGNES_PROFILE=<profile> python scripts/memory_proposal_probe.py --server https://<your-host> --redact --json probe.json
 ```
 
-`--redact` replaces titles, statements and questions with their length, for a
-report that leaves the instance. `--dsn` adds the improvement agent's
-decision reason from Postgres, over a read-only connection.
+`--redact` replaces titles, statements and questions with their length, and
+the phrases a check run matched or missed with their count, for a report that
+leaves the instance. `--dsn` adds the improvement agent's decision reason from
+Postgres, over a read-only connection. The server must be `https` (plain
+`http` only for localhost), a status with 200 proposals or more is reported as
+truncated, and the script exits non-zero when any request failed, so an expired
+token never reads as an empty queue.
 
 ### Promoting a check into the company-brain benchmark
 
