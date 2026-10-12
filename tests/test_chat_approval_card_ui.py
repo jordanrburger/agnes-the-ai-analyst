@@ -1072,8 +1072,9 @@ def test_agents_page_loads_the_shared_component_and_sheet_before_the_shell():
 
 def test_builder_approval_card_uses_the_shared_body_with_details_behind_a_disclosure():
     """Run the real BuilderShell.approval under node with a DOM shim: a
-    frame with a preview gets the readable body and the raw command behind
-    "Technical details"; one without keeps the plain card."""
+    frame with a preview asks the chat's question with outcome-named
+    buttons, the readable body and the raw command behind "Technical
+    details"; one without keeps the plain card. No session grant."""
     stub = (
         _DOM_STUB
         + r"""
@@ -1108,13 +1109,14 @@ document.createElement = function (t) { const n = _make(t); Object.definePropert
     )
     res = json.loads(_node(script))
     card = res["withPreview"]
-    assert '<div class="ag-q-head">Share an artifact</div>' in card
-    assert "The assistant wants to " in card and "cloud-chat-approval-preview-facts" in card
+    assert '<div class="ag-appr-question">Share Q3 board deck with dana@example.com as Editor?</div>' in card
+    assert "cloud-chat-approval-preview-facts" in card
     assert '<details class="ag-appr-details"><summary>Technical details</summary>' in card
     assert "<img src=x" not in card and "&lt;img src=x" in card
-    assert card.count('data-ag-approve="') == 3
+    assert card.count('data-ag-approve="') == 2 and "allow_session" not in card
+    assert 'data-ag-approve="allow">Share<' in card and 'data-ag-approve="deny">Don&#39;t share<' in card
     assert res["plain"].startswith('<div class="ag-appr" data-ag-appr="r2"')
-    assert "Allow mcp__host__x?" in res["plain"] and "ag-appr-details" not in res["plain"]
+    assert "Allow the assistant to use \u201cx\u201d?" in res["plain"] and "ag-appr-details" not in res["plain"]
 
 
 def test_builder_css_styles_the_details_disclosure():

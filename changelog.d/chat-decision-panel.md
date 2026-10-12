@@ -12,3 +12,9 @@
 - **Questions can be folded away while you read.** The question panel
   collapses to its header bar and opens again with your picks kept. While a
   question or approval waits, the composer's placeholder points at it.
+- **The agent builder and Slack ask approvals the same way as chat.** The
+  builder's test chat asks the question in words with outcome-named
+  buttons ("Share" / "Don't share", a red "Delete forever") and no longer
+  offers "Allow for this session". A Slack nudge for an artifact change
+  asks the same plain question with its risk underneath instead of "This
+  command needs your approval", and its outcome says nothing changed.
