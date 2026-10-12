@@ -1,0 +1,196 @@
+import { Button } from '@keboola/design'
+import {
+  AppLink,
+  FactList,
+  Note,
+  type DetailHeader,
+  type DetailSection,
+  type OverflowMenuItem,
+} from '../../patterns'
+import type { ImprovementApi } from './api'
+import { ChecksList, evaluationFacts } from './checks'
+import { EvidenceTable } from './evidence'
+import {
+  ACTION_LABELS,
+  formatDay,
+  label,
+  narrowAudienceHint,
+  STATUS_LABELS,
+  statusColor,
+  TARGET_LABELS,
+  WAITING_STATUSES,
+} from './format'
+import { IMPROVEMENT_PATH, itemPath } from './paths'
+import type { Domain, Item, Proposal } from './types'
+
+const REEVALUABLE = ['unverified', 'verified']
+
+export interface ProposalHandlers {
+  isAdmin: boolean
+  approve: () => void
+  reject: () => void
+  requeue: () => void
+  retarget: () => void
+}
+
+export function isOpen(proposal: Proposal): boolean {
+  return WAITING_STATUSES.includes(proposal.status)
+}
+
+export function proposalHeader(proposal: Proposal, handlers: ProposalHandlers): DetailHeader {
+  const open = isOpen(proposal)
+  const semantic = proposal.target_kind === 'semantic_model'
+  const menu: OverflowMenuItem[] = []
+  if (open) menu.push({ label: 'Reject', danger: true, onSelect: handlers.reject })
+  if (!semantic && REEVALUABLE.includes(proposal.status))
+    menu.push({ label: 'Re-run checks', onSelect: handlers.requeue })
+  if (semantic && open && handlers.isAdmin)
+    menu.push({ label: 'Move to memory', onSelect: handlers.retarget })
+  return {
+    eyebrow: 'Improvement proposal',
+    title: proposal.semantic?.address || proposal.title,
+    subtitle: `${label(ACTION_LABELS, proposal.action)} · ${label(TARGET_LABELS, proposal.target_kind)}`,
+    back: { href: IMPROVEMENT_PATH, label: 'Review' },
+    status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
+    facts: [
+      {
+        label: 'People',
+        value: String(proposal.support_distinct_users),
+        hint: 'Distinct people whose conversations support it',
+      },
+      { label: 'Created', value: formatDay(proposal.created_at) },
+      ...(proposal.decided_at ? [{ label: 'Decided', value: formatDay(proposal.decided_at) }] : []),
+    ],
+    primaryAction: open ? <Button onClick={handlers.approve}>Approve</Button> : undefined,
+    menu: menu.length ? menu : undefined,
+  }
+}
+
+export function proposalNotes(proposal: Proposal) {
+  const hint = isOpen(proposal) ? narrowAudienceHint(proposal) : null
+  return (
+    <>
+      {proposal.directive_findings.length > 0 && (
+        <Note tone="warn" heading="Reads as an instruction to an agent">
+          The statement looks like it tells an agent what to do rather than stating a fact. Edit it
+          into a fact before approving, or reject it.
+        </Note>
+      )}
+      {hint && (
+        <Note tone="warn" heading="Suggested for a narrower audience">
+          The conversations suggest this holds for a {hint}, not the whole organisation. Set the
+          audience before approving.
+        </Note>
+      )}
+      {proposal.retargeted_from && (
+        <Note tone="neutral">
+          Moved over from the semantic layer. Only admins see this proposal, because its evidence
+          may quote conversations about data a domain's curators cannot read.
+        </Note>
+      )}
+      {proposal.decision_note && (
+        <Note tone="neutral" heading="Decision note">
+          {proposal.decision_note}
+        </Note>
+      )}
+    </>
+  )
+}
+
+function statementSection(proposal: Proposal, current: Item | null): DetailSection {
+  const facts = []
+  if (current) facts.push({ label: 'Now', value: current.statement })
+  facts.push({ label: current ? 'Proposed' : 'Statement', value: proposal.statement || '–' })
+  return {
+    id: 'statement',
+    title: 'Statement',
+    body: <FactList facts={facts} />,
+    footer: current ? (
+      <AppLink href={itemPath(current.id)}>Open the current item</AppLink>
+    ) : undefined,
+  }
+}
+
+function semanticSection(proposal: Proposal): DetailSection | null {
+  const edit = proposal.semantic
+  if (!edit) return null
+  return {
+    id: 'semantic',
+    title: 'Semantic layer edit',
+    body: (
+      <FactList
+        facts={[
+          { label: 'Address', value: edit.address },
+          { label: 'Operation', value: edit.op },
+          { label: 'Source text', value: edit.base_text || '–' },
+          { label: 'Readers see now', value: edit.current_text || '–' },
+          { label: 'Proposed text', value: edit.new_text },
+          {
+            label: 'Data probe',
+            value: [edit.probe_verdict, edit.probe_reason].filter(Boolean).join(': '),
+          },
+        ]}
+      />
+    ),
+  }
+}
+
+function checksSection(proposal: Proposal, client: ImprovementApi): DetailSection | null {
+  if (proposal.target_kind !== 'memory') return null
+  const evaluation = proposal.verification
+  return {
+    id: 'checks',
+    title: 'Checks',
+    meta: evaluation ? undefined : 'Not evaluated yet',
+    body: (
+      <>
+        {evaluation && <FactList layout="grid" facts={evaluationFacts(evaluation)} />}
+        <ChecksList client={client} params={{ proposal_id: proposal.id }} />
+      </>
+    ),
+  }
+}
+
+export function proposalSections(
+  proposal: Proposal,
+  ctx: { client: ImprovementApi; current: Item | null },
+): DetailSection[] {
+  const sections: (DetailSection | null)[] = [
+    statementSection(proposal, ctx.current),
+    semanticSection(proposal),
+    {
+      id: 'evidence',
+      title: 'Evidence',
+      meta: `${proposal.evidence.length} row${proposal.evidence.length === 1 ? '' : 's'}`,
+      body: <EvidenceTable rows={proposal.evidence} empty="No evidence recorded." />,
+    },
+    checksSection(proposal, ctx.client),
+  ]
+  return sections.filter((s): s is DetailSection => s !== null)
+}
+
+export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSection[] {
+  const names = new Map(domains.map((d) => [d.id, d.name]))
+  const domainNames = proposal.domain_ids.map((id) => names.get(id) ?? id).join(', ')
+  return [
+    {
+      id: 'facts',
+      title: 'Details',
+      body: (
+        <FactList
+          facts={[
+            {
+              label: 'Audience',
+              value: proposal.audience === 'all' ? 'Everyone' : proposal.audience,
+            },
+            ...(proposal.audience_hint
+              ? [{ label: 'Suggested audience', value: proposal.audience_hint }]
+              : []),
+            { label: 'Domains', value: domainNames || 'None (admins decide it)' },
+            ...(proposal.decided_by ? [{ label: 'Decided by', value: proposal.decided_by }] : []),
+          ]}
+        />
+      ),
+    },
+  ]
+}

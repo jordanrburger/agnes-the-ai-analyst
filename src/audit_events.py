@@ -1976,6 +1976,26 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A reviewer approved or rejected a memory proposal; an approval changed the item store.",
     ),
+    "memory.proposal_retargeted": AuditEvent(
+        "memory.proposal_retargeted",
+        "mutation",
+        "An admin moved a semantic-layer proposal to memory: the semantic proposal closed and a memory proposal opened.",
+    ),
+    "memory.open_question_answered": AuditEvent(
+        "memory.open_question_answered",
+        "mutation",
+        "An admin answered an open knowledge question; the answer was recorded as a memory signal for review.",
+    ),
+    "memory.open_question_dismissed": AuditEvent(
+        "memory.open_question_dismissed",
+        "mutation",
+        "An admin dismissed an open knowledge question.",
+    ),
+    "memory.open_question_reopened": AuditEvent(
+        "memory.open_question_reopened",
+        "mutation",
+        "An admin reopened an answered or dismissed open knowledge question.",
+    ),
     "memory.item_retire": AuditEvent(
         "memory.item_retire",
         "mutation",

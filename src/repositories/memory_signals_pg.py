@@ -20,6 +20,7 @@ _CHUNK = 500
 ORIGIN_SESSION_ANALYSIS = "session_analysis"
 ORIGIN_EXPLICIT_CAPTURE = "explicit_capture"
 ORIGIN_EXTERNAL_KB = "external_kb"
+ORIGIN_OPEN_QUESTION = "open_question"
 ORIGIN_ITEM_REPORT = "item_report"
 ITEM_REPORT_SOURCE = "memory_item"
 NOTE_THREAD_PREFIX = "note:"
@@ -29,6 +30,7 @@ EXPLICIT_SIGNAL_KIND = "user_taught"
 _CONFLICT_KEYS = {
     ORIGIN_EXPLICIT_CAPTURE: (("source", "thread_id", "turn_id", "capture_id"), "origin = 'explicit_capture'"),
     ORIGIN_EXTERNAL_KB: (("source", "source_ref", "external_id"), "origin = 'external_kb'"),
+    ORIGIN_OPEN_QUESTION: (("source", "thread_id", "capture_id"), "origin = 'open_question'"),
     ORIGIN_ITEM_REPORT: (("source", "thread_id", "capture_id"), "origin = 'item_report'"),
 }
 

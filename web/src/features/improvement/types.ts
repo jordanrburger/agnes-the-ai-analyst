@@ -1,0 +1,42 @@
+import type { components } from '../../api/schema'
+
+type Schemas = components['schemas']
+
+export type ProposalSummary = Schemas['MemoryProposalSummaryOut']
+export type Proposal = Schemas['MemoryProposalOut']
+export type Evidence = Schemas['MemoryEvidenceOut']
+export type DecisionBody = Schemas['MemoryProposalDecisionIn']
+export type Decision = Schemas['MemoryDecisionOut']
+export type RetargetBody = Schemas['MemoryRetargetIn']
+export type Item = Schemas['MemoryItemOut']
+export type ItemDetail = Schemas['MemoryItemDetailOut']
+export type Revision = Schemas['MemoryRevisionOut']
+export type Usage = Schemas['MemoryItemUsageOut']
+export type UsageResponse = Schemas['MemoryItemUsageResponse']
+export type Check = Schemas['MemoryCheckOut']
+export type CheckDetail = Schemas['MemoryCheckDetailOut']
+export type Annotation = Schemas['SemanticAnnotationAdminOut']
+export type OpenQuestion = Schemas['OpenQuestionOut']
+export type Domain = Schemas['MemoryDomainOut']
+export type ShareTarget = Schemas['ShareTargetResponse']
+
+export type ProposalStatus = NonNullable<ProposalListParams['status']>
+export type ProposalAction = NonNullable<ProposalListParams['action']>
+
+export interface ProposalListParams {
+  status?: 'drafted' | 'evaluating' | 'unverified' | 'verified' | 'rejected' | 'applied'
+  target_kind?: 'memory' | 'semantic_model'
+  action?: 'create' | 'update' | 'retire' | 'resolve_conflict'
+  limit?: number
+}
+
+export interface ItemListParams {
+  status?: 'active' | 'retired'
+  domain_id?: string
+  limit?: number
+}
+
+export interface CheckListParams {
+  proposal_id?: string
+  item_id?: string
+}

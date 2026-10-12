@@ -134,6 +134,7 @@ class MemoryChecksPgRepository:
             proposals.c.id == checks.c.proposal_id,
             sa.func.jsonb_typeof(proposal_domains) == "array",
             proposal_domains.has_any(sa.cast(domain_ids, ARRAY(sa.String))),
+            proposals.c.payload["admin_only"].astext.is_distinct_from("true"),
         )
         on_item = sa.exists().where(
             item_domains.c.item_id == checks.c.item_id, item_domains.c.domain_id.in_(domain_ids)
@@ -386,6 +387,20 @@ class MemoryChecksPgRepository:
                 .limit(1)
             ).first()
         return _row(row) if row is not None else None
+
+    def latest_evaluations(self, proposal_ids: Sequence[str]) -> dict[str, dict]:
+        wanted = list(dict.fromkeys(proposal_ids))
+        if not wanted:
+            return {}
+        evaluations = self._evaluations
+        stmt = (
+            sa.select(evaluations)
+            .distinct(evaluations.c.proposal_id)
+            .where(evaluations.c.proposal_id.in_(wanted))
+            .order_by(evaluations.c.proposal_id, evaluations.c.started_at.desc(), evaluations.c.id.desc())
+        )
+        with self._engine.connect() as conn:
+            return {row.proposal_id: _row(row) for row in conn.execute(stmt)}
 
     def evaluation_count(self, proposal_id: str) -> int:
         evaluations = self._evaluations
