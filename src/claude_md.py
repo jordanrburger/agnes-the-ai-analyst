@@ -358,6 +358,9 @@ def _collections_for_user(conn: duckdb.DuckDBPyConnection | None, *, user: dict[
     except Exception:
         logger.exception("_collections_for_user: collection read failed")
         return empty
+    count_scope = file_count_scope(user, conn, allowed)
+    if count_scope is not None:
+        allowed = count_scope.accessible_collection_ids
     if allowed is not None:
         allowed_set = set(allowed)
         rows = [r for r in rows if r.get("id") in allowed_set]
@@ -365,7 +368,7 @@ def _collections_for_user(conn: duckdb.DuckDBPyConnection | None, *, user: dict[
         return empty
     sources = collection_sources()
     try:
-        counts = corpus_files_repo().count_by_corpus(file_count_scope(user, conn, allowed))
+        counts = corpus_files_repo().count_by_corpus(count_scope)
     except Exception:  # noqa: BLE001 — a count is decoration here, never a reason to fail
         counts = {}
     items = [

@@ -4210,7 +4210,9 @@ def library_folder_peek_rows(
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     files = corpus_files_repo().list_for_corpus(col["id"], limit=_LIBRARY_FOLDER_PEEK, scope=scope)
@@ -4260,7 +4262,9 @@ async def library_matching_file_rows(
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     files = corpus_files_repo().list_for_corpus(
@@ -4298,7 +4302,9 @@ def library_detail(
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
     # Owner-aware: the creator can open their private upload without a grant.
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     cf_repo = corpus_files_repo()
@@ -4537,7 +4543,9 @@ def library_graph_section(
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     facts_repo_ = _facts_repo_if_available()

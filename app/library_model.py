@@ -1623,6 +1623,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             logger.warning("/library: entity facets failed: %s", e)
     try:
         for col in _all_cols:
+            if not _facts_scope.can_read_corpus(col["id"]):
+                continue
             owned = col.get("created_by") == uid
             granted = col["id"] in granted_to_me
             # Admin god-mode (see the handler docstring): a caller who is

@@ -5,6 +5,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from app.worker.registry import Deferred
+from src.sharepoint_access.readability_cache import publish_invalidation
 from src.sharepoint_access.store_types import LeaseLost
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,7 @@ def run_sp_acl_walk(payload: dict) -> dict | Deferred:
         return {"status": "lease_lost", "detail": str(exc)}
     finally:
         backend.lease_release(WALK_SLOT, holder)
+    publish_invalidation()
     enqueue_membership_refresh(connection_id)
     return {"status": "ok", **summary}
 
@@ -54,10 +56,12 @@ def run_sp_membership_refresh(payload: dict) -> dict | Deferred:
     except LookupError as exc:
         return {"status": "stopped", "detail": str(exc)}
     except Exception:
+        publish_invalidation()
         if payload.get("once"):
             raise
         logger.exception("sharepoint membership refresh failed for connection %s; next run in 15 min", connection_id)
         return Deferred(run_after=datetime.now(UTC) + CHAIN_INTERVAL)
+    publish_invalidation()
     if payload.get("once"):
         return {"status": "ok", **summary}
     logger.info("sharepoint membership refresh for connection %s: %s", connection_id, summary)

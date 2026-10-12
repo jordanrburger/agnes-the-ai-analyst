@@ -1,0 +1,270 @@
+from __future__ import annotations
+
+import pytest
+import sqlalchemy as sa
+
+from tests.db_pg.test_graph_audience import (  # noqa: F401
+    _seed_collection,
+    _seed_corpus_file,
+    _seed_uploader,
+    pg_env,
+)
+
+CONN, TENANT = "conn1", "tenant-1"
+SITE, OTHER_SITE, UNKNOWN_SITE = "host,site,web", "host,site2,web", "host,site3,web"
+FRESH, STALE = "now() - interval '1 hour'", "now() - interval '30 hours'"
+
+DRIVES = {
+    "d_ok": (SITE, FRESH, "ok"),
+    "d_walking": (SITE, FRESH, "running"),
+    "d_failed": (SITE, FRESH, "failed"),
+    "d_stale": (SITE, STALE, "ok"),
+    "d_never": (SITE, None, "never"),
+    "d_other_site": (OTHER_SITE, FRESH, "ok"),
+    "d_unknown_site": (UNKNOWN_SITE, FRESH, "ok"),
+}
+
+SETS = {
+    1: ("d_ok", "ok", FRESH, [("entra_user", "oid-direct")]),
+    2: ("d_ok", "ok", FRESH, [("entra_group", "g-proj")]),
+    3: ("d_ok", "ok", FRESH, [("sp_site_group", f"{SITE}|7")]),
+    4: ("d_ok", "ok", FRESH, [("tenant_members", TENANT)]),
+    5: ("d_ok", "partial", FRESH, [("entra_group", "g-proj")]),
+    6: ("d_ok", "ok", STALE, [("entra_group", "g-proj")]),
+    7: ("d_walking", "ok", FRESH, [("entra_group", "g-proj")]),
+    8: ("d_failed", "ok", FRESH, [("entra_group", "g-proj")]),
+    9: ("d_stale", "ok", FRESH, [("entra_group", "g-proj")]),
+    10: ("d_never", "ok", FRESH, [("entra_group", "g-proj")]),
+    11: ("d_other_site", "ok", FRESH, [("sp_site_group", f"{OTHER_SITE}|8")]),
+    12: ("d_unknown_site", "ok", FRESH, [("entra_group", "g-proj")]),
+}
+
+FILES = {
+    "f_direct": (1, "verified"),
+    "f_group": (2, "verified"),
+    "f_site_group": (3, "verified"),
+    "f_tenant": (4, "verified"),
+    "f_partial": (5, "verified"),
+    "f_stale_set": (6, "verified"),
+    "f_walking": (7, "verified"),
+    "f_failed": (8, "verified"),
+    "f_stale_drive": (9, "verified"),
+    "f_never_walked": (10, "verified"),
+    "f_stale_site_group": (11, "verified"),
+    "f_unknown_site": (12, "verified"),
+    "f_unverified": (2, "unverified"),
+}
+
+USERS = {
+    "u_direct": ("oid-direct", "Member", True, FRESH, [("entra_user", "oid-direct")]),
+    "u_member": (
+        "oid-member",
+        "Member",
+        True,
+        FRESH,
+        [
+            ("entra_user", "oid-member"),
+            ("entra_group", "g-proj"),
+            ("tenant_members", TENANT),
+            ("tenant_all", TENANT),
+        ],
+    ),
+    "u_guest": ("oid-guest", "Guest", True, FRESH, [("entra_user", "oid-guest")]),
+    "u_disabled": ("oid-disabled", "Member", False, FRESH, []),
+    "u_stale": ("oid-stale", "Member", True, STALE, [("entra_group", "g-proj")]),
+    "u_never": ("oid-never", "Member", True, None, []),
+    "u_unlinked": ("oid-unlinked", "Member", True, FRESH, [("entra_group", "g-proj")]),
+}
+
+SITE_GROUPS = [
+    (SITE, "7", FRESH, [("entra_group", "g-proj"), ("entra_user", "oid-guest")]),
+    (OTHER_SITE, "8", STALE, [("entra_group", "g-proj")]),
+]
+
+
+def _exec(sql: str, **params) -> None:
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        conn.execute(sa.text(sql), params)
+
+
+def _seed() -> None:
+    from app.auth import sso_presets
+    from src.repositories import users_repo
+
+    provider_type = sso_presets.provider_type_of(sso_presets.ENTRA)
+    _seed_uploader("uploader1")
+    _seed_collection(collection_id="col_a", created_by="uploader1")
+    for drive_id, (site, synced, status) in DRIVES.items():
+        _exec(
+            "INSERT INTO sp_drives (connection_id, drive_id, site_id, web_url, delta_status, delta_synced_at) "
+            f"VALUES (:c, :d, :s, 'https://x', :st, {synced or 'NULL'})",
+            c=CONN,
+            d=drive_id,
+            s=site,
+            st=status,
+        )
+    for site in (SITE, OTHER_SITE):
+        _exec(
+            "INSERT INTO sp_site_policies (connection_id, site_id, web_url, restricted_access, restricted_discovery, "
+            f"status, fetched_at) VALUES (:c, :s, 'https://x', FALSE, FALSE, 'ok', {FRESH})",
+            c=CONN,
+            s=site,
+        )
+    _exec(
+        "INSERT INTO sp_site_policies (connection_id, site_id, web_url, status, fetched_at) "
+        f"VALUES (:c, :s, 'https://x', 'unknown', {FRESH})",
+        c=CONN,
+        s=UNKNOWN_SITE,
+    )
+    for set_id, (drive_id, status, fetched, principals) in SETS.items():
+        _exec(
+            "INSERT INTO sp_acl_sets (id, connection_id, drive_id, root_item_id, version, principals_hash, status, "
+            f"fetched_at) OVERRIDING SYSTEM VALUE VALUES (:id, :c, :d, :root, 1, 'h', :st, {fetched})",
+            id=set_id,
+            c=CONN,
+            d=drive_id,
+            root=f"root-{set_id}",
+            st=status,
+        )
+        for kind, ref in principals:
+            _exec(
+                "INSERT INTO sp_acl_set_principals (acl_set_id, version, principal_kind, principal_ref) "
+                "VALUES (:id, 1, :k, :r)",
+                id=set_id,
+                k=kind,
+                r=ref,
+            )
+    _seed_collection(collection_id="col_b", created_by="uploader1")
+    _seed_collection(collection_id="col_empty", created_by="uploader1")
+    _seed_collection(collection_id="col_up", created_by="uploader1")
+    _seed_corpus_file(corpus_id="col_up", file_id="f_upload")
+    for file_id, (set_id, state) in FILES.items():
+        _seed_corpus_file(corpus_id="col_b" if file_id == "f_group" else "col_a", file_id=file_id)
+        _exec("UPDATE corpus_files SET sp_origin = 'sharepoint' WHERE id = :f", f=file_id)
+        _exec(
+            "INSERT INTO sp_file_bindings (corpus_file_id, connection_id, site_id, drive_id, item_id, acl_set_id, "
+            "binding_state, binding_version, bound_at) VALUES (:f, :c, :s, :d, :f, :set, :st, 1, now())",
+            f=file_id,
+            c=CONN,
+            s=DRIVES[SETS[set_id][0]][0],
+            d=SETS[set_id][0],
+            set=set_id,
+            st=state,
+        )
+    for user_id, (oid, user_type, enabled, completed, members) in USERS.items():
+        users_repo().create(id=user_id, email=f"{user_id}@test.com", name=user_id)
+        if user_id != "u_unlinked":
+            _exec(
+                "INSERT INTO user_external_identities (user_id, provider_type, subject, tenant_id, email_at_link) "
+                "VALUES (:u, :pt, :oid, :t, :e)",
+                u=user_id,
+                pt=provider_type,
+                oid=oid,
+                t=TENANT,
+                e=f"{user_id}@test.com",
+            )
+        _exec(
+            "INSERT INTO sp_membership_snapshots (user_id, tenant_id, object_id, generation, completed_at, "
+            f"account_enabled, user_type) VALUES (:u, :t, :oid, 1, {completed or 'NULL'}, :en, :ut)",
+            u=user_id,
+            t=TENANT,
+            oid=oid,
+            en=enabled,
+            ut=user_type,
+        )
+        for kind, ref in members:
+            _exec(
+                "INSERT INTO sp_membership_snapshot_members (user_id, generation, principal_kind, principal_ref) "
+                "VALUES (:u, 1, :k, :r)",
+                u=user_id,
+                k=kind,
+                r=ref,
+            )
+    for site, group, completed, members in SITE_GROUPS:
+        _exec(
+            "INSERT INTO sp_site_group_snapshots (connection_id, site_id, group_id, title, generation, status, "
+            f"completed_at) VALUES (:c, :s, :g, 't', 1, 'ok', {completed})",
+            c=CONN,
+            s=site,
+            g=group,
+        )
+        for kind, ref in members:
+            _exec(
+                "INSERT INTO sp_site_group_snapshot_members (connection_id, site_id, group_id, generation, "
+                "principal_kind, principal_ref) VALUES (:c, :s, :g, 1, :k, :r)",
+                c=CONN,
+                s=site,
+                g=group,
+                k=kind,
+                r=ref,
+            )
+
+
+def _readable_files(user_id: str) -> set[str]:
+    from src.db_pg import get_engine
+    from src.sharepoint_access.predicate import bound_file_ids_sql, readable_sp_sets
+
+    with get_engine().connect() as conn:
+        sets = readable_sp_sets(conn, user_id)
+        if not sets.set_ids:
+            return set()
+        text, params = bound_file_ids_sql(sets)
+        return {row[0] for row in conn.execute(sa.text(f"SELECT * FROM {text} AS r"), params)}
+
+
+@pytest.fixture
+def store(pg_env):  # noqa: F811
+    from src.sharepoint_access import readability_cache
+
+    _seed()
+    readability_cache.invalidate()
+    yield
+    readability_cache.invalidate()
+
+
+GROUP_READABLE = {"f_group", "f_site_group", "f_walking", "f_failed"}
+
+
+@pytest.mark.parametrize(
+    ("user_id", "expected"),
+    [
+        ("u_direct", {"f_direct"}),
+        ("u_member", GROUP_READABLE | {"f_tenant"}),
+        ("u_guest", {"f_site_group"}),
+        ("u_disabled", set()),
+        ("u_stale", set()),
+        ("u_never", set()),
+        ("u_unlinked", set()),
+        ("nobody", set()),
+    ],
+)
+def test_readable_files_follow_the_permission_store(store, user_id, expected):
+    assert _readable_files(user_id) == expected
+
+
+@pytest.mark.parametrize(
+    ("mode", "user_id", "expected"),
+    [
+        ("document", "u_direct", {"col_a", "col_empty", "col_up"}),
+        ("document", "u_none", {"col_empty", "col_up"}),
+        ("document", "u_member", {"col_a", "col_b", "col_empty", "col_up"}),
+        ("collection", "u_none", {"col_a", "col_b", "col_empty", "col_up"}),
+    ],
+)
+def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, mode, user_id, expected):
+    import dataclasses
+
+    from src.repositories import users_repo
+    from src.sharepoint_access import read_model
+    from src.sharepoint_access.scope import read_scope_for_user
+
+    if users_repo().get_by_id(user_id) is None:
+        users_repo().create(id=user_id, email=f"{user_id}@test.com", name=user_id)
+    monkeypatch.setattr(read_model, "current", lambda: mode)
+    scope = dataclasses.replace(
+        read_scope_for_user(users_repo().get_by_id(user_id)),
+        known_readable={"col_a", "col_b", "col_empty", "col_up"},
+    )
+    assert scope.accessible_collection_ids == expected

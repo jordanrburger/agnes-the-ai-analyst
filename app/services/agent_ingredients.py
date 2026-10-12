@@ -17,12 +17,12 @@ declared scope conveys nothing on its own.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 
-def policy_disclosure_for_knowledge(item_ids: List[str], owner: Dict[str, Any]) -> List[Dict[str, Any]]:
+def policy_disclosure_for_knowledge(item_ids: list[str], owner: dict[str, Any]) -> list[dict[str, Any]]:
     """Tables reachable through ``item_ids`` (an agent's declared/candidate
     ``knowledge`` ids) that carry an access policy, each diagnosed for
     ``owner`` — the same self-audit machinery ``/api/me/effective-access``
@@ -58,7 +58,7 @@ def policy_disclosure_for_knowledge(item_ids: List[str], owner: Dict[str, Any]) 
     pkg_repo = data_packages_repo()
     tr_repo = table_registry_repo()
     seen: set = set()
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for raw_id in item_ids or []:
         item_id = (raw_id or "").strip()
         if not item_id:
@@ -91,7 +91,7 @@ def policy_disclosure_for_knowledge(item_ids: List[str], owner: Dict[str, Any]) 
     return out
 
 
-def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
+def knowledge_sources_for(user: dict) -> list[dict[str, Any]]:
     """Data packages, memory domains and artifact collections ``user`` reaches.
 
     Each row is ``{id, kind, name, description, meta}`` where ``kind`` is one
@@ -109,7 +109,7 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
     )
 
     resolver = StackResolver()
-    sources: List[Dict[str, Any]] = []
+    sources: list[dict[str, Any]] = []
 
     try:
         pkg_repo = data_packages_repo()
@@ -171,6 +171,9 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
         from src.sharepoint_access.scope import file_count_scope
 
         allowed = accessible_collection_ids(user)  # None => admin sees all
+        count_scope = file_count_scope(user, None, allowed)
+        if count_scope is not None:
+            allowed = count_scope.accessible_collection_ids
         cf_repo = corpus_files_repo()
         # One grouped count for every corpus at once. The per-collection
         # `len(list_for_corpus(...))` this replaces was an N+1 that also read
@@ -184,7 +187,7 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
         # made a populated Library look empty, and read as an access problem
         # rather than a hiccup (Devin Review on #2062).
         try:
-            file_counts = cf_repo.count_by_corpus(file_count_scope(user, None, allowed))
+            file_counts = cf_repo.count_by_corpus(count_scope)
         except Exception as exc:  # noqa: BLE001 — a count is metadata, never the listing
             logger.warning("agent ingredients: could not count collection files: %s", exc)
             file_counts = None

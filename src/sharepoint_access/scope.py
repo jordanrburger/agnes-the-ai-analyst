@@ -10,6 +10,7 @@ import sqlalchemy as sa
 
 from app.auth.human_caller import HumanCaller, resolve_human_caller
 from src.sharepoint_access import read_model
+from src.sharepoint_access.predicate import NO_SETS, ReadableSets, bound_file_ids_sql
 
 _NON_SHAREPOINT_FILE_IDS = "(SELECT id FROM corpus_files WHERE sp_origin <> 'sharepoint')"
 
@@ -99,9 +100,53 @@ class ReadScope:
     @cached_property
     def accessible_collection_ids(self) -> frozenset[str] | None:
         base = self._unwidened_collection_ids
+        if self.sp_active:
+            base = self._with_readable_documents(base)
         if base is None:
             return None
         return base | self.extra_corpora
+
+    @cached_property
+    def readable_sets(self) -> ReadableSets:
+        if not self.sp_active or self.reader is None:
+            return NO_SETS
+        from src.sharepoint_access.readability_cache import readable_sets_for
+
+        return readable_sets_for(self.reader.caller.user_id)
+
+    def _execute(self, query: Any, params: dict[str, Any]) -> list[Any]:
+        if self.conn is not None:
+            return list(self.conn.execute(query, params).all())
+        from src.db_pg import get_engine
+
+        with get_engine().connect() as own:
+            return list(own.execute(query, params).all())
+
+    def _with_readable_documents(self, candidates: frozenset[str] | None) -> frozenset[str]:
+        if candidates is not None and not candidates:
+            return frozenset()
+        source = (
+            "SELECT id FROM file_corpora" if candidates is None else "SELECT unnest(CAST(:rs_candidates AS text[]))"
+        )
+        sp = self._bound_file_ids()
+        readable_sp = f" OR EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = c.id AND f.id IN {sp.text})"
+        query = sa.text(
+            f"SELECT c.id FROM ({source}) AS c(id) "
+            "WHERE NOT EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = c.id) "
+            "OR EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = c.id AND f.sp_origin <> 'sharepoint')"
+            + (readable_sp if sp.text != "FALSE" else "")
+        )
+        params = {**sp.params, "rs_candidates": sorted(candidates or ())}
+        return frozenset(row[0] for row in self._execute(query, params))
+
+    @cached_property
+    def text_withheld_collections(self) -> frozenset[str]:
+        if not self.sp_active:
+            return frozenset()
+        from src.audience_classes import text_withheld_collection_ids, tiered_collection_ids
+
+        readable = self.accessible_collection_ids
+        return text_withheld_collection_ids(self.principal, tiered_collection_ids() if readable is None else readable)
 
     @cached_property
     def _audience_context(self) -> tuple[list[str], list[str]]:
@@ -157,6 +202,7 @@ class ReadScope:
             tuple(sorted(self.tiered_hidden)),
             self.sp_enforced,
             bool(self.bypass),
+            self.readable_sets.digest if self.sp_active else None,
         )
 
     def narrowed(self, corpus_ids) -> ReadScope:
@@ -216,11 +262,34 @@ class ReadScope:
 
     def readable_chunks(self, alias: str) -> Sql:
         collection = self._collection_clause("rs_i.corpus_id")
-        sp_text = f"rs_i.file_id IN {_NON_SHAREPOINT_FILE_IDS}" if self.sp_active else "TRUE"
-        where = _and(collection.text, sp_text)
+        sp = self._row_file_rule("rs_i.file_id")
+        withheld = self._text_withheld_clause("rs_i.corpus_id")
+        where = _and(collection.text, sp.text, withheld.text)
         if where == "TRUE":
             return Sql(f"(SELECT * FROM corpus_chunks) AS {alias}")
-        return Sql(f"(SELECT * FROM corpus_chunks rs_i WHERE {where}) AS {alias}", dict(collection.params))
+        return Sql(
+            f"(SELECT * FROM corpus_chunks rs_i WHERE {where}) AS {alias}", merge_params(collection, sp, withheld)
+        )
+
+    def _text_withheld_clause(self, column: str) -> Sql:
+        withheld = self.text_withheld_collections
+        if not withheld:
+            return _TRUE
+        return Sql(f"NOT ({column} = ANY(:rs_text_withheld))", {"rs_text_withheld": sorted(withheld)})
+
+    def _bound_file_ids(self) -> Sql:
+        if not self.readable_sets.set_ids:
+            return Sql("FALSE")
+        text, params = bound_file_ids_sql(self.readable_sets)
+        return Sql(text, params)
+
+    def _row_file_rule(self, file_id_col: str) -> Sql:
+        if not self.sp_active:
+            return _TRUE
+        bound = self._bound_file_ids()
+        if bound.text == "FALSE":
+            return Sql(f"{file_id_col} IN {_NON_SHAREPOINT_FILE_IDS}")
+        return Sql(f"({file_id_col} IN {_NON_SHAREPOINT_FILE_IDS} OR {file_id_col} IN {bound.text})", bound.params)
 
     def readable_claims(self, alias: str) -> Sql:
         rule = self._claim_rule("rs_i")
@@ -232,9 +301,7 @@ class ReadScope:
         return self._claim_rule(alias)
 
     def revealed_claim_visible(self, alias: str) -> Sql:
-        if not self.sp_active:
-            return _TRUE
-        return Sql(f"{alias}.corpus_file_id IN {_NON_SHAREPOINT_FILE_IDS}")
+        return self._row_file_rule(f"{alias}.corpus_file_id")
 
     def best_variant(self, alias: str) -> Sql:
         if not any(">" in pair for pair in self.audience_pairs):
@@ -274,20 +341,20 @@ class ReadScope:
     def file_visible(self, alias: str) -> Sql:
         if not self.sp_active:
             return _TRUE
-        return Sql(f"{alias}.sp_origin <> 'sharepoint'")
+        bound = self._bound_file_ids()
+        if bound.text == "FALSE":
+            return Sql(f"{alias}.sp_origin <> 'sharepoint'")
+        return Sql(f"({alias}.sp_origin <> 'sharepoint' OR {alias}.id IN {bound.text})", bound.params)
 
     def sp_allows_file(self, file_id: str, conn: Any = None) -> bool:
         if not self.sp_active:
             return True
-        query = sa.text("SELECT sp_origin FROM corpus_files WHERE id = :rs_file_id")
+        rule = self.file_visible("f")
+        query = sa.text(f"SELECT 1 FROM corpus_files f WHERE f.id = :rs_file_id AND {rule.text}")
+        params = {**rule.params, "rs_file_id": file_id}
         if conn is not None:
-            origin = conn.execute(query, {"rs_file_id": file_id}).scalar()
-        else:
-            from src.db_pg import get_engine
-
-            with get_engine().connect() as own:
-                origin = own.execute(query, {"rs_file_id": file_id}).scalar()
-        return origin is not None and origin != "sharepoint"
+            return conn.execute(query, params).first() is not None
+        return bool(self._execute(query, params))
 
 
 def sp_enforced_now() -> bool:

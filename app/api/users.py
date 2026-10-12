@@ -791,11 +791,13 @@ async def relink_user_identity(user_id: str, user: dict = Depends(require_admin)
     The next SSO sign-in links the identity it asserts. Use it after the SSO tenant changed or
     when a sign-in is refused with `sso_identity_conflict`."""
     from src.repositories import sharepoint_memberships_repo, user_external_identities_repo
+    from src.sharepoint_access.readability_cache import publish_invalidation
 
     if users_repo().get_by_id(user_id) is None:
         raise HTTPException(status_code=404, detail="user_not_found")
     removed = bool(user_external_identities_repo().unlink(user_id))
     dropped = bool(sharepoint_memberships_repo().drop_user_snapshot(user_id))
+    publish_invalidation()
     log_safe(
         user_id=user["id"],
         action="user.identity_relink",

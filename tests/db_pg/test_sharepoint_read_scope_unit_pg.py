@@ -179,7 +179,7 @@ def test_document_mode_bypass_only_for_authenticated_admin_request(world, monkey
 
     internal_scope = read_scope_for_user(admin)
     got = _surfaces(internal_scope, world["engine"], world["facts"])
-    assert internal_scope.accessible_collection_ids is None
+    assert internal_scope.accessible_collection_ids == {"col_a", "col_b"}
     assert got["files"] == {"f_up", "f_b"}
     assert got["chunks"] == {"c_up", "c_b"}
     assert got["claims"] == {"up", "b"}

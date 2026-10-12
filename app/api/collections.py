@@ -57,13 +57,12 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts_models import ArtifactOut
 from app.auth.access import (
-    accessible_collection_ids,
     can_access_collection,
     is_user_admin,
     require_collection_access,
 )
 from app.auth.dependencies import get_current_user
-from app.auth.read_scope import get_read_scope
+from app.auth.read_scope import get_read_scope, require_collection_read
 from app.services.journey import mark_journey
 from src.audit_helpers import log_safe
 from src.collection_sources import collection_source, collection_sources, connections_for_collection
@@ -362,7 +361,7 @@ def _accessible_corpus_ids(user) -> list[str]:
     they own) instead of a per-row check. Goes through the repository factory
     (no raw DuckDB conn) → correct on the Postgres backend.
     """
-    allowed = accessible_collection_ids(user)
+    allowed = read_scope_for_request(user).accessible_collection_ids
     rows = file_corpora_repo().list_all()
     if allowed is None:
         return [r["id"] for r in rows]
@@ -374,7 +373,7 @@ async def list_collections(
     user=Depends(get_current_user),
 ):
     """List collections accessible to the caller (fail-closed)."""
-    allowed = accessible_collection_ids(user)  # None => admin
+    allowed = read_scope_for_request(user).accessible_collection_ids
     rows = [r for r in file_corpora_repo().list_all() if allowed is None or r["id"] in allowed]
     sources = collection_sources()
     return {"items": [_collection_out(r, sources=sources) for r in rows]}
@@ -660,7 +659,7 @@ def collection_detail_payload(collection_id: str, user: dict, conn) -> dict | No
 @router.get("/{collection_id}")
 async def get_collection(
     collection_id: str,
-    user=Depends(require_collection_access("{collection_id}")),
+    user=Depends(require_collection_read("{collection_id}")),
 ):
     """Return a collection's metadata + a bounded preview of its files.
 
@@ -2055,7 +2054,7 @@ async def list_files(
     q: str | None = None,
     status: str | None = None,
     order: str = "newest",
-    user=Depends(require_collection_access("{collection_id}")),
+    user=Depends(require_collection_read("{collection_id}")),
     scope: ReadScope = Depends(get_read_scope),
 ):
     """List files in a collection (all processing statuses) — paginated,
@@ -2540,15 +2539,9 @@ def _document_text_visible(caller: Any, collection_id: str) -> bool:
     (``top_class_for`` returns ``None``) is always visible: plain collections
     are unaffected by this predicate, byte for byte.
     """
-    from src.audience_classes import audience_classes_for_caller, top_class_for
+    from src.audience_classes import text_withheld_collection_ids
 
-    top = top_class_for(collection_id)
-    if top is None:
-        return True
-    if isinstance(caller, dict) and is_user_admin(caller.get("id")):
-        return True
-    held = audience_classes_for_caller(caller, [collection_id]).get(collection_id, frozenset())
-    return top in held
+    return collection_id not in text_withheld_collection_ids(caller, [collection_id])
 
 
 def _readable_file_or_404(collection_id: str, file_id: str, user: dict) -> dict:
