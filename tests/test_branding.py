@@ -361,7 +361,7 @@ def test_default_brand_spa_tokens_css_carries_a_dark_block():
     css = branding.brand_spa_tokens_css(branding.get_brand())
     assert '[data-theme="dark"]' in css
     assert "--font-sans:" in css
-    assert "--radius-sm: 4px;" in css
+    assert "--radius-sm: 6px;" in css
 
 
 def test_spa_theme_css_vars_matches_the_shared_ds_contract_fixture():
@@ -389,8 +389,10 @@ def test_spa_token_selector_outranks_the_design_systems_own_scope():
     mine = [c.strip() for c in branding.SPA_TOKEN_SELECTOR.split(",")]
     theirs = [c.strip() for c in branding.SPA_DESIGN_TOKEN_SELECTOR.split(",")]
     assert theirs == ["#agnes-spa", ".tailwindcss-preflight", "body > [role=toolbar]"]
-    mount, mount_components, portal, portal_components, toolbar, toolbar_components = mine
+    mount, mount_components, portal, portal_components, toolbar, toolbar_components, body_level_components = mine
     assert _specificity(mount) > _specificity("#agnes-spa")
+    assert body_level_components == ".tailwindcss-preflight.tailwindcss-preflight"
+    assert _specificity(body_level_components) > _specificity(".tailwindcss-preflight")
     assert _specificity(portal) > _specificity(".tailwindcss-preflight")  # the portal div carries both
     assert _specificity(toolbar) > _specificity("body > [role=toolbar]")
     # Every @keboola/design component re-declares the stock tokens on its own

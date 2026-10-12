@@ -1,3 +1,4 @@
+import { Button } from '@keboola/design'
 import {
   FactList,
   IndexBody,
@@ -5,18 +6,12 @@ import {
   type Column,
   type DetailSection,
   type Fact,
+  useNarrow,
 } from '../../patterns'
 import { deliveryLines } from './delivery'
+import { ageAgo, editHref, plural } from './format'
 import type { OverviewShare, OverviewTable, PackageOverview } from './types'
-
-const editHref = (packageId: string) => `/admin/data-packages/${encodeURIComponent(packageId)}/edit`
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-
-function ageAgo(minutes: number): string {
-  if (minutes < 60) return `${minutes} min ago`
-  if (minutes < 2880) return `${Math.floor(minutes / 60)} h ago`
-  return `${Math.floor(minutes / 1440)} d ago`
-}
+import { StateView } from '../../patterns/StateView'
 
 function ShareRow({ share, isFrom }: { share: OverviewShare; isFrom: boolean }) {
   const who = share.is_everyone
@@ -45,78 +40,77 @@ function ShareRow({ share, isFrom }: { share: OverviewShare; isFrom: boolean }) 
   )
 }
 
+function tableCell(t: OverviewTable) {
+  return (
+    <>
+      <strong>{t.name}</strong>
+      {t.bucket && (
+        <div className="apd-bucket">
+          <code>{t.bucket}</code>
+        </div>
+      )}
+      {t.missing && <div className="apd-missing">no longer in the table registry</div>}
+    </>
+  )
+}
+
+function modeCell(t: OverviewTable) {
+  return (
+    <>
+      {t.mode.label}
+      <code>{t.mode.word}</code>
+    </>
+  )
+}
+
+function syncedCell(t: OverviewTable) {
+  return t.age_minutes != null ? ageAgo(t.age_minutes) : <span className="apd-nil">never</span>
+}
+
 const tableColumns: Column<OverviewTable>[] = [
-  {
-    id: 'table',
-    header: 'Table',
-    cell: (t) => (
-      <>
-        <strong>{t.name}</strong>
-        {t.bucket && (
-          <div className="apd-bucket">
-            <code>{t.bucket}</code>
-          </div>
-        )}
-        {t.missing && <div className="apd-missing">no longer in the table registry</div>}
-      </>
-    ),
-  },
-  {
-    id: 'mode',
-    header: 'Mode',
-    className: 'apd-mode',
-    cell: (t) => (
-      <>
-        {t.mode.label}
-        <code>{t.mode.word}</code>
-      </>
-    ),
-  },
-  {
-    id: 'synced',
-    header: 'Synced',
-    className: 'apd-synced',
-    cell: (t) =>
-      t.age_minutes != null ? ageAgo(t.age_minutes) : <span className="apd-nil">never</span>,
-  },
+  { id: 'table', header: 'Table', cell: tableCell },
+  { id: 'mode', header: 'Mode', className: 'apd-mode', cell: modeCell },
+  { id: 'synced', header: 'Synced', className: 'apd-synced', cell: syncedCell },
 ]
 
-function glanceFacts(overview: PackageOverview): Fact[] {
-  const {
-    package: pkg,
-    tables,
-    sharing,
-    source_types,
-    delivery,
-    newest_sync_age_minutes,
-  } = overview
+function TableCard({ table }: { table: OverviewTable }) {
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-1">
+      <div className="tw:min-w-0 tw:break-words">{tableCell(table)}</div>
+      <div className="tw:text-sm">
+        <span className="apd-mode">{modeCell(table)}</span>
+        {' · '}
+        {table.age_minutes != null ? (
+          `synced ${ageAgo(table.age_minutes)}`
+        ) : (
+          <span className="apd-nil">never synced</span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function PackageTables({ tables }: { tables: OverviewTable[] }) {
+  const narrow = useNarrow()
+  return (
+    <IndexBody
+      columns={tableColumns}
+      rows={tables}
+      rowKey={(t) => t.id}
+      state="ready"
+      tableClassName="ds-table"
+      messages={{ loading: null, empty: null }}
+      view={narrow ? 'cards' : 'table'}
+      card={(t) => <TableCard table={t} />}
+    />
+  )
+}
+
+function detailFacts(overview: PackageOverview): Fact[] {
+  const { package: pkg, source_types } = overview
   return [
-    { label: 'Source', value: source_types.length ? source_types.join(', ') : '—' },
-    { label: 'Tables', value: tables.length, tone: tables.length === 0 ? 'warn' : undefined },
-    { label: 'Category', value: pkg.category || '—' },
-    { label: 'Status', value: pkg.status || 'prod' },
-    {
-      label: 'Freshness',
-      value: newest_sync_age_minutes == null ? 'never synced' : ageAgo(newest_sync_age_minutes),
-    },
-    {
-      id: 'apd-fact-groups',
-      label: 'Shared with',
-      tone: sharing.length === 0 ? 'warn' : undefined,
-      value: plural(sharing.length, 'group', 'groups'),
-    },
-    {
-      id: 'apd-fact-reach',
-      label: 'Reaches',
-      tone: delivery.withheld ? 'warn' : undefined,
-      value:
-        delivery.withheld === 'hidden'
-          ? 'Nobody — draft'
-          : delivery.withheld === 'undeliverable'
-            ? 'Nobody yet — coming soon'
-            : `${delivery.auto_people} automatically`,
-    },
-    ...(pkg.owner_name ? [{ label: 'Owner', value: pkg.owner_name }] : []),
+    ...(source_types.length ? [{ label: 'Source', value: source_types.join(', ') }] : []),
+    ...(pkg.category ? [{ label: 'Category', value: pkg.category }] : []),
   ]
 }
 
@@ -137,25 +131,18 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
       title: 'Tables',
       meta: <span id="apd-count">{tables.length} in this package</span>,
       actions: (
-        <a className="btn btn-primary btn-sm" href={editHref(pkg.id)}>
-          + Add tables
-        </a>
+        <Button asChild size="small">
+          <a href={editHref(pkg.id)}>+ Add tables</a>
+        </Button>
       ),
       body:
         tables.length > 0 ? (
-          <IndexBody
-            columns={tableColumns}
-            rows={tables}
-            rowKey={(t) => t.id}
-            state="ready"
-            tableClassName="ds-table"
-            messages={{ loading: null, empty: null }}
-          />
+          <PackageTables tables={tables} />
         ) : (
-          <div className="dsec-empty" id="apd-empty">
-            <strong>No tables yet</strong> A table reaches analysts only through a package — this
-            one carries none, so it reaches nobody.
-          </div>
+          <StateView
+            state="empty"
+            message="No tables yet. Add tables so members of granted groups get them."
+          />
         ),
     },
     {
@@ -163,9 +150,9 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
       title: 'Sharing',
       meta: 'who can use this package',
       actions: (
-        <a className="btn btn-secondary btn-sm" href={editHref(pkg.id)}>
-          Edit access
-        </a>
+        <Button asChild size="small" variant="secondary">
+          <a href={editHref(pkg.id)}>Edit access</a>
+        </Button>
       ),
       body: (
         <>
@@ -175,19 +162,19 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
                 <ShareRow key={s.group_id} share={s} isFrom={fromGroup === s.group_id} />
               ))
             ) : (
-              <p className="apg-sec-desc" style={{ margin: 0 }}>
-                Shared with nobody — no analyst can see this package yet.
-              </p>
+              <StateView state="empty" message="Not shared with any group yet." />
             )}
           </div>
-          <div className="apd-delivery" id="apd-delivery">
-            {deliveryLines(sharing, overview.delivery).map((line, i) => (
-              <div className="apd-d-line" key={i}>
-                <span className={`apd-dot apd-dot--${line.kind}`} />
-                <span>{line.href ? <a href={line.href}>{line.text}</a> : line.text}</span>
-              </div>
-            ))}
-          </div>
+          {sharing.length > 0 && (
+            <div className="apd-delivery" id="apd-delivery">
+              {deliveryLines(sharing, overview.delivery).map((line, i) => (
+                <div className="apd-d-line" key={i}>
+                  <span className={`apd-dot apd-dot--${line.kind}`} />
+                  <span>{line.href ? <a href={line.href}>{line.text}</a> : line.text}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </>
       ),
       footer: (
@@ -200,34 +187,14 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
   ]
 }
 
-/** At a glance + Appears as — the right, "standing facts" column. */
 export function asideSections(overview: PackageOverview): DetailSection[] {
-  const pkg = overview.package
+  const facts = detailFacts(overview)
+  if (facts.length === 0) return []
   return [
     {
-      id: 'apd-glance',
-      title: 'At a glance',
-      body: <FactList facts={glanceFacts(overview)} />,
-    },
-    {
-      id: 'apd-appears-as',
-      title: 'Appears as',
-      body: (
-        <>
-          <p className="apg-sec-desc" style={{ marginBottom: 10 }}>
-            How analysts find this package in their Library — its name, icon, category and
-            description are what they read before adding it.
-          </p>
-          <a className="btn btn-secondary btn-sm" href={editHref(pkg.id)}>
-            Edit details…
-          </a>{' '}
-          {pkg.slug && (
-            <a className="btn btn-secondary btn-sm" href={`/catalog/p/${pkg.slug}?from=admin`}>
-              Open analyst page →
-            </a>
-          )}
-        </>
-      ),
+      id: 'apd-details',
+      title: 'Details',
+      body: <FactList facts={facts} />,
     },
   ]
 }

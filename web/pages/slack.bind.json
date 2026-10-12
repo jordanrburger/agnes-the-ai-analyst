@@ -1,0 +1,31 @@
+{
+  "path": "/slack/bind",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Link Slack",
+    "chrome": "app",
+    "admin": false,
+    "private": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/slack/bind",
+    "flipped": "2026-10-10",
+    "heads": {
+      "jinja": [
+        "app/web/templates/slack_bind.html"
+      ],
+      "react": [
+        "web/src/routes/slack/bind.tsx",
+        "web/src/features/slack-bind/"
+      ]
+    },
+    "shared": []
+  }
+}

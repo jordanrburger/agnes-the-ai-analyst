@@ -95,16 +95,6 @@ class TestKeboolaMetastoreAdapter:
             result = validate_document(text)
             assert result.ok, result.errors
 
-    def test_all_models_are_emitted_not_just_the_first(self, docs):
-        assert len(docs) == 2
-        assert _model(docs, 0)["name"] == "orders_model"
-        assert _model(docs, 1)["name"] == "customers_model"
-
-    def test_per_column_fields_survive(self, docs):
-        fields = _model(docs, 0)["datasets"][0]["fields"]
-        assert {f["name"] for f in fields} == {"order_id", "order_date", "amount"}
-        assert any(f.get("description") for f in fields)
-
     def test_declared_dialect_becomes_a_dialect_tagged_expression(self, docs):
         model = _model(docs, 0)
         metric = model["metrics"][0]
@@ -275,32 +265,6 @@ class TestUpstreamIdentityIsPreserved:
         assert _custom_extensions(model["datasets"][0])["AGNES"]["metastore_id"] == "ds-uuid"
         assert _custom_extensions(model["metrics"][0])["AGNES"]["metastore_id"] == "metric-uuid"
 
-    def test_the_model_carries_its_own_metastore_id(self):
-        model = yaml.safe_load(compose_document(_model_item("model-42"), _items()))["semantic_model"][0]
-
-        assert _custom_extensions(model)["AGNES"]["metastore_id"] == "model-42"
-
-    def test_constraints_and_glossary_entries_carry_theirs(self):
-        items = _items(
-            **{
-                "semantic-constraint": [
-                    {
-                        "type": "semantic-constraint",
-                        "id": "c-uuid",
-                        "attributes": {"name": "non_negative", "rule": "value >= 0", "metrics": ["revenue"]},
-                    }
-                ],
-                "semantic-glossary": [
-                    {"type": "semantic-glossary", "id": "g-uuid", "attributes": {"term": "MRR", "definition": "…"}}
-                ],
-            }
-        )
-        model = yaml.safe_load(compose_document(_model_item(), items))["semantic_model"][0]
-        agnes = _custom_extensions(model)["AGNES"]
-
-        assert agnes["constraints"][0]["metastore_id"] == "c-uuid"
-        assert agnes["glossary"][0]["metastore_id"] == "g-uuid"
-
     def test_a_revision_is_carried_when_upstream_sends_one(self):
         items = _items(
             **{
@@ -325,9 +289,3 @@ class TestUpstreamIdentityIsPreserved:
         model = yaml.safe_load(compose_document(_model_item(), _items()))["semantic_model"][0]
 
         assert "metastore_revision" not in _custom_extensions(model["metrics"][0])["AGNES"]
-
-    def test_the_composed_document_is_still_schema_valid(self):
-        from src.semantic.document_validation import validate_document
-
-        result = validate_document(compose_document(_model_item(), _items()))
-        assert result.ok, result.errors

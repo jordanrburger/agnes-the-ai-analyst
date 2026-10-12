@@ -8,6 +8,7 @@ import {
   transitionLabel,
 } from './transitions'
 import type { DbJobStatus, DbState } from './types'
+import { StateView } from '../../patterns/StateView'
 
 function statusFacts(state: DbState): Fact[] {
   const facts: Fact[] = [
@@ -62,7 +63,7 @@ export function migrateSection(state: DbState, ctx: MigrateSectionContext): Deta
           onDismiss={ctx.onDismiss}
         />
       ) : (
-        <p>Loading migration status…</p>
+        <StateView state="loading" message="Loading migration status…" />
       )
     ) : !hasTransitions ? (
       <p>

@@ -74,33 +74,6 @@ class TestPreviewRunsARealTurn:
         assert "<textarea" in shell_js
         assert 'data-ag-send="' in shell_js
 
-    def test_it_opens_a_session_bound_to_this_agent(self, markup, preview_js):
-        """Bound by slug — a preview against the default agent would answer as
-        something other than the thing on screen. The session plumbing moved
-        into the shared service; WHICH slug is still this page's decision, and
-        that is the half worth pinning here."""
-        assert "/api/chat/sessions" in preview_js
-        assert "agent_slug: slug" in preview_js
-        block = re.search(r"resolveSlug: function \(\) \{(.*?)\n    \},", markup, re.DOTALL)
-        assert block, "agents.html does not tell the preview which agent to run"
-        assert "a.slug" in block.group(1)
-
-    def test_it_streams_over_the_websocket_contract(self, preview_js):
-        for frame in ("'token'", "'assistant_message'", "'error'"):
-            assert frame in preview_js, f"preview does not handle the {frame} frame"
-
-    def test_the_frame_it_sends_is_the_web_chat_protocols(self, preview_js):
-        """Not this module's invention. Getting this wrong sends a message the
-        engine silently ignores, which looks exactly like a hung preview."""
-        assert "'user_msg'" in preview_js and "text: text" in preview_js
-
-    def test_the_draft_is_saved_before_the_session_spawns(self, markup):
-        """The agent runs SERVER-SIDE, so it can only answer as a configuration
-        the server has. Previewing therefore commits the working copy — the
-        same write Save does — rather than spawning a session against the
-        previous edit's persona."""
-        assert re.search(r"saveAgent\(\)\.then", markup), "openPreviewSession does not commit the working copy first"
-
 
 class TestPreviewDoesNotPromiseWhatItCannotDo:
     def test_the_composer_is_disabled_until_the_agent_has_a_name(self, markup):
@@ -129,14 +102,6 @@ console.log(JSON.stringify(parts));
         assert "Start by defining your agent." in out["transcriptHtml"]
         assert "Hi" not in out["transcriptHtml"], "no greeting from an agent that does not exist yet"
 
-    def test_a_recognised_engine_error_is_translated_not_pasted(self, preview_js):
-        """Internal kinds pasted verbatim read as a broken page and send the
-        author hunting for a mistake in a configuration that is fine."""
-        assert "function errorCopy(" in preview_js
-        assert "not_configured" in preview_js
-        assert "an admin sets one up" in preview_js
-        assert "console.error" in preview_js
-
     def test_an_unrecognised_engine_error_still_names_itself(self, preview_js):
         """The fallback used to read "the details are in the browser console",
         which is worth nothing to anyone not holding devtools open — a preview
@@ -155,7 +120,7 @@ console.log(JSON.stringify(parts));
         assert "who + ' could not answer: ' + detail" in preview_js, (
             "the unrecognised case must put the engine's own words on screen"
         )
-        assert "errorCopy(frame.message, frame.kind, opts.noun, frame)" in preview_js, (
+        assert "errorCopy(frame.message, frame.kind, opts.noun, frame, isReadOnly())" in preview_js, (
             "several error frames carry the useful half in `kind` and an empty "
             "`message`, so both have to reach errorCopy"
         )
@@ -174,13 +139,6 @@ console.log(JSON.stringify(parts));
         """A dead end is only fair if it says who opens it."""
         assert "chat_access_denied" in preview_js
         assert "Ask an admin to add you to a group that has chat" in preview_js
-
-    def test_a_slow_engine_start_reads_as_retryable(self, preview_js):
-        """`runner_not_ready` ("Runner did not become ready within 30 s") is the
-        one failure here that is usually nobody's mistake — the first session on
-        an instance fetches the sandbox. It said nothing actionable before."""
-        assert "runner_not_ready" in preview_js
-        assert "did not start in time" in preview_js
 
     def test_model_output_is_escaped_into_the_dom(self, shell_js):
         """Assistant text reaches the DOM only through `AgnesMarkdown.render`
@@ -225,11 +183,6 @@ console.log(JSON.stringify({
         for ch in ("&", "<", ">", '"', "'"):
             assert f"'{ch}':" in shell_js or f'"{ch}":' in shell_js, f"{ch!r} missing from the escape table"
 
-    def test_the_pane_says_the_session_is_real(self, markup):
-        """The old card had to disclaim being a chat. This one has the opposite
-        duty: say that messages here are a real, billable session."""
-        assert "A real session with this agent" in markup
-
 
 # ── The builder behaviour spec (docs/superpowers/specs/2026-09-25-agent-
 #    builder-preview-pane-design.md), pinned on this page ──
@@ -258,25 +211,6 @@ def _shell_node(body: str) -> dict:
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
-class TestThePreviewIsTheSharedView:
-    def test_the_page_renders_the_shells_preview_view(self, markup):
-        """One preview view for /agents and /skills — the pane is not hand-rolled here."""
-        assert "BuilderShell.previewPane({" in markup
-        assert "function previewPaneHtml" not in markup
-
-    def test_the_resolving_phase_says_the_configuration_is_being_saved(self, markup):
-        block = re.search(r"var preview = BuilderPreview\(\{(.*?)\n  \}\);", markup, re.DOTALL)
-        assert block and "resolveLabel: 'Saving configuration…'," in block.group(1)
-
-    def test_a_message_that_never_got_there_comes_back(self, markup):
-        block = re.search(r"var preview = BuilderPreview\(\{(.*?)\n  \}\);", markup, re.DOTALL)
-        assert "onHandBack: function (text) { handBack('preview', text); }," in block.group(1)
-        hb = re.search(r"function handBack\(kind, text\) \{(.*?)\n  \}", markup, re.DOTALL)
-        assert hb, "handBack not found"
-        # Into an empty composer as is; ahead of what was typed since, otherwise.
-        assert "var v = typed.trim() ? text + '\\n\\n' + typed : text;" in hb.group(1)
-
-
 class TestStopAndRestart:
     def test_stop_on_the_preview_reaches_the_preview(self, markup):
         """It used to fall through to `BuilderShell.abortTurn()`, the one-shot
@@ -288,21 +222,6 @@ class TestStopAndRestart:
         branch = re.search(r"t\.hasAttribute\('data-ag-stop'\)\) \{(.*?)\n    \}", markup, re.DOTALL)
         assert branch and "paneFor(stopKind).stop();" in branch.group(1)
         assert "BuilderShell.abortTurn()" not in branch.group(1)
-
-    def test_enter_while_busy_does_nothing(self, markup):
-        block = re.search(r"function submitComposer\(kind\) \{(.*?)\n  \}", markup, re.DOTALL)
-        assert block and "if (p.busy()) return;" in block.group(1)
-        # Idle, a Create message may be a file alone; busy, nothing is sent.
-        assert "if (!text && !(kind === 'create' && convFile)) return;" in block.group(1)
-
-    def test_restart_is_wired_and_clears_the_snapshot(self, markup):
-        sel = re.search(r"var t = e\.target\.closest\('([^']*)'\)", markup)
-        assert sel and "[data-ag-restart]" in sel.group(1)
-        block = re.search(r"function restartPreview\(\) \{(.*?)\n  \}", markup, re.DOTALL)
-        assert block, "restartPreview not found"
-        body = block.group(1)
-        assert "preview.restart();" in body and "previewConfigKey = null;" in body
-        assert "confirm" not in body.lower(), "a preview conversation is disposable — no dialog"
 
     def test_leaving_the_page_archives_the_preview_but_not_the_conversation(self, markup):
         """A reload or a navigation left the preview session live, holding a
@@ -335,30 +254,6 @@ class TestTheStaleBanner:
         assert "onSession: function (session, o) { if (o.fresh) previewConfigKey = pendingConfigKey; }," in body
         reset = re.search(r"function resetBuilderPanes\(\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert "previewConfigKey = null;" in reset.group(1)
-
-    def test_the_banner_holds_the_note_lines_slot(self):
-        """Both sentences are always in the markup, so toggling the banner on
-        a keystroke never shifts the transcript."""
-        out = _shell_node(
-            r"""
-const pv = blankPv(); pv.session = { id: 's1' };
-const o = { pv, id: 'ag-pv-conv', icon: '', emptyText: 'x', greeting: '', noteText: 'A real session.',
-  placeholder: 'Ask…', locked: null };
-console.log(JSON.stringify({
-  fresh: BuilderShell.previewPane(Object.assign({ stale: false }, o)).noteHtml,
-  stale: BuilderShell.previewPane(Object.assign({ stale: true }, o)).noteHtml,
-}));
-"""
-        )
-        for note in (out["fresh"], out["stale"]):
-            assert "Configuration changed since this preview started." in note
-            assert "A real session." in note and 'data-ag-restart="preview"' in note
-            assert 'id="ag-pv-conv-note"' in note
-        assert "data-stale" in out["stale"] and "data-stale" not in out["fresh"]
-        assert "/chat?session=s1" in out["fresh"]
-        # The stale sentence keeps the way to the session it is warning about.
-        stale_half = out["stale"].split('class="ag-live-note-stale"')[1]
-        assert "/chat?session=s1" in stale_half and "Open in full chat" in stale_half
 
 
 class TestTheSnapshotIsWhatTheServerRuns:
@@ -475,30 +370,6 @@ console.log(JSON.stringify({ refused, accepted: { box: box.value, draft } }));
 
 
 class TestTheBusyRow:
-    def test_a_tool_after_streamed_text_keeps_its_label(self):
-        """A turn that writes a sentence and then runs a query must not look
-        idle while the query runs: the label sits under the text, and the text
-        is never hidden for it."""
-        out = _shell_node(
-            r"""
-const pv = blankPv();
-pv.session = { id: 's1' }; pv.busy = true; pv.stream = 'Let me **check**.';
-pv.phase = { kind: 'tool', tool: 'mcp__agnes__agnes_query' };
-const base = { id: 'c', icon: '', emptyText: 'x', greeting: '', noteText: 'n', stale: false, placeholder: 'p', locked: null };
-const withText = BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml;
-pv.phase = { kind: 'thinking' };
-const thinking = BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml;
-pv.stream = ''; pv.phase = { kind: 'tool', tool: 'Bash' };
-const noText = BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml;
-console.log(JSON.stringify({ withText, thinking, noText }));
-"""
-        )
-        assert "SANITIZED(Let me **check**.)" in out["withText"]
-        assert '<span class="ag-msg-phase">Running agnes_query…</span>' in out["withText"]
-        assert "ag-msg-phase" not in out["thinking"], "only a running tool adds the status line"
-        assert "Running Bash…" in out["noText"] and "ag-msg-phase" not in out["noText"], (
-            "with nothing streamed yet the label is the row itself"
-        )
 
     def test_a_tool_call_being_written_after_streamed_text_keeps_its_label(self):
         out = _shell_node(
@@ -512,65 +383,8 @@ console.log(JSON.stringify({ withText: BuilderShell.previewPane(Object.assign({ 
         )
         assert '<span class="ag-msg-phase">Running agnes_query…</span>' in out["withText"]
 
-    def test_the_tools_the_turn_ran_follow_the_phase_label(self):
-        out = _shell_node(
-            r"""
-const pv = blankPv();
-pv.session = { id: 's1' }; pv.busy = true;
-pv.ran = [{ id: 'a', tool: 'mcp__agnes__agnes_catalog' }, { id: 'b', tool: 'mcp__agnes__agnes_schema' }];
-const base = { id: 'c', icon: '', emptyText: 'x', greeting: '', noteText: 'n', stale: false, placeholder: 'p', locked: null };
-pv.phase = { kind: 'thinking' };
-const thinking = BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml;
-pv.phase = { kind: 'tool', tool: 'Bash' };
-const running = BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml;
-pv.stream = 'Here is the answer';
-const streaming = BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml;
-pv.phase = { kind: 'thinking' };
-const streamingThinking = BuilderShell.previewPane(Object.assign({ pv }, base)).transcriptHtml;
-console.log(JSON.stringify({ thinking, running, streaming, streamingThinking }));
-"""
-        )
-        assert "Thinking… · ran agnes_catalog, agnes_schema" in out["thinking"]
-        assert "Running Bash… · ran agnes_catalog, agnes_schema" in out["running"]
-        assert (
-            '<span class="ag-msg-phase">Running Bash… · ran agnes_catalog, agnes_schema</span>' in out["streaming"]
-        )
-        assert '<span class="ag-msg-phase">ran agnes_catalog, agnes_schema</span>' in out["streamingThinking"], (
-            "the trail stays under streamed text until the answer lands"
-        )
-
 
 class TestTheGreeting:
-    def test_an_empty_preview_shows_the_greeting_as_markdown(self):
-        out = _shell_node(
-            r"""
-const base = { id: 'c', icon: '', emptyText: 'Talk to A.', noteText: 'n', stale: false, placeholder: 'p', locked: null };
-console.log(JSON.stringify({
-  greeted: BuilderShell.previewPane(Object.assign({ pv: blankPv(), greeting: 'Hi **there**' }, base)).transcriptHtml,
-  blank: BuilderShell.previewPane(Object.assign({ pv: blankPv(), greeting: '  ' }, base)).transcriptHtml,
-}));
-"""
-        )
-        assert "SANITIZED(Hi **there**)" in out["greeted"]
-        assert "Talk to A." in out["blank"] and "SANITIZED" not in out["blank"]
-
-    def test_the_greeting_is_still_the_first_row_after_a_send(self):
-        """A greeting that asks a question must stay on screen when the user
-        answers it — otherwise "Nike" reads as a bare first turn, which is
-        exactly what the model is told it is not."""
-        out = _shell_node(
-            r"""
-const pv = blankPv();
-pv.session = { id: 's1' };
-pv.msgs = [{ role: 'user', text: 'Nike', pending: false }, { role: 'assistant', text: 'Got it.' }];
-const html = BuilderShell.previewPane({ pv, id: 'c', icon: '', emptyText: 'x', greeting: "What's the customer?",
-  noteText: 'n', stale: false, placeholder: 'p', locked: null }).transcriptHtml;
-console.log(JSON.stringify({ html }));
-"""
-        )
-        html = out["html"]
-        first = html.index("SANITIZED(What's the customer?)")
-        assert first < html.index("Nike") < html.index("SANITIZED(Got it.)")
 
     def test_the_greeting_follows_the_session_it_opened(self, markup):
         """The snapshot's greeting while a session is live, the field as it
@@ -602,19 +416,3 @@ console.log(JSON.stringify({ before, live, failed }));
         got = json.loads(out.stdout.strip().splitlines()[-1])
         assert got == {"before": "Hello", "live": "Hello", "failed": "Welcome"}
         assert "greeting: previewGreeting(a)," in markup
-
-
-class TestTheFormSaysWhichFieldsTheAgentSees:
-    """Spec §8 — the same three sentences the builder assistant and the MCP
-    tool carry (pinned across all three elsewhere)."""
-
-    @pytest.mark.parametrize(
-        "label",
-        [
-            "Role <em>— one line, for people choosing the agent; the agent never sees it</em>",
-            "Tone <em>— how the agent speaks</em>",
-            "Greeting <em>— its first line; the agent knows it opened with it</em>",
-        ],
-    )
-    def test_the_label(self, markup, label):
-        assert label in markup

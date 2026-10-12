@@ -7,18 +7,20 @@ from pathlib import Path
 import pytest
 
 from scripts.ci.ci_scope import (
-    ALWAYS_RUN,
     DOCS,
     FULL,
     IMPACTED,
-    REPO_WIDE_GATES,
+    SAMPLE,
+    SAMPLE_MIN_SHARE,
     decide,
     is_markdown_only_path,
     main,
     plan,
+    sample_area,
     string_literals,
     suite_groups,
 )
+from scripts.dev.impacted_tests import ALWAYS_RUN, REPO_WIDE_GATES
 
 
 def _git(repo_dir: Path, *args: str) -> str:
@@ -306,40 +308,72 @@ def test_code_change_on_a_pull_request_runs_only_the_impacted_tests(repo: Path, 
     assert (result.main_groups, result.pg_groups, result.web) == ([1], [1], False)
 
 
+def test_a_change_to_the_c4_model_runs_its_test_instead_of_the_full_suite(repo: Path, impacted_base: str) -> None:
+    base = _commit(repo, {"tests/test_c4_model.py": 'MODEL = "docs/c4/workspace.dsl"\n'}, "c4 test")
+    head = _commit(repo, {"docs/c4/l2/containers.dsl": 'x = container "X"\n'}, "model")
+    result = _plan(repo, base, head)
+    assert result.scope == IMPACTED
+    assert "tests/test_c4_model.py" in result.tests
+    assert "tests/test_unrelated.py" not in result.tests
+
+
+def test_a_c4_view_change_with_its_rendered_figure_stays_targeted(repo: Path, impacted_base: str) -> None:
+    base = _commit(repo, {"tests/test_c4_model.py": 'MODEL = "docs/c4/workspace.dsl"\n'}, "c4 test")
+    head = _commit(
+        repo,
+        {
+            "docs/c4/views/views.dsl": "views {\n}\n",
+            "docs/diagrams/agnes-c4-container.svg": "<svg/>\n",
+        },
+        "view and figure",
+    )
+    result = _plan(repo, base, head)
+    assert result.scope == IMPACTED
+    assert "tests/test_c4_model.py" in result.tests
+    assert "tests/test_unrelated.py" not in result.tests
+
+
 def test_code_change_without_the_impacted_flag_still_runs_the_full_suite(repo: Path, impacted_base: str) -> None:
     head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
     result = _plan(repo, impacted_base, head, impacted=False, main_shards=3, pg_shards=2)
     assert (result.scope, result.main_groups, result.pg_groups, result.web) == (FULL, [1, 2, 3], [1, 2], True)
 
 
-def test_merge_magnet_falls_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:
-    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n", "src/db.py": "SCHEMA = 2\n"}, "db")
-    scope, tests, reason = decide(repo, impacted_base, head, impacted=True)
-    assert (scope, tests) == (FULL, [])
-    assert "src/db.py is a merge magnet" in reason
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"src/db.py": "SCHEMA = 2\n"},
+        {"src/orders.py": "def total():\n    return 2\n", "config/settings.yaml": "a: 2\n"},
+        {"docs/diagrams/agnes-architecture.svg": "<svg/>\n"},
+        {"tests/test_unrelated.py": 'NAME = "changed"\n'},
+    ],
+)
+def test_a_diff_the_selector_cannot_target_runs_a_sample_on_a_pull_request(
+    repo: Path, impacted_base: str, change: dict[str, str]
+) -> None:
+    head = _commit(repo, change, "untargetable")
+    result = _plan(repo, impacted_base, head)
+    assert result.scope == SAMPLE
+    assert set(ALWAYS_RUN) | set(REPO_WIDE_GATES) <= set(result.tests)
+    assert _plan(repo, impacted_base, head, impacted=False).scope == FULL
 
 
-def test_path_outside_the_mapped_trees_falls_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:
-    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n", "config/settings.yaml": "a: 2\n"}, "cfg")
-    scope, _, reason = decide(repo, impacted_base, head, impacted=True)
-    assert scope == FULL
-    assert reason == "config/settings.yaml is outside the trees the impacted selector maps to tests"
-
-
-def test_code_no_test_names_falls_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:
+def test_code_no_test_names_runs_only_the_repo_wide_gates(repo: Path, impacted_base: str) -> None:
     head = _commit(repo, {"src/lonely.py": "VALUE = 2\n"}, "lonely")
-    scope, _, reason = decide(repo, impacted_base, head, impacted=True)
-    assert scope == FULL
-    assert "no test file names" in reason
+    scope, tests, reason = decide(repo, impacted_base, head, impacted=True)
+    assert scope == IMPACTED
+    assert set(tests) == {*ALWAYS_RUN, *REPO_WIDE_GATES}
+    assert reason.endswith("no test file names src/lonely.py")
 
 
-def test_untested_source_beside_a_test_edit_falls_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:
+def test_untested_source_beside_a_test_edit_keeps_the_targeted_tests(repo: Path, impacted_base: str) -> None:
     head = _commit(
         repo, {"src/lonely.py": "VALUE = 2\n", "tests/test_orders.py": "from src.orders import total\n\n"}, "mix"
     )
-    scope, _, reason = decide(repo, impacted_base, head, impacted=True)
-    assert scope == FULL
-    assert reason == "no test file names src/lonely.py, so its tests cannot be targeted"
+    scope, tests, reason = decide(repo, impacted_base, head, impacted=True)
+    assert scope == IMPACTED
+    assert set(tests) == {"tests/test_orders.py", *ALWAYS_RUN, *REPO_WIDE_GATES}
+    assert "no test file names src/lonely.py" in reason
 
 
 def test_an_unnamed_asset_beside_a_targeted_change_stays_impacted(repo: Path, impacted_base: str) -> None:
@@ -349,19 +383,12 @@ def test_an_unnamed_asset_beside_a_targeted_change_stays_impacted(repo: Path, im
     assert decide(repo, impacted_base, head, impacted=True)[0] == IMPACTED
 
 
-def test_selection_over_the_runtime_cap_falls_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:
-    head = _commit(repo, {"tests/test_unrelated.py": 'NAME = "changed"\n'}, "heavy test")
-    scope, _, reason = decide(repo, impacted_base, head, impacted=True)
-    assert scope == FULL
-    assert "cap" in reason
-
-
 def test_web_only_change_runs_the_web_job_and_the_repo_wide_gates(repo: Path, impacted_base: str) -> None:
     head = _commit(repo, {"web/src/app.tsx": "export const x = 1\n"}, "web")
     result = _plan(repo, impacted_base, head)
     assert result.scope == IMPACTED
     assert set(result.tests) == {path for path in (*ALWAYS_RUN, *REPO_WIDE_GATES)}
-    assert (result.main_groups, result.pg_groups, result.web) == ([1], [], True)
+    assert (result.main_groups, result.pg_groups, result.web) == ([1], [1], True)
 
 
 def test_openapi_snapshot_change_runs_the_web_job(repo: Path, impacted_base: str) -> None:
@@ -415,7 +442,7 @@ def test_impacted_shards_never_exceed_the_selected_files(repo: Path, impacted_ba
     head = _commit(repo, {"tests/db_pg/test_orders_pg.py": "from src.orders import total\n\n"}, "pg")
     result = _plan(repo, start, head, pg_shards=8)
     assert result.scope == IMPACTED
-    assert result.pg_groups == [1]
+    assert result.pg_groups == [1, 2, 3]
 
 
 def test_unreadable_durations_fall_back_to_the_full_suite(repo: Path, impacted_base: str) -> None:
@@ -470,16 +497,11 @@ def _support_change(repo: Path, base: str, path: str) -> tuple[str, list[str], s
     return decide(repo, base, head, impacted=True)
 
 
-def test_root_conftest_runs_the_full_suite(repo: Path, support_base: str) -> None:
-    scope, _, reason = _support_change(repo, support_base, "conftest.py")
-    assert scope == FULL
-    assert "conftest.py is outside" in reason
-
-
-def test_tests_conftest_runs_the_full_suite(repo: Path, support_base: str) -> None:
-    scope, _, reason = _support_change(repo, support_base, "tests/conftest.py")
-    assert scope == FULL
-    assert "merge magnet" in reason
+@pytest.mark.parametrize("path", ["conftest.py", "tests/conftest.py", ".test_durations"])
+def test_a_root_support_file_runs_a_sample_of_every_area(repo: Path, support_base: str, path: str) -> None:
+    scope, tests, _ = _support_change(repo, support_base, path)
+    assert scope == SAMPLE
+    assert {"tests/x/test_x.py", "connectors/jira/tests/test_jira.py"} <= set(tests)
 
 
 def test_db_pg_conftest_selects_its_subtree_and_the_conftests_that_import_it(repo: Path, support_base: str) -> None:
@@ -489,11 +511,10 @@ def test_db_pg_conftest_selects_its_subtree_and_the_conftests_that_import_it(rep
     assert "tests/x/test_x.py" not in tests and "tests/test_big.py" not in tests
 
 
-def test_conftest_subtree_over_the_runtime_cap_runs_the_full_suite(repo: Path, support_base: str) -> None:
+def test_conftest_subtree_over_the_runtime_cap_runs_a_sample(repo: Path, support_base: str) -> None:
     heavy = _commit(repo, {".test_durations": _durations({"tests/db_pg/test_a_pg.py::test_t": 500.0})}, "heavy pg")
-    scope, _, reason = _support_change(repo, heavy, "tests/db_pg/conftest.py")
-    assert scope == FULL
-    assert "over the 25% cap" in reason
+    scope, _, _ = _support_change(repo, heavy, "tests/db_pg/conftest.py")
+    assert scope == SAMPLE
 
 
 def test_nested_conftest_selects_only_its_own_subtree(repo: Path, support_base: str) -> None:
@@ -530,7 +551,72 @@ def test_unnamed_fixture_data_selects_the_nearest_tests(repo: Path, support_base
     assert "tests/x/test_x.py" not in tests
 
 
-def test_durations_change_runs_the_full_suite(repo: Path, support_base: str) -> None:
-    scope, _, reason = _support_change(repo, support_base, ".test_durations")
-    assert scope == FULL
-    assert ".test_durations is outside" in reason
+@pytest.fixture
+def areas_base(repo: Path, impacted_base: str) -> str:
+    files = {f"tests/test_{area}_{i}.py": "" for area in ("billing", "users") for i in range(10)}
+    durations = json.loads((repo / ".test_durations").read_text())
+    durations.update({f"{path}::test_t": 1.0 for path in files})
+    return _commit(repo, {**files, ".test_durations": _durations(durations)}, "areas")
+
+
+def _area_files(tests: list[str], area: str) -> list[str]:
+    return [path for path in tests if path.startswith(f"tests/test_{area}_")]
+
+
+@pytest.mark.parametrize(
+    ("change", "billing", "users"),
+    [
+        ({"src/db.py": "SCHEMA = 2\n"}, 3, 3),
+        ({"config/users_limits.yaml": "a: 1\n"}, 0, 3),
+        ({"migrations/versions/0001_x.py": "X = 1\n"}, 3, 3),
+        ({"src/orders.py": "X = 2\n", "config/billing.yaml": "a: 1\n"}, 3, 0),
+    ],
+)
+def test_the_sample_takes_a_third_of_each_touched_area_and_repeats_per_head(
+    repo: Path, areas_base: str, change: dict[str, str], billing: int, users: int
+) -> None:
+    head = _commit(repo, change, "sampled")
+    scope, tests, _ = decide(repo, areas_base, head, impacted=True)
+    assert scope == SAMPLE
+    assert (len(_area_files(tests, "billing")), len(_area_files(tests, "users"))) == (billing, users)
+    assert decide(repo, areas_base, head, impacted=True)[1] == tests
+
+
+def test_a_sampled_diff_always_runs_the_test_files_it_changed(repo: Path, areas_base: str) -> None:
+    head = _commit(repo, {"src/db.py": "SCHEMA = 2\n", "tests/test_users_0.py": "X = 1\n"}, "db and test")
+    scope, tests, _ = decide(repo, areas_base, head, impacted=True)
+    assert scope == SAMPLE
+    assert "tests/test_users_0.py" in tests
+
+
+def test_a_sampled_diff_runs_the_tests_of_other_areas_that_name_a_changed_file(repo: Path, areas_base: str) -> None:
+    start = _commit(repo, {"tests/test_admin_reads_config.py": 'PATH = "config/users.yaml"\n'}, "admin reads it")
+    head = _commit(repo, {"config/users.yaml": "a: 2\n"}, "config")
+    scope, tests, _ = decide(repo, start, head, impacted=True)
+    assert scope == SAMPLE
+    assert "tests/test_admin_reads_config.py" in tests
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [[70.0, 30.0], [99.0, 1.0], [95.0, 1.0, 1.0, 1.0, 1.0, 1.0], [1.0] * 10, [5.0]],
+    ids=["two-files", "one-dominant", "dominant-and-tiny", "even", "single"],
+)
+@pytest.mark.parametrize("head", ["a" * 40, "b" * 40, "c" * 40])
+def test_an_area_sample_never_falls_far_below_its_share(weights: list[float], head: str) -> None:
+    files = [f"tests/test_area_{i}.py" for i in range(len(weights))]
+    weight_of = dict(zip(files, weights, strict=True))
+    chosen = sample_area(files, weight_of, head)
+    assert sum(weight_of[path] for path in chosen) >= SAMPLE_MIN_SHARE * sum(weights)
+    assert sample_area(files, weight_of, head) == chosen
+
+
+def test_an_empty_diff_on_a_pull_request_runs_the_smoke_set(repo: Path, impacted_base: str) -> None:
+    scope, tests, _ = decide(repo, impacted_base, impacted_base, impacted=True)
+    assert (scope, set(tests)) == (IMPACTED, {*ALWAYS_RUN, *REPO_WIDE_GATES})
+
+
+def test_markdown_read_at_runtime_runs_a_sample_on_a_pull_request(repo: Path, impacted_base: str) -> None:
+    start = _commit(repo, {"app/web/router.py": 'GUIDE = ROOT / "docs" / "api-reference.md"\n'}, "router")
+    head = _commit(repo, {"docs/api-reference.md": "# API\n"}, "api guide")
+    assert decide(repo, start, head, impacted=True)[0] == SAMPLE

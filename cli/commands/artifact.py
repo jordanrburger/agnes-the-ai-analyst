@@ -17,8 +17,10 @@ TOP level and ``detail`` is a plain string (``app/main.py``'s
 
 from __future__ import annotations
 
+import base64
 import html
 import json
+import time
 from pathlib import Path
 from typing import Any, NoReturn
 from urllib.parse import quote
@@ -103,6 +105,9 @@ _ARTIFACT_REF_AS_GIVEN = typer.Argument(
 _QUERY_TIMEOUT_S = 300.0
 
 
+_NOT_AN_ARTIFACT_404 = frozenset({"no_such_query"})
+
+
 def _fail(resp, *, ref: str | None = None) -> None:
     """Render a non-2xx response and exit(1). See module docstring for the
     two envelope shapes this has to handle."""
@@ -111,6 +116,7 @@ def _fail(resp, *, ref: str | None = None) -> None:
     except Exception:  # noqa: BLE001 — error rendering must never itself crash
         body = None
     detail = body.get("detail") if isinstance(body, dict) else None
+    names_artifact = not (isinstance(detail, dict) and detail.get("error") in _NOT_AN_ARTIFACT_404)
     if isinstance(detail, dict):
         message = detail.get("message") or detail.get("error") or f"HTTP {resp.status_code}"
         typer.echo(f"Error: {message} (HTTP {resp.status_code})", err=True)
@@ -123,7 +129,7 @@ def _fail(resp, *, ref: str | None = None) -> None:
         typer.echo(f"Error: {body['error']} (HTTP {resp.status_code})", err=True)
     else:
         typer.echo(f"Error (HTTP {resp.status_code}): {resp.text or ''}", err=True)
-    if resp.status_code == 404 and ref is not None:
+    if resp.status_code == 404 and ref is not None and names_artifact:
         typer.echo(artifact_not_found_hint(ref), err=True)
     raise typer.Exit(1)
 
@@ -150,6 +156,41 @@ def _print_publish_result(row: dict, *, as_json: bool) -> None:
     typer.echo(f"id={row.get('id')} title={row.get('title')!r} head_version={row.get('head_version')}")
     if url:
         typer.echo(url)
+
+
+_COVER_SIGNATURES = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+)
+
+
+def _cover_mime(data: bytes) -> str | None:
+    for signature, mime in _COVER_SIGNATURES:
+        if data.startswith(signature):
+            return mime
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _cover_data_url(path: Path) -> str:
+    data = path.read_bytes()
+    mime = _cover_mime(data)
+    if mime is None:
+        typer.echo("Cover image must be a PNG, JPEG, WebP or GIF file.", err=True)
+        raise typer.Exit(2)
+    return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+
+
+def _print_cover_result(body: dict, *, as_json: bool) -> None:
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"cover_source={body.get('cover_source')}")
+    if body.get("cover_url"):
+        typer.echo(body["cover_url"])
 
 
 def _queries_body(queries: Path | None) -> list[dict] | None:
@@ -236,6 +277,15 @@ def create(
         help="Writing style to follow: agnes/<slug>@<n> or <store item id>@<version> "
         "(see `agnes content-system list --kind style`)",
     ),
+    no_design_system: bool = typer.Option(
+        False, "--no-design-system", help="Start without a design system, even when a starter recommends one"
+    ),
+    starter: str | None = typer.Option(
+        None,
+        "--starter",
+        help="Start from an Artifact starter (report): fills the recommended design system, content system and a "
+        "skeleton when no --html/--markdown is given. See `agnes artifact starter report`",
+    ),
     queries: Path | None = typer.Option(
         None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
     ),
@@ -244,10 +294,25 @@ def create(
         None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
     ),
     keywords: str | None = typer.Option(None, "--keywords", help=_KEYWORDS_HELP),
+    cover: Path | None = typer.Option(
+        None, "--cover", exists=True, dir_okay=False, help="Cover image (PNG, JPEG, WebP or GIF) for link previews"
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Publish a new document. Prints the reader url on success."""
-    body = _content_body(html, markdown, markdown_source)
+    if design_system is not None and no_design_system:
+        typer.echo("Error: use either --design-system or --no-design-system, not both", err=True)
+        raise typer.Exit(2)
+    if starter is not None and html is None and markdown is None:
+        body: dict[str, Any] = {}
+    else:
+        body = _content_body(html, markdown, markdown_source)
+    if starter is not None:
+        body["starter"] = starter
+    if no_design_system:
+        body["design_system"] = None
+    if cover is not None:
+        body["cover"] = _cover_data_url(cover)
     if title is not None:
         body["title"] = title
     if visibility is not None:
@@ -274,6 +339,26 @@ def create(
     if resp.status_code != 201:
         _fail(resp)
     _print_publish_result(resp.json(), as_json=as_json)
+
+
+@artifact_app.command("starter")
+def show_starter(
+    kind: str = typer.Argument("report", help="Starter kind (report)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show what `agnes artifact create --starter <kind>` would start from for you."""
+    resp = api_get(f"/api/artifact-starters/{kind}")
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"kind={row['kind']}")
+    typer.echo(f"design_system={row.get('design_system') or '(none)'}")
+    typer.echo(f"content_system={row.get('content_system') or '(none)'}")
+    for note in row.get("notes") or []:
+        typer.echo(f"note: {note}")
 
 
 def _submit_version(
@@ -797,6 +882,8 @@ def show(
     typer.echo(f"id={row.get('id')}")
     typer.echo(f"title={row.get('title')!r}")
     typer.echo(f"status={row.get('status')} visibility={row.get('visibility')} head_version={row.get('head_version')}")
+    if row.get("cover_source"):
+        typer.echo(f"cover={row.get('cover_source')}")
     if row.get("head_summary"):
         typer.echo(f"summary={row.get('head_summary')!r}")
     if row.get("head_keywords"):
@@ -1086,13 +1173,90 @@ def read(
         typer.echo(f"[truncated: next --offset {next_offset}]", err=True)
 
 
+_FILTER_TYPES = ("int", "float", "bool", "date", "str")
+_FILTER_WAIT_S = 300.0
+
+
+def _filter_value(raw: str) -> Any:
+    kind, sep, rest = raw.partition(":")
+    if not sep or kind not in _FILTER_TYPES:
+        return raw
+    if kind == "str":
+        return rest
+    if kind == "date":
+        return {"date": rest}
+    try:
+        if kind == "int":
+            return int(rest)
+        if kind == "float":
+            return float(rest)
+    except ValueError:
+        raise typer.BadParameter(f"{raw!r} is not a valid {kind}") from None
+    if rest.lower() not in ("true", "false"):
+        raise typer.BadParameter(f"{raw!r} is not a valid bool (true or false)")
+    return rest.lower() == "true"
+
+
+def _filters_body(filters: list[str] | None, date_from: str | None, date_to: str | None) -> dict:
+    body: dict[str, Any] = {}
+    if filters:
+        grouped: dict[str, list[Any]] = {}
+        for item in filters:
+            key, sep, raw = item.partition("=")
+            if not sep or not key:
+                raise typer.BadParameter(f"--filter takes NAME=VALUE, got {item!r}")
+            grouped.setdefault(key, []).append(_filter_value(raw))
+        body["filters"] = grouped
+    if date_from or date_to:
+        if not (date_from and date_to):
+            raise typer.BadParameter("--from and --to go together")
+        body["time_range"] = {"from": date_from, "to": date_to}
+    return body
+
+
+def _run_filtered(artifact_id: str, name: str, body: dict) -> dict:
+    resp = api_post(f"{_BASE}/{artifact_id}/data/{quote(name, safe='')}/runs", json=body, timeout=_QUERY_TIMEOUT_S)
+    if resp.status_code not in (200, 202):
+        _fail(resp, ref=artifact_id)
+    result = resp.json()
+    deadline = time.monotonic() + _FILTER_WAIT_S
+    delay = 1.0
+    while result.get("status") == "running":
+        if time.monotonic() >= deadline:
+            typer.echo(f"Error: the filtered run is still running; poll {result.get('result_url')}", err=True)
+            raise typer.Exit(1)
+        time.sleep(delay)
+        delay = min(delay * 1.5, 5.0)
+        polled = api_get(result["result_url"], timeout=_QUERY_TIMEOUT_S)
+        if polled.status_code not in (200, 202):
+            _fail(polled, ref=artifact_id)
+        result = polled.json()
+    if result.get("status") == "failed":
+        typer.echo(f"Error: {result.get('error') or 'the filtered run failed'}", err=True)
+        raise typer.Exit(1)
+    return result
+
+
 @artifact_app.command("query")
 def query(
     artifact_id: str = _ARTIFACT_REF_AS_GIVEN,
     name: str = typer.Argument(..., metavar="NAME", help="Query name (see `agnes artifact data`)"),
     as_json: bool = typer.Option(False, "--json"),
+    filters: list[str] | None = typer.Option(
+        None,
+        "--filter",
+        help="NAME=VALUE to filter a verified-metric entry by; repeat a name for several values. "
+        "Values are text unless prefixed int: float: bool: or date: (e.g. year=int:2026, day=date:2026-01-01)",
+    ),
+    date_from: str | None = typer.Option(None, "--from", help="Start of the time range (YYYY-MM-DD, UTC, inclusive)"),
+    date_to: str | None = typer.Option(None, "--to", help="End of the time range (YYYY-MM-DD, UTC, exclusive)"),
 ):
     """One published query's current result, as the caller would see it.
+
+    With --filter and/or --from/--to it runs a verified-metric entry with
+    your own filters (the entry, the metric's approval and its owner's policy
+    must allow them) and waits for the result; filters narrow the entry's own
+    filters, never widen them.
 
     Exits non-zero when ``error`` is set and there are no rows — a query
     failure or a revoked access, not a legitimate empty result. A first read
@@ -1106,10 +1270,17 @@ def query(
     """
     from src.artifacts.agent_access import UNTRUSTED_QUERY_NOTICE
 
-    resp = api_get(f"{_BASE}/{artifact_id}/data/{quote(name, safe='')}", timeout=_QUERY_TIMEOUT_S)
-    if resp.status_code != 200:
-        _fail(resp, ref=artifact_id)
-    body = resp.json()
+    run_body = _filters_body(filters, date_from, date_to)
+    if run_body:
+        body = _run_filtered(artifact_id, name, run_body)
+        body["refreshed_at"] = body.get("computed_at")
+        if body.get("filters"):
+            typer.echo(f"filters: {json.dumps(body['filters'], sort_keys=True)}", err=True)
+    else:
+        resp = api_get(f"{_BASE}/{artifact_id}/data/{quote(name, safe='')}", timeout=_QUERY_TIMEOUT_S)
+        if resp.status_code != 200:
+            _fail(resp, ref=artifact_id)
+        body = resp.json()
     typer.echo(UNTRUSTED_QUERY_NOTICE, err=True)
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
@@ -1134,6 +1305,9 @@ def query(
     refreshed_at = body.get("refreshed_at")
     if refreshed_at:
         typer.echo(f"as of {refreshed_at}", err=True)
+    label = _verification_label(body.get("verification"))
+    if label:
+        typer.echo(f"verification: {label}", err=True)
     if error and not rows:
         raise typer.Exit(1)
 
@@ -1337,8 +1511,13 @@ def share(
         levels = state.get("levels") or {}
         group_ids = state.get("group_ids") or []
         people = state.get("users") or []
+        audience = state.get("audience")
         typer.echo(f"visibility={state.get('visibility')}")
-        if not group_ids and not people:
+        if audience == "everyone":
+            typer.echo("Every signed-in user can open this artifact.")
+        elif audience == "public_link":
+            typer.echo("Anyone with the link can open this artifact (see its password and external-access settings).")
+        if not group_ids and not people and audience is None:
             typer.echo(
                 "Not shared with any group. Grant one with: agnes artifact share ARTIFACT --group G --level reader"
             )
@@ -1738,6 +1917,35 @@ def link_remove(artifact_id: str = _ARTIFACT_REF, target: str = _TARGET_REF):
     typer.echo(f"Unlinked {target}")
 
 
+cover_app = typer.Typer(help="Set or clear an artifact's cover image", no_args_is_help=True)
+artifact_app.add_typer(cover_app, name="cover")
+
+
+@cover_app.command("set")
+def cover_set(
+    artifact_id: str = _ARTIFACT_REF,
+    image: Path = typer.Argument(..., exists=True, dir_okay=False, help="PNG, JPEG, WebP or GIF file"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Set ARTIFACT's cover image (Editor). It shows in link previews and library tiles."""
+    resp = api_put(f"{_BASE}/{artifact_id}/cover", json={"image": _cover_data_url(image)})
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    _print_cover_result(resp.json(), as_json=as_json)
+
+
+@cover_app.command("clear")
+def cover_clear(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
+    """Remove ARTIFACT's uploaded cover image; the extracted or generated one takes over."""
+    resp = api_delete(f"{_BASE}/{artifact_id}/cover")
+    if resp.status_code != 204:
+        _fail(resp, ref=artifact_id)
+    if as_json:
+        typer.echo(json.dumps({"cleared": True}))
+        return
+    typer.echo(f"{artifact_id} cover cleared")
+
+
 @artifact_app.command("visibility")
 def visibility(artifact_id: str = _ARTIFACT_REF, value: str = typer.Argument(..., help="instance | public")):
     """Set an artifact's visibility."""
@@ -1847,7 +2055,21 @@ def data(
         snap = (body.get("snapshots") or {}).get(q.get("name")) or {}
         refreshed_at = snap.get("refreshed_at") or "never"
         rows = snap.get("row_count")
-        typer.echo(f"  {q.get('name')} — refreshed_at={refreshed_at} rows={rows}")
+        typer.echo(
+            f"  {q.get('name')} — refreshed_at={refreshed_at} rows={rows}{_verification_suffix(snap.get('verification'))}"
+        )
+
+
+def _verification_label(verification: dict | None) -> str:
+    if not verification or not verification.get("status"):
+        return ""
+    reason = verification.get("reason")
+    return f"{verification['status']} ({reason})" if reason else str(verification["status"])
+
+
+def _verification_suffix(verification: dict | None) -> str:
+    label = _verification_label(verification)
+    return f" verification={label}" if label else ""
 
 
 def _print_code_review(row: dict) -> None:

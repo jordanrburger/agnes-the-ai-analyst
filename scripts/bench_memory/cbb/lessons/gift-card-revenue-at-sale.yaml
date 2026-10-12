@@ -1,0 +1,10 @@
+id: gift-card-revenue-at-sale
+statement: Gift card sales count as revenue when the card is sold.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations: []
+questions: []

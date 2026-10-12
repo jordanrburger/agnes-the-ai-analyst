@@ -31,12 +31,6 @@ def _page(seeded_app) -> str:
 
 
 class TestSharePointIsASourceType:
-    def test_picker_offers_sharepoint_alongside_the_others(self, seeded_app):
-        body = _page(seeded_app)
-        assert 'data-wsrc="sharepoint"' in body
-        for src in ("keboola", "bigquery", "csv", "jira"):
-            assert f'data-wsrc="{src}"' in body
-
     def test_no_new_nav_item(self, seeded_app):
         """Reached only from the existing /admin/data-sources picker — no
         sidebar/nav link anywhere else points at a SharePoint-only page."""
@@ -46,30 +40,6 @@ class TestSharePointIsASourceType:
 
 
 class TestThreeStepDrawer:
-    def test_drawer_has_exactly_connect_scope_share(self, seeded_app):
-        body = _page(seeded_app)
-        assert 'id="sp-wizard-overlay"' in body
-        assert 'data-spw-step="1"' in body and ">Connect<" in body
-        assert 'data-spw-step="2"' in body and ">Scope<" in body
-        assert 'data-spw-step="3"' in body and ">Share<" in body
-        # The table wizard's fourth ("Bundle") step does not appear in this drawer.
-        sp_drawer = body.split('id="sp-wizard-overlay"', 1)[1].split("</script>", 1)[0]
-        assert "Bundle" not in sp_drawer
-
-    def test_step1_fields_are_tenant_and_client_id(self, seeded_app):
-        """Exact foreign values as FIELDS, never through conversation."""
-        body = _page(seeded_app)
-        assert 'id="spw-tenant"' in body
-        assert 'id="spw-client"' in body
-        assert "Tenant ID" in body
-        assert "Client (application) ID" in body
-
-    def test_step1_certificate_choice_vault_or_env(self, seeded_app):
-        body = _page(seeded_app)
-        assert 'id="spw-cert-pem"' in body  # upload-to-vault path
-        assert 'id="spw-cert-env-name"' in body  # server env-name path
-        assert "never echoed back" in body
-
     def test_step2_has_anonymize_column_and_the_verbatim_note(self, seeded_app):
         body = _page(seeded_app)
         # The column is rendered by the wizard's externalized script, never
@@ -85,35 +55,6 @@ class TestThreeStepDrawer:
         assert "original file is not copied" in body
         assert "stores the extracted markdown" in body
         assert "open in the source" in body.lower()
-
-    def test_step3_has_group_badges_and_no_group_warning(self, seeded_app):
-        body = _page(seeded_app)
-        assert "indexed but invisible" in body
-        assert 'id="spw-share-rows"' in body
-
-
-class TestStep2MarkupTCRD240:
-    """Step-2 page-shell markers for subfolder browsing (#1), the
-    client-side filter (#2) and the server search box (#3/#4). Behavior is
-    covered by `TestSharePointWizardStep2Behavior` below."""
-
-    def test_filter_input_present_above_the_tree(self, seeded_app):
-        body = _page(seeded_app)
-        assert 'id="spw-tree-filter"' in body
-        pane2 = body.split('data-spw-pane="2"', 1)[1].split('data-spw-pane="3"', 1)[0]
-        # The filter sits ABOVE the tree host in document order.
-        assert pane2.index('id="spw-tree-filter"') < pane2.index('id="spw-tree"')
-
-    def test_search_box_present_with_mode_select(self, seeded_app):
-        body = _page(seeded_app)
-        assert 'id="spw-search-q"' in body
-        assert 'id="spw-search-mode"' in body
-        assert 'id="spw-search-btn"' in body
-        assert 'id="spw-search-results"' in body
-        assert 'id="spw-search-truncated"' in body
-        assert 'id="spw-search-skipped"' in body
-        for opt in ('"prefix"', '"contains"', '"glob"'):
-            assert opt in body
 
 
 class TestStep2SavedScopesAndGuidanceMarkup:
@@ -304,313 +245,6 @@ class TestSharePointWizardStep2Behavior:
     intact while breaking the actual filter/highlight/search/select-all
     logic would pass those tests and fail these."""
 
-    def test_current_level_follows_site_drive_item_precedence(self):
-        result = _run(
-            """
-            spLevel = { site_id: null, drive_id: null, item_id: null };
-            const sites = spCurrentLevel();
-            spLevel = { site_id: "s1", drive_id: null, item_id: null };
-            const drives = spCurrentLevel();
-            spLevel = { site_id: "s1", drive_id: "d1", item_id: null };
-            const driveRoot = spCurrentLevel();
-            spLevel = { site_id: "s1", drive_id: "d1", item_id: "f1" };
-            const subfolder = spCurrentLevel();
-            process.stdout.write(JSON.stringify({ sites, drives, driveRoot, subfolder }));
-            """
-        )
-        assert result == {"sites": "sites", "drives": "drives", "driveRoot": "items", "subfolder": "items"}
-
-    def test_filter_is_case_and_diacritics_insensitive(self):
-        result = _run(
-            """
-            spTreeFilterQuery = "Contracts";
-            const exactMatch = spRowMatchesFilter("Contracts");
-            const noMatch = spRowMatchesFilter("Invoices");
-            spTreeFilterQuery = "CONTRACTS";
-            const caseInsensitive = spRowMatchesFilter("contracts 2026");
-            spTreeFilterQuery = "elektrina";
-            const diacriticsInsensitive = spRowMatchesFilter("Elektřina");
-            spTreeFilterQuery = "";
-            const emptyQueryMatchesEverything = spRowMatchesFilter("anything");
-            process.stdout.write(JSON.stringify({
-              exactMatch, noMatch, caseInsensitive, diacriticsInsensitive, emptyQueryMatchesEverything,
-            }));
-            """
-        )
-        assert result == {
-            "exactMatch": True,
-            "noMatch": False,
-            "caseInsensitive": True,
-            "diacriticsInsensitive": True,
-            "emptyQueryMatchesEverything": True,
-        }
-
-    def test_highlight_wraps_the_matched_substring_in_mark(self):
-        result = _run(
-            """
-            spTreeFilterQuery = "conf";
-            const highlighted = spHighlight("Configs");
-            spTreeFilterQuery = "";
-            const plainWhenNoFilter = spHighlight("Configs");
-            spTreeFilterQuery = "zzz";
-            const plainWhenNoMatch = spHighlight("Configs");
-            process.stdout.write(JSON.stringify({ highlighted, plainWhenNoFilter, plainWhenNoMatch }));
-            """
-        )
-        assert result["highlighted"] == "<mark>Conf</mark>igs"
-        assert result["plainWhenNoFilter"] == "Configs"
-        assert result["plainWhenNoMatch"] == "Configs"
-
-    def test_filter_narrows_rendered_tree_rows_and_restores_when_cleared(self):
-        """`spRenderTree` — the function the filter input's own `input`
-        handler re-invokes — must mark non-matching rows `hidden` and
-        highlight the match in the ones it keeps, and clearing the query
-        must show everything again with no leftover `hidden`/`<mark>`."""
-        result = _run(
-            """
-            spItems = [
-              { id: "f1", name: "Contracts", is_folder: true, child_count: 2 },
-              { id: "f2", name: "Invoices", is_folder: true, child_count: 0 },
-              { id: "f3", name: "readme.txt", is_folder: false, child_count: null },
-            ];
-            spLevel = { site_id: "s1", drive_id: "d1", item_id: null };
-            spCrumbs = [];
-            spScopes = {};
-
-            spTreeFilterQuery = "";
-            spRenderTree("items");
-            const unfiltered = document.getElementById("spw-tree").innerHTML;
-
-            spTreeFilterQuery = "con";
-            spRenderTree("items");
-            const filtered = document.getElementById("spw-tree").innerHTML;
-
-            spTreeFilterQuery = "";
-            spRenderTree("items");
-            const cleared = document.getElementById("spw-tree").innerHTML;
-
-            process.stdout.write(JSON.stringify({ unfiltered, filtered, cleared }));
-            """
-        )
-        assert "hidden" not in result["unfiltered"]
-        assert "Contracts" in result["unfiltered"] and "Invoices" in result["unfiltered"]
-
-        filtered = result["filtered"]
-        assert "<mark>Con</mark>tracts" in filtered
-        # "Invoices" and "readme.txt" don't match "con" — their rows carry `hidden`.
-        row_f2 = filtered[filtered.index('data-spw-item="f2"') - 40 : filtered.index('data-spw-item="f2"') + 60]
-        row_f3 = filtered[filtered.index('data-spw-item="f3"') - 40 : filtered.index('data-spw-item="f3"') + 60]
-        assert "hidden" in row_f2
-        assert "hidden" in row_f3
-        # The still-matching "Contracts" row is NOT hidden.
-        row_f1 = filtered[filtered.index('data-spw-item="f1"') - 40 : filtered.index('data-spw-item="f1"') + 200]
-        assert "hidden" not in row_f1.split("</div>")[0]
-
-        assert "hidden" not in result["cleared"]
-        assert "<mark>" not in result["cleared"]
-
-    def test_subfolder_drill_uses_item_id_at_the_items_level(self):
-        """TCRD-240: drilling into a FOLDER at the "items" level (not just
-        sites/drives) must set `item_id` on the next tree call and push a
-        crumb carrying it — the pre-existing contract stopped navigation at
-        the drive root. `host.querySelectorAll` is overridden with a fake
-        drill button (constructed the same way the search-results tests
-        build fake checkboxes) so the REAL click handler `spRenderTree`
-        registers actually runs."""
-        result = _run(
-            """
-            spConnId = "conn-1";
-            spItems = [{ id: "sub1", name: "Subfolder", is_folder: true, child_count: 1 }];
-            spLevel = { site_id: "s1", drive_id: "d1", item_id: "parent1" };
-            spCrumbs = [{ label: "Site", site_id: "s1", drive_id: null, item_id: null },
-                        { label: "Docs", site_id: "s1", drive_id: "d1", item_id: null },
-                        { label: "Parent", site_id: "s1", drive_id: "d1", item_id: "parent1" }];
-            spScopes = {};
-            spTreeFilterQuery = "";
-
-            const drillBtn = genericEl();
-            drillBtn.dataset = { spwDrill: "sub1", spwName: "Subfolder" };
-            const host = document.getElementById("spw-tree");
-            host.querySelectorAll = (sel) => (sel === "[data-spw-drill]" ? [drillBtn] : []);
-
-            spRenderTree("items");
-            drillBtn.dispatchEvent({ type: "click" });
-
-            process.stdout.write(JSON.stringify({
-              level: spLevel,
-              lastCrumb: spCrumbs[spCrumbs.length - 1],
-              crumbCount: spCrumbs.length,
-            }));
-            """
-        )
-        assert result["level"] == {"site_id": "s1", "drive_id": "d1", "item_id": "sub1"}
-        assert result["lastCrumb"] == {"label": "Subfolder", "site_id": "s1", "drive_id": "d1", "item_id": "sub1"}
-        assert result["crumbCount"] == 4
-
-    def test_search_results_render_with_select_all_and_it_populates_the_basket(self):
-        """The headline behavior (#3/#4): search results render with a
-        "Select all (N)" control, and checking it fires an ordinary
-        `spConfirmScope` (a POST to `.../scopes`) for every result — bulk
-        select IS just N ordinary confirms, never a separate bulk endpoint."""
-        result = _run(
-            """
-            spConnId = "conn-1";
-            spScopes = {};
-            const matches = [
-              { item_id: "f1", drive_id: "d1", display_path: "Site / Docs / Contracts" },
-              { item_id: "f2", drive_id: "d1", display_path: "Site / Docs / Invoices" },
-            ];
-
-            function mkRowFake(m) {
-              const row = { dataset: { spwSrPath: m.display_path } };
-              const selectCb = genericEl();
-              selectCb.dataset = { spwSrSelect: m.item_id };
-              selectCb.closest = (sel) => (sel === "[data-spw-sr]" ? row : null);
-              const anonCb = genericEl();
-              anonCb.dataset = { spwSrAnon: m.item_id };
-              anonCb.closest = (sel) => (sel === "[data-spw-sr]" ? row : null);
-              row.querySelector = (sel) => (sel === "[data-spw-sr-anon]" ? anonCb : null);
-              return { selectCb, anonCb };
-            }
-            const fakes = matches.map(mkRowFake);
-            const selectCbs = fakes.map((f) => f.selectCb);
-            const anonCbs = fakes.map((f) => f.anonCb);
-
-            const host = document.getElementById("spw-search-results");
-            host.querySelectorAll = (sel) => {
-              if (sel === "[data-spw-sr-select]") return selectCbs;
-              if (sel === "[data-spw-sr-anon]") return anonCbs;
-              return [];
-            };
-
-            spRenderSearchResults(matches);
-            const html = host.innerHTML;
-            const selectAllLabelPresent = html.indexOf("Select all (2)") !== -1;
-            const initiallyUnchecked = selectCbs.every((c) => c.checked === false);
-
-            const selectAllEl = document.getElementById("spw-search-select-all");
-            selectAllEl.checked = true;
-            selectAllEl.dispatchEvent({ type: "change", target: selectAllEl });
-            await _settle();
-
-            process.stdout.write(JSON.stringify({
-              selectAllLabelPresent,
-              initiallyUnchecked,
-              selectCbsCheckedAfter: selectCbs.map((c) => c.checked),
-              fetchCalls: _fetchCalls.map((c) => ({
-                method: c.opts.method || "GET",
-                body: c.opts.body ? JSON.parse(c.opts.body) : null,
-              })),
-            }));
-            """
-        )
-        assert result["selectAllLabelPresent"] is True
-        assert result["initiallyUnchecked"] is True
-        assert result["selectCbsCheckedAfter"] == [True, True]
-        posts = [c for c in result["fetchCalls"] if c["method"] == "POST"]
-        assert len(posts) == 2, "select-all must confirm EVERY result — N ordinary confirms"
-        confirmed_ids = sorted(p["body"]["source_scope_id"] for p in posts)
-        assert confirmed_ids == ["f1", "f2"]
-        confirmed_paths = {p["body"]["source_scope_id"]: p["body"]["display_path"] for p in posts}
-        assert confirmed_paths == {"f1": "Site / Docs / Contracts", "f2": "Site / Docs / Invoices"}
-
-    def test_search_results_reflect_already_confirmed_scopes(self):
-        result = _run(
-            """
-            spConnId = "conn-1";
-            spScopes = {
-              f1: { source_scope_id: "f1", display_path: "X", anonymize: true,
-                    collection: { id: "c1", slug: "my-slug", name: "My" } },
-            };
-            const matches = [{ item_id: "f1", drive_id: "d1", display_path: "Site / Docs / Contracts" }];
-            const host = document.getElementById("spw-search-results");
-            spRenderSearchResults(matches);
-            process.stdout.write(JSON.stringify({ html: host.innerHTML }));
-            """
-        )
-        assert "checked" in result["html"]
-        assert "my-slug" in result["html"]
-        assert "anon" in result["html"]
-
-    def test_no_matches_shows_an_empty_state(self):
-        result = _run(
-            """
-            const host = document.getElementById("spw-search-results");
-            spRenderSearchResults([]);
-            process.stdout.write(JSON.stringify({ html: host.innerHTML, displayed: host.style.display }));
-            """
-        )
-        assert "No folders matched" in result["html"]
-
-    def test_query_shorter_than_two_chars_never_calls_fetch(self):
-        result = _run(
-            """
-            document.getElementById("spw-search-q").value = "a";
-            spRunSearch();
-            await _settle();
-            const errEl = document.getElementById("spw-search-error");
-            process.stdout.write(JSON.stringify({
-              fetchCalls: _fetchCalls.length,
-              errorShown: errEl.style.display === "block",
-              errorText: errEl.textContent,
-            }));
-            """
-        )
-        assert result["fetchCalls"] == 0
-        assert result["errorShown"] is True
-        assert "2 characters" in result["errorText"]
-
-    def test_truncation_banner_shows_exactly_when_the_response_says_truncated(self):
-        result = _run(
-            """
-            spConnId = "conn-1";
-            document.getElementById("spw-search-q").value = "ab";
-            document.getElementById("spw-search-mode").value = "prefix";
-
-            _nextSearchResponse = {
-              matches: [], visited: 500, truncated: true,
-              hint: "Scope the search to a site or folder, or narrow the pattern.",
-            };
-            spRunSearch();
-            await _settle();
-            const truncEl = document.getElementById("spw-search-truncated");
-            const truncatedShown = truncEl.style.display === "block";
-            const truncatedText = truncEl.textContent;
-
-            _nextSearchResponse = { matches: [], visited: 3, truncated: false, hint: null };
-            spRunSearch();
-            await _settle();
-            const notTruncatedShown = truncEl.style.display === "block";
-
-            process.stdout.write(JSON.stringify({ truncatedShown, truncatedText, notTruncatedShown }));
-            """
-        )
-        assert result["truncatedShown"] is True
-        assert "500" in result["truncatedText"]
-        # The enriched banner: the visited count AND the server's own hint,
-        # verbatim — not a client-side guess at what to do next.
-        assert "Scope the search to a site or folder, or narrow the pattern." in result["truncatedText"]
-        assert result["notTruncatedShown"] is False
-
-    def test_truncation_banner_falls_back_to_generic_hint_when_response_omits_it(self):
-        """Defensive fallback for a response shape this build has never
-        seen (e.g. an older server) — the banner must still say SOMETHING
-        actionable, never blank."""
-        result = _run(
-            """
-            spConnId = "conn-1";
-            document.getElementById("spw-search-q").value = "ab";
-            document.getElementById("spw-search-mode").value = "prefix";
-            _nextSearchResponse = { matches: [], visited: 20000, truncated: true };
-            spRunSearch();
-            await _settle();
-            const truncEl = document.getElementById("spw-search-truncated");
-            process.stdout.write(JSON.stringify({ text: truncEl.textContent }));
-            """
-        )
-        assert "20000" in result["text"]
-        assert len(result["text"]) > len("Stopped after 20000 folder(s) visited. ")
-
     def test_skipped_sites_and_folders_are_reported_quietly_alongside_matches(self):
         """A site/folder this app registration cannot read (TCRD-240 skip
         hardening) must be visible to the admin, distinct from a real error
@@ -652,21 +286,6 @@ class TestSharePointWizardStep2Behavior:
         # A permission gap is not a cap-truncated walk.
         assert result["truncatedShown"] is False
         assert "Open Site / Docs / Contracts" in result["resultsHtml"]
-
-    def test_skipped_notice_is_absent_when_nothing_was_skipped(self):
-        result = _run(
-            """
-            spConnId = "conn-1";
-            document.getElementById("spw-search-q").value = "contract";
-            document.getElementById("spw-search-mode").value = "contains";
-            _nextSearchResponse = { matches: [], visited: 3, truncated: false, skipped: [] };
-            spRunSearch();
-            await _settle();
-            const skipEl = document.getElementById("spw-search-skipped");
-            process.stdout.write(JSON.stringify({ skippedShown: skipEl.style.display === "block" }));
-            """
-        )
-        assert result["skippedShown"] is False
 
 
 class TestSavedSiteScopeVisibleOnReopen:
@@ -921,27 +540,6 @@ class TestSavedScopesPanel:
         # ADDITION, not a replacement for that honesty.
         assert "01ABCDEF123" not in result["treeHtml"]
 
-    def test_hidden_when_the_connection_has_no_saved_scopes(self):
-        result = _run(
-            """
-            spConnId = "conn-1";
-            global.fetch = async (url) => {
-              if (String(url).indexOf("/scopes") !== -1) {
-                return { ok: true, status: 200, json: async () => ({ items: [] }) };
-              }
-              return { ok: true, status: 200, json: async () => ({ level: "sites", items: [] }) };
-            };
-            spLoadScopesThenTree();
-            await _settle();
-            process.stdout.write(JSON.stringify({
-              shown: document.getElementById("spw-saved-scopes").style.display === "block",
-              html: document.getElementById("spw-saved-scopes").innerHTML,
-            }));
-            """
-        )
-        assert result["shown"] is False
-        assert result["html"] == ""
-
     def test_toggling_the_saved_anonymize_checkbox_confirms_without_group_ids(self):
         """Same idempotent path the tree's own anonymize checkbox uses
         (`spConfirmScope`, source_scope_id-keyed) — and the same contract:
@@ -1070,30 +668,6 @@ class TestReconfirmRoundTripsAlwaysPersistedFields:
         assert body["drive_id"] == "b!existingDriveId"
         assert body["access_mode"] == "manual"
 
-    def test_a_brand_new_scope_omits_drive_id_and_access_mode(self):
-        """A first-time pick has no prior state to round-trip — the
-        server's own defaults (manual/null/false) still apply, exactly as
-        before this fix."""
-        result = _run(
-            """
-            spConnId = "conn-1";
-            spScopes = {};
-
-            global.fetch = async (url, opts) => {
-              _fetchCalls.push({ url: String(url), opts });
-              return { ok: true, status: 201, json: async () => JSON.parse(opts.body) };
-            };
-
-            spConfirmScope("new-item-id", "Site / Docs / New Folder", false);
-            await _settle();
-            process.stdout.write(JSON.stringify({ call: _fetchCalls[_fetchCalls.length - 1] }));
-            """
-        )
-        body = json.loads(result["call"]["opts"]["body"])
-        assert "drive_id" not in body
-        assert "access_mode" not in body
-        assert "include_excluded_subtrees" not in body
-
 
 #: Enough of a DOM for the step-1 code paths the other harness blocks never
 #: reach: `openSpWizard` writes `document.body.style`, and `spEnableStep`
@@ -1169,23 +743,6 @@ class TestStep1ShowsTheBoundConnection:
         # "Continue an existing connection" asks a question this drawer
         # already answered by being opened from that connection.
         assert result["pickerShown"] is False
-
-    def test_new_connection_flow_is_untouched(self):
-        result = _run(
-            _STEP1_DOM
-            + """
-            openSpWizard();
-            await _settle();
-            process.stdout.write(JSON.stringify(step1State()));
-            """
-        )
-        assert result["name"] == ""
-        assert result["tenant"] == ""
-        assert result["client"] == ""
-        assert result["nameReadOnly"] is False
-        assert result["credentialShown"] is True
-        assert result["connectBtnShown"] is True
-        assert result["pickerShown"] is True
 
     def test_bound_continue_to_scope_uses_the_bound_connection(self):
         """The picker is hidden while bound, so its value is whatever the
@@ -1342,48 +899,6 @@ class TestManualSitePersistence:
         )
         assert result["manualSites"]["contoso.sharepoint.com,aaa,bbb"]["name"] == "Live Name"
 
-    def test_a_manual_unconfirmed_site_shows_a_forget_control(self):
-        result = _run(
-            """
-            spItems = [{ id: "s1", name: "Manual Site" }];
-            spScopes = {};
-            spManualSites = { s1: { id: "s1", name: "Manual Site" } };
-            spRenderTree("sites");
-            process.stdout.write(JSON.stringify({ html: document.getElementById("spw-tree").innerHTML }));
-            """
-        )
-        assert 'data-spw-unlink="s1"' in result["html"]
-
-    def test_a_confirmed_scope_never_shows_the_forget_control(self):
-        """A confirmed scope already has its own removal path — unticking
-        the checkbox — so offering a second one here would only be
-        confusing about which one an admin just used."""
-        result = _run(
-            """
-            spItems = [{ id: "s1", name: "Confirmed Site" }];
-            spScopes = { s1: { source_scope_id: "s1", display_path: "Confirmed Site", anonymize: false,
-                               collection: { id: "c1", slug: "confirmed-site", name: "Confirmed Site" } } };
-            spManualSites = { s1: { id: "s1", name: "Confirmed Site" } };
-            spRenderTree("sites");
-            process.stdout.write(JSON.stringify({ html: document.getElementById("spw-tree").innerHTML }));
-            """
-        )
-        assert 'data-spw-unlink="s1"' not in result["html"]
-
-    def test_the_forget_control_is_never_shown_below_the_sites_level(self):
-        result = _run(
-            """
-            spItems = [{ id: "f1", name: "Folder", is_folder: true, child_count: 0 }];
-            spScopes = {};
-            spManualSites = { f1: { id: "f1", name: "Folder" } };
-            spLevel = { site_id: "s1", drive_id: "d1", item_id: null };
-            spCrumbs = [];
-            spRenderTree("items");
-            process.stdout.write(JSON.stringify({ html: document.getElementById("spw-tree").innerHTML }));
-            """
-        )
-        assert "data-spw-unlink" not in result["html"]
-
     def test_clicking_forget_deletes_and_removes_the_row(self):
         result = _run(
             """
@@ -1415,137 +930,10 @@ class TestManualSitePersistence:
         assert result["items"] == []
 
 
-class TestUniquePermissionsBadgeUI:
-    """ADVISORY-ONLY badge (Decision #2) rendered by the SHIPPED
-    `spRenderTree` — present only for a bare `true`, absent for `false` AND
-    for "unknown" (unset/`null`) alike, since a probe failure must never
-    read as a reassurance."""
-
-    def test_badge_present_only_for_true_absent_for_false_and_unknown(self):
-        result = _run(
-            """
-            spItems = [
-              { id: "f1", name: "Legal", is_folder: true, child_count: 0 },
-              { id: "f2", name: "Ordinary", is_folder: true, child_count: 0 },
-              { id: "f3", name: "NeverProbed", is_folder: true, child_count: 0 },
-            ];
-            spLevel = { site_id: "s1", drive_id: "d1", item_id: null };
-            spCrumbs = [];
-            spScopes = {};
-            spUniquePerms = { f1: true, f2: false };
-            // f3 deliberately absent from spUniquePerms — the "never even
-            // attempted" unknown, distinct from f2's explicit `false`.
-
-            spRenderTree("items");
-            const html = document.getElementById("spw-tree").innerHTML;
-            process.stdout.write(JSON.stringify({ html }));
-            """
-        )
-        html = result["html"]
-        row_f1 = html[html.index('data-spw-item="f1"') : html.index('data-spw-item="f2"')]
-        row_f2 = html[html.index('data-spw-item="f2"') : html.index('data-spw-item="f3"')]
-        row_f3 = html[html.index('data-spw-item="f3"') :]
-        assert "sp-badge--unique-perms" in row_f1
-        assert "unique permissions" in row_f1
-        # Honesty requirement: the badge text never claims enforcement.
-        assert "enforce" not in row_f1.lower()
-        assert "sp-badge--unique-perms" not in row_f2
-        assert "sp-badge--unique-perms" not in row_f3
-
-    def test_badge_tooltip_text_is_advisory_not_an_enforcement_claim(self):
-        result = _run(
-            """
-            spItems = [{ id: "f1", name: "Legal", is_folder: true, child_count: 0 }];
-            spLevel = { site_id: "s1", drive_id: "d1", item_id: null };
-            spCrumbs = [];
-            spScopes = {};
-            spUniquePerms = { f1: true };
-            spRenderTree("items");
-            process.stdout.write(JSON.stringify({ html: document.getElementById("spw-tree").innerHTML }));
-            """
-        )
-        html = result["html"]
-        assert "people who can't open it there may still see its content once this scope is shared here" in html
-
-
-class TestSharePointWizardStep3AdvisorySummary:
-    """The share step's one-line advisory summary — shown only when at
-    least one confirmed scope was flagged `true` while browsing THIS
-    session (spUniquePerms); silent otherwise. Runs the shipped
-    `spRenderShare` for real."""
-
-    def test_summary_shown_when_a_selected_scope_was_flagged(self):
-        result = _run(
-            """
-            spGroups = [];
-            spPendingGroups = {};
-            spUniquePerms = { "drive:legal": true };
-            const items = [
-              { source_scope_id: "drive:legal", display_path: "Legal", anonymize: false,
-                anonymization_declared: false, collection: { id: "c1", slug: "legal", name: "Legal" },
-                group_ids: [], no_group_warning: true },
-            ];
-            spRenderShare(items);
-            process.stdout.write(JSON.stringify({ html: document.getElementById("spw-share-rows").innerHTML }));
-            """
-        )
-        html = result["html"]
-        assert "apg-strip--warn" in html
-        assert "unique permissions in the source" in html
-        assert "does not read or enforce" in html
-
-    def test_summary_absent_when_no_selected_scope_was_flagged(self):
-        result = _run(
-            """
-            spGroups = [];
-            spPendingGroups = {};
-            spUniquePerms = {};
-            const items = [
-              { source_scope_id: "drive:ordinary", display_path: "Ordinary", anonymize: false,
-                anonymization_declared: false, collection: { id: "c2", slug: "ordinary", name: "Ordinary" },
-                group_ids: [], no_group_warning: true },
-            ];
-            spRenderShare(items);
-            process.stdout.write(JSON.stringify({ html: document.getElementById("spw-share-rows").innerHTML }));
-            """
-        )
-        assert "apg-strip--warn" not in result["html"]
-
-    def test_summary_counts_only_flagged_scopes_not_all_selected(self):
-        result = _run(
-            """
-            spGroups = [];
-            spPendingGroups = {};
-            spUniquePerms = { "drive:legal": true, "drive:ordinary": false };
-            const items = [
-              { source_scope_id: "drive:legal", display_path: "Legal", anonymize: false,
-                anonymization_declared: false, collection: { id: "c1", slug: "legal", name: "Legal" },
-                group_ids: [], no_group_warning: true },
-              { source_scope_id: "drive:ordinary", display_path: "Ordinary", anonymize: false,
-                anonymization_declared: false, collection: { id: "c2", slug: "ordinary", name: "Ordinary" },
-                group_ids: [], no_group_warning: true },
-            ];
-            spRenderShare(items);
-            process.stdout.write(JSON.stringify({ html: document.getElementById("spw-share-rows").innerHTML }));
-            """
-        )
-        html = result["html"]
-        assert "1 of your selected scope" in html
-
-
 class TestCertificateFileUploadMarkup:
     """A real file picker next to the PEM textarea — pasting a multiline PEM
     is error-prone, and admins have the material as files. Both credential
     surfaces get one: wizard step 1 and the source card's rotate row."""
-
-    def test_wizard_has_a_hidden_multi_file_input_and_a_button(self, seeded_app):
-        body = _page(seeded_app)
-        assert 'id="spw-cert-file"' in body
-        tag = body.split('id="spw-cert-file"', 1)[1][:250]
-        assert 'type="file"' in body.split('id="spw-cert-file"', 1)[0][-250:] + tag
-        assert "multiple" in tag
-        assert ".pem" in tag
-        assert "Upload PEM file" in body
 
     def test_card_rotate_row_has_the_same_picker(self, seeded_app):
         # The card is a JS template literal — in the shipped PAGE SCRIPT
@@ -1560,71 +948,6 @@ class TestCertificateFileUploadMarkup:
         assert "ds-sp-cert-file-" in page_js
         card_js = page_js.split("ds-sp-cert-row-", 1)[1]
         assert "spCertFilePicked(" in card_js
-
-
-class TestPemFormatCheckAndFilePick:
-    """The SHIPPED client-side format check + file-pick handler under node.
-    Advisory only — the PUT endpoint's `validate_certificate_material` stays
-    the authority — but it answers before any network call."""
-
-    def test_format_check_verdicts(self):
-        cases = _run(
-            """
-            process.stdout.write(JSON.stringify({
-              ok: spPemFormatCheck("-----BEGIN CERTIFICATE-----\\nA\\n-----END CERTIFICATE-----\\n-----BEGIN PRIVATE KEY-----\\nB\\n-----END PRIVATE KEY-----"),
-              missing_key: spPemFormatCheck("-----BEGIN CERTIFICATE-----\\nA\\n-----END CERTIFICATE-----"),
-              missing_cert: spPemFormatCheck("-----BEGIN RSA PRIVATE KEY-----\\nB\\n-----END RSA PRIVATE KEY-----"),
-              garbage: spPemFormatCheck("hello"),
-              encrypted: spPemFormatCheck("-----BEGIN CERTIFICATE-----\\nA\\n-----END CERTIFICATE-----\\n-----BEGIN ENCRYPTED PRIVATE KEY-----\\nB\\n-----END ENCRYPTED PRIVATE KEY-----"),
-            }));
-            """
-        )
-        assert cases["ok"]["ok"] is True
-        assert cases["missing_key"]["ok"] is False
-        assert "PRIVATE KEY" in cases["missing_key"]["message"]
-        assert cases["missing_cert"]["ok"] is False
-        assert "CERTIFICATE" in cases["missing_cert"]["message"]
-        assert cases["garbage"]["ok"] is False
-        assert cases["encrypted"]["ok"] is False
-        assert "unencrypted" in cases["encrypted"]["message"]
-
-    def test_file_pick_concatenates_files_and_fills_the_textarea(self):
-        result = _run(
-            """
-            const input = { files: [
-              { text: async () => "-----BEGIN CERTIFICATE-----\\nA\\n-----END CERTIFICATE-----" },
-              { text: async () => "-----BEGIN PRIVATE KEY-----\\nB\\n-----END PRIVATE KEY-----" },
-            ] };
-            await spCertFilePicked(input, "spw-cert-pem", "spw-cert-status");
-            process.stdout.write(JSON.stringify({
-              value: el("spw-cert-pem").value,
-              status: el("spw-cert-status").textContent,
-              display: el("spw-cert-status").style.display,
-            }));
-            """
-        )
-        assert "BEGIN CERTIFICATE" in result["value"]
-        assert "BEGIN PRIVATE KEY" in result["value"]
-        assert result["display"] != "none"
-        assert "found" in result["status"]
-
-    def test_file_pick_with_only_the_certificate_names_the_missing_key(self):
-        result = _run(
-            """
-            const input = { files: [
-              { text: async () => "-----BEGIN CERTIFICATE-----\\nA\\n-----END CERTIFICATE-----" },
-            ] };
-            await spCertFilePicked(input, "spw-cert-pem", "spw-cert-status");
-            process.stdout.write(JSON.stringify({
-              value: el("spw-cert-pem").value,
-              status: el("spw-cert-status").textContent,
-            }));
-            """
-        )
-        # The textarea still shows what was read — the admin can add the key
-        # file with a second pick; the status names what is missing.
-        assert "BEGIN CERTIFICATE" in result["value"]
-        assert "PRIVATE KEY" in result["status"]
 
 
 class TestClientSecretWizardOption:

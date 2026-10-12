@@ -1,0 +1,11 @@
+{
+  "path": "/login",
+  "status": {
+    "state": "jinja"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "LOCAL_DEV_MODE=1 seeds an authenticated admin session, so /login bounces to the post-login target and never renders. Unblocked only by a signed-out gate server — the same dev-mode session every other page depends on. /login/email and /login/password do render and are gated directly."
+  }
+}

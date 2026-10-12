@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from 'react'
 import { ToggleGroup } from '@keboola/design'
+import { ListFilter, Plus } from '@keboola/design/icons'
+import { ToolbarButton } from './ToolbarButton'
 import {
   applyFacets,
   appliedCount,
@@ -20,6 +22,7 @@ import {
   type FacetMatch,
   type FacetSelection,
 } from './facets'
+import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 
 export interface FacetMenu {
   open: boolean
@@ -68,7 +71,7 @@ export interface FacetFilterProps<T> {
   /** Shared with `FacetChips` via `useFacetMenu`; the menu keeps its own otherwise. */
   menu?: FacetMenu
   counts?: boolean
-  trigger?: 'filter' | 'add'
+  trigger?: 'filter' | 'add' | 'icon'
 }
 
 interface Box {
@@ -149,9 +152,6 @@ function clampMenu(menu: HTMLElement | null, cssMax: { current: number | null })
   menu.style.maxHeight = h === null ? '' : `${h}px`
 }
 
-// Past this many options a category grows its own search field.
-const CAT_SEARCH_MIN = 10
-
 interface CatOptionsProps {
   label: string
   match?: FacetMatch
@@ -166,10 +166,6 @@ interface CatOptionsProps {
   onFilter: () => void
 }
 
-/** One category's options — with `setupCatSearch`'s field when there are
-    more than ten. The field narrows the OPTIONS, never the rows; a miss is
-    `fbar-menu__opt--miss`, as in the legacy script. Escape with a query
-    clears it rather than closing the menu. */
 function CatOptions({
   label,
   match,
@@ -183,9 +179,9 @@ function CatOptions({
   onFilter,
 }: CatOptionsProps) {
   const [q, setQ] = useState('')
-  const needle = q.trim().toLowerCase()
-  const searchable = options.length > CAT_SEARCH_MIN
-  const hit = (v: string) => !needle || v.toLowerCase().trim().includes(needle)
+  const needle = q.trim()
+  const searchable = options.length > QUICK_FILTER_THRESHOLD
+  const hit = (v: string) => matchesAllTerms(v, needle)
   const shown = options.filter(hit).length
 
   useLayoutEffect(() => {
@@ -299,7 +295,12 @@ export function FacetFilter<T>({
   trigger = 'filter',
 }: FacetFilterProps<T>) {
   const own = useFacetMenu()
-  const { open, setOpen, openCat, setOpenCat, single } = menu ?? own
+  const { open, setOpen, openCat, setOpenCat, single, openAt } = menu ?? own
+  const onlyFacet = facets.length === 1 ? facets[0] : undefined
+  const toggleMenu = () => {
+    if (open || !onlyFacet) setOpen(!open)
+    else openAt(onlyFacet.key)
+  }
   const root = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const menuEl = useRef<HTMLDivElement>(null)
@@ -431,53 +432,44 @@ export function FacetFilter<T>({
   return (
     <div className="fbar-filter" ref={root}>
       {trigger === 'add' ? (
-        <button
+        <ToolbarButton
           ref={button}
-          type="button"
-          className={n > 0 ? 'fbar-filter__add fbar-filter__add--icon' : 'fbar-filter__add'}
+          iconOnly={n > 0}
+          icon={<Plus aria-hidden size={16} />}
           aria-haspopup="true"
           aria-expanded={open}
           aria-label={n > 0 ? 'Add filter' : undefined}
           title={n > 0 ? 'Add filter' : undefined}
-          onClick={() => setOpen(!open)}
+          active={n > 0}
+          onClick={toggleMenu}
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <path d="M12 5v14M5 12h14" />
-          </svg>
           {n > 0 ? null : 'Add filter'}
-        </button>
-      ) : (
-        <button
+        </ToolbarButton>
+      ) : trigger === 'icon' ? (
+        <ToolbarButton
           ref={button}
-          type="button"
-          className={n > 0 ? 'fbar-filter__btn is-active' : 'fbar-filter__btn'}
+          iconOnly
+          icon={<ListFilter aria-hidden size={16} />}
           aria-haspopup="true"
           aria-expanded={open}
-          onClick={() => setOpen(!open)}
+          aria-label={n > 0 ? `Filter, ${n} applied` : 'Filter'}
+          title="Filter"
+          active={n > 0}
+          onClick={toggleMenu}
+        />
+      ) : (
+        <ToolbarButton
+          ref={button}
+          icon={<ListFilter aria-hidden size={16} />}
+          aria-haspopup="true"
+          aria-expanded={open}
+          aria-label={n > 0 ? `Filter, ${n} applied` : undefined}
+          active={n > 0}
+          count={n}
+          onClick={toggleMenu}
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M4 5h16M7 12h10M10 19h4" />
-          </svg>
-          Filter{' '}
-          <span className="fbar-filter__n" hidden={n === 0}>
-            {n}
-          </span>
-        </button>
+          Filter
+        </ToolbarButton>
       )}
       {open && (
         <div

@@ -33,13 +33,26 @@
    inlined here. What stays in the <style> below is this page's own: the
    agent LIST (cards, bands, template picker) and its page head. #}
 <link rel="stylesheet" href="{{ static_url('css/builder.css') }}">
+{# The readable body of an approval card — shared with /chat. #}
+<link rel="stylesheet" href="{{ static_url('css/approval_preview.css') }}">
 {# `.msg-body` markdown typography, shared with /chat. #}
 <link rel="stylesheet" href="{{ static_url('css/markdown.css') }}">
 {# The Library's faceted filter, unmodified — the picker's pool is the same
    kind of thing the Library lists, and a second filter idiom in one product is
    one too many. See the FilterToolbar.init call in the script below. #}
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/share_dialog.css') }}">
 <style>
+  .ag-build-menu { display: inline-flex; }
+  .ag-build-menu .chat-rowmenu-btn { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; padding: 0; opacity: 1; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface); color: var(--ds-text-secondary); cursor: pointer; }
+  .ag-build-menu .chat-rowmenu-btn svg { width: 16px; height: 16px; }
+  .ag-build-menu .chat-rowmenu-btn:hover, .ag-build-menu .chat-rowmenu-btn[aria-expanded="true"] { background: var(--ds-surface-dim); color: var(--ds-text-primary); }
+  .ag-share-btn { display: inline-flex; align-items: center; gap: 6px; }
+  .ag-share-btn .ui-ico { flex: 0 0 auto; }
+  .ag-share-chip { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; border-radius: var(--ds-radius-pill); background: var(--ds-surface-sunken); color: var(--ds-text-secondary); font-size: 11.5px; font-weight: 600; line-height: 18px; vertical-align: middle; }
+  .ag-share-chip--shared { color: var(--ds-text-primary); }
+  .ag-share-chip--waiting { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
+  .ag-share-chip--declined { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
   /* Non-interactive group heading inside the skill picker's branded menu —
      mirrors the native <optgroup label> the select itself still carries
      (ds_dropdown.js's item-scan is `[role="menuitemradio"]`, so a
@@ -68,7 +81,7 @@
   .ag-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
   /* Every card opens the builder, ready or draft, so there is one hover
      treatment (on `.ag-card` below) rather than a state-dependent one. */
-  .ag-card { position: relative; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; cursor: pointer; transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), box-shadow var(--ds-motion-fast) var(--ds-ease-standard); }
+  .ag-card { position: relative; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; cursor: pointer; transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), box-shadow var(--ds-motion-fast) var(--ds-ease-standard); }
   .ag-card:hover { border-color: var(--ds-primary); box-shadow: var(--ds-shadow-md); }
   .ag-card-top { display: flex; align-items: flex-start; gap: 11px; }
   /* The name block is the mark's height whether or not it has a meta line
@@ -123,19 +136,21 @@
   .ag-card-side, .ag-card-attn, .ag-card-foot { position: relative; z-index: 1; pointer-events: none; }
   .ag-card-attn, .ag-card-side :is(a, button), .ag-card-foot :is(a, button), .ag-card-foot [data-tip] { pointer-events: auto; }
   .ag-card-role { font-size: 13px; color: var(--ds-text-secondary); line-height: 1.5; min-height: 39px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .ag-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--ds-border); padding-top: 11px; margin-top: auto; }
-  .ag-card-count { min-width: 0; }
-  .ag-facts { display: inline-flex; align-items: center; gap: 12px; min-width: 0; }
-  .ag-fact { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--ds-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .ag-card-foot { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 8px; box-sizing: border-box; height: 44px; border-top: 1px solid var(--ds-border); padding-top: 11px; margin-top: auto; }
+  .ag-card-foot > :last-child { flex: 0 0 auto; margin-left: auto; }
+  .ag-facts { display: flex; flex-wrap: nowrap; align-items: center; gap: 12px; min-width: 0; overflow: hidden; padding: 4px 6px; margin: -4px -6px; }
+  .ag-fact { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 500; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: auto; }
   .ag-fact .ui-ico { width: 14px; height: 14px; color: var(--ds-text-muted); flex: 0 0 auto; }
-  /* Visible, muted: a zero says "nothing yet", and an absent slot would say
-     "this card is missing something". */
-  .ag-fact.is-zero { color: var(--ds-text-muted); font-weight: 500; opacity: 0.6; }
-  .ag-chat-arrow { margin-left: 4px; font-weight: 500; }
+  .ag-share-slot { display: inline-flex; align-items: center; gap: 4px; }
+  .ag-share-status { display: inline-flex; align-items: center; gap: 12px; flex: 0 0 auto; border: 0; background: none; padding: 4px 6px; margin: -4px -6px; border-radius: 6px; font: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.2; white-space: nowrap; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; cursor: pointer; pointer-events: auto; }
+  .ag-share-status .ui-ico { width: 14px; height: 14px; flex: 0 0 auto; }
+  .ag-share-status:hover, .ag-share-status:focus-visible { background: var(--ds-surface-sunken); }
+  .ag-share-status--waiting { color: var(--ds-accent-warn-ink); }
+  .ag-share-status--declined { color: var(--ds-accent-danger-ink); }
   .ag-card-attn { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12.5px; font-weight: 600; color: var(--ds-text-secondary); text-decoration: none; }
   .ag-card-attn:hover, .ag-card-attn:focus-visible { color: var(--ds-text-primary); text-decoration: underline; }
   .ag-card-attn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ds-primary); flex: 0 0 auto; }
-  .ag-card-acts { display: flex; align-items: center; gap: 4px; }
+  .ag-card-acts { display: flex; align-items: center; gap: 6px; min-width: 0; }
   /* The primary action on a card — an agent you cannot talk to is a form you
      filled in. Anchor, not a button: it is a navigation, and the card's own
      click handler opens the builder, so this must not inherit that. */
@@ -145,6 +160,11 @@
      control rather than two. */
   button.ag-chat { border: 0; background: none; font-family: inherit; line-height: inherit; cursor: pointer; }
   .ag-chat:hover { background: var(--ds-primary-light); }
+  /* In a card footer the action is a real secondary button (cc-btn), not a
+     text link: icon + label, 30px tall so the footer stays one line. */
+  .ag-chat.cc-btn { height: 30px; padding: 0 12px; gap: 6px; font-size: 13px; color: var(--ds-text-primary); border: 1px solid var(--ds-border); background: var(--ds-surface); }
+  .ag-chat.cc-btn:hover { background: var(--ds-surface-dim); }
+  .ag-chat.cc-btn .ui-ico { width: 14px; height: 14px; color: var(--ds-text-muted); }
   .ag-del { border: none; background: none; color: var(--ds-text-muted); cursor: pointer; font-size: 13px; padding: 2px 6px; border-radius: 8px; font-family: inherit; }
   .ag-sch-history { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
   .ag-sch-history:hover, .ag-sch-history:focus-visible { text-decoration: underline; }
@@ -169,12 +189,12 @@
      backdrop); matching the neighbours rather than inventing a token that
      would need a value in all three themes for one dialog's sake. */
   .ag-tpl-back { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 60; }
-  .ag-tpl-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; padding: 20px; width: min(520px, 100%); max-height: 80vh; overflow: auto; }
+  .ag-tpl-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); padding: 20px; width: min(520px, 100%); max-height: 80vh; overflow: auto; }
   .ag-tpl-card h3 { margin: 0 0 4px; font-size: 16px; color: var(--ds-text-primary); }
   .ag-tpl-lede { margin: 0 0 14px; font-size: 13px; color: var(--ds-text-secondary); }
   .ag-tpl-list { display: flex; flex-direction: column; gap: 8px; }
   .ag-tpl-row { text-align: left; border: 1px solid var(--ds-border); background: var(--ds-surface-sunken); border-radius: 10px; padding: 11px 13px; cursor: pointer; font-family: inherit; display: flex; flex-direction: column; gap: 3px; }
-  .ag-tpl-row:hover { border-color: var(--ds-primary); background: var(--ds-primary-light); }
+  .ag-tpl-row:hover { border-color: var(--ds-primary); background: var(--ds-state-hover); }
   .ag-tpl-name { font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
   .ag-tpl-desc { font-size: 12px; color: var(--ds-text-muted); }
   .ag-tpl-foot { display: flex; gap: 10px; align-items: center; margin-top: 16px; }
@@ -256,7 +276,51 @@
   .aa-kv--block { flex-direction: column; gap: 4px; }
   .aa-pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--ds-font-mono); font-size: 12px; color: var(--ds-text-primary); max-height: 220px; overflow: auto; }
   .aa-offscreen { position: fixed; left: -9999px; top: 0; }
+  .ag-card-warnrow { display: flex; flex-wrap: wrap; gap: 6px; position: relative; z-index: 1; pointer-events: none; }
+  .ag-warn-chip { display: inline-block; max-width: 100%; padding: 0 8px; border-radius: var(--ds-radius-pill); background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border: 1px solid var(--ds-accent-warn-line); font-size: 11.5px; font-weight: 600; line-height: 18px; }
+  .ag-abt { max-width: 760px; margin: 0 auto; padding: 4px 28px 48px; display: flex; flex-direction: column; gap: 16px; }
+  body.ag-building .ag-abt { padding-top: 18px; }
+  .ag-abt-via { margin: 0; font-size: 14px; color: var(--ds-text-primary); }
+  .ag-abt-who { margin: -10px 0 0; }
+  .ag-abt-muted { color: var(--ds-text-muted); font-size: 13px; }
+  .ag-abt-p { margin: 0 0 6px; font-size: 14px; color: var(--ds-text-secondary); line-height: 1.5; overflow-wrap: anywhere; }
+  p.ag-abt-muted { margin: 0; }
+  #ag-abt-reach { display: flex; flex-direction: column; gap: 16px; }
+  .ag-abt-sec { border-top: 1px solid var(--ds-border); padding-top: 14px; }
+  .ag-abt-h { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
+  .ag-abt-reach { display: flex; flex-direction: column; gap: 10px; }
+  .ag-abt-reach-row { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; font-size: 13.5px; color: var(--ds-text-primary); }
+  .ag-abt-reach-k { font-weight: 600; color: var(--ds-text-secondary); }
+  .ag-abt-reach-v { overflow-wrap: anywhere; line-height: 1.5; }
+  .ag-abt-callout { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border: 1px solid var(--ds-accent-warn-line); border-radius: 10px; padding: 10px 14px; font-size: 13.5px; line-height: 1.45; }
+  .ag-abt-callout-t { font-weight: 600; }
+  .ag-abt-callout-b { margin-top: 2px; }
+  .ag-status--paused { background: var(--ds-surface-dim); color: var(--ds-text-muted); }
+  .ag-paused-label { font-size: 13px; font-weight: 600; color: var(--ds-text-muted); padding: 2px 8px; }
+  .ag-abt-callout[data-ag-abt-callout="deactivated"] { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); border-color: var(--ds-accent-info-line, var(--ds-accent-info-bg)); }
+  ul.ag-abt-callout-b { margin: 6px 0 0; padding-left: 18px; }
+  .ag-abt-details { border-top: 1px solid var(--ds-border); padding-top: 14px; }
+  .ag-abt-details summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
+  .ag-abt-instr { margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: 13px; line-height: 1.55; color: var(--ds-text-muted); background: none; border: 0; border-left: 3px solid var(--ds-border); border-radius: 0; padding: 2px 0 2px 14px; }
+  body.ag-building .ag-abt-wrap .ag-build-head { max-width: 760px; margin: 0 auto; padding: 14px 28px; }
+  .ag-abt-titlerow { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .ag-abt-titlerow h2 { min-width: 0; }
+  .ag-abt-titlerow .ag-status { flex: 0 0 auto; }
+  .ag-abt-wrap .cc-btn:disabled { opacity: 1; cursor: not-allowed; background: var(--ds-surface-sunken); border-color: var(--ds-border); color: var(--ds-text-disabled); }
+  .ag-abt-wrap .cc-btn:disabled:hover { background: var(--ds-surface-sunken); }
+  body.ag-building:has(.ag-abt-wrap) { background: var(--ds-surface); }
+  .ag-abt-pv { height: 520px; max-height: 70vh; border: 1px solid var(--ds-border); border-radius: 14px; overflow: hidden; background: var(--ds-surface); }
+  @media (max-width: 600px) {
+    .ag-abt { padding: 12px 16px 40px; }
+    .ag-abt-reach-row { grid-template-columns: 1fr; gap: 2px; }
+    body.ag-building .ag-build-head, body.ag-building .ag-abt-wrap .ag-build-head { padding: 12px 16px; }
+    .ag-abt-wrap .ag-build-head > div:nth-child(2) { order: 3; flex: 1 1 100% !important; }
+    .ag-abt-wrap .ag-build-head h2 { white-space: normal; }
+    .ag-abt-wrap .ag-build-actions { margin-left: auto; }
+  }
 </style>
+<link rel="stylesheet" href="{{ static_url('css/voice_call.css') }}">
+<script src="{{ static_url('js/voice_call.js') }}"></script>
 {% endblock %}
 
 {% block page_head %}
@@ -299,8 +363,8 @@
                  'Web chat is switched on per group by an admin, and none of your groups has it — the Chat button on each card will answer “no access” until one does. Ask an admin to add you to a group that has chat.',
                  label='Chat access') }}
   {% else %}
-  {{ page_notice('Chat is not running on this instance',
-                 'Agents can be built and shared, but nobody can talk to one here until an admin turns web chat on and it starts cleanly.',
+  {{ page_notice('Web chat is off on this instance',
+                 'Nobody can talk to agents here until an admin turns it on.',
                  label='Chat access') }}
   {% endif %}
 {% endif %}
@@ -320,7 +384,8 @@
 {% if wallet_spending is defined and wallet_spending %}<script type="application/json" id="ag-wallet-data">{{ wallet_spending | tojson }}</script>{% endif %}
 <script type="application/json" id="ag-limits-data">{{ (daily_spend_limit if daily_spend_limit is defined else none) | tojson }}</script>
 
-<script type="application/json" id="ag-viewer">{{ {'is_admin': (true if (session and session.user and session.user.is_admin) else false)} | tojson }}</script>
+<script type="application/json" id="ag-voice-config">{{ {'available': (voice_state.available if voice_state is defined and voice_state else false), 'ready': (voice_state.ready if voice_state is defined and voice_state else false), 'worklet_url': static_url('js/voice_worklet.js')} | tojson }}</script>
+<script type="application/json" id="ag-viewer">{{ {'is_admin': (true if (session and session.user and session.user.is_admin) else false), 'chat_enabled': (true if chat_enabled else false), 'can_chat': (true if can_chat_here else false)} | tojson }}</script>
 
 <div id="ag-list-view"></div>
 <div id="ag-builder-view" hidden></div>
@@ -339,6 +404,9 @@
 {# The one markdown sanitizer (AgnesMarkdown) — classic, after marked and
    before the shell, which renders assistant rows through it. #}
 <script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
+{# The readable approval-card body, shared with /chat — before the shell,
+   whose approval card draws through it. #}
+<script src="{{ static_url('js/components/approval_preview.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script src="{{ static_url('js/components/builder_preview.js') }}"></script>
 <script src="{{ static_url('js/components/agent_boundaries.js') }}"></script>
@@ -346,11 +414,14 @@
    design) — sync for the same reason as builder_shell.js. #}
 <script src="{{ static_url('js/agents_autonomy.js') }}"></script>
 <script src="{{ static_url('js/agents_spending.js') }}"></script>
+<script src="{{ static_url('js/agents_voice.js') }}"></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
 {# The card's "⋮" is the same row menu the chat list and the Activity table
    use — one component, so Delete sits behind the same control everywhere. #}
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
+<script src="{{ static_url('js/components/share_dialog.js') }}" defer></script>
+{{ spa_island_tags('src/islands/share-dialog/main.tsx') }}
 <script>
 (function () {
   'use strict';
@@ -382,7 +453,10 @@
   var pluginsErr = false;
   var connSources = null;
   var connErr = false;
-  var IS_ADMIN = !!(JSON.parse(document.getElementById('ag-viewer').textContent || '{}').is_admin);
+  var VIEWER = JSON.parse(document.getElementById('ag-viewer').textContent || '{}');
+  var IS_ADMIN = !!VIEWER.is_admin;
+  var CHAT_ENABLED = VIEWER.chat_enabled !== false;
+  var CAN_CHAT = VIEWER.can_chat !== false;
   var query = { knowledge: '', capabilities: '' };  // picker search text
   var picker = null;            // null | 'knowledge' | 'capabilities' — open picker modal
 
@@ -479,7 +553,7 @@
   /* Commit the working copy. Resolves with the server's row (or null on
      failure) — callers that need the agent to be live server-side before
      doing something else (Preview) wait on it. */
-  function saveAgent() {
+  function saveAgent(saveOpts) {
     var a = current();
     if (!a || !a.id) return Promise.resolve(null);
     /* What this request sends, taken now: an edit typed while the PUT is in
@@ -513,7 +587,13 @@
       // saves immediately — refresh `a.card` from the server's own response
       // too, or statusPill/the Ready-Drafts split (which read `a.card.status`)
       // would keep showing the PRE-toggle state until the next full reload.
-      if (updated && updated.card) a.card = updated.card;
+      // `sharing` rides only on the owner's own card; a response without it
+      // must not wipe what the card already knew (SA-09).
+      if (updated && updated.card) {
+        var prevSharing = a.card && a.card.sharing;
+        a.card = updated.card;
+        if (!a.card.sharing && prevSharing) a.card.sharing = prevSharing;
+      }
       // Saving is what turns a placeholder into an agent the owner owns:
       // from here on, leaving no longer throws it away.
       isNewAgent = false;
@@ -523,6 +603,15 @@
          read as a change. Only for the agent this save was for — the owner
          may have opened another one meanwhile. */
       if (current() === a) baseline = sentSnap;
+      if (saveOpts && saveOpts.toast && window.appToast) {
+        var sh = a.card && a.card.sharing;
+        var isShared = !!(sh && ((sh.groups && sh.groups.length) || sh.visibility === 'workspace'));
+        window.appToast({ kind: 'success', msg: isShared
+          ? "Saved. Everyone it's shared with sees the change right away."
+          : 'Saved.' });
+      }
+      toolsetState = { agentId: null, state: null, body: null };
+      if (current() === a && typeof loadToolset === 'function') loadToolset(a);
       return updated;
     }).catch(function (e) {
       console.error('agents: save failed', e);
@@ -677,34 +766,21 @@
     };
   }
   function agentCounts(a) {
-    /* The card's footprint: THREE FIXED SLOTS — knowledge, tools, schedules —
-       each an icon and a number, plus a fourth for planned surfaces only when
-       there is one. Fixed, so every card has the same scaffold and two cards
-       can be compared at a glance; a footer that listed only non-zero facts
-       made "4 tools" and "3 knowledge · 2 tools · 3 schedules" the same slot
-       in two shapes and left a new agent with an empty bar. Icons, so the
-       line never wraps at 280px or at "48 · 17 · 20". A zero stays visible
-       but muted: it reads as "nothing yet", never as "nothing here". The
-       slot's name is on hover and for a screen reader — the icon is the one
-       the builder section of the same name wears, which is what makes it
-       learnable in a single visit. "web chat" is gone from the line: it is
-       true of every agent there is, so on a card it said nothing. */
     var c = cardOf(a).counts;
-    var planned = plannedSurfaces(a);
     function slot(n, key, one, many) {
+      if (!n) return '';
       var label = n + ' ' + (n === 1 ? one : many);
       // `data-tip`, the shared fast tooltip (js/components/tooltip.js), never
       // `title`: the browser's own bubble arrives 600ms+ late and looks like
       // nothing else in the product, and for an icon-only slot the tooltip IS
       // the label.
-      return '<span class="ag-fact' + (n ? '' : ' is-zero') + '" data-tip="' + esc(label) + '" aria-label="' + esc(label) + '">' +
+      return '<span class="ag-fact" data-tip="' + esc(label) + '" aria-label="' + esc(label) + '">' +
         FACT_ICONS[key] + '<span class="ag-fact-n">' + n + '</span></span>';
     }
-    var out = slot(c.knowledge, 'knowledge', 'knowledge source', 'knowledge sources') +
+    return slot(c.knowledge, 'knowledge', 'knowledge source', 'knowledge sources') +
       slot(c.tools, 'tools', 'tool', 'tools') +
-      slot(c.schedules || 0, 'schedules', 'schedule', 'schedules');
-    if (planned) out += slot(planned, 'planned', 'planned surface', 'planned surfaces');
-    return '<span class="ag-facts">' + out + '</span>';
+      slot(c.schedules || 0, 'schedules', 'schedule', 'schedules') +
+      slot(plannedSurfaces(a), 'planned', 'planned surface', 'planned surfaces');
   }
 
   /* The agent's mark and its display name, both from the shared component
@@ -731,6 +807,7 @@
   /* Rendered from the shared icon macro rather than hand-copied path data, so
      the builder's notice glyph cannot drift from the head's. */
   var WARN_SVG = {{ ico.icon('warning', 15) | tojson }};
+  var SHARE_ICON = {{ ico.icon('users', 14) | tojson }};
   var ATTENTION_BY_AGENT = (function () {
     try {
       var el = document.getElementById('ag-attention-data');
@@ -747,9 +824,17 @@
     knowledge: {{ ico.icon('database', 14) | tojson }},
     tools: {{ ico.icon('tools', 14) | tojson }},
     schedules: {{ ico.icon('clock', 14) | tojson }},
-    planned: {{ ico.icon('layers', 14) | tojson }}
+    planned: {{ ico.icon('layers', 14) | tojson }},
+    sharing: {{ ico.icon('users', 14) | tojson }},
+    waiting: {{ ico.icon('hourglass', 14) | tojson }},
+    warning: {{ ico.icon('warning', 14) | tojson }},
+    declined: {{ ico.icon('blocked', 14) | tojson }},
+    chat: {{ ico.icon('chat', 14) | tojson }},
+    phone: {{ ico.icon('phone', 14) | tojson }}
   };
+  function isPaused(a) { return !!a && a.mine === false && (cardOf(a).ownership || {}).owner_active === false; }
   function statusPill(a) {
+    if (isPaused(a)) return '<span class="ag-status ag-status--paused">Paused</span>';
     return cardOf(a).status === 'ready'
       ? '<span class="ag-status ag-status--ready">● Ready</span>'
       : '<span class="ag-status ag-status--draft">○ Draft</span>';
@@ -766,6 +851,151 @@
       (ownerName ? 'Owned by ' + esc(ownerName) : 'Shared with you') + '</span>';
   }
 
+  function isRecipient(a) { return !!a && a.mine === false && !mayEdit(a); }
+  function ownerLabel(a) {
+    var o = cardOf(a).ownership || {};
+    if (!o.owner_name) return '';
+    return o.owner_name + (o.owner_active === false ? ' (deactivated)' : '');
+  }
+  function ownerFirstName(a) {
+    var n = ((cardOf(a).ownership || {}).owner_name || '').trim();
+    return n ? n.split(/\s+/)[0] : 'the owner';
+  }
+  function viaGroupsText(a) {
+    var names = (((cardOf(a).ownership || {}).via_groups) || []).map(function (g) { return g && g.name; }).filter(Boolean);
+    if (!names.length) return null;
+    if (names.length === 1) return names[0];
+    if (names.length === 2) return names[0] + ' and ' + names[1];
+    return names[0] + ' +' + (names.length - 1);
+  }
+  function viaEveryone(a) { return !!(cardOf(a).ownership || {}).via_everyone; }
+  function viaCardText(a) {
+    var g = viaGroupsText(a);
+    if (g) return 'via ' + g;
+    return viaEveryone(a) ? 'shared with everyone' : '';
+  }
+  function sharedMetaHtml(a) {
+    var owner = ownerLabel(a);
+    var via = viaCardText(a);
+    var items = [];
+    if (owner) items.push('<span class="ag-card-metaitem" title="Shared with you — only the owner can change it">' + esc(owner) + '</span>');
+    if (via) items.push('<span class="ag-card-metaitem">' + esc(via) + '</span>');
+    if (!items.length) items.push('<span class="ag-card-metaitem">Shared with you</span>');
+    return items.join('<span class="ag-card-metadot" aria-hidden="true">·</span>');
+  }
+  function canChatWith(a) { return !!(a && a.slug && CHAT_ENABLED && CAN_CHAT); }
+  function callButtonHtml(a, key) {
+    if (!(a && a.slug && CAN_CHAT && a.voice_enabled && typeof AgnesVoiceCall !== 'undefined' && AgnesVoiceCall.available())) return '';
+    var label = esc('Call ' + agentName(a));
+    return '<button type="button" class="cc-btn ag-chat" data-ag-call="' + esc(key) + '" data-ag-call-name="' + esc(agentName(a)) + '" aria-label="' + label + '" title="' + label + '">' + FACT_ICONS.phone + '</button>';
+  }
+
+  function sharingSummary(a) {
+    var sh = cardOf(a).sharing;
+    if (!sh) return null;
+    var groups = sh.groups || [];
+    var pending = sh.pending || [];
+    var rejected = sh.rejected || [];
+    var shared = '';
+    if (sh.visibility === 'workspace') shared = 'Shared with everyone';
+    else if (groups.length === 1) shared = 'Shared with ' + groups[0];
+    else if (groups.length > 1) shared = 'Shared with ' + groups.length + ' groups';
+    var waiting = pending.length
+      ? (pending.length === 1 ? pending[0] : pending.length + ' groups') + ' waiting for approval'
+      : '';
+    var declined = rejected.length
+      ? (rejected.length === 1 ? rejected[0] : rejected.length + ' groups') + ' declined'
+      : '';
+    return { shared: shared, waiting: waiting, declined: declined, groups: groups, pending: pending, rejected: rejected };
+  }
+  function sharingTip(s) {
+    var parts = [];
+    parts.push(s.shared ? s.shared + '.' : 'Only you can use it.');
+    if (s.pending.length) parts.push('Waiting for approval: ' + s.pending.join(', ') + '.');
+    if (s.rejected.length) parts.push('Declined: ' + s.rejected.join(', ') + '. Open Share to see why.');
+    return parts.join(' ');
+  }
+  /* One readable state word for the footer and the builder's Share button
+     (SA-10): readable without colour or hover. Declined outranks waiting,
+     which outranks the steady state, because those are the ones that need the
+     owner. The tooltip carries the detail. */
+  function sharingChips(s, sh) {
+    var out = [];
+    if (sh.visibility === 'workspace') out.push({ label: 'Everyone', tone: 'shared' });
+    else if (s.groups.length === 1) out.push({ label: s.groups[0], tone: 'shared' });
+    else if (s.groups.length > 1) out.push({ label: s.groups.length + ' groups', tone: 'shared' });
+    // A status that needs the owner rides NEXT to who already has it, never
+    // instead of it: "Customer Success · Declined" must not read as unshared.
+    // Name the group behind each status so "Declined" can't be read as being
+    // about the group already shown: "Everyone declined", "3 waiting".
+    if (s.rejected.length) out.push({ label: (s.rejected.length === 1 ? s.rejected[0] : s.rejected.length) + ' declined', tone: 'declined' });
+    if (s.pending.length) out.push({ label: (s.pending.length === 1 ? s.pending[0] : s.pending.length) + ' waiting', tone: 'waiting' });
+    if (!out.length) out.push({ label: 'Not shared', tone: 'none' });
+    return out;
+  }
+  function sharingChip(s, sh) {
+    return { label: sharingChips(s, sh).map(function (c) { return c.label; }).join(', ') };
+  }
+  function sharingChipHtml(s, sh) {
+    return sharingChips(s, sh).map(function (c) {
+      return '<span class="ag-share-chip ag-share-chip--' + c.tone + '">' + esc(c.label) + '</span>';
+    }).join('');
+  }
+  function sharingStatusHtml(a) {
+    if (cardOf(a).ownership.kind !== 'mine') return '';
+    var s = sharingSummary(a);
+    if (!s) return '';
+    var sh = cardOf(a).sharing;
+    var slots = [];
+    if (sh.visibility === 'workspace') slots.push({ n: 'Everyone', tone: 'shared', icon: FACT_ICONS.sharing });
+    else if (s.groups.length) slots.push({ n: s.groups.length, tone: 'shared', icon: FACT_ICONS.sharing });
+    if (s.pending.length) slots.push({ n: s.pending.length, tone: 'waiting', icon: FACT_ICONS.waiting });
+    if (s.rejected.length) slots.push({ n: s.rejected.length, tone: 'declined', icon: FACT_ICONS.declined });
+    if (!slots.length) return '';
+    var parts = [];
+    if (sh.visibility === 'workspace') parts.push('Shared with everyone.');
+    else if (s.groups.length) parts.push('Shared with ' + s.groups.join(', ') + '.');
+    else parts.push('Not shared yet.');
+    if (s.pending.length) parts.push('Waiting for approval: ' + s.pending.join(', ') + '.');
+    if (s.rejected.length) parts.push('Declined: ' + s.rejected.join(', ') + '.');
+    var tip = parts.join(' ');
+    return '<button type="button" class="ag-share-status" data-ag-share="' + esc(a.id) +
+      '" data-tip="' + esc(tip) + '" aria-label="' + esc('Sharing: ' + tip + ' Change sharing.') + '">' +
+      slots.map(function (st) {
+        return '<span class="ag-share-slot ag-share-status--' + st.tone + '">' + st.icon +
+          '<span class="ag-fact-n">' + esc(String(st.n)) + '</span></span>';
+      }).join('') + '</button>';
+  }
+
+  function shareAgent(a, trigger) {
+    if (!a || !window.openShareDialog) return;
+    var sh = cardOf(a).sharing || {};
+    window.openShareDialog({
+      resourceType: 'agent',
+      resourceId: a.id,
+      title: agentName(a),
+      approvalRequired: !!sh.approval_required,
+      draft: cardOf(a).status !== 'ready',
+      isAdmin: IS_ADMIN,
+      trigger: trigger,
+      onSaved: function () { refreshSharing(); },
+      onDeclinesSeen: function () { refreshSharing(); },
+    });
+  }
+
+  function refreshSharing() {
+    fetch('/api/v1/agents', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (d) {
+        ((d && d.data) || []).forEach(function (fresh) {
+          if (!fresh.card) return;
+          agents.forEach(function (x) { if (x.id === fresh.id && x.card) x.card.sharing = fresh.card.sharing; });
+        });
+        if (currentId) syncHeaderState(); else renderList();
+      })
+      .catch(function (err) { console.error('agents: sharing refresh failed', err); });
+  }
+
   /* The line under the name — IDENTITY, present only when something is not
      the default: whose the agent is when it is not yours, that it is the
      default one. A Ready agent you own gets no line; a card that states its
@@ -774,6 +1004,7 @@
   function metaLineHtml(a) {
     var card = cardOf(a);
     var items = [];
+    if (isRecipient(a)) return '<div class="ag-card-meta">' + sharedMetaHtml(a) + '</div>';
     if (card.ownership.kind === 'shared') items.push(ownedByHtml(a));
     if (card.ownership.kind === 'default') {
       items.push('<span class="ag-card-metaitem" title="Every chat is attributed to this agent">Default agent</span>');
@@ -822,8 +1053,12 @@
        is for, and an owner who wanted to change a prompt had to find the small
        footer button. Chatting keeps a footer action on every card, so nothing
        became unreachable — /chat's own agent picker is the other route to it. */
-    var ready = agents.filter(function (a) { return cardOf(a).status === 'ready'; });
-    var drafts = agents.filter(function (a) { return cardOf(a).status !== 'ready'; });
+    var own = agents.filter(function (a) { return !isRecipient(a); });
+    var sharedIn = agents.filter(isRecipient).sort(function (x, y) {
+      return String(agentName(x)).localeCompare(String(agentName(y)), undefined, { sensitivity: 'base' });
+    });
+    var ready = own.filter(function (a) { return cardOf(a).status === 'ready'; });
+    var drafts = own.filter(function (a) { return cardOf(a).status !== 'ready'; });
 
     /* "New agent" is the FIRST CARD, not a button above the grid. Making a new
        agent is the same kind of act as opening an existing one — you land in the
@@ -835,7 +1070,13 @@
        Ready unconditionally would lose it on an instance whose every agent is
        still a draft. */
     var readyHtml = group('Ready', 'Click one to open its builder — Chat starts a conversation.', ready, newCard());
-    listView.innerHTML = readyHtml +
+    var sharedHtml = group('Shared with you',
+      'Built by colleagues. You can chat with them and see how they\u2019re set up; only the owner can change them.', sharedIn);
+    var soloNew = !readyHtml && !drafts.length
+      ? '<section class="ag-group"><div class="ag-group-h"><h2>Your agents</h2><p>Agents you build show up here.</p></div>' +
+        '<div class="ag-grid">' + newCard() + '</div></section>'
+      : '';
+    listView.innerHTML = readyHtml + sharedHtml + soloNew +
       // Names BOTH actions, as the Ready band's line does. A band that
       // explains only the card click, beside a band that explains its
       // footer action too, reads as though the draft card's second
@@ -914,13 +1155,19 @@
        action rather than a dead one. The arrow is a separate, presentational
        span so the label stays the one word the vocabulary catalog knows. */
     var alt = '';
-    if (a.status === 'draft') {
+    if (isRecipient(a) && isPaused(a)) {
+      alt = '<span class="ag-paused-label">Paused</span>';
+    } else if (isRecipient(a)) {
+      if (canChatWith(a)) alt = '<a class="cc-btn ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">' + FACT_ICONS.chat + 'Chat</a>';
+      if (a.status !== 'draft') alt = callButtonHtml(a, a.id) + alt;
+    } else if (a.status === 'draft') {
       alt = a.mine === false ? ''
-        : '<button type="button" class="ag-chat" data-ag-open="' + esc(a.id) + '">Edit<span class="ag-chat-arrow" aria-hidden="true">→</span></button>';
+        : '<button type="button" class="cc-btn ag-chat" data-ag-open="' + esc(a.id) + '">Continue</button>';
     } else if (a.slug) {
-      alt = '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat<span class="ag-chat-arrow" aria-hidden="true">→</span></a>';
+      if (canChatWith(a)) alt = '<a class="cc-btn ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">' + FACT_ICONS.chat + 'Chat</a>';
+      alt = callButtonHtml(a, a.mine ? a.slug : a.id) + alt;
     }
-    var facts = agentCounts(a);
+    var facts = isRecipient(a) ? '' : sharingStatusHtml(a) + agentCounts(a);
     var name = agentName(a);
     // A draft is unfinished, and the card says so as a whole: a sunken surface
     // under the pill, so the difference reads from across the room and not
@@ -939,11 +1186,13 @@
       '</div>' +
       '<div class="ag-card-role">' + (esc(cardOf(a).role) || '<span style="color:var(--ds-text-muted)">No role yet — open to configure.</span>') + '</div>' +
       attentionLineHtml(a) +
+      (isRecipient(a) && cardOf(a).status !== 'ready'
+        ? '<div class="ag-card-warnrow"><span class="ag-status ag-status--draft">Draft · may still change</span></div>' : '') +
       withheldCardLine(a) +
-      '<div class="ag-card-foot">' +
-        '<span class="ag-card-count">' + facts + '</span>' +
+      ((facts || alt) ? '<div class="ag-card-foot">' +
+        (facts ? '<span class="ag-facts">' + facts + '</span>' : '') +
         '<span class="ag-card-acts">' + alt + '</span>' +
-      '</div>' +
+      '</div>' : '') +
     '</div>';
   }
 
@@ -968,6 +1217,9 @@
     // and an agent shared with you have no menu rather than a menu of nothing
     // — the meta line under the name already says why.
     var card = cardOf(a);
+    if (isRecipient(a)) {
+      return '';
+    }
     // Read off `cardOf(a).ownership.kind` — the server's own precedence — never
     // re-derived from `a.mine`/`a.is_default`, which can disagree with it for
     // a shared row. The seeded default ('default') refuses deletion with 400;
@@ -987,13 +1239,35 @@
     return '<span class="ag-card-side">' + pill + menu + '</span>';
   }
 
+  /* chat_row_menu.js is `defer`red, so on a cold load the page script can run
+     (and render) before `window.chatRowMenu` exists. `interactive` is not
+     "deferred scripts have run", so retrying on DOMContentLoaded alone missed
+     it. Retry on both DOMContentLoaded and load (the latter always follows the
+     deferred scripts); callers are idempotent, so a double fire is harmless. */
+  function whenRowMenuReady(fn) {
+    if (window.chatRowMenu) { fn(); return; }
+    if (document.readyState === 'complete') return;
+    var fired = false;
+    var run = function () {
+      if (fired || !window.chatRowMenu) return;
+      fired = true;
+      fn();
+    };
+    document.addEventListener('DOMContentLoaded', run, { once: true });
+    window.addEventListener('load', run, { once: true });
+  }
+
   function wireCardMenus() {
-    if (!window.chatRowMenu) return;
+    if (!window.chatRowMenu) { whenRowMenuReady(wireCardMenus); return; }
     Array.prototype.forEach.call(listView.querySelectorAll('[data-ag-menu]'), function (slot) {
+      if (slot.firstChild) return;
       var id = slot.getAttribute('data-ag-menu');
       slot.appendChild(window.chatRowMenu.trigger({
         label: slot.getAttribute('data-ag-menu-name') || 'this agent',
         actions: [
+          { id: 'share', label: 'Share…', run: function () {
+            shareAgent(agents.filter(function (x) { return x.id === id; })[0], slot.querySelector('button'));
+          } },
           { id: 'delete', label: 'Delete', danger: true, run: function () { deleteAgent(id, { confirm: true }); } },
         ],
       }));
@@ -1006,8 +1280,29 @@
      click, and an agent cannot be un-deleted. */
   function deleteAgent(id, opts) {
     var removed = agents.filter(function (x) { return x.id === id; })[0];
-    if (opts && opts.confirm &&
-        !window.confirm('Delete "' + ((removed && removed.name) || 'Untitled') + '"? This cannot be undone.')) return;
+    if (opts && opts.confirm) {
+      var nm = (removed && removed.name) || 'Untitled';
+      var sh = removed && cardOf(removed).sharing;
+      var lose = !sh ? [] : sh.visibility === 'workspace' ? ['Everyone'] : (sh.groups || []);
+      var body = '';
+      if (lose.length) {
+        body = (lose.length > 1 ? lose.slice(0, -1).join(', ') + ' and ' + lose[lose.length - 1] : lose[0]) +
+          ' will lose access. Pending requests are withdrawn. ';
+      } else if (sh && (sh.pending || []).length) {
+        body = 'Pending requests are withdrawn. ';
+      }
+      body += "This can't be undone.";
+      window.confirmModal({
+        title: 'Delete \u201c' + nm + '\u201d?',
+        message: body,
+        confirmText: 'Delete',
+        danger: true
+      }).then(function (ok) { if (ok) performDelete(id, removed); });
+      return;
+    }
+    performDelete(id, removed);
+  }
+  function performDelete(id, removed) {
     // Optimistic removal: the row disappears at once, and a failed DELETE
     // restores it rather than leaving the list lying about what exists.
     agents = agents.filter(function (x) { return x.id !== id; });
@@ -1025,6 +1320,7 @@
       method: 'DELETE', credentials: 'same-origin'
     }).then(function (r) {
       if (!r.ok && r.status !== 204) throw new Error('HTTP ' + r.status);
+      if (window.appToast) window.appToast({ kind: 'success', msg: 'Deleted \u201c' + ((removed && removed.name) || 'Untitled') + '\u201d.' });
     }).catch(function (err) {
       console.error('agents: delete failed', err);
       if (removed) { agents.push(removed); renderList(); }
@@ -1104,6 +1400,18 @@
     if (currentId !== id) resetBuilderPanes();
     currentId = id;
     if (!(opts && opts.fromHistory)) pushBuilderUrl(id);
+    var opened = agents.filter(function (x) { return x.id === id; })[0];
+    if (isRecipient(opened)) {
+      isNewAgent = false;
+      baseline = null;
+      AgentAutonomy.close();
+      AgentSpending.close();
+      AgentVoice.close();
+      loadReach(opened);
+      renderBuilder();
+      window.scrollTo(0, 0);
+      return;
+    }
     isNewAgent = !!(opts && opts.isNew);
     // `opts.tab` opens straight on a pane — the draft card's Preview action,
     // which would otherwise land on Create and leave the reader to find the
@@ -1115,6 +1423,7 @@
     collapsed = { identity: false, knowledge: true, capabilities: true, surfaces: true, schedules: true, boundaries: true };
     AgentAutonomy.KEYS.forEach(function (k) { collapsed[k] = true; });
     collapsed[AgentSpending.KEY] = true;
+    AgentVoice.KEYS.forEach(function (k) { collapsed[k] = true; });
     /* `opts.section` opens one section instead of the default Identity — the
        row menu's "Edit schedule", which named a section it then did not open.
        Identity collapses so the named one is the first thing on screen rather
@@ -1149,6 +1458,8 @@
     AgentAutonomy.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; }, focusTool: opts && opts.tool });
     AgentSpending.close();
     if (!isNewAgent) AgentSpending.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
+    AgentVoice.close();
+    if (!isNewAgent) AgentVoice.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
     // Late-arriving skills only swap the <select> options in place — a full
     // re-render here could pull the caret out of a form someone is typing in.
     loadSkills().then(refreshSkillSelect);
@@ -1187,6 +1498,7 @@
     resetBuilderPanes();
     AgentAutonomy.close();
     AgentSpending.close();
+    AgentVoice.close();
     currentId = null; baseline = null; isNewAgent = false;
     if (!(opts && opts.fromHistory)) {
       // `replaceUrl` is the delete path: the agent is gone, so its entry goes
@@ -1384,11 +1696,22 @@
   }
 
   function withheldCardLine(a) {
+    if (a.tools_check === 'failed') {
+      return '<div class="ag-card-role ag-row-desc--warn">Passthrough tools, checked at run start: the check failed, ' +
+        'so which tools work is unknown.</div>';
+    }
+    if (a.tools_check === 'not_supported' && !(a.tools_unavailable || []).length) {
+      return '<div class="ag-card-role ag-row-desc--warn">Tool availability not checked for this engine</div>';
+    }
     var n = (a.tools_unavailable || []).length;
-    if (!n) return '';
-    return '<div class="ag-card-role ag-row-desc--warn">' +
-      (n === 1 ? '1 tool of this agent is not available to you' : n + ' tools of this agent are not available to you') +
-      '</div>';
+    var limited = (a.tools_limited || []).length;
+    var hidden = a.tools_hidden_unavailable || 0;
+    var parts = [];
+    if (n) parts.push(n === 1 ? '1 tool isn\'t available to you' : esc(String(n)) + ' tools aren\'t available to you');
+    if (limited) parts.push(esc(String(limited)) + (limited === 1 ? ' tool is' : ' tools are') + ' limited');
+    if (hidden) parts.push(esc(String(hidden)) + ' more unavailable');
+    if (!parts.length) return '';
+    return '<div class="ag-card-warnrow"><span class="ag-warn-chip">' + parts.join('; ') + '</span></div>';
   }
 
   function unknownRow(id, attr) {
@@ -1795,6 +2118,82 @@
         (withheldTools(a, null).length ? withheldConnectionRow(a, null) : '') +
       '</div>' +
       '<button type="button" class="ag-addrow" data-ag-add="capabilities">+ Add a plugin, skill or connection</button>';
+  }
+
+  var toolsetState = { agentId: null, state: null, body: null };
+  var toolsetGen = 0;
+
+  function loadToolset(a) {
+    if (!a || !a.id || isNewAgent) {
+      if (toolsetState.agentId !== null) toolsetState = { agentId: null, state: null, body: null };
+      return;
+    }
+    if (toolsetState.agentId === a.id) return;
+    toolsetState = { agentId: a.id, state: 'loading', body: null };
+    var gen = ++toolsetGen;
+    fetch('/api/v1/agents/' + encodeURIComponent(a.id) + '/tools', { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(function (d) {
+        if (toolsetState.agentId !== a.id || gen !== toolsetGen) return;
+        toolsetState.state = 'ok';
+        toolsetState.body = d;
+        renderBuilder();
+      })
+      .catch(function () {
+        if (toolsetState.agentId !== a.id || gen !== toolsetGen) return;
+        toolsetState.state = 'error';
+        renderBuilder();
+      });
+  }
+
+  function toolsetRowHtml(t) {
+    var asks = t.asks_approval ? ' · you may be asked to approve each use' : '';
+    var why = t.status === 'available' ? '' :
+      '<div class="ag-row-desc ag-row-desc--warn">' + esc(t.message || '') + ' ' + esc(t.remedy || '') + '</div>';
+    return '<div class="ag-row">' +
+      '<div class="ag-row-body">' +
+        '<div class="ag-row-name"><code>' + esc(t.name) + '</code>' +
+          '<span class="ag-kind ag-kind--plugin">' + esc(t.status) + '</span>' +
+          '<span class="ag-row-meta">' + esc(t.source_name) + esc(asks) + '</span></div>' +
+        why +
+      '</div>' +
+    '</div>';
+  }
+
+  function toolsetBodyHtml(b) {
+    if (b.check === 'failed') {
+      return '<div class="ag-note ag-note--err">Could not check this agent’s tools: ' + esc(b.message || b.code || '') + '</div>';
+    }
+    if (b.check === 'not_supported') {
+      return '<div class="ag-note">Not checked: ' + esc(b.message || '') + '</div>';
+    }
+    var rows = (b.tools || []).map(toolsetRowHtml).concat((b.sources || []).map(function (src) {
+      return '<div class="ag-row"><div class="ag-row-body"><div class="ag-row-name">' + esc(src.source_name || 'A connection') +
+        '<span class="ag-kind ag-kind--unknown">unavailable</span></div>' +
+        '<div class="ag-row-desc ag-row-desc--warn">' + esc(src.message) + '</div></div></div>';
+    }));
+    var hidden = b.hidden_unavailable
+      ? '<div class="ag-row-desc ag-row-desc--warn">' + esc(String(b.hidden_unavailable)) +
+        ' more tool(s) are unavailable; the agent’s owner can say why.</div>'
+      : '';
+    var none = rows.length || hidden ? '' : '<p class="ag-emptyrows">No passthrough tools apply to this agent.</p>';
+    return '<div class="ag-rows">' + rows.join('') + '</div>' + hidden + none;
+  }
+
+  function toolsetHtml(a) {
+    loadToolset(a);
+    if (!a || !a.id || isNewAgent) return '';
+    var body;
+    if (toolsetState.state === 'error') {
+      body = '<div class="ag-note ag-note--err">Could not check this agent’s tools right now.</div>';
+    } else if (toolsetState.state !== 'ok') {
+      body = '<p class="ag-emptyrows">Checking…</p>';
+    } else {
+      body = toolsetBodyHtml(toolsetState.body);
+    }
+    return '<div class="ag-toolset" id="ag-toolset">' +
+      '<div class="ag-row-name">Tools for you<span class="ag-row-meta">passthrough tools, checked when you opened this agent</span></div>' +
+      body + '</div>';
   }
 
   function signInModes(a) { return a.sign_in_modes || (a.sign_in_modes = {}); }
@@ -2586,6 +2985,7 @@
   var preview = BuilderPreview({
     label: 'agents',
     resolveLabel: 'Saving configuration…',
+    readOnly: function () { var a = current(); return isRecipient(a); },
     /* Nothing picks a preview session up again, so a reload or a navigation
        archives it like Restart does. Not the builder conversation below: its
        session is re-adopted when this agent is reopened. */
@@ -2781,6 +3181,10 @@
   var engineTransport = true;   // false after a fallback; the one-shot turn takes over
   var fallbackShown = false;    // the notice renders once, above the transcript
   var qSel = { selected: {}, other: {} };   // the reader's picks on the open question card
+  var pvQSel = { rid: null, selected: {}, other: {} };
+  function selFor(sel, q) {
+    return q && sel.rid !== q.request_id ? { rid: q.request_id, selected: {}, other: {} } : sel;
+  }
   var turnAnswered = false;     // did THIS turn report anything at all (see onUpdate)
   var turnProposed = false;     // ...and did it reach the panel before it did
   var convResumed = false;      // this conversation came back from the server (see handEditNote)
@@ -3020,7 +3424,7 @@
   function resetBuilderPanes() {
     conv = []; convBusy = false; convErr = null; convDraft = ''; convFile = null; fileEpoch++;
     turnFile = null; turnOrigin = null; convOffer = null; convUndo = null; convTurnNote = null;
-    builderTab = 'create'; touched = {}; pendingSection = null;
+    builderTab = 'create'; touched = {}; pendingSection = null; aboutPreview = false;
     builderEngine.reset();
     be = builderEngine.state;
     preview.restart();
@@ -3084,6 +3488,7 @@
     /* A parked card replaces the busy row: the turn is waiting on the
        reader, not on the model. The streaming text shows in the busy row
        with a half-open fence withheld (the trailer is for the panel). */
+    qSel = selFor(qSel, be.question);
     var cards = (be.question ? BuilderShell.question(be.question, qSel) : '') +
                 (be.approval ? BuilderShell.approval(be.approval) : '');
     /* Replies render as markdown through the one sanitizer, as they do on
@@ -3179,13 +3584,17 @@
      with the reason as its placeholder rather than accepting a message that
      would go nowhere. */
   function previewPaneParts(a) {
+    pvQSel = selFor(pvQSel, pv.question);
     var parts = BuilderShell.previewPane({
       pv: pv,
+      qSel: pvQSel,
       id: 'ag-pv-conv',
       icon: CUBE_SVG,
       emptyText: 'Talk to ' + a.name + ' the way your team will.',
       greeting: previewGreeting(a),
-      noteText: 'A real session with this agent, using the configuration on the right.',
+      noteText: isRecipient(a)
+        ? 'A real session with this agent, as its owner saved it.'
+        : 'A real session with this agent, using the configuration on the right.',
       stale: previewStale(a),
       placeholder: 'Ask ' + a.name + '…',
       locked: (a.name || '').trim()
@@ -3211,6 +3620,13 @@
         return html;
       }
     } : null);
+    var sharedSpendingHtml = '';
+    if (spendingOn && !autonomy && !isNewAgent && cardOf(a).ownership.kind === 'shared') {
+      sharedSpendingHtml = AgentSpending.sectionHtml(a, 6, false);
+      spendingRendered = !!sharedSpendingHtml;
+    }
+    var voiceNo = (autonomy ? 6 + AgentAutonomy.KEYS.length + (spendingRendered ? 1 : 0) : 6) + (sharedSpendingHtml ? 1 : 0);
+    var voice = AgentVoice.sectionsHtml(a, voiceNo, isNewAgent);
     return section('identity', 1, 'Identity', '', 'Who it is and how it behaves.',
         (a.name || 'Unnamed') + ' · ' + a.tone, identityBody(a)) +
       section('knowledge', 2, 'Data & resources', 'what it knows',
@@ -3218,7 +3634,7 @@
         a.knowledge.length + ' source' + (a.knowledge.length === 1 ? '' : 's'), knowledgeBody(a), 'knowledge') +
       section('capabilities', 3, 'Capabilities', 'what it can do',
         'The tools it can use — plugins, skills and connected systems.',
-        (a.plugins.length + conns(a).length) + ' enabled', capabilitiesBody(a), 'capabilities') +
+        (a.plugins.length + conns(a).length) + ' enabled', capabilitiesBody(a) + toolsetHtml(a), 'capabilities') +
       section('surfaces', 4, 'Surfaces', 'where it runs',
         'Web chat today; the rest as each surface lands.',
         surfaceSummary(a), surfacesBody(a)) +
@@ -3230,8 +3646,9 @@
          view-and-chat only and every one of those routes is owner-scoped, so
          the sections are not rendered at all there — Boundaries then takes
          the next number rather than leaving a gap. */
-      autonomy +
-      boundariesSection(autonomy ? 6 + AgentAutonomy.KEYS.length + (spendingRendered ? 1 : 0) : 6);
+      autonomy + sharedSpendingHtml +
+      voice.html +
+      boundariesSection(voiceNo + voice.count);
   }
 
   /* ── Header actions ──
@@ -3242,11 +3659,7 @@
      There is deliberately no Delete — there is nothing yet to delete, and the
      way out is "← All agents", which discards the placeholder. Offering both
      would be two buttons for one outcome, one of them sounding permanent and
-     the other harmless.
-
-     Existing: Save, the status toggle, and Delete. "← All agents" leaves
-     without saving. Delete is the destructive one and stays furthest from
-     Save, which is the button being aimed at. */
+     the other harmless. */
   /* What Mark ready is waiting for, in the owner's words and from the same
      inputs the gate reads — so a dark button and its explanation cannot name
      different things. It used to be enabled always: a blank, roleless agent
@@ -3258,6 +3671,40 @@
     if (!(a.role || a.instructions || '').trim()) want.push('a role');
     if (!want.length) return '';
     return 'Needs ' + (want.length > 1 ? want.join(' and ') : want[0]) + ' before it can go in the agent picker.';
+  }
+
+  function shareButtonHtml(a) {
+    if (cardOf(a).ownership.kind !== 'mine') return '';
+    var s = sharingSummary(a) || { shared: '', groups: [], pending: [], rejected: [] };
+    var sh = cardOf(a).sharing || {};
+    var tip = sharingTip(s);
+    var chip = cardOf(a).sharing ? sharingChipHtml(s, sh) : '';
+    return '<button type="button" class="cc-btn ag-share-btn" data-ag-share="' + esc(a.id) + '" data-tip="' + esc(tip) + '" aria-label="' + esc('Share. ' + (cardOf(a).sharing ? sharingChip(s, sh).label + '. ' : '') + tip) + '">' +
+      SHARE_ICON + 'Share' + chip + '</button>';
+  }
+
+  function builderMenuActions(a) {
+    var actions = [];
+    if (a.status === 'ready') {
+      actions.push({ id: 'draft', label: 'Revert to draft', run: function () { toggleStatus(a); } });
+    }
+    if (cardOf(a).ownership.kind !== 'default') {
+      actions.push({ id: 'delete', label: 'Delete', danger: true, run: function () { deleteAgent(a.id, { confirm: true }); } });
+    }
+    return actions;
+  }
+  function wireBuilderMenu() {
+    var a = current();
+    var slot = document.querySelector('[data-ag-build-menu]');
+    if (!a || !slot || slot.firstChild) return;
+    if (!window.chatRowMenu) { whenRowMenuReady(wireBuilderMenu); return; }
+    slot.appendChild(window.chatRowMenu.trigger({ label: agentName(a), actions: function () { return builderMenuActions(current()); } }));
+  }
+  function toggleStatus(a) {
+    if (saving) return;
+    a.status = a.status === 'ready' ? 'draft' : 'ready';
+    touch();
+    saveAgent().then(function () { renderBuilder(); });
   }
 
   function headActionsHtml(a) {
@@ -3282,10 +3729,9 @@
     if (cardOf(a).ownership.kind === 'shared') return statusPill(a) + ownedByHtml(a);
     return statusPill(a) +
       (dirty ? '<span class="ag-unsaved" title="Not saved yet">Unsaved changes</span>' : '') +
-      // Same reason as the list card: the default agent has no delete.
-      (cardOf(a).ownership.kind === 'default' ? '' : '<button type="button" class="cc-btn ag-del-btn" data-ag-del="' + esc(a.id) + '">Delete</button>') +
-      '<button type="button" class="cc-btn" data-ag-status' + markOff + '>' +
-        (a.status === 'ready' ? 'Revert to draft' : 'Mark ready') + '</button>' +
+      shareButtonHtml(a) +
+      (builderMenuActions(a).length ? '<span class="ag-build-menu" data-ag-build-menu></span>' : '') +
+      (a.status === 'ready' ? '' : '<button type="button" class="cc-btn" data-ag-status' + markOff + '>Mark ready</button>') +
       '<button type="button" class="cc-btn cc-btn--primary" data-ag-save' +
         (saving || !dirty ? ' disabled' : '') +
         // Which Save saves what: this one is the agent's own fields; the
@@ -3302,8 +3748,238 @@
   function syncHeaderState() {
     var a = current();
     var host = document.getElementById('ag-build-actions');
-    if (a && host) host.innerHTML = headActionsHtml(a);
+    if (a && host) { host.innerHTML = headActionsHtml(a); wireBuilderMenu(); }
   }
+
+  var aboutPreview = false;
+  var aboutReach = { id: null, state: 'idle', data: null };
+  var AREA_ORDER = ['data', 'skills', 'connections', 'memory'];
+  var AREA_LABEL = { data: 'Data', skills: 'Skills', connections: 'Connections', memory: 'Memory' };
+
+  function possessive(name) { return name + '’s'; }
+
+  function loadReach(a) {
+    var id = a.id;
+    aboutReach = { id: id, state: 'loading', data: null };
+    fetch('/api/v1/agents/' + encodeURIComponent(id) + '/reach', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (d) {
+        if (aboutReach.id !== id) return;
+        var body = (d && !d.areas && d.data) ? d.data : d;
+        aboutReach = body && body.unavailable ? { id: id, state: 'error', data: null } : { id: id, state: 'ok', data: body };
+        refreshReach();
+      })
+      .catch(function (err) {
+        if (aboutReach.id !== id) return;
+        console.error('agents: reach load failed', err);
+        aboutReach = { id: id, state: 'error', data: null };
+        refreshReach();
+      });
+  }
+  function refreshReach() {
+    var host = document.getElementById('ag-abt-reach');
+    var a = current();
+    if (host && a) host.innerHTML = reachInnerHtml(a);
+  }
+
+  function reachAreaHtml(area, first) {
+    var items = (area.items || []).map(function (i) { return i && i.name; }).filter(Boolean);
+    var hidden = '';
+    if (area.hidden_label) hidden = String(area.hidden_label);
+    else if (area.hidden_count) hidden = area.hidden_count + (area.hidden_count === 1 ? ' item' : ' items') + ' you can’t see';
+    if (area.unresolved) {
+      return '<div class="ag-abt-reach-row"><div class="ag-abt-reach-k">' + esc(AREA_LABEL[area.area] || area.area) + '</div>' +
+        '<div class="ag-abt-reach-v"><div class="ag-abt-muted" data-ag-abt-reach-unresolved>Couldn’t be checked right now.</div></div></div>';
+    }
+    if (!area.open_ended && !items.length && !hidden) return '';
+    var body = '';
+    if (area.open_ended) {
+      body += '<div><strong>Everything ' + esc(first) + ' can reach</strong></div>';
+      if (items.length) body += '<div class="ag-abt-muted">Includes ' + items.map(esc).join(' · ') + '</div>';
+      if (hidden) body += '<div class="ag-abt-muted">' + esc(hidden) + '</div>';
+    } else {
+      body += '<div>' + items.map(esc).join(' · ') +
+        (hidden ? (items.length ? ' · ' : '') + '<span class="ag-abt-muted">' + esc(hidden) + '</span>' : '') + '</div>';
+    }
+    return '<div class="ag-abt-reach-row"><div class="ag-abt-reach-k">' + esc(AREA_LABEL[area.area] || area.area) + '</div>' +
+      '<div class="ag-abt-reach-v">' + body + '</div></div>';
+  }
+
+  function reachInnerHtml(a) {
+    var first = ownerFirstName(a);
+    function headFor(plain) {
+      return '<h3 class="ag-abt-h">It answers with ' + esc(possessive(first)) + ' access' + (plain ? '' : ', limited to') + '</h3>';
+    }
+    var head = headFor(false);
+    var st = aboutReach.id === a.id ? aboutReach.state : 'idle';
+    if (st === 'error') {
+      return '<section class="ag-abt-sec">' + head +
+        '<p class="ag-abt-muted" data-ag-abt-reach-error>Couldn’t load what this agent can reach. Reload to try again.</p></section>';
+    }
+    if (st !== 'ok') {
+      return '<section class="ag-abt-sec">' + head +
+        '<p class="ag-abt-muted" data-ag-abt-reach-loading>Loading…</p></section>';
+    }
+    var d = aboutReach.data || {};
+    var areas = (d.areas || []).slice().sort(function (x, y) { return AREA_ORDER.indexOf(x.area) - AREA_ORDER.indexOf(y.area); });
+    var rows = areas.map(function (ar) { return reachAreaHtml(ar, first); }).join('');
+    var openEnded = areas.some(function (ar) { return ar && ar.open_ended; });
+    var nothing = !openEnded && !rows;
+    if (openEnded || nothing) head = headFor(true);
+    var openNote = openEnded
+      ? '<div class="ag-abt-callout" role="note" data-ag-abt-callout="open-ended"><div class="ag-abt-callout-t">Open-ended: this agent can use anything ' +
+        esc(first) + ' can reach now or later, including data you can’t open.</div></div>'
+      : '';
+    var out = '<section class="ag-abt-sec">' + head + openNote +
+      (rows ? '<div class="ag-abt-reach">' + rows + '</div>'
+        : '<p class="ag-abt-muted" data-ag-abt-reach-empty>' + (cardOf(a).status === 'ready'
+          ? 'Nothing is attached yet, so it can’t read data. It answers from its instructions.'
+          : 'Nothing is attached to this agent yet.') + '</p>') +
+      '</section>';
+    var actors = (d.acts_as_owner || []).map(function (c) { return (c && c.name) || 'A connection'; });
+    if (actors.length === 1) {
+      out += aboutCallout(esc(actors[0]) + ' acts as ' + esc(first),
+        'Anything you change in ' + esc(actors[0]) + ' through this agent is changed under ' + esc(possessive(first)) + ' account.', 'acts-as');
+    } else if (actors.length > 1) {
+      out += aboutCallout(actors.map(esc).join(', ') + ' act as ' + esc(first),
+        'Anything you change in them through this agent is changed under ' + esc(possessive(first)) + ' account.', 'acts-as');
+    }
+    var hid = parseInt(d.acts_as_owner_hidden, 10) || 0;
+    if (hid > 0) {
+      out += aboutCallout(hid === 1 ? '1 connection you can’t see acts as ' + esc(first)
+                                    : hid + ' connections you can’t see act as ' + esc(first),
+        'Anything changed through ' + (hid === 1 ? 'it is' : 'them is') + ' changed under ' + esc(possessive(first)) + ' account.', 'acts-as-hidden');
+    }
+    return out;
+  }
+
+  function aboutCallout(title, body, kind) {
+    return '<div class="ag-abt-callout" role="note" data-ag-abt-callout="' + kind + '">' +
+      '<div class="ag-abt-callout-t">' + title + '</div>' +
+      (body ? '<div class="ag-abt-callout-b">' + body + '</div>' : '') + '</div>';
+  }
+
+  function aboutStateCallout(a) {
+    var first = ownerFirstName(a);
+    var o = cardOf(a).ownership || {};
+    var out = '';
+    if (o.owner_active === false) {
+      out += aboutCallout(esc(possessive(first)) + ' account is deactivated, so this agent is paused until an admin reassigns or removes it.',
+        '', 'deactivated');
+    } else if (cardOf(a).status !== 'ready') {
+      out += aboutCallout(esc(first) + ' is still working on this agent. It may change or stop working.', '', 'draft');
+    }
+    if (!CHAT_ENABLED) {
+      out += aboutCallout('Web chat is off on this instance', 'Nobody can talk to agents here until an admin turns it on.', 'chat-off');
+    } else if (!CAN_CHAT) {
+      out += aboutCallout('None of your groups has web chat yet, so you can’t talk to this agent.',
+        'Ask an admin to add one of your groups.', 'no-chat');
+    }
+    return out;
+  }
+
+  function aboutToolsHtml(a) {
+    var list = a.tools_unavailable || [];
+    if (!list.length) return '';
+    var n = list.length;
+    var rows = list.map(function (t) {
+      return '<li>' + esc(t.source_name || 'A connection') + ' · ' + (t.name ? '<code>' + esc(t.name) + '</code>' : 'a tool') +
+        ': ' + esc(t.detail || t.reason || 'not available') + '</li>';
+    }).join('');
+    return '<div class="ag-abt-callout" role="note" data-ag-abt-callout="tools">' +
+      '<div class="ag-abt-callout-t">' + (n === 1 ? '1 tool isn’t available to you' : n + ' tools aren’t available to you') + '</div>' +
+      '<ul class="ag-abt-callout-b ag-abt-tools">' + rows + '</ul></div>';
+  }
+
+  function aboutActionsHtml(a) {
+    var blocked = !CHAT_ENABLED ? 'Web chat is off on this instance.' : (!CAN_CHAT ? 'None of your groups has web chat yet.' : '');
+    if (isPaused(a)) blocked = 'Paused while the owner’s account is deactivated.';
+    var chatOk = canChatWith(a) && !isPaused(a);
+    return '<button type="button" class="cc-btn" data-ag-abt-preview aria-pressed="' + aboutPreview + '"' +
+        (blocked ? ' disabled title="' + esc(blocked) + '"' : '') + '>' + (aboutPreview ? 'Hide preview' : 'Preview') + '</button>' +
+      (chatOk
+        ? '<a class="cc-btn cc-btn--primary" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat →</a>'
+        : '<button type="button" class="cc-btn cc-btn--primary" disabled' + (blocked ? ' title="' + esc(blocked) + '"' : '') + '>Chat →</button>');
+  }
+
+  function aboutPreviewHtml(a) {
+    builderTab = 'preview';
+    var parts = paneParts(a);
+    mounted = parts.mount;
+    return '<div class="ag-pane ag-abt-pv"><div class="ag-tabs" hidden></div>' + parts.above + parts.composer + '</div>';
+  }
+
+  function aboutViaLineHtml(a) {
+    var o = cardOf(a).ownership || {};
+    var ol = ownerLabel(a) || 'a colleague';
+    var groups = o.via_groups || [];
+    var byOwner = groups.filter(function (v) { return v && !v.added_by; });
+    var byAdmin = groups.filter(function (v) { return v && v.added_by; });
+    function names(list) {
+      var n = list.map(function (v) { return v.name; });
+      if (n.length <= 2) return n.join(' and ');
+      return n[0] + ' +' + (n.length - 1);
+    }
+    if (byOwner.length) return 'Shared with you by <b>' + esc(ol) + '</b> · via <b>' + esc(names(byOwner)) + '</b>';
+    if (viaEveryone(a) && !o.via_everyone_added_by) return 'Shared with everyone by <b>' + esc(ol) + '</b>';
+    if (byAdmin.length) {
+      var admins = byAdmin.map(function (v) { return v.added_by; }).filter(function (n, i, all) { return all.indexOf(n) === i; });
+      return 'Shared with you via <b>' + esc(names(byAdmin)) + '</b> · added by ' +
+        (admins.length === 1 ? '<b>' + esc(admins[0]) + '</b>' : 'admins');
+    }
+    if (viaEveryone(a)) return 'Shared with everyone · added by <b>' + esc(o.via_everyone_added_by) + '</b>';
+    return 'Shared with you by <b>' + esc(ol) + '</b>';
+  }
+
+  function renderAbout(a) {
+    var first = ownerFirstName(a);
+    var role = (cardOf(a).role || a.role || '').trim();
+    var greeting = (a.greeting || '').trim();
+    var instr = (a.instructions || '').trim();
+    builderView.innerHTML = '<div class="ag-abt-wrap">' +
+      BuilderShell.head({
+        backLabel: 'All agents',
+        titleHtml: '<div class="ag-abt-titlerow"><h2 id="ag-build-title">' + esc(a.name || 'Untitled') + '</h2>' + statusPill(a) + '</div>',
+        actionsId: 'ag-build-actions',
+        actions: aboutActionsHtml(a),
+      }) +
+      '<div class="ag-abt">' +
+        '<p class="ag-abt-via">' + aboutViaLineHtml(a) + '</p>' +
+        '<p class="ag-abt-muted ag-abt-who">' + (((cardOf(a).ownership || {}).owner_active === false)
+          ? 'Nobody can change it while ' + esc(first) + '’s account is deactivated.'
+          : 'Only ' + esc(first) + ' can change it. Changes ' + esc(first) + ' makes reach you right away.') + '</p>' +
+        aboutStateCallout(a) +
+        (aboutPreview ? aboutPreviewHtml(a) : '') +
+        '<section class="ag-abt-sec"><h3 class="ag-abt-h">What it does</h3>' +
+          '<p class="ag-abt-p">' + (role ? esc(role) : '<span class="ag-abt-muted">No description yet.</span>') + '</p>' +
+          (greeting ? '<p class="ag-abt-muted">Opens with: ' + esc(greeting) + '</p>' : '') +
+        '</section>' +
+        '<div id="ag-abt-reach">' + reachInnerHtml(a) + '</div>' +
+        aboutToolsHtml(a) +
+        '<details class="ag-abt-details"><summary>How it’s instructed</summary>' +
+          (instr ? '<pre class="ag-abt-instr">' + esc(instr) + '</pre>' : '<p class="ag-abt-muted">No instructions written yet.</p>') +
+        '</details>' +
+      '</div></div>';
+    if (aboutPreview) scrollConvToEnd();
+  }
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-ag-abt-preview]');
+    if (!b || b.disabled) return;
+    var a = current();
+    if (!isRecipient(a)) return;
+    aboutPreview = !aboutPreview;
+    if (!aboutPreview) {
+      preview.restart();
+      pv = preview.state;
+      previewConfigKey = null; pendingConfigKey = null;
+    }
+    renderAbout(a);
+    if (aboutPreview) {
+      var box = builderView.querySelector('[data-ag-comp="preview"]');
+      if (box && !box.disabled) box.focus();
+    }
+  });
 
   function renderBuilder() {
     var a = current();
@@ -3311,6 +3987,7 @@
     setPageHead(false);
     listView.hidden = true;
     builderView.hidden = false;
+    if (isRecipient(a)) { renderAbout(a); return; }
     /* A full rebuild replaces the panel node, so the reader's place in the
        configuration column is restored around it — otherwise picking a tone
        two thirds of the way down throws you back to the top. */
@@ -3340,6 +4017,7 @@
     flagTouchedFields();
     scrollConvToEnd();
     renderPicker();
+    wireBuilderMenu();
   }
 
   /* The open tab's pane, and what it was drawn from. `mounted` names the
@@ -4522,6 +5200,11 @@
 
   /* ── Event delegation ── */
   document.addEventListener('click', function (e) {
+    var _call = e.target.closest('[data-ag-call]');
+    if (_call) {
+      AgnesVoiceCall.start(_call.getAttribute('data-ag-call'), _call.getAttribute('data-ag-call-name'));
+      return;
+    }
     // "Chat" sits INSIDE the card, whose own handler opens the builder — so
     // without this the click both navigated and swapped the view underneath it.
     // Let the anchor do what an anchor does. Only the ANCHOR: a draft card
@@ -4539,43 +5222,35 @@
     // backdrop, not on the card inside it (which is a descendant, so a plain
     // closest() would swallow every click in the modal as a dismissal).
     if (picker && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) { closePicker(); return; }
-    var t = e.target.closest('[data-ag-new],[data-ag-restart],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-conn],[data-ag-surf],[data-ag-signin-mode],[data-ag-cred-open],[data-ag-cred-save],[data-ag-cred-del],[data-ag-cred-cancel],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-sch-edit],[data-ag-sch-save],[data-ag-sch-cancel],[data-ag-sch-run],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve],[data-ag-attach],[data-ag-attach-rm],[data-ag-offer]');
+    var t = e.target.closest('[data-ag-new],[data-ag-restart],[data-ag-open],[data-ag-share],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-conn],[data-ag-surf],[data-ag-signin-mode],[data-ag-cred-open],[data-ag-cred-save],[data-ag-cred-del],[data-ag-cred-cancel],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-sch-edit],[data-ag-sch-save],[data-ag-sch-cancel],[data-ag-sch-run],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve],[data-ag-attach],[data-ag-attach-rm],[data-ag-offer]');
     var tipOnCard = !t && e.target.closest('.ag-card [data-tip]');
     if (tipOnCard) t = tipOnCard.closest('.ag-card').querySelector('[data-ag-open]');
     if (!t) return;
     var a = current();
     /* The engine's cards. The shell drew them; the answers go back on the
        builder session's own socket. */
-    if (t.hasAttribute('data-ag-qopt') && be.question) {
-      var qi = t.getAttribute('data-ag-qopt'), label = t.getAttribute('data-ag-qlabel');
-      var q = (be.question.questions || [])[qi] || {};
-      var cur = qSel.selected[qi] || [];
-      if (q.multiSelect) {
-        qSel.selected[qi] = cur.indexOf(label) >= 0 ? cur.filter(function (l) { return l !== label; }) : cur.concat([label]);
-      } else {
-        qSel.selected[qi] = cur[0] === label ? [] : [label];
-        qSel.other[qi] = '';   // free text and a pick are one answer on single-select
-      }
+    var onPv = builderTab === 'preview';
+    var cardQ = onPv ? pv.question : be.question;
+    var cardAppr = onPv ? pv.approval : be.approval;
+    var cardEngine = onPv ? preview : builderEngine;
+    var cardSel = onPv ? pvQSel : qSel;
+    if (t.hasAttribute('data-ag-qopt') && cardQ) {
+      BuilderShell.pickOption(cardQ, cardSel, t.getAttribute('data-ag-qopt'), t.getAttribute('data-ag-qlabel'));
       renderConvPane();
       return;
     }
-    if (t.hasAttribute('data-ag-qsubmit') && be.question) {
-      var answers = {};
-      (be.question.questions || []).forEach(function (q2, i) {
-        var other = (qSel.other[i] || '').trim(), picked = qSel.selected[i] || [];
-        var val = other || picked.join(', ');   // the AskUserQuestion output shape: comma-joined
-        if (val) answers[q2.question] = val;
-      });
+    if (t.hasAttribute('data-ag-qsubmit') && cardQ) {
+      var answers = BuilderShell.questionAnswers(cardQ, cardSel);
       if (!Object.keys(answers).length) return;
-      if (builderEngine.answerQuestion(be.question.request_id, { answers: answers })) qSel = { selected: {}, other: {} };
+      cardEngine.answerQuestion(cardQ.request_id, { answers: answers });
       return;
     }
-    if (t.hasAttribute('data-ag-qdismiss') && be.question) {
-      if (builderEngine.answerQuestion(be.question.request_id, { dismissed: true })) qSel = { selected: {}, other: {} };
+    if (t.hasAttribute('data-ag-qdismiss') && cardQ) {
+      cardEngine.answerQuestion(cardQ.request_id, { dismissed: true });
       return;
     }
-    if (t.hasAttribute('data-ag-approve') && be.approval) {
-      builderEngine.decideApproval(be.approval.request_id, t.getAttribute('data-ag-approve'));
+    if (t.hasAttribute('data-ag-approve') && cardAppr) {
+      cardEngine.decideApproval(cardAppr.request_id, t.getAttribute('data-ag-approve'));
       return;
     }
     if (t.hasAttribute('data-ag-tab')) {
@@ -4643,22 +5318,20 @@
       createAgent(null, tpl || null);
     } else if (t.hasAttribute('data-ag-tpl-close')) {
       closeTemplatePicker();
-    } else if (t.hasAttribute('data-ag-del')) {
+    } else if (t.hasAttribute('data-ag-share')) {
       e.stopPropagation();
-      deleteAgent(t.getAttribute('data-ag-del'), { confirm: true });
+      shareAgent(agents.filter(function (x) { return x.id === t.getAttribute('data-ag-share'); })[0], t);
     } else if (t.hasAttribute('data-ag-open')) {
       openBuilder(t.getAttribute('data-ag-open'));
     } else if (t.hasAttribute('data-ag-back')) {
       leaveBuilder();
     } else if (t.hasAttribute('data-ag-save') && a) {
-      saveAgent().then(function (ok) { if (ok) renderBuilder(); });
+      saveAgent({ toast: true }).then(function (ok) { if (ok) renderBuilder(); });
     } else if (t.hasAttribute('data-ag-status') && a) {
       /* The status toggle is itself a decision worth committing, so it saves
          rather than leaving "Ready" on screen over a draft row on the server.
          On a new agent this is also what commits the placeholder. */
-      a.status = a.status === 'ready' ? 'draft' : 'ready';
-      touch();
-      saveAgent().then(function () { renderBuilder(); });
+      toggleStatus(a);
     } else if (t.hasAttribute('data-ag-toggle-sec')) {
       /* Toggle the class in place — do NOT re-render. Every section's body is
          always in the DOM (`.ag-sec.collapsed .ag-sec-body` merely hides it),
@@ -5021,7 +5694,7 @@
     // The question card's free-text answer. Held, not rendered: a re-render
     // would take the caret.
     var qo = e.target.getAttribute && e.target.getAttribute('data-ag-qother');
-    if (qo !== null && qo !== undefined) { qSel.other[qo] = e.target.value; return; }
+    if (qo !== null && qo !== undefined) { (builderTab === 'preview' ? pvQSel : qSel).other[qo] = e.target.value; return; }
     // Ingredient search — partial-render only the rows + count so the input
     // keeps focus and caret while typing (a full renderBuilder would not).
     var sk = e.target.getAttribute && e.target.getAttribute('data-ag-search');
@@ -5257,11 +5930,13 @@
 
        /agents?new=1     → land straight in the builder on a fresh agent
        /agents?open=<id> → open that agent's builder
+       /agents?open=<id>&share=1 → the list, with that agent's Share dialog open
 
      One-shot: the param is stripped before the view opens, so a reload or a
      back-button return doesn't mint a second agent. An `open` id that isn't in
      the caller's registry falls through to the list rather than erroring — a
      link to a deleted or unshared agent must not dead-end the page. */
+  var listLoadFailed = false;
   function routeFromQuery() {
     var params = new URLSearchParams(window.location.search);
     var openId = params.get('open');
@@ -5295,6 +5970,10 @@
     /* `&tool=<name>` — "Allow the tool it needed": the approvals list opens
        on the tool the run had refused. */
     var wantTool = params.get('tool');
+    /* `&share=1` — open the Share dialog for that agent on arrival (the Inbox
+       links here). Owner-only: for an agent that is not yours it is ignored
+       and the builder opens as usual. */
+    var wantShare = params.get('share');
     if (!openId && !wantNew && !wantTemplate && !wantPicker) return false;
     params.delete('open');
     params.delete('new');
@@ -5305,17 +5984,34 @@
     params.delete('new_schedule');
     params.delete('focus');
     params.delete('tool');
+    params.delete('share');
     var qs = params.toString();
     try {
       history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : ''));
     } catch (e) { /* history unavailable — non-fatal */ }
-    if (openId && agents.some(function (a) { return a.id === openId; })) {
+    var openAgent = openId ? agents.filter(function (a) { return a.id === openId; })[0] : null;
+    if (openAgent && wantShare && cardOf(openAgent).ownership.kind === 'mine') {
+      renderList();
+      shareAgent(openAgent, null);
+      return true;
+    }
+    if (openAgent) {
       var openOpts = wantSection ? { section: wantSection, tool: wantTool } : undefined;
       if (wantSchedule || wantNewSchedule) {
         openOpts = { section: 'schedules', schedule: wantSchedule || null, newSchedule: !!wantNewSchedule, focus: wantFocus };
       }
       openBuilder(openId, openOpts);
       return true;
+    }
+    if (openId && !wantTemplate && !wantPicker && !wantNew && !listLoadFailed) {
+      /* An admin may open anyone's agent: the admin inventory reads
+         `#agent-<id>` and lands on that row. Anyone else is told, not dropped
+         silently on the list. */
+      if (IS_ADMIN) {
+        window.location.replace('/admin/agents#agent-' + encodeURIComponent(openId));
+        return true;
+      }
+      if (window.appToast) window.appToast({ kind: 'info', msg: "That agent isn't shared with you." });
     }
     if (wantTemplate) { createAgent(null, wantTemplate); return true; }
     /* The picker is an OVERLAY, not a view — so the list has to render under
@@ -5347,7 +6043,6 @@
      knows whether any templates are installed by the time someone clicks it —
      the click handler also awaits this itself, so a click that lands before
      it resolves still sees the real answer instead of "none installed". */
-  loadPlugins();
 
   /* Boot: hydrate the working copy from the registry, then render. A failed
      load renders the empty list rather than a blank page, and says so. */
@@ -5355,13 +6050,38 @@
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (d) {
       agents = (d && d.data) || [];
+      if (!agents.length || agents.some(function (x) { return !isRecipient(x); })) loadPlugins();
       return discardAbandonedCreate();
     })
     .catch(function (e) {
       console.error('agents: load failed', e);
+      listLoadFailed = true;
+      loadPlugins();
       if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not load your agents.' });
     })
-    .finally(function () { if (!routeFromQuery()) renderList(); });
+    .finally(function () {
+      /* Wait for the deferred component scripts (agent mark, Share dialog):
+         they run before DOMContentLoaded, and a card rendered before then
+         would fall back to the robot glyph and never re-render. */
+      var started = false;
+      var go = function () {
+        if (started) return;
+        started = true;
+        if (!routeFromQuery()) renderList();
+      };
+      /* `interactive` is not "deferred scripts have run": render once
+         `window.agentMark` exists, else on DOMContentLoaded / load, whichever
+         comes first with it defined. Last resort at `load`: render anyway. */
+      var tryGo = function () { if (window.agentMark) go(); };
+      if (window.agentMark) go();
+      else {
+        document.addEventListener('DOMContentLoaded', tryGo, { once: true });
+        window.addEventListener('load', go, { once: true });
+        if (document.readyState === 'complete') go();
+      }
+    });
+
+  AgnesVoiceCall.restore();
 })();
 </script>
 {# First-visit coach-mark (TOURS.agents) — one card, explaining what an agent

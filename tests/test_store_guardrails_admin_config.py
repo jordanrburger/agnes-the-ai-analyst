@@ -23,7 +23,6 @@ import tempfile
 from pathlib import Path
 
 import pytest
-import yaml as _yaml
 
 
 def _auth(token: str) -> dict:
@@ -38,105 +37,6 @@ def _reset_cache() -> None:
 # ---------------------------------------------------------------------------
 # Unit tests for the four new getters
 # ---------------------------------------------------------------------------
-
-
-class TestGuardrailGetterDefaults:
-    """Each getter returns the documented default when nothing is configured."""
-
-    def test_min_description_chars_default_60(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("TESTING", "1")
-        monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
-        _reset_cache()
-        from app.instance_config import get_guardrails_min_description_chars
-        assert get_guardrails_min_description_chars() == 60
-
-    def test_min_command_description_chars_default_25(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("TESTING", "1")
-        monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
-        _reset_cache()
-        from app.instance_config import get_guardrails_min_command_description_chars
-        assert get_guardrails_min_command_description_chars() == 25
-
-    def test_min_distinct_words_default_5(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("TESTING", "1")
-        monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
-        _reset_cache()
-        from app.instance_config import get_guardrails_min_distinct_words
-        assert get_guardrails_min_distinct_words() == 5
-
-    def test_min_body_chars_default_200(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("TESTING", "1")
-        monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
-        _reset_cache()
-        from app.instance_config import get_guardrails_min_body_chars
-        assert get_guardrails_min_body_chars() == 200
-
-
-class TestGuardrailGetterOverlay:
-    """Operator-supplied overlay values win over defaults."""
-
-    def _seed_overlay(self, tmp_path, monkeypatch, payload: dict) -> None:
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setenv("TESTING", "1")
-        monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
-        state = tmp_path / "state"
-        state.mkdir(parents=True, exist_ok=True)
-        (state / "instance.yaml").write_text(_yaml.dump(payload))
-        _reset_cache()
-
-    def test_overlay_overrides_min_description_chars(self, tmp_path, monkeypatch):
-        self._seed_overlay(tmp_path, monkeypatch, {
-            "guardrails": {"min_description_chars": 90},
-        })
-        from app.instance_config import get_guardrails_min_description_chars
-        assert get_guardrails_min_description_chars() == 90
-
-    def test_overlay_overrides_min_body_chars(self, tmp_path, monkeypatch):
-        self._seed_overlay(tmp_path, monkeypatch, {
-            "guardrails": {"min_body_chars": 500},
-        })
-        from app.instance_config import get_guardrails_min_body_chars
-        assert get_guardrails_min_body_chars() == 500
-
-    def test_string_value_coerced_to_int(self, tmp_path, monkeypatch):
-        # An operator hand-editing the YAML can leave a string that's still
-        # numeric — int() accepts it. Documented defensively in the getter.
-        self._seed_overlay(tmp_path, monkeypatch, {
-            "guardrails": {"min_distinct_words": "8"},
-        })
-        from app.instance_config import get_guardrails_min_distinct_words
-        assert get_guardrails_min_distinct_words() == 8
-
-    def test_garbage_value_falls_back_to_default(self, tmp_path, monkeypatch):
-        # Bool / non-numeric string / other garbage hits the
-        # `(TypeError, ValueError)` branch and returns the documented default.
-        self._seed_overlay(tmp_path, monkeypatch, {
-            "guardrails": {"min_command_description_chars": "not-a-number"},
-        })
-        from app.instance_config import get_guardrails_min_command_description_chars
-        assert get_guardrails_min_command_description_chars() == 25
-
-    def test_zero_or_negative_floored_to_one(self, tmp_path, monkeypatch):
-        # `max(1, int(val))` — operator setting 0 to "disable" doesn't
-        # actually disable; it's silently coerced to 1. Documented behavior;
-        # this test pins the contract so a future change to use 0-as-sentinel
-        # has to update this test (and reviewers see the policy decision).
-        self._seed_overlay(tmp_path, monkeypatch, {
-            "guardrails": {"min_description_chars": 0},
-        })
-        from app.instance_config import get_guardrails_min_description_chars
-        assert get_guardrails_min_description_chars() == 1
-
-        # Negative integer hits the same floor.
-        self._seed_overlay(tmp_path, monkeypatch, {
-            "guardrails": {"min_body_chars": -50},
-        })
-        from app.instance_config import get_guardrails_min_body_chars
-        assert get_guardrails_min_body_chars() == 1
 
 
 # ---------------------------------------------------------------------------

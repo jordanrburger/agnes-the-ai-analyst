@@ -77,16 +77,25 @@
     border-color: var(--ds-primary-hover, var(--ds-primary-dark));
 }
 
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary {
+    background: color-mix(in srgb, var(--ds-primary) 10%, transparent);
+    border-color: transparent;
+    color: var(--ds-primary);
+}
+
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary:hover {
+    background: color-mix(in srgb, var(--ds-primary) 16%, transparent);
+    color: var(--ds-primary-dark, var(--ds-primary));
+}
+
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-ghost {
-    background: var(--ds-surface);
-    border-color: var(--ds-border);
+    background: transparent;
+    border-color: transparent;
     color: var(--ds-text-primary);
 }
 
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary:hover,
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-ghost:hover {
-    background: var(--ds-surface-dim);
+    background: var(--ds-state-hover);
 }
 
 /* ── Inputs — tight corners, hairline borders, emerald focus ──── */
@@ -104,7 +113,7 @@
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="number"]:where(:not(.tailwindcss-preflight *)),
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) textarea:where(:not(.tailwindcss-preflight *)),
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) select:where(:not(.tailwindcss-preflight *)) {
-    border-radius: 12px;
+    border-radius: var(--ds-radius-lg);
     border-color: var(--ds-border);
     background: var(--ds-surface);
     color: var(--ds-text-primary);
@@ -142,7 +151,7 @@
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .ds-card,
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-card,
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .card {
-    border-radius: 12px;
+    border-radius: var(--ds-radius-card);
     border: 1px solid var(--ds-border);
     box-shadow: none;
     transition: border-color var(--ds-motion-fast) var(--ds-ease-standard),
@@ -195,9 +204,9 @@
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .filter-pill.is-active,
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .filter-pill.on {
-    background: var(--ds-primary-light);
-    border-color: var(--ds-brand-accent);
-    color: var(--ds-primary-dark);
+    background: var(--ds-state-selected-bg);
+    border-color: transparent;
+    color: var(--ds-state-selected-ink);
 }
 
 /* Categorical kind tags — sticker palette, never the brand color. */
@@ -231,7 +240,7 @@
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .callout-agnes {
     background: var(--ds-assistant-soft);
     border: 1px solid var(--ds-assistant-line);
-    border-radius: 12px;
+    border-radius: var(--ds-radius-card);
     color: var(--ds-text-primary);
 }
 
@@ -359,7 +368,7 @@
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .mp-hero .scope label:hover {
-    background: var(--ds-surface-dim);
+    background: var(--ds-state-hover);
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .mp-hero .scope input[type="checkbox"] {
@@ -369,9 +378,9 @@
 /* ── Stack tabs — light segmented control (prototype .segmented)
    instead of the dark hero-tinted bar. ───────────────────────────── */
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs {
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    box-shadow: var(--ds-shadow-sm);
+    background: var(--ds-surface-sunken);
+    border: 1px solid transparent;
+    box-shadow: none;
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs button {
@@ -384,13 +393,14 @@
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs button:hover {
     color: var(--ds-text-primary);
-    background: var(--ds-surface-dim);
-    border-color: var(--ds-border);
+    background: var(--ds-state-hover);
+    border-color: transparent;
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs button.is-active {
-    background: var(--ds-surface-dim);
-    border-color: var(--ds-border);
+    background: var(--ds-surface-raised);
+    border-color: transparent;
+    box-shadow: var(--ds-shadow-sm);
     color: var(--ds-text-primary);
     font-weight: 600;
 }
@@ -403,16 +413,6 @@
     background: var(--ds-bg);
     border: 1px solid var(--ds-border);
     color: var(--ds-text-muted);
-}
-
-/* ── Tables — quiet chrome, wash header ───────────────────────── */
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .data-table th {
-    background: var(--ds-surface-dim);
-    color: var(--ds-text-secondary);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .data-table td {

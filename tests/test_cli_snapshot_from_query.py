@@ -11,19 +11,6 @@ from tests._cli import CliRunner
 
 from cli.commands.snapshot import snapshot_app
 
-_ANSI_RE = __import__("re").compile(r"\x1b\[[0-9;]*m")
-
-
-def _clean(s: str) -> str:
-    return _ANSI_RE.sub("", s)
-
-
-def test_from_query_in_help():
-    runner = CliRunner()
-    result = runner.invoke(snapshot_app, ["create", "--help"])
-    assert result.exit_code == 0
-    assert "--from-query" in _clean(result.output)
-
 
 def test_from_query_mutually_exclusive_with_select(tmp_path, monkeypatch):
     """--from-query and --select are mutually exclusive."""

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.dependencies import get_current_user
 from app.auth.rate_limit import limiter as _rate_limiter
+from app.instance_config import local_md_max_bytes
 from app.utils import get_data_dir as _get_data_dir
 from app.utils import local_md_filename as _local_md_filename
 from app.utils import uploaded_local_md_dir as _uploaded_local_md_dir
@@ -62,7 +63,7 @@ async def _stream_to_temp(file: UploadFile) -> tuple[tempfile.NamedTemporaryFile
         tmp.flush()
     except HTTPException:
         raise
-    except Exception:
+    except BaseException:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
         raise
@@ -285,6 +286,13 @@ async def upload_local_md(
     user: dict = Depends(get_current_user),
 ):
     """Upload CLAUDE.local.md content for corporate memory processing."""
+    limit = local_md_max_bytes()
+    size = len(request.content.encode("utf-8"))
+    if size > limit:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "local_md_too_large", "max_bytes": limit, "bytes": size},
+        )
     user_email = user["email"]
     md_dir = _uploaded_local_md_dir()
     md_dir.mkdir(parents=True, exist_ok=True)
@@ -295,18 +303,17 @@ async def upload_local_md(
     # (or the directory) written here.
     target = md_dir / _local_md_filename(user_email)
     target.write_text(request.content, encoding="utf-8")
-    # NEVER the content — only its byte length enters the audit record.
     log_safe(
         user_id=user.get("id"),
         action="local_md.upload",
-        params={"bytes": len(request.content)},
+        params={"bytes": size},
         result="success",
         client_kind=client_kind_from_user(user),
     )
     return {
         "status": "ok",
         "user": user_email,
-        "size": len(request.content),
+        "size": size,
     }
 
 

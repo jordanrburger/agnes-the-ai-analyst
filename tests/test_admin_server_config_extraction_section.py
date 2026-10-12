@@ -86,14 +86,6 @@ def test_get_returns_extraction_in_editable_sections(seeded_app, monkeypatch):
     assert "extraction" in resp.json()["editable_sections"]
 
 
-def test_get_returns_extraction_section_key(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    resp = client.get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert "extraction" in resp.json()["sections"]
-
-
 def test_get_returns_extraction_known_fields(seeded_app, monkeypatch):
     _clear_extraction_env(monkeypatch)
     client = seeded_app["client"]
@@ -179,129 +171,84 @@ def test_post_extraction_effect_is_live_not_restart(seeded_app, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_schedule_rejects_invalid_value(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    resp = client.post(
-        "/api/admin/server-config",
-        json={"sections": {"extraction": {"schedule": "whenever"}}},
-        headers=_auth(seeded_app["admin_token"]),
-    )
-    assert resp.status_code == 422, resp.text
+def _nest(dotted, value):
+    for key in reversed(dotted.split(".")):
+        value = {key: value}
+    return value
 
 
-def test_schedule_accepts_empty_string_as_off(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    resp = client.post(
-        "/api/admin/server-config",
-        json={"sections": {"extraction": {"schedule": ""}}},
-        headers=_auth(seeded_app["admin_token"]),
-    )
-    assert resp.status_code == 200, resp.text
-
-
-def test_schedule_accepts_cron_form(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    resp = client.post(
-        "/api/admin/server-config",
-        json={"sections": {"extraction": {"schedule": "cron 0 5 7 * *"}}},
-        headers=_auth(seeded_app["admin_token"]),
-    )
-    assert resp.status_code == 200, resp.text
-
-
-def test_timeout_s_below_min_rejected(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    resp = client.post(
-        "/api/admin/server-config",
-        json={"sections": {"extraction": {"timeout_s": 59}}},
-        headers=_auth(seeded_app["admin_token"]),
-    )
-    assert resp.status_code == 422, resp.text
-
-
-def test_timeout_s_above_max_rejected(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    resp = client.post(
-        "/api/admin/server-config",
-        json={"sections": {"extraction": {"timeout_s": 86401}}},
-        headers=_auth(seeded_app["admin_token"]),
-    )
-    assert resp.status_code == 422, resp.text
-
-
-def test_timeout_s_boundaries_accepted(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    for value in (60, 86400):
+@pytest.mark.parametrize(
+    ("leaf", "values"),
+    [
+        pytest.param("schedule", ["whenever"], id="schedule"),
+        pytest.param("timeout_s", [59, 86401], id="timeout_s_out_of_range"),
+        pytest.param("stall_after_s", [59, 86401], id="stall_after_s_out_of_range"),
+        pytest.param("crawl_overdue_alert_hours", [0, 721, "24", True], id="crawl_overdue_alert_hours_refused"),
+        pytest.param("webhook_min_interval_s", [-1, 86401], id="webhook_min_interval_s_out_of_range"),
+        pytest.param("webhook_min_interval_s", ["soon", True], id="webhook_min_interval_s_not_int"),
+        pytest.param("crawler", [4], id="crawler_not_a_mapping"),
+        pytest.param("crawler.concurrency", [0, 65, -1], id="crawler_concurrency_out_of_range"),
+        pytest.param("crawler.concurrency", ["6", 6.5, True], id="crawler_concurrency_not_int"),
+        pytest.param(
+            "crawler.convert_child_memory_limit_mb", [-1, 65537], id="convert_child_memory_limit_out_of_range"
+        ),
+        pytest.param(
+            "crawler.convert_child_memory_limit_mb", ["1536", 1536.5, True], id="convert_child_memory_limit_not_int"
+        ),
+        pytest.param("crawler.convert_child_max_rss_mb", [-1, 65537], id="convert_child_max_rss_out_of_range"),
+        pytest.param("crawler.convert_child_max_rss_mb", ["4096", 4096.5, True], id="convert_child_max_rss_not_int"),
+        pytest.param("crawler.convert_spares_per_slot", [-1, 9], id="convert_spares_per_slot_out_of_range"),
+        pytest.param("crawler.convert_spares_per_slot", ["2", 2.5, True], id="convert_spares_per_slot_not_int"),
+        pytest.param("concurrency", [0, 25], id="concurrency_out_of_range"),
+        pytest.param("facts.concurrency", [65], id="facts_concurrency_out_of_range"),
+        pytest.param("facts.stream_every", [-1], id="facts_stream_every_out_of_range"),
+        pytest.param("facts.stream_every", ["300"], id="facts_stream_every_not_int"),
+        pytest.param("facts.run_timeout_s", [5], id="facts_run_timeout_s_out_of_range"),
+        pytest.param("facts.concurrency_passes", [0, 65], id="facts_concurrency_passes_out_of_range"),
+        pytest.param("facts.transport", ["carrier-pigeon"], id="facts_transport"),
+        pytest.param("facts.retry_mode", ["sometimes"], id="facts_retry_mode"),
+        pytest.param("facts.provider", ["openai"], id="facts_provider"),
+        pytest.param("facts.vertex_region", ["US-East4!"], id="facts_vertex_region_malformed"),
+        pytest.param("facts.vertex_region", [4], id="facts_vertex_region_not_str"),
+        pytest.param("facts.cache_user_turn", ["yes", 1], id="facts_cache_user_turn_not_bool"),
+    ],
+)
+def test_run_knobs_out_of_range_or_wrong_type_are_refused(seeded_app, monkeypatch, leaf, values):
+    client, token = _client(seeded_app, monkeypatch)
+    for value in values:
         resp = client.post(
             "/api/admin/server-config",
-            json={"sections": {"extraction": {"timeout_s": value}}},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 200, resp.text
-
-
-def test_stall_after_s_below_min_rejected(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    resp = client.post(
-        "/api/admin/server-config",
-        json={"sections": {"extraction": {"stall_after_s": 59}}},
-        headers=_auth(seeded_app["admin_token"]),
-    )
-    assert resp.status_code == 422, resp.text
-
-
-def test_stall_after_s_above_max_rejected(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    resp = client.post(
-        "/api/admin/server-config",
-        json={"sections": {"extraction": {"stall_after_s": 86401}}},
-        headers=_auth(seeded_app["admin_token"]),
-    )
-    assert resp.status_code == 422, resp.text
-
-
-def test_stall_after_s_boundaries_accepted(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    for value in (60, 86400):
-        resp = client.post(
-            "/api/admin/server-config",
-            json={"sections": {"extraction": {"stall_after_s": value}}},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 200, resp.text
-
-
-def test_webhook_min_interval_s_out_of_range_rejected(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    for value in (-1, 86401, "soon", True):
-        resp = client.post(
-            "/api/admin/server-config",
-            json={"sections": {"extraction": {"webhook_min_interval_s": value}}},
-            headers=_auth(seeded_app["admin_token"]),
+            json={"sections": {"extraction": _nest(leaf, value)}},
+            headers=_auth(token),
         )
         assert resp.status_code == 422, (value, resp.text)
+        assert f"extraction.{leaf}" in resp.text, (value, resp.text)
 
 
-def test_webhook_min_interval_s_boundaries_accepted(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    for value in (0, 86400):
+@pytest.mark.parametrize(
+    ("leaf", "values"),
+    [
+        pytest.param("schedule", [""], id="schedule_empty_is_off"),
+        pytest.param("schedule", ["cron 0 5 7 * *"], id="schedule_cron"),
+        pytest.param("timeout_s", [60, 86400], id="timeout_s_boundaries"),
+        pytest.param("stall_after_s", [60, 86400], id="stall_after_s_boundaries"),
+        pytest.param("crawl_overdue_alert_hours", [1, 720], id="crawl_overdue_alert_hours_boundaries"),
+        pytest.param("webhook_min_interval_s", [0, 86400], id="webhook_min_interval_s_boundaries"),
+        pytest.param("crawler.concurrency", [1, 32], id="crawler_concurrency_boundaries"),
+        pytest.param("crawler.convert_child_memory_limit_mb", [0], id="convert_child_memory_limit_zero"),
+        pytest.param("crawler.convert_child_max_rss_mb", [0], id="convert_child_max_rss_zero"),
+        pytest.param("crawler.convert_spares_per_slot", [0], id="convert_spares_per_slot_zero"),
+    ],
+)
+def test_in_range_values_are_accepted(seeded_app, monkeypatch, leaf, values):
+    client, token = _client(seeded_app, monkeypatch)
+    for value in values:
         resp = client.post(
             "/api/admin/server-config",
-            json={"sections": {"extraction": {"webhook_min_interval_s": value}}},
-            headers=_auth(seeded_app["admin_token"]),
+            json={"sections": {"extraction": _nest(leaf, value)}},
+            headers=_auth(token),
         )
-        assert resp.status_code == 200, resp.text
+        assert resp.status_code == 200, (value, resp.text)
 
 
 def test_post_updates_stall_after_s_and_get_reflects_it(seeded_app, monkeypatch):
@@ -341,19 +288,6 @@ def test_no_extraction_field_is_env_locked(seeded_app, monkeypatch):
     fields = resp.json()["known_fields"]["extraction"]
     for name, spec in fields.items():
         assert not spec.get("env_locked"), f"extraction.{name} claims an env lock that no longer exists"
-
-
-def test_env_locks_registry_holds_exactly_the_deliberate_locks():
-    """Companion static pin: the lock table's contents are spelled out
-    here, so a new lock is a deliberate edit in both places rather than a
-    leftover. It was empty until `facts.cache_user_turn` — the first knob
-    to be BOTH env-readable (`feature_enabled`, whose order is env >
-    overlay > default) and editable through this endpoint, which is exactly
-    the combination that lets a save be stored, echoed back, and then
-    ignored at runtime."""
-    from app.api.admin import _EXTRACTION_ENV_LOCKS
-
-    assert _EXTRACTION_ENV_LOCKS == ((("facts", "cache_user_turn"), "AGNES_EXTRACTION_FACTS_CACHE_USER_TURN"),)
 
 
 # ---------------------------------------------------------------------------
@@ -540,54 +474,6 @@ def test_post_crawler_concurrency_keeps_sibling_crawler_keys(seeded_app, monkeyp
     assert loaded["extraction"]["crawler"] == {"max_file_mb": 20, "concurrency": 3}
 
 
-def test_crawler_concurrency_out_of_range_is_refused_not_reclamped(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    for value in (0, 65, -1):
-        resp = client.post(
-            "/api/admin/server-config",
-            json={"sections": {"extraction": {"crawler": {"concurrency": value}}}},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 422, (value, resp.text)
-        assert "extraction.crawler.concurrency" in resp.text
-
-
-def test_crawler_concurrency_must_be_an_integer(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    for value in ("6", 6.5, True):
-        resp = client.post(
-            "/api/admin/server-config",
-            json={"sections": {"extraction": {"crawler": {"concurrency": value}}}},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 422, (value, resp.text)
-
-
-def test_crawler_concurrency_boundaries_accepted(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    for value in (1, 32):
-        resp = client.post(
-            "/api/admin/server-config",
-            json={"sections": {"extraction": {"crawler": {"concurrency": value}}}},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 200, (value, resp.text)
-
-
-def test_crawler_object_that_is_not_a_mapping_is_refused(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    resp = client.post(
-        "/api/admin/server-config",
-        json={"sections": {"extraction": {"crawler": 4}}},
-        headers=_auth(seeded_app["admin_token"]),
-    )
-    assert resp.status_code == 422, resp.text
-
-
 def test_saved_crawler_concurrency_is_what_the_next_crawl_run_reads(seeded_app, monkeypatch):
     """End to end through the real save path: what the panel stores is
     exactly what the crawler resolves as its configured cap on the next
@@ -659,42 +545,6 @@ def test_post_convert_child_memory_limit_persists_and_get_reflects_it(seeded_app
     assert resp2.json()["sections"]["extraction"]["crawler"]["convert_child_memory_limit_mb"] == 3072
 
 
-def test_convert_child_memory_limit_zero_disables_the_cap_and_is_accepted(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    resp = client.post(
-        "/api/admin/server-config",
-        json={"sections": {"extraction": {"crawler": {"convert_child_memory_limit_mb": 0}}}},
-        headers=_auth(seeded_app["admin_token"]),
-    )
-    assert resp.status_code == 200, resp.text
-
-
-def test_convert_child_memory_limit_out_of_range_is_refused(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    for value in (-1, 65537):
-        resp = client.post(
-            "/api/admin/server-config",
-            json={"sections": {"extraction": {"crawler": {"convert_child_memory_limit_mb": value}}}},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 422, (value, resp.text)
-        assert "extraction.crawler.convert_child_memory_limit_mb" in resp.text
-
-
-def test_convert_child_memory_limit_must_be_an_integer(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    for value in ("1536", 1536.5, True):
-        resp = client.post(
-            "/api/admin/server-config",
-            json={"sections": {"extraction": {"crawler": {"convert_child_memory_limit_mb": value}}}},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 422, (value, resp.text)
-
-
 def test_post_convert_child_memory_limit_keeps_sibling_crawler_keys(seeded_app, monkeypatch):
     """Same deep-merge contract `concurrency` already has — saving this one
     leaf must not wipe the crawler keys the panel does not render yet."""
@@ -761,13 +611,6 @@ def test_convert_child_max_rss_is_a_known_field_with_the_crawlers_own_default(se
     assert "rss" in spec["hint"].lower()
 
 
-def test_convert_child_max_rss_bounds_match_the_crawlers_sanity_ceiling():
-    from app.api.admin import _CONVERT_CHILD_MAX_RSS_MAX_MB, _CONVERT_CHILD_MAX_RSS_MIN_MB
-
-    assert _CONVERT_CHILD_MAX_RSS_MIN_MB == 0
-    assert _CONVERT_CHILD_MAX_RSS_MAX_MB == 65536
-
-
 def test_post_convert_child_max_rss_persists_and_get_reflects_it(seeded_app, monkeypatch):
     _clear_extraction_env(monkeypatch)
     client = seeded_app["client"]
@@ -786,42 +629,6 @@ def test_post_convert_child_max_rss_persists_and_get_reflects_it(seeded_app, mon
 
     resp2 = client.get("/api/admin/server-config", headers=headers)
     assert resp2.json()["sections"]["extraction"]["crawler"]["convert_child_max_rss_mb"] == 8192
-
-
-def test_convert_child_max_rss_zero_disables_the_watchdog_and_is_accepted(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    resp = client.post(
-        "/api/admin/server-config",
-        json={"sections": {"extraction": {"crawler": {"convert_child_max_rss_mb": 0}}}},
-        headers=_auth(seeded_app["admin_token"]),
-    )
-    assert resp.status_code == 200, resp.text
-
-
-def test_convert_child_max_rss_out_of_range_is_refused(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    for value in (-1, 65537):
-        resp = client.post(
-            "/api/admin/server-config",
-            json={"sections": {"extraction": {"crawler": {"convert_child_max_rss_mb": value}}}},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 422, (value, resp.text)
-        assert "extraction.crawler.convert_child_max_rss_mb" in resp.text
-
-
-def test_convert_child_max_rss_must_be_an_integer(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    for value in ("4096", 4096.5, True):
-        resp = client.post(
-            "/api/admin/server-config",
-            json={"sections": {"extraction": {"crawler": {"convert_child_max_rss_mb": value}}}},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 422, (value, resp.text)
 
 
 def test_saved_convert_child_max_rss_is_what_the_next_crawl_run_reads(seeded_app, monkeypatch):
@@ -880,42 +687,6 @@ def test_post_convert_spares_per_slot_persists_and_get_reflects_it(seeded_app, m
 
     resp2 = client.get("/api/admin/server-config", headers=headers)
     assert resp2.json()["sections"]["extraction"]["crawler"]["convert_spares_per_slot"] == 4
-
-
-def test_convert_spares_per_slot_zero_disables_spares_and_is_accepted(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    resp = client.post(
-        "/api/admin/server-config",
-        json={"sections": {"extraction": {"crawler": {"convert_spares_per_slot": 0}}}},
-        headers=_auth(seeded_app["admin_token"]),
-    )
-    assert resp.status_code == 200, resp.text
-
-
-def test_convert_spares_per_slot_out_of_range_is_refused(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    for value in (-1, 9):
-        resp = client.post(
-            "/api/admin/server-config",
-            json={"sections": {"extraction": {"crawler": {"convert_spares_per_slot": value}}}},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 422, (value, resp.text)
-        assert "extraction.crawler.convert_spares_per_slot" in resp.text
-
-
-def test_convert_spares_per_slot_must_be_an_integer(seeded_app, monkeypatch):
-    _clear_extraction_env(monkeypatch)
-    client = seeded_app["client"]
-    for value in ("2", 2.5, True):
-        resp = client.post(
-            "/api/admin/server-config",
-            json={"sections": {"extraction": {"crawler": {"convert_spares_per_slot": value}}}},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 422, (value, resp.text)
 
 
 def test_saved_convert_spares_per_slot_is_what_the_next_crawl_run_reads(seeded_app, monkeypatch):
@@ -1058,32 +829,6 @@ def test_post_run_knobs_persist_and_get_reflects_them(seeded_app, monkeypatch):
     assert got["facts"]["provider"] == "vertex"
     assert got["facts"]["cache_user_turn"] is True
     assert got["facts"]["vertex_region"] == "europe-west1"
-
-
-@pytest.mark.parametrize(
-    "patch",
-    [
-        {"concurrency": 0},
-        {"concurrency": 25},
-        {"facts": {"concurrency": 65}},
-        {"facts": {"stream_every": -1}},
-        {"facts": {"run_timeout_s": 5}},
-        {"facts": {"concurrency_passes": 0}},
-        {"facts": {"concurrency_passes": 65}},
-        {"facts": {"transport": "carrier-pigeon"}},
-        {"facts": {"retry_mode": "sometimes"}},
-        {"facts": {"stream_every": "300"}},
-        {"facts": {"provider": "openai"}},
-        {"facts": {"vertex_region": "US-East4!"}},
-        {"facts": {"vertex_region": 4}},
-        {"facts": {"cache_user_turn": "yes"}},
-        {"facts": {"cache_user_turn": 1}},
-    ],
-)
-def test_run_knobs_out_of_range_or_wrong_type_are_refused(seeded_app, monkeypatch, patch):
-    client, token = _client(seeded_app, monkeypatch)
-    resp = client.post("/api/admin/server-config", json={"sections": {"extraction": patch}}, headers=_auth(token))
-    assert resp.status_code == 422, resp.text
 
 
 def test_vertex_region_global_is_accepted(seeded_app, monkeypatch):

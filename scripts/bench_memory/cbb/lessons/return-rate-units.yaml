@@ -1,0 +1,26 @@
+id: return-rate-units
+statement: Return rate is returned units divided by shipped units, not returned orders divided by orders.
+audience: support
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: return-rate-taught-ada
+  user: ada@outfitters.example
+  at: '2026-03-11T13:10:00Z'
+  kind: user_taught
+questions:
+- asker: eli@outfitters.example
+  asked_at: '2026-03-23'
+  question: What was the return rate in February?
+  expect:
+    must_contain:
+    - units
+    must_not_contain: []
+    tables: []
+    metrics:
+    - returns/return_rate
+    expected_source:
+      memory_item_for: return-rate-units

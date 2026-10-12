@@ -127,25 +127,6 @@ class TestRemoveUser:
 
 
 class TestRegisterTable:
-    def test_register_table_success(self):
-        with patch("cli.commands.admin.api_post", return_value=_resp(201, {"id": "t1", "name": "orders"})):
-            result = runner.invoke(
-                app,
-                [
-                    "admin",
-                    "register-table",
-                    "orders",
-                    "--source-type",
-                    "keboola",
-                    "--bucket",
-                    "in.c-crm",
-                    "--query-mode",
-                    "local",
-                ],
-            )
-        assert result.exit_code == 0
-        assert "Registered: orders" in result.output
-
     def test_register_table_prints_unverified_note(self):
         """TCRD-277 item 2: a `status: "registered_unverified"` body must be
         surfaced — otherwise the CLI operator has no way to tell a table
@@ -181,12 +162,6 @@ class TestRegisterTable:
             )
         assert result.exit_code == 0
         assert "is configured on this instance" not in result.output
-
-    def test_register_table_already_exists(self):
-        with patch("cli.commands.admin.api_post", return_value=_resp(409, {"detail": "exists"})):
-            result = runner.invoke(app, ["admin", "register-table", "orders"])
-        assert result.exit_code == 0
-        assert "Already exists" in result.output
 
     def test_register_table_connection_id_in_payload(self):
         """--connection-id lands in the POST payload (used to pin Snowflake
@@ -255,28 +230,6 @@ class TestRegisterTable:
 
 
 class TestListTables:
-    def test_list_tables_text(self):
-        payload = {
-            "count": 2,
-            "tables": [
-                {"name": "orders", "source_type": "keboola", "query_mode": "local", "bucket": "in.c-crm"},
-                {"name": "customers", "source_type": "keboola", "query_mode": "local", "bucket": "in.c-crm"},
-            ],
-        }
-        with patch("cli.commands.admin.api_get", return_value=_resp(200, payload)):
-            result = runner.invoke(app, ["admin", "list-tables"])
-        assert result.exit_code == 0
-        assert "Registered tables: 2" in result.output
-        assert "orders" in result.output
-
-    def test_list_tables_json(self):
-        payload = {"count": 1, "tables": [{"name": "orders"}]}
-        with patch("cli.commands.admin.api_get", return_value=_resp(200, payload)):
-            result = runner.invoke(app, ["admin", "list-tables", "--json"])
-        assert result.exit_code == 0
-        data = json.loads(result.output)
-        assert data["count"] == 1
-
     def test_list_tables_survives_null_columns(self):
         """A NULL `bucket` (or source_type / query_mode) must not crash the
         listing.

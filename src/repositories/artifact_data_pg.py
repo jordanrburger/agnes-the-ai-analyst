@@ -34,7 +34,7 @@ from sqlalchemy.engine import Connection, Engine
 
 _COLS = (
     "artifact_id, query_name, generation, version_number, queries_hash, object_key, row_count, bytes, "
-    "columns, refreshed_at, refreshed_by, last_error, truncated, last_attempt_at, data_generation, source_bases"
+    "columns, refreshed_at, refreshed_by, last_error, truncated, last_attempt_at, data_generation, source_bases, result_id, evidence"
 )
 
 
@@ -42,7 +42,7 @@ def _row(mapping: Any) -> dict[str, Any] | None:
     if mapping is None:
         return None
     row = dict(mapping)
-    for key in ("columns", "source_bases"):
+    for key in ("columns", "source_bases", "evidence"):
         value = row.get(key)
         if isinstance(value, str):
             row[key] = json.loads(value)
@@ -106,6 +106,8 @@ class ArtifactDataPgRepository:
         succeeded: bool = True,
         data_generation: int = 0,
         source_bases: list[Any] | None = None,
+        result_id: str | None = None,
+        evidence: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Write one query's current snapshot, in the caller's transaction.
 
@@ -136,11 +138,11 @@ class ArtifactDataPgRepository:
                     INSERT INTO artifact_data_snapshots
                       (artifact_id, query_name, generation, version_number, queries_hash, object_key,
                        row_count, bytes, columns, refreshed_at, refreshed_by, last_error, truncated,
-                       last_attempt_at, data_generation, source_bases)
+                       last_attempt_at, data_generation, source_bases, result_id, evidence)
                     VALUES
                       (:pid, :name, :gen, :ver, :qh, :key, :rows, :bytes, CAST(:cols AS JSONB),
                        CASE WHEN CAST(:ok AS BOOLEAN) THEN current_timestamp END, :by, :err, :trunc,
-                       current_timestamp, :sg, CAST(:bases AS JSONB))
+                       current_timestamp, :sg, CAST(:bases AS JSONB), :rid, CAST(:evidence AS JSONB))
                     ON CONFLICT (artifact_id, query_name) DO UPDATE SET
                        generation = EXCLUDED.generation,
                        version_number = EXCLUDED.version_number,
@@ -160,7 +162,9 @@ class ArtifactDataPgRepository:
                        truncated = EXCLUDED.truncated,
                        last_attempt_at = EXCLUDED.last_attempt_at,
                        data_generation = EXCLUDED.data_generation,
-                       source_bases = EXCLUDED.source_bases
+                       source_bases = EXCLUDED.source_bases,
+                       result_id = EXCLUDED.result_id,
+                       evidence = EXCLUDED.evidence
                     RETURNING """
                     + _COLS
                 ),
@@ -180,6 +184,8 @@ class ArtifactDataPgRepository:
                     "ok": succeeded,
                     "sg": int(data_generation),
                     "bases": json.dumps(source_bases) if source_bases is not None else None,
+                    "rid": result_id,
+                    "evidence": json.dumps(evidence) if evidence is not None else None,
                 },
             )
             .mappings()

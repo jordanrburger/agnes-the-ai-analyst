@@ -2810,81 +2810,19 @@ def _digest_entries(user) -> list:
     return sorted(out, key=lambda e: e["slug"])
 
 
-def _build_memory_domains_section(conn, user) -> list:
-    """Build the ``memory_domains`` array per Section 5.1.
+def _memory_items_domains_section(dom_entries, user) -> list:
+    from src.corporate_memory.delivery import audience_for, delivery_enabled, domain_bundle_from, domain_bundle_md5
+    from src.repositories import memory_items_repo
 
-    Each entry carries a per-domain ``md5`` derived from the concatenated
-    item content/titles inside the domain — when the bundle changes the
-    md5 flips so the CLI knows to re-fetch.
-
-    TODO(phase-7): ``bundle_url`` points at a yet-to-implement per-domain
-    bundle endpoint (``/api/memory/bundle?domain=<slug>``). The CLI in
-    Phase 7 will need it; for now we emit the URL the future endpoint
-    will live at so older clients keep parsing the manifest cleanly.
-    """
-    from app.api.memory import (
-        _caller_upvoted_item_ids,
-        resolve_distribution_mode,
-        select_distributable_items,
-    )
-    from app.auth.session_principal import PRINCIPAL_TYPES
-    from app.resource_types import ResourceType
-    from app.services.stack_resolver import StackResolver
-    from src.repositories import knowledge_repo
-
-    resolver = StackResolver(conn)
-    stack_subject = user if isinstance(user, PRINCIPAL_TYPES) else user["id"]
-    dom_entries = resolver.stack(stack_subject, ResourceType.MEMORY_DOMAIN)
-    if not dom_entries:
-        return []
+    audience = audience_for(user)
     repo = memory_domains_repo()
-    # #1573: same predicate the JSON bundle and per-domain markdown apply —
-    # computed once per request, not per domain, since it doesn't vary by
-    # domain (the caller's votes and the configured mode are global).
-    distribution_mode = resolve_distribution_mode()
-    upvoted_ids = _caller_upvoted_item_ids(user, knowledge_repo()) if distribution_mode == "hybrid" else set()
+    active = memory_items_repo().list_active_for_delivery() if delivery_enabled() else []
     out: list = []
     for entry in dom_entries:
         dom = repo.get(entry.id)
         if not dom:
             continue
-        items = repo.list_items_of_domain(entry.id, limit=10000)
-        # Per-domain md5 — concatenate sorted item tuples so the hash
-        # is stable under list ordering and flips on any content
-        # mutation. MUST include ``is_required`` and ``content``
-        # because the bundle rendered by ``_build_per_domain_markdown``
-        # routes items between "## Required" and "## Approved" by
-        # ``is_required`` and embeds the full ``content`` body; without
-        # these in the hash, an admin edit of either dimension leaves
-        # the manifest md5 unchanged → ``agnes pull`` skips the
-        # re-fetch → analyst keeps a stale bundle.md.
-        #
-        # Filter through the SAME function the renderer calls
-        # (``select_distributable_items``, #1573) — any ``is_required``
-        # item unconditionally, plus whichever approved items
-        # ``distribution_mode`` grants THIS caller — so edits to
-        # pending/rejected/not-yet-opted-in items don't flip the md5
-        # against an identical-bytes bundle, and a distribution_mode
-        # change or a vote flips it exactly when the rendered bytes
-        # would change (the original Devin review flagged this asymmetry
-        # for BUG-0001; this predicate is the one place both surfaces
-        # must keep calling, not re-deriving).
-        h = hashlib.md5()
-        renderable = select_distributable_items(items, distribution_mode, upvoted_ids)
-        for it in sorted(renderable, key=lambda r: r["id"]):
-            h.update(
-                f"{it['id']}|{it.get('title', '')}|{it.get('status', '')}|"
-                f"{it.get('is_required', False)}|{it.get('content', '')}|".encode()
-            )
-        # Counted over the SAME set the md5 covers and the bundle renders
-        # (`renderable`), not over the raw domain rows with a second,
-        # independently-written status test. The two answers had already
-        # drifted: `select_distributable_items` delivers a required item in any
-        # status but `revoked`/`rejected`, so a `pending` or `expired` required
-        # rule shipped to every analyst while the manifest reported
-        # `required_count: 0` for its domain. A count that disagrees with the
-        # bundle it describes is worse than no count. (Devin Review on #2552.)
-        required_count = sum(1 for it in renderable if it.get("is_required"))
+        body, items = domain_bundle_from(audience, dom, active)
         out.append(
             {
                 "id": dom["id"],
@@ -2895,12 +2833,31 @@ def _build_memory_domains_section(conn, user) -> list:
                 "description": dom.get("description"),
                 "requirement": entry.requirement,
                 "bundle_url": f"/api/memory/bundle?domain={dom['slug']}",
-                "md5": h.hexdigest(),
+                "md5": domain_bundle_md5(body),
                 "items_count": len(items),
-                "required_count": required_count,
+                "required_count": 0,
             }
         )
     return out
+
+
+def _build_memory_domains_section(conn, user) -> list:
+    """Build the ``memory_domains`` array per Section 5.1.
+
+    One entry per domain in the caller's stack. Each carries ``md5`` — the md5
+    of the exact markdown ``GET /api/memory/bundle?domain=<slug>`` serves this
+    caller — so ``agnes pull`` re-fetches exactly when the bundle changes.
+    """
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import StackResolver
+
+    resolver = StackResolver(conn)
+    stack_subject = user if isinstance(user, PRINCIPAL_TYPES) else user["id"]
+    dom_entries = resolver.stack(stack_subject, ResourceType.MEMORY_DOMAIN)
+    if not dom_entries:
+        return []
+    return _memory_items_domains_section(dom_entries, user)
 
 
 def _build_direct_tables_section(

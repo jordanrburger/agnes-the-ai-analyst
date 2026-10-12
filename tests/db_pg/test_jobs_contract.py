@@ -734,6 +734,18 @@ def test_reap_exhausted_finalizes_stuck_running_job_at_max_attempts(repo):
     assert row["error"] == "lease expired after max attempts"
 
 
+def test_reap_exhausted_accepts_an_in_transaction_hook_and_returns_the_reaped_rows(repo):
+    job = repo.enqueue("stuck", {"agent_id": "agent-1"}, max_attempts=1)
+    repo.claim_next(kinds=["stuck"], worker_id="w1", lease_seconds=-5)
+    seen: list[str] = []
+
+    reaped = repo.reap_exhausted(on_reaped=lambda conn, rows: seen.extend(r["id"] for r in rows))
+
+    assert [r["id"] for r in reaped] == [job["id"]]
+    assert seen in ([job["id"]], [])
+    assert repo.get(job["id"])["status"] == "failed"
+
+
 def test_a_fresh_agent_response_whose_worker_was_lost_is_reaped_not_resent(repo):
     from app.worker.registry import job_max_attempts
 
@@ -1313,3 +1325,44 @@ def test_failed_job_does_not_block_the_next_enqueue_with_the_same_key(repo):
     assert second["deduped"] is False
     assert second["id"] != first["id"]
     assert second["status"] == "queued"
+
+
+def _done_folder_job(repo, kind, payload, result):
+    repo.enqueue(kind, payload)
+    claimed = repo.claim_next(kinds=[kind], worker_id="w1")
+    repo.complete(claimed["id"], "w1", claimed["lease_token"], result)
+    return repo.get(claimed["id"])
+
+
+def test_latest_clean_folder_job_start_covers_the_folder_and_its_subfolders(repo):
+    kind = "folder_job"
+    assert repo.latest_clean_folder_job_start(kind, "col1", "Projects/Aurora") is None
+    done = _done_folder_job(repo, kind, {"collection_id": "col1", "rel_path": "Projects"}, {"files_failed": 0})
+
+    assert _naive(repo.latest_clean_folder_job_start(kind, "col1", "projects/Aurora")) == _naive(done["started_at"])
+    assert _naive(repo.latest_clean_folder_job_start(kind, "col1", "Projects")) == _naive(done["started_at"])
+    assert repo.latest_clean_folder_job_start(kind, "col1", "Projects2") is None
+    assert repo.latest_clean_folder_job_start(kind, "col2", "Projects/Aurora") is None
+    assert repo.latest_clean_folder_job_start("other_kind", "col1", "Projects/Aurora") is None
+
+
+def test_latest_clean_folder_job_start_skips_a_job_with_failed_files(repo):
+    kind = "folder_job_failed"
+    _done_folder_job(repo, kind, {"collection_id": "col1", "rel_path": "Projects"}, {"files_failed": 2})
+
+    assert repo.latest_clean_folder_job_start(kind, "col1", "Projects") is None
+
+
+def test_active_folder_job_id_finds_only_a_live_job_for_that_exact_folder(repo):
+    kind = "folder_job_active"
+    assert repo.active_folder_job_id(kind, "col1", "Projects/Aurora") is None
+    queued = repo.enqueue(kind, {"collection_id": "col1", "rel_path": "Projects/Aurora"})
+
+    assert repo.active_folder_job_id(kind, "col1", "projects/aurora") == queued["id"]
+    assert repo.active_folder_job_id(kind, "col1", "Projects") is None
+    assert repo.active_folder_job_id(kind, "col2", "Projects/Aurora") is None
+
+    claimed = repo.claim_next(kinds=[kind], worker_id="w1")
+    assert repo.active_folder_job_id(kind, "col1", "Projects/Aurora") == queued["id"]
+    repo.complete(claimed["id"], "w1", claimed["lease_token"], {"files_failed": 0})
+    assert repo.active_folder_job_id(kind, "col1", "Projects/Aurora") is None

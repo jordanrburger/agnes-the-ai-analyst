@@ -103,7 +103,7 @@
     --ds-info-ink: #1c3994;
     --ds-info-line: #4f7cf2;
     --ds-warn-bg: #fff8e6;
-    --ds-warn-ink: #6e4d00;
+    --ds-warn-ink: #b45309;
     --ds-warn-line: #f5c84b;
 
     /* Elevation — navy-tinted shadow stack. Matches the deep-navy
@@ -202,6 +202,7 @@
     --ds-accent-warn-bg:    var(--ds-warn-bg);
     --ds-accent-warn-ink:   var(--ds-warn-ink);
     --ds-accent-warn-line:  var(--ds-warn-line);
+    --ds-accent-warn-icon:  #d47206;
 
     --ds-accent-success-bg:    #dcfce7;
     --ds-accent-success-ink:   #166534;
@@ -242,6 +243,36 @@
     --ds-text-disabled: #d1d5db;
     --ds-text-inverse:  #ffffff;
     --ds-text-link:     var(--ds-primary);
+}
+
+:root {
+    --ds-radius-sm: var(--radius-sm, 6px);
+    --ds-radius-md: var(--radius-md, 8px);
+    --ds-radius-lg: var(--radius-lg, 10px);
+    --ds-radius-xl: 16px;
+    --ds-radius-card: var(--ds-radius-lg);
+    --ds-radius-2xl: 24px;
+
+    --ds-surface-raised: var(--ds-surface);
+    --ds-divider: var(--ds-border-light);
+    --ds-border-strong: color-mix(in srgb, var(--ds-text-muted) 28%, var(--ds-border));
+    --ds-scrim: rgba(15, 23, 42, 0.55);
+
+    --ds-state-hover: color-mix(in srgb, var(--ds-text-primary) 5.5%, transparent);
+    --ds-state-pressed: color-mix(in srgb, var(--ds-text-primary) 9.5%, transparent);
+    --ds-state-hover-solid: color-mix(in srgb, var(--ds-text-primary) 5.5%, var(--ds-surface));
+    --ds-state-selected-bg: var(--ds-primary-light);
+    --ds-state-selected-ink: var(--ds-primary-dark);
+    --ds-state-selected-line: var(--ds-primary);
+    --ds-focus-halo: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 25%, transparent);
+    --ds-disabled-opacity: 0.5;
+}
+
+:root[data-theme="dark"] {
+    --ds-state-hover: color-mix(in srgb, var(--ds-text-primary) 7%, transparent);
+    --ds-state-pressed: color-mix(in srgb, var(--ds-text-primary) 11%, transparent);
+    --ds-state-hover-solid: color-mix(in srgb, var(--ds-text-primary) 7%, var(--ds-surface));
+    --ds-surface-raised: color-mix(in srgb, var(--ds-text-primary) 10%, var(--ds-surface));
 }
 
 /* ─── Categorical "kind" vocabulary + assistant accent ─────────────
@@ -339,7 +370,7 @@
     --ds-ease-standard: cubic-bezier(.2, .7, .2, 1);
     --ds-ease-enter: cubic-bezier(.22, .9, .22, 1);
 
-    --ds-radius-btn: 9px;
+    --ds-radius-btn: var(--ds-radius-lg);
     --ds-radius-pill: 9999px;
 }
 
@@ -564,7 +595,7 @@
     --ds-text-primary: #0f172a;
     --ds-text-secondary: #475569;
     --ds-text-muted: #5c6b80;
-    --ds-text-disabled: #cbd5e1;
+    --ds-text-disabled: #94a3b8;
 
     /* Hero — the `--ds-hero-*` family stays DARK under paper: /home's
        install hero and /dashboard's setup CTA embed terminal mockups
@@ -592,15 +623,16 @@
 
     /* Status vocabularies — teal-leaning success, amber warn,
        red danger; info keeps the cool indigo family. */
-    --ds-info-bg: #eef3ff;
-    --ds-info-ink: #1c3994;
-    --ds-info-line: #4f7cf2;
+    --ds-info-bg: #f0f9ff;
+    --ds-info-ink: #075985;
+    --ds-info-line: #7dd3fc;
     --ds-warn-bg: #fff7e8;
-    --ds-warn-ink: #a16207;
+    --ds-warn-ink: #b45309;
     --ds-warn-line: #f6dfb4;
     --ds-accent-warn-bg: #fff7e8;
-    --ds-accent-warn-ink: #a16207;
+    --ds-accent-warn-ink: #b45309;
     --ds-accent-warn-line: #f6dfb4;
+    --ds-accent-warn-icon: #d47206;
     --ds-accent-success-bg: #e6f6f4;
     --ds-accent-success-ink: #0f766e;
     --ds-accent-success-line: #b7e3de;
@@ -800,6 +832,7 @@
     --ds-accent-warn-bg:    rgba(245, 200, 75, 0.18);
     --ds-accent-warn-ink:   #ffd970;
     --ds-accent-warn-line:  #f5c84b;
+    --ds-accent-warn-icon:  #f5c84b;
 
     /* Support desk identity (see :root). Only -ink changes: -soft and -line
        re-derive against this theme's surface. */

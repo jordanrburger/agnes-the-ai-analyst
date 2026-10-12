@@ -1,0 +1,239 @@
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from app.instance_config import get_memory_config
+from src.corporate_memory.candidates import CANDIDATE_ID_PREFIX
+from src.corporate_memory.overlay import CandidateOverlay, CheckDelivery, apply_overlay
+from src.memory_rules import item_identity, one_line
+from src.repositories import use_pg
+
+AUDIENCE_ALL = "all"
+GROUP_PREFIX = "group:"
+CHARS_PER_TOKEN = 4
+RECENT_USE_DAYS = 30
+ITEM_ACTIVE = "active"
+
+
+@dataclass(frozen=True)
+class DeliveryAudience:
+    groups: frozenset[str]
+    domain_ids: frozenset[str] | None
+    restricted: bool = False
+    dismissed: frozenset[str] = frozenset()
+
+
+def delivery_enabled() -> bool:
+    return get_memory_config() is not None and use_pg()
+
+
+def _audience_matches(audience: DeliveryAudience, target: str) -> bool:
+    if target == AUDIENCE_ALL:
+        return True
+    if not target.startswith(GROUP_PREFIX):
+        return False
+    group = target[len(GROUP_PREFIX) :]
+    return bool(group) and group in audience.groups
+
+
+def _granted(audience: DeliveryAudience, domain_id: str) -> bool:
+    return audience.domain_ids is None or domain_id in audience.domain_ids
+
+
+def admits(audience: DeliveryAudience, item: Mapping, *, domain_id: str | None = None) -> bool:
+    if item.get("status") != ITEM_ACTIVE or item.get("id") in audience.dismissed:
+        return False
+    if not _audience_matches(audience, str(item.get("audience") or "")):
+        return False
+    domains = {str(d) for d in item.get("domain_ids") or []}
+    if domain_id is not None:
+        return domain_id in domains and _granted(audience, domain_id)
+    if not domains:
+        return not audience.restricted
+    return any(_granted(audience, d) for d in domains)
+
+
+def token_estimate(item: Mapping) -> int:
+    block = f"---\n## {item.get('title') or ''}\n{item_identity(dict(item))}\n{item.get('statement') or ''}\n"
+    return -(-len(block) // CHARS_PER_TOKEN)
+
+
+def _freshness(item: Mapping) -> float:
+    updated = item.get("updated_at")
+    return updated.timestamp() if isinstance(updated, datetime) else 0.0
+
+
+def core_set(
+    items: Sequence[Mapping],
+    *,
+    support: Mapping[str, int],
+    recent_use: Mapping[str, int],
+    budget_tokens: int,
+) -> list[Mapping]:
+    ranked = sorted(
+        items,
+        key=lambda i: (-support.get(i["id"], 0), -recent_use.get(i["id"], 0), -_freshness(i), i["id"]),
+    )
+    chosen: list[Mapping] = []
+    remaining = budget_tokens
+    for item in ranked:
+        cost = token_estimate(item)
+        if cost <= remaining:
+            chosen.append(item)
+            remaining -= cost
+    return chosen
+
+
+def bundle_item(item: Mapping) -> dict:
+    updated = item.get("updated_at")
+    return {
+        "id": item["id"],
+        "revision": item["revision"],
+        "title": item.get("title") or "",
+        "content": item.get("statement") or "",
+        "audience": item.get("audience") or AUDIENCE_ALL,
+        "domain_ids": list(item.get("domain_ids") or []),
+        "updated_at": updated.isoformat() if isinstance(updated, datetime) else updated,
+    }
+
+
+def render_domain_bundle(domain: Mapping, items: Sequence[Mapping]) -> str:
+    lines = [f"# {one_line(domain.get('name')) or one_line(domain.get('slug'))}", ""]
+    if domain.get("description"):
+        lines += [str(domain["description"]), ""]
+    ordered = sorted(items, key=lambda i: i["id"])
+    if not ordered:
+        lines.append("_No items in this domain yet._")
+        return "\n".join(lines).rstrip() + "\n"
+    lines += ["## Approved", ""]
+    for item in ordered:
+        lines += [
+            f"### {one_line(item.get('title')) or 'Untitled'}",
+            item_identity(item),
+            "",
+            str(item.get("statement") or ""),
+            "",
+        ]
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def domain_bundle_md5(body: str) -> str:
+    return hashlib.md5(body.encode("utf-8"), usedforsecurity=False).hexdigest()
+
+
+def _people_behind(principal: Any) -> list[str]:
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+
+    if isinstance(principal, SessionPrincipal):
+        people = list(principal.participant_user_ids)
+    elif isinstance(principal, AgentPrincipal):
+        people = [principal.owner_user_id, principal.caller_user_id]
+    elif isinstance(principal, DataAppViewerPrincipal):
+        people = [principal.owner_user_id, principal.viewer_user_id]
+    else:
+        people = []
+    return [p for p in dict.fromkeys(people) if p]
+
+
+def dismissed_by_all(people: Sequence[str]) -> frozenset[str]:
+    from src.repositories import memory_items_repo
+
+    if not people or not delivery_enabled():
+        return frozenset()
+    return memory_items_repo().dismissed_ids_for(people)
+
+
+def audience_for(subject: Any) -> DeliveryAudience:
+    from app.auth.access import is_user_admin
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo, user_group_members_repo, users_repo
+
+    members = user_group_members_repo()
+    if isinstance(subject, PRINCIPAL_TYPES):
+        shared: frozenset[str] | None = None
+        people = _people_behind(subject)
+        for person in people:
+            names = frozenset(members.list_group_names_for_user(person))
+            shared = names if shared is None else shared & names
+        return DeliveryAudience(
+            groups=shared or frozenset(),
+            domain_ids=frozenset(subject.intersection.get(ResourceType.MEMORY_DOMAIN.value, frozenset())),
+            restricted=True,
+            dismissed=dismissed_by_all(people),
+        )
+    user_id = subject.get("id") if isinstance(subject, dict) else None
+    if not user_id or not users_repo().get_by_id(user_id):
+        return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(), restricted=True)
+    groups = frozenset(members.list_group_names_for_user(user_id))
+    dismissed = dismissed_by_all([user_id])
+    if is_user_admin(user_id):
+        return DeliveryAudience(groups=groups, domain_ids=None, dismissed=dismissed)
+    granted = resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.MEMORY_DOMAIN.value)
+    return DeliveryAudience(groups=groups, domain_ids=frozenset(granted), dismissed=dismissed)
+
+
+def memory_items_rows_for(item_ids: Sequence[str | None]) -> dict[str, dict]:
+    from src.repositories import memory_items_repo
+
+    wanted = {i for i in item_ids if i}
+    if not wanted:
+        return {}
+    return {row["id"]: row for row in memory_items_repo().list_active_for_delivery() if row["id"] in wanted}
+
+
+def select_items(
+    audience: DeliveryAudience, *, domain_id: str | None = None, overlay: CandidateOverlay | None = None
+) -> list[dict]:
+    from src.repositories import memory_items_repo
+
+    rows = apply_overlay(memory_items_repo().list_active_for_delivery(), overlay)
+    return [item for item in rows if admits(audience, item, domain_id=domain_id)]
+
+
+def _with_candidate_support(base: Mapping[str, int], overlay: CandidateOverlay | None) -> dict[str, int]:
+    candidate = overlay.support if overlay else {}
+    return {**base, **{k: max(v, base.get(k, 0)) for k, v in candidate.items()}}
+
+
+def agent_bundle(
+    subject: Any, *, budget_tokens: int, now: datetime | None = None, delivery: CheckDelivery | None = None
+) -> dict:
+    from src.repositories import memory_item_usage_repo, memory_items_repo
+
+    audience = delivery.audience if delivery else audience_for(subject)
+    overlay = delivery.overlay if delivery else None
+    items = select_items(audience, overlay=overlay)
+    ids = [item["id"] for item in items if not item["id"].startswith(CANDIDATE_ID_PREFIX)]
+    clock = now or datetime.now(UTC)
+    if clock.tzinfo is None:
+        clock = clock.replace(tzinfo=UTC)
+    support = _with_candidate_support(memory_items_repo().support_counts(ids), overlay)
+    recent = memory_item_usage_repo().recent_use_counts(
+        ids, since=clock - timedelta(days=RECENT_USE_DAYS), until=clock
+    )
+    chosen = core_set(items, support=support, recent_use=recent, budget_tokens=budget_tokens)
+    return {
+        "mandatory": [],
+        "approved": [bundle_item(item) for item in chosen],
+        "token_estimate": sum(token_estimate(item) for item in chosen),
+        "token_budget": budget_tokens,
+    }
+
+
+def domain_bundle_from(
+    audience: DeliveryAudience, domain: Mapping, items: Sequence[Mapping]
+) -> tuple[str, list[dict]]:
+    domain_id = str(domain["id"])
+    selected = [dict(item) for item in items if admits(audience, item, domain_id=domain_id)]
+    return render_domain_bundle(domain, selected), selected
+
+
+def domain_bundle(audience: DeliveryAudience, domain: Mapping) -> tuple[str, list[dict]]:
+    from src.repositories import memory_items_repo
+
+    return domain_bundle_from(audience, domain, memory_items_repo().list_active_for_delivery())

@@ -80,3 +80,28 @@ def test_secret_backed_per_user_source_with_no_secret_still_checks_oauth_and_fin
     monkeypatch.setattr("src.repositories.mcp_user_oauth_tokens_repo", lambda: _FakeOAuthTokensRepo(False))
     src = {"id": "src1", "scope": "per_user", "auth_method": "bearer"}
     assert _probe_caller_user_id(src, _admin_user()) is None
+
+
+def test_unreadable_admin_credential_fails_the_probe_instead_of_using_the_shared_one(monkeypatch):
+    from connectors.mcp.client import PerUserCredentialUnavailable
+
+    class _Unreachable:
+        def get(self, *_args, **_kwargs):
+            raise ConnectionError("state database unreachable")
+
+    monkeypatch.setattr("app.api.admin_mcp.per_user_secrets_repo", lambda: _Unreachable())
+    src = {"id": "src1", "scope": "per_user", "auth_method": "bearer"}
+    with pytest.raises(PerUserCredentialUnavailable):
+        _probe_caller_user_id(src, _admin_user())
+
+
+def test_unreadable_admin_credential_blocks_the_connection_test(monkeypatch):
+    from app.api.admin_mcp import _test_blocked_reason
+
+    class _Unreachable:
+        def get(self, *_args, **_kwargs):
+            raise ConnectionError("state database unreachable")
+
+    monkeypatch.setattr("app.api.admin_mcp.per_user_secrets_repo", lambda: _Unreachable())
+    src = {"id": "src1", "scope": "per_user", "auth_method": "bearer", "enabled": True}
+    assert _test_blocked_reason(src, _admin_user()) == "credential_unreadable"

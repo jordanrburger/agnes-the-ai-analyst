@@ -1,7 +1,7 @@
 {% extends "base_admin_page.html" %}
 {% block title %}Adoption · {{ target_user_email }} — Admin{% endblock %}
 
-{% set page_hero_eyebrow = "Adoption · User" %}
+{% set page_hero_eyebrow = "Adoption · user" %}
 {% set page_hero_title = target_user_name or target_user_email or "User" %}
 {% set page_hero_plain = True %}
 {% set page_hero_subtitle = "Per-user adoption — time spent, sessions, skills, and tools." %}
@@ -35,7 +35,7 @@
 .adopt-charts{ display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
 @media(max-width:1000px){ .adopt-charts{ grid-template-columns:repeat(2,1fr); } }
 @media(max-width:620px){ .adopt-charts{ grid-template-columns:1fr; } }
-.adopt-chart-card{ border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface); padding:14px 16px; }
+.adopt-chart-card{ border:1px solid var(--ds-border); border-radius:var(--ds-radius-card); background:var(--ds-surface); padding:14px 16px; }
 .adopt-chart-card .ct{ font-size:12px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
 .adopt-chart-card .cv{ font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; margin-top:2px; }
 .adopt-chart-card .cv small{ font-size:12px; font-weight:500; color:var(--ds-text-muted); }
@@ -45,8 +45,8 @@
 @media(max-width:820px){ .adopt-two-col{ grid-template-columns:1fr; } }
 .obs-table-wrap{ border:1px solid var(--ds-border); border-radius:8px; overflow:hidden; background:var(--ds-surface); }
 .obs-table{ width:100%; border-collapse:collapse; font-size:13px; }
-.obs-table thead th{ text-align:left; padding:10px 12px; background:var(--ds-border-light); border-bottom:1px solid var(--ds-border);
-  font-weight:600; color:var(--ds-text-secondary); font-size:11px; text-transform:uppercase; letter-spacing:.4px; }
+.obs-table thead th{ text-align:left; padding:10px 12px; background:var(--ds-surface); border-bottom:1px solid var(--ds-border);
+  font-weight:500; color:var(--ds-text-muted); font-size:12px; }
 .obs-table tbody td{ padding:9px 12px; border-bottom:1px solid var(--ds-border-light); }
 .obs-table tbody tr:last-child td{ border-bottom:none; }
 .obs-table tbody tr:hover{ background:var(--ds-border-light); }

@@ -2,7 +2,9 @@ import { ESLint } from 'eslint'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import baseline from '../design-system-baseline.json'
-import manifest from '../spa-routes.json'
+import { routeRecords } from '../gates/lib/pageRegistry'
+
+const manifest = { routes: routeRecords() }
 
 const WEB = join(__dirname, '..')
 const NATIVE_ELEMENT_CEILING: Record<string, number> = {
@@ -17,7 +19,7 @@ const NATIVE_ELEMENT_CEILING: Record<string, number> = {
   'src/features/studio-suggestions/columns.tsx': 2,
   'src/features/tokens/columns.tsx': 1,
 }
-const PAGE_STYLESHEETS = 14
+const PAGE_STYLESHEETS = 13
 const PATTERN_STYLESHEETS = new Set(['css/filter_toolbar.css'])
 
 const nativeElementCounts = baseline.native_elements as Record<string, number>
@@ -92,6 +94,34 @@ describe('design-system baseline', () => {
           { filePath: join(WEB, 'src/features/probe/Probe.tsx') },
         )
         return result?.messages.filter((m) => m.ruleId === 'agnes/no-low-contrast-badge').length
+      }),
+    )
+    expect(found).toEqual(cases.map(([, count]) => count))
+  })
+
+  it('refuses an outline Button and a Cancel that is not invisible', async () => {
+    const eslint = new ESLint({ cwd: WEB })
+    const cases = [
+      ['<Button variant="outline">Edit</Button>', 1],
+      ["<Button variant={on ? 'primary' : 'outline'}>Edit</Button>", 1],
+      ['<Button variant="secondary">Edit</Button>', 0],
+      ['<Button variant="secondary">Cancel</Button>', 1],
+      ['<Button>Cancel</Button>', 1],
+      ['<Button variant="invisible">Keep editing</Button>', 0],
+      ['<Button variant="invisible"> Cancel </Button>', 0],
+      ["<Button variant={on ? 'invisible' : 'secondary'}>Cancel</Button>", 1],
+      ['<Button variant="danger">Cancel migration</Button>', 0],
+      ['<Button variant={`outline`}>Edit</Button>', 1],
+      ['<Button variant="secondary">{\'Cancel\'}</Button>', 1],
+      ['<Button variant="invisible">{`Cancel`}</Button>', 0],
+    ] as const
+    const found = await Promise.all(
+      cases.map(async ([jsx]) => {
+        const [result] = await eslint.lintText(
+          `import { Button } from '@keboola/design'\nexport const P = ({ on }: any) => ${jsx}\n`,
+          { filePath: join(WEB, 'src/features/probe/Probe.tsx') },
+        )
+        return result?.messages.filter((m) => m.ruleId === 'agnes/button-variant').length
       }),
     )
     expect(found).toEqual(cases.map(([, count]) => count))

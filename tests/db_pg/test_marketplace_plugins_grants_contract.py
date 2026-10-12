@@ -17,7 +17,7 @@ spot in ``marketplace_filter``, behind ``resolve_user_groups``).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 import pytest
 
@@ -436,22 +436,6 @@ class TestAdminDisabled:
         assert row is not None
         assert row.get("admin_disabled") is False
 
-    def test_disabled_plugin_excluded_from_list_granted(self, repos):
-        """admin_disabled=TRUE plugins must not appear in list_granted_for_groups."""
-        g = repos["groups"].create(name="g-dis", created_by="test")
-        _seed_registry(repos, "mp-d4", datetime(2026, 1, 1, tzinfo=timezone.utc))
-        # Bulk-seed both in one replace_for_marketplace call — calling the
-        # singular _seed_plugin twice would DELETE the first (replace semantics).
-        _seed_plugins(repos, "mp-d4", ["plug-vis", "plug-hidden"])
-        _seed_grant(repos, g["id"], "mp-d4", "plug-vis")
-        _seed_grant(repos, g["id"], "mp-d4", "plug-hidden")
-        repos["plugins"].set_admin_disabled("mp-d4", "plug-hidden", True)
-
-        rows = repos["plugins"].list_granted_for_groups([g["id"]])
-        names = [r["name"] for r in rows]
-        assert "plug-vis" in names
-        assert "plug-hidden" not in names
-
     def test_disabled_plugin_excluded_from_browse_and_counts(self, repos):
         """admin_disabled=TRUE plugins must also be hidden from the browse
         listing (list_with_filters) and category_counts, not just the served
@@ -803,3 +787,23 @@ class TestLegacySystemFlag:
         assert repos["plugins"].list_legacy_system_keys() == []
         # Idempotent: this is what makes the reconciler's second boot cheap.
         assert repos["plugins"].clear_legacy_system_flags() == 0
+
+
+class TestTokenExpiryStorage:
+    def test_pg_round_trips_and_register_keeps_it(self, repos):
+        reg = _make_registry_repo(repos)
+        reg.register(id="exp-a", name="Exp A", url="https://example.test/a.git", token_env="X")
+        when = datetime(2027, 1, 15, tzinfo=UTC)
+        if repos["backend"] == "duckdb":
+            from src.repository_errors import RequiresPostgresBackend
+
+            with pytest.raises(RequiresPostgresBackend):
+                reg.set_token_expiry("exp-a", when)
+            assert reg.get("exp-a").get("token_expires_at") is None
+            return
+        reg.set_token_expiry("exp-a", when)
+        assert reg.get("exp-a")["token_expires_at"] == when
+        reg.register(id="exp-a", name="Exp A renamed", url="https://example.test/a.git", token_env="X")
+        assert reg.get("exp-a")["token_expires_at"] == when
+        reg.set_token_expiry("exp-a", None)
+        assert reg.get("exp-a")["token_expires_at"] is None

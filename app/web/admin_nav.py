@@ -138,6 +138,7 @@ from urllib.parse import parse_qs
 # No `icon`: rows in this column are label-only (the icons belong to the
 # primary rail, one tier up — see admin-nav.css's header).
 ADMIN_NAV_HOME: dict = {"label": "Overview", "href": "/admin"}
+IMPROVEMENT_PATH = "/admin/improvement"
 
 # `divider_before` — the LABEL of the half this section opens. The partial
 # renders a small labelled rule above the row; the text lives here rather than
@@ -360,23 +361,24 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "match": ["/admin/store"],
                 "when": "can_store_moderation",
             },
-            # Every agent people built, whoever owns it — owner, reach, who can
-            # use it, live tokens — with revoke and delete for a leaver's. It sat
-            # under People first (offboarding, next to Tokens) and read as odd
-            # there: People lists accounts, and an agent is a thing a person
-            # MADE. It belongs with the other user-made things admins curate,
-            # beside the moderation page where agent share approvals already
-            # land, and with agent TEMPLATES one row over (TCRD-282).
             {
                 "label": "Agents",
                 "href": "/admin/agents",
-                "gloss": "Every agent people built — owner, reach, who can use it",
+                "gloss": "Every agent people built, and requests to share one",
                 "match": ["/admin/agents"],
+                "tabs": [
+                    {"label": "All agents", "href": "/admin/agents", "match": ["/admin/agents"]},
+                    {
+                        "label": "Requests",
+                        "href": "/admin/agents/requests",
+                        "match": ["/admin/agents/requests"],
+                    },
+                ],
             },
             {
                 "label": "Submissions",
                 "href": "/admin/store/submissions",
-                "gloss": "Plugins, skills and agents awaiting review",
+                "gloss": "Plugins, skills and agent templates awaiting review",
                 "match": ["/admin/store/submissions"],
             },
             # Conditional on the A3 PG-first ratchet, not on a feature flag an
@@ -405,8 +407,42 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             {
                 "label": "Corporate memory",
                 "href": "/admin/corporate-memory",
-                "gloss": "Approve knowledge from analyst sessions",
+                "gloss": "Create and share memory domains",
                 "match": ["/admin/corporate-memory"],
+            },
+            {
+                "label": "Improvement",
+                "href": IMPROVEMENT_PATH,
+                "gloss": "Review what Agnes learned and what it changed",
+                "match": [IMPROVEMENT_PATH],
+                "when": "can_corporate_memory",
+                "tabs": [
+                    {
+                        "label": "Review",
+                        "href": IMPROVEMENT_PATH,
+                        "match": [IMPROVEMENT_PATH, f"{IMPROVEMENT_PATH}/proposals"],
+                    },
+                    {
+                        "label": "Memory items",
+                        "href": f"{IMPROVEMENT_PATH}/items",
+                        "match": [f"{IMPROVEMENT_PATH}/items"],
+                    },
+                    {
+                        "label": "Conflicts",
+                        "href": f"{IMPROVEMENT_PATH}/conflicts",
+                        "match": [f"{IMPROVEMENT_PATH}/conflicts"],
+                    },
+                    {
+                        "label": "Source gaps",
+                        "href": f"{IMPROVEMENT_PATH}/source-gaps",
+                        "match": [f"{IMPROVEMENT_PATH}/source-gaps"],
+                    },
+                    {
+                        "label": "Open questions",
+                        "href": f"{IMPROVEMENT_PATH}/questions",
+                        "match": [f"{IMPROVEMENT_PATH}/questions"],
+                    },
+                ],
             },
             {
                 "label": "Knowledge digests",
@@ -726,7 +762,8 @@ def resolve_section_tabs(path: str, query: str = "") -> list[dict]:
     bare path.
 
     Returns ``[]`` for three legitimate reasons: the path is in a legacy
-    disclosure GROUP (its rows are the sidebar's, not a strip's), the section
+    disclosure GROUP on an item without tabs (its rows are the sidebar's, not
+    a strip's; an item with its own ``tabs`` renders them), the section
     is a tabless destination, or the path is off-nav entirely
     (``ADMIN_NAV_OFFNAV``). `_admin_tabs.html` renders nothing in each case, so
     a page never sprouts a one-tab strip.
@@ -744,6 +781,21 @@ def resolve_section_tabs(path: str, query: str = "") -> list[dict]:
         if section["key"] != key:
             continue
         tabs = section.get("tabs") or []
+        if not tabs:
+            # A GROUP's item may carry a strip of its own (Agents → Requests).
+            # Its tabs resolve like a destination's, against their own prefixes.
+            item = next((i for i in section.get("items") or [] if i["href"] == active_href), None)
+            tabs = (item or {}).get("tabs") or []
+            if tabs:
+                active_href = max(
+                    (
+                        (len(prefix), tab["href"])
+                        for tab in tabs
+                        for prefix in tab["match"]
+                        if _prefix_hit(path, prefix)
+                    ),
+                    default=(0, None),
+                )[1]
         # Pass 1 — does a lens tab win? At most one can: the first whose path
         # is the current path AND whose query pair is present in the request.
         lens_href: str | None = None

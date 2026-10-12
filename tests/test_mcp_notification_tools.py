@@ -25,11 +25,11 @@ def tools():
     mcp = MCPServer("test")
     register_foundation_tools(mcp, base_url="http://internal", headers_fn=lambda: {"Authorization": "Bearer tok"})
     manager = mcp._tool_manager
-    return {name: manager.get_tool(name).fn for name in ("notifications_list", "notification_mark_read")}
+    return {name: manager.get_tool(name).fn for name in ("notifications_list", "notification_mark_read", "notification_mark_unread")}
 
 
 def test_both_tools_are_foundation_tools():
-    assert {"notifications_list", "notification_mark_read"} <= set(FOUNDATION_TOOL_NAMES)
+    assert {"notifications_list", "notification_mark_read", "notification_mark_unread"} <= set(FOUNDATION_TOOL_NAMES)
 
 
 def test_list_forwards_the_callers_token_and_filters(tools):
@@ -51,6 +51,15 @@ def test_mark_read_one_and_all(tools):
         asyncio.run(tools["notification_mark_read"](all=True))
     urls = [c.args[0] for c in post.call_args_list]
     assert urls == ["http://internal/api/notifications/n%2F1/read", "http://internal/api/notifications/read-all"]
+
+
+def test_mark_unread_posts_to_the_unread_path(tools):
+    post = AsyncMock(return_value=_resp({"id": "n/1", "read": False}))
+    with patch("httpx.AsyncClient") as client:
+        client.return_value.__aenter__.return_value.post = post
+        out = asyncio.run(tools["notification_mark_unread"](notification_id="n/1"))
+    assert out == {"id": "n/1", "read": False}
+    assert post.call_args.args[0] == "http://internal/api/notifications/n%2F1/unread"
 
 
 def test_mark_read_needs_exactly_one_target(tools):

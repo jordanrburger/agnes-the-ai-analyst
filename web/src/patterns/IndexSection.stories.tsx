@@ -37,7 +37,7 @@ function Controlled({
         placeholder: 'Search datasets…',
         value: term,
         onChange: setTerm,
-        matches: (d, t) => d.name.toLowerCase().includes(t.toLowerCase()),
+        searchText: (d) => [d.name, d.owner],
       }}
       facets={{
         label: 'Filter datasets',
@@ -125,4 +125,44 @@ export const Empty: Story = {
       </div>
     ),
   },
+}
+
+function ServerNarrowed(args: SectionArgs) {
+  const [term, setTerm] = useState('')
+  const [remoteOnly, setRemoteOnly] = useState(false)
+  const served = DATASETS.filter(
+    (d) =>
+      d.name.toLowerCase().includes(term.trim().toLowerCase()) &&
+      (!remoteOnly || d.mode === 'remote'),
+  )
+  return (
+    <IndexSection<Dataset>
+      {...args}
+      query={{ data: served, isPending: false, isError: false }}
+      search={{
+        label: 'Search datasets',
+        placeholder: 'Search datasets…',
+        value: term,
+        onChange: setTerm,
+        server: true,
+      }}
+      filter={{
+        control: (
+          <Button
+            variant={remoteOnly ? 'primary' : 'secondary'}
+            size="small"
+            onClick={() => setRemoteOnly((v) => !v)}
+          >
+            Remote only
+          </Button>
+        ),
+        active: remoteOnly,
+      }}
+      count={{ text: `${served.length} loaded — the server narrows the list` }}
+    />
+  )
+}
+
+export const ServerSideNarrowing: Story = {
+  render: (args) => <ServerNarrowed {...args} />,
 }

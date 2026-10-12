@@ -161,26 +161,8 @@ html[data-ui-layout="rail"] .rail {
        tint anywhere: /chat is the landing surface and New chat is the active row
        there, so the row the accent lands on most often is the one you most
        wanted coloured. */
-    --rail-active-bg: var(--ds-primary-light);
-    /* The hover fill, shared by every hoverable row in the rail — nav
-       destinations, conversation rows and Admin flyout links. Defined once
-       beside --rail-active-bg for the same reason: three rules, one value, no
-       drift.
-
-       NEUTRAL, because active owns the accent and a rail cannot spend it twice.
-       This carried `--ds-primary-light` for one pass; with active tinted the
-       same value, hovering any row made it read as selected. Hover only has to
-       be PERCEPTIBLE — the pointer is already on the row, so the user knows what
-       they are pointing at and colour tells them nothing new.
-
-       `--ds-surface-dim` rather than a wash mixed from the ink: the ink-mix
-       trick exists to stay monotonic against a NEUTRAL sibling, and hover's
-       sibling is now an accent tint, so there is no ramp-ordering problem to
-       solve. (For the record: the neutral surface ramp is not monotonic across
-       themes — light runs surface → dim → sunken progressively darker, but in
-       dark `sunken` lands darker than `dim` — so if both states ever go neutral
-       again, the stronger one must be an ink-mix, not `--ds-surface-sunken`.) */
-    --rail-hover-bg: var(--ds-surface-dim);
+    --rail-active-bg: var(--ds-state-selected-bg);
+    --rail-hover-bg: var(--ds-state-hover);
     --rail-peek-text-delay: .14s;
     --rail-peek-text-out: .1s;
     /* `visible` (not `auto`) so popovers can escape the rail's edges instead
@@ -779,7 +761,7 @@ html[data-ui-layout="rail"] .agnes-search-row {
     cursor: pointer;
 }
 html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] {
-    background: var(--ds-surface-sunken);
+    background: var(--ds-state-pressed);
 }
 html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] .agnes-search-row-where,
 html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] .agnes-search-row-sub {
@@ -1123,7 +1105,7 @@ html[data-ui-layout="rail"] .rail-chatsec.is-collapsed .rail-chatsec-toggle[data
     height: 6px;
     margin-left: 2px;
     border-radius: 50%;
-    background: var(--ds-accent-warn-ink);
+    background: var(--ds-accent-warn-icon);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1292,12 +1274,12 @@ html[data-ui-layout="rail"] .rail.rail-icon-mode #nav-chats[data-attention]::aft
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--ds-accent-warn-ink);
+    background: var(--ds-accent-warn-icon);
     box-shadow: 0 0 0 2px var(--ds-surface);
 }
 
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status[data-state="attention"] {
-    background: var(--ds-accent-warn-ink);
+    background: var(--ds-accent-warn-icon);
     box-shadow: 0 0 0 2px var(--ds-accent-warn-bg);
     animation: cloud-chat-status-pulse 2s ease-in-out infinite;
 }
@@ -1408,7 +1390,7 @@ html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn[aria-expanded="true"
 
 html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn:hover,
 html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn[aria-expanded="true"] {
-    background: var(--ds-surface-dim);
+    background: var(--ds-state-pressed);
     color: var(--ds-text-primary);
 }
 
@@ -1976,7 +1958,7 @@ html[data-ui-layout="rail"] .rail-user {
 }
 
 html[data-ui-layout="rail"] .rail-user:hover {
-    background: var(--ds-surface-dim);
+    background: var(--rail-hover-bg);
 }
 
 /* The one rail icon whose size wasn't already pinned. Every other leading icon
@@ -2338,7 +2320,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-step {
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-step:hover {
-    background: var(--ds-surface-dim);
+    background: var(--rail-hover-bg);
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-step:focus-visible {
@@ -2389,12 +2371,12 @@ html[data-ui-layout="rail"] .cloud-chat-journey-step.done .cloud-chat-journey-ma
    every other row is equally clickable. */
 html[data-ui-layout="rail"] .cloud-chat-journey-step.active {
     color: var(--ds-text-primary);
-    background: var(--ds-primary-light);
+    background: var(--ds-state-selected-bg);
     font-weight: 600;
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-step.active:hover {
-    background: var(--ds-primary-light);
+    background: var(--ds-state-selected-bg);
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-step.active .cloud-chat-journey-mark {
@@ -2534,6 +2516,12 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         font-size: 10px;
         line-height: 16px;
         box-shadow: 0 0 0 2px var(--ds-surface);
+    }
+
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-attn.is-wide,
+    html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar) .rail-bell .rail-i-attn.is-wide {
+        right: 4px;
+        padding: 0 3px;
     }
 
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-bell .rail-i-dot,
@@ -4072,6 +4060,10 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         clip-path: inset(50%);
         white-space: nowrap;
     }
+    html[data-ui-layout="rail"] .rail.is-nav-open .rail-bell .rail-i-attn.is-wide {
+        right: 4px;
+        padding: 0 3px;
+    }
     html[data-ui-layout="rail"] .rail.is-nav-open .rail-bell .rail-i-attn {
         position: absolute;
         top: 0;
@@ -4253,7 +4245,7 @@ html[data-ui-layout="rail"] .rail-setupchain-step a {
     line-height: 1.35;
 }
 html[data-ui-layout="rail"] .rail-setupchain-step a:hover {
-    background: var(--ds-surface-sunken);
+    background: var(--ds-state-hover);
 }
 /* The marker is the only thing separating the three states at a glance, so
    it is dual-encoded — glyph AND colour — rather than colour alone. */

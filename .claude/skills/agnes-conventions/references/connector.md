@@ -65,8 +65,10 @@ path, e.g. BigQuery's GCE metadata server). **Gotcha:** the `extension` must be 
    over `extract.duckdb` (`connectors/keboola/extractor.py`, the `shutil.move` publish step).
 3. Register tables in `table_registry` (`source_type='<name>'`) via the admin API
    / `TableRegistryRepository` — read by the sync trigger, not by `rebuild()`.
-4. TDD: a test that runs the extractor against a fixture and asserts the
-   extract.duckdb `_meta` shape + that `rebuild()` creates the master views.
+4. Run the extractor and confirm the `_meta` rows and that `rebuild()` creates
+   the master views. A fixture test only for a data transform running it does
+   not show (`CLAUDE.md` → *Tests are the exception, not the default*,
+   exception 3).
 
 ## Anchors
 

@@ -29,6 +29,7 @@ implemented; see ``app/api/mcp_policy.py`` and ``app/api/mcp_user_secrets.py``).
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -46,25 +47,29 @@ from app.api.mcp_policy import (
     SourceUrlRefused,
     agent_call_authority,
     caller_authority,
-    caller_safe_upstream_error,
     check_mutating,
     connection_scope_ids,
+    credential_read_refusal,
     credential_agent_id,
+    driver_may_use_tool,
+    enforce_driver_grant,
     enforce_passthrough_access,
     enforce_per_user_credential,
     enforce_personal_sign_in,
     enforce_source_url_runtime_policy,
     redact_response,
+    upstream_failure_text,
     sign_in_plan,
-    user_may_use_tool,
+    source_unavailable_text,
     uses_personal_login,
     visible_mcp_source_ids,
 )
 from app.auth.access import _user_group_ids
 from app.auth.dependencies import get_current_user
-from connectors.mcp.client import call_tool_async, credential_origin
+from connectors.mcp.client import PerUserCredentialUnavailable, call_tool_async, credential_origin
 from src.agent_credentials import AgentCredentialUnavailable
 from src.audit_helpers import log_safe
+from src.mcp_tool_shape import transport_schema_code
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -145,17 +150,57 @@ def _to_dto(tool: dict[str, Any], source_name: str, sign_in: str = "shared") -> 
     )
 
 
+@dataclass(frozen=True)
+class DockerListing:
+    entries: list[PassthroughToolDTO] = field(default_factory=list)
+    skipped: dict[str, str] = field(default_factory=dict)
+
+
+def _listing_order(tool: dict[str, Any]) -> tuple[str, str]:
+    return (str(tool.get("created_at") or ""), str(tool.get("tool_id") or ""))
+
+
+def docker_listing(authority: CallerAuthority) -> DockerListing:
+    sources: dict[str, dict[str, Any]] = {s["id"]: s for s in mcp_sources_repo().list_all(enabled_only=True)}
+    entries: list[PassthroughToolDTO] = []
+    skipped: dict[str, str] = {}
+    taken: set[str] = set()
+    for tool in sorted(_visible_passthrough_tools(authority), key=_listing_order):
+        source = sources.get(tool["source_id"])
+        if source is None:
+            continue
+        schema_code = transport_schema_code(tool.get("input_schema"))
+        if schema_code:
+            logger.warning(
+                "passthrough tool %s omitted from catalog: %s",
+                tool.get("tool_id"),
+                schema_code,
+            )
+            skipped[tool["tool_id"]] = schema_code
+            continue
+        client_name = f"{source['name']}.{tool['exposed_name']}"
+        if client_name in taken:
+            skipped[tool["tool_id"]] = "name_collision"
+            continue
+        taken.add(client_name)
+        entries.append(_to_dto(tool, source["name"], source_sign_in(source)))
+    return DockerListing(entries=entries, skipped=skipped)
+
+
 def _driver_may_see(tool: dict[str, Any], source: dict[str, Any], authority: CallerAuthority) -> bool:
     try:
-        user_id, uses_driver_login = sign_in_plan(source, authority)
+        user_id, _ = sign_in_plan(source, authority)
     except AgentCredentialUnavailable:
         return False
-    if user_id is None:
-        return False
-    return not uses_driver_login or user_may_use_tool(tool, user_id)
+    return user_id is not None and driver_may_use_tool(tool, authority)
 
 
-def _visible_passthrough_tools(user: Any) -> list[dict[str, Any]]:
+def _visible_passthrough_tools(
+    user: Any,
+    *,
+    catalog_rows: list[dict[str, Any]] | None = None,
+    sources: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """List of passthrough tool rows the caller is allowed to see.
 
     Admin sees every enabled passthrough tool. Non-admin sees the
@@ -183,7 +228,9 @@ def _visible_passthrough_tools(user: Any) -> list[dict[str, Any]]:
     if not authority.user_id:
         return []
     tools_repo = tool_registry_repo()
-    if authority.is_admin:
+    if authority.is_admin and catalog_rows is not None:
+        rows = list(catalog_rows)
+    elif authority.is_admin:
         from src.wallet.access_classify import without_purchased
 
         rows = without_purchased(tools_repo.list_by_mode(PASSTHROUGH, enabled_only=True), key="source_id")
@@ -198,18 +245,19 @@ def _visible_passthrough_tools(user: Any) -> list[dict[str, Any]]:
         visible_sources = visible_mcp_source_ids(authority.user_id, {t.get("source_id") for t in rows})
         rows = [t for t in rows if t.get("source_id") in visible_sources]
     if authority.driven_by_non_owner:
-        sources = {s["id"]: s for s in mcp_sources_repo().list_all()}
-        rows = [t for t in rows if _driver_may_see(t, sources.get(t.get("source_id")) or {}, authority)]
+        by_id = sources if sources is not None else {s["id"]: s for s in mcp_sources_repo().list_all()}
+        rows = [t for t in rows if _driver_may_see(t, by_id.get(t.get("source_id")) or {}, authority)]
     allowed_sources = connection_scope_ids(authority)
     if allowed_sources is None:
         return rows
     return [t for t in rows if t.get("source_id") in allowed_sources]
 
 
-def _may_call(tool: dict[str, Any], *, is_admin: bool, group_ids: list[str]) -> bool:
+def _may_call(tool: dict[str, Any], authority: CallerAuthority, group_ids: list[str]) -> bool:
     try:
-        check_mutating(tool, is_admin=is_admin, group_ids=group_ids)
-    except MutatingNotAllowed:
+        check_mutating(tool, is_admin=authority.is_admin, group_ids=group_ids)
+        enforce_driver_grant(tool, authority)
+    except (MutatingNotAllowed, GrantDenied):
         return False
     return True
 
@@ -223,7 +271,7 @@ def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
             "name": tool["exposed_name"],
             "description": tool.get("description") or "",
             "mutating": bool(tool.get("mutating")),
-            "allowed": _may_call(tool, is_admin=authority.is_admin, group_ids=group_ids),
+            "allowed": _may_call(tool, authority, group_ids),
         }
         tools_by_source.setdefault(tool["source_id"], []).append(entry)
     if not tools_by_source:
@@ -300,17 +348,7 @@ async def list_passthrough_tools(
     """
     agent_id = _resolve_agent_or_503(user, request)
     authority = agent_call_authority(user, agent_id)
-    # Index sources once so each tool can resolve its source name cheaply.
-    sources: dict[str, dict[str, Any]] = {s["id"]: s for s in mcp_sources_repo().list_all(enabled_only=True)}
-    out: list[PassthroughToolDTO] = []
-    for tool in _visible_passthrough_tools(authority):
-        source = sources.get(tool["source_id"])
-        if source is None:
-            # Source disabled or absent — skip silently, matches the
-            # behavior of ``tools_generator.register_passthrough_tools``.
-            continue
-        out.append(_to_dto(tool, source["name"], source_sign_in(source)))
-    return out
+    return docker_listing(authority).entries
 
 
 @router.get("/sources/{source_id}", response_model=SourceDetailDTO)
@@ -413,7 +451,10 @@ async def invoke_passthrough_tool(
     sources_repo = mcp_sources_repo()
     source = sources_repo.get(tool["source_id"])
     if source is None or not source.get("enabled", True):
-        raise HTTPException(status_code=409, detail="upstream MCP source missing or disabled")
+        raise HTTPException(
+            status_code=409,
+            detail=source_unavailable_text(source, tool.get("original_name") or tool_id, tool["source_id"]),
+        )
 
     try:
         enforce_source_url_runtime_policy(source)
@@ -442,6 +483,8 @@ async def invoke_passthrough_tool(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except AgentCredentialUnavailable as exc:
         raise HTTPException(status_code=403, detail=str(SignInUnavailable(source.get("name") or source["id"]))) from exc
+    except PerUserCredentialUnavailable as exc:
+        raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
 
     try:
         result = await call_tool_async(
@@ -453,15 +496,13 @@ async def invoke_passthrough_tool(
         )
     except SourceUrlRefused as exc:
         raise _source_url_refused(exc, source, authority) from exc
+    except PerUserCredentialUnavailable as exc:
+        raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
     except Exception as exc:
         logger.exception("passthrough call to %s failed", tool_id)
-        # 502 — Agnes IS reachable, but the upstream MCP we're proxying isn't.
-        # exc_summary unwraps the SDK's anyio ExceptionGroup so the caller
-        # (often a chat agent) sees the upstream's actionable message, not
-        # "unhandled errors in a TaskGroup (1 sub-exception)".
         raise HTTPException(
             status_code=502,
-            detail=caller_safe_upstream_error(exc, source, is_admin=authority.is_admin),
+            detail=upstream_failure_text(exc, source, is_admin=authority.is_admin),
         ) from exc
 
     redacted_text, redacted_data = redact_response(

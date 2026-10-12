@@ -1,18 +1,11 @@
 import { StatusDot } from '@keboola/design'
 import type { Column } from '../../patterns'
 import { McpIcon } from './McpIcon'
-import { sourceStatus } from './status'
+import { creatorLabel, lastCheckView, sourceStatus } from './status'
 import type { MCPSource } from './types'
 
-export function matchesFilter(s: MCPSource, filter: string): boolean {
-  const q = filter.trim().toLowerCase()
-  if (!q) return true
-  return (
-    (s.name ?? '').toLowerCase().includes(q) ||
-    (s.transport ?? '').toLowerCase().includes(q) ||
-    (s.url ?? '').toLowerCase().includes(q) ||
-    (s.command ?? '').toLowerCase().includes(q)
-  )
+export function searchText(s: MCPSource): string[] {
+  return [s.name ?? '', s.transport ?? '', s.url ?? '', s.command ?? '']
 }
 
 const MUTED = { color: 'var(--ds-text-muted)' } as const
@@ -91,6 +84,26 @@ export const MCP_SOURCE_COLUMNS: Column<MCPSource>[] = [
         ) : null}
       </>
     ),
+  },
+  {
+    id: 'last_check',
+    header: 'Last check',
+    headTitle: 'What the latest real call to this source observed, and how long ago',
+    cell: (s) => {
+      const view = lastCheckView(s)
+      return (
+        <span className="tw:inline-flex tw:items-center tw:gap-1.5" title={view.title}>
+          <StatusDot status={view.dot} />
+          {view.text}
+        </span>
+      )
+    },
+  },
+  {
+    id: 'created_by',
+    header: 'Created by',
+    cell: (s) =>
+      s.created_by ? <>{creatorLabel(s)}</> : <span style={MUTED}>{creatorLabel(s)}</span>,
   },
 ]
 

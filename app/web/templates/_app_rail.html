@@ -306,6 +306,8 @@
     {% set _on_agents = _path == '/agents' or _path.startswith('/agents/') %}
     {% set _on_artifacts = _path.startswith('/artifacts') %}
     {% set _on_wallet = _path == '/wallet' or _path.startswith('/wallet/') %}
+    {% set _on_metrics = _path == '/metric-catalog' or _path.startswith('/metric-catalog/') %}
+    {% set _on_certified = _path == '/certified-queries' or _path.startswith('/certified-queries/') %}
     {# The Agents row, captured ONCE and emitted in exactly one zone: with
        New chat and Chats under the flat layout (`named_browse_destinations`),
        in the browse zone otherwise. One element, one id, whichever zone. #}
@@ -476,6 +478,16 @@
         <a class="rail-i {% if _on_memory %}on{% endif %}" href="/library?section=memory_domain" id="nav-memory"{% if _on_memory %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8.7 3.6a2.6 2.6 0 0 0-2.6 2.6c0 .3 0 .5.1.8A2.6 2.6 0 0 0 4.5 9.3v.4a2.6 2.6 0 0 0 1.3 4.6c.1 1.4 1.3 2.5 2.7 2.5a2.5 2.5 0 0 0 2.5-2.5V6.1a2.5 2.5 0 0 0-2.3-2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><path d="M15.3 3.6a2.6 2.6 0 0 1 2.6 2.6c0 .3 0 .5-.1.8a2.6 2.6 0 0 1 1.7 2.3v.4a2.6 2.6 0 0 1-1.3 4.6c-.1 1.4-1.3 2.5-2.7 2.5a2.5 2.5 0 0 1-2.5-2.5V6.1a2.5 2.5 0 0 1 2.3-2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>
             <span class="rail-i-label">Memory</span>
+        </a>
+        {% endif %}
+        {% if can_metric_governance %}
+        <a class="rail-i {% if _on_metrics %}on{% endif %}" href="/metric-catalog" id="nav-metrics"{% if _on_metrics %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 19V11M12 19V5M19 19v-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <span class="rail-i-label">Metrics</span>
+        </a>
+        <a class="rail-i {% if _on_certified %}on{% endif %}" href="/certified-queries" id="nav-certified-queries"{% if _on_certified %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8.2-7 10-4.1-1.8-7-5.6-7-10V6l7-3Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="rail-i-label">Certified queries</span>
         </a>
         {% endif %}
         {% if can_wallet %}
@@ -654,9 +666,6 @@
                 id="rail-overflow-toggle"
                 aria-expanded="false"
                 aria-label="More navigation items">
-            {# Three dots as an inline SVG glyph — the convention every
-               other rail icon follows, and neither an emoji nor plain text
-               (tests/test_no_ui_emoji.py, tests/test_rail_topbar_overflow.py). #}
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <circle cx="5.5" cy="12" r="1.8" fill="currentColor"/>
                 <circle cx="12" cy="12" r="1.8" fill="currentColor"/>
@@ -1041,14 +1050,14 @@
             </div>
         </div>
             {% if can_notifications %}
-            {% set _on_notifications = _path == '/notifications' %}
-            <a class="rail-i rail-bell {% if _on_notifications %}on{% endif %}" href="/notifications" id="nav-notifications"{% if _on_notifications %} aria-current="page"{% endif %}
-               aria-label="{{ _bell.label or 'Notifications' }}">
+            {% set _on_notifications = _path == '/inbox' %}
+            <a class="rail-i rail-bell {% if _on_notifications %}on{% endif %}" href="/inbox" id="nav-notifications"{% if _on_notifications %} aria-current="page"{% endif %}
+               aria-label="{{ _bell.label or 'Inbox' }}">
                 <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M10 20.5a2 2 0 0 0 4 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-                <span class="rail-i-label">Notifications</span>
-                <span class="rail-icon-tip" aria-hidden="true">Notifications</span>
+                <span class="rail-i-label">Inbox</span>
+                <span class="rail-icon-tip" aria-hidden="true">Inbox</span>
                 {% if _bell.needs_you %}
-                <span class="rail-i-attn{% if not _bell.needs_you_new %} is-quiet{% endif %}" data-rail-badge="notifications" aria-hidden="true">{{ _bell.needs_you if _bell.needs_you < 10 else '9+' }}</span>
+                <span class="rail-i-attn{% if not _bell.needs_you_new %} is-quiet{% endif %}{% if _bell.needs_you > 99 %} is-wide{% endif %}" data-rail-badge="notifications" aria-hidden="true">{{ _bell.needs_you if _bell.needs_you < 100 else '99+' }}</span>
                 {% endif %}
                 {% if _bell.updates_unread %}
                 <span class="rail-i-dot" data-rail-dot="notifications" aria-hidden="true"></span>
@@ -1106,7 +1115,7 @@
 {% set _search_pages = [] %}
 {% macro _sp(label, href, where, keywords='', sub='', offnav=False) %}{% set _ = _search_pages.append({'label': label, 'href': href, 'where': where, 'keywords': keywords, 'sub': sub, 'offnav': offnav}) %}{% endmacro %}
 {% if can_chat %}{{ _sp('New chat', '/chat', 'Page', 'start conversation ask question') }}{{ _sp('Chats', '/chats', 'Page', 'conversations history archived') }}{% endif %}
-{% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page', 'documents pages dashboards reports published') }}{{ _sp('Artifacts › Design systems', '/artifacts/design-systems', 'Page', 'brand theme colors fonts') }}{% endif %}
+{% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page', 'documents pages dashboards reports published') }}{{ _sp('Artifacts › Design systems', '/artifacts?view=design-systems', 'Page', 'brand theme colors fonts') }}{{ _sp('Artifacts › Content systems', '/artifacts?view=content-systems', 'Page', 'document types writing styles templates') }}{% endif %}
 {% if can_agent_profiles %}{{ _sp('Agents', '/agents', 'Page', 'assistants') }}{{ _sp('Agents › Schedules', '/agents/schedules', 'Page', 'scheduled runs automations recurring') }}{{ _sp('New agent', '/agents?new=1', 'Page', 'create build agent') }}{% endif %}
 {{ _sp('Library', '/library', 'Page', 'data knowledge skills plugins files') }}
 {% if named_browse_destinations %}
@@ -1116,14 +1125,13 @@
 {% endif %}
 {% if can_wallet %}{{ _sp('Wallet', '/wallet', 'Page', 'balance purchases spending') }}{% endif %}
 {{ _sp('Activity center', '/me/activity', 'Account', 'usage history my activity') }}
-{{ _sp('Memory mining', '/me/memory-mining', 'Account', 'consent suggestions from my chats') }}
 {{ _sp('Profile', '/me/profile', 'Account', 'account settings name') }}
 {{ _sp('Change password', '/auth/password/change', 'Account', 'reset password') }}
 {{ _sp('API tokens', '/me/profile#tokens', 'Account', 'personal access token pat key') }}
 {{ _sp('My connections', '/me/connections', 'Account', 'oauth integrations accounts') }}
 {% if can_mcp_connector_ui %}{{ _sp('Connect editor', '/mcp-connect', 'Account', 'mcp token editor') }}{% endif %}
 {% if can_artifacts %}{{ _sp('My watches', '/me/artifact-watches', 'Account', 'notifications following subscriptions') }}{% endif %}
-{% if can_notifications %}{{ _sp('Notifications', '/notifications', 'Account', 'inbox alerts mentions access requests shares unread') }}{% endif %}
+{% if can_notifications %}{{ _sp('Inbox', '/inbox', 'Account', 'notifications needs you updates alerts mentions access requests shares unread') }}{% endif %}
 {% if can_user_memory %}{{ _sp('What Agnes remembers', '/me/memories', 'Account', 'memory facts about me remembered') }}{% endif %}
 {{ _sp('Take ' ~ instance_brand_short ~ ' to your tools', '/how-it-works#connect', 'Help', 'mcp cli claude code connect integrate') }}
 {{ _sp('How ' ~ instance_brand_short ~ ' works', '/how-it-works', 'Help', 'tour guide onboarding') }}
@@ -1144,7 +1152,7 @@
      '/admin/datasource-credentials': 'secrets credentials vault',
      '/admin/telemetry': 'usage cost',
      '/admin/activity': 'audit log history',
-     '/admin/corporate-memory': 'memory knowledge review',
+     '/admin/corporate-memory': 'memory domains',
    } %}
 {{ _sp(admin_nav_home['label'], admin_nav_home['href'], 'Admin', _admin_keywords.get(admin_nav_home['href'], '')) }}
 {% for section in admin_nav_visible_sections() %}

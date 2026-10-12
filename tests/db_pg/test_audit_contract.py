@@ -170,11 +170,12 @@ def test_query_time_range(audit_repo):
     repo, _, _ = audit_repo
     repo.log(action="a.1")
     repo.log(action="a.2")
-    # Need actual time-window narrowing; both impls let us set timestamp via
-    # implementation-specific paths — just use a wide window to cover all rows.
-    rows, _ = repo.query(since=datetime(2000, 1, 1, tzinfo=timezone.utc))
+    now = datetime.now(timezone.utc)
+    rows, _ = repo.query(since=now - timedelta(days=1))
     actions = {r["action"] for r in rows}
     assert {"a.1", "a.2"}.issubset(actions)
+    later, _ = repo.query(since=now + timedelta(days=1))
+    assert later == []
 
 
 def test_query_action_prefix(audit_repo):
@@ -941,7 +942,11 @@ def test_query_unified_folds_in_all_trails(audit_repo):
     _insert_sync_history(audit_repo, id_="sh1", table_id="t_web_sessions", synced_at=now, rows=100, status="ok")
     _insert_llm_usage(audit_repo, id_="lu1", agent_id="agent-1", user_id="u2", session_id="sess-1", model="claude-x")
     _insert_agent_scope_snapshot(
-        audit_repo, id_="ss1", session_id="sess-1", agent_id="agent-1", effective_scope='{"tables":["orders"]}'
+        audit_repo,
+        id_="ss1",
+        session_id="sess-1",
+        agent_id="agent-1",
+        effective_scope='{"caller_user_id":"u3","tables":["orders"]}',
     )
 
     rows, _ = repo.query_unified(since=datetime(2000, 1, 1, tzinfo=timezone.utc), limit=50)
@@ -967,6 +972,17 @@ def test_query_unified_folds_in_all_trails(audit_repo):
     assert scope_row["action"] == "agent.spawn.scope"
     assert scope_row["resource"] == "agent:agent-1"
     assert scope_row["source"] == "agent"
+    assert scope_row["user_id"] == "u3"
+
+
+def test_query_unified_snapshot_without_a_readable_caller_has_no_user(audit_repo):
+    repo, _, _ = audit_repo
+    for id_, scope in (("ss-legacy", '{"tables":"all"}'), ("ss-array", "[1]"), ("ss-bad", "not json"), ("ss-empty", "")):
+        _insert_agent_scope_snapshot(audit_repo, id_=id_, session_id="s", agent_id="a1", effective_scope=scope)
+
+    rows, _ = repo.query_unified(since=datetime(2000, 1, 1, tzinfo=timezone.utc), limit=50, trail="agent_scope")
+
+    assert {r["id"]: r["user_id"] for r in rows} == {"ss-legacy": None, "ss-array": None, "ss-bad": None, "ss-empty": None}
 
 
 def test_query_unified_orders_across_trails_newest_first(audit_repo):

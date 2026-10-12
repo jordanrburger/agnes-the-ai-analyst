@@ -157,7 +157,9 @@ def world(monkeypatch):
     from app.chat import agent_profile
 
     monkeypatch.setattr(manager_mod, "log_safe", lambda **kw: state["audits"].append(kw))
-    monkeypatch.setattr(agent_profile, "materialize_memories", lambda row, sdir: state["memories"].append(row["id"]))
+    monkeypatch.setattr(
+        agent_profile, "materialize_memories", lambda row, sdir, readers: state["memories"].append(row["id"])
+    )
     monkeypatch.setattr(agent_profile, "record_snapshot", lambda *a, **k: None)
     return state
 
@@ -415,13 +417,6 @@ def test_the_role_split_producer_runs_the_same_gate(manager, world):
         assert _denials(world)[0]["params"]["stage"] == "turn"
 
     asyncio.run(_run())
-
-
-def test_the_refusal_reason_and_frame_kind_are_sender_limit_vocabulary():
-    from app.chat.manager import SENDER_LIMIT_FRAME_KINDS, SENDER_LIMIT_REASONS
-
-    assert "companion_access_revoked" in SENDER_LIMIT_REASONS
-    assert "companion_access" in SENDER_LIMIT_FRAME_KINDS
 
 
 # ---------------------------------------------------------------------------

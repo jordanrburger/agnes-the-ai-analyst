@@ -33,6 +33,7 @@ class AgentMemoriesPgRepository:
         origin: str | None = None,
         reason: str | None = None,
         replaces_id: str | None = None,
+        written_by_user_id: str | None = None,
     ) -> None:
         with self._engine.begin() as conn:
             if status == "active" and replaces_id:
@@ -44,10 +45,10 @@ class AgentMemoriesPgRepository:
                     """
                     INSERT INTO agent_memories
                       (id, agent_id, owner_user_id, content, source_session_id, status, created_at, activated_at,
-                       source_turn_id, source_message_id, origin, reason, replaces_id)
+                       source_turn_id, source_message_id, origin, reason, replaces_id, written_by_user_id)
                     VALUES
                       (:id, :agent_id, :owner_user_id, :content, :source_session_id, :status, :created_at, :activated_at,
-                       :source_turn_id, :source_message_id, :origin, :reason, :replaces_id)
+                       :source_turn_id, :source_message_id, :origin, :reason, :replaces_id, :written_by_user_id)
                     """
                 ),
                 {
@@ -64,6 +65,7 @@ class AgentMemoriesPgRepository:
                     "origin": origin,
                     "reason": reason,
                     "replaces_id": replaces_id,
+                    "written_by_user_id": written_by_user_id,
                 },
             )
             if status == "active" and replaces_id:
@@ -248,6 +250,17 @@ class AgentMemoriesPgRepository:
                     conn, agent_id=restored["agent_id"], replaced=restored["replaces_id"], keep_id=id, now=now
                 )
         return restored is not None
+
+    def set_shared(self, id: str, shared: bool) -> bool:
+        with self._engine.begin() as conn:
+            updated = conn.execute(
+                sa.text(
+                    "UPDATE agent_memories SET shared_at = CASE WHEN :shared THEN COALESCE(shared_at, :now) END "
+                    "WHERE id = :id RETURNING id"
+                ),
+                {"shared": shared, "now": datetime.now(UTC), "id": id},
+            ).first()
+        return updated is not None
 
     def update_content(self, id: str, content: str) -> bool:
         with self._engine.begin() as conn:

@@ -76,7 +76,7 @@ function _masterTokenFactHtml(row) {
   <div class="ds-rotate-row" id="ds-master-row-${id}">
     <input type="password" id="ds-master-input-${id}" placeholder="paste master (owner) token" autocomplete="off">
     <button type="button" class="btn btn-primary" onclick="saveMasterToken('${id}')">Save token</button>
-    <button type="button" class="btn btn-secondary" onclick="toggleMasterToken('${id}')">Cancel</button>
+    <button type="button" class="btn btn-ghost" onclick="toggleMasterToken('${id}')">Cancel</button>
   </div>
   <div class="ds-token-mismatch" id="ds-mismatch-${id}" hidden></div>`;
 }
@@ -305,7 +305,7 @@ function _spRunNowPopoverHtml(row) {
     </details>
     <div class="ds-conn-test-result" id="sp-runnow-result-${id}"></div>
     <div class="sp-popover-foot">
-      <button type="button" class="btn btn-secondary" onclick="toggleSpRunNowPopover('${id}')">Cancel</button>
+      <button type="button" class="btn btn-ghost" onclick="toggleSpRunNowPopover('${id}')">Cancel</button>
       <button type="button" class="btn btn-primary" onclick="runSpExtraction('${id}')">Start</button>
     </div>
   </div>`;
@@ -1084,7 +1084,7 @@ function _spScopeTableRowHtml(connId, s, uniform, opts) {
           List this folder again now
         </label>
         <button type="button" class="btn btn-sm btn-primary" onclick="saveSpScopeSince('${_esc(connId)}', '${_esc(id)}')">Save</button>
-        <button type="button" class="btn btn-sm btn-secondary" onclick="toggleSpScopeSinceEdit('${_esc(connId)}', '${_esc(id)}')">Cancel</button>
+        <button type="button" class="btn btn-sm btn-ghost" onclick="toggleSpScopeSinceEdit('${_esc(connId)}', '${_esc(id)}')">Cancel</button>
       </span>
     </td>`;
   return `
@@ -1414,7 +1414,7 @@ async function toggleSpMapGroupsForm(connId) {
       <button type="button" class="btn btn-secondary" onclick="_spMapGroupsAddRow('${connId}')">+ Add row</button>
     </div>
     <div class="sp-popover-foot">
-      <button type="button" class="btn btn-secondary" onclick="toggleSpMapGroupsForm('${connId}')">Cancel</button>
+      <button type="button" class="btn btn-ghost" onclick="toggleSpMapGroupsForm('${connId}')">Cancel</button>
       <button type="button" class="btn btn-primary" onclick="saveSpMapGroups('${connId}')">Save</button>
     </div>`;
 }
@@ -1532,7 +1532,7 @@ function _spSettingsPanelHtml(row) {
     <div class="ds-rotate-row" id="rename-row-${id}">
       <input type="text" id="rename-input-${id}" value="${_esc(row.name || "")}">
       <button type="button" class="btn btn-primary" onclick="saveRename('${id}')">Save</button>
-      <button type="button" class="btn btn-secondary" onclick="toggleRenameRow('${id}')">Cancel</button>
+      <button type="button" class="btn btn-ghost" onclick="toggleRenameRow('${id}')">Cancel</button>
     </div>
     <div class="ds-src__fact">
       <span class="ds-src__fact-k">${isSecretAuth ? "Client secret" : "Credential"}</span>
@@ -1546,7 +1546,7 @@ function _spSettingsPanelHtml(row) {
       <div class="field-hint" id="ds-sp-cert-file-status-${id}" style="display:none;"></div>
       <button type="button" class="btn btn-secondary" onclick="document.getElementById('ds-sp-cert-file-${id}').click()">Upload PEM file&hellip;</button>`}
       <button type="button" class="btn btn-primary" onclick="saveSpCertificate('${id}')">${isSecretAuth ? "Save secret" : "Save certificate"}</button>
-      <button type="button" class="btn btn-secondary" onclick="toggleSpCertRow('${id}')">Cancel</button>
+      <button type="button" class="btn btn-ghost" onclick="toggleSpCertRow('${id}')">Cancel</button>
     </div>
     ${_extRenderCrawlFilter(row)}
     ${_extRenderFactsPolicy(row)}
@@ -1563,7 +1563,7 @@ function _spSettingsPanelHtml(row) {
         <label class="field-hint" for="ds-sp-shardplan-min-modified-${id}">Only count documents modified on/after (optional)</label>
         <input type="date" id="ds-sp-shardplan-min-modified-${id}" style="max-width:11rem;">
         <button type="button" class="btn btn-primary" onclick="previewShardPlan('${id}')">Preview shards</button>
-        <button type="button" class="btn btn-secondary" onclick="toggleSpShardPlanRow('${id}')">Cancel</button>
+        <button type="button" class="btn btn-ghost" onclick="toggleSpShardPlanRow('${id}')">Cancel</button>
         <div class="ds-sp-shardplan-result" id="ds-sp-shardplan-result-${id}"></div>
         <p class="field-hint" style="flex-basis:100%;">
           <a href="#" onclick="toggleSpSplitRow('${id}'); return false;">Split into N connections (deprecated)&hellip;</a>
@@ -1596,7 +1596,7 @@ function _spSettingsPanelHtml(row) {
           One collection per folder instead (old default) — forks the site across as many collections as there are folders
         </label>
         <button type="button" class="btn btn-primary" onclick="previewSpSplit('${id}')">Preview split</button>
-        <button type="button" class="btn btn-secondary" onclick="toggleSpSplitRow('${id}')">Cancel</button>
+        <button type="button" class="btn btn-ghost" onclick="toggleSpSplitRow('${id}')">Cancel</button>
         <div class="ds-sp-split-result" id="ds-sp-split-result-${id}"></div>
       </div>
       <div class="ds-src__fact">
@@ -1614,7 +1614,7 @@ function _spSettingsPanelHtml(row) {
           Also fold every OTHER connection from the same site split into this target
         </label>
         <button type="button" class="btn btn-primary" onclick="previewSpConsolidate('${id}')">Preview</button>
-        <button type="button" class="btn btn-secondary" onclick="toggleSpConsolidateRow('${id}')">Cancel</button>
+        <button type="button" class="btn btn-ghost" onclick="toggleSpConsolidateRow('${id}')">Cancel</button>
         <div class="ds-sp-consolidate-result" id="ds-sp-consolidate-result-${id}"></div>
       </div>
       <div class="ds-src__fact">
@@ -1626,7 +1626,7 @@ function _spSettingsPanelHtml(row) {
         <label class="field-hint" for="ds-sp-merge-name-${id}">Target collection name (a new one is created)</label>
         <input type="text" id="ds-sp-merge-name-${id}" placeholder="e.g. Contracts Site" style="max-width:16rem;">
         <button type="button" class="btn btn-primary" onclick="previewSpMerge('${id}')">Preview</button>
-        <button type="button" class="btn btn-secondary" onclick="toggleSpMergeRow('${id}')">Cancel</button>
+        <button type="button" class="btn btn-ghost" onclick="toggleSpMergeRow('${id}')">Cancel</button>
         <div class="ds-sp-merge-result" id="ds-sp-merge-result-${id}"></div>
       </div>
     </details>
@@ -1751,7 +1751,7 @@ function _enforcementFactHtml(row) {
         <option value="passthrough"${mode === "passthrough" ? " selected" : ""}>Passthrough</option>
       </select>
       <button type="button" class="btn btn-primary" onclick="saveEnforcementMode('${id}')">Save</button>
-      <button type="button" class="btn btn-secondary" onclick="toggleEnforcementRow('${id}')">Cancel</button>
+      <button type="button" class="btn btn-ghost" onclick="toggleEnforcementRow('${id}')">Cancel</button>
       <p class="field-hint ds-rotate-row__note" id="ds-enforce-hint-${id}">${_esc(ENFORCEMENT_PREREQUISITES)}</p>
     </div>`;
 }
@@ -2142,7 +2142,7 @@ function _connectionCardHtml(row) {
     <div class="ds-rotate-row" id="rename-row-${id}">
       <input type="text" id="rename-input-${id}" value="${_esc(row.name || "")}">
       <button type="button" class="btn btn-primary" onclick="saveRename('${id}')">Save</button>
-      <button type="button" class="btn btn-secondary" onclick="toggleRenameRow('${id}')">Cancel</button>
+      <button type="button" class="btn btn-ghost" onclick="toggleRenameRow('${id}')">Cancel</button>
     </div>
     ${row.source_type === "bigquery" ? _enforcementFactHtml(row) : ""}
     ${row.source_type === "bigquery" ? "" : `<div class="ds-src__fact">
@@ -2153,7 +2153,7 @@ function _connectionCardHtml(row) {
     <div class="ds-rotate-row" id="ds-rotate-${id}">
       <input type="password" id="ds-rotate-input-${id}" placeholder="paste new token" autocomplete="off">
       <button type="button" class="btn btn-primary" onclick="saveRotatedToken('${id}')">Save token</button>
-      <button type="button" class="btn btn-secondary" onclick="toggleRotate('${id}')">Cancel</button>
+      <button type="button" class="btn btn-ghost" onclick="toggleRotate('${id}')">Cancel</button>
     </div>`}
     ${_masterTokenFactHtml(row)}
     ${_chatToolsFactHtml(row)}
@@ -4174,7 +4174,7 @@ async function registerSelected(connId, errElId) {
           source_table: cb.dataset.tableBare || cb.dataset.tableName,
           query_mode: modeSel ? modeSel.value : "materialized",
           connection_id: connId,
-          description: `Added via the Data sources wizard (#755)`,
+          description: `Added via the Data sources wizard`,
         }),
       });
       if (r.ok || r.status === 201) {

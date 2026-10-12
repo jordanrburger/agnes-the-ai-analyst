@@ -122,6 +122,19 @@ def test_set_title_if_unset_never_invents_a_row(repo):
     assert repo.get_session("chat_does_not_exist") is None
 
 
+def test_a_slack_thread_holds_one_session_per_person(repo):
+    first = repo.create_session(
+        user_email="a@x.com", surface=Surface.SLACK_THREAD, slack_channel_id="C1", slack_thread_ts="100.1"
+    )
+    second = repo.create_session(
+        user_email="b@x.com", surface=Surface.SLACK_THREAD, slack_channel_id="C1", slack_thread_ts="100.1"
+    )
+    assert repo.get_slack_thread_session("C1", "100.1", "a@x.com").id == first.id
+    assert repo.get_slack_thread_session("C1", "100.1", "b@x.com").id == second.id
+    assert repo.get_slack_thread_session("C1", "100.1", "c@x.com") is None
+    assert repo.get_slack_thread_session("C1", "100.1").id == first.id
+
+
 # ── archive / restore ─────────────────────────────────────────────────────
 
 
@@ -218,283 +231,6 @@ def test_empty_session_gc_with_no_exclusions_archives_every_empty(repo):
     assert repo.get_session(b.id).archived is True
 
 
-# ── list_completed_between ────────────────────────────────────────────────
-
-
-def _seed_message(repo, session_id: str, ts: datetime, content: str = "hi") -> None:
-    """Insert one ``chat_messages`` row with an explicit ``created_at`` --
-    what makes ``last_message_at`` deterministic for the keyset assertions
-    below, on whichever backend ``repo`` is bound to. Postgres maintains
-    ``chat_sessions.last_message_at`` on append (module docstring), so it is
-    stamped here too; DuckDB has no such column and derives it from
-    ``chat_messages`` at read time.
-    """
-    msg_id = f"msg_{uuid.uuid4().hex[:8]}"
-    if hasattr(repo, "_engine"):
-        with repo._engine.begin() as conn:
-            conn.execute(
-                sa.text(
-                    "INSERT INTO chat_messages (id, session_id, role, content, created_at) "
-                    "VALUES (:id, :sid, 'user', :content, :ts)"
-                ),
-                {"id": msg_id, "sid": session_id, "content": content, "ts": ts},
-            )
-            conn.execute(
-                sa.text("UPDATE chat_sessions SET last_message_at = :ts WHERE id = :id"),
-                {"ts": ts, "id": session_id},
-            )
-    else:
-        repo._conn.execute(
-            "INSERT INTO chat_messages (id, session_id, role, content, created_at) VALUES (?, ?, 'user', ?, ?)",
-            [msg_id, session_id, content, ts],
-        )
-
-
-_BASE = datetime(2026, 1, 1, tzinfo=UTC)
-
-
-def test_list_completed_between_filters_by_window(repo):
-    s_before = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
-    s_in = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
-    s_after = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
-    _seed_message(repo, s_before.id, _BASE - timedelta(days=1))
-    _seed_message(repo, s_in.id, _BASE + timedelta(minutes=1))
-    _seed_message(repo, s_after.id, _BASE + timedelta(days=1))
-
-    rows = repo.list_completed_between(_BASE, _BASE + timedelta(hours=1), limit=50)
-
-    assert [r["id"] for r in rows] == [s_in.id]
-
-
-def test_list_completed_between_filters_by_surfaces(repo):
-    web = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
-    slack = repo.create_session(user_email="u@x.com", surface=Surface.SLACK_DM)
-    _seed_message(repo, web.id, _BASE + timedelta(minutes=1))
-    _seed_message(repo, slack.id, _BASE + timedelta(minutes=2))
-
-    rows = repo.list_completed_between(_BASE, _BASE + timedelta(hours=1), surfaces=("web",), limit=50)
-
-    assert [r["id"] for r in rows] == [web.id]
-
-
-def test_list_completed_between_filters_by_agent_id(repo):
-    a1 = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="agent-1")
-    a2 = repo.create_session(user_email="u@x.com", surface=Surface.WEB, agent_id="agent-2")
-    _seed_message(repo, a1.id, _BASE + timedelta(minutes=1))
-    _seed_message(repo, a2.id, _BASE + timedelta(minutes=2))
-
-    rows = repo.list_completed_between(_BASE, _BASE + timedelta(hours=1), agent_id="agent-1", limit=50)
-
-    assert [r["id"] for r in rows] == [a1.id]
-
-
-def test_list_completed_between_keyset_pages_three_pages_of_two(repo):
-    sessions = [repo.create_session(user_email="u@x.com", surface=Surface.WEB) for _ in range(6)]
-    for i, s in enumerate(sessions, start=1):
-        _seed_message(repo, s.id, _BASE + timedelta(minutes=i))
-
-    seen: list[str] = []
-    after = None
-    pages = 0
-    while True:
-        page = repo.list_completed_between(_BASE, _BASE + timedelta(hours=1), limit=2, after=after)
-        if not page:
-            break
-        pages += 1
-        seen.extend(r["id"] for r in page)
-        last = page[-1]
-        after = (last["last_message_at"], last["id"])
-        if len(page) < 2:
-            break
-
-    assert pages == 3
-    assert seen == [s.id for s in sessions]  # ascending order, no dupes/gaps
-
-
-def test_list_completed_between_after_is_exclusive(repo):
-    s1 = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
-    s2 = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
-    _seed_message(repo, s1.id, _BASE + timedelta(minutes=1))
-    _seed_message(repo, s2.id, _BASE + timedelta(minutes=2))
-
-    first_page = repo.list_completed_between(_BASE, _BASE + timedelta(hours=1), limit=50)
-    assert [r["id"] for r in first_page] == [s1.id, s2.id]
-
-    cursor = (first_page[0]["last_message_at"], first_page[0]["id"])
-    rest = repo.list_completed_between(_BASE, _BASE + timedelta(hours=1), limit=50, after=cursor)
-    assert [r["id"] for r in rest] == [s2.id]  # s1 itself never reappears
-
-
-def test_list_completed_between_leaves_out_a_seeded_system_identity(repo):
-    """A session Agnes runs as itself (the semantic drafter's headless
-    auto-draft turns) is not part of the corpus -- and the exclusion is in
-    the query, not on the returned rows: a ``limit=1`` walk gets the
-    person's session as its first page instead of a page of plumbing with
-    nothing to advance a watermark past. Case-insensitive, like
-    ``is_system_identity``."""
-    drafter = repo.create_session(user_email="semantic-drafter@system.local", surface=Surface.API)
-    shouty = repo.create_session(user_email="Semantic-Drafter@System.Local", surface=Surface.API)
-    person = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
-    _seed_message(repo, drafter.id, _BASE + timedelta(minutes=1))
-    _seed_message(repo, shouty.id, _BASE + timedelta(minutes=2))
-    _seed_message(repo, person.id, _BASE + timedelta(minutes=3))
-
-    rows = repo.list_completed_between(_BASE, _BASE + timedelta(hours=1), limit=50)
-    assert [r["id"] for r in rows] == [person.id]
-
-    first_page = repo.list_completed_between(_BASE, _BASE + timedelta(hours=1), limit=1)
-    assert [r["id"] for r in first_page] == [person.id]
-
-
-def test_list_recently_active_leaves_out_a_seeded_system_identity(repo):
-    """The chat-export sweep's candidate query. Its cap is applied in the
-    query, so a system identity's sessions must be gone BEFORE it: with
-    ``limit=1`` and a NEWER drafter session, the analyst's session is still
-    the page -- otherwise a run of drafter turns would starve every older
-    analyst session the kill hook missed out of the sweep for good."""
-    person = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
-    drafter = repo.create_session(user_email="semantic-drafter@system.local", surface=Surface.API)
-    _seed_message(repo, person.id, _BASE + timedelta(minutes=1))
-    _seed_message(repo, drafter.id, _BASE + timedelta(minutes=2))  # newer than the person's
-
-    assert [s.id for s in repo.list_recently_active(limit=1)] == [person.id]
-    assert [s.id for s in repo.list_recently_active(limit=50)] == [person.id]
-
-
-def test_list_completed_between_leaves_out_a_kind_system_row_not_on_the_list(repo):
-    """The Postgres half of the predicate: a ``users.kind='system'`` row is
-    out even when its address is not on the canonical list. The frozen
-    DuckDB ``users`` table has no ``kind`` column, so there the list IS the
-    predicate (the same fallback ``is_system_identity`` takes)."""
-    if not hasattr(repo, "_engine"):
-        pytest.skip("users.kind is Postgres-only; the DuckDB side matches the e-mail list alone")
-    from src.repositories.users_pg import UsersPgRepository
-
-    users = UsersPgRepository(repo._engine)
-    users.create(id="robot-1", email="robot@internal.example", name="Robot")
-    users.mark_system_identity("robot-1")
-    users.create(id="person-1", email="u@x.com", name="Person")
-
-    robot = repo.create_session(user_email="robot@internal.example", surface=Surface.API)
-    person = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
-    _seed_message(repo, robot.id, _BASE + timedelta(minutes=1))
-    _seed_message(repo, person.id, _BASE + timedelta(minutes=2))
-
-    rows = repo.list_completed_between(_BASE, _BASE + timedelta(hours=1), limit=50)
-    assert [r["id"] for r in rows] == [person.id]
-
-
-# ── list_sessions: filters, keyset boundary and limit (Devin #2529 round 9) ──
-#
-# The route used to load the caller's WHOLE history and slice a page out of it
-# in Python. Both backends now answer one page per page, from the same
-# ordering, with the same NULL placement — which is exactly the kind of
-# dialect detail (`NULLS LAST` vs a COALESCE sentinel) this file exists to
-# keep identical.
-
-
-def _session_key(s) -> tuple:
-    return (s.pinned_at, s.last_message_at, s.started_at, s.id)
-
-
-def test_list_sessions_limit_returns_the_first_page_in_order(repo):
-    made = [repo.create_session(user_email="u@x.com", surface=Surface.WEB, title=f"s{i}") for i in range(5)]
-    assert len(made) == 5
-    page = repo.list_sessions("u@x.com", limit=2)
-    whole = repo.list_sessions("u@x.com")
-    assert [s.id for s in page] == [s.id for s in whole[:2]]
-
-
-def test_list_sessions_after_resumes_strictly_after_the_boundary(repo):
-    for i in range(5):
-        repo.create_session(user_email="u@x.com", surface=Surface.WEB, title=f"s{i}")
-    whole = repo.list_sessions("u@x.com")
-    boundary = whole[1]
-    rest = repo.list_sessions("u@x.com", after=_session_key(boundary))
-    assert [s.id for s in rest] == [s.id for s in whole[2:]]
-    assert boundary.id not in {s.id for s in rest}
-
-
-def test_list_sessions_pages_to_exhaustion_without_repeats(repo):
-    for i in range(7):
-        repo.create_session(user_email="u@x.com", surface=Surface.WEB, title=f"s{i}")
-    seen: list[str] = []
-    after = None
-    for _ in range(10):
-        page = repo.list_sessions("u@x.com", after=after, limit=3)
-        if not page:
-            break
-        seen.extend(s.id for s in page)
-        after = _session_key(page[-1])
-    assert len(seen) == 7
-    assert len(set(seen)) == 7
-    assert seen == [s.id for s in repo.list_sessions("u@x.com")]
-
-
-def test_list_sessions_orders_pinned_first_then_recency_on_both_backends(repo):
-    plain = repo.create_session(user_email="u@x.com", surface=Surface.WEB, title="plain")
-    pinned = repo.create_session(user_email="u@x.com", surface=Surface.WEB, title="pinned")
-    repo.set_pinned(pinned.id, True)
-    rows = repo.list_sessions("u@x.com")
-    assert rows[0].id == pinned.id, "a pinned conversation leads the list"
-    assert {s.id for s in rows} == {plain.id, pinned.id}
-    # And the keyset boundary agrees with that order: paging past the pinned
-    # row must yield the unpinned one, never the other way round.
-    assert [s.id for s in repo.list_sessions("u@x.com", after=_session_key(rows[0]))] == [plain.id]
-
-
-def test_list_sessions_archived_only_and_include_archived_are_distinct(repo):
-    live = repo.create_session(user_email="u@x.com", surface=Surface.WEB, title="live")
-    gone = repo.create_session(user_email="u@x.com", surface=Surface.WEB, title="gone")
-    repo.archive_session(gone.id)
-
-    assert {s.id for s in repo.list_sessions("u@x.com")} == {live.id}
-    assert {s.id for s in repo.list_sessions("u@x.com", include_archived=True)} == {live.id, gone.id}
-    assert {s.id for s in repo.list_sessions("u@x.com", archived_only=True)} == {gone.id}
-    # `archived_only` must not need `include_archived` to be passed as well —
-    # the route asks for exactly one of the three lists.
-    assert {s.id for s in repo.list_sessions("u@x.com", archived_only=True, include_archived=False)} == {gone.id}
-
-
-# ── hard_delete_session(require_archived=...) (Devin #2529 round 10) ────────
-#
-# The permanent-delete precondition cannot live in the route: the awaited
-# sandbox teardown sits between "is it archived" and "delete it", so a restore
-# can land in the gap. The condition therefore rides the DELETE itself, and
-# both backends must answer the same way.
-
-
-def test_hard_delete_requires_archived_refuses_a_live_session(repo):
-    # No messages here: this file's `repo` is the SESSION repository on
-    # Postgres (messages live in their own sibling, covered by
-    # `test_chat_messages_contract.py`), so the session row alone is what
-    # both backends must agree about.
-    s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
-
-    assert repo.hard_delete_session(s.id, require_archived=True) is False
-    assert repo.get_session(s.id) is not None, "a live conversation must survive the refusal"
-
-
-def test_hard_delete_requires_archived_deletes_an_archived_session(repo):
-    s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
-    repo.archive_session(s.id)
-
-    assert repo.hard_delete_session(s.id, require_archived=True) is True
-    assert repo.get_session(s.id) is None
-
-
-def test_hard_delete_without_the_condition_still_deletes_a_live_session(repo):
-    """The web Chats page deliberately deletes live conversations."""
-    s = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
-    assert repo.hard_delete_session(s.id) is True
-    assert repo.get_session(s.id) is None
-
-
-def test_hard_delete_requires_archived_is_honest_about_a_missing_row(repo):
-    assert repo.hard_delete_session("chat_nowhere", require_archived=True) is False
-    assert repo.hard_delete_session("chat_nowhere") is False
-
-
 def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(repo, request):
     """Devin #2529 round 11: the conditional delete must be all-or-nothing.
 
@@ -534,11 +270,14 @@ def test_a_restore_racing_the_conditional_delete_keeps_the_whole_conversation(re
         # exactly the sequence that kept a live row with an empty transcript.
         # A wrapper OBJECT, not a patched method: a DuckDB connection's
         # `execute` is read-only.
-        real_conn = repo._conn  # noqa: SLF001 - test-only instrumentation
+        real_conn = repo._shared_conn  # noqa: SLF001 - test-only instrumentation
 
         class _PausingConn:
             def __init__(self, inner):
                 self._inner = inner
+
+            def cursor(self):
+                return self
 
             def __getattr__(self, name):
                 return getattr(self._inner, name)
@@ -1003,6 +742,22 @@ def test_fork_methods_accept_a_minted_uuid(fork_repo):
     assert forks.fork_co_session_to_private(source_session_id=co.id, owner_email="i@x.com", session_id=private_id) == (
         private_id
     )
+
+
+def test_list_delegated_children_follows_the_link_only_where_it_is_stored(repo, request):
+    parent = repo.create_session(user_email="u@x.com", surface=Surface.API, agent_id="a1")
+    child = repo.create_session(user_email="u@x.com", surface=Surface.API, agent_id="a2", delegated_from=parent.id)
+    repo.create_session(user_email="other@x.com", surface=Surface.API, agent_id="a2", delegated_from=parent.id)
+    repo.create_session(user_email="u@x.com", surface=Surface.API, agent_id="a2")
+
+    found = repo.list_delegated_children(parent.id, "u@x.com")
+
+    if request.node.callspec.params["repo"] == "pg":
+        assert [s.id for s in found] == [child.id]
+        assert repo.list_delegated_children(parent.id, "u@x.com", limit=0) == []
+    else:
+        assert found == []
+    assert repo.list_delegated_children("no-such-parent", "u@x.com") == []
 
 
 def _participants(repo):

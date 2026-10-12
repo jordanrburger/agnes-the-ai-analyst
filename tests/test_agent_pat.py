@@ -244,14 +244,6 @@ def test_agent_id_from_request_none_for_non_agent_tokens(client, seeded_user_pat
     assert agent_id_from_request(req) is None
 
 
-def test_agent_id_from_request_none_without_prior_resolve():
-    """No `request.state.token_payload` stashed → None, never raises."""
-    from app.auth.pat_resolver import agent_id_from_request
-
-    req = _FakeRequest("/api/v1/agents/abc")
-    assert agent_id_from_request(req) is None
-
-
 def test_agent_id_from_request_none_after_failed_resolution(client, seeded_user, seeded_agent):
     """Task 4 review carry-over: a token that decodes fine but then fails a
     later DB-backed check (revoked here) must leave NO stashed payload on

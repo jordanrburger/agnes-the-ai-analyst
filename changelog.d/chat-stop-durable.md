@@ -1,0 +1,5 @@
+### Added
+- **Stop works for a chat answer after a reload or a lost connection, and never claims more than it can prove (with `chat_durable_turns` on).** Pressing **Stop** records the request on the turn and signals it, and the page shows "Stop requested" until the server has proof the answer is no longer running; only then does it say "Stopped". An answer that had already finished is kept and not rewritten ("Stopped — the answer had already finished"). If the answer ignores the signal, the sandbox it runs in is stopped, but only that sandbox and only while the request and the turn still match, so a late retry can never end a later answer. Questions waiting behind a stopped answer are marked "Not answered — send again". New `POST /api/chat/sessions/{chat_id}/turns/cancel` and `agnes chat stop <conversation id>`; `GET /api/chat/sessions/{chat_id}/status` turns carry `stop`. Postgres only; with the switch off the Stop button behaves as before.
+
+### Internal
+- Migration `0255_chat_turn_stop` (Postgres only) adds the stop columns to `chat_turns`. New audit action `chat.turn.cancel`.

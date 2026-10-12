@@ -6,8 +6,9 @@ every pull request) and for humans. The project conventions live in
 [`CONTRIBUTING.md`](CONTRIBUTING.md); this file names the rules a review must
 check on every diff and what counts as a violation.
 
-Report every violation below as a **bug**, with the `file:line` of the added
-line. Each one blocks the merge. Judge only lines the pull request adds or
+Report every violation in sections 1-5 below as a **bug**, with the `file:line`
+of the added line. Each one blocks the merge. Section 6 is advice: post it as a
+suggestion, never as a bug. Judge only lines the pull request adds or
 changes — never flag code the diff does not touch.
 
 ## 1. No comments in code
@@ -137,6 +138,68 @@ code is not precedent
 | A secret | `system_secrets_repo().get("<feature>/<name>")` + a write-only admin endpoint | an environment variable, Secret Manager, `instance.yaml` |
 | An on/off/mode knob | a `Switch` in `app/switches.py` `SWITCHES` | a `get_value`/environment pair |
 | An MCP tool | `app/api/mcp/foundation_tools.py` + `FOUNDATION_TOOL_NAMES` | a tool added to one transport module |
-| A server-rendered page | extend `base_page.html` or `base_ds.html`, `--ds-*` tokens | `base.html`, a raw `#hex`, `var(--primary)` |
-| A React SPA page (`web/`) | a `web/src/patterns/` archetype; a new page `"legacy": false`; a flipped or staged page changes both heads (`web/mirrors.json`) | a one-off layout component next to the route, a `@keboola/design` import in a route file, a new global file under `app/web/static/css\|js/` |
+| A change to a page still on Jinja | extend `base_page.html` or `base_ds.html`, `--ds-*` tokens | `base.html`, a raw `#hex`, `var(--primary)`, a brand-new Jinja page (a new page is React, decision D1) |
+| A React SPA page (`web/`) | a `web/src/patterns/` archetype with its slots filled from the catalogue (`web/src/patterns/README.md`); a list toolbar of view tabs, search, one Filter menu and one Display menu (D22); header actions as at most one `secondaryAction`, the `primaryAction` (one New menu when several things can be created), then the ⋯ `menu`; a new page `"legacy": false`; a flipped or staged page changes both heads (the `mirror` record in `web/pages/<page>.json`) | a one-off layout component next to the route, a `@keboola/design` import in a route file, a feature-built filter bar or a `Select` used as a list filter, stat cards or a segmented control that pick records, a sort `Select` or clickable column headers, an action in the toolbar, a row of more than two visible header buttons or the free-form header `actions` slot, a new page stylesheet (decision D17), a new global file under `app/web/static/css\|js/` |
+| A card's corner, or a hover, selected, focus or disabled state (decision D21) | `--ds-radius-card` on every card (`--ds-radius-2xl` on a modal card); `--ds-state-hover` / `--ds-state-pressed`; `--ds-state-selected-*`; `--ds-focus-outline`; `--ds-disabled-opacity` | a literal or other radius step on a card; a hover painted with a fixed grey (`--ds-surface-dim`, `--ds-surface-sunken`, `--border-light`) or a hand-mixed wash; a neutral control that turns blue (`--ds-primary-light`, a `--ds-primary` mix) on hover |
+| A button's style (decision D23) | `primary` for the one main action, `secondary` for every other visible action, `invisible` for quiet controls and for Cancel in a dialog or panel, `danger` for a button that deletes or revokes; on Jinja the same through `ds.button`, with `ghost` for Cancel | `variant="outline"`; a Cancel styled as `secondary` or `primary`; a second `primary` beside the main action; page CSS restyling `.btn-*` or a `Button` |
+| A list, picker or other web UI surface a UX principle covers | the shared pattern, honouring every accepted principle in `.claude/rules/ux-principles.md` (entries in `docs/ux-principles/`) | an added list or picker that violates an accepted principle: a bug when its entry enforces it on that surface, advisory when the entry says `review only`. A diff that fixes a UX problem on one page that would plausibly recur elsewhere gets an advisory suggestion to register a principle, never a requirement |
 | A CHANGELOG entry | a `changelog.d/<slug>.md` fragment | editing `CHANGELOG.md` |
+
+## 5. The C4 model names every process, datastore and outside system
+
+**Rule.** `docs/c4/` is the architecture model of Agnes: it names every
+process, datastore and outside system Agnes runs or talks to. CI keeps the model
+itself sound (`tests/test_c4_model.py`); whether it still matches the code is
+this rule. Rules: [`docs/c4/README.md`](docs/c4/README.md).
+
+**Flag:**
+
+- a new process, sidecar or compose service with no container in
+  `docs/c4/l2/containers.dsl`;
+- a new datastore — a database, a bucket, a state directory on the data disk —
+  with no container in `docs/c4/l2/containers.dsl`;
+- a new outside system or outbound destination (a host, an SDK, a webhook
+  target, an inbound caller) with no software system in
+  `docs/c4/model/external-systems.dsl`.
+
+**Do not flag:**
+
+- a new file inside a capability the model already has a component for;
+- a missing relationship between existing elements — the review team reports
+  those, as advisory;
+- `docs/c4/MODEL.md` and `docs/c4/DIAGRAMS.md`, which are generated.
+
+## 6. Tests are the exception, not the default
+
+**Rule.** A change is verified by running it. A new test is allowed as basic
+coverage of a new or uncovered feature (its main use case, one refusal, one
+boundary — a handful of tests), or for a bug actually found (one test), a
+security or adversarial property, non-obvious logic running the product does
+not exercise, a contract case for an existing frozen DuckDB↔PG pair, or a
+whole-surface sweep that replaces many tests — and the PR description names
+which.
+Full text: [`CLAUDE.md` → "Tests are the exception, not the default"](CLAUDE.md#tests-are-the-exception-not-the-default).
+
+**Flag:**
+
+- a new test function or file whose PR description names no case, or one the
+  test does not fit;
+- more than a handful of new tests for one feature, or a test per line, field
+  or variant;
+- a new test of a banned kind, whatever it claims: an assertion on copy,
+  markup, `id`/`class` or CSS; a read of template or JS source text; JS run
+  under `node` from a source slice; a wall-clock timing assertion; a test of a
+  hardcoded list or count; an existence-only test; a mock of the
+  repository's own code; one test per field or variant; a docstring
+  narrating the test's history;
+- an unprotected test rewritten to pin a new incidental detail (copy, markup,
+  a list, the shape of the implementation) — it should have been deleted;
+- a second test added beside an existing one for the same use case.
+
+**Do not flag:** a missing test — never a finding, for any change, except the
+contract case an existing frozen DuckDB-PG pair needs for a new method
+(`CONTRIBUTING.md` sync-map); a deleted
+test; a test updated because the expected outcome of its use case changed on
+purpose; basic coverage of a new feature; a new case in an existing contract
+or parametrized test that fits an exception; a `tests/remote` test for a confirmed RC finding; a detector test
+for `scripts/verify_syncmap.py`.

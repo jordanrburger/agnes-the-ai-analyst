@@ -84,10 +84,11 @@ def _signed(env, amount=USD, valid_before=None):
     return repo.get_purchase(purchase["id"])
 
 
-def _run(env, now=None):
+def _run(env, now=None, clock=None):
     from src.wallet.reconcile import reconcile_once
 
-    return reconcile_once(now or datetime.now(UTC), lambda network: env["chain"])
+    extra = {} if clock is None else {"clock": clock}
+    return reconcile_once(now or datetime.now(UTC), lambda network: env["chain"], **extra)
 
 
 def _rows(env, sql, **params):
@@ -316,9 +317,9 @@ def _retired_with_signed_purchase(env):
     with env["engine"].begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, agent_id,"
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, spent_by_user_id, agent_id,"
                 " idempotency_key, method, url, request_sha256, amount_atomic, state, nonce, valid_before)"
-                " VALUES (:id, :w, :m, 'u1', 'a1', :id, 'GET', 'https://merchant.example.com/d', 'x', 1,"
+                " VALUES (:id, :w, :m, 'u1', 'u1', 'a1', :id, 'GET', 'https://merchant.example.com/d', 'x', 1,"
                 " 'signed', :nonce, :vb)"
             ),
             {
@@ -975,7 +976,7 @@ class CappedRpc:
         return {
             "number": hex(number),
             "hash": "0x" + f"{number:064x}",
-            "parentHash": "0x" + "00" * 32,
+            "parentHash": "0x" + f"{max(number - 1, 0):064x}",
             "timestamp": "0x0",
         }
 
@@ -1057,16 +1058,18 @@ def test_a_genuine_provider_outage_is_not_retried_with_smaller_ranges(env):
     rpc.log_ranges.clear()
     now = datetime.now(UTC)
     report = _run_rpc(rpc, now=now)
-    assert report.failures == [{"wallet_id": env["wallet"]["id"], "error": "eth_getLogs: HTTPStatusError"}]
+    assert report.failures == [{"wallet_id": env["wallet"]["id"], "error": "eth_getLogs: HTTP 503"}]
     assert len(rpc.log_ranges) == 1
     wallet = _wallet(env)
     assert wallet["scan_failure"] == "provider_unavailable"
+    assert wallet["scan_failure_detail"] == "eth_getLogs: HTTP 503"
     assert wallet["scan_failed_at"] == now
 
     rpc.failing_status = None
     assert _run_rpc(rpc).failures == []
     wallet = _wallet(env)
     assert wallet["scan_failure"] is None
+    assert wallet["scan_failure_detail"] is None
     assert wallet["scan_failed_at"] is None
 
 
@@ -1258,3 +1261,302 @@ def test_a_failure_from_a_run_older_than_a_successful_check_is_not_recorded(env)
         wallet["id"], "provider_unavailable", older, wallet["scan_cursor_block"], wallet["scan_cursor_hash"]
     )
     assert _wallet(env)["scan_failure"] is None
+
+
+def _grow(chain, count, start=0, seconds_per_block=10):
+    for number in range(start + 1, start + count + 1):
+        chain.add_block(number, timestamp=seconds_per_block * number)
+
+
+def _mark_failed(env, wallet_id, code="provider_rate_limited", detail="eth_getLogs: HTTP 429"):
+    wallet = _rows(env, "SELECT * FROM wallets WHERE id = :i", i=wallet_id)[0]
+    assert env["repo"].record_scan_failure(
+        wallet_id, code, datetime.now(UTC), wallet["scan_cursor_block"], wallet["scan_cursor_hash"], detail
+    )
+
+
+def _chain_event_rows(env, tx):
+    return _rows(env, "SELECT * FROM wallet_chain_events WHERE tx_hash = :t", t=tx)
+
+
+def test_repository_stores_the_failure_detail_with_the_code_and_clears_both(env):
+    _run(env)
+    wallet = _wallet(env)
+    now = datetime.now(UTC)
+    args = (wallet["id"], "provider_rate_limited", now, wallet["scan_cursor_block"], wallet["scan_cursor_hash"])
+    assert env["repo"].record_scan_failure(*args, "eth_getLogs: HTTP 429; RPC -32011; request limit reached")
+    row = _wallet(env)
+    assert row["scan_failure"] == "provider_rate_limited"
+    assert row["scan_failure_detail"] == "eth_getLogs: HTTP 429; RPC -32011; request limit reached"
+    assert env["repo"].record_scan_failure(*args, "second detail")
+    row = _wallet(env)
+    assert row["scan_failure_detail"] == "second detail"
+    assert row["scan_failed_at"] == now
+    assert env["repo"].record_scan_failure(*args)
+    assert _wallet(env)["scan_failure_detail"] is None
+    assert env["repo"].record_scan_failure(*args, "again")
+    assert env["repo"].clear_scan_failure(wallet["id"], datetime.now(UTC))
+    row = _wallet(env)
+    assert (row["scan_failure"], row["scan_failure_detail"], row["scan_failed_at"]) == (None, None, None)
+
+
+def test_a_rate_limited_get_logs_falls_back_to_receipts_and_clears_the_failure(env):
+    chain = env["chain"]
+    _run(env)
+    _grow(chain, 10)
+    tx = _tx()
+    chain.emit("transfer_in", 5, tx, 3, counterparty=FUNDER, amount=5 * USD)
+    _mark_failed(env, env["wallet"]["id"])
+    chain.rate_limited = True
+    report = _run(env)
+    assert report.failures == []
+    wallet = _wallet(env)
+    assert wallet["scan_cursor_block"] == 10
+    assert wallet["scan_failure"] is None and wallet["scan_failure_detail"] is None
+    assert chain.calls.count("events") == 1
+    assert [number for number, _ in chain.receipt_calls] == list(range(1, 11))
+    rows = _chain_event_rows(env, tx)
+    assert [(r["kind"], r["log_index"], r["block_number"]) for r in rows] == [("transfer_in", 3, 5)]
+
+
+def test_receipt_mode_scans_at_most_sixty_blocks_per_run_empty_blocks_included(env):
+    chain = env["chain"]
+    _run(env)
+    _grow(chain, 150)
+    chain.rate_limited = True
+    cursors, scanned = [], []
+    for _ in range(3):
+        before = len(chain.receipt_calls)
+        report = _run(env)
+        assert report.failures == []
+        scanned.append(len(chain.receipt_calls) - before)
+        cursors.append(_wallet(env)["scan_cursor_block"])
+    assert scanned == [60, 60, 30]
+    assert cursors == [60, 120, 150]
+    assert chain.calls.count("events") == 3
+    assert _wallet(env)["scan_failure"] is None
+
+
+def test_the_receipt_budget_is_shared_by_every_wallet_of_a_run(env):
+    chain = env["chain"]
+    _signed(env)
+    _run(env)
+    old = env["wallet"]
+    new = env["repo"].create_wallet("0x4444444444444444444444444444444444444444", "base-sepolia", USDC)
+    _run(env)
+    _grow(chain, 100)
+    chain.rate_limited = True
+    _mark_failed(env, old["id"])
+    _mark_failed(env, new["id"])
+    chain.receipt_calls.clear()
+    report = _run(env)
+    assert [f["wallet_id"] for f in report.failures] == [new["id"]]
+    rows = {r["id"]: r for r in _rows(env, "SELECT * FROM wallets")}
+    assert rows[old["id"]]["scan_cursor_block"] == 60
+    assert rows[new["id"]]["scan_cursor_block"] == 0
+    assert rows[old["id"]]["scan_failure"] is None
+    assert rows[new["id"]]["scan_failure"] == "provider_rate_limited"
+    assert len(chain.receipt_calls) == 60
+    assert chain.calls.count("events") == 1
+
+
+def test_a_rate_limited_scan_that_cannot_start_receipts_records_the_rate_limit(env):
+    chain = env["chain"]
+    _run(env)
+    _grow(chain, 20)
+    assert _wallet(env)["scan_failure"] is None
+    chain.rate_limited = True
+
+    class Clock:
+        now = 1000.0
+
+        def __call__(self):
+            self.now += 40
+            return self.now
+
+    report = _run(env, clock=Clock())
+    assert [f["wallet_id"] for f in report.failures] == [env["wallet"]["id"]]
+    wallet = _wallet(env)
+    assert wallet["scan_cursor_block"] == 0
+    assert wallet["scan_failure"] == "provider_rate_limited"
+    assert "429" in wallet["scan_failure_detail"]
+    assert chain.receipt_calls == []
+
+
+def test_the_receipt_time_budget_stops_new_blocks_and_bounds_each_request(env):
+    chain = env["chain"]
+    _run(env)
+    _grow(chain, 20)
+    chain.rate_limited = True
+
+    class Clock:
+        now = 1000.0
+
+        def __call__(self):
+            return self.now
+
+    clock = Clock()
+
+    def slow_block(number):
+        clock.now += 10
+
+    chain.on_receipt = slow_block
+    report = _run(env, clock=clock)
+    assert report.failures == []
+    assert _wallet(env)["scan_cursor_block"] == 4
+    assert chain.receipt_calls == [(1, 15.0), (2, 15.0), (3, 15.0), (4, 5.0)]
+    assert _wallet(env)["scan_failure"] is None
+
+
+def test_a_receipt_failure_keeps_earlier_blocks_and_records_its_own_detail(env):
+    from src.wallet.chain import ChainUnavailable
+
+    chain = env["chain"]
+    _run(env)
+    _grow(chain, 10)
+    tx_before, tx_after = _tx(), _tx()
+    chain.emit("transfer_in", 3, tx_before, 0, counterparty=FUNDER, amount=USD)
+    chain.emit("transfer_in", 6, tx_after, 0, counterparty=FUNDER, amount=USD)
+    chain.rate_limited = True
+    chain.receipt_failure_at = 5
+    chain.receipt_error = ChainUnavailable(method="eth_getBlockReceipts", http_status=503, detail="upstream down")
+    now = datetime.now(UTC)
+    report = _run(env, now=now)
+    wallet = _wallet(env)
+    assert wallet["scan_cursor_block"] == 4
+    assert wallet["scan_cursor_hash"] == chain.blocks[4].hash
+    assert wallet["scan_failure"] == "provider_unavailable"
+    assert wallet["scan_failure_detail"] == "eth_getBlockReceipts: HTTP 503; upstream down"
+    assert "eth_getLogs" not in wallet["scan_failure_detail"]
+    assert report.failures == [{"wallet_id": wallet["id"], "error": wallet["scan_failure_detail"]}]
+    assert [number for number, _ in chain.receipt_calls] == [1, 2, 3, 4, 5]
+    assert len(_chain_event_rows(env, tx_before)) == 1
+    assert _chain_event_rows(env, tx_after) == []
+
+
+def test_receipts_that_are_rate_limited_too_record_the_rate_limit(env):
+    from src.wallet.chain import ChainRateLimited
+
+    chain = env["chain"]
+    _run(env)
+    _grow(chain, 5)
+    chain.rate_limited = True
+    chain.receipt_failure_at = 1
+    chain.receipt_error = ChainRateLimited(method="eth_getBlockReceipts", http_status=429)
+    _run(env)
+    wallet = _wallet(env)
+    assert wallet["scan_cursor_block"] == 0
+    assert wallet["scan_failure"] == "provider_rate_limited"
+    assert wallet["scan_failure_detail"] == "eth_getBlockReceipts: HTTP 429"
+
+
+def test_switching_between_receipts_and_get_logs_never_posts_an_event_twice(env):
+    chain = env["chain"]
+    _run(env)
+    start = _wallet(env)
+    _grow(chain, 10)
+    tx = _tx()
+    chain.emit("transfer_in", 5, tx, 3, counterparty=FUNDER, amount=2 * USD)
+    chain.rate_limited = True
+    _run(env)
+    assert _wallet(env)["scan_cursor_block"] == 10
+    with env["engine"].begin() as conn:
+        conn.execute(
+            sa.text("UPDATE wallets SET scan_cursor_block = :b, scan_cursor_hash = :h WHERE id = :i"),
+            {"b": start["scan_cursor_block"], "h": start["scan_cursor_hash"], "i": start["id"]},
+        )
+    chain.rate_limited = False
+    chain.calls.clear()
+    report = _run(env)
+    assert report.failures == []
+    assert "events" in chain.calls
+    assert _wallet(env)["scan_cursor_block"] == 10
+    assert len(_chain_event_rows(env, tx)) == 1
+    postings = _rows(
+        env,
+        "SELECT j.* FROM wallet_journal j JOIN wallet_chain_events e ON e.id = j.chain_event_id WHERE e.tx_hash = :t",
+        t=tx,
+    )
+    assert len(postings) == 2
+
+
+def test_a_concurrent_cursor_move_in_receipt_mode_is_still_contention(env, monkeypatch):
+    chain = env["chain"]
+    _run(env)
+    _grow(chain, 5)
+    chain.rate_limited = True
+    monkeypatch.setattr(type(env["repo"]), "ingest_scan", lambda self, **kwargs: None)
+    report = _run(env)
+    assert report.failures == [{"wallet_id": env["wallet"]["id"], "error": "scan cursor moved concurrently"}]
+    assert _wallet(env)["scan_failure"] is None
+
+
+def test_an_early_stop_does_not_expire_a_purchase_the_cursor_has_not_reached(env):
+    chain = env["chain"]
+    _run(env)
+    _grow(chain, 100)
+    purchase = _signed(env, valid_before=datetime.fromtimestamp(800, UTC))
+    chain.rate_limited = True
+    _run(env)
+    assert _wallet(env)["scan_cursor_block"] == 60
+    assert env["repo"].get_purchase(purchase["id"])["state"] == "signed"
+    _run(env)
+    assert _wallet(env)["scan_cursor_block"] == 100
+    released = env["repo"].get_purchase(purchase["id"])
+    assert (released["state"], released["refusal"]) == ("released", "expired_unused")
+
+
+def test_a_plain_outage_in_get_logs_mode_never_switches_to_receipts(env):
+    chain = env["chain"]
+    _run(env)
+    _grow(chain, 5)
+    chain.unavailable = True
+    _run(env)
+    assert chain.receipt_calls == []
+
+
+class RateLimitedRpc(CappedRpc):
+    def __init__(self, finalized, limit_on_call):
+        super().__init__(finalized)
+        self.limit_on_call = limit_on_call
+        self.receipt_blocks: list[int] = []
+
+    def _block(self, number):
+        return {**super()._block(number), "transactions": []}
+
+    def _handle(self, request):
+        import json
+
+        import httpx
+
+        body = json.loads(request.content)
+        if body["method"] == "eth_getBlockReceipts":
+            self.receipt_blocks.append(int(body["params"][0], 16))
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": []})
+        if body["method"] == "eth_getLogs" and len(self.log_ranges) + 1 >= self.limit_on_call:
+            self.log_ranges.append((int(body["params"][0]["fromBlock"], 16), int(body["params"][0]["toBlock"], 16)))
+            return httpx.Response(
+                429,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": body["id"],
+                    "error": {"code": -32011, "message": "request limit reached"},
+                },
+                headers={"x-ratelimit-remaining": "0"},
+            )
+        return super()._handle(request)
+
+
+def test_the_real_client_falls_back_to_receipts_whichever_get_logs_call_is_rate_limited(env):
+    for limited_call in (1, 2, 3):
+        rpc = RateLimitedRpc(finalized=1_000, limit_on_call=limited_call)
+        _run_rpc(rpc)
+        wallet_start = _wallet(env)["scan_cursor_block"]
+        rpc.finalized = wallet_start + 8
+        rpc.log_ranges.clear()
+        report = _run_rpc(rpc)
+        assert report.failures == []
+        assert len(rpc.log_ranges) == limited_call
+        assert rpc.receipt_blocks == list(range(wallet_start + 1, wallet_start + 9))
+        assert _wallet(env)["scan_cursor_block"] == wallet_start + 8
+        assert _wallet(env)["scan_failure"] is None

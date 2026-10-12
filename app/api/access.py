@@ -26,6 +26,11 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.resource_types import ResourceType, list_resource_types
+from app.services.library_sharing import (
+    approve_pending_for_grant,
+    record_agent_share_added,
+    record_agent_share_removed,
+)
 from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
 from src.grant_scopes import (
@@ -407,9 +412,9 @@ async def access_overview(
     # a flag on the plugin decided reach without any grant row saying so.
     # 0098 deleted the flag, so a marketplace_plugin grant is a grant, and
     # what it says about itself is the whole answer.
-    def _managed_by(source: str | None):
+    def _managed_by(source: str | None, resource_type: str | None = None):
         """The surface that owns this grant, when it is not this page."""
-        return describe_grant_source(source)
+        return describe_grant_source(source, resource_type)
 
     # Sharers by id → display name, once. `library_sharing` records the
 
@@ -501,7 +506,7 @@ async def access_overview(
             # actionable — two halves of the payload disagreeing about the
             # same grant.
             "source": resolve_source(r.get("source"), r.get("assigned_by")),
-            "managed_by": _managed_by(resolve_source(r.get("source"), r.get("assigned_by"))),
+            "managed_by": _managed_by(resolve_source(r.get("source"), r.get("assigned_by")), r["resource_type"]),
             # Which of the page's two sections this row belongs in — the
             # effort's ticket 10. Sent rather than re-derived client-side so
             # the rule lives in ONE place (`grant_sources.revocable`) and a
@@ -747,6 +752,20 @@ def _derive_origin(g: dict) -> str:
     if cb.startswith("system:"):
         return "system"
     return "custom"
+
+
+def google_group_display_name(name: str, origin: str) -> str:
+    if origin != "google_sync" or not name or name in ("Admin", "Everyone"):
+        return name
+    prefix = os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip().lower()
+    full_local = name.split("@", 1)[0]
+    local = full_local
+    if prefix and local.lower().startswith(prefix):
+        local = local[len(prefix) :]
+    local = local.lstrip("_- \t")
+    if not local:
+        local = full_local
+    return local[:1].upper() + local[1:]
 
 
 def _mapped_email(g: dict) -> str | None:
@@ -1058,8 +1077,11 @@ async def delete_group(
     # children are already gone and the v14 FK check passes (the same ordering
     # the pre-#430 DuckDB fix relied on — children before parent).
     try:
+        agent_grants = resource_grants_repo().list_all(resource_type=ResourceType.AGENT.value, group_id=group_id)
         user_group_members_repo().delete_all_for_group(group_id)
         resource_grants_repo().delete_all_for_group(group_id)
+        for grant in agent_grants:
+            record_agent_share_removed(grant["resource_id"], group_id, actor_id=user["id"], via="group_deleted")
         repo.delete(group_id)
     except SystemGroupProtected:
         raise HTTPException(status_code=409, detail="Cannot delete a system group")
@@ -1491,6 +1513,26 @@ async def create_grant(
     )
     if not fresh:
         raise HTTPException(status_code=500, detail="Grant created but lookup failed")
+    if rt == ResourceType.AGENT:
+        granted_group = fresh.get("group_id") or group_id
+        try:
+            closed = approve_pending_for_grant(
+                rt.value, payload.resource_id, granted_group, actor_id=user["id"], via="access_page"
+            )
+        except Exception:
+            logger.exception(
+                "access: grant %s created for agent %s but its share request could not be closed",
+                grant_id,
+                payload.resource_id,
+            )
+            closed = False
+        if not closed:
+            try:
+                record_agent_share_added(payload.resource_id, granted_group, actor_id=user["id"], via="access_page")
+            except Exception:
+                logger.warning(
+                    "access: could not record the share event for agent %s", payload.resource_id, exc_info=True
+                )
     return _grant_to_response(fresh)
 
 
@@ -1735,6 +1777,10 @@ async def delete_grant(
             "optouts_dropped": optouts_dropped,
         },
     )
+    if existing["resource_type"] == ResourceType.AGENT.value:
+        record_agent_share_removed(
+            existing["resource_id"], existing["group_id"], actor_id=user["id"], via="access_page"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -2546,15 +2592,31 @@ async def my_effective_access(
     # carrier group they have never been in.
     grants_rows = grants_reaching_user(user_id)
 
+    # Names come only for grants that reach THIS caller (`grants_rows` is
+    # already scoped to them), so a name never names something the caller
+    # cannot see. An item that no longer resolves keeps the id-only shape.
+    display = _resource_display_index({gr["resource_type"] for gr in grants_rows})
+
     grouped: dict[tuple[str, str], EffectiveAccessItem] = {}
-    for gr in sorted(grants_rows, key=lambda r: (r["resource_type"], r["resource_id"], r["audience_name"])):
+    for gr in sorted(
+        grants_rows,
+        key=lambda r: (
+            r["resource_type"],
+            (display.get((r["resource_type"], r["resource_id"])) or {}).get("name") or r["resource_id"],
+            r["audience_name"],
+        ),
+    ):
         rt, rid = gr["resource_type"], gr["resource_id"]
         key = (rt, rid)
         if key not in grouped:
+            shown = display.get(key)
             grouped[key] = EffectiveAccessItem(
                 resource_type=rt,
                 resource_id=rid,
                 via_groups=[],
+                name=(shown or {}).get("name") or rid,
+                href=(shown or {}).get("href"),
+                unresolved=shown is None,
             )
         grouped[key].via_groups.append(_via(gr))
 

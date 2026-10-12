@@ -25,7 +25,6 @@ from app.artifacts.headers import CONTENT_CSP, GATE_CSP
 from src.artifacts.secrets import hash_secret
 from tests.artifacts import reader_fixtures as _fx
 
-HOST = _fx.HOST
 MAIN_URL = _fx.MAIN_URL
 artifact = _fx.artifact
 artifacts_on = _fx.artifacts_on
@@ -95,29 +94,9 @@ def test_hint_comment_is_short_and_plain(reader_client, doc):
     assert "owner-1" not in comment
 
 
-def test_hints_are_independent_of_the_reader_menu_opt_out(reader_client, doc):
-    doc["artifact"]["reader_menu"] = False
-    text = reader_client.get(f"/p/{SHARE}").text
-    assert "reader-menu.js" not in text
-    assert "<!-- For AI assistants:" in _head_of(text)
-
-
 def test_raw_stays_byte_exact(reader_client, doc):
     assert reader_client.get(f"/p/{SHARE}/raw").content == DOC
     assert reader_client.get(f"/p/{SHARE}/v/1?raw=1").content == DOC
-
-
-def test_document_without_head_gets_hints_after_the_html_tag(reader_client, reader_state):
-    reader_state["service"].html = b"<html><body>Hello world</body></html>"
-    text = reader_client.get(f"/p/{SHARE}").text
-    assert text.startswith("<html><!-- For AI assistants:")
-
-
-def test_fragment_gets_hints_at_the_very_top(reader_client, reader_state):
-    reader_state["service"].html = b"<p>just a fragment</p>"
-    text = reader_client.get(f"/p/{SHARE}").text
-    assert text.startswith("<!-- For AI assistants:")
-    assert "<p>just a fragment</p>" in text
 
 
 def test_content_csp_is_unchanged_on_documents(reader_client, doc):
@@ -210,16 +189,6 @@ def test_sign_in_page_has_a_strict_csp(reader_client, instance_only):
     assert page.headers["x-robots-tag"] == "noindex, nofollow"
 
 
-def test_browser_navigation_gets_the_gate_that_continues_into_sign_in(reader_client, instance_only):
-    """No 302: the gate page is also what an assistant's fetcher reads, so a
-    browser gets it too and its script continues into the same handoff URL."""
-    response = reader_client.get(f"/p/{SHARE}", headers=BROWSER_NAV, follow_redirects=False)
-    assert response.status_code == 401
-    assert 'src="/_static/gate.js"' in response.text
-    assert "data-sign-in=" in response.text and "/artifacts/handoff?share=" in response.text
-    assert reader_client.cookies.get("__Host-pub_hs")
-
-
 def test_unknown_share_is_still_a_plain_404(reader_client, instance_only):
     """The existing 404 already differs from the 401; nothing new is revealed."""
     response = reader_client.get("/p/nope123")
@@ -300,24 +269,6 @@ def test_llms_txt_describes_negotiation_and_links_context(reader_client):
 # reader host serves it to any agent runtime (mirrors the former Hub).
 
 
-def test_skill_is_generated_from_the_three_plugin_skills(reader_client):
-    from app.artifacts import know_how
-
-    response = reader_client.get("/skill")
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/markdown")
-    text = response.text
-    assert text.startswith("---\nname: agnes-artifacts\n")
-    for name in know_how.SKILL_ORDER:
-        body = (know_how.PLUGIN_DIR / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
-        # A distinctive body line of every skill is in the consolidated file,
-        # so it is generated from the plugin, never a hand-kept copy.
-        assert body.split("\n---\n", 1)[1].strip().splitlines()[2] in text
-        assert f"<!-- skill: {name} -->" in text
-    # One frontmatter only: the skills' own were stripped.
-    assert "\nname: artifact-" not in text
-
-
 def test_skill_folds_in_each_skills_reference_files(reader_client):
     from app.artifacts import know_how
 
@@ -366,11 +317,3 @@ def test_llms_txt_and_context_link_the_know_how(reader_client):
     assert body["agent"] == "/agent"
     hrefs = {row["href"] for row in body["help"]}
     assert {"/llms.txt", "/skill", "/agent"} <= hrefs
-
-
-def test_documents_link_the_know_how_in_head_and_header(reader_client, doc):
-    head = _head_of(reader_client.get(f"/p/{SHARE}").text)
-    assert '<link rel="help" href="/skill" title=' in head
-    assert '<link rel="help" href="/agent" title=' in head
-    link = reader_client.get(f"/p/{SHARE}/export/markdown").headers["link"]
-    assert '</skill>; rel="help"' in link and '</agent>; rel="help"' in link

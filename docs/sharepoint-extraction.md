@@ -194,6 +194,47 @@ spot-check shows pseudonyms, not names.
   nothing but a 429 storm — the report on that (now closed) planning row
   names `mode: "inline (planner fallback)"` and why.
 
+  **Folder scopes are sized from what the crawler already holds under
+  them, and small shards are bundled (#2954).** A folder scope used to be compared against its
+  whole drive's total, so on a large drive holding hundreds of folder
+  scopes none looked small: every one was split into packed folder shards
+  plus a remainder. One such connection planned 996 shards for an
+  incremental run of 982 changed documents, and at a few minutes of fixed
+  cost per shard the run took most of a day. Now:
+  - A folder scope is planned from the number of files the crawler already
+    holds a cTag for under it. That count is summed over every target the
+    last persisted plan gave the scope, so it works when many scopes share
+    one collection. If it fits under `shard_target_docs`, the scope gets
+    one whole-subtree shard, with no listing or Search call. A scope with
+    no crawl history falls back to the Graph sizing.
+  - Every single-target shard with a sized estimate (a small scope's whole
+    subtree, or a split scope's packed folder) is then packed with others
+    into bundles of at most `shard_target_docs` expected documents and 25
+    targets each. Each target keeps its own scope (collection, filter,
+    exclusions) and its own crawl-state row, so bundling never moves a
+    cursor.
+  - Remainder shards, and shards of unknown size, are never bundled. If a
+    scope is removed after planning, its bundle skips it (reported under
+    `scope_errors`) and still crawls the other scopes.
+  - `shard_target_docs` is therefore also the lever for how many jobs an
+    incremental run fans out to: raising it packs more small scopes into
+    each job.
+  - A shard that ingested nothing no longer queues a streamed facts pass.
+  - The connection-level cTag seed (what the crawler recorded before
+    sharding) is kept after a sharded run rather than cleared. A file
+    matched through it is copied into its target's own row. Clearing the
+    seed made the next bare walk (a re-plan, a 410, `resync`) download and
+    convert again every file last seen before sharding.
+
+  An existing connection keeps reusing its persisted plan. Trigger one run
+  with `force_replan` after upgrading to adopt the new planning. A scope
+  that was split before is now one whole-subtree target, keyed on the
+  scope's own root, which is the key its old remainder shard already
+  used. It therefore resumes from the remainder's cursor rather than
+  walking the subtree from scratch. On that re-plan it also inherits the
+  retired packed targets' per-file state (cTags and retry entries), so a
+  later deletion of a file a packed folder used to own is still applied.
+
   **Visibility from the first second.** The parent `extraction_runs` row
   opens with `phase="planning"` BEFORE any Graph call — the fleet
   dashboard and source card show "planning k/N folders" (checkpointed as
@@ -217,6 +258,12 @@ spot-check shows pseudonyms, not names.
   `{mode: "inline"|"sharded", target_docs, signal, shards: [{drive_id,
   index, label, signal, expected, targets_count}], loose_root_files}` —
   `expected` is a live count, always shown "≈", never exact.
+  - `index` numbers the shards of that FRESH plan. It matches the
+    persisted plan's numbering only when the next trigger re-plans
+    (`force_replan`, `resync`, or a changed scope set).
+  - To re-run a shard of the plan a run actually used (`POST …/extract
+    {"shards": [i]}`), take its index from that run's
+    `GET …/extraction/status` shard list, not from a preview.
 
   **Per-site operator controls fan out to every shard unchanged:**
   - `resync` drops every shard's cursor AND the persisted plan itself, so
@@ -419,7 +466,10 @@ swept automatically:
    grammar — `"every 15m"`/`"every 1h"`, `"daily HH:MM[,HH:MM,...]"` (UTC), or
    `"cron <5-field expr>"` (UTC) — and the sweep starts polling every
    SharePoint connection on that cadence, checked independently against each
-   connection's own last-run stamp.
+   connection's own last-run stamp. Set it in `instance.yaml` /
+   `/admin/server-config`, not only in `SCHEDULER_EXTRACTION_SCHEDULE`: that
+   env var registers the scheduler row, but `run-due` itself reads the yaml
+   value and answers `no_schedule_configured` without it.
 2. **A connection's own `extraction.crawl.schedule` (D.16) narrows —  it
    never widens — what the sweep does for THAT connection**, once the
    instance-wide switch above has turned the sweep on at all:
@@ -511,6 +561,97 @@ target owns that the listing did not return. The run report counts them as
   connection that feeds the same Collection has crawled at least once (that
   crawl stores its Scopes' `rel_root`).
 
+### Folder Reindex (any reader, one folder)
+
+A reader of a Collection can reindex one of its folders from the Library
+(`/library/{slug}?q=<folder>`), with `agnes collections reindex-folder`, or
+through the `collection_folder_reindex` MCP tool (#3622). It is the answer to
+"I just uploaded files and the background sync has not picked them up", and it
+works while the connection's crawl is running, queued or hung.
+
+- **What runs.** A `sharepoint-folder-reindex` job lists the folder with
+  Graph folder delta, without a stored delta link, and sends each item through
+  the crawler's own per-file pipeline (`crawl_subtree`, the same seam shard
+  children use). A file counts as unchanged when any crawl state row of the
+  connection (the connection-level row or a shard's own row) stores its
+  current cTag; those rows are read, never written. A file only a reindex
+  indexed has no stored cTag, so the next reindex downloads it again until a
+  crawl records it. Because the listing is complete and bare, the deletion reconcile
+  above removes the folder's documents whose files are gone.
+- **What it never touches.** The connection's crawl state (delta links,
+  cTags, failed-item backlog), its `extraction_runs` rows, its run
+  generation and its stop flag. The next crawl downloads the reindexed files
+  once more, finds the same content hash and does nothing with them.
+- **Where it runs.** On the `interactive` worker lane: two slots that every
+  process serving the `extraction` lane spawns by itself. There is no
+  `AGNES_WORKER_LANES` token for it and no compose change; only the
+  folder-reindex kind may use it, so a hung crawl or a busy LIGHT lane never
+  delays a reindex. A process that does not serve `extraction` does not run
+  it, and the Library offers the button only when `sharepoint.enabled` is on
+  and the converter dependencies are installed.
+- **Dedupe and limits.** The idempotency key is
+  `sharepoint-folder-reindex:{connection}:{folder_item_id}`, so repeated
+  clicks share one job. A Library page opened while a reindex of that exact
+  folder is queued or running gets its job id and follows it, so a reload
+  keeps the progress. The job times out after 15 minutes. Above 5,000 and
+  50,000 indexed files under the folder, the request is refused with
+  `409 folder_is_large` until it carries `confirm_large: true`: the Library
+  asks the person when they click the button, the CLI needs `--yes`, and the
+  MCP tool tells the agent to ask the user before it calls again.
+- **Who may ask.** Any reader of the Collection, for a folder the Collection
+  already shows, inside its own Scope or Permission Zone, and only when the
+  caller can read every Collection the folder's files are routed to. Every
+  refusal answers the same `404 folder_not_reindexable`; the reason is logged.
+  An agent principal is authorized through its own effective scope for every
+  destination, and the audit record names the agent; when the job starts, the
+  agent's authority is resolved again. The request is audited as
+  `collection.folder_reindex_requested`. When the job starts it checks again:
+  the folder must still be at the requested path, route to the same
+  Collections, and the requester must still read all of them; otherwise the
+  job fails with `folder_moved`, `destinations_changed` or `access_revoked`.
+  A reader can tell from the answer (202 or 404) whether a folder they see
+  holds a Permission Zone they cannot read; nothing else about it is revealed.
+- **From a pasted link.** A SharePoint URL (address bar, library view or
+  "Copy link") is accepted instead of a path, in the Library search box, the
+  CLI and the MCP tool. Its host must be the host of a drive feeding the
+  Collection (checked with `GET /drives/{id}?$select=webUrl` before the link
+  is sent anywhere); Graph `/shares/u!{base64url}/driveItem` then resolves it
+  to the folder, which needs no indexed file yet. The same Scope, Zone and
+  destination checks apply, and every refusal is still the same 404.
+- **Which Scope.** The folder maps to the Scope whose stored `rel_root` holds
+  it (the deeper one wins when two do), with no Graph call; one call then
+  finds the folder's item id. A stale `rel_root` is refreshed from Graph and
+  the lookup retried once. A pasted link picks the Scope the same way, among
+  every connection's Scopes on the link's drive, and runs through the
+  connection that owns it. A folder that only a site Scope feeds is not
+  offered: the site's drives are not enumerated yet (#3864).
+- **New items with their own permissions** are treated as the crawl treats
+  them: the reindex applies the Scope's `excluded_subtrees` and does not probe
+  new items itself. The planned probe waits on #3633 (Graph rejects the
+  unique-permission probe the subtree sweep uses).
+- **"Files up to date as of".** The later of two starts: the latest
+  top-level `extraction_runs` row of the folder's connection that ended
+  `done`, reported no `scope_errors` entry for the folder's Scope and is not
+  a partial shard rerun (`report.partial_shard_rerun`, written when an admin
+  re-runs selected shards); and the latest `done` reindex of this folder or a
+  folder above it, in this Collection, with no failed files.
+- **Facts.** With `extraction.facts.stream_every` above 0, the reindex
+  queues the same streamed facts pass a crawl does at its end, so facts follow
+  even while the crawl is hung. With it at 0 (the default), facts for the
+  reindexed files come with the next crawl's chained facts pass.
+- **Permission Zones inside the folder.** New and changed files inside a Zone
+  are routed to the Zone's Collection, but a file deleted inside a Zone is not
+  removed by the reindex; the full listing does not remove it either yet
+  (#3536).
+- **Notification.** When the job finishes or fails, the person who asked
+  (for an agent request, the person driving the agent) gets an inbox
+  notification of kind `folder_reindex` with the counts or a plain reason,
+  linking back to the folder in the Library. The worker sends it only once
+  the job row is final (`done`, or `failed` with no retry left, including a
+  job the lease reaper finalizes), never for an attempt that will be
+  retried. A request deduplicated onto a running job does not add its
+  caller: the notice goes to whoever started the job.
+
 ## 6. Optional LLM stages (each a cost switch, default off)
 
 | Stage | Switch | What it buys | Cost order |
@@ -552,6 +693,65 @@ the full bill. The run report's new `scan_ocr` block —
 `{previewed, continued, stopped, pages_transcribed, stop_reasons: {…}}` —
 is what an operator reads to see the split; `ocr_usage` (tokens/cost) keeps
 working unchanged alongside it.
+
+#### Sizing the bill before switching scan OCR on
+
+Two numbers decide whether the spend is worth approving, and both are
+already recorded on the instance before OCR has ever run:
+
+1. **The backlog** — every document that converted with no text and sits in
+   a connection's `convert_empty` backlog. `retry-empty` replays all of it
+   the moment OCR is on, so this is a one-off bill.
+2. **The run-rate** — how many such documents arrive per day, from when each
+   backlog entry was first seen. This is the ongoing bill.
+
+`scripts/scan_ocr_backlog_report.py` reports both, per connection, without
+writing anything:
+
+```bash
+# through the admin API (backlog per connection; run-rate from the window's run reports)
+AGNES_ADMIN_TOKEN=... python scripts/scan_ocr_backlog_report.py --base-url https://<host>
+
+# through the database (first-seen run-rate, a per-day histogram and size buckets)
+DATABASE_URL=postgresql://... python scripts/scan_ocr_backlog_report.py --json report.json
+```
+
+The API path only issues `GET`s. The database path starts every transaction
+read-only (`default_transaction_read_only` as a libpq startup option) and
+issues only `SELECT`s; for a hard guarantee give it a read-only role. Secrets
+stay off argv: `--token` takes `env:NAME` only and `--dsn` refuses a literal
+that embeds a password (`env:NAME` or `DATABASE_URL`). Connection names are
+hashed unless `--no-redact` is passed, and document paths are never printed.
+
+The two sources measure the run-rate differently. The database path reads the
+`first_seen_at` each backlog entry was recorded with, so it is the number of
+*new* empty-text documents per day. The admin API has no first-seen date to
+offer, so that path counts the `convert_empty` outcomes in the run reports
+whose run started inside the window — a document re-crawled by a `resync`
+counts once per run — and the report says so under its RUN-RATE line. Both
+are honest lower bounds where the data is capped, and the report marks them
+with `≥`: each crawl-state kind of a connection (the connection-level
+`crawl` state, plus one per delta unit on a sharded site) holds at most
+5 000 backlog entries (the oldest are evicted), and the API's backlog count
+covers the connection-level state only, so a sharded site is sized through
+the database, the API's window reads at most 500 runs, and a run's
+itemised failure list is cut at 5 000. A document that later converted with
+text leaves the backlog, so the database run-rate is new demand net of what
+a re-crawl already resolved; a connection whose breakdown cannot be read is
+reported as unknown and left out of the totals rather than counted as zero.
+
+Page counts do not exist before OCR has run, so pages are estimated from file
+size (`--bytes-per-page`, default 100 kB) when the backlog entry carries one
+and from `--pages-per-doc` (default 10) otherwise; `--input-tokens-per-page`
+and `--output-tokens-per-page` are the per-page token assumptions. Prices
+come from the table `/admin/usage` bills with (`src/llm_pricing.py`) for a
+Haiku-class and a Sonnet-class model, plus any `--model` you name, as a
+**floor** (triage on, every document stops after `preview_pages`) and a
+**ceiling** (every document transcribed up to `max_pages`). The real bill
+lands between the two; the first day's `scan_ocr` block in the run report
+(`continued` vs `stopped`) says where. Plug the report's numbers into
+`backlog pages × price per page` once and `daily pages × price per page`
+ongoing.
 
 **A document that converted with no text is not a permanent dead end.**
 Every `convert_empty` outcome (typically an unreadable scan, most often
@@ -600,6 +800,15 @@ run` · `Certificate expired`, folded in that severity order) sits beside
 five absolute numbers (Indexed, Not indexed, Facts, Shared with, Spent)
 and a live line while a run is going (`N of ≈ M files · rate files/min ·
 about ETA left`, or `Extracting facts · N of M` during the facts phase).
+The Indexed tile follows the status poll's connection-wide
+`indexed_documents`, and the Runs panel's row is the **Latest run**, named
+by its kind (`crawl`, a retry, a forced reprocess, a full re-crawl — the
+status payload's per-run `trigger`) with the connection's own indexed total
+beside it: after a targeted retry its counters describe that one run, not
+the connection. The Facts panel's "Rejected facts (last pass)" reads the
+newest facts-ingest run report touching THIS connection's own scope
+collections (`graph_ingest_runs_repo().latest_for_corpus_ids_by_key`),
+never the newest run on the instance.
 The live line's rate reads `GET …/extraction/status`'s `files_per_min`
 (the fleet view's own windowed-rate computation, `_files_per_min`); the
 `Queued` rung reads the new `crawl_job` field — the queued/running

@@ -127,7 +127,6 @@ function ContributeSkillRoute() {
               action={{
                 label: `Open in ${brand} →`,
                 href: published.detail_url,
-                variant: 'primary',
               }}
             >
               <strong>Published.</strong> &ldquo;{published.skill_name}&rdquo; is now in your
@@ -151,7 +150,7 @@ function ContributeSkillRoute() {
       )}
       sections={(data) => [source(data)]}
       danger={() => (published ? [removal(published)] : [])}
-      loading={<StateView state="loading" message="Loading…" />}
+      loading="Loading…"
       failed={<StateView state="failed" message="Failed to load groups" />}
     >
       <ToastStack toasts={toasts} />

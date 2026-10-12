@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -189,7 +190,12 @@ def test_agent_job_files_tools_are_foundation_tools():
     counterpart to `agent_job_get`, on the same two foundation transports."""
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
-    for name in ("agent_job_files", "agent_job_file_download"):
+    for name in (
+        "agent_job_files",
+        "agent_job_file_download",
+        "agent_session_files",
+        "agent_session_file_download",
+    ):
         assert name in FOUNDATION_TOOL_NAMES
 
 
@@ -481,6 +487,7 @@ _TITLE_VERBS = {
     "read",
     "create",
     "update",
+    "reindex",
     "delete",
     "add",
     "remove",
@@ -596,6 +603,48 @@ def test_stdio_and_http_agree_on_shared_tool_behaviour():
         assert h.title == s.title, f"{name} is titled differently on stdio vs HTTP"
 
 
+class _FakeFilesResponse:
+    status_code = 200
+    reason_phrase = "OK"
+    request = None
+    text = ""
+
+    def __init__(self, payload: dict):
+        self._payload = payload
+
+    def json(self) -> dict:
+        return self._payload
+
+
+def _collection_get(server: str, page: dict, **kwargs):
+    pytest.importorskip("mcp", reason="mcp package not installed")
+    calls: list[tuple[str, dict]] = []
+    detail = {"id": "col_1", "name": "N"}
+
+    if server == "stdio":
+        import cli.mcp.server as stdio
+
+        def _fake_api_get_json(path, **params):
+            calls.append((path, params))
+            return dict(page) if path.endswith("/files") else dict(detail)
+
+        with patch.object(stdio, "api_get_json", side_effect=_fake_api_get_json):
+            return stdio.collection_get(**kwargs), calls
+
+    from app.api import mcp_http
+
+    async def _fake_get(url, *, headers=None, params=None, timeout=None):
+        calls.append((url, params or {}))
+        return _FakeFilesResponse(dict(page) if url.endswith("/files") else dict(detail))
+
+    token = mcp_http._current_token.set("tok")
+    try:
+        with patch("httpx.AsyncClient.get", AsyncMock(side_effect=_fake_get)):
+            return asyncio.run(mcp_http.collection_get(**kwargs)), calls
+    finally:
+        mcp_http._current_token.reset(token)
+
+
 def test_collection_get_derives_truncation_from_the_offset_the_server_used():
     """The server clamps a negative or out-of-range offset; the response
     echoes the one it actually used.
@@ -604,12 +653,17 @@ def test_collection_get_derives_truncation_from_the_offset_the_server_used():
     has been seen — a clamped `-5` leaves `-5 + len(files)` below the true
     position, so the tool reports more pages than exist and a paginating
     agent walks off the end (Devin Review on #2062)."""
-    src = Path("app/api/mcp/foundation_tools.py").read_text(encoding="utf-8")
-    block = src.split('detail["files_total"] = total', 1)[1].split("return detail", 1)[0]
-    assert "offset + len(files)" not in block.replace("effective_offset + len(files)", ""), (
-        "truncation must be derived from the offset the server used, not the one asked for"
-    )
-    assert "effective_offset" in block
+    three_files = [{"id": "f1"}, {"id": "f2"}, {"id": "f3"}]
+    cases = [
+        (-5, {"files": three_files, "total": 3, "limit": 25, "offset": 0}),
+        (50, {"files": [], "total": 3, "limit": 25, "offset": 3}),
+    ]
+    for server in ("http", "stdio"):
+        for requested, page in cases:
+            result, _calls = _collection_get(server, page, collection_id="col_1", offset=requested)
+            assert result["files_truncated"] is False, (server, requested)
+            assert result["files_offset"] == page["offset"], (server, requested)
+            assert result["files_total"] == 3
 
 
 def _tool_params(path: str) -> dict:
@@ -682,16 +736,17 @@ def test_collection_get_reads_the_files_endpoint_on_both_servers():
     live. Both servers must page through ``/files``, which is the endpoint
     that implements the filter.
     """
-    for path in ("app/api/mcp/foundation_tools.py", "cli/mcp/server.py"):
-        src = Path(path).read_text(encoding="utf-8")
-        start = src.index("def collection_get(")
-        body = src[start : src.index("@tool", start + 10)]
-        assert "/files" in body, (
-            f"{path}: collection_get must fetch its file page from "
-            "GET /api/collections/{id}/files — the detail endpoint accepts no "
-            "limit/offset/q and silently ignores them"
+    for server in ("http", "stdio"):
+        _result, calls = _collection_get(
+            server,
+            {"files": [], "total": 0, "limit": 10, "offset": 5},
+            collection_id="col_1",
+            limit=10,
+            offset=5,
+            q="invoice",
         )
-        assert "params" in body, f"{path}: collection_get must forward its limit/offset/q params"
+        sent = [params for url, params in calls if url.endswith("/api/collections/col_1/files")]
+        assert sent == [{"limit": 10, "offset": 5, "q": "invoice"}], (server, calls)
 
 
 def test_collections_search_offers_folder_scoping_on_both_servers():

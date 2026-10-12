@@ -39,11 +39,12 @@ from __future__ import annotations
 import json
 import logging
 import os
-import signal
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
+
+from src.process_group import kill_group, popen_group_kwargs, terminate_group
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ class SubprocessJobError(RuntimeError):
     """Raised when a subprocess job fails (non-zero exit, JSON parse error,
     timeout). Carries the stderr tail for caller-side logging."""
 
-    def __init__(self, message: str, *, stderr: str = "", exit_code: Optional[int] = None):
+    def __init__(self, message: str, *, stderr: str = "", exit_code: int | None = None):
         super().__init__(message)
         self.stderr = stderr
         self.exit_code = exit_code
@@ -63,8 +64,8 @@ def run_subprocess_job(
     args: dict,
     *,
     timeout_sec: int = 300,
-    env_extra: Optional[dict] = None,
-    cwd: Optional[Path] = None,
+    env_extra: dict | None = None,
+    cwd: Path | None = None,
 ) -> Any:
     """Run a Python subprocess job and return its JSON result.
 
@@ -126,24 +127,18 @@ def run_subprocess_job(
         text=True,
         env=env,
         cwd=str(cwd),
-        start_new_session=True,
+        **popen_group_kwargs(),
     )
     try:
         stdout, stderr = proc.communicate(input=payload, timeout=timeout_sec)
     except subprocess.TimeoutExpired:
         # SIGTERM the whole process group first to give the worker a
         # chance to flush stderr / release resources cleanly.
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+        terminate_group(proc)
         try:
             stdout, stderr = proc.communicate(timeout=10)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            kill_group(proc)
             try:
                 stdout, stderr = proc.communicate(timeout=5)
             except subprocess.TimeoutExpired:
@@ -172,8 +167,7 @@ def run_subprocess_job(
         return json.loads(stdout)
     except json.JSONDecodeError as e:
         raise SubprocessJobError(
-            f"subprocess stdout is not valid JSON (module={module}): {e}; "
-            f"stdout tail: {stdout[-500:]!r}",
+            f"subprocess stdout is not valid JSON (module={module}): {e}; stdout tail: {stdout[-500:]!r}",
             stderr=(stderr or "")[-2000:],
             exit_code=proc.returncode,
         ) from e

@@ -1486,6 +1486,7 @@ cannot work for them. Templates are in
 | Package index (workstations) | CLI install and self-upgrade | The *public* index is avoidable: point `UV_INDEX_URL` / `PIP_INDEX_URL` at an internal mirror, or ship pre-resolved environments and take the install path out entirely. What is **not** avoidable is needing *some* dependency source. |
 | DuckDB extension repository | every boot, per remote-mode source | Not with a `local` source. Otherwise vendoring, which is unimplemented. |
 | Model provider API | chat, and the Artifacts security check (`artifacts.code_review`, on by default) | Not on the chat surface. The `ai:` block is redirectable. The Artifacts check can be switched off with `artifacts.code_review.enabled: false`; an admin then approves each viewer-data version by hand. |
+| Model provider API (document processing) | Collection image transcription, scanned-PDF OCR, document anonymization, fact extraction and knowledge digests | Image uploads: set `extraction.image_transcription.enabled: false` (default on). Scans: `extraction.scan_ocr.enabled: false` (default off). Images and scans share the scan-OCR provider ladder. Fact extraction and knowledge digests have their own switches. Anonymization is configured per scope; disabling it leaves content unanonymized. These calls send document content to the selected provider. |
 | Public ACME CA | Caddy, for the Artifacts reader host, only while `AGNES_ARTIFACTS_HOST` is set and no loaded certificate covers it (Phase 4 path) | Set `AGNES_ARTIFACTS_HOST` in `.env` before the rotator's first run, so the first CSR and certificate already carry it. On an instance whose certificate predates it, expect the attempts until the re-issued certificate is loaded. |
 | Google Fonts API (`fonts.googleapis.com`) | browser, only when a design system's font stylesheet uses the default allowlist | Set `artifacts.design_systems.font_hosts: []`; the bundled self-hosted fonts need no host. |
 | Object store | Artifacts, only with an external S3 store (not with `local` disk, nor the SeaweedFS overlay on the compose network) | Use `local`, or SeaweedFS inside your network. |
@@ -1497,6 +1498,8 @@ cannot work for them. Templates are in
 | Directory / OAuth endpoints | only for the providers you enable | Use `password`. |
 | Google OAuth token endpoint (`oauth2.googleapis.com`) and BigQuery API (`bigquery.googleapis.com`), per person | only with a BigQuery source in `passthrough` enforcement mode: each person's token exchange, refresh and revocation, and their queries | Use `service` mode, or no BigQuery source. |
 | Your Okta org (`https://<your-okta-domain>`) | only when the Okta group source is turned on; about one token request an hour; one or more API calls per active user every 15 minutes | Leave the group source off. |
+| Microsoft Graph (`graph.microsoft.com`) | only when Entra group sync is on (`auth.microsoft.group_sync_enabled` for the `microsoft` provider, `auth.sso.group_sync_enabled` for the `sso` provider's `entra` preset): one `GET /me/transitiveMemberOf` call, paged, per sign-in, with the signed-in user's delegated token | Leave both group-sync switches off; groups are then assigned by an admin. |
+| Microsoft Graph (`graph.microsoft.com`) and the Microsoft token endpoint (`login.microsoftonline.com`) | only when the Entra group source is turned on: one token request an hour, and per active user every 15 minutes one user lookup plus one group listing request per 999 groups, all against your own tenant | Leave the group source off. |
 | Your SSO issuer — `login.microsoftonline.com` for the `entra` preset, your Okta org or custom domain for `okta`, whatever issuer you enter for `generic` | only while the external SSO sign-in is configured: the discovery document on the first sign-in and after each config change, the signing keys when they rotate, and one token exchange per sign-in; the admin *Test config* probe fetches the discovery document on demand | Leave the external SSO sign-in unconfigured; the deploy-time providers (`microsoft`, `password`, `email`) do not use it. |
 | Your SMTP relay | only if `email` is enabled | Internal relay; invite links print regardless. |
 | OTLP collector, log/metric vendors | only when configured | All off by default. |
@@ -1505,6 +1508,8 @@ cannot work for them. Templates are in
 | x402 discovery catalog | Agent Wallet only: `GET https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources` (public, no credentials), from the worker, once an hour while the `wallet` switch is on (about 25 requests of up to 1000 entries each per run, at most 200 requests or 15 minutes). Searches (`agnes wallet discover`, `wallet_discover`) read the stored copy and send nothing | `wallet.discovery_url` must be a public https host (private and internal addresses are refused, so an internal mirror cannot be used). Block the host, or leave the wallet off: with the host blocked the sync fails, searches answer from the last copy (or `503 discovery_unavailable` if there never was one) and nothing else is affected. |
 | Purchased Access merchant (Apify) | Agent Wallet only: `https://agi.apify.com` (purchase and prepaid-balance reads) and `https://mcp.apify.com` (tool calls), from the API server and worker, and only when an access is bought, called or its balance polled. HTTPS only, public addresses pinned at connect time, no redirects | Block both hosts, or leave the wallet off (`wallet` switch); existing accesses then answer `upstream_error` or `destination_refused` and a balance shows `unknown`. The hosts are fixed by Agnes's reviewed Access Adapter, not by instance configuration. |
 | Model provider (intent check) | Agent Wallet only, once per purchase | Set `wallet.intent_check_enabled: false`, or point the `ai:` block at an internal provider. |
+| Google Gemini Live (`generativelanguage.googleapis.com`, WebSocket) | Voice calls only, from the gateway-role process, for the length of every call: the caller's audio, the agent's instruction text (including an Instruction Artifact's content) and the conversation, from which Gemini returns audio and the transcript. The API key travels in a request header, never in the URL. Processing location and retention follow Google's Gemini API terms for paid services, which the operator accepts with the key: Google does not use paid-tier prompts and responses to improve its products, keeps them for a limited period to detect abuse, and offers no regional pinning on this API. Confirm the current terms before turning it on | Leave the `voice_calls` switch off, or store no Gemini key: with `voice.enabled` and no key the Call button is hidden and every voice route answers `503 voice_not_configured`. There is no on-prem speech model in this release. |
+| Twilio (`api.twilio.com`, and Twilio's Media Streams connecting in) | Phone calls only: Twilio carries the call audio between the phone network and this instance, and sees the caller's and the dialled number. Agnes calls `api.twilio.com` to place each Phone Enrolment call (the code is read to the person by Twilio's text-to-speech) and to hang up a call whose gateway was lost. Inbound, Twilio must reach `<public-url>/api/voice/twilio/incoming`, `/api/voice/twilio/status` and the `wss://` stream, so the instance's public origin has to be reachable from the internet. Agnes asks for no recording; Twilio keeps its own call logs (numbers, times, durations) under the account's retention settings | Store no Twilio credentials and assign no agent a number: browser calls keep working, phone calls and Phone Enrolment answer `503 voice_not_configured`. A private-network-only instance cannot take phone calls. |
 
 **No telemetry, no phone-home, no licence check.** The application ships no
 vendor observability agent, no usage beacon and no licence validation; the only
@@ -1546,6 +1551,23 @@ Things the managed path provides that you now own:
 - **An object store.** None is bundled. Artifacts use local disk or a store
   you run (the [SeaweedFS overlay](#artifacts) is documented, not shipped), and
   there is no object versioning as on the GCP bucket.
+- **Voice calls to agents.** Off until an admin turns on the `voice_calls`
+  switch and stores a Gemini API key (and, for phone calls, Twilio
+  credentials) through `agnes admin voice-secret set`. Without them the Call
+  button is hidden, phone numbers cannot be verified, and the API answers
+  `503 voice_not_configured`, never a 500. The speech model and the telephone
+  carrier are third-party services (Appendix A); no self-hosted alternative
+  ships. Postgres app-state only.
+- **Converting Office files to PDF in chat.** The converter runs LibreOffice
+  without network access, using `unshare -rn` inside the container. Where the
+  container may not create a network namespace (the default Docker seccomp
+  profile blocks it), `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` uploads are
+  marked unavailable with the reason `network_isolation_unavailable`, because
+  they cannot be checked for links to outside resources, and are tried again
+  after ten minutes; `.docx`, `.pptx` and `.potx` still convert after that
+  check. The decision is made by the worker that runs LibreOffice, so in a
+  role-split deployment only the worker container needs the namespace
+  permission. Allow it there to convert the other formats.
 - **Infrastructure as code.** The compose path is a documented sequence, not a
   reproducible artifact. The upstream Terraform module targets one specific
   cloud; porting it is mostly mechanical — the secret fetch, the registry

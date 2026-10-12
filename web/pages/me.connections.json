@@ -1,0 +1,17 @@
+{
+  "path": "/me/connections",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "My connections",
+    "chrome": "app",
+    "admin": false,
+    "legacy": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

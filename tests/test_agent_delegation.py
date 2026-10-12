@@ -410,6 +410,9 @@ class TestDelegationLaundering:
         from tests.conftest import grant_table_via_package
 
         pkg_id = grant_table_via_package(conn, table_id, "admin1", group_name="c7-deleg-pkg")
+        UserGroupMembersRepository(conn).add_member(
+            "grantee1", UserGroupsRepository(conn).get_by_name("c7-deleg-pkg")["id"], source="admin", added_by="admin1"
+        )
 
         from src.repositories import agents_repo
 

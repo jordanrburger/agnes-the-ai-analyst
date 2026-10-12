@@ -1,0 +1,10 @@
+conversation: net-sales-taught-ravi
+cases:
+- taught
+seed_items: []
+expected:
+- kind: user_taught
+  lesson: net-sales-after-returns
+  rubric: 2
+  failure_tags: []
+  action: create

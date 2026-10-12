@@ -336,3 +336,66 @@ def test_a_handled_item_sorts_by_when_it_was_handled(repo, pg_engine):
     [first] = repo.list_for_user("u1", limit=1)
     [second] = repo.list_for_user("u1", limit=1, before=(first["resolved_at"], first["id"]))
     assert second["event_key"] == "new"
+
+
+def _item(repo, user_id, item_id, queue="studio_suggestions"):
+    return repo.add(
+        user_id=user_id,
+        kind="admin_queue",
+        title="T",
+        event_key=f"admin_queue:{queue}:{item_id}",
+        target_type=queue,
+        target_id=item_id,
+    )
+
+
+def test_open_target_pairs_lists_unresolved_per_item_rows_of_one_queue(repo):
+    _item(repo, "u1", "a")
+    _item(repo, "u2", "a")
+    _item(repo, "u1", "b")
+    _item(repo, "u1", "c", queue="issue_reports")
+    repo.add(user_id="u1", kind="admin_queue", title="R", event_key="admin_queue:studio_suggestions")
+    repo.resolve_target("admin_queue", "studio_suggestions", "b")
+    assert sorted(repo.open_target_pairs("admin_queue", "studio_suggestions")) == [("u1", "a"), ("u2", "a")]
+
+
+def test_resolve_target_except_users_handles_rows_of_everyone_else(repo):
+    _item(repo, "u1", "a")
+    _item(repo, "u2", "a")
+    _item(repo, "u2", "b", queue="issue_reports")
+    assert repo.resolve_target_except_users("admin_queue", "studio_suggestions", ["u1"], "You are no longer an admin") == 1
+    assert repo.open_target_pairs("admin_queue", "studio_suggestions") == [("u1", "a")]
+    assert repo.open_target_pairs("admin_queue", "issue_reports") == [("u2", "b")]
+    [row] = [r for r in repo.list_for_user("u2") if r["target_type"] == "studio_suggestions"]
+    assert row["resolution"] == "You are no longer an admin"
+
+
+def test_update_open_text_rewrites_every_open_row_of_one_item_and_keeps_read_state(repo):
+    _item(repo, "u1", "a")
+    _item(repo, "u2", "a")
+    _item(repo, "u1", "b")
+    repo.mark_read("u1", [r for r in repo.list_for_user("u1") if r["target_id"] == "a"][0]["id"])
+    assert repo.update_open_text("admin_queue", "studio_suggestions", "a", title="New", body="B", url="/x") == 2
+    assert repo.update_open_text("admin_queue", "studio_suggestions", "a", title="New", body="B", url="/x") == 0
+    rows = {r["target_id"]: r for r in repo.list_for_user("u1")}
+    assert rows["a"]["title"] == "New" and rows["a"]["read_at"] is not None
+    assert rows["b"]["title"] == "T"
+    open_rows = repo.open_target_rows("admin_queue", "studio_suggestions")
+    assert ("u2", "a", "New") in {(r["user_id"], r["target_id"], r["title"]) for r in open_rows}
+
+
+def test_upsert_rolling_many_writes_every_user_at_once_and_rearms_a_handled_row(repo):
+    kw = {
+        "kind": "admin_queue",
+        "title": "T",
+        "event_key": "admin_queue:studio_suggestions:a",
+        "target_type": "studio_suggestions",
+        "target_id": "a",
+    }
+    assert sorted(repo.upsert_rolling_many(user_ids=["u1", "u2", "ghost"], **kw)) == ["u1", "u2"]
+    repo.resolve("admin_queue:studio_suggestions:a", "Approved")
+    [row] = [r for r in repo.list_for_user("u1") if r["target_id"] == "a"]
+    repo.mark_read("u1", row["id"])
+    assert sorted(repo.upsert_rolling_many(user_ids=["u1", "u2"], **kw)) == ["u1", "u2"]
+    [row] = [r for r in repo.list_for_user("u1") if r["target_id"] == "a"]
+    assert row["resolved_at"] is None and row["read_at"] is None

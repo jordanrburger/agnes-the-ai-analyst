@@ -16,6 +16,7 @@ import { ApiError } from '../api/errors'
 import { ConfirmAction } from './ConfirmAction'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { PageSkeleton } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
 import './patterns.css'
 
@@ -607,14 +608,14 @@ function TestAction({ test, form }: { test: SectionTest; form: SectionForm }) {
           )
         }
       </form.Subscribe>
-      <Button type="button" variant="outline" disabled={busy} onClick={() => void run()}>
+      <Button type="button" variant="secondary" disabled={busy} onClick={() => void run()}>
         {test.label}
       </Button>
     </>
   )
 }
 
-function Section({
+function SectionForm({
   section,
   onDirtyChange,
 }: {
@@ -624,13 +625,8 @@ function Section({
   const form = useSectionForm(section)
   const formId = `${section.id}-form`
   return (
-    <SectionCard
-      id={section.id}
-      title={section.title}
-      badges={section.badges}
-      meta={section.description}
-    >
-      {section.intro}
+    <>
+      {section.intro && <div className="form-page__intro">{section.intro}</div>}
       <form.Subscribe selector={(state) => !state.isDefaultValue}>
         {(dirty) => <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />}
       </form.Subscribe>
@@ -662,6 +658,25 @@ function Section({
           </div>
         </form.FormBody>
       </form.AppForm>
+    </>
+  )
+}
+
+function Section({
+  section,
+  onDirtyChange,
+}: {
+  section: FormSection
+  onDirtyChange: (id: string, dirty: boolean) => void
+}) {
+  return (
+    <SectionCard
+      id={section.id}
+      title={section.title}
+      badges={section.badges}
+      meta={section.description}
+    >
+      <SectionForm section={section} onDirtyChange={onDirtyChange} />
     </SectionCard>
   )
 }
@@ -744,6 +759,41 @@ function LeaveGuard({ dirty }: { dirty: boolean }) {
   )
 }
 
+function useDirtySections() {
+  const [dirtySections, setDirtySections] = useState<ReadonlySet<string>>(() => new Set())
+  const onDirtyChange = useCallback((id: string, dirty: boolean) => {
+    setDirtySections((prev) => {
+      if (prev.has(id) === dirty) return prev
+      const next = new Set(prev)
+      if (dirty) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }, [])
+  return { dirty: dirtySections.size > 0, onDirtyChange }
+}
+
+export interface FormSections {
+  body: (section: FormSection, recordKey: string) => ReactNode
+  guard: ReactNode
+  onDirtyChange: (id: string, dirty: boolean) => void
+}
+
+export function useFormSections(): FormSections {
+  const { dirty, onDirtyChange } = useDirtySections()
+  return {
+    body: (section, recordKey) => (
+      <SectionForm
+        key={`${recordKey}:${section.id}`}
+        section={section}
+        onDirtyChange={onDirtyChange}
+      />
+    ),
+    guard: <LeaveGuard dirty={dirty} />,
+    onDirtyChange,
+  }
+}
+
 export function FormPage<T>({
   query,
   header,
@@ -754,7 +804,7 @@ export function FormPage<T>({
   failed,
   children,
 }: FormPageProps<T>) {
-  const [dirtySections, setDirtySections] = useState<ReadonlySet<string>>(() => new Set())
+  const { dirty, onDirtyChange } = useDirtySections()
   const [generations, setGenerations] = useState<Readonly<Record<string, number>>>({})
   const resetSections = useCallback((action: DangerAction) => {
     const ids = action.resetSections ?? []
@@ -765,16 +815,7 @@ export function FormPage<T>({
       return next
     })
   }, [])
-  const onDirtyChange = useCallback((id: string, dirty: boolean) => {
-    setDirtySections((prev) => {
-      if (prev.has(id) === dirty) return prev
-      const next = new Set(prev)
-      if (dirty) next.add(id)
-      else next.delete(id)
-      return next
-    })
-  }, [])
-  if (query.isPending) return <>{loading}</>
+  if (query.isPending) return <PageSkeleton kind="form" label={loading} />
   if (query.isError) return failed !== undefined ? <>{failed}</> : null
   const data = query.data as T
   const dangerActions = danger?.(data) ?? []
@@ -792,7 +833,7 @@ export function FormPage<T>({
         ))}
         {dangerActions.length > 0 && <DangerZone actions={dangerActions} onDone={resetSections} />}
       </div>
-      <LeaveGuard dirty={dirtySections.size > 0} />
+      <LeaveGuard dirty={dirty} />
       {children}
     </>
   )

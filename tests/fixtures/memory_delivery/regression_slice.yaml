@@ -1,0 +1,83 @@
+domains:
+  - {id: md_company, slug: company, name: Company}
+  - {id: md_finance, slug: finance, name: Finance}
+  - {id: md_sales, slug: sales, name: Sales}
+  - {id: md_support, slug: support, name: Support}
+  - {id: md_ops, slug: ops, name: Ops}
+groups:
+  - {name: Finance, members: [fin1, fin2], domains: [md_company, md_finance]}
+  - {name: Sales, members: [sales1, both1], domains: [md_company, md_sales]}
+  - {name: Support, members: [sup1, both1], domains: [md_company, md_support]}
+  - {name: Ops, members: [ops1], domains: [md_company, md_ops]}
+users: [fin1, fin2, sales1, sup1, both1, ops1]
+lessons:
+  - id: churn-excludes-paused
+    statement: Club churn rate excludes paused memberships; a paused member is not churned.
+    marker: paused memberships
+    query: churn paused memberships
+    audience: all
+    domains: [md_company]
+    receivers: [fin1, fin2, sales1, sup1, both1, ops1]
+  - id: payroll-close-day
+    statement: Payroll closes on the third working day of each month.
+    marker: third working day
+    query: payroll closes
+    audience: all
+    domains: [md_finance]
+    receivers: [fin1, fin2]
+  - id: discount-ceiling
+    statement: Sales discounts above eighteen percent need regional approval.
+    marker: eighteen percent
+    query: discounts approval
+    audience: all
+    domains: [md_sales]
+    receivers: [sales1, both1]
+  - id: refund-window
+    statement: Refund requests are honoured within forty five days of delivery.
+    marker: forty five days
+    query: refund requests
+    audience: all
+    domains: [md_support]
+    receivers: [sup1, both1]
+  - id: restock-threshold
+    statement: Warehouse restock triggers below a stock cover of nine days.
+    marker: stock cover of nine days
+    query: restock warehouse
+    audience: all
+    domains: [md_ops]
+    receivers: [ops1]
+  - id: board-pack-freeze
+    statement: Board pack figures freeze at the close of the second business day.
+    marker: Board pack figures
+    query: board pack figures
+    audience: group:Finance
+    domains: [md_company]
+    receivers: [fin1, fin2]
+  - id: platinum-escalation
+    statement: Escalated enterprise tickets are tagged priority platinum.
+    marker: priority platinum
+    query: escalated enterprise tickets
+    audience: all
+    domains: [md_sales, md_support]
+    receivers: [sales1, sup1, both1]
+  - id: return-labels-dismissed
+    statement: Return labels are printed at the packing desk, never at the counter.
+    marker: packing desk
+    query: return labels printed
+    audience: all
+    domains: [md_company]
+    dismissed_by: [both1]
+    receivers: [fin1, fin2, sales1, sup1, ops1]
+  - id: invoice-batch-dismissed
+    statement: Supplier invoices are batched every Thursday afternoon.
+    marker: batched every Thursday
+    query: supplier invoices batched
+    audience: all
+    domains: [md_finance]
+    dismissed_by: [fin1]
+    receivers: [fin2]
+agents:
+  - id: sales-scoped-agent
+    owner: both1
+    scope: [md_sales]
+    receivers_of: [discount-ceiling, platinum-escalation]

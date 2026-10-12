@@ -212,9 +212,9 @@ def test_mark_settled_refuses_purchase_without_merchant(repo, wallet):
     with repo._engine.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, agent_id,"
+                "INSERT INTO wallet_purchases (id, wallet_id, mandate_id, funding_user_id, spent_by_user_id, agent_id,"
                 " idempotency_key, method, url, request_sha256, amount_atomic, state)"
-                " VALUES ('p1', :w, :m, 'u1', 'a1', 'k', 'GET', 'https://m.example', 'x', 1, 'signed')"
+                " VALUES ('p1', :w, :m, 'u1', 'u1', 'a1', 'k', 'GET', 'https://m.example', 'x', 1, 'signed')"
             ),
             {"w": wallet["id"], "m": mandate["id"]},
         )
@@ -350,7 +350,7 @@ def test_stale_reserved_is_fenced(repo, wallet, merchant):
     assert _state(repo, fresh["id"]).state == "reserved"
 
 
-def test_outstanding_counts_in_reservation_window(repo, wallet, merchant):
+def test_outstanding_counts_across_the_day_boundary(repo, wallet, merchant):
     mandate = _setup(repo, wallet, daily=3 * USD)
     late = NOW.replace(hour=23, minute=59)
     signed = _reserve(repo, wallet, mandate, merchant, amount=2 * USD, now=late)
@@ -358,11 +358,34 @@ def test_outstanding_counts_in_reservation_window(repo, wallet, merchant):
     code = _refused(lambda: _reserve(repo, wallet, mandate, merchant, amount=2 * USD, now=late + timedelta(seconds=30)))
     assert code is Refusal.allowance_daily_exhausted
     next_day = late + timedelta(minutes=2)
+    code = _refused(lambda: _reserve(repo, wallet, mandate, merchant, amount=2 * USD, now=next_day))
+    assert code is Refusal.allowance_daily_exhausted
+    assert _settle(repo, signed) is True
     assert _reserve(repo, wallet, mandate, merchant, amount=2 * USD, now=next_day)["state"] == "reserved"
     day_start = NOW.replace(hour=0, minute=0)
     assert repo.usage_for(funding_user_id="u1", since=day_start, until=day_start + timedelta(days=1)) == Usage(
-        settled=0, outstanding=2 * USD
+        settled=2 * USD, outstanding=2 * USD
     )
+
+
+def test_outstanding_from_last_month_counts_against_monthly_allowance(repo, wallet, merchant):
+    mandate = _setup(repo, wallet, daily=10 * USD, monthly=3 * USD)
+    october = datetime(2026, 10, 31, 23, 59, tzinfo=UTC)
+    stuck = _reserve(repo, wallet, mandate, merchant, amount=2 * USD, now=october)
+    assert _sign(repo, stuck, now=october) is True
+    november = datetime(2026, 11, 1, 0, 1, tzinfo=UTC)
+    code = _refused(lambda: _reserve(repo, wallet, mandate, merchant, amount=2 * USD, now=november))
+    assert code is Refusal.allowance_monthly_exhausted
+
+
+def test_outstanding_from_last_month_counts_against_monthly_mandate(repo, wallet, merchant):
+    mandate = _setup(repo, wallet, mandate_atomic=3 * USD, period="monthly")
+    october = datetime(2026, 10, 31, 23, 59, tzinfo=UTC)
+    stuck = _reserve(repo, wallet, mandate, merchant, amount=2 * USD, now=october)
+    assert _sign(repo, stuck, now=october) is True
+    november = datetime(2026, 11, 1, 0, 1, tzinfo=UTC)
+    code = _refused(lambda: _reserve(repo, wallet, mandate, merchant, amount=2 * USD, now=november))
+    assert code is Refusal.mandate_exhausted
 
 
 def test_monthly_standing_mandate_resets_next_month(repo, wallet, merchant):
@@ -398,6 +421,9 @@ def test_promoted_merchant_budget_enforced(repo, wallet, merchant):
     code = _refused(lambda: _reserve(repo, wallet, mandate, merchant, amount=1))
     assert code is Refusal.merchant_budget_exhausted
     tomorrow = NOW + timedelta(days=1)
+    code = _refused(lambda: _reserve(repo, wallet, mandate, merchant, amount=USD, now=tomorrow))
+    assert code is Refusal.merchant_budget_exhausted
+    assert _settle(repo, first) is True
     assert _reserve(repo, wallet, mandate, merchant, amount=USD, now=tomorrow)["state"] == "reserved"
 
 

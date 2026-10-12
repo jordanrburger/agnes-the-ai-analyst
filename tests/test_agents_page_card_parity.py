@@ -11,7 +11,11 @@ a shared **default** agent keeps its owner label. It was RE-RECORDED on
 meta line under the name, a three-slot icon-and-number footer, Delete behind the row menu — so
 from that point it pins the redesigned card, and a6's "Owned by Dana" remains
 the case it guards. Re-record deliberately (the `rendered` fixture below is
-the recorder), never to clear a red run you did not mean.
+the recorder). Re-recorded again for the one-line footer: sharing status on the
+left, a real Chat / Continue button on the right, the counters moved to a muted
+line above the divider and hidden when all zero, never to clear a red run you did not mean.
+Re-recorded again when the counters moved back INTO the footer as icon slots,
+after the sharing slot, each shown only when non-zero.
 
 This test extracts the CURRENT versions of the same functions (plus
 `cardOf`/`metaLineHtml`/`trailingControlHtml`), attaches each row's `card`
@@ -84,12 +88,26 @@ def rendered() -> dict:
             # `FACT_ICONS` is rendered by the `ico` macro at template time, so
             # the raw source holds Jinja, not JavaScript; the snapshot records
             # the slots with empty icons and pins everything around them.
-            "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '' };",
+            "var FACT_ICONS = { knowledge: '', tools: '', schedules: '', planned: '', sharing: '', lock: '', waiting: '', warning: '', declined: '', chat: '', phone: '' };",
+            "var CHAT_ENABLED = true, CAN_CHAT = true;",
             extract_function(template_src, "cardOf"),
+            extract_function(template_src, "mayEdit"),
+            extract_function(template_src, "isRecipient"),
+            extract_function(template_src, "isPaused"),
+            extract_function(template_src, "ownerLabel"),
+            extract_function(template_src, "viaGroupsText"),
+            extract_function(template_src, "viaEveryone"),
+            extract_function(template_src, "viaCardText"),
+            extract_function(template_src, "sharedMetaHtml"),
+            extract_function(template_src, "canChatWith"),
+            extract_function(template_src, "callButtonHtml"),
             extract_function(template_src, "plannedSurfaces"),
             extract_function(template_src, "agentCounts"),
             extract_function(template_src, "statusPill"),
             extract_function(template_src, "ownedByHtml"),
+            extract_function(template_src, "sharingSummary"),
+            extract_function(template_src, "sharingTip"),
+            extract_function(template_src, "sharingStatusHtml"),
             extract_function(template_src, "metaLineHtml"),
             extract_function(template_src, "trailingControlHtml"),
             extract_function(template_src, "agentMarkHtml"),
@@ -143,6 +161,14 @@ def test_the_switched_functions_render_the_same_html_as_before_the_card(rendered
     the shared-default-agent regression case (Important 1): a shared agent
     that happens to be its owner's default reads "Owned by Dana", never
     "Default agent"."""
+    row = next(r for r in ROWS if r["id"] == row_id)
+    if row.get("mine") is False:
+        # A row shared INTO the caller renders its own recipient card since
+        # TEAG-292 PR 2 (tests/test_agents_recipient_ui.py pins that). The
+        # helpers it still shares with the owner's card must not drift.
+        for key in ("agentCounts", "statusPill", "ownedByHtml", "readyBand"):
+            assert rendered[row_id][key] == before[row_id][key]
+        return
     assert rendered[row_id] == before[row_id]
 
 

@@ -1,0 +1,26 @@
+id: mrr-excludes-gift-memberships
+statement: Club MRR excludes prepaid gift memberships; they are booked as deferred revenue, not recurring revenue.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: mrr-corrected-maya
+  user: maya@outfitters.example
+  at: '2026-03-12T09:30:00Z'
+  kind: user_corrected
+questions:
+- asker: ravi@outfitters.example
+  asked_at: '2026-03-24'
+  question: What is club MRR this month?
+  expect:
+    must_contain:
+    - gift
+    must_not_contain: []
+    tables: []
+    metrics:
+    - club/mrr
+    expected_source:
+      memory_item_for: mrr-excludes-gift-memberships

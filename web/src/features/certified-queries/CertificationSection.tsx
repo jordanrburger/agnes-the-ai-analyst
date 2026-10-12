@@ -1,0 +1,43 @@
+import { useQueryClient } from '@tanstack/react-query'
+import type { CertifiedQueriesClient } from './api'
+import { CertifyForm } from './CertifyForm'
+import { OwnerAdmin } from './OwnerAdmin'
+import { SavedCertification } from './SavedCertification'
+import type { CertifiedQueryDetail } from './types'
+
+export const QUERY_BASE = ['certified-queries'] as const
+
+export interface CertificationSectionProps {
+  client: CertifiedQueriesClient
+  row: CertifiedQueryDetail
+  isAdmin: boolean
+  onDirtyChange: (dirty: boolean) => void
+  toast: (message: string, kind?: 'success' | 'error') => void
+}
+
+export function CertificationSection({
+  client,
+  row,
+  isAdmin,
+  onDirtyChange,
+  toast,
+}: CertificationSectionProps) {
+  const queryClient = useQueryClient()
+  const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_BASE })
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-4">
+      <SavedCertification row={row} />
+      {isAdmin && <OwnerAdmin client={client} row={row} onChanged={refresh} toast={toast} />}
+      {row.capabilities.can_manage && (
+        <CertifyForm
+          key={row.certification.certification_id ?? 'none'}
+          client={client}
+          row={row}
+          onChanged={refresh}
+          onDirtyChange={onDirtyChange}
+          toast={toast}
+        />
+      )}
+    </div>
+  )
+}

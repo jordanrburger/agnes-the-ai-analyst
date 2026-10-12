@@ -70,7 +70,7 @@ export function StepError({
         role="alert"
         actions={
           link ? (
-            <Button asChild variant="outline" size="small">
+            <Button asChild variant="secondary" size="small">
               <a href={link.href} target="_blank" rel="noopener noreferrer">
                 {link.label}
               </a>
@@ -262,7 +262,7 @@ export function GrantStep({
         state="empty"
         message="No groups exist yet. Create one on the Access page, then give it access from this source's page."
         action={
-          <Button asChild variant="outline" size="small">
+          <Button asChild variant="secondary" size="small">
             <a href="/admin/access" target="_blank" rel="noopener noreferrer">
               Open Access
             </a>
@@ -360,12 +360,7 @@ export function OAuthManual({ entry, detail, onSave }: OAuthManualProps) {
         </a>
       </p>
       {detail.redirectUri && (
-        <CopyValue
-          id="oauth-redirect-url"
-          label="Redirect URL to give the app"
-          value={detail.redirectUri}
-          failedLabel="Copy failed, select the URL and copy it"
-        />
+        <CopyValue label="Redirect URL to give the app" value={detail.redirectUri} />
       )}
       {found && (
         <p style={NOTE}>The authorization and token endpoints were found and are filled in.</p>

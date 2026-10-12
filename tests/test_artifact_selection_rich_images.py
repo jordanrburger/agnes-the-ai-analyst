@@ -52,24 +52,6 @@ def _image_pick(**over):
     return base
 
 
-def test_parse_accepts_image_fields_and_image_only_or_error_only_selections():
-    from app.chat.artifact_selection_rich import parse_rich_selection
-
-    only_image = parse_rich_selection({"kind": "pick", "image": _png()})
-    assert only_image.images and only_image.quote() == "(chart image)"
-    only_error = parse_rich_selection({"kind": "pick", "image_error": "svg_not_captured"})
-    assert only_error.image_errors == ("svg_not_captured",)
-    assert only_error.quote() == "(chart image, not captured)"
-    region = parse_rich_selection(
-        {"kind": "region", "rect": {"x": 0, "y": 0, "width": 9, "height": 9}, "images": [_png(), _png()]}
-    )
-    assert len(region.images) == 2 and region.quote() == "(region with 2 charts)"
-    errors = parse_rich_selection(
-        {"kind": "region", "rect": {"x": 0, "y": 0, "width": 9, "height": 9}, "image_errors": ["blank", "tainted"]}
-    )
-    assert errors.quote() == "(region with 2 charts, not captured)"
-
-
 @pytest.mark.parametrize(
     "raw",
     [

@@ -318,9 +318,14 @@ html[data-lang="en"] .l-cs{display:none}
 .board .cs-title{display:block;color:var(--ds-muted)}
 .board .td-badge{white-space:nowrap}
 .q{background:var(--color-bg-card);border:1px solid var(--ds-border);border-radius:var(--radius-md);padding:var(--space-md);margin:var(--space-md) 0 var(--space-lg)}
-.q h3{margin-top:0}
+.q h3,.q h4{margin-top:0}
+.q--note{padding:var(--space-sm) var(--space-md)}
+.q--note summary{cursor:pointer;color:var(--ds-muted)}
+.q--note[open] summary{margin-bottom:var(--space-sm)}
 .q__text{white-space:pre-wrap;border-left:3px solid var(--color-status-warn);padding-left:var(--space-md);margin:var(--space-sm) 0}
-.q__ctx{font-size:var(--size-small);color:var(--ds-muted);white-space:pre-wrap}
+.q__ctx{font-size:var(--size-small);color:var(--ds-muted);white-space:pre-wrap;margin-top:var(--space-sm)}
+.q__more{margin:var(--space-sm) 0}
+.q__more summary{cursor:pointer;color:var(--ds-muted);font-size:var(--size-small)}
 .q textarea,.prompt textarea{width:100%;box-sizing:border-box;font-family:var(--font-family-body);font-size:var(--size-small);background:var(--ds-background);color:var(--ds-text);border:1px solid var(--ds-border);border-radius:var(--radius-sm);padding:var(--space-sm);margin-bottom:var(--space-sm)}
 .prompt textarea{font-family:var(--font-family-mono);min-height:12rem}
 .note{font-size:var(--size-small);color:var(--ds-muted);margin:var(--space-xs) 0 0}
@@ -427,7 +432,7 @@ JS = r"""
       send.addEventListener('click',function(){
         var id=box.dataset.finding, qid=box.dataset.question, a=ta.value.trim();
         if(!a){show(note,t('empty'));return;}
-        Agnes.respond({title:id+' answer to '+qid,body:'Finding: '+id+'\nQuestion: '+qid+'\nAnswer: '+a}).then(function(){show(note,t('ok'));},
+        Agnes.respond(qid==='note'?{title:id+' note',body:'Finding: '+id+'\nNote: '+a}:{title:id+' answer to '+qid,body:'Finding: '+id+'\nQuestion: '+qid+'\nAnswer: '+a}).then(function(){show(note,t('ok'));},
           function(e){show(note,(e&&e.code==='popup_blocked')?t('blocked'):t('err')+((e&&e.code)||'error'));});
       });
     });
@@ -491,32 +496,62 @@ def board(findings):
     return f'<div class="scroll"><table class="td-params board" id="board"><thead>{head}</thead><tbody>{"".join(rows)}</tbody></table></div>'
 
 
+def answer_form(f):
+    return (
+        f'<div class="q__form"><textarea rows="3" aria-label="Odpověď / Answer" placeholder="Odpověď / Answer"></textarea>'
+        f'<button type="button" class="btn btn--primary q__send">{bi("Odeslat odpověď", "Send answer")}</button><p class="note" hidden></p></div>'
+        f'<p class="note q__off" hidden>{bi("Odpověď z této stránky jde odeslat jen v Agnes po přihlášení. Napište ji prosím jako komentář do issue", "Answering from this page works only in Agnes when signed in. Please write your answer as a comment on issue")} {issue_link(f)}.</p>'
+    )
+
+
+def rich(text):
+    return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", E(text))
+
+
+def question_text(body):
+    en, sep, cs = body.partition("<!-- cs -->")
+    if not sep:
+        return rich(en.strip())
+    cs = cs.strip().removeprefix("**Rozhodnutí:**").strip()
+    return bi(rich(cs), rich(en.strip()), tag="div")
+
+
+def question_box(f, with_context):
+    q = f["question"]
+    vcs, ven = VOTES[f["vote"]]
+    if q:
+        qtxt = (
+            f'<p class="note">{bi("Otázka od", "Question from")} {E(q["author"])} · {E(q["at"][:10])}</p>'
+            f'<div class="q__text">{question_text(q["body"])}</div>'
+        )
+        form = answer_form(f)
+    else:
+        qtxt = f'<p class="note">{bi("Otázka zatím není v issue položená. Sledujte komentáře v", "The question has not been posted on the issue yet. Watch the comments on")} {issue_link(f)}.</p>'
+        form = ""
+    if with_context:
+        head = f'<h3><a href="#{f["id"]}"><code>{f["id"]}</code></a> {bi(E(f["title"][0]), E(f["title"][1]))}</h3>'
+        ctx = (
+            f'<details class="q__more"><summary>{bi("Technický detail (hlas Zdeňka: ", "Technical detail (Zdeněk’s vote: ")}{bi(vcs, ven)})</summary>'
+            f'<div class="q__ctx">{E(f["vote_comment"])}</div></details>'
+        )
+    else:
+        head = f"<h4>{bi('Čeká na tvoje rozhodnutí', 'Waiting for your decision')}</h4>"
+        ctx = ""
+    return f'<div class="q" data-finding="{f["id"]}" data-question="{E(q["cid"]) if q else ""}">{head}{qtxt}{form}{ctx}</div>'
+
+
+def note_box(f):
+    return (
+        f'<details class="q q--note" data-finding="{f["id"]}" data-question="note"><summary>{bi("Napsat poznámku k nálezu", "Write a note on this finding")}</summary>'
+        f"{answer_form(f)}</details>"
+    )
+
+
 def questions(findings):
     items = [f for f in findings if f["status"] == "needs-decision"]
     if not items:
         return bip("Žádný nález teď nečeká na rozhodnutí.", "No finding is waiting for a decision right now.")
-    out = []
-    for f in items:
-        q = f["question"]
-        vcs, ven = VOTES[f["vote"]]
-        if q:
-            qtxt = (
-                f'<p class="note">{bi("Otázka od", "Question from")} {E(q["author"])} · {E(q["at"][:10])}</p>'
-                f'<div class="q__text">{E(q["body"])}</div>'
-            )
-            form = (
-                f'<div class="q__form"><textarea rows="3" aria-label="Odpověď / Answer" placeholder="Odpověď / Answer"></textarea>'
-                f'<button type="button" class="btn btn--primary q__send">{bi("Odeslat odpověď", "Send answer")}</button><p class="note" hidden></p></div>'
-                f'<p class="note q__off" hidden>{bi("Odpověď z této stránky jde odeslat jen v Agnes po přihlášení. Napište ji prosím jako komentář do issue", "Answering from this page works only in Agnes when signed in. Please write your answer as a comment on issue")} {issue_link(f)}.</p>'
-            )
-        else:
-            qtxt = f'<p class="note">{bi("Otázka zatím není v issue položená. Sledujte komentáře v", "The question has not been posted on the issue yet. Watch the comments on")} {issue_link(f)}.</p>'
-            form = ""
-        out.append(
-            f'<div class="q" data-finding="{f["id"]}" data-question="{E(q["cid"]) if q else ""}"><h3><a href="#{f["id"]}"><code>{f["id"]}</code></a> {bi(E(f["title"][0]), E(f["title"][1]))}</h3>'
-            f'{qtxt}<p class="note">{bi("Kontext, hlas", "Context, vote")}: {bi(vcs, ven)}</p><div class="q__ctx">{E(f["vote_comment"])}</div>{form}</div>'
-        )
-    return "".join(out)
+    return "".join(question_box(f, True) for f in items)
 
 
 def finding_html(f):
@@ -544,6 +579,7 @@ def finding_html(f):
 <p class="finding__meta"><span>{bi("Řešitel", "Assignee")}: {E(who(f))}</span><span>Issue: {issue_link(f)}</span><span>PR: {pr_links(f)}</span></p>
 <table class="td-params"><tbody>{trs}</tbody></table>
 <div class="vote"><strong>{bi("Hlas Zdeňka Šrotýře", "Vote by Zdeněk Šrotýř")}: {bi(vcs, ven)}</strong><p class="vote__c">{E(f["vote_comment"])}</p></div>
+{question_box(f, False) if f["status"] == "needs-decision" else (note_box(f) if f["issue"] else "")}
 <div class="explore">
 <span class="explore__label">{bi("Doptat se AI:", "Ask your AI:")}</span>
 <button type="button" class="btn copybtn" data-lang="cs">Prompt CS</button>
@@ -688,7 +724,7 @@ def build_md(data, findings, counts, generated):
             L += [
                 f"Otázka od / Question from {q['author']} ({q['at'][:10]}), issue {issue}:",
                 "",
-                md_quote(q["body"]),
+                md_quote(q["body"].replace("<!-- cs -->", "---")),
                 "",
             ]
         else:

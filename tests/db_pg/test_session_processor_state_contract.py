@@ -157,9 +157,18 @@ class TestMaxProcessedAt:
         assert repos["repo"].max_processed_at("verification") is None
 
     def test_returns_latest(self, repos):
-        _seed(repos, "verification", "alice/a.jsonl")
+        later = datetime(2026, 8, 17, 12, 0, 0, tzinfo=UTC)
+        for session_file, read_at in (("alice/a.jsonl", later), ("alice/b.jsonl", later - timedelta(hours=3))):
+            repos["repo"].mark_processed(
+                processor_name="verification",
+                session_file=session_file,
+                username="alice",
+                items_count=1,
+                file_hash=f"h-{session_file}",
+                read_at=read_at,
+            )
         result = repos["repo"].max_processed_at("verification")
-        assert result is not None
+        assert (result.replace(tzinfo=UTC) if result.tzinfo is None else result.astimezone(UTC)) == later
 
     def test_isolated_per_processor(self, repos):
         _seed(repos, "usage", "alice/a.jsonl")

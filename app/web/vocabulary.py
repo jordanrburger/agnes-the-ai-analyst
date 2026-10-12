@@ -1,30 +1,3 @@
-"""The words the product uses for one concept, in one place.
-
-Two nouns used to name the same thing — the set of resources a group or a
-person can reach. ``bundle`` on the admin Access page, ``stack`` everywhere
-else, roughly a hundred and thirty member-facing strings between them. Neither
-named an entity in the system: there is no bundle table and no stack table,
-only grants and subscriptions. A first-time reader had to infer both words
-from the shape of the rows around them, and the page that used ``bundle``
-said so in its own comments.
-
-Both are retired in favour of saying what the thing does. A lens on the admin
-page is **By resource**, the mirror of By group. A row in the Library says
-what the caller's agents can do with it, which is the question they opened the
-page to ask:
-
-    Add to my agents   →   Agents can use this   →   Remove
-
-The verbs live here rather than as literals at each site because this column
-had already collected four spellings of one state, and every extra literal is
-how a fifth arrives. ``tests/test_vocabulary_contract.py`` fails on a
-retired phrase reaching a template.
-
-The CLI keeps ``agnes stack add|browse|remove|list``: a command name is a
-stable interface with its own compatibility promise, and the people typing it
-have read the docs the words come from. That split is deliberate, not drift.
-"""
-
 from __future__ import annotations
 
 #: The action, its resting state, and its undo — per what the row can DO.

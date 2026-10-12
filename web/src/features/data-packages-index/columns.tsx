@@ -1,5 +1,12 @@
 import type { ReactNode } from 'react'
-import { KindGlyph, type ActionsColumn, type Column, type Facet } from '../../patterns'
+import {
+  KindGlyph,
+  type ActionsColumn,
+  type Column,
+  type Facet,
+  type FlatGrouping,
+  type FlatOrdering,
+} from '../../patterns'
 import type { OverviewDomain, OverviewPackage, OverviewShare } from './types'
 
 function WarnGlyph() {
@@ -218,6 +225,113 @@ export const DOMAIN_COLUMNS: Column<OverviewDomain>[] = [
   },
 ]
 
+export interface FlatEntry {
+  id: string
+  kind: 'Data package' | 'Memory domain'
+  name: string
+  description: string
+  href: string
+  contents: number
+  sharing: OverviewShare[]
+  package?: OverviewPackage
+}
+
+export const flatPackage = (p: OverviewPackage): FlatEntry => ({
+  id: `package:${p.id}`,
+  kind: 'Data package',
+  name: p.name,
+  description: p.description,
+  href: p.drilldown_url,
+  contents: p.table_count,
+  sharing: p.sharing,
+  package: p,
+})
+
+export const flatDomain = (d: OverviewDomain): FlatEntry => ({
+  id: `domain:${d.id}`,
+  kind: 'Memory domain',
+  name: d.name,
+  description: d.description,
+  href: d.drilldown_url,
+  contents: d.items_count,
+  sharing: d.sharing,
+})
+
+export const FLAT_COLUMNS: Column<FlatEntry>[] = [
+  {
+    id: 'name',
+    header: 'Name',
+    col: { width: '40%' },
+    cell: (e) => (
+      <NameCell
+        href={e.href}
+        glyph={e.kind === 'Data package' ? 'data' : 'memory'}
+        name={e.name}
+        description={e.description}
+      />
+    ),
+  },
+  { id: 'kind', header: 'Kind', col: { width: '14%' }, cell: (e) => e.kind },
+  {
+    id: 'contents',
+    header: 'Contents',
+    col: { width: '14%' },
+    cell: (e) =>
+      e.contents === 0 && e.package ? (
+        <a
+          className="adp-chip adp-chip--warn"
+          href={`/admin/tables?assign_to=${encodeURIComponent(e.package.id)}`}
+          title="This package carries no tables — nothing is delivered until it does"
+        >
+          <WarnGlyph />
+          <span>None</span>
+        </a>
+      ) : e.contents === 0 ? (
+        <span className="adp-chip adp-chip--warn">
+          <span>None</span>
+        </span>
+      ) : (
+        <span className="adp-num">
+          {e.contents}{' '}
+          {e.kind === 'Data package'
+            ? e.contents === 1
+              ? 'table'
+              : 'tables'
+            : e.contents === 1
+              ? 'item'
+              : 'items'}
+        </span>
+      ),
+  },
+  {
+    id: 'shared',
+    header: 'Shared with',
+    col: { width: '32%' },
+    cell: (e) => shareReadout(e.sharing),
+  },
+]
+
+export const flatRowActions = (e: FlatEntry): ReactNode =>
+  e.package ? packageRowActions(e.package) : null
+
+export const FLAT_GROUPINGS: FlatGrouping<FlatEntry>[] = [
+  {
+    id: 'sharing',
+    label: 'Sharing',
+    groupOf: (e) => (e.sharing.length ? 'Shared' : 'Not shared'),
+    order: ['Not shared', 'Shared'],
+  },
+]
+
+export const FLAT_ORDERINGS: FlatOrdering<FlatEntry>[] = [
+  { id: 'name', label: 'Name', compare: (a, b) => a.name.localeCompare(b.name) },
+  {
+    id: 'contents',
+    label: 'Contents, most first',
+    compare: (a, b) => b.contents - a.contents || a.name.localeCompare(b.name),
+  },
+]
+
 // ── Facets and search ─────────────────────────────────────────────────────
 
 const TIER: Record<OverviewShare['requirement'], string> = {
@@ -246,19 +360,17 @@ const tierFacet = <T extends { sharing: OverviewShare[] }>(): Facet<T> => ({
 
 export const PACKAGE_FACETS: Facet<OverviewPackage>[] = [
   sharedFacet(),
-  { key: 'contents', label: 'Contents', values: (p) => [p.table_count ? 'Has tables' : 'Empty'] },
+  { key: 'contents', label: 'Contents', values: (p) => [p.table_count ? 'Has contents' : 'Empty'] },
   tierFacet(),
   { key: 'cat', label: 'Category', values: (p) => (p.category ? [p.category] : []) },
 ]
 
 export const DOMAIN_FACETS: Facet<OverviewDomain>[] = [
   sharedFacet(),
-  { key: 'contents', label: 'Contents', values: (d) => [d.items_count ? 'Has items' : 'Empty'] },
+  { key: 'contents', label: 'Contents', values: (d) => [d.items_count ? 'Has contents' : 'Empty'] },
   tierFacet(),
 ]
 
-export const matchesPackage = (p: OverviewPackage, term: string) =>
-  `${p.name} ${p.description} ${p.category ?? ''}`.toLowerCase().includes(term.toLowerCase())
+export const packageSearchText = (p: OverviewPackage) => [p.name, p.description, p.category ?? '']
 
-export const matchesDomain = (d: OverviewDomain, term: string) =>
-  `${d.name} ${d.description}`.toLowerCase().includes(term.toLowerCase())
+export const domainSearchText = (d: OverviewDomain) => [d.name, d.description]

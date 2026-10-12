@@ -1,8 +1,10 @@
 # Reference: Agnes design system (tokens, themes, layouts)
 
-The binding visual standard for ANY agent touching web UI. The look is
+The binding visual standard for Jinja pages and the shared CSS. The look is
 token-driven and theme-switched — you never hardcode a palette, and you
-never change the default chrome for existing instances.
+never change the default chrome for existing instances. A React page takes
+its look from the patterns and `@keboola/design` instead: start from
+`web/src/patterns/README.md`.
 
 ## Architecture in one paragraph
 
@@ -88,9 +90,16 @@ active.
      the user's message bubble) and legacy assistant callouts not yet
      migrated to `--ds-assistant`. Never reused for structural UI.
    - Status: `--ds-accent-{info,warn,success,danger}-{bg,ink,line}`.
-5. **Shape contrast is meaningful.** Every labelled button — primary,
+5. **One button style per job (decision D23).** `primary` is the one
+   main action; `secondary` (a primary-tinted fill, no border) is every
+   other visible action; `ghost` (classic) / `invisible` (React) is a
+   quiet control and every Cancel in a dialog or panel; `danger` is a
+   button that deletes or revokes (row Delete, danger zone, destructive
+   Confirm). React `outline` is retired and lint-refused.
+   Never restyle `.btn-*` in page CSS to get another look.
+6. **Shape contrast is meaningful.** Every labelled button — primary,
    secondary, ghost, toolbar CTA, detail-header CTA — wears
-   `--ds-radius-btn` (9px), the same radius as the toolbar controls and
+   `--ds-radius-btn` (10px, decision D21), the same radius as the toolbar controls and
    inputs it stands beside. Pill radius (`--ds-radius-pill`) is the
    BADGE language: category tags, status chips, counters, avatars, dots,
    and circular icon-only buttons. Never on a labelled button, never on
@@ -253,8 +262,12 @@ React pages (`web/`) import `@keboola/design/styles/compiled` once in
 `web/src/styles.css`. Two rules keep the legacy pages pixel-identical:
 
 - **Tokens flow one way.** The shell emits the instance brand's `--ds-*` tokens
-  scoped to `#agnes-spa, [data-agnes-spa-portal]`
-  (`app/branding.py::brand_spa_tokens_css`). React components read tokens; they
+  scoped to `#agnes-spa`, `[data-agnes-spa-portal]` and every
+  `.tailwindcss-preflight` design-system root wherever it lands
+  (`app/branding.py::SPA_TOKEN_SELECTOR`), so a Radix layer portalled into
+  `<body>` (menu, popover, select, tooltip) wears the brand and the dark palette
+  without a `container` prop; `web/gates/spa-portal-tokens.spec.ts` guards it.
+  React components read tokens; they
   never define colours. There is no lint rule for raw `#hex` under `web/src/`
   yet — the Jinja-side contract test does not see TypeScript — so this one is
   on review until there is.

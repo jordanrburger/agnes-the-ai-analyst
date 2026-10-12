@@ -89,7 +89,7 @@ def start_agent_run(payload: dict, claim: ClaimContext) -> HandedOff | Deferred:
         return _later(ADMISSION_RETRY_S)
     handed_off = False
     try:
-        handed_off = _dispatch(manager, loop, payload, claim)
+        handed_off = _dispatch(manager, loop, payload, claim, run_id=binding.get("run_id"))
     finally:
         if not handed_off:
             agent_job_turns.admission.release(claim.job_id)
@@ -98,7 +98,9 @@ def start_agent_run(payload: dict, claim: ClaimContext) -> HandedOff | Deferred:
     return HandedOff()
 
 
-def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, claim: ClaimContext) -> bool:
+def _dispatch(
+    manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, claim: ClaimContext, *, run_id: str | None = None
+) -> bool:
     from app.chat import routing
     from app.chat.agent_outcome import mandate_refused_error
     from app.chat.agent_start_deadline import start_deadline_error, start_deadline_refusal
@@ -195,7 +197,21 @@ def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, clai
                 "a message reached the job's session before its prompt; the prompt was not sent",
             )
             return False
+        expect_run = getattr(manager, "expect_run", None)
+        if run_id and expect_run is not None:
+            _on_loop(loop, _expect_run(expect_run, chat_id, turn_id, run_id))
         _on_loop(loop, manager.send_user_message(chat_id, payload["prompt"], sender_email=owner_email, turn_id=turn_id))
+    except RunDispatchRefused as exc:
+        _fail_unsent(
+            repo,
+            claim,
+            chat_id,
+            turn_id,
+            generation,
+            exc.code,
+            "the run was cancelled before its prompt was sent; the prompt was not sent",
+        )
+        return False
     except TimeoutError:
         logger.warning("agent_run %s: a dispatch step timed out after begin_dispatch; resolving", claim.job_id)
         agent_jobs.settle_from_outcome(claim.job_id, generation)
@@ -212,9 +228,21 @@ def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, clai
             str(exc) or "the session was gone before the prompt was sent",
         )
         return False
-    except Exception:
-        logger.warning("agent_run %s: sending the prompt failed; resolving", claim.job_id, exc_info=True)
-        agent_jobs.settle_from_outcome(claim.job_id, generation)
+    except Exception as exc:
+        if str(exc) == "message_too_long":
+            _fail_unsent(
+                repo,
+                claim,
+                chat_id,
+                turn_id,
+                generation,
+                "message_too_long",
+                "message exceeds the current character limit",
+            )
+            _kill_quietly(manager, loop, chat_id)
+        else:
+            logger.warning("agent_run %s: sending the prompt failed; resolving", claim.job_id, exc_info=True)
+            agent_jobs.settle_from_outcome(claim.job_id, generation)
         return False
     finally:
         _detach_quietly(manager, loop, chat_id, sink)
@@ -222,6 +250,10 @@ def _dispatch(manager: Any, loop: asyncio.AbstractEventLoop, payload: dict, clai
         return True
     binding = repo.get_binding(claim.job_id)
     return binding is not None and binding["state"] != TERMINAL and binding["generation"] == generation
+
+
+async def _expect_run(expect_run: Any, chat_id: str, turn_id: str, run_id: str) -> None:
+    expect_run(chat_id, turn_id, run_id)
 
 
 def _fail_unsent(

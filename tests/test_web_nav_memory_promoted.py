@@ -14,7 +14,34 @@ inventory — one is not a substitute for the other.
 
 from __future__ import annotations
 
-from tests.test_web_memory_unified import _grant, _make_domain
+import uuid
+
+
+def _make_domain(slug: str, name: str) -> str:
+    from src.repositories import memory_domains_repo
+
+    return memory_domains_repo().create(
+        slug=slug, name=name, description=f"{name} desc", icon=None, color=None, created_by="test"
+    )
+
+
+def _grant(group_name: str, resource_id: str, requirement: str, users: list[str]) -> None:
+    from src.db import get_system_db
+    from src.repositories.user_group_members import UserGroupMembersRepository
+
+    conn = get_system_db()
+    try:
+        group_id = conn.execute("SELECT id FROM user_groups WHERE name = ?", [group_name]).fetchone()[0]
+        for user in users:
+            UserGroupMembersRepository(conn).add_member(user, group_id, source="test")
+        conn.execute(
+            "INSERT INTO resource_grants(id, group_id, resource_type, resource_id, "
+            "requirement, assigned_at, assigned_by) "
+            "VALUES (?, ?, 'memory_domain', ?, ?, CURRENT_TIMESTAMP, 'test')",
+            [str(uuid.uuid4()), group_id, resource_id, requirement],
+        )
+    finally:
+        conn.close()
 
 
 def _auth(token: str) -> dict:
@@ -46,30 +73,3 @@ def test_non_admin_reaches_granted_curated_memory(seeded_app):
     landing = c.get(hop.headers["location"], headers=_auth(token))
     assert landing.status_code == 200
     assert "Nav Memory" in landing.text, "the granted domain is not on the page the redirect lands on"
-
-
-def test_moderation_queue_is_a_distinct_admin_surface(seeded_app):
-    """The admin review queue is its own entry in the admin inventory — the
-    user-facing memory browse is not a substitute for it, and vice versa."""
-    from app.web.admin_nav import ADMIN_NAV_SECTIONS, _section_entries
-
-    hrefs = {e["href"] for s in ADMIN_NAV_SECTIONS for e in _section_entries(s)}
-    assert "/admin/corporate-memory" in hrefs
-
-    c = seeded_app["client"]
-    resp = c.get("/admin", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert 'href="/admin/corporate-memory"' in resp.text
-    assert "Corporate memory" in resp.text
-
-
-def test_corporate_memory_route_accessible_to_non_admin(seeded_app):
-    """Smoke: /corporate-memory loads for an analyst (no admin gate)."""
-    c = seeded_app["client"]
-    token = seeded_app["analyst_token"]
-    resp = c.get("/corporate-memory", headers=_auth(token), follow_redirects=False)
-    # 200 (renders) or 302 (folds into the Library band) — never 403. The
-    # route is not admin-gated, which is the whole point of this file; the
-    # old assertion allowed 403 and so tolerated the exact regression it was
-    # written to catch.
-    assert resp.status_code in (200, 302), resp.status_code

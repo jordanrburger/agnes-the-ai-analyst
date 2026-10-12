@@ -24,6 +24,7 @@ ADMIN_GATED_TOOL_NAMES = {
     "semantic_mutes_list",
     "unmute_semantic_check",
     "semantic_feedback_list",
+    "certification_request_list",
     "semantic_feedback_resolve",
     "semantic_model_detach",
     "semantic_model_reattach",
@@ -189,7 +190,7 @@ def _foundation_listing(caller_id: str | None, paused: bool = False) -> set[str]
 
     from mcp.server.mcpserver import MCPServer
 
-    from app.api.mcp.tools_generator import install_grant_filtered_list_tools
+    from app.api.mcp.tools_generator import install_passthrough
 
     mcp = MCPServer("Test", instructions="t")
     names = ADMIN_GATED_TOOL_NAMES | {
@@ -211,9 +212,9 @@ def _foundation_listing(caller_id: str | None, paused: bool = False) -> set[str]
     with patch("app.api.mcp.foundation_tools.feature_hidden_tool_names", return_value=set()):
         if paused:
             with patch("app.auth.elevation.elevation_paused", return_value=True):
-                filtered = install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: caller_id, passthrough_names=[])
+                filtered = install_passthrough(mcp, caller_id_fn=lambda: caller_id)
                 return {tool.name for tool in asyncio.run(filtered())}
-        filtered = install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: caller_id, passthrough_names=[])
+        filtered = install_passthrough(mcp, caller_id_fn=lambda: caller_id)
         return {tool.name for tool in asyncio.run(filtered())}
 
 
@@ -222,14 +223,14 @@ def _transport_listing(mcp, caller_id: str) -> set[str]:
 
     from mcp.types import ListToolsResult
 
-    from app.api.mcp.tools_generator import install_grant_filtered_list_tools
+    from app.api.mcp.tools_generator import install_passthrough
 
     original_middleware = list(mcp.middleware)
     attr_name = "_agnes_tools_list_filter"
     had_filter_attr = attr_name in mcp.__dict__
     original_filter = mcp.__dict__.get(attr_name)
     try:
-        install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: caller_id, passthrough_names=[])
+        install_passthrough(mcp, caller_id_fn=lambda: caller_id)
         filter_middleware = mcp.__dict__[attr_name]
 
         async def call_next(_context):

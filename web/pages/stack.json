@@ -1,0 +1,9 @@
+{
+  "path": "/stack",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Retired name kept as a redirect to /library?stack=in_stack; no page of its own. /library is gated directly.",
+    "redirectOnly": true
+  }
+}

@@ -341,7 +341,7 @@
   }
   .modal-backdrop.is-open { display: flex; }
   .modal-card {
-    background: var(--ds-surface, #fff); border-radius: 12px;
+    background: var(--ds-surface, #fff); border-radius: var(--ds-radius-2xl);
     padding: 24px; width: 100%; max-width: 440px;
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
   }
@@ -672,7 +672,7 @@
             <input id="cdw-new-name" type="text" autocomplete="off"
                    placeholder="data-team" aria-label="Name for the new group">
             {{ ds.button('Create', variant='primary', size='sm', id='cdw-new-save') }}
-            {{ ds.button('Cancel', variant='secondary', size='sm', id='cdw-new-cancel') }}
+            {{ ds.button('Cancel', variant='ghost', size='sm', id='cdw-new-cancel') }}
           </div>
           <p class="ds-drawer__err" id="cdw-new-err" hidden></p>
           <p class="cdw-newnote" id="cdw-new-note" hidden></p>
@@ -685,7 +685,7 @@
     <div class="ds-drawer__foot">
       {{ ds.button('Back', variant='secondary', id='cdw-back', attrs='hidden') }}
       <span class="ds-drawer__foot-gap"></span>
-      {{ ds.button('Cancel', variant='secondary', attrs='data-cdw-close') }}
+      {{ ds.button('Cancel', variant='ghost', attrs='data-cdw-close') }}
       {{ ds.button('Continue', variant='primary', id='cdw-next') }}
     </div>
   </div>
@@ -699,7 +699,7 @@
     <label for="setpwd-input">New password (min 8 chars)</label>
     <input id="setpwd-input" type="password" autocomplete="new-password">
     <div class="modal-actions">
-      {{ ds.button('Cancel', variant='secondary',
+      {{ ds.button('Cancel', variant='ghost',
                    attrs='data-close-modal="setpwd-modal"') }}
       {{ ds.button('Set password', variant='primary', id='confirm-setpwd-btn') }}
     </div>
@@ -746,7 +746,7 @@
     <h3 id="confirm-title">Are you sure?</h3>
     <p class="sub" id="confirm-text"></p>
     <div class="modal-actions">
-      {{ ds.button('Cancel', variant='secondary',
+      {{ ds.button('Cancel', variant='ghost',
                    attrs='data-close-modal="confirm-modal"') }}
       {{ ds.button('Confirm', variant='danger', id='confirm-ok-btn') }}
     </div>
@@ -765,7 +765,7 @@
     <p class="sub" id="sa-create-hint">Its address will be <code>&lt;slug&gt;@service.local</code>.</p>
     <div class="ds-drawer__err" id="sa-create-err" hidden></div>
     <div class="modal-actions">
-      {{ ds.button('Cancel', variant='secondary', attrs='data-close-modal="sa-create-modal"') }}
+      {{ ds.button('Cancel', variant='ghost', attrs='data-close-modal="sa-create-modal"') }}
       {{ ds.button('Create', variant='primary', id='sa-create-save') }}
     </div>
   </div>
@@ -786,7 +786,7 @@
       </select>
       <div class="ds-drawer__err" id="sa-token-err" hidden></div>
       <div class="modal-actions">
-        {{ ds.button('Cancel', variant='secondary', attrs='data-close-modal="sa-token-modal"') }}
+        {{ ds.button('Cancel', variant='ghost', attrs='data-close-modal="sa-token-modal"') }}
         {{ ds.button('Mint token', variant='primary', id='sa-token-save') }}
       </div>
     </div>
@@ -825,7 +825,7 @@
     <div id="sa-audience-groups" style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto;"></div>
     <div class="ds-drawer__err" id="sa-audience-err" hidden></div>
     <div class="modal-actions">
-      {{ ds.button('Cancel', variant='secondary', attrs='data-close-modal="sa-audience-modal"') }}
+      {{ ds.button('Cancel', variant='ghost', attrs='data-close-modal="sa-audience-modal"') }}
       {{ ds.button('Save', variant='primary', id='sa-audience-save') }}
     </div>
   </div>

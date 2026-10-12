@@ -61,6 +61,9 @@ export function WalletStatusLine({ overview }: { overview: WalletOverview }) {
       >
         {freshnessText(reconciliation)}
       </span>
+      {reconciliation.failure_detail ? (
+        <span style={{ color: 'var(--ds-text-secondary)' }}>{reconciliation.failure_detail}</span>
+      ) : null}
     </span>
   )
 }

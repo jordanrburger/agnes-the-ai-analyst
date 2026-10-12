@@ -668,6 +668,12 @@ html.agnes-presenting .pubmenu { display: none; }
     groupRow(readGroup, markdownLink);
     readRows += 1;
   }
+  if (script.getAttribute("data-numbers") === "1") {
+    var numbersLink = el("a", "pubmenu-row-title", "Check numbers");
+    numbersLink.href = base + "/numbers";
+    groupRow(readGroup, numbersLink);
+    readRows += 1;
+  }
   if (readRows) { panel.appendChild(readGroup); }
 
   /* --- group: AI -----------------------------------------------------------

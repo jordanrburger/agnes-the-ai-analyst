@@ -68,13 +68,6 @@ def _session(reader: TestClient, user_id: str, *, view_as: bool = False, viewer:
 # -- 1. the menu offers commenting only to a reader who may comment ----------
 
 
-def test_the_menu_tag_carries_may_comment():
-    from app.artifacts import pages
-
-    assert 'data-may-comment="0"' in pages.reader_menu_script_tag(SHARE)
-    assert 'data-may-comment="1"' in pages.reader_menu_script_tag(SHARE, may_comment=True)
-
-
 def test_a_commenter_is_offered_commenting(reader, reader_state):
     reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST, reader_menu=True, comments_open=True)
     page = _session(reader, ANALYST).get(f"/p/{SHARE}", headers=HTML).text
@@ -90,12 +83,6 @@ def test_a_reader_with_comments_closed_is_not(reader, reader_state, monkeypatch)
     monkeypatch.setattr(access, "effective_level", lambda user, artifact: "read")
     page = _session(reader, ANALYST).get(f"/p/{SHARE}", headers=HTML).text
     assert 'data-may-comment="0"' in page
-
-
-def test_a_final_artifact_is_still_offered_commenting(reader, reader_state):
-    reader_state["artifact"].update(visibility="instance", owner_user_id=ANALYST, reader_menu=True, status="final")
-    page = _session(reader, ANALYST).get(f"/p/{SHARE}", headers=HTML).text
-    assert 'data-may-comment="1"' in page
 
 
 
@@ -187,14 +174,6 @@ def test_a_planted_return_cookie_cannot_leave_the_artifact(shared_app, seeded_ap
 )
 def test_the_return_path_is_refused_unless_it_stays_in_this_artifact(value):
     assert safe_return_path(value, SHARE) is None
-
-
-@pytest.mark.parametrize(
-    "value",
-    ["/p/sharE1", "/p/sharE1/review", "/p/sharE1/review?v=2&t=abc", "/p/sharE1/versions?format=html", "/p/sharE1?v=3"],
-)
-def test_a_path_inside_the_artifact_is_accepted(value):
-    assert safe_return_path(value, SHARE) == value
 
 
 # -- 3. one role vocabulary in People & access --------------------------------

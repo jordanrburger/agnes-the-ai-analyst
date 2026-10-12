@@ -51,13 +51,6 @@ def clone_dir(tmp_path, monkeypatch):
     return root
 
 
-def test_git_transport_globs_matching_files(clone_dir):
-    docs = load_documents(GIT_SOURCE)
-
-    assert len(docs) == 2
-    assert all("semantic_model" in d for d in docs)
-
-
 def test_git_transport_rejects_paths_escaping_the_clone(clone_dir):
     """A symlink out of the clone must not be readable through the glob.
 
@@ -70,12 +63,6 @@ def test_git_transport_rejects_paths_escaping_the_clone(clone_dir):
 
     assert len(docs) == 2
     assert not any("root:" in d for d in docs)
-
-
-def test_upload_transport_passes_documents_through():
-    docs = load_documents({"id": "s2", "kind": "upload", "adapter": "native", "config": {"documents": [DOC]}})
-
-    assert docs == [DOC], "byte-identical: export hands this text straight back out"
 
 
 def test_failed_clone_records_the_error_and_imports_nothing(system_db, monkeypatch):

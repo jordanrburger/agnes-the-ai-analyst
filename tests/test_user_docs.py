@@ -14,13 +14,13 @@ Two halves:
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
 import pytest
 
 from app import documentation
+from app.web.page_registry import routes_document
 from tests.test_web_guide_skill_sync import ALLOWED_EXTRA_PATHS, _admin_nav_paths
 from tests.test_web_nav_user_parity import _user_facing_page_routes
 
@@ -42,7 +42,7 @@ _PUBLIC_PAGES: dict[str, str] = {
 
 
 def _spa_only_pages() -> set[str]:
-    manifest = json.loads(Path("web/spa-routes.json").read_text(encoding="utf-8"))
+    manifest = routes_document()
     return {
         r["path"]
         for r in manifest["routes"]
@@ -76,7 +76,13 @@ def test_the_docs_directory_ships_in_the_image():
 
 @pytest.mark.parametrize("page", documentation.all_pages(), ids=lambda p: p.slug)
 def test_in_app_links_point_at_live_pages(page):
-    live = _user_facing_page_routes() | _spa_only_pages() | _admin_nav_paths() | set(ALLOWED_EXTRA_PATHS) | set(_PUBLIC_PAGES)
+    live = (
+        _user_facing_page_routes()
+        | _spa_only_pages()
+        | _admin_nav_paths()
+        | set(ALLOWED_EXTRA_PATHS)
+        | set(_PUBLIC_PAGES)
+    )
     slugs = {p.slug: p for p in documentation.all_pages()}
     for target in _LINK_RE.findall(page.prose()):
         path, _, anchor = target.partition("#")
@@ -396,3 +402,28 @@ def test_every_shipped_page_fits_in_one_documentation_list_call():
 def test_purchased_access_page_follows_the_wallet_switch():
     pages = {p.slug: p for p in documentation.all_pages()}
     assert pages["purchased-access"].requires == "wallet"
+
+
+@pytest.mark.parametrize(
+    ("voice", "agents", "visible"),
+    [(True, True, True), (True, False, False), (False, True, False)],
+)
+def test_the_voice_calls_gate_needs_the_switch_and_agents(monkeypatch, voice, agents, visible):
+    import app.switches
+
+    monkeypatch.setattr(app.switches, "switch_value", lambda name: voice if name == "voice_calls" else None)
+    monkeypatch.setattr(documentation, "_gate_agent_profiles", lambda: agents)
+    assert documentation.FEATURE_GATES["voice_calls"]() is visible
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_semantic_annotations_page_follows_its_switch(monkeypatch, on):
+    import app.switches
+
+    monkeypatch.setattr(
+        app.switches, "switch_value", lambda name: on if name == "semantic_annotations" else None
+    )
+    pages = {p.slug: p for p in documentation.all_pages()}
+    assert pages["semantic-annotations"].requires == "semantic_annotations"
+    assert documentation.FEATURE_GATES["semantic_annotations"]() is on
+    assert ("semantic-annotations" in [p.slug for p in documentation.visible_pages()]) is on

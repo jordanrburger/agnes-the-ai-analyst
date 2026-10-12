@@ -26,11 +26,28 @@ only a `data-app-git:<slug>` PAT in basic auth.
 
 from __future__ import annotations
 
-import re
+import asyncio
+import base64
+import types
+import uuid
 from pathlib import Path
 
+import httpx
+import pytest
+
+from app.auth.jwt import verify_token
+from app.chat.types import Surface
+from src.repositories import (
+    access_token_repo,
+    agents_repo,
+    audit_repo,
+    chat_session_repo,
+    data_apps_repo,
+    ticket_repo,
+    users_repo,
+)
+
 BROKER = Path("app/api/broker.py")
-RELAY = Path("app/chat/relay.py")
 
 
 def _read(p: Path) -> str:
@@ -43,31 +60,76 @@ def _route_body() -> str:
     return src[start : src.index("\n# Registered as two distinct routes", start)]
 
 
-# ── the transport exists at all ─────────────────────────────────────────────
+class _Upstream:
+    def __init__(self):
+        self.calls: list[dict] = []
+        self.fail = False
 
 
-def test_the_relay_carries_the_git_prefix_on_the_data_apps_ticket():
-    src = _read(RELAY)
-    assert '"/data-apps.git": "data_apps"' in src, "the relay must know the prefix and its scope"
+@pytest.fixture
+def upstream(e2e_env, monkeypatch):
+    import app.api.broker as broker_mod
+
+    recorder = _Upstream()
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def request(self, method, url, *, headers=None, content=None, timeout=None):
+            recorder.calls.append({"method": method, "url": url, "headers": dict(headers or {}), "content": content})
+            if recorder.fail:
+                raise httpx.ConnectError("upstream down")
+            return types.SimpleNamespace(
+                status_code=200,
+                content=b"refs",
+                headers={"content-type": "application/x-git-upload-pack-advertisement"},
+            )
+
+    fake_httpx = types.SimpleNamespace(ASGITransport=lambda app: None, AsyncClient=_Client)
+    monkeypatch.setattr(broker_mod, "httpx", fake_httpx)
+    return recorder
 
 
-def test_git_is_not_an_envelope_route():
-    """The `{method, path, body}` envelope is JSON-only. Git's bodies are
-    binary pack streams — routing it through the envelope would corrupt them
-    (or silently drop them, since the envelope json-decodes and gives up)."""
-    src = _read(RELAY)
-    envelope = re.search(r"_ENVELOPE_PREFIXES = frozenset\(\{(.*?)\}\)", src, re.DOTALL)
-    assert envelope, "_ENVELOPE_PREFIXES moved — re-point this guard"
-    assert "data-apps.git" not in envelope.group(1)
+def _owner(tag: str) -> dict:
+    user_id = f"git_{tag}_{uuid.uuid4().hex[:8]}"
+    email = f"{user_id}@test.com"
+    users_repo().create(id=user_id, email=email, name=user_id)
+    return {"id": user_id, "email": email}
 
 
-def test_the_transparent_leg_passes_the_method_through():
-    """Git's first call is `GET /info/refs?service=git-upload-pack`. The
-    transparent branch was hardcoded to POST, which turned that into a 405
-    before the repo was ever reached."""
-    src = _read(RELAY)
-    assert "client.request(method.upper(), url, content=body, headers=headers)" in src
-    assert "return await client.post(url, content=body, headers=headers)" not in src
+def _ticket(email: str, *, scope: str = "data_apps", agent_id: str | None = None) -> str:
+    kwargs = {"agent_id": agent_id} if agent_id else {}
+    session = chat_session_repo().create_session(user_email=email, surface=Surface.WEB, **kwargs)
+    return ticket_repo().mint(session.id, scope)
+
+
+def _git(app, tok: str, path: str, *, method: str = "GET", headers: dict | None = None, content: bytes = b""):
+    async def _run():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return await c.request(
+                method,
+                f"/api/broker/data-apps.git/{path}",
+                headers={"Authorization": f"Bearer {tok}", **(headers or {})},
+                content=content,
+            )
+
+    return asyncio.run(_run())
+
+
+def _basic_token(headers: dict) -> str:
+    scheme, _, encoded = headers["Authorization"].partition(" ")
+    assert scheme == "Basic"
+    user, _, token = base64.b64decode(encoded).decode().partition(":")
+    assert user == "agnes"
+    return token
 
 
 def test_the_broker_route_accepts_the_methods_git_uses():
@@ -82,50 +144,98 @@ def test_the_broker_route_accepts_the_methods_git_uses():
 # ── authorization ───────────────────────────────────────────────────────────
 
 
-def test_the_route_requires_the_data_apps_scope():
-    assert '_require_scope(row, "data_apps")' in _route_body()
+def test_the_route_requires_the_data_apps_scope(shared_app, upstream):
+    owner = _owner("scope")
+    data_apps_repo().create(slug="scope-app", name="Scope", owner_user_id=owner["id"])
+
+    r = _git(shared_app, _ticket(owner["email"], scope="main"), "scope-app/info/refs")
+
+    assert r.status_code == 401, r.text
+    assert r.json()["detail"] == "ticket_scope_mismatch"
+    assert upstream.calls == []
 
 
-def test_the_slug_is_pinned_to_an_app_the_ticket_owner_may_reach():
+def test_the_slug_is_pinned_to_an_app_the_ticket_owner_may_reach(shared_app, upstream):
     """Without this a `data_apps` ticket reaches ANY app's repo — and this
     route can push, so it would be a write to someone else's code."""
-    body = _route_body()
-    assert "data_apps_repo().get_by_slug(slug)" in body
-    assert 'app_row.get("owner_user_id") != user["id"]' in body
-    assert "is_user_admin" not in body
-    assert '"forbidden"' in body
+    owner = _owner("owner")
+    other = _owner("other")
+    data_apps_repo().create(slug="pinned-app", name="Pinned", owner_user_id=owner["id"])
+
+    r = _git(shared_app, _ticket(other["email"]), "pinned-app/git-receive-pack", method="POST", content=b"PACK")
+
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == "forbidden"
+    assert upstream.calls == []
 
 
-def test_a_rejected_slug_is_audited():
-    assert "broker_data_apps_git_rejected" in _route_body()
+def test_a_rejected_slug_is_audited(shared_app, upstream):
+    owner = _owner("audowner")
+    other = _owner("audother")
+    data_apps_repo().create(slug="audited-app", name="Audited", owner_user_id=owner["id"])
+
+    r = _git(shared_app, _ticket(other["email"]), "audited-app/info/refs")
+
+    assert r.status_code == 403, r.text
+    rows, _ = audit_repo().query(action="broker_data_apps_git_rejected")
+    assert any("audited-app" in str(row.get("params")) for row in rows), rows
 
 
-def test_co_sessions_and_scoped_agents_are_refused():
+def test_co_sessions_and_scoped_agents_are_refused(shared_app, upstream):
     """A co-session has no single owner to attribute a commit to, and an agent
     session's authority is owner-grants ∩ agent-scope, which says nothing about
     repository access. Both fail closed rather than falling through to the
     owner — the exact mistake `_mint_identity_jwt` documents for its own
     co-session branch."""
-    src = _read(BROKER)
-    helper = src[src.index("def _ticket_owner_for_git(") : src.index("async def data_apps_git_broker(")]
-    assert '"git_not_available_to_co_session"' in helper
-    assert '"git_not_available_to_scoped_agent"' in helper
-    assert "agent_is_passthrough(agent)" in helper, "a passthrough agent is the ordinary web-chat case"
+    from src.db import get_system_db
+
+    owner = _owner("co")
+    data_apps_repo().create(slug="co-app", name="Co", owner_user_id=owner["id"])
+
+    co = chat_session_repo().create_session(user_email=owner["email"], surface=Surface.WEB)
+    conn = get_system_db()
+    conn.execute("UPDATE chat_sessions SET is_co_session = TRUE WHERE id = ?", [co.id])
+    conn.close()
+    r = _git(shared_app, ticket_repo().mint(co.id, "data_apps"), "co-app/info/refs")
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == "git_not_available_to_co_session"
+
+    scoped_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=scoped_id, owner_user_id=owner["id"], name="Scoped", slug=f"scoped-{scoped_id[:8]}", tables_mode="selected"
+    )
+    r = _git(shared_app, _ticket(owner["email"], agent_id=scoped_id), "co-app/info/refs")
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == "git_not_available_to_scoped_agent"
+    assert upstream.calls == []
+
+    passthrough_id = str(uuid.uuid4())
+    agents_repo().create(id=passthrough_id, owner_user_id=owner["id"], name="Open", slug=f"open-{passthrough_id[:8]}")
+    r = _git(shared_app, _ticket(owner["email"], agent_id=passthrough_id), "co-app/info/refs")
+    assert r.status_code == 200, r.text
+    assert len(upstream.calls) == 1
 
 
 # ── the credential ──────────────────────────────────────────────────────────
 
 
-def test_the_credential_is_attached_by_the_broker_not_held_by_the_sandbox():
+def test_the_credential_is_attached_by_the_broker_not_held_by_the_sandbox(shared_app, upstream):
     """The whole point of the relay is that the sandbox never holds a real
     credential. This route mints one on the server side and puts it in basic
     auth, which is the only thing the git surface authenticates."""
-    body = _route_body()
-    # `repo_row`, not `app_row`: a draft resolves to its parent's repo
-    # before the mint — see the draft test below.
-    assert "mint_git_token(repo_row)" in body
-    assert 'base64.b64encode(f"agnes:{token}".encode())' in body
-    assert '"Authorization": f"Basic {basic}"' in body
+    owner = _owner("cred")
+    data_apps_repo().create(slug="cred-app", name="Cred", owner_user_id=owner["id"])
+    tok = _ticket(owner["email"])
+
+    r = _git(shared_app, tok, "cred-app/info/refs")
+
+    assert r.status_code == 200, r.text
+    assert r.content == b"refs"
+    headers = upstream.calls[0]["headers"]
+    assert tok not in headers["Authorization"]
+    claims = verify_token(_basic_token(headers))
+    assert claims["scope"] == "data-app-git:cred-app"
+    assert claims["sub"] == owner["id"]
 
 
 def test_the_per_request_credential_is_cleaned_up_even_on_failure():
@@ -140,40 +250,48 @@ def test_the_per_request_credential_is_cleaned_up_even_on_failure():
     assert finally_at < cleanup_at, "cleanup must run on the failure path too"
 
 
-def test_the_query_string_survives():
+def test_the_query_string_survives(shared_app, upstream):
     """`?service=git-upload-pack` is how smart-HTTP negotiates; dropping it
     turns discovery into a dumb-protocol request against a repo that does not
     serve one."""
-    assert "request.url.query" in _route_body()
+    owner = _owner("query")
+    data_apps_repo().create(slug="query-app", name="Query", owner_user_id=owner["id"])
+
+    r = _git(shared_app, _ticket(owner["email"]), "query-app/info/refs?service=git-upload-pack")
+
+    assert r.status_code == 200, r.text
+    assert upstream.calls[0]["url"] == "/data-apps.git/query-app/info/refs?service=git-upload-pack"
 
 
-def test_the_minter_is_reusable_and_returns_the_token_id():
+def test_the_minter_is_reusable_and_returns_the_token_id(e2e_env):
     """`_mint_git_credential` returns a URL, which this route cannot use — it
     needs the raw token plus the id to revoke. Both callers now share one
     minter so the scope and TTL cannot drift apart."""
-    src = _read(Path("app/api/data_apps.py"))
-    assert "def mint_git_token(row: dict, *, parent_token_id: str | None = None) -> tuple[str, str]:" in src
-    cred = src[src.index("def _mint_git_credential(") : src.index("# Cookie carrying a")]
-    assert "mint_git_token(row, parent_token_id=parent_token_id)" in cred, (
-        "the URL builder must delegate, not duplicate the mint"
-    )
+    from app.api.data_apps import mint_git_token
+
+    owner = _owner("mint")
+    app_id = data_apps_repo().create(slug="mint-app", name="Mint", owner_user_id=owner["id"])
+
+    token_id, token = mint_git_token(data_apps_repo().get(app_id))
+
+    assert access_token_repo().get_by_id(token_id) is not None
+    claims = verify_token(token)
+    assert claims["scope"] == "data-app-git:mint-app"
+    assert claims["jti"] == token_id
 
 
 def test_the_skill_sends_the_agent_through_the_relay():
-    """A transport nobody is told about is not a transport. The skill has to
-    name the relay URL AND warn off `data_app_git_credential`'s URL, which is
-    the one an agent reaches for and the one that cannot work from a sandbox."""
     skill = Path("src/_builtin_marketplace/plugins/data-app-builder/skills/agnes-data-apps-extras/SKILL.md")
     body = skill.read_text(encoding="utf-8")
     assert "/data-apps.git/<slug>" in body
     assert 'echo "$AGNES_SERVER_BASE"' in body, "the relay is used only where the runner exports it"
-    assert "do **not** use the URL from `data_app_git_credential(slug)`" in body
+    assert "mint no token: they return `$AGNES_SERVER_BASE/data-apps.git/<slug>` as text" in body
     assert "engine sandbox, no relay" in body
     assert "never\nprint it" in body, "the engine path must not echo the credential URL"
     assert "## 0c." in body and "`modify_python_js_data_app`" in body
 
 
-def test_a_draft_is_proxied_to_its_parents_repo():
+def test_a_draft_is_proxied_to_its_parents_repo(shared_app, upstream):
     """Devin Review on #1252: a draft has no repo of its own.
 
     `create_draft` never gives one — a draft shares its PARENT's repository.
@@ -184,20 +302,21 @@ def test_a_draft_is_proxied_to_its_parents_repo():
     the data-apps skill actually walks — it tells the agent to work on a
     draft.
     """
-    import inspect
+    owner = _owner("draft")
+    parent_id = data_apps_repo().create(slug="parent-app", name="Parent", owner_user_id=owner["id"])
+    data_apps_repo().create_draft(
+        parent_app_id=parent_id, slug="parent-app-draft", branch="draft/x", owner_user_id=owner["id"]
+    )
 
-    from app.api import broker
+    r = _git(shared_app, _ticket(owner["email"]), "parent-app-draft/info/refs?service=git-upload-pack")
 
-    src = inspect.getsource(broker.data_apps_git_broker)
-    assert 'app_row.get("is_draft")' in src, "a draft is still proxied to its own slug"
-    assert "mint_git_token(repo_row)" in src, "the token is still scoped to the draft"
-    assert 'f"/data-apps.git/{repo_slug}/{path}"' in src, "the target still names the draft"
-    # Ownership must still be checked against the app the caller named, not
-    # the parent it resolves to.
-    assert src.index('app_row.get("owner_user_id")') < src.index('app_row.get("is_draft")')
+    assert r.status_code == 200, r.text
+    call = upstream.calls[0]
+    assert call["url"] == "/data-apps.git/parent-app/info/refs?service=git-upload-pack"
+    assert verify_token(_basic_token(call["headers"]))["scope"] == "data-app-git:parent-app"
 
 
-def test_the_git_protocol_header_is_forwarded():
+def test_the_git_protocol_header_is_forwarded(shared_app, upstream):
     """Devin Review on #1252: v2 negotiation never reached the backend.
 
     Modern git sends `Git-Protocol: version=2` on the initial `info/refs`
@@ -206,27 +325,43 @@ def test_the_git_protocol_header_is_forwarded():
     clone silently fell back to v0 — correct output, but the entire ref
     advertisement on every call instead of the filtered v2 one.
     """
-    import inspect
+    owner = _owner("proto")
+    data_apps_repo().create(slug="proto-app", name="Proto", owner_user_id=owner["id"])
 
-    from app.api import broker
+    r = _git(shared_app, _ticket(owner["email"]), "proto-app/info/refs", headers={"Git-Protocol": "version=2"})
 
-    src = inspect.getsource(broker.data_apps_git_broker)
-    assert 'request.headers.get("git-protocol")' in src
-    assert '"Git-Protocol"' in src
+    assert r.status_code == 200, r.text
+    assert upstream.calls[0]["headers"]["Git-Protocol"] == "version=2"
 
 
-def test_the_proxy_still_forwards_no_other_client_headers():
+def test_the_proxy_still_forwards_no_other_client_headers(shared_app, upstream):
     """The allowlist is the point — it must stay an allowlist."""
-    import inspect
+    owner = _owner("allow")
+    data_apps_repo().create(slug="allow-app", name="Allow", owner_user_id=owner["id"])
 
-    from app.api import broker
+    r = _git(
+        shared_app,
+        _ticket(owner["email"]),
+        "allow-app/git-upload-pack",
+        method="POST",
+        headers={
+            "Content-Type": "application/x-git-upload-pack-request",
+            "Git-Protocol": "version=2",
+            "Cookie": "session=leak",
+            "X-Forwarded-For": "10.0.0.1",
+        },
+        content=b"0000",
+    )
 
-    src = inspect.getsource(broker.data_apps_git_broker)
-    assert "request.headers.items()" not in src, "blanket header forwarding would leak client headers"
-    assert "dict(request.headers)" not in src
+    assert r.status_code == 200, r.text
+    call = upstream.calls[0]
+    assert set(call["headers"]) == {"Authorization", "Content-Type", "Git-Protocol"}
+    assert call["headers"]["Content-Type"] == "application/x-git-upload-pack-request"
+    assert call["method"] == "POST"
+    assert call["content"] == b"0000"
 
 
-def test_the_per_request_token_is_deleted_not_just_revoked():
+def test_the_per_request_token_is_deleted_not_just_revoked(shared_app, upstream):
     """Devin Review on #1252: one dead row per git call, forever.
 
     This token lives for a single brokered call and is minted on every one of
@@ -235,13 +370,17 @@ def test_the_per_request_token_is_deleted_not_just_revoked():
     for a credential someone might still hold; nobody holds this one but the
     broker, and it is dead before the response returns.
     """
-    import inspect
+    owner = _owner("del")
+    data_apps_repo().create(slug="del-app", name="Del", owner_user_id=owner["id"])
+    tok = _ticket(owner["email"])
 
-    from app.api import broker
+    assert _git(shared_app, tok, "del-app/info/refs").status_code == 200
+    upstream.fail = True
+    with pytest.raises(httpx.ConnectError):
+        _git(shared_app, tok, "del-app/info/refs")
 
-    src = inspect.getsource(broker.data_apps_git_broker)
-    assert "access_token_repo().delete(token_id)" in src
-    assert "access_token_repo().revoke(token_id)" not in src
-    # …and it must still happen in `finally`, or an upstream error leaks it.
-    i = src.index("access_token_repo().delete(token_id)")
-    assert "finally:" in src[:i]
+    assert len(upstream.calls) == 2
+    for call in upstream.calls:
+        token_id = verify_token(_basic_token(call["headers"]))["jti"]
+        assert access_token_repo().get_by_id(token_id) is None
+    assert access_token_repo().list_for_user(owner["id"], include_revoked=True) == []

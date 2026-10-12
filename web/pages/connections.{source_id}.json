@@ -1,0 +1,20 @@
+{
+  "path": "/connections/{source_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Connection",
+    "chrome": "app",
+    "admin": false,
+    "legacy": false,
+    "entity": "mcp_source",
+    "detail_back": "mcp_source"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "mcp-connection"
+  }
+}

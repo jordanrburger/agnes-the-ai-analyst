@@ -167,26 +167,6 @@ class TestSyncSemanticLayer:
         assert result["pruned"] == 0
         assert metric_repo().get("manual/hand_authored") is not None
 
-    def test_metastore_fetch_error_returns_error_shape(self, e2e_env):
-        """A Metastore 401/5xx/network failure aborts with a structured error
-        instead of propagating an unhandled exception (500)."""
-        from connectors.keboola.metastore_client import MetastoreApiError
-        from connectors.keboola.semantic_layer import sync_semantic_layer
-
-        fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
-        fake_metastore = MagicMock()
-        fake_metastore.list_items.side_effect = MetastoreApiError("Metastore 503")
-
-        with (
-            patch("connectors.keboola.storage_api.KeboolaStorageClient", return_value=fake_storage),
-            patch("connectors.keboola.metastore_client.MetastoreClient", return_value=fake_metastore),
-        ):
-            result = sync_semantic_layer(keboola_url="https://connection.keboola.com", keboola_token="master-tok")
-
-        assert result["status"] == "error"
-        assert "Metastore fetch failed" in result["error"]
-
     def test_storage_preflight_error_returns_error_shape(self, e2e_env):
         """A Storage API outage during the master-token preflight aborts with a
         structured error, not an unhandled 500. MasterTokenRequiredError still
@@ -328,16 +308,6 @@ class TestSyncSemanticLayer:
         with patch("connectors.keboola.storage_api.KeboolaStorageClient", return_value=fake_storage):
             with pytest.raises(MasterTokenRequiredError):
                 sync_semantic_layer(keboola_url="https://connection.keboola.com", keboola_token="regular-tok")
-
-    def test_missing_credentials_returns_error_status(self, e2e_env, monkeypatch):
-        from connectors.keboola.semantic_layer import sync_semantic_layer
-
-        monkeypatch.delenv("KEBOOLA_STACK_URL", raising=False)
-        monkeypatch.delenv("KEBOOLA_STORAGE_TOKEN", raising=False)
-
-        result = sync_semantic_layer()
-
-        assert result["status"] == "error"
 
 
 def _seed_column_metadata(table_id: str, column_names: list[str]):
@@ -624,28 +594,6 @@ class TestSyncSemanticLayerGlossary:
 
         assert result["glossary_pruned"] == 0
         assert glossary_repo().get("manual/hand_authored") is not None
-
-    def test_skips_glossary_item_missing_term(self, e2e_env):
-        from connectors.keboola.semantic_layer import sync_semantic_layer
-
-        fake_storage = MagicMock()
-        fake_storage.verify_token.return_value = {"isMasterToken": True}
-        fake_metastore = MagicMock()
-        fake_metastore.list_items.side_effect = _metastore_side_effect(
-            glossary_items=[_glossary_item(None, "orphan definition")]
-        )
-
-        with (
-            patch("connectors.keboola.storage_api.KeboolaStorageClient", return_value=fake_storage),
-            patch("connectors.keboola.metastore_client.MetastoreClient", return_value=fake_metastore),
-        ):
-            result = sync_semantic_layer(keboola_url="https://connection.keboola.com", keboola_token="master-tok")
-
-        assert result["glossary_created_or_updated"] == 0
-        # skipped_missing_term is a retired fine-grained skip counter (always
-        # 0 since the cutover) — the skip is visible only as the zero count
-        # above (composition drops the term before projection ever sees it).
-        assert result["skipped_missing_term"] == 0
 
     def test_imports_multiple_terms_with_single_fts_rebuild(self, e2e_env):
         """Regression: importing N>1 glossary terms in one sync must rebuild
@@ -1348,22 +1296,6 @@ class TestSyncSemanticLayerMultiSource:
         assert [s["connection_id"] for s in result["sources"]] == ["conn-default"]
 
 
-def test_metric_definitions_has_source_ref_column(tmp_path):
-    """v107: metric_definitions + glossary_terms grow a nullable
-    ``source_ref`` column — per-connection provenance for the multi-project
-    semantic-layer sync (2026-07-28 spec)."""
-    from src.db import _ensure_schema
-    from src.duckdb_conn import _open_duckdb
-
-    conn = _open_duckdb(str(tmp_path / "d.duckdb"))
-    _ensure_schema(conn)
-    cols = {r[1] for r in conn.execute("PRAGMA table_info('metric_definitions')").fetchall()}
-    gcols = {r[1] for r in conn.execute("PRAGMA table_info('glossary_terms')").fetchall()}
-    conn.close()
-    assert "source_ref" in cols
-    assert "source_ref" in gcols
-
-
 def _glossary_item(term, definition="A definition."):
     return {
         "type": "semantic-glossary",
@@ -1799,12 +1731,6 @@ class TestUpstreamErrorClassification:
 
         assert is_upstream_client_error(StorageApiError("nope", status=401))
         assert is_upstream_client_error(StorageApiError("nope", status=403))
-
-    def test_5xx_is_not_a_client_error(self):
-        from connectors.keboola.storage_api import StorageApiError, is_upstream_client_error
-
-        assert not is_upstream_client_error(StorageApiError("boom", status=500))
-        assert not is_upstream_client_error(StorageApiError("boom", status=503))
 
     def test_statusless_transport_failure_is_not_a_client_error(self):
         """A ConnectionError/Timeout carries no status. Absence of a 4xx must

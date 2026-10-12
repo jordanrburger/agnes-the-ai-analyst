@@ -5,14 +5,7 @@ both; the same return shapes must come back. Any divergence is a bug in
 whichever side is wrong (DuckDB is the contract authority).
 
 Follows the pattern established in ``test_data_packages_contract.py``
-(Task 1D.1). Both backends are seeded with ``knowledge_items`` rows
-(``ki_1``, ``ki_2``, and the REQUIRED ``ki_req``) so the
-``knowledge_item_domains`` bridge tests have valid item_ids to point at.
-``ki_req`` exists to make the required-count halves comparable: both
-schemas carry ``knowledge_items.is_required`` (DuckDB since the v49
-cutover, PG since ``0012_duckdb_v59_parity``), and a fixture set that
-leaves every row at FALSE lets a backend that hardcodes 0 pass by
-coincidence.
+(Task 1D.1).
 """
 
 from __future__ import annotations
@@ -21,7 +14,6 @@ from pathlib import Path
 
 import duckdb
 import pytest
-import sqlalchemy as sa
 
 from tests.db_pg._schema_replay import migrate_to_head
 
@@ -33,57 +25,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # ---------------------------------------------------------------------------
 
 
-_SEED_ITEMS = (
-    ("ki_1", "First fact", False),
-    ("ki_2", "Second fact", False),
-    # A governance-Required item: the required half of every count below must
-    # come from the real ``is_required`` column on BOTH backends.
-    ("ki_req", "Third fact (required)", True),
-)
-
-_SEED_PERSONAL_ITEMS = (
-    ("ki_mine", "My note", False, "me@x.com"),
-    ("ki_theirs", "Their mandate", True, "them@x.com"),
-)
-
-
-def _seed_knowledge_items_duckdb(conn) -> None:
-    for kid, title, required in _SEED_ITEMS:
-        conn.execute(
-            "INSERT INTO knowledge_items (id, title, is_required) VALUES (?, ?, ?)",
-            [kid, title, required],
-        )
-    for kid, title, required, source_user in _SEED_PERSONAL_ITEMS:
-        conn.execute(
-            "INSERT INTO knowledge_items (id, title, is_required, is_personal, source_user) VALUES (?, ?, ?, TRUE, ?)",
-            [kid, title, required, source_user],
-        )
-
-
-def _seed_knowledge_items_pg(engine) -> None:
-    with engine.begin() as conn:
-        for kid, title, required in _SEED_ITEMS:
-            conn.execute(
-                sa.text("INSERT INTO knowledge_items (id, title, is_required) VALUES (:id, :title, :req)"),
-                {"id": kid, "title": title, "req": required},
-            )
-        for kid, title, required, source_user in _SEED_PERSONAL_ITEMS:
-            conn.execute(
-                sa.text(
-                    "INSERT INTO knowledge_items (id, title, is_required, is_personal, source_user) "
-                    "VALUES (:id, :title, :req, TRUE, :source_user)"
-                ),
-                {"id": kid, "title": title, "req": required, "source_user": source_user},
-            )
-
-
 def _make_duckdb_repo(tmp_path):
     from src.db import _ensure_schema
     from src.repositories.memory_domains import MemoryDomainsRepository
 
     conn = duckdb.connect(str(tmp_path / "duck.duckdb"))
     _ensure_schema(conn)
-    _seed_knowledge_items_duckdb(conn)
     return MemoryDomainsRepository(conn), conn
 
 
@@ -95,8 +42,6 @@ def _make_pg_repo(pg_engine, monkeypatch):
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
     migrate_to_head(cfg)
-
-    _seed_knowledge_items_pg(pg_engine)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     import src.db_pg as db_pg
@@ -230,142 +175,3 @@ def test_delete_round_trip(repo):
     assert repo.get(did, include_deleted=True) is not None
     repo.restore(did)
     assert repo.get(did) is not None
-
-
-def test_add_item_idempotent(repo):
-    did = repo.create(
-        name="Sales",
-        slug="sales",
-        description=None,
-        icon=None,
-        color=None,
-        created_by="u",
-    )
-    assert repo.add_item(did, "ki_1", added_by="u") is True
-    assert repo.add_item(did, "ki_1", added_by="u") is False
-
-
-def test_count_items_by_domain_consistent(repo):
-    """One grouped query, {domain_id: (items, required)} on both backends.
-
-    Exists so /library can show the per-domain counts without loading every
-    knowledge item's full body (Devin review on PR #1278).
-
-    BOTH halves are verified across engines. The fixture set deliberately
-    includes a REQUIRED item (``ki_req``): with only-FALSE fixtures the
-    required half agreed at ``0`` by coincidence, so a backend that
-    hardcodes the literal 0 — as the PG repo did while its docstrings still
-    claimed the column was missing from that schema — passed a test that
-    existed to catch exactly that drift (Devin review on PR #1278). A
-    PG-backed instance rendered "3 items" where DuckDB rendered
-    "3 items · 1 required", so a governance mandate was invisible there.
-    """
-    a = repo.create(
-        name="A",
-        slug="cnt-a",
-        description=None,
-        icon=None,
-        color=None,
-        created_by="u",
-    )
-    b = repo.create(
-        name="B",
-        slug="cnt-b",
-        description=None,
-        icon=None,
-        color=None,
-        created_by="u",
-    )
-    repo.add_item(a, "ki_1", added_by="u")
-    repo.add_item(a, "ki_2", added_by="u")
-    repo.add_item(a, "ki_req", added_by="u")
-    counts = repo.count_items_by_domain()
-    assert counts[a] == (3, 1)
-    # A domain with no items has no row at all — callers .get() with a
-    # known-zero default rather than expecting an entry.
-    assert b not in counts
-
-
-def test_count_items_by_domain_hides_other_contributors_personal_items(repo):
-    did = repo.create(
-        name="P",
-        slug="cnt-personal",
-        description=None,
-        icon=None,
-        color=None,
-        created_by="u",
-    )
-    for item_id in ("ki_1", "ki_mine", "ki_theirs"):
-        repo.add_item(did, item_id, added_by="u")
-    assert repo.count_items_by_domain()[did] == (3, 1)
-    assert repo.count_items_by_domain(privileged=False, viewer_email="me@x.com")[did] == (2, 0)
-    assert repo.count_items_by_domain(privileged=False, viewer_email=None)[did] == (1, 0)
-
-
-def test_list_items_of_domain_projects_the_real_required_flag(repo):
-    """``list_items_of_domain`` must read ``knowledge_items.is_required``,
-    not project a literal — the manifest builder counts required items and
-    hashes content off this projection, so a hardcoded ``FALSE`` on one
-    backend hides every mandate from analysts on that backend."""
-    did = repo.create(
-        name="Req",
-        slug="req-proj",
-        description=None,
-        icon=None,
-        color=None,
-        created_by="u",
-    )
-    repo.add_item(did, "ki_1", added_by="u")
-    repo.add_item(did, "ki_req", added_by="u")
-    items = {r["id"]: r["is_required"] for r in repo.list_items_of_domain(did)}
-    assert items == {"ki_1": False, "ki_req": True}
-
-
-def test_list_domains_of_item_joins_correctly(repo):
-    a = repo.create(
-        name="A",
-        slug="a",
-        description=None,
-        icon=None,
-        color=None,
-        created_by="u",
-    )
-    b = repo.create(
-        name="B",
-        slug="b",
-        description=None,
-        icon=None,
-        color=None,
-        created_by="u",
-    )
-    repo.add_item(a, "ki_1", added_by="u")
-    repo.add_item(b, "ki_1", added_by="u")
-    domains = repo.list_domains_of_item("ki_1")
-    assert sorted(d["id"] for d in domains) == sorted([a, b])
-
-
-def test_resolve_ids_to_slugs_consistent(repo):
-    """Empty → {}; live ids resolve; unknown + soft-deleted ids omitted."""
-    # Empty input short-circuits to an empty mapping on both backends.
-    assert repo.resolve_ids_to_slugs([]) == {}
-
-    live = repo.create(
-        name="Live",
-        slug="live",
-        description=None,
-        icon=None,
-        color=None,
-        created_by="u",
-    )
-    gone = repo.create(
-        name="Gone",
-        slug="gone",
-        description=None,
-        icon=None,
-        color=None,
-        created_by="u",
-    )
-    repo.delete(gone)  # soft delete — must be omitted
-
-    result = repo.resolve_ids_to_slugs([live, gone, "md_does_not_exist"])
-    assert result == {live: "live"}

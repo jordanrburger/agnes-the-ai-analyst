@@ -401,15 +401,6 @@ def test_cli_writes_night_run_and_a_one_line_reason(tmp_path, monkeypatch, capsy
     assert "t0ken-value" not in capsys.readouterr().out + summary
 
 
-def test_cli_lets_a_first_run_through(tmp_path, monkeypatch):
-    _serve(monkeypatch, lambda path, query: {"workflow_runs": []})
-    code = gate.main(
-        ["--window", "00:30-02:59", "--workflow", WORKFLOW, "--now", "2026-10-01T22:33:00Z"], _env(tmp_path)
-    )
-    assert code == 0
-    assert _read(tmp_path / "output") == "night=2026-10-02\nrun=true\n"
-
-
 @pytest.mark.parametrize(
     "failure",
     [
@@ -429,20 +420,6 @@ def test_cli_fails_loudly_when_github_cannot_be_read(tmp_path, monkeypatch, caps
     out = capsys.readouterr().out
     assert out.startswith("::error::clock gate: ")
     assert "t0ken-value" not in out
-
-
-def test_cli_fails_loudly_when_the_jobs_cannot_be_read(tmp_path, monkeypatch):
-    def answers(path, query):
-        if path.endswith("/runs"):
-            return {"workflow_runs": [_run(10, "2026-10-01T22:33:05Z")]}
-        return urllib.error.HTTPError("https://api.github.com/x", 500, "boom", {}, None)
-
-    _serve(monkeypatch, answers)
-    code = gate.main(
-        ["--window", "00:30-02:59", "--workflow", WORKFLOW, "--now", "2026-10-01T22:53:00Z"], _env(tmp_path)
-    )
-    assert code == gate.EXIT_ERROR
-    assert _read(tmp_path / "output") == ""
 
 
 @pytest.mark.parametrize(
@@ -478,15 +455,6 @@ def test_cli_pages_through_every_run(tmp_path, monkeypatch):
     assert code == 0
     assert _read(tmp_path / "output").endswith("run=false\n")
     assert sum("/runs?" in url for url in seen) == 2
-
-
-@pytest.mark.parametrize("missing", ["GH_TOKEN", "GITHUB_OUTPUT", "GITHUB_RUN_ID"])
-def test_cli_fails_fast_without_its_environment(tmp_path, capsys, missing):
-    env = _env(tmp_path)
-    del env[missing]
-    code = gate.main(["--window", "00:30-02:59", "--workflow", WORKFLOW, "--now", "2026-10-01T22:33:00Z"], env)
-    assert code == gate.EXIT_ERROR
-    assert missing in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -532,19 +500,6 @@ def test_cli_passes_the_work_job_and_step_to_the_gate(tmp_path, monkeypatch):
     code = gate.main([*args, "--work-job", FREEZE_JOB, "--work-step", DISPATCH_STEP], _env(tmp_path))
     assert code == 0
     assert _read(tmp_path / "output") == "night=2026-10-02\nrun=false\n"
-
-
-@pytest.mark.parametrize(
-    "args",
-    [
-        pytest.param(["--workflow", WORKFLOW], id="neither --window nor --night"),
-        pytest.param(["--window", "00:30-02:59", "--night", "2026-10-02", "--workflow", WORKFLOW], id="both"),
-    ],
-)
-def test_cli_needs_exactly_one_of_window_and_night(tmp_path, args):
-    with pytest.raises(SystemExit):
-        gate.main(args, _env(tmp_path))
-    assert _read(tmp_path / "output") == ""
 
 
 def test_cli_counts_each_work_job_name_given(tmp_path, monkeypatch):

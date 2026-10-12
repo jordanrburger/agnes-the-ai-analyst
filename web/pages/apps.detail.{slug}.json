@@ -1,0 +1,25 @@
+{
+  "path": "/apps/detail/{slug}",
+  "status": {
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Data app",
+    "chrome": "app",
+    "admin": false,
+    "entity": "data_app"
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/data_app_detail.html"
+      ],
+      "react": [
+        "web/src/routes/apps/detail.$slug.tsx",
+        "web/src/features/data-app-detail/"
+      ]
+    },
+    "shared": []
+  }
+}

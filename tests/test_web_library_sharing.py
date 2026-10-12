@@ -24,8 +24,6 @@ read by nothing. ``/api/sharing/skill/...`` must 404 rather than pretend.
 
 from __future__ import annotations
 
-import re
-from pathlib import Path
 
 import pytest
 
@@ -284,7 +282,7 @@ def test_agent_wire_shape_marks_the_default_and_page_hides_its_delete(seeded_app
         assert m, f"{name}(a) not found in agents.html — render-site layout changed"
         return m.group(1)
 
-    for fn_name in ("trailingControlHtml", "headActionsHtml"):
+    for fn_name in ("trailingControlHtml", "builderMenuActions"):
         body = _function_body(fn_name)
         assert "cardOf(a).ownership.kind" in body, (
             f"{fn_name} must read the card's ownership.kind to decide the delete control"
@@ -641,24 +639,6 @@ def test_linked_app_sharing_is_admin_only_and_deliberate(seeded_app, monkeypatch
 # ---------------------------------------------------------------------------
 
 
-def test_library_lists_artefacts_with_visibility_but_not_agents(seeded_app):
-    """One table for the caller's things — artifacts (and skills) with a type
-    facet and a visibility chip. Agents are excluded: they live on /agents."""
-    tok = seeded_app["admin_token"]
-    _create_collection(seeded_app, "Quarterly Deck", tok)
-    _create_agent(seeded_app, tok, name="Library Bot")
-
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
-    assert "Quarterly Deck" in text
-    assert 'data-kind="artifact"' in text
-    # Visibility chip + the share affordance for the grant-backed artifact kind.
-    assert "lib-vis--private" in text
-    assert 'data-share-type="collection"' in text
-    # The agent exists in the registry but is NOT a Library row.
-    assert "Library Bot" not in text
-    assert 'data-kind="agent"' not in text
-
-
 def test_shared_agent_visibility_is_reported_by_the_sharing_api(seeded_app):
     """Agents aren't Library rows, so their shared state is asserted where it
     actually surfaces: the sharing API (and, for use, /api/v1/agents)."""
@@ -670,6 +650,34 @@ def test_shared_agent_visibility_is_reported_by_the_sharing_api(seeded_app):
     state = seeded_app["client"].get(f"/api/sharing/agent/{a['id']}", headers=_auth(tok)).json()
     assert state["visibility"] == "shared"
     assert gid in state["group_ids"]
+
+
+def test_share_state_names_groups_an_admin_added_that_the_owner_cannot_pick(seeded_app):
+    """The owner's Share dialog lists only groups they are in. A group an admin
+    added outside that set must still be reported, with its name, so the dialog
+    can show it as a locked row instead of hiding it."""
+    owner_tok = seeded_app["analyst_token"]
+    a = _create_agent(seeded_app, owner_tok, name="Owned Bot")
+    mine = _group_with_member("analyst1", "lib-own-grp")
+    theirs = _group_with_member("admin1", "lib-admin-only-grp")
+    c = seeded_app["client"]
+    admin = _auth(seeded_app["admin_token"])
+    r = c.put(f"/api/sharing/agent/{a['id']}", json={"group_ids": [mine, theirs]}, headers=admin)
+    assert r.status_code in (200, 202), r.text
+
+    state = c.get(f"/api/sharing/agent/{a['id']}", headers=_auth(owner_tok)).json()
+    assert state["locked_groups"] == [{"group_id": theirs, "name": "lib-admin-only-grp"}]
+    # The owner's save must keep it, exactly as before.
+    c.put(f"/api/sharing/agent/{a['id']}", json={"group_ids": [mine]}, headers=_auth(owner_tok))
+    state = c.get(f"/api/sharing/agent/{a['id']}", headers=_auth(owner_tok)).json()
+    assert theirs in state["group_ids"]
+
+
+def test_share_state_lists_locked_groups_for_every_type(seeded_app):
+    tok = seeded_app["admin_token"]
+    col = _create_collection(seeded_app, "Plain Deck", tok)
+    state = seeded_app["client"].get(f"/api/sharing/collection/{col['id']}", headers=_auth(tok)).json()
+    assert state.get("locked_groups") == []
 
 
 def test_agent_shared_with_me_is_not_in_my_library(seeded_app):
@@ -684,275 +692,6 @@ def test_agent_shared_with_me_is_not_in_my_library(seeded_app):
     listed = seeded_app["client"].get("/api/v1/agents", headers=other).json()["data"]
     assert any(x["id"] == a["id"] for x in listed)
     assert "Borrowed Bot" not in seeded_app["client"].get("/library", headers=other).text
-
-
-def test_library_offers_grid_view_toggle(seeded_app):
-    """Table is the default view; a grid toggle + its projection target ship
-    with the page (the shared .fbar-view control, as on My Stack)."""
-    _create_collection(seeded_app, "View Toggle Deck", seeded_app["admin_token"])
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-    assert 'class="fbar-view"' in text
-    assert 'data-view="table"' in text and 'data-view="grid"' in text
-    assert 'aria-pressed="true"' in text  # table active by default
-    # ONE table for the whole list (the groups are its tbodies), and a parallel
-    # grid container holding one grid per group — a grid cannot nest in a tbody,
-    # so the two views are separate structures wearing the same group headers.
-
-    # One table + one grid per GROUP, both inside the group's own section, so the
-    # view toggle and the grouping compose (there is no page-level pair).
-    groups = re.findall(r'<section class="fbar-group lib-group[^"]*" data-lib-sec="([^"]+)"', text)
-    assert groups
-    assert text.count('class="lib-tablewrap"') == len(groups)
-    assert text.count('class="fbar-grid"') == len(groups)
-
-
-def test_library_add_actions_live_behind_one_menu(seeded_app):
-    """A single "+ Add" chevron button fronts every add path; there is no
-    separate per-kind button in the header.
-
-    An agent template is a Library kind and has an entry (renamed from
-    "shareable agent" in AGT-4); a personal agent is not a Library kind and
-    lives on /agents, but the menu deep-links there via "Build an agent"
-    (TCRD-281). The two labels share a prefix, so the match is on the closing
-    tag.
-    """
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-    assert 'id="lib-new-btn"' in text
-    assert 'id="lib-new-menu"' in text
-    # `>label<` rather than `<span>label</span>`: each item carries a `<small>`
-    # description after its label, so the label no longer ends the span.
-    for label in ("Build a skill", "Build a plugin", "Build an agent template", "Upload a file", "Build an agent"):
-        assert f">{label}<" in text
-    assert 'href="/agents?new=1"' in text
-    # Every row goes to the one builder at /skills, so no row is marked WIP.
-    assert "lib-wip" not in text
-    # The connect banner is a page-level note under the header, never inside
-    # the header row itself.
-    assert 'class="cbn cbn--bar"' in text
-    head = text.split('class="lib-head"', 1)[1].split("</div>", 1)[0]
-    assert 'class="cbn cbn--bar"' not in head
-
-
-def test_search_and_new_ride_the_toolbar(seeded_app):
-    """Search and "+ Add" ride the BROWSING BLOCK that sits on the list —
-    search first in the controls row, "+ Add" last — not the page header.
-
-    Everything that narrows or adds to the list is one job, so it is one block,
-    directly above what it acts on: controls, then the line stating what they
-    did (the count and the active-filter chips), then the list. The two were
-    split across the page for a while — Filter in the page header, its chips two
-    bands lower, the count in a third place — which meant pressing a control and
-    reading its effect happened in different parts of the page.
-    """
-    # One item, so the type sections actually render — they are what bounds the
-    # count row below (an empty Library renders no `data-lib-sec`).
-    _create_collection(seeded_app, "Row Anchor", seeded_app["admin_token"])
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-
-    # The page header holds the title, the banner and the tabs. The controls do
-    # not live there, and there is no leftover action row for a script to ferry.
-    head = text.split('class="lib-head"', 1)[1].split('class="lib-browse"', 1)[0]
-    # The tabs are NOT here any more: they moved under the toolbar, because one
-    # search runs across both halves and each tab badge is that half's share of
-    # its result. Above the search box they described a set nobody had narrowed.
-    assert 'id="lib-tabs"' not in head
-    assert 'id="lib-search"' not in head
-    assert 'id="lib-new-btn"' not in head
-    assert 'class="lib-actions"' not in text
-
-    # The browsing block holds all of it, in order.
-    browse = text.split('class="lib-browse"', 1)[1].split('<div class="lib-list">', 1)[0]
-    for kept in ('id="lib-search"', 'id="lib-new-btn"', 'id="lib-item-count"', 'id="lib-chips"'):
-        assert kept in browse, kept
-
-    # The controls row carries both, at its two ends, with the list controls
-    # between them. Anchored on the bar's aria-label rather than its class list:
-    # the class carries opt-in modifiers (`fbar--ranked`, the rank treatment
-    # shared with /chats) that this test has no view on.
-    bar = text.split('aria-label="Search, filter and sort library"', 1)[1].split('id="lib-tabs"', 1)[0]
-    for kept in (
-        'id="lib-search"',
-        'id="lib-filter-btn"',
-        'id="lib-sort"',
-        'class="fbar-view"',
-        'id="lib-new-btn"',
-        'id="lib-new-menu"',
-    ):
-        assert kept in bar
-    assert bar.index('id="lib-search"') < bar.index('id="lib-filter-btn"')
-    assert bar.index('class="fbar-view"') < bar.index('id="lib-new-btn"')
-    # The search box keeps its own landmark now that the bar around it is a
-    # `group` rather than a `search`.
-    assert 'class="fbar__search" role="search"' in bar
-    # The bar takes no `--center`: search is a flex control, so there is no free
-    # space for centring to distribute. The chips row does not centre either:
-    # `--center` belonged to the dock's card, where the row sat over a centred
-    # bar. Above a left-aligned list it left the chips floating mid-page with
-    # nothing to align to.
-    assert 'class="fbar fbar--center"' not in text
-    assert "fbar-chips--center" not in text
-    assert 'class="fbar-chips" id="lib-chips"' in text
-
-    # The state line carries the count and the cross-tab note — list metadata,
-    # not controls and no longer the chips (see the order below).
-    row = text.split('class="lib-browse__state"', 1)[1].split('<div class="lib-list">', 1)[0]
-    assert 'id="lib-item-count"' in row
-    assert 'id="lib-crosstab"' in row
-    assert 'id="lib-new-btn"' not in row
-    assert 'id="lib-chips"' not in row
-
-    # Page order: title → controls → chips → tabs → count → groups.
-    #
-    # The chips follow the toolbar that produced them and precede the tabs,
-    # because they narrow the WHOLE Library: one search and one filter set run
-    # across both halves, and the tabs then split what survives. Chips stated
-    # after the split described the wrong scope — a condition on the active
-    # bucket rather than on the set the buckets divide.
-    assert text.index('class="lib-head__bar"') < text.index('class="lib-browse"')
-    assert text.index('class="lib-browse"') < text.index('aria-label="Search, filter and sort library"')
-    assert text.index('id="lib-filter-btn"') < text.index('id="lib-chips"')
-    assert text.index('id="lib-chips"') < text.index('id="lib-tabs"')
-    assert text.index('id="lib-tabs"') < text.index('id="lib-item-count"')
-    assert text.index('id="lib-item-count"') < text.index('<div class="lib-list">')
-    assert text.index('class="lib-browse"') < text.index("data-lib-sec=")
-
-
-FILTER_TOOLBAR_CSS = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "css" / "filter_toolbar.css"
-
-
-def _css_rule(sheet: str, selector: str, containing: str = "") -> str:
-    """The declaration block of the rule matching ``selector``, and ``containing``.
-
-    Splits on braces rather than searching for ``f"{selector} {{"``: the veil's
-    three layers share one comma-separated box rule, so a plain string search for
-    ``.fbar-dock__veil::after {`` matches that rule's last selector line instead
-    of the layer's own block. ``containing`` then picks between the several rules
-    a selector legitimately has — the shared box versus that layer's own blur.
-    """
-    for chunk in sheet.split("}"):
-        if "{" not in chunk:
-            continue
-        head, body = chunk.rsplit("{", 1)
-        head = re.sub(r"/\*.*?\*/", "", head, flags=re.DOTALL)
-        if selector in {s.strip() for s in head.split(",")} and containing in body:
-            return body
-    raise AssertionError(f"no rule for {selector!r} containing {containing!r}")
-
-
-def test_page_header_carries_the_controls_and_the_bands_own_the_top(seeded_app):
-    """The Library's toolbar pins to the TOP of the list, and is not the shared
-    floating dock any more.
-
-    The dock (`.fbar-dock`, still /chats's) solved the right problem — a caller
-    at row 200 needs search and "+ Add" as much as one at row 1, and a page
-    header scrolls away — but it solved it by floating over the foot of the
-    page. That cost the last two rows on every screen (the veil alone reserves
-    ~136px) and it put the controls BELOW the list they narrow. Sticky keeps the
-    reach and drops both costs.
-
-    Two things are pinned here because each one silently breaks something a
-    caller can see:
-
-      * chips row first, controls row second, inside one `.lib-toolbar`;
-      * `top: 0`, so it holds the same edge the group bands pin under — a
-        toolbar that scrolled away would put the header problem back.
-    """
-    _create_collection(seeded_app, "Dock Anchor", seeded_app["admin_token"])
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-
-    # Page furniture, then the browsing block, then the list.
-    head = text.split('class="lib-head"', 1)[1].split('<div class="lib-list">', 1)[0]
-    # Title, then the browsing block: toolbar, the chips it produces, the tabs
-    # that split what survives, then the count.
-    assert head.index('class="lib-head__titles"') < head.index('class="lib-browse"')
-    assert head.index('class="lib-browse"') < head.index('id="lib-chips"')
-    assert head.index('id="lib-chips"') < head.index('id="lib-tabs"')
-    assert head.index('id="lib-tabs"') < head.index('id="lib-item-count"')
-
-    # The HEADER does not pin — the group bands do. A pinned header of title +
-    # count + banner + controls + tabs runs ~270px, a third of an 800px
-    # viewport, and it leaves a band no room to travel in: a section shorter
-    # than the space above it is pushed straight back out by its own bottom, so
-    # the list reads as sliding under a wall. The band at the viewport top is
-    # what actually keeps a long list readable.
-    head_rule = text.split(".library-page .idx-head {", 1)[1].split("}", 1)[0]
-    assert "position: sticky" not in head_rule
-    band_rule = text.split(".lib-band { position: sticky;", 1)[1].split("}", 1)[0]
-    # 0px under the column rail; under `nav_style: topbar` the same rule reads
-    # the bar's height, so "own the top" means "own the top below any chrome".
-    assert "top: var(--app-header-height, 0px);" in band_rule
-
-    # The dock is gone from THIS page — markup, veil and the card the retired
-    # resize animation observed.
-    assert 'class="fbar-dock"' not in text
-    assert "fbar-dock__veil" not in text
-    assert "fbar-dock__card" not in text
-
-    # The dock is gone from THIS page — markup, veil and the card the retired
-    # resize animation observed.
-    assert 'class="fbar-dock"' not in text
-    assert "fbar-dock__veil" not in text
-    assert "fbar-dock__card" not in text
-
-
-def test_library_title_carries_no_setup_caveat(seeded_app):
-    """The caveat never rides the TITLE: no `.pnote` panel under the lede, and no
-    status pill beside the `h1`. The page opens on its own name and inventory.
-
-    Narrowed from "this copy appears nowhere on the page". The Library now carries
-    a deliberate, TEMPORARY product statement in `.lib-headnotes`
-    (``library_prep_warning()`` in ``library.html``) — an amber banner telling
-    every reader the inventory is still being filled. That is a product decision,
-    made knowingly, and it reverses the earlier one this test used to enforce:
-    a standing condition does not earn a marker next to the h1.
-
-    Both halves of that reasoning still hold, and both are still asserted — the
-    banner is a sibling of the lede, not an ornament on the title. What is no
-    longer asserted is the blanket copy ban, which cannot distinguish "a pill
-    stapled to the heading" from "a banner in the notes stack". When the content
-    backlog clears, delete ``library_prep_warning()`` and its call site; nothing
-    else depends on it.
-    """
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-    # Neither the panel nor the pill that replaced it — markup, CSS and JS.
-    assert 'class="pnote"' not in text
-    assert "lib-status" not in text
-    # The title stands alone, directly ahead of the lede: nothing is stapled
-    # INSIDE the h1. Matched with a pattern rather than the literal
-    # `<h1>Library</h1>`, because the heading legitimately carries the shared
-    # `page-title` class now (#1915) — what must stay true is that its content
-    # is the name and nothing else, which is the property the old literal was
-    # really expressing.
-    assert re.search(r"<h1[^>]*>Library</h1>", text), (
-        "the Library h1 must contain the page name alone — a pill or badge inside it is what this guards against"
-    )
-    # The title stands alone. The prose lede that used to follow it is gone —
-    # what it became is the count, and the count belongs on the list.
-    assert 'class="lede"' not in text
-    # The note is gone entirely — four homes were four attempts to place a
-    # sentence about the product's roadmap on a page about the reader's own
-    # things. What sits beside the item count now is list metadata that
-    # actually describes the list: how many matched, and how many of the same
-    # answer fell in the other tab.
-    assert 'class="lib-count-note"' not in text
-    assert "More coming soon" not in text
-    assert 'id="lib-crosstab"' in text
-    assert text.index('class="lib-browse__state"') < text.index('id="lib-crosstab"')
-    # It reads as GROWTH, not as a caveat: no warn vocabulary, no "incomplete",
-    # and no cue to explain itself away. The Library is being filled, which is
-    # good news — dressing good news in amber is what the old versions got wrong.
-    assert "lib-strip" not in text
-    assert "lib-soon" not in text
-    # Copy checks run against the VISIBLE page: the page-local <style> block
-    # documents the wording this replaced, and a whole-document substring search
-    # would match that commentary rather than anything a reader sees.
-    body = re.sub(r"<(style|script)\b.*?</\1>", "", text, flags=re.DOTALL | re.IGNORECASE)
-    assert "may be incomplete" not in body
-    assert "still being prepared" not in body
-    assert "What this means" not in body
-    # Nothing to elaborate any more: the note itself is gone (see the count-row
-    # assertions above), so there is no tooltip to keep reachable.
-    assert 'class="lib-count-note"' not in body
 
 
 def test_the_cross_tab_note_is_a_sibling_of_the_count_not_a_child(seeded_app):
@@ -980,62 +719,24 @@ def test_the_cross_tab_note_is_a_sibling_of_the_count_not_a_child(seeded_app):
     )
 
 
-def test_data_apps_schedule_badge_retired_when_the_kind_shipped(seeded_app):
-    """The "Data apps coming soon" badge promised the kind would land in the
-    Library — its own docstring said it "deletes itself when the kind ships."
-    The kind shipped (the Data apps band, tests/test_web_library_data_apps.py),
-    so a lingering badge would announce a roadmap the reader is looking at.
-    The `fbar-group__soon` seam itself stays (`_SECTION_SOON` in the router)
-    for the next kind on the roadmap; only the fulfilled entry is gone."""
-    _create_collection(seeded_app, "Soon Badge Anchor", seeded_app["admin_token"])
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-
-    assert "Soon Badge Anchor" in text  # the Files band really rendered
-    assert 'class="fbar-group__soon"' not in text
-    assert "Data apps coming soon" not in text
-    assert "Nothing to do yet." not in text
-    # The old pre-badge panels stay gone too — markup and CSS both.
-    assert "lib-soon" not in text
-    assert "lib-apps" not in text
-
-
 # ---------------------------------------------------------------------------
 # The Library also lists what has been SHARED WITH the caller
 # ---------------------------------------------------------------------------
 
 
-def _grant(group_id: str, resource_type: str, resource_id: str) -> None:
+def _grant(group_id: str, resource_type: str, resource_id: str, requirement: str | None = None) -> None:
     from src.db import get_system_db
     from src.repositories.resource_grants import ResourceGrantsRepository
 
     grants = ResourceGrantsRepository(get_system_db())
     if not grants.has_grant([group_id], resource_type, resource_id):
-        grants.create(group_id=group_id, resource_type=resource_type, resource_id=resource_id, assigned_by="admin")
-
-
-def _stock_domain(domain_id: str, item_id: str) -> None:
-    """Put one approved item into a memory domain. The Library hides empty
-    optional domains (the /corporate-memory _has_content rule moved in with
-    the merge), so a domain that should LIST must have content."""
-    from src.db import get_system_db
-    from src.repositories.knowledge import KnowledgeRepository
-
-    conn = get_system_db()
-    try:
-        KnowledgeRepository(conn).create(
-            id=item_id,
-            title="Stock item",
-            content="body",
-            category="workflow",
-            status="approved",
-            source_user="contrib@example.com",
+        grants.create(
+            group_id=group_id,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            assigned_by="admin",
+            requirement=requirement,
         )
-        conn.execute(
-            "INSERT INTO knowledge_item_domains(item_id, domain_id, added_by) VALUES (?, ?, 'test')",
-            [item_id, domain_id],
-        )
-    finally:
-        conn.close()
 
 
 def test_library_lists_granted_resources_of_every_kind(seeded_app):
@@ -1072,9 +773,8 @@ def test_library_lists_granted_resources_of_every_kind(seeded_app):
         created_by="admin",
     )
     _grant(gid, "data_package", pkg)
-    _grant(gid, "memory_domain", dom)
+    _grant(gid, "memory_domain", dom, requirement="required")
     _grant(gid, "recipe", rec)
-    _stock_domain(dom, "lib_pricing_item")
 
     text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "Sales Data" in text
@@ -1113,8 +813,7 @@ def test_granted_rows_link_to_the_individual_item(seeded_app):
         created_by="admin",
     )
     _grant(gid, "data_package", pkg)
-    _grant(gid, "memory_domain", dom)
-    _stock_domain(dom, "lib_drill_item")
+    _grant(gid, "memory_domain", dom, requirement="required")
 
     text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
     assert "/catalog/p/lib-drill-data" in text
