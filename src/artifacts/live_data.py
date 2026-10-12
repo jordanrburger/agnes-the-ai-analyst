@@ -1120,7 +1120,12 @@ class LiveDataService:
         return str(row["id"])
 
     def enqueue_initial_run(
-        self, artifact: dict, actor_user_id: str | None = None, *, by_principal: bool = False
+        self,
+        artifact: dict,
+        actor_user_id: str | None = None,
+        *,
+        by_principal: bool = False,
+        for_head: int | None = None,
     ) -> str | None:
         if (artifact.get("data_mode") or "none") != "shared" or not artifact.get("data_identity_user_id"):
             return None
@@ -1134,7 +1139,9 @@ class LiveDataService:
             self._require_audience(artifact)
         except ArtifactError:
             return None
-        return self.enqueue_refresh(str(artifact["id"]), actor_user_id, by_principal=by_principal)
+        return self.enqueue_refresh(
+            str(artifact["id"]), actor_user_id, by_principal=by_principal, for_head=for_head
+        )
 
     # ------------------------------------------------------------------
     # internals

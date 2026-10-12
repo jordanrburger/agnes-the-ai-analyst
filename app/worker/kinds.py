@@ -1673,12 +1673,14 @@ def _run_artifacts_refresh(payload: dict) -> dict:
                 pass
     moved_to = result.get("head_moved_to") if isinstance(result, dict) else None
     if moved_to is not None:
-        live_data_service().enqueue_refresh(
-            artifact_id,
-            payload.get("requested_by"),
-            by_principal=bool(payload.get("requested_by_principal")),
-            for_head=int(moved_to),
-        )
+        current = artifacts_repo().get(artifact_id)
+        if current is not None and current.get("status") != "trashed":
+            live_data_service().enqueue_initial_run(
+                current,
+                payload.get("requested_by"),
+                by_principal=bool(payload.get("requested_by_principal")),
+                for_head=int(moved_to),
+            )
     return result
 
 

@@ -77,9 +77,11 @@ def test_handler_queues_a_successor_when_the_head_moved_under_the_run(monkeypatc
     backend = MemoryCoordinationBackend()
     monkeypatch.setattr("app.coordination.factory.coordination", lambda: backend)
 
+    mode = {"value": "shared"}
+
     class _Repo:
         def get(self, artifact_id):
-            return {"id": "p1", "status": "draft", "data_mode": "shared"}
+            return {"id": "p1", "status": "draft", "data_mode": mode["value"]}
 
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo())
     queued = []
@@ -88,12 +90,17 @@ def test_handler_queues_a_successor_when_the_head_moved_under_the_run(monkeypatc
         def refresh_shared(self, pub, **_kw):
             return {"refreshed": False, "superseded": True, "head_moved_to": 4}
 
-        def enqueue_refresh(self, artifact_id, actor, **kw):
-            queued.append((artifact_id, actor, kw))
+        def enqueue_initial_run(self, artifact, actor, **kw):
+            if artifact.get("data_mode") != "shared":
+                return None
+            queued.append((artifact["id"], actor, kw))
 
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: _FakeLiveData())
     _run_artifacts_refresh({"artifact_id": "p1", "requested_by": "u1", "requested_by_principal": True})
     assert queued == [("p1", "u1", {"by_principal": True, "for_head": 4})]
+    mode["value"] = "viewer"
+    _run_artifacts_refresh({"artifact_id": "p1", "requested_by": "u1"})
+    assert len(queued) == 1
 
 
 def test_the_lease_covers_the_whole_sequential_query_budget(monkeypatch):
