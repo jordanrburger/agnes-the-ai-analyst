@@ -28,7 +28,6 @@ CI_EVENT = "merge_group"
 CI_PAGE_SIZE = 100
 CI_CHUNK = timedelta(days=1)
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
-CI_REQUIRED_JOB = "test"
 TEST_LINE_PATH = re.compile(r"^(tests/(?!snapshots/)|connectors/[^/]+/tests/)|^web/.+\.(test\.tsx?|spec\.ts)$")
 PRODUCTION_PATH = re.compile(r"^(src|app|cli|connectors|services|scripts|web/src)/")
 MUTATION_PROBE = "scripts/dev/mutation_probe.py"
@@ -295,7 +294,7 @@ def fetch_ci_runs(repo: Path, start_epoch: int, end_epoch: int) -> tuple[dict[in
 
 
 def required_job_failed(repo: Path, run_id: int) -> bool:
-    jq = f'.jobs[] | select(.name == "{CI_REQUIRED_JOB}") | .conclusion'
+    jq = '.jobs[] | select(.name == "test") | .conclusion'
     result = subprocess.run(
         [
             "gh",
