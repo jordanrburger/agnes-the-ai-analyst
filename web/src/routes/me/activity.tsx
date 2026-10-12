@@ -68,7 +68,7 @@ function MeActivityRoute() {
         title: 'Activity center',
         subtitle: summary.leaderboard
           ? 'Small habits, shared momentum: your progress, your team, and a little friendly competition.'
-          : `Small habits add up: how often you show up with ${bootstrap.instance.name}, what your sessions reach for, and what they cost.`,
+          : `Small habits add up: how often you show up with ${bootstrap.instance.brand_short || bootstrap.instance.brand}, what your sessions reach for, and what they cost.`,
       })}
       notes={activityNotes}
       sections={(summary) => activitySections(summary, context)}

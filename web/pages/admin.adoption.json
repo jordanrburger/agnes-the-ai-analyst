@@ -11,7 +11,21 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [
+      ".apg-timerange",
+      "#overview-title",
+      "#overview .detail-page__open-actions",
+      ".obs-kpi-label",
+      ".kpi-tile__label",
+      ".adopt-section-head .hint",
+      ".pattern-section__meta",
+      "#adopt-charts",
+      "#trends .detail-page__open-body",
+      "#userSearch",
+      "#users-body .obs-empty",
+      "#users [data-state-kind=\"empty\"]"
+    ],
+    "reason": "The time range is a ds.dropdown labelled 'Time range' on the twin and a design-system Select in the overview head in React. KPI labels are uppercased by CSS on the twin. Section hints are page copy on the twin and pattern meta in React. The trend charts are hand-drawn SVG with their own captions on the twin and design-system charts in React. With no users the twin still shows its search box and an empty row; React shows only the empty state (D24)."
   },
   "mirror": {
     "legacy_route": "/_legacy/admin/adoption",
