@@ -60,6 +60,7 @@ def test_approving_a_create_writes_an_item_and_closes_the_proposal(store):
     assert result["proposal"]["status"] == "applied"
     assert result["proposal"]["decided_by"] == "admin1"
     assert items.count() == 1
+    assert result["proposal"]["payload"]["edited_fields"] == []
 
 
 def test_edits_are_applied_and_recorded_on_the_proposal(store):
@@ -76,6 +77,7 @@ def test_edits_are_applied_and_recorded_on_the_proposal(store):
     assert result["item"]["statement"] == "Bench is the is_bench flag on assignments."
     assert result["item"]["domain_ids"] == ["md_data"]
     assert result["proposal"]["payload"]["statement"] == "Bench is the is_bench flag on assignments."
+    assert result["proposal"]["payload"]["edited_fields"] == ["domain_ids", "statement"]
 
 
 def test_an_update_adds_a_revision(store):

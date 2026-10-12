@@ -3091,9 +3091,24 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/items": "memory item store for reviewers, CLI-reachable (agnes admin memory items); never MCP",
     "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
     "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
+    "/api/memory/items/{item_id}/usage": "a reviewer reads which conversations used an item; CLI only, never MCP",
     "/api/memory/checks": "agents never run or read memory checks (spec §7)",
     "/api/memory/checks/{check_id}": "agents never run or read memory checks (spec §7)",
     "/api/memory/proposals/{proposal_id}/evaluations": "agents never run or read memory checks (spec §7)",
+    "/api/memory/open-questions": (
+        "admin reads open knowledge questions grouped from memory signals; CLI only "
+        "(agnes admin memory questions list), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/open-questions/{question_id}/answer": (
+        "admin answers an open knowledge question as a memory signal; CLI only, never MCP (spec §7)"
+    ),
+    "/api/memory/open-questions/{question_id}/dismissal": (
+        "admin dismisses or reopens an open knowledge question; CLI only, never MCP (spec §7)"
+    ),
+    "/api/memory/proposals/{proposal_id}/retargeting": (
+        "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "
+        "never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/received": (
         "a person's own memory delivery, CLI-reachable (agnes memory items list) but deliberately not MCP-exposed: "
         "dismissing or reporting an item is a person's judgement, never an agent's"
