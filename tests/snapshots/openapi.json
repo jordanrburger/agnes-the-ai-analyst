@@ -131,6 +131,269 @@
         "title": "AccessCallResponse",
         "type": "object"
       },
+      "AccessDriveStatus": {
+        "properties": {
+          "acl_gap_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acl Gap Since"
+          },
+          "acl_read_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acl Read At"
+          },
+          "acl_sets": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Acl Sets",
+            "type": "object"
+          },
+          "binding_version": {
+            "title": "Binding Version",
+            "type": "integer"
+          },
+          "bindings": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Bindings",
+            "type": "object"
+          },
+          "completed_gen": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed Gen"
+          },
+          "content_completed_gen": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Completed Gen"
+          },
+          "content_read_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Read At"
+          },
+          "content_synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Synced At"
+          },
+          "delta_status": {
+            "title": "Delta Status",
+            "type": "string"
+          },
+          "delta_synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Synced At"
+          },
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "fresh": {
+            "title": "Fresh",
+            "type": "boolean"
+          },
+          "managed": {
+            "title": "Managed",
+            "type": "boolean"
+          },
+          "reconciled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled At"
+          },
+          "requested_gen": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Gen"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "walk_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Walk Error"
+          },
+          "walk_finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Walk Finished At"
+          },
+          "walk_started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Walk Started At"
+          },
+          "walk_stats": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Walk Stats"
+          },
+          "web_url": {
+            "title": "Web Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "drive_id",
+          "site_id",
+          "web_url",
+          "delta_status",
+          "delta_synced_at",
+          "walk_started_at",
+          "walk_finished_at",
+          "walk_error",
+          "walk_stats",
+          "binding_version",
+          "requested_gen",
+          "completed_gen",
+          "content_completed_gen",
+          "acl_read_at",
+          "content_synced_at",
+          "content_read_at",
+          "acl_gap_since",
+          "reconciled_at",
+          "managed",
+          "fresh",
+          "acl_sets",
+          "bindings"
+        ],
+        "title": "AccessDriveStatus",
+        "type": "object"
+      },
+      "AccessEntryCounts": {
+        "properties": {
+          "hidden_membership_entries": {
+            "title": "Hidden Membership Entries",
+            "type": "integer"
+          },
+          "ignored_entries": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "title": "Ignored Entries",
+            "type": "object"
+          },
+          "ignored_total": {
+            "title": "Ignored Total",
+            "type": "integer"
+          },
+          "redeemed_link_files": {
+            "title": "Redeemed Link Files",
+            "type": "integer"
+          },
+          "redeemed_link_redeemers": {
+            "title": "Redeemed Link Redeemers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ignored_entries",
+          "hidden_membership_entries",
+          "ignored_total",
+          "redeemed_link_files",
+          "redeemed_link_redeemers"
+        ],
+        "title": "AccessEntryCounts",
+        "type": "object"
+      },
       "AccessGenerationView": {
         "properties": {
           "activated_at": {
@@ -281,6 +544,34 @@
           "accesses"
         ],
         "title": "AccessList",
+        "type": "object"
+      },
+      "AccessReadiness": {
+        "properties": {
+          "drives_fresh": {
+            "title": "Drives Fresh",
+            "type": "boolean"
+          },
+          "drives_walked": {
+            "title": "Drives Walked",
+            "type": "boolean"
+          },
+          "origin_classification_pending": {
+            "title": "Origin Classification Pending",
+            "type": "integer"
+          },
+          "unbound_sharepoint_files": {
+            "title": "Unbound Sharepoint Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "origin_classification_pending",
+          "drives_walked",
+          "drives_fresh",
+          "unbound_sharepoint_files"
+        ],
+        "title": "AccessReadiness",
         "type": "object"
       },
       "AccessRequestCreate": {
@@ -616,6 +907,99 @@
         "title": "AccessSharing",
         "type": "object"
       },
+      "AccessSitePolicy": {
+        "properties": {
+          "fetched_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At"
+          },
+          "levels_without_open_items": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Levels Without Open Items"
+          },
+          "role_definitions_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Definitions Status"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "web_url": {
+            "title": "Web Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site_id",
+          "web_url",
+          "status",
+          "fetched_at",
+          "role_definitions_status",
+          "levels_without_open_items"
+        ],
+        "title": "AccessSitePolicy",
+        "type": "object"
+      },
+      "AccessSubscription": {
+        "properties": {
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "security": {
+            "title": "Security",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "drive_id",
+          "expires_at",
+          "security"
+        ],
+        "title": "AccessSubscription",
+        "type": "object"
+      },
       "AccessTestCallBody": {
         "properties": {
           "arguments": {
@@ -650,6 +1034,24 @@
           "text"
         ],
         "title": "AccessToolResult",
+        "type": "object"
+      },
+      "AccessUnboundFiles": {
+        "properties": {
+          "unanchored": {
+            "title": "Unanchored",
+            "type": "integer"
+          },
+          "unbound": {
+            "title": "Unbound",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unbound",
+          "unanchored"
+        ],
+        "title": "AccessUnboundFiles",
         "type": "object"
       },
       "AccessUsageList": {
@@ -17403,6 +17805,76 @@
         "title": "ConfirmScopeBody",
         "type": "object"
       },
+      "ConnectionAccessStatus": {
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "drives": {
+            "items": {
+              "$ref": "#/components/schemas/AccessDriveStatus"
+            },
+            "title": "Drives",
+            "type": "array"
+          },
+          "entries": {
+            "$ref": "#/components/schemas/AccessEntryCounts"
+          },
+          "max_age_hours": {
+            "title": "Max Age Hours",
+            "type": "integer"
+          },
+          "membership_snapshots": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Membership Snapshots",
+            "type": "object"
+          },
+          "readiness": {
+            "$ref": "#/components/schemas/AccessReadiness"
+          },
+          "site_groups": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Site Groups",
+            "type": "object"
+          },
+          "sites": {
+            "items": {
+              "$ref": "#/components/schemas/AccessSitePolicy"
+            },
+            "title": "Sites",
+            "type": "array"
+          },
+          "subscriptions": {
+            "items": {
+              "$ref": "#/components/schemas/AccessSubscription"
+            },
+            "title": "Subscriptions",
+            "type": "array"
+          },
+          "unbound_sharepoint_files": {
+            "$ref": "#/components/schemas/AccessUnboundFiles"
+          }
+        },
+        "required": [
+          "connection_id",
+          "max_age_hours",
+          "drives",
+          "subscriptions",
+          "entries",
+          "site_groups",
+          "sites",
+          "membership_snapshots",
+          "unbound_sharepoint_files",
+          "readiness"
+        ],
+        "title": "ConnectionAccessStatus",
+        "type": "object"
+      },
       "ConnectionIssueOut": {
         "description": "A per-user connection a schedule's agent reaches that would not pass\n`enforce_per_user_credential` right now, and the card that fixes it.",
         "properties": {
@@ -17684,6 +18156,81 @@
           }
         },
         "title": "ConnectorsParamsResponse",
+        "type": "object"
+      },
+      "ConsentCheckReport": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ConsentCheckResult"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "drive_id",
+          "checks"
+        ],
+        "title": "ConsentCheckReport",
+        "type": "object"
+      },
+      "ConsentCheckResult": {
+        "properties": {
+          "check": {
+            "title": "Check",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "check",
+          "ok",
+          "status",
+          "detail"
+        ],
+        "title": "ConsentCheckResult",
         "type": "object"
       },
       "ConsolidateCollectionsBody": {
@@ -35170,6 +35717,31 @@
         "title": "MemberResponse",
         "type": "object"
       },
+      "MembershipRefreshStarted": {
+        "properties": {
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          }
+        },
+        "required": [
+          "job_id",
+          "deduped"
+        ],
+        "title": "MembershipRefreshStarted",
+        "type": "object"
+      },
       "MemoryActionRequest": {
         "properties": {
           "action": {
@@ -41543,6 +42115,99 @@
           "user_id"
         ],
         "title": "PerUserSecretCoverage",
+        "type": "object"
+      },
+      "PermissionRefreshJob": {
+        "properties": {
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          }
+        },
+        "required": [
+          "drive_id",
+          "job_id",
+          "deduped"
+        ],
+        "title": "PermissionRefreshJob",
+        "type": "object"
+      },
+      "PermissionRefreshStarted": {
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/PermissionRefreshJob"
+            },
+            "title": "Jobs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs"
+        ],
+        "title": "PermissionRefreshStarted",
+        "type": "object"
+      },
+      "PermissionWalkJob": {
+        "properties": {
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "drive_id",
+          "job_id",
+          "deduped"
+        ],
+        "title": "PermissionWalkJob",
+        "type": "object"
+      },
+      "PermissionWalkStarted": {
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/PermissionWalkJob"
+            },
+            "title": "Jobs",
+            "type": "array"
+          },
+          "sites_without_drives": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sites Without Drives",
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs",
+          "sites_without_drives"
+        ],
+        "title": "PermissionWalkStarted",
         "type": "object"
       },
       "PersonRef": {
@@ -62688,6 +63353,24 @@
           "url"
         ],
         "title": "WebhookCreate",
+        "type": "object"
+      },
+      "WebhookSecretStatus": {
+        "properties": {
+          "has_secret": {
+            "title": "Has Secret",
+            "type": "boolean"
+          },
+          "in_vault": {
+            "title": "In Vault",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_secret",
+          "in_vault"
+        ],
+        "title": "WebhookSecretStatus",
         "type": "object"
       },
       "WebhookTestUrl": {
@@ -89497,9 +90180,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Connection Access Status Api Admin Sharepoint Connections  Connection Id  Access Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConnectionAccessStatus"
                 }
               }
             },
@@ -89564,9 +90245,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Refresh Permissions Now Api Admin Sharepoint Connections  Connection Id  Access Acl Refresh Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PermissionRefreshStarted"
                 }
               }
             },
@@ -89631,9 +90310,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Check Consent Api Admin Sharepoint Connections  Connection Id  Access Consent Check Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConsentCheckReport"
                 }
               }
             },
@@ -89698,9 +90375,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Refresh Memberships Now Api Admin Sharepoint Connections  Connection Id  Access Membership Refresh Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/MembershipRefreshStarted"
                 }
               }
             },
@@ -89765,9 +90440,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Start Permission Walk Api Admin Sharepoint Connections  Connection Id  Access Walk Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PermissionWalkStarted"
                 }
               }
             },
@@ -92867,9 +93540,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Webhook Secret Status Api Admin Sharepoint Connections  Connection Id  Webhook Secret Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/WebhookSecretStatus"
                 }
               }
             },
