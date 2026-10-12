@@ -42,13 +42,26 @@ def check_schedule() -> str:
         return f"daily {DEFAULT_CHECK_TIME}"
 
 
+def _scheduler_last_run() -> str | None:
+    import json
+    import os
+    from pathlib import Path
+
+    marker = Path(os.environ.get("DATA_DIR", "/data")) / "state" / "scheduler_last_run.json"
+    try:
+        value = json.loads(marker.read_text()).get(JOB_KIND)
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, str) and value else None
+
+
 def next_scheduled_sweep(query_id: str, now: datetime) -> datetime | None:
     from src.repositories import certified_queries_repo
     from src.scheduler import next_due_at
 
     if query_id not in certified_queries_repo().in_use_query_ids():
         return None
-    return next_due_at(check_schedule(), _aware(now).isoformat(), now=_aware(now))
+    return next_due_at(check_schedule(), _scheduler_last_run(), now=_aware(now))
 
 
 @dataclass(frozen=True)

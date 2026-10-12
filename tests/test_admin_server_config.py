@@ -667,6 +667,25 @@ class TestPostServerConfigCertifiedQueriesCheckTime:
         assert resp.status_code == 422, resp.text
         assert not (tmp_path / "state" / "instance.yaml").exists()
 
+    def test_a_moved_schedule_shows_the_catch_up_run_as_due_now(self, tmp_path, monkeypatch):
+        import json
+        from datetime import UTC, datetime
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True)
+        (tmp_path / "state" / "scheduler_last_run.json").write_text(
+            json.dumps({"certified-queries-check": "2026-10-12T02:30:00+00:00"})
+        )
+        monkeypatch.setattr(
+            "src.repositories.certified_queries_repo",
+            lambda: type("R", (), {"in_use_query_ids": lambda self: ["q1"]})(),
+        )
+        monkeypatch.setattr("app.instance_config.get_value", lambda *a, **k: "04:15")
+        from src.semantic.certified_query_checks import next_scheduled_sweep
+
+        now = datetime(2026, 10, 12, 10, 0, tzinfo=UTC)
+        assert next_scheduled_sweep("q1", now) == now
+
     def test_the_default_applies_when_unset(self, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         from src.semantic.certified_query_checks import check_schedule

@@ -587,6 +587,16 @@ FIELDS: dict[str, _Field] = {
         "healthy before answering, 0 to 120 seconds. Zero means do not "
         "wait.",
     },
+    "certified_queries.check_time": {
+        "label": "Certified query check time",
+        "area": "knowledge",
+        "group": "Certified queries",
+        "tier": "advanced",
+        "help": "Time of day (HH:MM, UTC) when the daily sweep re-runs every certified query an "
+        "artifact uses. Only a daily time is accepted. Moving it later can leave a check "
+        "overdue until the sweep next runs.",
+        "control": "text",
+    },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
         "area": "privacy",
