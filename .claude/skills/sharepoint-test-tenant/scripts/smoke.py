@@ -40,8 +40,12 @@ def main() -> None:
     secrets = Path(os.environ.get("SECRETS_DIR", Path.home() / ".local/share/agnes-sharepoint" / tenant))
     env = dict(line.split("=", 1) for line in (secrets / "apps.env").read_text().splitlines() if "=" in line)
     host, site_name = os.environ["SP_HOST"], os.environ["SP_SITE"]
-    loader = httpx.Client(headers={"Authorization": f"Bearer {token(tenant, secrets, env, 'LOADER', 'sp-loader')}"}, timeout=30)
-    crawler = httpx.Client(headers={"Authorization": f"Bearer {token(tenant, secrets, env, 'CRAWLER', 'sp-crawler')}"}, timeout=30)
+    loader = httpx.Client(
+        headers={"Authorization": f"Bearer {token(tenant, secrets, env, 'LOADER', 'sp-loader')}"}, timeout=30
+    )
+    crawler = httpx.Client(
+        headers={"Authorization": f"Bearer {token(tenant, secrets, env, 'CRAWLER', 'sp-crawler')}"}, timeout=30
+    )
     site = check("crawler GET site", crawler.get(f"{G}/sites/{host}:/sites/{site_name}"), 200).json()
     drives = check("crawler GET drives", crawler.get(f"{G}/sites/{site['id']}/drives"), 200).json()["value"]
     drive = drives[0]["id"]
