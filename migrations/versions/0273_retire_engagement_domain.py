@@ -30,6 +30,10 @@ def upgrade() -> None:
               AND slug = 'engagement-scoped'
               AND name = 'Engagement-Scoped'
               AND description IS NULL
+              AND icon = '🔒'
+              AND color = '#fee2e2'
+              AND cover_image_url IS NULL
+              AND status = 'prod'
               AND NOT EXISTS (SELECT 1 FROM memory_item_domains WHERE domain_id = :id)
               AND NOT EXISTS (SELECT 1 FROM memory_item_revisions WHERE domain_ids ? :id)
               AND NOT EXISTS (SELECT 1 FROM improvement_proposals WHERE payload -> 'domain_ids' ? :id)

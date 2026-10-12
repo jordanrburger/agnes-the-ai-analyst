@@ -64,3 +64,15 @@ def test_a_granted_domain_is_kept(pg_engine):
         )
     command.upgrade(cfg, _THIS)
     assert not _deleted(pg_engine)
+
+
+def test_a_domain_with_only_its_icon_changed_is_kept(pg_engine):
+    from alembic import command
+
+    cfg = _cfg(str(pg_engine.url))
+    command.upgrade(cfg, _PREV)
+    with pg_engine.begin() as conn:
+        _seed_domain(conn)
+        conn.execute(sa.text("UPDATE memory_domains SET icon = '🤝' WHERE id = 'md_engagement_scoped'"))
+    command.upgrade(cfg, _THIS)
+    assert not _deleted(pg_engine)
