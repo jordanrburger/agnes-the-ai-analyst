@@ -524,7 +524,7 @@
     "tests/test_tour_journey_flags.py": 1,
     "tests/test_tour_popover_responsive.py": 1,
     "tests/test_ui_layout_theme.py": 4,
-    "tests/test_upload_api.py": 3,
+    "tests/test_upload_api.py": 2,
     "tests/test_usage_ask.py": 1,
     "tests/test_user_create_domain_warning.py": 1,
     "tests/test_user_management.py": 1,

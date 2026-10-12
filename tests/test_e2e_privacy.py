@@ -88,7 +88,7 @@ def _uploaded_session_names(calls) -> list[str]:
 
 def _make_jsonl(workspace, name):
     p = workspace / name
-    p.write_text("{}\n", encoding="utf-8")
+    p.write_text('{"type":"user"}\n', encoding="utf-8")
     return p
 
 
