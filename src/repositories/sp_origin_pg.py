@@ -21,6 +21,14 @@ _SHAREPOINT_CHILDREN = (
 _SCOPE_COLLECTION_FILES = (
     "SELECT cf.id FROM corpus_files cf WHERE cf.sp_origin = 'non_sharepoint' AND cf.corpus_id = ANY(:scope_collections)"
 )
+_UNANCHORED_IN_SHAREPOINT_COLLECTION = (
+    "SELECT cf.id FROM corpus_files cf "
+    "WHERE cf.sp_origin = 'non_sharepoint' "
+    "AND NOT EXISTS (SELECT 1 FROM corpus_file_sources s WHERE s.corpus_file_id = cf.id) "
+    "AND EXISTS (SELECT 1 FROM corpus_files o WHERE o.corpus_id = cf.corpus_id AND ("
+    "o.sp_origin = 'sharepoint' OR EXISTS (SELECT 1 FROM corpus_file_sources os "
+    "WHERE os.corpus_file_id = o.id AND os.source_stable_id LIKE 'graph:%')))"
+)
 
 
 class SpOriginPgRepository:
@@ -33,13 +41,16 @@ class SpOriginPgRepository:
     def classify_scope_collection_files(self, limit: int) -> int:
         return self._classify(_SCOPE_COLLECTION_FILES, limit, {"scope_collections": self._scope_collection_ids()})
 
+    def classify_unanchored_in_sharepoint_collections(self, limit: int) -> int:
+        return self._classify(_UNANCHORED_IN_SHAREPOINT_COLLECTION, limit)
+
     def classify_sharepoint_children(self, limit: int) -> int:
         return self._classify(_SHAREPOINT_CHILDREN, limit)
 
     def pending_count(self) -> int:
         sql = sa.text(
             f"SELECT count(*) FROM (({_GRAPH_ANCHORED}) UNION ({_SCOPE_COLLECTION_FILES})"
-            f" UNION ({_SHAREPOINT_CHILDREN})) AS pending"
+            f" UNION ({_UNANCHORED_IN_SHAREPOINT_COLLECTION}) UNION ({_SHAREPOINT_CHILDREN})) AS pending"
         )
         with self._engine.connect() as conn:
             return int(conn.execute(sql, {"scope_collections": self._scope_collection_ids()}).scalar_one())

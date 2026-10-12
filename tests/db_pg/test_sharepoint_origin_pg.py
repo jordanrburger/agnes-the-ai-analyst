@@ -132,10 +132,7 @@ def test_job_classifies_nested_children_of_sharepoint_archive(repos):
         parent_file_id=archive,
         sp_origin="sharepoint",
     )
-    from app.worker.registry import Deferred
-
-    assert isinstance(_run_job(), Deferred)
-    assert _run_job() == {"status": "ok", "classified": 1}
+    assert _run_job() == {"status": "ok", "classified": 2}
     assert _run_job() == {"status": "ok", "classified": 0}
     assert _origin(repos, child) == "sharepoint"
     assert _origin(repos, grandchild) == "sharepoint"
@@ -182,3 +179,17 @@ def test_job_does_nothing_in_collection_mode_unless_requested(repos):
     result = run_sharepoint_origin_classify({})
     assert result["status"] == "skipped"
     assert _origin(repos, spoofed) == "non_sharepoint"
+
+
+def test_job_classifies_unanchored_files_of_a_collection_that_once_held_sharepoint_content(repos):
+    cf = repos.corpus_files_repo()
+    _upsert(repos, path="a.md", stable_id="graph:1", sha256="s1", sp_origin="sharepoint")
+    old = cf.add(corpus_id=CORPUS_ID, filename="old", sha256="o1", file_type="md", size_bytes=1, storage_path=None)
+    elsewhere = cf.add(
+        corpus_id=OTHER_CORPUS_ID, filename="up", sha256="u1", file_type="md", size_bytes=1, storage_path=None
+    )
+    anchored_upload = _upsert(repos, path="m.md", stable_id="manual:1", sha256="s2", corpus_id=OTHER_CORPUS_ID)
+    assert _run_job() == {"status": "ok", "classified": 1}
+    assert _origin(repos, old) == "sharepoint"
+    assert _origin(repos, elsewhere) == "non_sharepoint"
+    assert _origin(repos, anchored_upload) == "non_sharepoint"
