@@ -76,8 +76,7 @@ Three jobs only: principals, readable sets, the SQL fragments. The cache is task
   contributing site-group snapshot (derived freshness = minimum).
 - `readable_sp_sets(user_id, *, now) -> ReadableSets(set_ids: tuple[int, ...], digest: str, expires_at)`: the
   sets-first form of design §3.6: `sp_acl_sets s ⋈ sp_drives d`, `s.status='ok'`, `now - s.fetched_at <= max_age`,
-  `d.delta_synced_at IS NOT NULL AND now - d.delta_synced_at <= max_age` (the last **completed** walk decides,
-  whatever `delta_status` is now; deviation 9), `EXISTS` a principal of the set's current `version` among the
+  `d.delta_status = 'ok' AND now - d.delta_synced_at <= max_age` (slice 5's contract; deviation 9), `EXISTS` a principal of the set's current `version` among the
   effective principals (bound as two arrays, `unnest`), and the site passes `site_condition_sql()` (task 6).
   `expires_at` = minimum of the principals' expiry and every included set's and drive's freshness end.
 - `file_readable_sql(file_col, sets) -> Sql` and `row_file_readable_sql(file_id_col, sets) -> Sql`: the only
@@ -276,9 +275,12 @@ B, C granted to `Everyone` (deviation 1); one non-SharePoint upload.
 7. **Latency measured at mirror-a shape (2.9 M chunks), not 12.7 M**: the production-scale database was dropped
    (13 GB); the programme plan already re-measures on the customer's data before the switch.
 8. **`agnes pull` / `knowledge.duckdb`** stay as today (slice 6a), so H7 there is not in this slice.
-9. **Drive freshness is the last completed walk** (`delta_synced_at` within `max_age`), not `delta_status = 'ok'` as
-   design §3.6's SQL says: with `'ok'` a running walk (`running`) or one failed walk (`failed`) would hide the whole
-   drive, which contradicts v7's "a failed refresh attempt alone does not empty the set". Slice 5 should keep it so.
+9. **Drive freshness (contract from slice 5, sp-acl-impl-lead 2026-10-12):** `d.delta_status = 'ok' AND now -
+   d.delta_synced_at <= max_age`, exactly these two columns. `delta_status` is written only by a committed walk
+   (`never` → `ok`). Slice 2 as built still writes `running` in `acquire_drive_lease` (`sharepoint_acl_pg.py:75`) and
+   `failed` in `fail_walk` (`:112`), which would hide a drive during every re-walk and after a failed one; the writer
+   change is owned outside this slice (asked of sp-acl-impl-lead). The task 1 test keeps the "walk running / failed
+   re-walk stays readable" case as the check of the contract.
 10. **D13 lives in `ReadScope.accessible_collection_ids`**, not in a helper called at each list surface; the
     collection detail routes get a read-only dependency so write paths are untouched.
 
