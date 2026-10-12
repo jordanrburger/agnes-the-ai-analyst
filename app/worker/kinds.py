@@ -164,9 +164,6 @@ distribution mirror, and the api-role write conversions) map onto:
   makes an accidental/scheduled claim on an instance that hasn't turned the
   feature on harmless, identical to ``ducklake-maintenance``'s and
   ``corpus-extraction``'s no-op postures above.
-- ``sharepoint-subtree-sweep`` (LIGHT) — retired: the handler is a no-op
-  that returns ``{"skipped": "subtree_sweep_retired"}``, so a job already
-  queued before the upgrade finishes without touching any scope.
 - ``sharepoint-facts-extraction`` (EXTRACTION — shares ``corpus-extraction``'s
   lane) — run one fact-extraction pass over a connection's ALREADY-INDEXED
   corpus, without a crawl. Before this kind existed, ``maybe_run_after_crawl``

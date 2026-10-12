@@ -88,11 +88,6 @@ Thirteen surfaces:
     reasons applied before calling a gap unexplained. CLI counterpart to
     ``GET /api/admin/sharepoint/connections/{connection_id}/extraction/
     completeness``.
-  - ``scope set-mode`` — flip ``access_mode`` on many of a connection's
-    EXISTING scopes in one call (``--scope`` repeatable or ``--all``) — the
-    fast path for turning ACL mirroring off across a site split across
-    hundreds of bulk-added scopes (mirrored mode is retired for new scopes). CLI counterpart to
-    ``PATCH /api/admin/sharepoint/connections/{connection_id}/scopes/bulk``.
   - ``acl map-site-group`` — map (or ``--unmap``) ONE SharePoint site group
     (Owners/Members/Visitors, or custom — not enumerable through the
     app-only Graph surface this connector uses) to one or more Agnes
