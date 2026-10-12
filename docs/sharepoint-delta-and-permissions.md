@@ -564,7 +564,7 @@ It gives detail (which item, which group, which role definition) that delta lack
 - E03-E13 (content, delta options, lag, scale, 410, ids) are as in the first version and are still valid.
 - New this round: the permission catalogue P01-P58, E21/E22b/E23/E24/E31/E32/E33 (group site, Sites.Selected and gaps, library level, the Read.All 410 cause, owner claim, membership cache), the webhook run E30, and the Graph-only rerun E06 with cleanup.
 - Tenant findings: device-code sign-in is blocked by security defaults (AADSTS530035); B2B invitations were refused on day 1 and accepted on day 2 (§2.8).
-- 2026-10-12, round 4 (§12): Sites.Selected for document-level access. SharePoint-API Sites.Selected per site role (E-H), Graph R1 at Selected-`read` (E-I), one site grant for Graph and SharePoint REST (E-J, E-K), checked against Microsoft's documentation; Graph application permissions for membership reads (E-L).
+- 2026-10-12, round 4 (§12): Sites.Selected for document-level access. SharePoint-API Sites.Selected per site role (E-H), Graph R1 at Selected-`read` (E-I), one site grant for Graph and SharePoint REST (E-J, E-K), checked against Microsoft's documentation; Graph application permissions for membership reads (E-L), User.Read.All alone for a user-side snapshot (E-M).
 
 ## 10. Addendum, round 2: E-A..E-E (FullControl vs Read.All), 2026-10-02 12:41-13:08 UTC
 
@@ -913,6 +913,29 @@ read from each token. Re-run: `deltalab probe membership_perms` in keboola/agnes
   ids are complete and correct, the properties are silently trimmed. `[OBSERVED EL]`
 - `ownedObjects` was empty for this user, so its completeness is not tested. `[OBSERVED EL]`
 - A newly added consent reached the token within about 1 minute for an existing app. `[OBSERVED EL]`
+
+### 12.4 E-M: is User.Read.All alone enough for a user-side membership snapshot? 2026-10-12 09:00 UTC
+
+Read-only comparison of `research-delta-spboth` (token roles exactly Graph `Sites.Selected` +
+`User.Read.All`) with `research-delta-lab` (reference: Group.Read.All, GroupMember.Read.All,
+User.Read.All, …). `research-delta-u3` owns the M365 group research-delta-m365 and, for this test, the
+security group research-delta-sec3; `research-delta-u1` is in sec1, and sec1 is in sec-outer. Re-run:
+`deltalab probe user_side_snapshot` in keboola/agnes-sharepoint-corpus.
+
+| User / call | reference | User.Read.All only |
+|---|---|---|
+| u3 `ownedObjects` (+ `/microsoft.graph.group`) | 200, 2: research-delta-m365 (M365), research-delta-sec3 (security) | 200, 2, same ids, no displayName |
+| u3 `transitiveMemberOf` (+ cast) | 200, 2 (both M365) | 200, 2, same ids, no displayName |
+| u1 `ownedObjects` | 200, 0 | 200, 0 |
+| u1 `transitiveMemberOf` (+ cast) | 200, 5: two M365, dynamic, sec1, sec-outer (nested) | 200, 5, same ids, no displayName |
+| `accountEnabled` (u1, u3) | 200 | 200 |
+
+- With User.Read.All alone, `ownedObjects` lists owned M365 and security groups and `transitiveMemberOf`
+  lists M365, dynamic, direct and NESTED security groups, all with the same ids as the reference; only the
+  group properties (displayName) are trimmed. `[OBSERVED EM]`
+- So User.Read.All alone is enough for a user-side snapshot that needs ids only. `[OBSERVED EM]`
+- Side effect: a group's last owner cannot be removed (CLI and Graph 400), so u3 stays owner of sec3
+  until the research cleanup deletes the group. `[OBSERVED EM]`
 
 ## Appendix: independent validation (main session)
 
