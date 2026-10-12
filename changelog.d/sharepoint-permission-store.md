@@ -18,3 +18,10 @@
   `sso_identity_conflict` instead of silently replacing the link; an admin relinks it. Moving the SSO sign-in to
   another tenant therefore needs a relink of every person who signed in before. Moving it to another protocol (for
   example from Okta to Entra) still replaces the link at the next sign-in.
+
+### Internal
+- Alembic revision `0280_sharepoint_permission_store` (Postgres only) adds eleven empty tables: `sp_drives`,
+  `sp_acl_sets`, `sp_acl_set_principals`, `sp_acl_entry_exclusions`, `sp_file_bindings`, `sp_site_policies`,
+  `sp_site_policy_principals`, `sp_membership_snapshots`, `sp_membership_snapshot_members`,
+  `sp_site_group_snapshots`, `sp_site_group_snapshot_members`. New job kinds `sp-acl-walk` and
+  `sp-membership-refresh` (light lane); neither runs until an admin starts a walk.
