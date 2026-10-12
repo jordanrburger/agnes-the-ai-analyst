@@ -154,9 +154,11 @@ reports both:
 A table whose M text builds data in memory (`List.Dates`, `#table`,
 `Table.FromRows`), reads a file, or navigates with a step the parser does not
 know is reported with `source_tables: []` and its raw `sources` kept in the
-JSON for a person to read. The regexes are linear-time over the M text — no
-nested quantifiers over overlapping classes — so a hostile expression cannot
-stall the run.
+JSON for a person to read. The M and DAX text is read by single-pass
+tokenizers (possessive quantifiers, no backtracking regex over the whole
+expression), so a hostile expression from the tenant cannot stall the run;
+`tests/test_pbi_access_inventory.py` feeds it twenty-thousand-character
+pathological inputs.
 
 ## 3. App audiences: not exposed
 
@@ -190,7 +192,7 @@ groups assigned to each.** Checked on 2026-10-12:
   service, one app at a time
   ([publish a workspace app](https://learn.microsoft.com/en-us/power-bi/collaborate-share/service-create-distribute-apps#create-and-manage-multiple-audiences)).
 
-The instrument therefore writes `"audiences": "not_exposed_by_api"` on every
+The instrument therefore writes `"app_audiences": "not_exposed_by_api"` on every
 app and carries the closest substitute: the app's users with their
 `access_right` and `principal_type`, the per-report users from the scan
 (`reports[].users[]`, the same data as
@@ -273,10 +275,14 @@ scripts/pbi_access_inventory.py --workspaces all --json inventory.json
   polled every 20 s (`--poll-interval`); a tenant that would need more than
   450 scan calls is refused with a request to split the run across hours.
 - `--redact` (default) replaces every user email, display name and group
-  name with `h:<sha256 prefix>` and strips email literals out of DAX
-  filters, keeping object ids (`graph_id`, `member_id`) and all structural
-  names (workspaces, datasets, tables, roles). `--no-redact` keeps principals
-  in clear text, for a bundle that stays with the client.
+  name with `h:<hmac prefix>` keyed by a random per-run key that is kept
+  nowhere, and strips email literals out of DAX filters; object ids
+  (`graph_id`, a member's `id`) and all structural names (workspaces,
+  datasets, tables, roles) stay. The result is pseudonymous within one run
+  — the same group gets the same `h:` value across roles and apps, so it
+  can be correlated — and unlinkable across runs; it is not a substitute for
+  keeping the bundle with the client. `--no-redact` keeps principals in
+  clear text, for a bundle that stays with the client.
 - `--raw-out raw.json` saves the unredacted API payloads next to the report;
   `--from-raw raw.json` rebuilds the inventory from them with no network
   call. Run once with `--no-redact --raw-out` on the client's side, hand the
@@ -287,7 +293,16 @@ scripts/pbi_access_inventory.py --workspaces all --json inventory.json
 - Sovereign clouds: `--authority` and `--api-base` (both must be `https://`).
 
 Exit codes: `0` the inventory ran, `2` it could not (missing credentials, a
-refused token — usually step 2 or 5 of the runbook — or a failed scan).
+refused token — usually step 2 or 5 of the runbook — a failed scan, or a
+scan batch still running after `--scan-timeout`, default 30 minutes).
+
+The instrument never runs on an Agnes instance and reaches no Agnes
+endpoint: the Microsoft hosts it talks to (`login.microsoftonline.com`,
+`api.powerbi.com`) are the client's own identity and BI tenant, reached from
+the operator's machine, so they are not an instance egress and have no row
+in the on-prem egress inventory. The `PBI_*` variables are how the
+operator's shell hands the credential to a one-shot process; they are not
+instance configuration and never reach `instance.yaml` or the vault.
 
 ## 6. Reading the output
 
@@ -317,7 +332,7 @@ FILTER PATTERNS: 4 distinct (table/column names kept), 3 shapes (names abstracte
 - `workspaces[].datasets[]` carries, per dataset, `reports`, `apps`,
   `datasources`, `tables[].source_tables`, `roles[].members`,
   `roles[].table_filters[].pattern_id` and `users`; `apps[]` carries
-  `users`, `users_status` and `audiences: not_exposed_by_api`;
+  `users`, `users_status` and `app_audiences: not_exposed_by_api`;
   `summary.datasets_without_schema` lists the datasets the scan could not
   describe, by reason.
 

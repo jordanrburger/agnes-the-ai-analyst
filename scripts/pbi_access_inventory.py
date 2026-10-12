@@ -18,7 +18,7 @@ filter-pattern summary: DAX filters normalised (whitespace and casing folded,
 literals abstracted, table and column names kept) and grouped, with the count
 and the datasets/roles each pattern covers. App audiences are not exposed by
 any Power BI or Fabric REST API; the report marks them
-``audiences: not_exposed_by_api`` and carries the closest substitute, the
+``app_audiences: not_exposed_by_api`` and carries the closest substitute, the
 app's users with their access rights.
 
 Read-only by construction: the only calls are GET requests and the
@@ -44,9 +44,11 @@ from __future__ import annotations
 import argparse
 import getpass
 import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import sys
 import time
 import urllib.error
@@ -66,6 +68,7 @@ SCAN_BATCH_MAX = 100
 SCAN_CALLS_PER_HOUR = 500
 APP_CALLS_PER_HOUR = 200
 APP_USERS_DEFAULT_LIMIT = 150
+SCAN_TIMEOUT_SECONDS = 1800.0
 SCAN_PARAMS = {
     "lineage": "True",
     "datasourceDetails": "True",
@@ -78,30 +81,29 @@ AUDIENCES_NOT_EXPOSED = "not_exposed_by_api"
 DYNAMIC_FUNCTIONS = frozenset({"USERPRINCIPALNAME", "USERNAME", "CUSTOMDATA", "USEROBJECTID"})
 
 _DAX_TOKEN = re.compile(
-    r"'(?:[^']|'')*'"
-    r"|\[[^\]]*\]"
-    r'|"(?:[^"]|"")*"'
-    r"|\d+(?:\.\d+)?"
-    r"|[A-Za-z_][\w.]*(?=\s*\()"
-    r"|\s+"
+    r"'(?:[^']|'')*+'"
+    r"|\[[^\]]*+\]"
+    r'|"(?:[^"]|"")*+"'
+    r"|\d++(?:\.\d++)?+"
+    r"|[A-Za-z_][\w.]*+"
+    r"|\s++"
     r"|."
 )
-_DAX_LITERAL_LIST = re.compile(r"\{\s*(<s>|<n>)(?:\s*,\s*(?:<s>|<n>))*\s*\}")
-_SPACE_BEFORE_CLOSE = re.compile(r"\s+([),])")
-_SPACE_AFTER_OPEN = re.compile(r"([(])\s+")
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_DAX_LITERAL_LIST = re.compile(r"\{\s*+(<s>|<n>)(?:\s*+,\s*+(?:<s>|<n>))*+\s*+\}")
+_SPACE_BEFORE_CLOSE = re.compile(r"\s++([),])")
+_SPACE_AFTER_OPEN = re.compile(r"([(])\s++")
+_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]++@[\w-]++(?:\.[\w-]++)++")
 
-_M_STRING = r'"(?:[^"]|"")*"'
-_M_SOURCE_CALL = re.compile(
-    r"\b([A-Z][A-Za-z0-9]*\.(?:Database|Databases|Catalogs|Contents|DataSource|Workspace|Lakehouse|Warehouse|Tables))"
-    r"\s*\(\s*((?:" + _M_STRING + r"|[^()\"])*)\)"
+_M_TOKEN = re.compile(
+    r'#?"(?:[^"]|"")*+"'
+    r"|[A-Za-z_][\w.]*+"
+    r"|\s++"
+    r"|."
 )
-_M_STRING_RE = re.compile(_M_STRING)
-_M_NAV_RECORD = re.compile(r"\{\s*\[((?:" + _M_STRING + r"|[^\[\]\"])*)\]\s*\}")
-_M_RECORD_FIELD = re.compile(r"(\w+)\s*=\s*(" + _M_STRING + r")")
-_M_NATIVE_QUERY = re.compile(r"Value\.NativeQuery\s*\(\s*[^,]*,\s*(" + _M_STRING + r")")
-_SQL_TABLE_REF = re.compile(r"\b(?:FROM|JOIN)\s+([\w.\"\[\]$`]+)", re.IGNORECASE)
-_M_STEP_REFERENCE = re.compile(r"=\s*(#" + _M_STRING + r"|[A-Za-z_]\w*)\s*(?:,|\n|$)")
+_M_SOURCE_VERBS = frozenset(
+    {"Database", "Databases", "Catalogs", "Contents", "DataSource", "Workspace", "Lakehouse", "Warehouse", "Tables"}
+)
+_SQL_TABLE_REF = re.compile(r"\b(?:FROM|JOIN)\s++([\w.\"\[\]$`]++)", re.IGNORECASE)
 
 MAX_SHARED_EXPRESSION_DEPTH = 3
 
@@ -241,22 +243,29 @@ def list_workspace_ids(api: PowerBiAdminApi, include_personal: bool) -> list[str
 
 
 def run_scan(
-    api: PowerBiAdminApi, workspace_ids: list[str], poll_interval: float, sleep: Callable[[float], None]
+    api: PowerBiAdminApi,
+    workspace_ids: list[str],
+    poll_interval: float,
+    sleep: Callable[[float], None],
+    scan_timeout: float = SCAN_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     started = api.post("admin/workspaces/getInfo", SCAN_PARAMS, {"workspaces": workspace_ids})
     scan_id = started.get("id") if isinstance(started, dict) else None
     if not isinstance(scan_id, str):
         _die("getInfo returned no scan id")
-    status = started.get("status")
-    while status not in ("Succeeded", "Failed"):
+    state: dict[str, Any] = started
+    waited = 0.0
+    while state.get("status") != "Succeeded":
+        if state.get("status") == "Failed":
+            _die(f"scan {scan_id} failed: {state.get('error')}")
+        if waited >= scan_timeout:
+            _die(f"scan {scan_id} not finished after {scan_timeout:.0f}s (last status {state.get('status')!r})")
         sleep(poll_interval)
+        waited += poll_interval
         polled = api.get(f"admin/workspaces/scanStatus/{scan_id}")
-        status = polled.get("status") if isinstance(polled, dict) else None
-        if status == "Failed":
-            error = polled.get("error") if isinstance(polled, dict) else None
-            _die(f"scan {scan_id} failed: {error}")
-    if status == "Failed":
-        _die(f"scan {scan_id} failed: {started.get('error')}")
+        if not isinstance(polled, dict):
+            _die(f"scanStatus/{scan_id} returned an unexpected shape")
+        state = polled
     result = api.get(f"admin/workspaces/scanResult/{scan_id}")
     if not isinstance(result, dict):
         _die(f"scanResult/{scan_id} returned an unexpected shape")
@@ -271,6 +280,7 @@ def scan_workspaces(
     batch_size: int,
     poll_interval: float,
     sleep: Callable[[float], None] = time.sleep,
+    scan_timeout: float = SCAN_TIMEOUT_SECONDS,
 ) -> list[dict[str, Any]]:
     batch_size = max(1, min(batch_size, SCAN_BATCH_MAX))
     batches = [workspace_ids[i : i + batch_size] for i in range(0, len(workspace_ids), batch_size)]
@@ -282,7 +292,7 @@ def scan_workspaces(
     results = []
     for index, batch in enumerate(batches, 1):
         print(f"[scan] batch {index}/{len(batches)}: {len(batch)} workspaces", file=sys.stderr)
-        results.append(run_scan(api, batch, poll_interval, sleep))
+        results.append(run_scan(api, batch, poll_interval, sleep, scan_timeout))
     return results
 
 
@@ -325,11 +335,11 @@ def fetch_app_users(api: PowerBiAdminApi, apps: list[dict[str, Any]], limit: int
 
 
 def normalize_dax(expression: str) -> dict[str, Any]:
+    tokens = [m.group(0) for m in _DAX_TOKEN.finditer(expression)]
     pattern_parts: list[str] = []
     shape_parts: list[str] = []
     functions: list[str] = []
-    for match in _DAX_TOKEN.finditer(expression):
-        token = match.group(0)
+    for index, token in enumerate(tokens):
         head = token[0]
         if head == "'":
             pattern_parts.append(token)
@@ -345,7 +355,8 @@ def normalize_dax(expression: str) -> dict[str, Any]:
             shape_parts.append("<n>")
         elif head.isalpha() or head == "_":
             name = token.upper()
-            functions.append(name)
+            if _next_significant(tokens, index) == "(":
+                functions.append(name)
             pattern_parts.append(name)
             shape_parts.append(name)
         elif token.isspace():
@@ -365,8 +376,15 @@ def normalize_dax(expression: str) -> dict[str, Any]:
     }
 
 
+def _next_significant(tokens: list[str], index: int) -> str | None:
+    for token in tokens[index + 1 :]:
+        if not token.isspace():
+            return token
+    return None
+
+
 def _tidy_dax(text: str) -> str:
-    text = re.sub(r"\s+", " ", text).strip()
+    text = " ".join(text.split())
     text = _SPACE_BEFORE_CLOSE.sub(r"\1", text)
     text = _SPACE_AFTER_OPEN.sub(r"\1", text)
     text = _DAX_LITERAL_LIST.sub(r"{\1, ...}", text)
@@ -378,17 +396,51 @@ def pattern_id(pattern: str) -> str:
 
 
 def _unquote_m(literal: str) -> str:
-    return literal[1:-1].replace('""', '"')
+    body = literal[2:-1] if literal.startswith("#") else literal[1:-1]
+    return body.replace('""', '"')
 
 
-def recover_sources(expression: str, shared: dict[str, str] | None = None, _depth: int = 0) -> list[dict[str, Any]]:
-    shared = shared or {}
-    sources: list[dict[str, Any]] = []
-    for match in _M_SOURCE_CALL.finditer(expression):
-        strings = [_unquote_m(s) for s in _M_STRING_RE.findall(match.group(2))]
-        sources.append(
+def _m_tokens(expression: str) -> list[str]:
+    return [m.group(0) for m in _M_TOKEN.finditer(expression) if not m.group(0).isspace()]
+
+
+def _is_m_string(token: str) -> bool:
+    return token.startswith(('"', '#"'))
+
+
+def _call_arguments(tokens: list[str], open_index: int) -> tuple[list[list[str]], int]:
+    arguments: list[list[str]] = [[]]
+    depth = 0
+    for index in range(open_index, len(tokens)):
+        token = tokens[index]
+        if token in ("(", "[", "{"):
+            depth += 1
+            if depth == 1:
+                continue
+        elif token in (")", "]", "}"):
+            depth -= 1
+            if depth == 0:
+                return arguments, index
+        elif token == "," and depth == 1:
+            arguments.append([])
+            continue
+        arguments[-1].append(token)
+    return arguments, len(tokens)
+
+
+def _source_calls(tokens: list[str]) -> list[dict[str, Any]]:
+    calls: list[dict[str, Any]] = []
+    for index, token in enumerate(tokens[:-1]):
+        if token[0] == '"' or token[0] == "#" or "." not in token or tokens[index + 1] != "(":
+            continue
+        vendor, _, verb = token.rpartition(".")
+        if verb not in _M_SOURCE_VERBS or not vendor[:1].isupper():
+            continue
+        arguments, _ = _call_arguments(tokens, index + 1)
+        strings = [_unquote_m(t) for argument in arguments for t in argument[:1] if _is_m_string(t)]
+        calls.append(
             {
-                "connector": match.group(1),
+                "connector": token,
                 "server": strings[0] if strings else None,
                 "database": strings[1] if len(strings) > 1 else None,
                 "schema": None,
@@ -397,10 +449,61 @@ def recover_sources(expression: str, shared: dict[str, str] | None = None, _dept
                 "via_shared_expression": None,
             }
         )
-    navigation = _navigation_steps(expression)
-    native_tables: list[str] = []
-    for query in _M_NATIVE_QUERY.finditer(expression):
-        native_tables.extend(_SQL_TABLE_REF.findall(_unquote_m(query.group(1))))
+    return calls
+
+
+def _navigation_steps(tokens: list[str]) -> dict[str, str]:
+    navigation: dict[str, str] = {}
+    for index, token in enumerate(tokens[:-1]):
+        if token != "{" or tokens[index + 1] != "[":
+            continue
+        fields: dict[str, str] = {}
+        cursor = index + 2
+        while cursor + 2 < len(tokens) and tokens[cursor] != "]":
+            name, equals, value = tokens[cursor], tokens[cursor + 1], tokens[cursor + 2]
+            if equals == "=" and _is_m_string(value):
+                fields[name] = _unquote_m(value)
+            cursor += 1
+        kind = fields.get("Kind")
+        step_name = fields.get("Name")
+        if kind == "Database" and step_name:
+            navigation.setdefault("Database", step_name)
+        elif kind == "Schema" and step_name:
+            navigation.setdefault("Schema", step_name)
+        elif kind in ("Table", "View") and step_name:
+            navigation.setdefault("Item", step_name)
+        for field in ("Schema", "Item"):
+            if fields.get(field):
+                navigation.setdefault(field, fields[field])
+    return navigation
+
+
+def _native_query_tables(tokens: list[str]) -> list[str]:
+    tables: list[str] = []
+    for index, token in enumerate(tokens[:-1]):
+        if token != "Value.NativeQuery" or tokens[index + 1] != "(":
+            continue
+        arguments, _ = _call_arguments(tokens, index + 1)
+        if len(arguments) > 1 and arguments[1] and _is_m_string(arguments[1][0]):
+            tables.extend(_SQL_TABLE_REF.findall(_unquote_m(arguments[1][0])))
+    return tables
+
+
+def _step_references(tokens: list[str], shared: dict[str, str]) -> list[str]:
+    names: list[str] = []
+    for index, token in enumerate(tokens):
+        name = _unquote_m(token) if token.startswith("#") else token
+        if name in shared and index > 0 and tokens[index - 1] == "=":
+            names.append(name)
+    return names
+
+
+def recover_sources(expression: str, shared: dict[str, str] | None = None, _depth: int = 0) -> list[dict[str, Any]]:
+    shared = shared or {}
+    tokens = _m_tokens(expression)
+    sources = _source_calls(tokens)
+    navigation = _navigation_steps(tokens)
+    native_tables = _native_query_tables(tokens)
     if sources:
         target = sources[-1]
         if target["database"] is None:
@@ -411,41 +514,18 @@ def recover_sources(expression: str, shared: dict[str, str] | None = None, _dept
         return sources
     if _depth >= MAX_SHARED_EXPRESSION_DEPTH:
         return []
-    for reference in _M_STEP_REFERENCE.findall(expression):
-        name = _unquote_m(reference[1:]) if reference.startswith("#") else reference
-        if name not in shared:
-            continue
-        inherited = recover_sources(shared[name], shared, _depth + 1)
-        for source in inherited:
-            source = dict(source)
+    for name in _step_references(tokens, shared):
+        for inherited in recover_sources(shared[name], shared, _depth + 1):
+            source = dict(inherited)
             source["via_shared_expression"] = name
-            if navigation:
-                source["schema"] = source["schema"] or navigation.get("Schema")
-                source["item"] = source["item"] or navigation.get("Item")
+            source["schema"] = source["schema"] or navigation.get("Schema")
+            source["item"] = source["item"] or navigation.get("Item")
             if native_tables:
                 source["native_query_tables"] = sorted(set(source["native_query_tables"]) | set(native_tables))
             sources.append(source)
         if sources:
             return sources
     return sources
-
-
-def _navigation_steps(expression: str) -> dict[str, str]:
-    navigation: dict[str, str] = {}
-    for record in _M_NAV_RECORD.finditer(expression):
-        fields = {field: _unquote_m(literal) for field, literal in _M_RECORD_FIELD.findall(record.group(1))}
-        kind = fields.get("Kind")
-        name = fields.get("Name")
-        if kind == "Database" and name:
-            navigation.setdefault("Database", name)
-        elif kind == "Schema" and name:
-            navigation.setdefault("Schema", name)
-        elif kind in ("Table", "View") and name:
-            navigation.setdefault("Item", name)
-        for field in ("Schema", "Item"):
-            if fields.get(field):
-                navigation.setdefault(field, fields[field])
-    return navigation
 
 
 def source_table_name(source: dict[str, Any]) -> str | None:
@@ -458,13 +538,14 @@ def source_table_name(source: dict[str, Any]) -> str | None:
 
 
 class Redactor:
-    def __init__(self, enabled: bool) -> None:
+    def __init__(self, enabled: bool, key: bytes | None = None) -> None:
         self.enabled = enabled
+        self.key = key or secrets.token_bytes(32)
 
     def principal(self, value: Any) -> Any:
         if not self.enabled or not isinstance(value, str) or not value:
             return value
-        digest = hashlib.sha256(b"pbi-inventory\0" + value.strip().lower().encode()).hexdigest()[:16]
+        digest = hmac.new(self.key, value.strip().lower().encode(), hashlib.sha256).hexdigest()[:16]
         return f"h:{digest}"
 
     def expression(self, value: Any) -> Any:
@@ -709,7 +790,7 @@ def build_inventory(
                 "workspace_id": app.get("workspaceId"),
                 "published_by": redactor.principal(app.get("publishedBy")),
                 "last_update": app.get("lastUpdate"),
-                "audiences": AUDIENCES_NOT_EXPOSED,
+                "app_audiences": AUDIENCES_NOT_EXPOSED,
                 "users_status": state.get("status"),
                 "users": [_user_entry(u, redactor) for u in state.get("value") or [] if isinstance(u, dict)],
             }
@@ -803,7 +884,7 @@ def render_text(inventory: dict[str, Any], limit: int = 25) -> str:
         "",
         (
             f"APPS: {s['apps']} apps, users listed for {s['apps_with_users_listed']}; "
-            f"audiences: {AUDIENCES_NOT_EXPOSED} (no Power BI or Fabric REST endpoint lists an app's audiences; "
+            f"app audiences: {AUDIENCES_NOT_EXPOSED} (no Power BI or Fabric REST endpoint lists an app's audiences; "
             "the app's users with access rights are the closest substitute)"
         ),
     ]
@@ -869,6 +950,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="seconds between scanStatus polls (Microsoft recommends 30-60)",
     )
     parser.add_argument(
+        "--scan-timeout",
+        type=float,
+        default=SCAN_TIMEOUT_SECONDS,
+        help="seconds to wait for one scan batch before giving up",
+    )
+    parser.add_argument(
         "--app-users-limit",
         type=int,
         default=APP_USERS_DEFAULT_LIMIT,
@@ -881,6 +968,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--api-base", default=DEFAULT_API_BASE, help="Power BI REST base (sovereign clouds differ)")
     parser.add_argument("--quiet", action="store_true", help="print only the summary line count, not the text report")
     return parser
+
+
+def write_private(path: Path, text: str) -> None:
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write(text)
 
 
 def load_raw(path: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
@@ -919,7 +1012,9 @@ def main(argv: list[str] | None = None) -> int:
             if ids is None:
                 ids = list_workspace_ids(api, args.include_personal)
                 print(f"[scope] {len(ids)} workspaces in the tenant", file=sys.stderr)
-            scan_results = scan_workspaces(api, ids, args.batch_size, args.poll_interval)
+            scan_results = scan_workspaces(
+                api, ids, args.batch_size, args.poll_interval, scan_timeout=args.scan_timeout
+            )
             apps = [] if args.skip_apps else list_apps(api)
             app_users = {} if args.skip_apps else fetch_app_users(api, apps, args.app_users_limit)
         except ApiError as exc:
@@ -927,11 +1022,12 @@ def main(argv: list[str] | None = None) -> int:
         api_calls = dict(api.calls)
         source = "live"
         if args.raw_out:
-            Path(args.raw_out).write_text(
+            write_private(
+                Path(args.raw_out),
                 json.dumps(
                     {"fetched_at": _utcnow(), "scan_results": scan_results, "apps": apps, "app_users": app_users},
                     indent=2,
-                )
+                ),
             )
             print(f"[raw] unredacted payloads written to {args.raw_out}", file=sys.stderr)
     inventory = build_inventory(scan_results, apps, app_users, args.redact, source, api_calls)
