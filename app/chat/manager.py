@@ -7428,7 +7428,6 @@ class ChatManager:
         await self._enforce_companion_turn(live, sender_email)
         await self._refresh_native_exec_profile(live)
         await self._refuse_cancelled_delivery(live, turn_id)
-        text, states_to_tell = await self._with_artifact_state_note(live, text)
         queued_turn_id: str | None = None
         new_turn_id: str | None = None
         opened_own_turn = False
@@ -7436,6 +7435,7 @@ class ChatManager:
         try:
             async with live._stdin_lock:
                 await self._refuse_foreign_turn_at_delivery(live.chat_id, turn_id)
+                text, states_to_tell = await self._with_artifact_state_note(live, text)
                 # Turn bookkeeping runs INSIDE the lock, immediately before
                 # the write it describes. `LiveSession` holds exactly one
                 # turn — one id, one span, one `agent_runs` row — so
