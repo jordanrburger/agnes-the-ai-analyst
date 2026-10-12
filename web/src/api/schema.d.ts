@@ -35976,6 +35976,12 @@ export interface components {
         };
         /** CreateAgentRequest */
         CreateAgentRequest: {
+            /** Action Policy */
+            action_policy?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            } | null;
             /** Connections */
             connections?: string[] | null;
             /** Description */
@@ -49797,6 +49803,12 @@ export interface components {
         };
         /** UpdateAgentRequest */
         UpdateAgentRequest: {
+            /** Action Policy */
+            action_policy?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            } | null;
             /** Connections */
             connections?: string[] | null;
             /** Connections Mode */

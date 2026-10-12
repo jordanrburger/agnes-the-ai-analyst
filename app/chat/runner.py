@@ -2088,6 +2088,57 @@ async def _wait_workspace_ready() -> bool:
     return False
 
 
+_ACTION_MODE_ENV = "AGNES_ACTION_MODE"
+
+_ACTION_MODE_DISALLOWED_TOOLS = [
+    "Bash",
+    "BashOutput",
+    "KillShell",
+    "Read",
+    "Write",
+    "Edit",
+    "MultiEdit",
+    "NotebookEdit",
+    "Glob",
+    "Grep",
+    "WebFetch",
+    "WebSearch",
+    "Task",
+    "Agent",
+    "Skill",
+    "SlashCommand",
+    "TodoWrite",
+    "AskUserQuestion",
+    "ExitPlanMode",
+]
+
+
+def _action_mode_active() -> bool:
+    return os.environ.get(_ACTION_MODE_ENV, "").strip() == "1"
+
+
+def _action_mode_tool_allowed(tool_name: object) -> bool:
+    return isinstance(tool_name, str) and tool_name.startswith(f"mcp__{_AGNES_MCP_SERVER_NAME}__")
+
+
+def _action_mode_options(mcp_servers: dict) -> dict:
+    agnes_server = mcp_servers.get(_AGNES_MCP_SERVER_NAME)
+    return {
+        "tools": [],
+        "strict_mcp_config": True,
+        "setting_sources": [],
+        "disallowed_tools": list(_ACTION_MODE_DISALLOWED_TOOLS),
+        "mcp_servers": {_AGNES_MCP_SERVER_NAME: agnes_server} if agnes_server else {},
+    }
+
+
+async def _action_mode_hook(input_data, tool_use_id, context):
+    tool_name = (input_data or {}).get("tool_name") if isinstance(input_data, dict) else None
+    if _action_mode_tool_allowed(tool_name):
+        return {}
+    return _hook_output("deny", "This session only has the tools of its action; this one is not available.")
+
+
 def _agnes_mcp_servers() -> dict:
     """Build the ``mcp_servers`` config that connects the sandbox agent to the
     Agnes MCP stdio server (``agnes mcp``).
@@ -2140,6 +2191,8 @@ def _agnes_mcp_servers() -> dict:
         # ``user`` home the manager seeds into the runner process).
         "HOME": os.environ.get("HOME", "/home/user"),
     }
+    if _action_mode_active():
+        env[_ACTION_MODE_ENV] = "1"
     if session_id := os.environ.get("AGNES_SESSION_ID", "").strip():
         env["AGNES_SESSION_ID"] = session_id
     servers: dict = {
@@ -3830,19 +3883,22 @@ async def _real_agent_loop(
     # `create_sdk_mcp_server`/`tool` — degrade to no delegation capability
     # rather than crash the runner (same posture as the HookMatcher/
     # can_use_tool feature probes above).
-    delegation_server = _delegation_mcp_server()
+    delegation_server = None if _action_mode_active() else _delegation_mcp_server()
     if delegation_server is not None:
         mcp_servers = {**mcp_servers, "agnes-delegation": delegation_server}
-    wallet_server = _wallet_mcp_server()
+    wallet_server = None if _action_mode_active() else _wallet_mcp_server()
     if wallet_server is not None:
         mcp_servers = {**mcp_servers, _WALLET_MCP_SERVER_NAME: wallet_server}
     _guard_reserved_mcp_servers(workdir)
+    action_mode = _action_mode_active()
     options_kwargs: dict = dict(
         permission_mode="bypassPermissions",
         cwd=str(workdir),
         setting_sources=["user", "project", "local"],
         mcp_servers=mcp_servers,
     )
+    if action_mode:
+        options_kwargs.update(_action_mode_options(_agnes_mcp_servers()))
     # Approval gate (SDK in-process PreToolUse hook). HookMatcher AND the
     # ClaudeAgentOptions.hooks field must both exist — an older sandbox
     # image (its :latest tag is mutable, outside the wheel's pin) could
@@ -3872,6 +3928,17 @@ async def _real_agent_loop(
             )
         else:
             options_kwargs["hooks"] = {"PreToolUse": _build_pretool_matchers(gate, HookMatcher)}
+    if action_mode:
+        try:
+            from claude_agent_sdk import HookMatcher as _ActionHookMatcher  # type: ignore[attr-defined]
+        except ImportError:
+            _ActionHookMatcher = None
+        if not _hooks_supported or _ActionHookMatcher is None:
+            raise RuntimeError("action mode needs an SDK that can register a PreToolUse hook")
+        hooks = options_kwargs.setdefault("hooks", {})
+        hooks["PreToolUse"] = [_ActionHookMatcher(matcher=None, hooks=[_action_mode_hook])] + list(
+            hooks.get("PreToolUse", [])
+        )
     _can_use_tool_supported = "can_use_tool" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {})
     if question_gate is not None:
         try:

@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0275_collection_name_is_id"
+    "0275_collection_name_is_id",
+    "0276_agent_action_policy"
   ],
-  "stamp": "0276_report_actions"
+  "stamp": "0277_report_actions"
 }
