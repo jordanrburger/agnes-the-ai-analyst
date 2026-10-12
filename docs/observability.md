@@ -57,6 +57,20 @@ UNIONs, and that is unaffected by the F4 export above: an exported chat
 transcript is browsable transcript-by-transcript at `/admin/sessions` (the
 same surface CLI sessions use), never folded into this KPI/facet timeline.
 
+An `agent_scope` row (`agent.spawn.scope`) is written when an agent session
+starts, except for an owner's own session with a default agent whose four
+modes are all `'all'`, which records nothing. It is a point-in-time record:
+access is resolved again on every request. Its `effective_scope` holds the
+agent's own declared scope (the four `*_mode` axes as `"all"` or the selected
+ids) and `caller_user_id`, the person who started the session, which the
+timeline shows as the row's `user_id`. When that person is not the agent's
+owner, it also holds `caller_authority`: the ids, per resource type, that the
+run could reach when it started — the agent's authority narrowed to the
+caller's own, the same set the live request seams enforced at that moment. A
+co-session records no caller, since its participants together are the
+authority. A permanent chat delete and an account purge remove the caller, as
+the table below lists.
+
 Retention, per trail:
 
 | Trail | Config key | Default | Scheduler job |
@@ -98,6 +112,7 @@ person or the conversation. All three paths run the same code
 | `agent_runs` | prompt, summary, outcome and error text blanked; the run, its status, timing and cost stay | runs the account owned are deleted, including ones other people triggered on its agents; runs it triggered on someone else's agent are blanked | kept |
 | `llm_usage` | session and people removed; tokens and `agent_id` stay, so an agent's monthly budget does not change | the same, by account | own window, `retention.llm_usage_days` |
 | `llm_calls` | session, turn and person removed; the priced row stays | the same, by account | own window, `retention.llm_calls_days` |
+| `agent_scope_snapshots` | the person who started the session (`caller_user_id`) and what their session could reach (`caller_authority`) removed; the agent's own scope stays | the same for the account's conversations, and the account removed from every other snapshot that names it | own window, `retention.agent_scope_snapshots_days` |
 | `client_sessions`, `client_session_events`, `telemetry_batches`, `client_identities` | — | sessions the account owns deleted; raw batches sent with the account's own token deleted, while batches sent with a shared token age out within 7 days; a client identity carrying the account's e-mail deleted, any other identity assigned to it released | deleted once the last receipt is older than the window (raw batches: after 7 days) |
 
 A permanent delete does not write a fresh transcript on its way out: the
@@ -1036,6 +1051,8 @@ sample identically — see the table below.
 | `agnes_coordination_backend_info` | Info | `backend` (`memory`\|`redis`) | Per-replica (identical across a healthy fleet) | Informational only — join against other series by label, don't aggregate. |
 | `agnes_readiness` | Gauge | — | **Per-replica.** Same value that replica's own `/readyz` reports. | `min()` for fleet-wide readiness (any not-ready replica should surface), or alert per-`replica`. |
 | `agnes_metrics_collector_errors_total` | Counter | `collector` | Per-replica | `sum() by (collector)` — additive; nonzero means a scrape-time collector (`jobs_queued`, `coordination`, `coordination_backend`, `readiness`) swallowed an exception instead of reporting — investigate, don't ignore. |
+| `agnes_chat_first_token_seconds` | Histogram | `engine` (`kai`\|`runner`), `surface` (`web`, `slack_dm`, `slack_thread`, `teams_dm`, `api`, else `other`), `turn` (`first`\|`subsequent`) | Per-replica, observed by the process that owns the chat session. Carries `role` but no `replica` label, like the other histograms, to keep the series count bounded. | `sum() by (...)` — additive. Seconds from the turn being opened (`ChatManager._open_turn`) to the first `token` frame of the answer, once per turn, measured at the frame's arrival from the engine, before it is broadcast. `turn="first"` is the first turn opened on a live session (the sandbox is already spawned by then, so its creation is not included; on the kai-agent engine the engine's own cold start is); a turn queued behind another starts its clock when it starts executing, not when it was sent. Buckets 0.5 s to 120 s, 1–5 s apart up to 30 s. Every turn that produces a token also logs its value once, at that token, rounded to the millisecond, as a JSON line with `event: chat_turn_start_latency` carrying `first_token_seconds`, `model_start_seconds` (null when the engine emits no thinking frame), `engine`, `surface`, `turn`, `session_id` and `turn_id`. |
+| `agnes_chat_model_start_seconds` | Histogram | same as above | Per-replica; `role` only, no `replica` label. | `sum() by (...)` — additive. Seconds from the turn being opened to the arrival of the first `activity` frame of kind `thinking`, once per turn. Only the kai-agent engine emits activity frames, so the series is absent for `engine="runner"`; the gap between this and `agnes_chat_first_token_seconds` is the model's own time to first token. |
 
 Request-id → job log correlation (not a Prometheus series, but part of the
 same observability wave): `app/job_correlation.py` stamps the originating
@@ -1060,6 +1077,27 @@ interval) that polls all four role containers by Compose DNS name
 caveat on cAdvisor's fidelity. A production deployment that doesn't use
 this profile should scrape the same `/metrics` path on whatever ports each
 role's `/healthz`/`/readyz` already answer on, at a similar interval.
+
+Wherever a Datadog Agent with Docker Autodiscovery runs on the host (the
+`customer-instance` Terraform module's `enable_datadog` installs one), it
+scrapes the `app` container's `/metrics` itself. The check is defined by the
+`com.datadoghq.ad.checks` label on the `app` service in `docker-compose.yml`,
+so it ships with the image and changes with every auto-upgrade, with no
+Terraform change or VM recreate; without an agent the label is inert. The
+agent reaches the container over the compose `default` network
+(`%%host_agnes_default%%`, i.e. a compose project named `agnes`, as on every
+module VM under `/opt/agnes`), so no host port is needed behind Caddy. It keeps
+only the chat start-latency histograms, as `agnes.chat.first_token_seconds` and
+`agnes.chat.model_start_seconds` distributions plus their `.sum` and `.count`:
+`sum / count` is the exact mean, while percentiles are only as accurate as the
+bucket a value falls in, because the agent places each bucket's samples at
+about the bucket's lower bound. The Prometheus `role` label is renamed to
+`process_role` so it does not collide with the module's `role` (prod/dev) host
+tag. Every other series stays local, because per-route HTTP histograms would
+each become billable custom metrics. Per-turn values (to the millisecond, for
+every turn that produced a token) come from the `chat_turn_start_latency` log
+line above, which reaches Datadog with the container logs. See
+[`DEPLOYMENT.md`](DEPLOYMENT.md) → *Host monitoring with Datadog*.
 
 ## OpenTelemetry export — opt-in, one span per LLM completion
 

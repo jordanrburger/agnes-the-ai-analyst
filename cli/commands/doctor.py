@@ -82,6 +82,28 @@ def _human_bytes(n) -> str:
     return f"{value:.1f} TiB"
 
 
+def probe_auth() -> dict:
+    info: dict = {}
+    try:
+        resp = api_get("/api/health/detailed")
+        if resp.status_code == 200:
+            info["verified"] = True
+            info["caller_role"] = (resp.json() or {}).get("caller_role")
+        elif resp.status_code == 401:
+            info["verified"] = False
+            info["detail"] = "server rejected the token (401) — run `agnes auth login`"
+        else:
+            info["verified"] = None
+            info["detail"] = f"auth probe returned HTTP {resp.status_code}"
+    except RedirectHardStop as e:
+        info["verified"] = None
+        info["detail"] = f"server relocated: {e.user_message}"
+    except Exception as e:
+        info["verified"] = None
+        info["detail"] = f"server unreachable: {e}"
+    return info
+
+
 def _collect_auth() -> dict:
     token = get_token()
     if not token:
@@ -109,24 +131,7 @@ def _collect_auth() -> dict:
     except Exception:
         pass
 
-    # Live probe: does the server accept this credential right now?
-    try:
-        resp = api_get("/api/health/detailed")
-        if resp.status_code == 200:
-            info["verified"] = True
-            info["caller_role"] = (resp.json() or {}).get("caller_role")
-        elif resp.status_code == 401:
-            info["verified"] = False
-            info["detail"] = "server rejected the token (401) — run `agnes auth login`"
-        else:
-            info["verified"] = None
-            info["detail"] = f"auth probe returned HTTP {resp.status_code}"
-    except RedirectHardStop as e:
-        info["verified"] = None
-        info["detail"] = f"server relocated: {e.user_message}"
-    except Exception as e:
-        info["verified"] = None
-        info["detail"] = f"server unreachable: {e}"
+    info.update(probe_auth())
     return info
 
 

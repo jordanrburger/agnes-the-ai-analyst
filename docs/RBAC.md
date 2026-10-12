@@ -43,12 +43,27 @@ true with the one-agent-model change (`docs/superpowers/plans/
 2026-08-26-one-agent-model.md`), and the claim outlived it.
 
 What is true: the data axis resolves to `raw TABLE grants ∪ tables in the
-identity's data packages` (`src/agent_scope_intersection.py`
-`_owner_ids_for_type`, the `base | _package_table_ids(pkgs)` branch). A
-declared `data_package` scope row stands for its member tables and is
-expanded LIVE per request, so a package edit reaches every agent scoped to
-it without a re-save. The `/agents` builder only ever declares packages,
-memory domains and collections — never bare table ids.
+identity's data packages ∪ tables derived from the collections the identity
+holds ∪ tables owned by the data apps the identity owns`
+(`src/agent_scope_intersection.py::identity_ids_for_type`). The last two are
+the same two extra paths `src/rbac.py::can_access_table` opens for a person
+reading directly: a collection-derived table (`source_type='collection'`) for
+anyone who holds its collection through a group grant or as its creator, and
+an app-owned table (`source_type='data_app'`) for the app's owner only. Like
+the rest of the axis they are god-mode-free: an admin identity contributes the
+collections and apps it holds, never every one. The same reach measures the
+agent's owner, each `granted_by` granter, a non-owner caller
+(`resolve_caller_authority`) and both sides of a data-app viewer
+(`src/grant_intersection.py::compute_viewer_intersection`), so no one reaches
+a table through an agent or an app that they could not read directly.
+
+A declared `data_package` scope row stands for its member tables, and a
+declared `collection` row stands for the tables derived from it, both expanded
+LIVE per request, so a package edit or a new upload reaches every agent scoped
+to it without a re-save. A declared row only counts when the agent resolves it
+(its granter holds it, or an admin granted it). The `/agents` builder only ever
+declares packages, memory domains and collections — never bare table ids — so
+an app-owned table reaches a `'selected'` agent only through a package.
 
 Practical consequence, restated: putting a table in a Data Package the
 owner holds is normally sufficient for a scoped agent to reach it. A direct

@@ -4,6 +4,7 @@ import logging
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel
 
 from app.auth.access import can_access, can_access_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user
@@ -18,7 +19,20 @@ router = APIRouter(prefix="/api/memory", tags=["memory"])
 BUNDLE_TOKEN_BUDGET = 6000
 
 
-@router.get("/domains")
+class MemoryDomainOut(BaseModel):
+    id: str
+    slug: str
+    name: str
+    description: str | None = None
+    icon: str | None = None
+    color: str | None = None
+
+
+class MemoryDomainListResponse(BaseModel):
+    domains: list[MemoryDomainOut]
+
+
+@router.get("/domains", response_model=MemoryDomainListResponse)
 async def list_memory_domains(
     user: dict = Depends(get_current_user),
 ):

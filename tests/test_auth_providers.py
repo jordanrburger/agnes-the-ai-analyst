@@ -872,9 +872,20 @@ class TestLocalDevGroupsStartupValidation:
             monkeypatch.setenv("LOCAL_DEV_GROUPS", env_value)
         from app.main import create_app
 
-        with caplog.at_level(logging.WARNING, logger="app.main"):
+        import io
+
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        target = logging.getLogger("app.main")
+        previous_level = target.level
+        target.addHandler(handler)
+        target.setLevel(logging.WARNING)
+        try:
             create_app()
-        return caplog.text
+        finally:
+            target.removeHandler(handler)
+            target.setLevel(previous_level)
+        return stream.getvalue()
 
     def test_logs_count_and_ids_on_valid_input(self, tmp_path, monkeypatch, caplog):
         text = self._capture_startup_logs(

@@ -221,6 +221,59 @@ def test_real_references_spelled_like_keywords_still_match():
     assert _bigquery_name_reading("select * from (table values) t")("values")
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "select country_code, sum(orders) as total from juno group by 1",
+        "select country_code, count(*) as orders from juno group by 1",
+        "select t.orders from juno as t",
+        "select sum(orders) from juno where x in unnest(@arr)",
+        "with orders as (select 1 as n) select n from orders",
+        "with orders as (select n from juno where x in unnest(@arr)) select n from orders",
+        "with a as (select orders from juno where x in unnest(@arr)), orders as (select 1 as n) select n from orders",
+        "with recursive orders as (select 1 as n union all select n + 1 from orders where n < 3 and x in unnest(@arr)) select n from orders",
+        "select * from (with orders as (select 1 as n) select n from orders) c where x in unnest(@arr)",
+        "with orders as (select `x(y` from juno where x in unnest(@arr)) select * from orders",
+        "select * from `my-prj.sales.orders` where x in unnest(@arr)",
+        "select orders from `my-prj.sales.orders` where x in unnest(@arr)",
+    ],
+)
+def test_a_column_alias_or_cte_named_like_a_table_is_not_a_reference(sql):
+    assert not _bigquery_name_reading(sql)("orders")
+    assert _bigquery_name_reading(sql)("juno") == ("from juno" in sql)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "select 1 from orders",
+        "select * from juno j join orders o on j.id = o.id",
+        "select * from juno where id in (select id from orders)",
+        "select * from orders where x in unnest(@arr)",
+        "with a as (select * from orders where x in unnest(@arr)), orders as (select 1 as n) select n from orders join a on 1 = 1",
+        "with orders as (select * from orders where x in unnest(@arr)) select * from orders",
+        "select * from (with orders as (select 1 as n) select n from orders) c join orders o on true where x in unnest(@arr)",
+        "select * from sales.orders",
+        "select * from `my-prj`.sales.orders where x in unnest(@arr)",
+        "select * from `orders`.sales.orders where x in unnest(@arr)",
+        'select * from bq."sales"."orders"',
+    ],
+)
+def test_a_real_table_reference_still_matches(sql):
+    assert _bigquery_name_reading(sql)("orders")
+
+
+def test_a_statement_neither_parser_reads_falls_back_to_the_text_reading():
+    assert _bigquery_name_reading("select sum(orders from juno")("orders")
+
+
+def test_thousands_of_googlesql_ctes_are_scoped_in_one_pass():
+    ctes = ", ".join(f"c{i} as (select {i} as n from juno where x in unnest(@arr))" for i in range(4000))
+    sql = f"with {ctes}, orders as (select 1 as n) select n from orders join c0 on true"
+    reading = _bigquery_name_reading(sql)
+    assert reading("juno") and not reading("orders") and not reading("c0")
+
+
 @pytest.fixture
 def registry_env(tmp_path, monkeypatch):
     """Fresh system.duckdb so ``table_registry_repo()`` resolves per-test."""

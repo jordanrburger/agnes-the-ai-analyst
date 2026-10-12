@@ -434,6 +434,8 @@ def shared_agent_env(scoped_agent_env):
     return {
         **env,
         "shared_agent_id": shared_id,
+        "caller_session_id": caller_session.id,
+        "owner_shared_session_id": owner_session.id,
         "caller_tok": ticket_repo().mint(caller_session.id, "main", ttl_seconds=60),
         "owner_shared_tok": ticket_repo().mint(owner_session.id, "main", ttl_seconds=60),
     }
@@ -458,3 +460,181 @@ def test_shared_agent_never_reads_a_table_its_caller_cannot(shared_agent_env):
     assert caller_t1.json()["row_count"] == 1
     assert owner_t2.status_code == 200, owner_t2.text
     assert owner_t2.json()["row_count"] == 1
+
+
+def test_audit_snapshot_matches_enforced_authority_for_a_shared_caller(shared_agent_env):
+    from app.chat import agent_profile
+    from app.chat.session_identity import content_principal
+    from src.repositories import agents_repo, chat_session_repo, users_repo
+
+    env = shared_agent_env
+    agent_row = agents_repo().get_by_id(env["shared_agent_id"])
+
+    agent_profile.record_snapshot(env["caller_session_id"], agent_row, "caller@test.com")
+    agent_profile.record_snapshot(env["owner_shared_session_id"], agent_row, "owner@test.com")
+
+    caller_snapshot = json.loads(agents_repo().list_scope_snapshots(env["caller_session_id"])[0]["effective_scope"])
+    principal = content_principal(
+        chat_session_repo().get_session(env["caller_session_id"]), users_repo().get_by_id("caller1")
+    )
+    assert caller_snapshot["tables"] == "all"
+    assert caller_snapshot["caller_user_id"] == "caller1"
+    assert caller_snapshot["caller_authority"] == {rt: sorted(ids) for rt, ids in principal.intersection.items()}
+    assert env["t1_id"] in caller_snapshot["caller_authority"]["table"]
+    assert env["t2_id"] not in caller_snapshot["caller_authority"]["table"]
+
+    owner_snapshot = json.loads(
+        agents_repo().list_scope_snapshots(env["owner_shared_session_id"])[0]["effective_scope"]
+    )
+    assert owner_snapshot["caller_user_id"] == "owner1"
+    assert "caller_authority" not in owner_snapshot
+
+
+class _SlackRepo:
+    def __init__(self):
+        from src.repositories import chat_session_repo
+
+        self._repo = chat_session_repo()
+        self._conn = get_system_db()
+
+    def get_slack_thread_session(self, channel, thread_ts, user_email=None):
+        return self._repo.get_slack_thread_session(channel, thread_ts, user_email)
+
+
+class _SlackMgr:
+    def __init__(self):
+        from app.chat.config import ChatConfig
+
+        self._config = ChatConfig(enabled=True)
+        self.sessions = []
+
+    def list_live(self):
+        return []
+
+    async def create_session(self, **kw):
+        from app.chat.manager import resolve_or_create_slack_session
+        from src.repositories import chat_session_repo
+
+        session = resolve_or_create_slack_session(chat_session_repo(), self._config, **kw)
+        self.sessions.append(session)
+        return session
+
+    async def attach(self, chat_id, sink):
+        return None
+
+    async def wait_until_live(self, chat_id, *, timeout=30.0):
+        return True
+
+    async def send_user_message(self, chat_id, text, **kw):
+        return None
+
+
+@pytest.fixture
+def slack_bound_agent_env(scoped_agent_env, monkeypatch):
+    import services.slack_bot.events as ev
+    from src.repositories import agents_repo, resource_grants_repo, user_group_members_repo, user_groups_repo
+    from src.repositories import users_repo
+    from tests.conftest import grant_table_via_package
+
+    async def _quiet(*a, **k):
+        return None
+
+    monkeypatch.setattr(ev, "send_ephemeral_to_user", _quiet)
+    monkeypatch.setattr(ev, "add_reaction", _quiet)
+    monkeypatch.setattr(ev, "send_thread_reply", _quiet)
+
+    env = scoped_agent_env
+    users = users_repo()
+    users.create(id="mentioner1", email="mentioner@test.com", name="Mentioner")
+    users.create(id="holder1", email="holder@test.com", name="Holder")
+    conn = get_system_db()
+    for uid, slack_id in (("owner1", "U_OWNER"), ("mentioner1", "U_MENTIONER"), ("holder1", "U_HOLDER")):
+        conn.execute("UPDATE users SET slack_user_id = ? WHERE id = ?", [slack_id, uid])
+    grant_table_via_package(conn, env["t1_id"], "mentioner1", group_name="e2e-slack-mentioner-pkg")
+    _grant_table_direct(conn, env["t1_id"], "mentioner1", "e2e-slack-mentioner-direct")
+    for t in (env["t1_id"], env["t2_id"]):
+        grant_table_via_package(conn, t, "holder1", group_name="e2e-slack-holder-pkg")
+        _grant_table_direct(conn, t, "holder1", "e2e-slack-holder-direct")
+    conn.close()
+
+    everyone = user_groups_repo().get_by_name("Everyone")
+    for uid in ("owner1", "mentioner1", "holder1"):
+        if not user_group_members_repo().has_membership(uid, everyone["id"]):
+            user_group_members_repo().add_member(uid, everyone["id"], source="admin", added_by="test")
+    for rtype, rid in (("chat", "chat"), ("slack_channel", "C_BOUND")):
+        resource_grants_repo().create(group_id=everyone["id"], resource_type=rtype, resource_id=rid, assigned_by="test")
+
+    agent_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=agent_id,
+        owner_user_id="owner1",
+        name="Channel Agent",
+        slug="channel-agent-e2e",
+        tables_mode="all",
+        plugins_mode="selected",
+        connections_mode="selected",
+        memory_mode="selected",
+    )
+    agents_repo().set_scope(agent_id, [("slack_channel", "C_BOUND")])
+
+    class _App:
+        class state:
+            pass
+
+    app = _App()
+    app.state.chat_repo = _SlackRepo()
+    app.state.chat_manager = _SlackMgr()
+    app.state.slack_bot_user_id = "U_BOT"
+    app.state.public_url = "https://example.com"
+    return {**env, "slack_app": app, "bound_agent_id": agent_id}
+
+
+def _mention(app, slack_user_id: str, ts: str, thread_ts: str = "100.1"):
+    import services.slack_bot.events as ev
+
+    event = {"channel": "C_BOUND", "ts": ts, "thread_ts": thread_ts, "user": slack_user_id, "text": "<@U_BOT> hi"}
+    asyncio.run(ev._handle_mention(app, event))
+    return app.state.chat_manager.sessions[-1]
+
+
+def test_slack_bound_agent_answers_each_mentioner_with_their_own_access(slack_bound_agent_env):
+    from src.repositories import ticket_repo
+
+    env = slack_bound_agent_env
+    app = env["slack_app"]
+    mentioner_session = _mention(app, "U_MENTIONER", "100.1")
+    holder_session = _mention(app, "U_HOLDER", "100.2")
+    owner_session = _mention(app, "U_OWNER", "100.3")
+
+    assert {mentioner_session.id, holder_session.id, owner_session.id} == {
+        s.id for s in app.state.chat_manager.sessions
+    }
+    assert len({mentioner_session.id, holder_session.id, owner_session.id}) == 3
+    assert mentioner_session.user_email == "mentioner@test.com"
+    assert mentioner_session.agent_id == env["bound_agent_id"]
+
+    async def _run():
+        transport = httpx.ASGITransport(app=env["app"])
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            out = {}
+            for who, session in (("mentioner", mentioner_session), ("holder", holder_session), ("owner", owner_session)):
+                for table in ("t1", "t2"):
+                    tok = ticket_repo().mint(session.id, "main", ttl_seconds=60)
+                    out[(who, table)] = await _broker_query(c, tok, f"SELECT * FROM {table}")
+            return out
+
+    r = asyncio.run(_run())
+
+    assert r[("mentioner", "t2")].status_code == 403, r[("mentioner", "t2")].text
+    assert r[("mentioner", "t1")].status_code == 200, r[("mentioner", "t1")].text
+    assert r[("holder", "t2")].status_code == 200, r[("holder", "t2")].text
+    assert r[("owner", "t2")].status_code == 200, r[("owner", "t2")].text
+
+
+def test_slack_bound_agent_refuses_an_unlinked_mentioner(slack_bound_agent_env):
+    import services.slack_bot.events as ev
+
+    app = slack_bound_agent_env["slack_app"]
+    event = {"channel": "C_BOUND", "ts": "200.1", "user": "U_NOBODY", "text": "<@U_BOT> hi"}
+    asyncio.run(ev._handle_mention(app, event))
+    assert app.state.chat_manager.sessions == []

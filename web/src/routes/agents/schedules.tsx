@@ -7,7 +7,7 @@ import { agentSchedulesApi } from '../../features/agent-schedules/api'
 import {
   scheduleRowActions,
   SCHEDULE_COLUMNS,
-  matchesFilter,
+  searchText,
 } from '../../features/agent-schedules/columns'
 import {
   applyAgentSelection,
@@ -245,7 +245,7 @@ function AgentSchedulesRoute() {
         placeholder: 'Search by name, agent or prompt…',
         value: filter,
         onChange: setFilter,
-        matches: matchesFilter,
+        searchText,
       }}
       filter={
         all.length === 0 ? null : (

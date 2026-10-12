@@ -72,18 +72,15 @@ export function askedByOwner(row: AdminAgentRow, request: AdminAgentPendingShare
 export const ownerIsGone = (row: AdminAgentRow): boolean =>
   row.owner_state === 'deactivated' || row.owner_state === 'missing'
 
-export function matchesRequest(item: ShareRequest, term: string): boolean {
+export function requestSearchText(item: ShareRequest): string[] {
   const { row, request } = item
-  const haystack = [
+  return [
     row.name,
     row.owner_name ?? '',
     row.owner_email ?? '',
     request.group ?? '',
     audienceName(request) ?? '',
   ]
-    .join(' ')
-    .toLowerCase()
-  return haystack.includes(term.trim().toLowerCase())
 }
 
 /** “7 waiting · oldest 3 days · 1 for everyone”. */

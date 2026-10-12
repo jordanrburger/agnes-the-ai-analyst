@@ -1,0 +1,2 @@
+### Fixed
+- **A large document that hits the part limit now tells the user in the chat, and the progress notes no longer show a misleading percentage.** When chunked delivery stopped at `chat.sidecar_max_parts` the chat showed nothing; it now shows a note that delivery stopped after the last part and the rest was not sent. When the extracted text was itself cut at the part limit, the notes used to report a percentage of the cut text (for example "97% delivered" for a document that was only partly delivered); they now say which part has arrived without a percentage.

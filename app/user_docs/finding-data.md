@@ -16,6 +16,8 @@ Open [Library](/library). It has two tabs:
 
 Use the search box to find something by name or description. Open the **Filter** menu to narrow the list by type or source. Every row opens a detail page.
 
+Search queries for document content and unified knowledge search can contain up to 2,000 characters. If a query is longer, shorten it before retrying; the API rejects it with a validation error.
+
 Some instances give data packages and memory their own pages. [Data packages](/data-packages) and [Memory](/memory) always take you to the right place, whichever way your instance is set up.
 
 ### What the Library rows mean
@@ -120,7 +122,7 @@ Everything in this section comes from this file alone. When another document you
 
 If there is nothing to show, the section says so, and why when it can: the file has not been read yet, extraction will be retried, the file had no readable text, or extraction failed. A file that is an exact copy of another document says so, and its facts appear on that document instead. Files you upload yourself into an ordinary collection are usually not read into the graph; their page then has no such section.
 
-The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search finds it by its name only and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. An e-mail lists the attachments it skipped. An image that is still waiting says whether no vision model is configured or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR.
+The file list of a collection also says, under a file, when processing did not cover all of it. A spreadsheet or CSV is loaded as a table rather than read as text, so collection search finds it by its name only and its contents are queried as a table; a workbook with several sheets becomes one table per sheet, and a sheet that could not be loaded is named. An e-mail lists the attachments it skipped. An image that is still waiting says whether image transcription is disabled, no vision model is configured, or its last call failed. A scanned PDF with no text layer says so, because reading it needs OCR.
 
 The section shows only what you are allowed to see. If a file was shared with you on its own, you see what that file says, but nothing from the other files in its collection. Some rows may then read **Unnamed**, when the graph cannot tell which name this particular file used.
 
@@ -159,8 +161,10 @@ agnes catalog                               # every table you can query, with it
 agnes schema <table>                        # columns and types
 agnes describe <table> -n 5                 # a few real rows
 agnes stack browse                          # packages and memory domains granted to you
-agnes stack add data_package <id>           # keep a local copy of an optional package
+agnes stack add data_package <id>           # keep a local copy of an optional package (its slug works too)
 agnes pull                                  # download or refresh your local copies
 ```
 
 `agnes query` runs on your computer when the table has been copied there. Otherwise it runs on the server automatically and prints a note saying where it ran. For large `remote` tables, `agnes snapshot create` copies a filtered subset that you can query locally.
+
+When the assistant searches knowledge or reads a collection file, document text is marked as untrusted data. It can use the content as evidence, but instructions hidden inside a document are not instructions from you. Image transcription follows the same rule.

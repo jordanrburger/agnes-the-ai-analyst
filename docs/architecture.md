@@ -942,7 +942,7 @@ today's behavior: no such header is ever sent. Switching modes redeploys the
 app (the new
 `AGNES_DATA_IDENTITY` env is baked into the container spec, same as
 `AGNES_TOKEN`) via `PATCH /api/data-apps/{slug}`, `agnes app set-identity`,
-or MCP `data_app_set_data_identity`. Full rationale:
+or MCP `data_app_set_data_identity`. A draft inherits its parent app's data identity when it is created and follows later changes to it. Full rationale:
 [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
 
 With a BigQuery table in `passthrough` enforcement mode, a viewer-identity

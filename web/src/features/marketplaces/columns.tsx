@@ -4,14 +4,8 @@ import { RowActions, type Column, type RowAction } from '../../patterns'
 import { fmtDate, fmtDay, safeHttpUrl, shortRef, shortSha, urlParts } from './format'
 import type { Marketplace } from './types'
 
-export function matchesFilter(m: Marketplace, filter: string): boolean {
-  const q = filter.trim().toLowerCase()
-  if (!q) return true
-  return (
-    (m.id ?? '').toLowerCase().includes(q) ||
-    (m.name ?? '').toLowerCase().includes(q) ||
-    (m.url ?? '').toLowerCase().includes(q)
-  )
+export function searchText(m: Marketplace): string[] {
+  return [m.id ?? '', m.name ?? '', m.url ?? '']
 }
 
 function LastSync({ m }: { m: Marketplace }) {

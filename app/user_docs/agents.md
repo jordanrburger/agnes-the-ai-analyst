@@ -22,8 +22,9 @@ Two rules hold for every agent:
   your chat. The finished agent reaches only the data packages, memory and
   files you attach under **Data & resources**, plus the semantic models you
   hold or that belong to an attached data package. Semantic models you hold
-  directly are not narrowed by what you attach. Any other data you can see in
-  chat but did not attach is out of its reach.
+  directly are not narrowed by what you attach. A collection you attach
+  brings the tables made from spreadsheets and CSV files uploaded to it. Any
+  other data you can see in chat but did not attach is out of its reach.
 - **Outside its scope it says it cannot help**, rather than guessing from
   data it was not given.
 
@@ -63,7 +64,7 @@ The configuration panel's sections:
 |---|---|
 | **Identity** | Role (one line), Instructions, Tone, Greeting and Name |
 | **Data & resources** | The data, memory and files it may reach |
-| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A plugin or skill you attach reaches the agent only while it is in your own stack: install a Store skill, or add a curated plugin, before you attach it. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
+| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A plugin or skill you attach reaches the agent only while it is in your own stack: install a Store skill, or add a curated plugin, before you attach it. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Someone you share the agent with gets a connection's tool only if their own groups may use it too (see [Sharing an agent](#sharing-an-agent)). Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Schedules** | Unattended runs on a cadence (see below) |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
@@ -253,15 +254,21 @@ save, and the line next to **Save** says what saving will do.
   current version of the agent, so a change you save applies to them
   immediately.
 
-In chat, through the agent API and when another agent delegates to it,
-colleagues use the agent with their own access, never yours. (A Slack channel
-bound to the agent and a scheduled run still run as you, so everyone in that
-channel gets answers from your access.) For each person
+In chat, in a Slack channel bound to the agent, through the agent API and
+when another agent delegates to it, colleagues use the agent with their own
+access, never yours. In a bound Slack channel, each person who mentions the
+agent gets their own conversation with it, and its reply is posted in the
+thread for everyone in the channel to read. A scheduled run is the only way
+the agent runs as you, and only you can schedule or start one. For each person
 it reaches only what you attached **and** that person can see themselves: a
 colleague who cannot open a table you attached gets no answers from it through
-your agent. The same holds for collections, memory domains and plugins your
-admin curates. Store skills you attached and the agent's instructions travel
-with the agent, and connections follow their sign-in setting below. Admin
+your agent, and one who can open it, through a data package or a collection
+of their own, gets answers from it. The same holds for collections, memory
+domains and plugins your admin curates. Store skills you attached and the
+agent's instructions travel with the agent. Connections follow the same rule: a
+colleague gets a connection's tool only if your groups and theirs may both use
+it, and a tool that changes data only if both may make changes there. The
+sign-in setting below decides whose login a call uses, never who may make it. Admin
 rights do not carry through an agent either: an admin using an agent you shared
 gets only the access their groups grant, the same as anyone else.
 
@@ -271,29 +278,33 @@ the agent saved while you ran it can hold data that colleague cannot see, so it
 does not reach them until you share it. See [Agent memory](#agent-memory).
 
 The same goes for **Capabilities**: when someone chats with an agent you
-shared, its connections reach the tools you may use there. A connection with
-one login for everyone works for them straight away. A connection where each
+shared, its connections reach only the tools that both you and they may use
+there. A connection with one login for everyone works for them straight away,
+once their groups may use the tool. A connection where each
 person signs in with their own login offers three choices under
 **Capabilities**:
 
 - **Their own account** (the default): whoever chats with the agent signs in
-  themselves, and only if your admin lets them use that tool too. Someone who
+  themselves. Someone who
   has not connected their account yet is told where to do it.
 - **My account**: they act as you, so anything they change there
-  changes as you.
+  changes as you. They still get only the tools their own groups may use.
 - **Nobody else**: nobody but you gets that connection's tools in this agent.
 
 Whoever runs an agent, its owner included, is warned about the passthrough
 tools that are missing or limited for them, with the reason. The warning is
 labelled **Passthrough tools, checked at run start**: it is one snapshot taken
-when the run starts and then reused everywhere — the banner at the top of a new
+when the run starts and then reused everywhere — the note at the top of a new
 chat, the agent's card and the connection rows on [Agents](/agents),
 `agnes agent show <id>`, the result of `agnes agent ask` (printed before the
 answer), a scheduled or triggered run's result, and the agent's own
 instructions, so it says so in its first reply instead of promising a step it
 cannot take. It is not refreshed during the run and it does not cover built-in
-tools. A tool or connection your groups may not see at all is counted, not
-named. If the check itself fails, every one of those places says so; that is
+tools. In the chat it appears as one quiet line above the conversation (for
+example "2 connections not connected - some tools are unavailable", with a
+link to connect them); hover it for the details, or dismiss it with the x and
+it stays away for that conversation. A tool or connection your groups may not see at all
+is counted, not named. If the check itself fails, every one of those places says so; that is
 never the same as "everything is available".
 
 On an unattended run (the API, a schedule or a trigger) nobody can approve a
@@ -315,7 +326,8 @@ the full record of what a run did (below) you see only for runs that ran as
 you.
 
 A token you gave the agent itself for a connection is the agent's own and
-works for everyone, whatever you choose. From the command line:
+is used for everyone, whatever you choose, though each person still gets only
+the tools their own groups may use. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
 or `--each-person <connection>`.
 
@@ -348,8 +360,11 @@ carrying it into every future run.
   Postgres-backed instance; without one, colleagues get none of the notebook.
 - A note from before this rule counts as written by whoever had the
   conversation it came from, and a note with no conversation counts as yours.
-- A Slack channel bound to the agent and a scheduled run run as you, so they
-  use the whole notebook.
+- A scheduled run runs as you, so it uses the whole notebook.
+- In a Slack channel bound to the agent, each person who mentions it gets the
+  same notes as any colleague: the ones their own runs wrote, wherever they
+  ran the agent, plus the ones you shared. Your own mentions use the whole notebook. Replies
+  are posted in the thread, so everyone in the channel reads them.
 - A conversation reads the notebook when it starts, so sharing or unsharing a
   note reaches a colleague's next conversation, not one already running.
 
@@ -610,3 +625,8 @@ cannot delegate; start a new conversation to delegate.
 - Re-test in Preview after you change instructions or scope.
 - Test a new schedule with **Run now** before you rely on it.
 - If a schedule keeps asking the same question, answer it in the prompt.
+
+
+## Message size
+
+Agent session messages and one-shot response inputs share the chat message limit: 100,000 characters by default. Longer inputs return a validation error (`message_too_long`). Admins can change `chat.max_message_chars` in [Server config](/admin/server-config) without a restart. When requesting structured output, leave room for the schema instructions appended to the input. Upload long documents instead of pasting them into a message.

@@ -111,6 +111,16 @@ A list splits its controls by job, one control per job, in this order:
 
 Show only what the list needs; a short list may have only search. The list state (view, search, filters, ordering) lives in the URL. The legacy `IndexPage` `filter` slot and `ExclusiveFacetFilter` are frozen by `web/src/patterns/list-toolbar-guard.test.ts` and `list-toolbar-baseline.json` (it only shrinks). The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`; the reasoning is D22 in `frontend-decisions.md`.
 
+`IndexPage` and `IndexSection` own list search: a page passes
+`search={{ label, value, onChange, searchText: (row) => string | string[] }}` and
+the pattern matches case- and accent-blind with every word required
+(`matchesAllTerms` in `patterns/quickFilter.ts`) — a page never writes its own
+`matches`. A collection whose query already searches the whole collection on
+the server (a paginated one) passes `server: true` instead of `searchText` and
+the pattern renders the box without filtering. Every list needs a `search`
+unless `web/ux-exemptions.json` exempts its file
+(`.claude/rules/ux-principles.md` → `list-quick-filter`).
+
 ## Buttons: one style per job
 
 `primary` for the one main action, `secondary` for every other visible action, `invisible` for quiet controls and for Cancel (any button that backs out of a dialog or panel without doing anything), `danger` for a button that deletes or revokes (a row's Delete, a danger zone, the destructive Confirm), `inline` for a text-like action. Never `outline`: it is retired and the `agnes/button-variant` lint rule refuses it, along with a Cancel that is not `invisible`. Classic Jinja pages use the same mapping through `ds.button` (`secondary` is the same tinted fill, `ghost` is invisible and is what Cancel uses). The table is in `web/src/patterns/README.md` → "Which button style"; the reasoning is D23 in `frontend-decisions.md`; the live reference is `Foundations/Buttons` in Storybook.

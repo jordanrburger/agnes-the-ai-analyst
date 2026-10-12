@@ -260,6 +260,33 @@ CARDS: list[_Card] = [
 ]
 
 FIELDS: dict[str, _Field] = {
+    "chat.max_message_chars": {
+        "label": "Characters per message",
+        "area": "costs",
+        "group": "Chat limits",
+        "tier": "basic",
+        "unit": "characters",
+        "control": "number",
+        "help": "Maximum length of one chat message. Positive integer; changes apply without a restart. Upload longer documents as files.",
+    },
+    "upload.local_md_max_bytes": {
+        "label": "CLAUDE.local.md upload limit",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "bytes",
+        "control": "number",
+        "help": "Maximum UTF-8 size of CLAUDE.local.md sent by agnes push. Positive integer; changes apply without a restart.",
+    },
+    "query.timeout_s": {
+        "label": "Query timeout",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "basic",
+        "unit": "seconds",
+        "control": "number",
+        "help": "Stop server queries after this time. Positive number; changes apply without a restart.",
+    },
     "chat.enabled": {
         "label": "Web chat",
         "area": "chat",
@@ -1244,6 +1271,15 @@ FIELDS: dict[str, _Field] = {
         "started by change notifications; later ones wait, they are "
         "never dropped.",
     },
+    "extraction.image_transcription.enabled": {
+        "label": "Transcribe images with AI",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "basic",
+        "help": "Sends supported images to the configured AI provider to read their text. "
+        "On by default. Turning it off takes effect on the next image without a restart.",
+        "control": "toggle",
+    },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",
         "area": "knowledge",
@@ -1460,6 +1496,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows Report a problem in the menus, along with the My reports "
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
+    },
+    "mcp.oauth_redirect_uri_allowlist": {
+        "label": "Allowed MCP sign-in callbacks",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Where an AI tool may send people back after signing in to Agnes. When not "
+        "set, the built-in list of supported tools applies; a list you set replaces it, "
+        "and an empty list allows only the person's own computer. HTTP(S) callbacks to "
+        "localhost, 127.0.0.1 or ::1 are always allowed.",
     },
     "mcp.allow_query_param_token": {
         "label": "Accept MCP token in URL",

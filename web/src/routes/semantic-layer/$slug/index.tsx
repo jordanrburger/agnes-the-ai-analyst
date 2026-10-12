@@ -151,7 +151,7 @@ function SemanticModelOverviewRoute() {
             search: (prev) => validateSearch({ ...prev, q: value.trim() ? value : undefined }),
             replace: true,
           }),
-        matches: () => true,
+        server: true,
       }}
       body={{
         columns: TAB_COLUMNS[shown],

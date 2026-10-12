@@ -95,7 +95,7 @@ turned on. The main groups:
   instances that have them turned on.
 
 Your admin may also have connected outside services to {{ brand }}. Their
-tools show up as extra tools, but only if you've been granted access.
+tools show up as extra tools, but only if you've been granted access. If an outside tool returns a short summary and separate structured records, your assistant receives both, including in chat and through the local CLI connector. When personal-data redaction is configured and the tool returns structured records, the assistant receives those redacted records in both channels instead of the original prose summary.
 
 To see exactly what your account can reach, open
 [How it works](/how-it-works#reference) and expand **Advanced & reference**.
@@ -131,6 +131,11 @@ Google account, connect yours once. See
 
 ## Troubleshooting
 
+- **Sign-in refused: redirect not allowed.** Ask an admin to add the client's
+  callback to `mcp.oauth_redirect_uri_allowlist` in
+  [Server config](/admin/server-config). This setting replaces the built-in
+  list, so the admin should keep every callback the instance still needs.
+  Loopback callbacks are always allowed.
 - **The first question fails right after you sign in.** Wait a few seconds
   and ask again. The connection sometimes needs a moment to settle.
 - **Claude Code doesn't show the server.** Fully quit and restart Claude
