@@ -8,7 +8,7 @@ The contract under test (docs/brainstorms/2026-07-28-stack-scoped-admin-surface.
   token row for PAT-typed credentials;
 - ``src.rbac`` admin god-mode short-circuit fires ONLY for
   admin AND surface=='all' — an admin on a ``surface='stack'`` PAT falls
-  into the analyst stack branch; non-PAT credentials (no key) read as 'all'.
+  into the analyst stack branch.
 """
 
 import hashlib
@@ -116,7 +116,6 @@ def test_resolver_stashes_credential_surface(fresh_db, monkeypatch):
 
 
 def test_session_token_carries_no_surface_key(fresh_db):
-    """Non-PAT session credential carries an explicit ``credential_surface='all'``."""
     from src.db import close_system_db, get_system_db
     from src.repositories.users import UserRepository
 
@@ -136,9 +135,6 @@ def test_session_token_carries_no_surface_key(fresh_db):
 
 
 def test_agent_scoped_session_tokens_get_stack_surface(fresh_db):
-    """Session JWTs minted for AGENT surfaces (chat runner scope='chat',
-    MCP OAuth scope='mcp-oauth') stamp the stack surface; other scope
-    values behave like a plain browser session (``all``)."""
     from src.db import close_system_db, get_system_db
     from src.repositories.users import UserRepository
 
