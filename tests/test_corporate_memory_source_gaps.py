@@ -1,11 +1,6 @@
 import json
 
-from src.corporate_memory.source_gaps import (
-    SemanticCoverage,
-    belongs_to_semantic_layer,
-    semantic_layer_names,
-    unmodelled_tables,
-)
+from src.corporate_memory.source_gaps import belongs_to_semantic_layer, coverage_from
 
 
 def _row(status="valid"):
@@ -21,9 +16,9 @@ def _row(status="valid"):
 
 
 def _coverage(status="valid"):
-    names = semantic_layer_names([_row(status)])
-    tables = [{"id": "in.c-shop.orders", "name": "orders"}, {"id": "in.c-hr.payroll", "name": "payroll"}]
-    return SemanticCoverage(names, unmodelled_tables(tables, names))
+    covered = [{"id": "shop_orders_v2", "name": "web orders"}]
+    uncovered = [{"id": "in.c-hr.payroll", "name": "payroll"}]
+    return coverage_from([_row(status)], covered if status == "valid" else [], uncovered)
 
 
 def _gap(*entities, kind="source_gap"):
@@ -36,6 +31,7 @@ def test_a_source_gap_naming_a_modelled_object_is_held_for_the_semantic_layer():
     assert belongs_to_semantic_layer(_gap("returns/return rate"), coverage)
     assert belongs_to_semantic_layer(_gap("active members"), coverage)
     assert belongs_to_semantic_layer(_gap("in.c-shop.orders table"), coverage)
+    assert belongs_to_semantic_layer(_gap("shop_orders_v2", "return_rate"), coverage)
 
 
 def test_an_unmodelled_table_or_another_signal_kind_stays_a_memory_signal():

@@ -64,21 +64,38 @@ def semantic_layer_names(rows: Iterable[Mapping]) -> frozenset[str]:
     return frozenset(names)
 
 
+def _table_forms(row: Mapping) -> set[str]:
+    return {_singular(normalise_name(row.get(key))) for key in ("id", "name")} - {""}
+
+
 def unmodelled_tables(rows: Iterable[Mapping], names: frozenset[str]) -> frozenset[str]:
     tables: set[str] = set()
     for row in rows:
-        forms = {_singular(normalise_name(row.get(key))) for key in ("id", "name")} - {""}
+        forms = _table_forms(row)
         if forms and not forms & names:
             tables |= forms
     return frozenset(tables)
 
 
+def coverage_from(
+    model_rows: Iterable[Mapping], covered_tables: Iterable[Mapping], uncovered_tables: Iterable[Mapping]
+) -> SemanticCoverage:
+    names = set(semantic_layer_names(model_rows))
+    for row in covered_tables:
+        names |= _table_forms(row)
+    frozen = frozenset(names)
+    return SemanticCoverage(frozen, unmodelled_tables(uncovered_tables, frozen))
+
+
 def load_semantic_coverage() -> SemanticCoverage:
     from src.repositories import semantic_model_repo, table_registry_repo
+    from src.semantic_coverage import tables_without_semantic_coverage
 
     try:
-        names = semantic_layer_names(semantic_model_repo().list_all())
-        return SemanticCoverage(names, unmodelled_tables(table_registry_repo().list_all(), names))
+        uncovered = tables_without_semantic_coverage()
+        uncovered_ids = {row["id"] for row in uncovered}
+        covered = [row for row in table_registry_repo().list_all() if row["id"] not in uncovered_ids]
+        return coverage_from(semantic_model_repo().list_all(), covered, uncovered)
     except Exception:
         logger.exception("memory-improvement: semantic models unreadable; no source gap is held for them")
         return SemanticCoverage()
