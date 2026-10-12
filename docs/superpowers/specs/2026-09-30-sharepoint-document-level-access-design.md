@@ -808,7 +808,9 @@ webhooks. One revoke in PR #3319's tests produced no security notification; the 
     `/permissions`, and site collection admins are readers through their `owner` entry (N2). The restricted site
     access read returns `{}` for every role, so it stays open (§9). Graph `/permissions` answers the same entries
     with Graph `Sites.Selected` at `read` as with `Sites.FullControl.All` (experiment E-I); `read` still gets the
-    `410` path for folder, library and web permission changes (O2).
+    `410` path for folder, library and web permission changes (O2). Adding SharePoint-API `Sites.Selected` to an
+    app that already has Graph `Sites.Selected` and a Graph-made `read` grant makes SharePoint REST answer within a
+    minute, with no new grant (experiment E-K).
 - **Graph's `sharePointGroup` resource is not usable here.** It covers SharePoint Embedded containers, not
   classic-site groups.
 
