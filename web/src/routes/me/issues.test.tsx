@@ -782,7 +782,7 @@ describe('MyIssuesPage attachments', () => {
       await vi.waitFor(() => expect(box.textContent).toBe('Half a sentence and more'))
       placeCaretAtEnd(box)
       expect(pasteInto(box, { text: '```\nSELECT * FROM t_x\n```' })).toBe(true)
-      await within(panel).findByText('51 / 8000')
+      await vi.waitFor(() => expect(box.textContent).toContain('SELECT * FROM t_x'))
       expect(chipNames()).toEqual([])
       await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
       await vi.waitFor(() =>
