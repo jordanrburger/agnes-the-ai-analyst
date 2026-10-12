@@ -119,7 +119,7 @@ _MID_CONVERSATION_CEILING_KB = MAX_TURN_UPLOAD_BYTES // 1024
 # (app/chat/agent_profile.py) all read.
 
 # Extensions that qualify as data files for table registration.
-_DATA_EXTENSIONS: frozenset[str] = frozenset({".csv", ".parquet", ".xlsx", ".xls"})
+_DATA_EXTENSIONS: frozenset[str] = frozenset({".csv", ".parquet", ".xlsx"})
 
 # Safe filename: alphanumeric, dot, dash, underscore.  No path separators,
 # no leading dots (hidden files), no double-dots (traversal).
@@ -375,7 +375,9 @@ def _register_workspace_table(
     suffix = file_path.suffix.lower()
     if is_legacy_xls(suffix):
         raise UnreadableUpload(LEGACY_XLS_REFUSAL)
-    reader = _UPLOAD_TABLE_READERS.get(suffix, "read_csv_auto")
+    if suffix not in _DATA_EXTENSIONS:
+        raise HTTPException(status_code=422, detail="Table registration requires a .csv, .xlsx or .parquet file.")
+    reader = _UPLOAD_TABLE_READERS[suffix]
     extract_db_path = uploads_dir / "extract.duckdb"
     # Route through _open_duckdb so the session timezone is pinned to UTC
     # (enforced by tests/test_duckdb_session_tz.py — no bare duckdb.connect).
@@ -640,6 +642,8 @@ async def chat_upload(
 
     if register_as_table and extension_of(safe_name) == "xls":
         raise HTTPException(status_code=422, detail=LEGACY_XLS_REFUSAL)
+    if register_as_table and Path(safe_name).suffix.lower() not in _DATA_EXTENSIONS:
+        raise HTTPException(status_code=422, detail="Table registration requires a .csv, .xlsx or .parquet file.")
 
     # --- stream file to temp ------------------------------------------------
     tmp_path, size_bytes = await _stream_to_temp(file)

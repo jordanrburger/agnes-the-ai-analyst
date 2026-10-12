@@ -1634,6 +1634,38 @@ def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None
         )
 
 
+def _inherit_default_mcp_redirect_allowlist(sections: dict[str, dict[str, Any]]) -> None:
+    from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS
+
+    patch = sections.get("mcp")
+    if not isinstance(patch, dict):
+        return
+    value = patch.get("oauth_redirect_uri_allowlist")
+    if not isinstance(value, list) or [item.strip() for item in value if isinstance(item, str)] != list(
+        MCP_OAUTH_REDIRECT_URI_DEFAULTS
+    ):
+        return
+    if _static_mcp_redirect_allowlist_is_set():
+        return
+    patch["oauth_redirect_uri_allowlist"] = None
+
+
+def _static_mcp_redirect_allowlist_is_set() -> bool:
+    try:
+        from config.loader import load_instance_config as load_static_instance_config
+
+        static_mcp = (load_static_instance_config() or {}).get("mcp")
+    except FileNotFoundError:
+        return False
+    except Exception as exc:
+        logger.warning(
+            "could not read the static instance.yaml (%s); keeping the explicit redirect allowlist",
+            type(exc).__name__,
+        )
+        return True
+    return isinstance(static_mcp, dict) and static_mcp.get("oauth_redirect_uri_allowlist") is not None
+
+
 def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("data_apps")
     if patch is None:
@@ -2058,15 +2090,26 @@ def _apply_support_env_locks(fields: dict[str, Any]) -> None:
             spec["default"] = pinned
 
 
-def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
-    """Validate the chat section patch when present.
+def _validate_upload_section(sections: dict[str, dict[str, Any]]) -> None:
+    upload = sections.get("upload")
+    if not isinstance(upload, dict):
+        return
+    limit = upload.get("local_md_max_bytes")
+    if limit is None:
+        return
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit <= 0:
+        raise HTTPException(status_code=422, detail="upload.local_md_max_bytes must be a positive integer")
 
-    Only the leaf whose out-of-range value the runtime silently discards; the
-    other ``chat.*`` limits document ``0`` as "disabled" and need no floor.
-    """
+
+def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
     chat = sections.get("chat")
     if not isinstance(chat, dict):
         return
+    message_cap = chat.get("max_message_chars")
+    if "max_message_chars" in chat and (
+        not isinstance(message_cap, int) or isinstance(message_cap, bool) or message_cap <= 0
+    ):
+        raise HTTPException(status_code=422, detail="chat.max_message_chars must be a positive integer")
     cap = chat.get("concurrency_per_user")
     if cap is None:
         return
@@ -2609,6 +2652,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "observability",
     "data_apps",
     "query",
+    "upload",
     "agent_runtime",
     "knowledge",
     "agents",
@@ -2848,6 +2892,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "jira": "live",
     "group_sources": "live",
     "query": "live",
+    "upload": "live",
     "agent_runtime": "live",
     "knowledge": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
@@ -2867,6 +2912,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
+    ("chat", "max_message_chars"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
     ("chat", "sidecar_max_parts"): "live",
     ("chat", "sidecar_continuation_streak_cap"): "live",
@@ -3149,6 +3195,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     # and what keeps them out of the secret redactor via
     # `_declared_boolean_fields()`.
     "chat": {
+        "max_message_chars": {
+            "kind": "int",
+            "default": 100000,
+            "hint": "Maximum characters in one chat message. Positive integer; applies without a restart. Upload longer documents as files.",
+        },
         "durable_turn_lease_seconds": {
             "kind": "int",
             "default": 120,
@@ -3631,7 +3682,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "upload": {
+        "local_md_max_bytes": {
+            "kind": "int",
+            "default": 1_048_576,
+            "hint": (
+                "Maximum UTF-8 bytes accepted for personal CLAUDE.local.md notes. Default "
+                "1048576 (1 MiB). Larger files are skipped by agnes push with a warning. "
+                "Read on every request; a save applies without a restart."
+            ),
+        },
+    },
     "query": {
+        "timeout_s": {
+            "kind": "float",
+            "default": 600,
+            "hint": (
+                "Seconds a query sent to /api/query may execute. Default 600; a non-positive "
+                "or invalid value uses the default. Read on every request; a save applies "
+                "without a restart. Remote engine limits can be shorter."
+            ),
+        },
         "max_sql_bytes": {
             "kind": "int",
             "default": 1_048_576,
@@ -4136,6 +4207,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0.5,
             "hint": "How much higher the pass rate with the proposal must be than without it for the proposal to count as verified. Clamped 0.1-1.0.",
         },
+        "check_parallel_attempts": {
+            "kind": "int",
+            "default": 4,
+            "hint": "How many memory-check attempts of one proposal run at the same time. The check runner may hold this many chat sessions at once, above chat.concurrency_per_user. Clamped 1-16.",
+        },
         "recheck_interval_days": {
             "kind": "int",
             "default": 14,
@@ -4456,6 +4532,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "extraction": {
+        "image_transcription": {
+            "kind": "object",
+            "hint": "Text extraction for images uploaded to collections.",
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "image_transcription", "enabled"), True),
+                    "hint": (
+                        "On by default. Turning this off stops sending collection images to the model provider "
+                        "and leaves them pending until transcription is enabled and they are reprocessed. "
+                        "Read on every image; no restart required."
+                    ),
+                },
+            },
+        },
         "schedule": {
             "kind": "string",
             "default": "",
@@ -5009,6 +5100,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "mcp": {
+        "oauth_redirect_uri_allowlist": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Full list of allowed redirect-URI prefixes. Absent = built-in list; "
+                "setting it replaces the built-in list. Loopback (127.0.0.1, ::1, "
+                "localhost, any port) is always allowed. Entries ending in / allow "
+                "paths with that prefix; other entries match an exact path. Defaults: "
+                "https://claude.ai/api/mcp/auth_callback, "
+                "https://claude.com/api/mcp/auth_callback, "
+                "claude://claude.ai/mcp-auth-callback/, https://vscode.dev/redirect, "
+                "https://insiders.vscode.dev/redirect, "
+                "https://chatgpt.com/connector_platform_oauth_redirect, "
+                "https://chatgpt.com/connector/oauth/, "
+                "https://www.cursor.com/agents/mcp/oauth/callback, "
+                "cursor://anysphere.cursor-mcp/oauth/, "
+                "https://antigravity.google/oauth-callback, "
+                "https://oauth.cloud.google.com/callback, "
+                "https://vertexaisearch.cloud.google.com/oauth-redirect."
+            ),
+        },
         "allow_query_param_token": {
             "kind": "bool",
             "default": _flag_default("mcp", "allow_query_param_token", False),
@@ -6638,9 +6751,10 @@ def _known_fields_resolved() -> dict:
     """
     import copy
 
-    from app.instance_config import preset_flag_default, preset_knob_default
+    from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS, preset_flag_default, preset_knob_default
 
     fields = copy.deepcopy(_KNOWN_FIELDS)
+    fields["mcp"]["oauth_redirect_uri_allowlist"]["default"] = list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
     fields["features"]["stack_auto_membership"]["default"] = preset_flag_default("stack_auto_membership")
     fields["instance"]["theme"]["default"] = preset_knob_default("theme")
     # Same one-tier-up failure for the Keboola multi-project mode: the
@@ -7384,6 +7498,7 @@ def update_server_config(
     # lower, so storing it would leave the panel and the enforcement
     # disagreeing with nothing on screen to explain it.
     _validate_chat_section(request.sections)
+    _validate_upload_section(request.sections)
 
     _validate_retention_section(request.sections)
 
@@ -7408,6 +7523,7 @@ def update_server_config(
     # through. After the scrub the sentinel key is gone, so the merge with the
     # current overlay sees the real stored value (Devin review on #1288).
     _validate_auth_providers_in_patch(scrubbed_sections)
+    _inherit_default_mcp_redirect_allowlist(scrubbed_sections)
 
     # A `*_env` field names a server environment variable; refuse one whose
     # reader would not resolve it, so the pair (name, destination host) this

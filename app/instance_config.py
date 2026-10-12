@@ -551,6 +551,32 @@ def get_value(*keys, default=None) -> Any:
     return current
 
 
+MCP_OAUTH_REDIRECT_URI_DEFAULTS = (
+    "https://claude.ai/api/mcp/auth_callback",
+    "https://claude.com/api/mcp/auth_callback",
+    "claude://claude.ai/mcp-auth-callback/",
+    "https://vscode.dev/redirect",
+    "https://insiders.vscode.dev/redirect",
+    "https://chatgpt.com/connector_platform_oauth_redirect",
+    "https://chatgpt.com/connector/oauth/",
+    "https://www.cursor.com/agents/mcp/oauth/callback",
+    "cursor://anysphere.cursor-mcp/oauth/",
+    "https://antigravity.google/oauth-callback",
+    "https://oauth.cloud.google.com/callback",
+    "https://vertexaisearch.cloud.google.com/oauth-redirect",
+)
+
+
+def get_mcp_oauth_redirect_uri_allowlist() -> list[str]:
+    value = get_value("mcp", "oauth_redirect_uri_allowlist", default=None)
+    if value is None:
+        return list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
+    if not isinstance(value, list):
+        logger.warning("mcp.oauth_redirect_uri_allowlist must be a list; only loopback redirects are allowed")
+        return []
+    return [item.strip() for item in value if isinstance(item, str) and item.strip()]
+
+
 def coerce_flag_value(raw: Any, default: bool = False) -> bool:
     """Shared truthy-parsing convention for every boolean config/env value in
     Agnes (mirrors the inline checks in :func:`get_studio_enabled`,
@@ -3449,7 +3475,9 @@ def artifacts_object_store_config() -> dict | None:
         )
 
     backend = artifacts_object_store_backend()
-    prefix = (_v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or "").strip() or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX
+    prefix = (
+        _v("prefix", _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX) or ""
+    ).strip() or _DEFAULT_ARTIFACTS_OBJECT_STORE_PREFIX
     if backend == "local":
         return {"backend": backend, "root": artifacts_local_store_root(), "prefix": prefix}
     bucket = (_v("bucket") or "").strip()
@@ -3884,6 +3912,7 @@ MEMORY_MIN_DISTINCT_USERS_BOUNDS = (2, 1, 50)
 MEMORY_CHECK_BUDGET_BOUNDS = (5.0, 0.0, 1000.0)
 MEMORY_CHECK_RUNS_BOUNDS = (3, 1, 10)
 MEMORY_CHECK_MARGIN_BOUNDS = (0.5, 0.1, 1.0)
+MEMORY_CHECK_PARALLEL_BOUNDS = (4, 1, 16)
 MEMORY_RECHECK_INTERVAL_BOUNDS = (14, 0, 365)
 MEMORY_STALE_AFTER_BOUNDS = (90, 0, 3650)
 
@@ -3902,6 +3931,7 @@ def _memory_check_config() -> dict:
     budget, budget_lo, budget_hi = MEMORY_CHECK_BUDGET_BOUNDS
     runs, runs_lo, runs_hi = MEMORY_CHECK_RUNS_BOUNDS
     margin, margin_lo, margin_hi = MEMORY_CHECK_MARGIN_BOUNDS
+    parallel, parallel_lo, parallel_hi = MEMORY_CHECK_PARALLEL_BOUNDS
     return {
         "check_daily_budget_usd": _clamped_float(
             get_value("corporate_memory_v2", "check_daily_budget_usd", default=budget),
@@ -3917,6 +3947,12 @@ def _memory_check_config() -> dict:
             default=margin,
             lo=margin_lo,
             hi=margin_hi,
+        ),
+        "check_parallel_attempts": _clamped_int(
+            get_value("corporate_memory_v2", "check_parallel_attempts", default=parallel),
+            default=parallel,
+            lo=parallel_lo,
+            hi=parallel_hi,
         ),
     }
 
@@ -4029,3 +4065,17 @@ def get_session_analysis_clustering_config() -> dict | None:
     resolved["refit_drift_threshold"] = max(_DRIFT_THRESHOLD_LO, min(_DRIFT_THRESHOLD_HI, drift))
 
     return resolved
+
+
+def chat_message_max_chars() -> int:
+    raw = get_value("chat", "max_message_chars", default=100000)
+    if not isinstance(raw, int) or isinstance(raw, bool) or raw <= 0:
+        return 100000
+    return raw
+
+
+def local_md_max_bytes() -> int:
+    value = get_value("upload", "local_md_max_bytes", default=1_048_576)
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return 1_048_576

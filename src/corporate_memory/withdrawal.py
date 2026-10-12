@@ -6,7 +6,7 @@ from typing import Any
 from sqlalchemy.engine import Connection
 
 from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
-from src.corporate_memory.improvement_agent import IMPROVEMENT_AGENT_ACTOR
+from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import EVIDENCE_KIND_WITHDRAWAL, normalise_statement
@@ -71,6 +71,7 @@ def _propose_revert(conn: Connection, item: dict, revision: dict, signal: dict, 
         "domain_ids": list(revision["domain_ids"]),
         "conflict_item_ids": [],
         "reason": (REVERT_REASON_CHANGED if changed else REVERT_REASON).format(revision=revision["revision"]),
+        CONFLICT_AWARE_KEY: True,
     }
     return proposals.create(
         action="update",

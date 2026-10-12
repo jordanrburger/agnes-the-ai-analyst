@@ -210,3 +210,45 @@ def test_an_upgrade_that_would_pass_the_version_cap_is_a_conflict(
     monkeypatch.setattr(ds_api, "_limits", lambda: dataclasses.replace(real_limits, max_versions=1))
     body = c.post("/api/admin/design-systems/import-examples", headers=admin).json()
     assert "tech-docs" in body["conflicts"] and body["upgraded"] == []
+
+
+def test_the_list_previews_each_published_system_and_not_an_empty_one(state_backend, seeded_app_both, fake_store):
+    _skip_unless_pg(state_backend)
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    c.post("/api/admin/design-systems/import-examples", headers=admin)
+    c.post("/api/design-systems", headers=admin, json={"slug": "blank-pack", "name": "Blank pack"})
+
+    listed = {d["slug"]: d for d in c.get("/api/design-systems", headers=admin).json()["data"]}
+    memo = listed["oldschool-memo"]["swatches"]
+    assert memo["background"].startswith("#") and memo["accent"].startswith("#")
+    assert "Georgia" in memo["font_heading"]
+    assert isinstance(memo["chart_palette"], list)
+    assert "swatches" not in listed["blank-pack"]
+
+
+def test_the_list_links_each_systems_fonts_from_allowed_hosts_only(
+    state_backend, seeded_app_both, fake_store, monkeypatch
+):
+    _skip_unless_pg(state_backend)
+    import json
+
+    import app.api.design_systems as ds_api
+
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    bundle = json.loads((ds_api.EXAMPLE_DESIGN_SYSTEMS_DIR / "tech-docs.json").read_text())["bundle"]
+    playfair = "https://fonts.googleapis.com/css2?family=Playfair+Display&display=swap"
+    smuggled = "https://fonts.googleapis.com/css2?family=A\nhttps://evil.example.com/x.css"
+    bundle["fonts"] = [{"href": "/_static/fonts/fonts.css"}, {"href": playfair}, {"href": smuggled}]
+    c.post("/api/design-systems", headers=admin, json={"slug": "serif-pack", "name": "Serif pack"})
+    r = c.post("/api/design-systems/serif-pack/versions", headers=admin, json={"bundle": bundle})
+    assert r.status_code == 201, r.text
+
+    def links() -> list[str]:
+        listed = {d["slug"]: d for d in c.get("/api/design-systems", headers=admin).json()["data"]}
+        return listed["serif-pack"]["font_links"]
+
+    assert links() == ["/static/artifacts/fonts/fonts.css", playfair]
+
+    real_limits = ds_api._limits()
+    monkeypatch.setattr(ds_api, "_limits", lambda: dataclasses.replace(real_limits, font_hosts=()))
+    assert links() == ["/static/artifacts/fonts/fonts.css"]

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 
 from sqlalchemy.exc import IntegrityError
@@ -11,22 +11,24 @@ from app.instance_config import get_memory_config
 from src.corporate_memory.check_budget import budget_left
 from src.corporate_memory.check_runner import (
     _BUDGET,
+    _DEADLINE,
+    _DECIDED,
     _ERROR,
     _LOST,
-    _UNRECORDED,
+    _STOP_PRECEDENCE,
     CHECK_RUN_LOCK,
     EVALUATION_ABANDONED,
     LEASE_SECONDS,
-    MAX_ERRORS_PER_POSITION,
     REASON_DECIDED,
     RESULT_STATUSES,
     RUN_IN_PROGRESS,
     STALE_AFTER,
-    _counts_as_error,
+    Step,
     _hold_lease,
     _knowledge_fingerprint,
+    _parallel_attempts,
     _room_for_an_attempt,
-    _run_attempt,
+    _run_positions,
 )
 from src.corporate_memory.check_scoring import (
     ARM_BASELINE,
@@ -68,12 +70,6 @@ NO_CHECKS = "no_checks"
 SKIPPED = "skipped"
 PAUSED = "paused"
 STOPPED = "stopped"
-_DECIDED = "decided"
-_DEADLINE = "deadline"
-_STOP_PRECEDENCE = (_LOST, _DECIDED, _BUDGET, _ERROR, _DEADLINE)
-
-Gate = Callable[[], str | None]
-Step = tuple[dict, str, int, str]
 
 
 def _new_stats() -> dict:
@@ -258,28 +254,6 @@ def _gate(evaluation: Mapping, item: Mapping, config: Mapping, deadline: float, 
     return None
 
 
-def _run_positions(plan: Sequence[Step], runs: Mapping[tuple[str, str], dict], *, executor, gate: Gate) -> set[str]:
-    repo = memory_checks_repo()
-    for check, _, ordinal, arm in plan:
-        run = runs[(check["id"], arm)]
-        unrecorded = 0
-        while True:
-            here = [a for a in repo.attempts_for_run(run["id"]) if a["ordinal"] == ordinal]
-            if any(a["status"] in RESULT_STATUSES for a in here):
-                break
-            if sum(1 for a in here if _counts_as_error(a)) + unrecorded >= MAX_ERRORS_PER_POSITION:
-                return {_ERROR}
-            stopped = gate()
-            if stopped is not None:
-                return {stopped}
-            result = _run_attempt(executor, check, run, ordinal, arm, None)
-            if result in (_LOST, _BUDGET):
-                return {result}
-            if result == _UNRECORDED:
-                unrecorded += 1
-    return set()
-
-
 def _close_runs(evaluation: Mapping, runs: Mapping[tuple[str, str], dict]) -> list[ArmResult]:
     repo = memory_checks_repo()
     expected = int(evaluation["runs_per_arm"])
@@ -393,8 +367,10 @@ def _recheck_item(
         reasons = _run_positions(
             plan,
             runs,
+            None,
             executor=executor,
             gate=lambda: _gate(evaluation, item, config, deadline, owner),
+            parallel=_parallel_attempts(config),
         )
         reason = next((r for r in _STOP_PRECEDENCE if r in reasons), None)
         if reason in (_LOST, _DEADLINE):

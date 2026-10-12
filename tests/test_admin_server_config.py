@@ -502,9 +502,21 @@ class TestPostServerConfigAPI:
 
 
 class TestPostServerConfigChatSection:
-    """`chat.concurrency_per_user` — the one chat limit an admin can now set
-    from the panel, and the one whose out-of-range value the runtime discards
-    rather than honours."""
+    def test_message_limit_save_rejects_zero_and_applies_positive_boundary(self, seeded_app, tmp_path, monkeypatch):
+        from app.instance_config import chat_message_max_chars
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        client = seeded_app["client"]
+        headers = _auth(seeded_app["admin_token"])
+        refused = client.post(
+            "/api/admin/server-config", json={"sections": {"chat": {"max_message_chars": 0}}}, headers=headers
+        )
+        assert refused.status_code == 422, refused.text
+        accepted = client.post(
+            "/api/admin/server-config", json={"sections": {"chat": {"max_message_chars": 1}}}, headers=headers
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert chat_message_max_chars() == 1
 
     def test_admin_can_raise_the_chat_concurrency_cap(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -2252,6 +2264,70 @@ def _js_function(source: str, signature: str) -> str:
             if depth == 0:
                 return source[start : i + 1]
     raise AssertionError(f"unbalanced braces extracting {signature!r}")
+
+
+def test_mcp_redirect_allowlist_is_live_editable(seeded_app):
+    from app.instance_config import get_mcp_oauth_redirect_uri_allowlist
+
+    client = seeded_app["client"]
+    auth = _auth(seeded_app["admin_token"])
+    response = client.get("/api/admin/server-config", headers=auth)
+    field = response.json()["known_fields"]["mcp"]["oauth_redirect_uri_allowlist"]
+    assert field["kind"] == "array"
+    assert field["item_kind"] == "string"
+    assert "https://vscode.dev/redirect" in field["default"]
+    for allowlist in (["https://client.example/cb"], []):
+        response = client.post(
+            "/api/admin/server-config",
+            json={"sections": {"mcp": {"oauth_redirect_uri_allowlist": allowlist}}},
+            headers=auth,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["restart_required"] is False
+        assert get_mcp_oauth_redirect_uri_allowlist() == allowlist
+        response = client.get("/api/admin/server-config", headers=auth)
+        assert response.json()["sections"]["mcp"]["oauth_redirect_uri_allowlist"] == allowlist
+
+
+def test_saving_the_default_redirect_allowlist_keeps_inheriting_it(seeded_app):
+    from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS
+
+    client = seeded_app["client"]
+    auth = _auth(seeded_app["admin_token"])
+    response = client.post(
+        "/api/admin/server-config",
+        json={"sections": {"mcp": {"oauth_redirect_uri_allowlist": list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)}}},
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    stored = yaml.safe_load((seeded_app["env"]["data_dir"] / "state" / "instance.yaml").read_text()) or {}
+    assert (stored.get("mcp") or {}).get("oauth_redirect_uri_allowlist") is None
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, None),
+        ("https://client.example/cb", []),
+        ({"uri": "https://client.example/cb"}, []),
+        (["https://client.example/cb", 1, None, "", "  "], ["https://client.example/cb"]),
+        ([], []),
+    ],
+)
+def test_mcp_redirect_allowlist_config_values(seeded_app, value, expected, caplog):
+    from app.instance_config import get_mcp_oauth_redirect_uri_allowlist
+
+    state = seeded_app["env"]["data_dir"] / "state"
+    state.mkdir(exist_ok=True)
+    (state / "instance.yaml").write_text(yaml.safe_dump({"mcp": {"oauth_redirect_uri_allowlist": value}}))
+    result = get_mcp_oauth_redirect_uri_allowlist()
+    if expected is None:
+        assert "https://vscode.dev/redirect" in result
+    else:
+        assert result == expected
+    if value is not None and not isinstance(value, list):
+        assert "mcp.oauth_redirect_uri_allowlist" in caplog.text
+        assert "WARNING" in caplog.text
 
 
 def test_array_renderer_shows_default_for_null_value():

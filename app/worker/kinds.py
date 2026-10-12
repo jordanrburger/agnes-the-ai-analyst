@@ -1912,11 +1912,13 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
 
     from app.auth.access import can_access_collection
     from connectors.sharepoint.folder_reindex import run_folder_reindex
-    from src.agent_scope_intersection import resolve_agent_authority
+    from src.agent_scope_intersection import resolve_caller_authority
 
     agent_id = payload.get("requested_by_agent")
     if agent_id:
-        allowed = resolve_agent_authority(str(agent_id)).get("collection", frozenset())
+        allowed = resolve_caller_authority(str(agent_id), payload.get("requested_by_caller")).get(
+            "collection", frozenset()
+        )
         return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed)
     requested_by = str(payload["requested_by"])
     return run_folder_reindex(

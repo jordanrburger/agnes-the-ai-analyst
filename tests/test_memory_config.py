@@ -40,6 +40,7 @@ MEMORY_DEFAULTS = {
     "check_daily_budget_usd": 5.0,
     "check_runs_per_arm": 3,
     "check_margin": 0.5,
+    "check_parallel_attempts": 4,
     "recheck_interval_days": 14,
     "stale_after_days": 90,
 }

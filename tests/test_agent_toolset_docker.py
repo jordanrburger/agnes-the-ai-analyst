@@ -401,13 +401,16 @@ def test_a_narrowed_non_default_agent_is_restricted_like_the_real_replay(seeded_
 def test_a_colleague_driving_the_owners_agent_is_evaluated_like_the_real_replay(seeded_app, monkeypatch):
     owner = _person("dk_owner_8")
     colleague = _person("dk_colleague_8")
-    group = _group(owner)
+    group = _group(owner, colleague)
     shared = _tool(_source("Mu"), "shared_tool", group)
     personal_source = _source("Nu", scope="per_user")
     _tool(personal_source, "personal_tool", group)
+    owners_only = _tool(_source("Pi"), "owners_tool", _group(owner))
     agent = _agent(owner)
     rows = _broker_listing(seeded_app, agent, colleague)
-    assert shared in {r["tool_id"] for r in rows}
+    listed = {r["tool_id"] for r in rows}
+    assert shared in listed
+    assert owners_only not in listed
     _assert_matches_registry(agent, colleague, rows, monkeypatch)
 
 

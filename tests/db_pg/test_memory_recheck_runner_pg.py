@@ -127,7 +127,7 @@ def test_a_passing_recheck_marks_the_item_verified_and_not_due(world):
 def test_an_errored_recheck_opens_nothing_and_stays_due(world):
     item_id = _item(world, "Bench is anyone without hours.")
     _request(item_id)
-    stats = _run(_executor(errors={1: "boom", 2: "boom"}))
+    stats = _run(_executor(errors={n: "boom" for n in range(1, 5)}))
     assert stats["unverified"] == 1
     assert _open(item_id) == []
     assert _get(item_id)["verification"] != "failing"

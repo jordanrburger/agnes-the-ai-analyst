@@ -74,7 +74,10 @@ corporate_memory_v2:
   [Memory checks](#memory-checks-m4)). Only the memory checks set `verified`,
   so under `auto` a proposal no check has verified still waits for a person. A
   `retire`, a conflict, a directive finding, or a proposal not naming exactly
-  one domain is routed to `review` under `auto` too.
+  one domain is routed to `review` under `auto` too. So is an `update` the
+  improvement agent wrote before it filed contradictions as `resolve_conflict`
+  (one without `conflict_aware` in its payload): it may be a contradiction, so
+  it always waits for a person, on the trusted-upstream path as well.
 - **`min_distinct_users`** — consulted under `auto` only; bounded 1-50,
   default 2.
 
@@ -82,8 +85,8 @@ This is the fail-closed rule: with no configuration, `approval_policy` is
 `review`, and an unknown value falls back to `review` too, so every proposal
 waits for a person until an admin opts in to `auto`.
 
-Three more keys, `check_daily_budget_usd`, `check_runs_per_arm` and
-`check_margin`, tune the memory checks; they are described under
+Four more keys, `check_daily_budget_usd`, `check_runs_per_arm`,
+`check_margin` and `check_parallel_attempts`, tune the memory checks; they are described under
 [Memory checks](#memory-checks-m4) and in `CONFIGURATION.md`.
 
 ## Who can decide a proposal
@@ -172,10 +175,15 @@ With the `embeddings` extra installed the search is semantic; without it, it
 uses word overlap. The model then picks one of six actions:
 
 - `create` — a new item;
-- `update` — a changed statement for an existing item;
+- `update` — a changed statement for an existing item that was right when
+  written: the signal adds to it, narrows it, or says it has changed since;
 - `retire` — an item the signal shows is no longer true;
-- `resolve_conflict` — two or more items that disagree, left for a person to
-  settle;
+- `resolve_conflict` — the signal says an existing item is wrong, left for a
+  person to settle. The proposal targets the contradicted item and carries the
+  signal's statement and evidence; approving it gives the item that statement
+  and retires any other item making the same claim (`conflict_item_ids`),
+  rejecting it keeps the item. It is never applied automatically, and a single
+  contradicted item is enough;
 - `attach` — added support for a proposal that is already open;
 - `no_change` — nothing is worth proposing.
 
@@ -238,7 +246,9 @@ only `verified` proposals, which the memory checks set. With the default
 
 The agent's policy is the instructions of the seeded `Memory Improvement`
 agent profile (slug `memory-improvement`): edit it on `/agents`, or bind the
-profile to git. Cost lands in the `llm_calls` ledger under workload
+profile to git. Stored instructions that are still an earlier built-in
+default, unedited, are read as the current default; nothing is rewritten, and
+edited or git-bound instructions are used as they are. Cost lands in the `llm_calls` ledger under workload
 `corporate_memory`, purpose `memory_improvement`, one call per new lesson.
 
 ## Explicit capture (M5a)
@@ -617,12 +627,15 @@ runner's everyone scope reaches, the same in both arms.
 
 ### Settings
 
-Three keys under `corporate_memory_v2`, read on every call:
+Four keys under `corporate_memory_v2`, read on every call:
 
 - `check_daily_budget_usd` (default `5.0`, `0` to `1000`) — the day's spend cap, UTC.
   `0` turns checks off, and every proposal then waits for a person.
 - `check_runs_per_arm` (default `3`, `1` to `10`) — attempts per arm.
 - `check_margin` (default `0.5`, `0.1` to `1.0`) — the pass-rate lift a proposal must show.
+- `check_parallel_attempts` (default `4`, `1` to `16`) — how many attempts of one
+  proposal's evaluation run at the same time, each in its own chat session. `1`
+  runs them one after another.
 
 ### Cost
 
@@ -633,6 +646,12 @@ row whose session is a check attempt's session, so a missing label can only
 over-count, never under-count. The runner is also bound by the chat per-sender
 cap (`chat.daily_anthropic_spend_usd`) like any other sender, so raising the
 check budget above that cap has no effect until the chat cap is raised too.
+
+The check budget is checked before each attempt starts and the chat cap before
+each proposal is claimed, so attempts already running when a cap is reached
+finish and are counted: a day's check spend can exceed `check_daily_budget_usd`
+by up to `check_parallel_attempts` attempts, since that many can pass the check
+together before any of their costs are recorded.
 
 When either cap is reached the job claims no new proposals; they stay
 `drafted` for the next day. The evaluation running when a cap is reached ends
@@ -647,6 +666,25 @@ needs a restricted table therefore fails in both arms and leaves the proposal
 to a person. The runner's sessions never appear in session analysis, memory
 signals, usage (`memory_item_usage`) or anyone's history, and a check
 runner's sandbox is closed after every attempt.
+
+The runner may hold `check_parallel_attempts` chat sessions at once. For this
+identity only, the per-user chat cap (`chat.concurrency_per_user`) is raised to
+`check_parallel_attempts` when that is higher; every other user keeps
+`chat.concurrency_per_user`.
+
+An evaluation's attempts run in parallel on the chat loop, on up to
+`check_parallel_attempts` threads, each driving one attempt position at a
+time. Each position runs at most one live attempt (a unique index
+on the run and ordinal), and the lease is renewed before every attempt. When
+one position has to stop the evaluation (its lease was taken, the proposal was
+decided, the budget ran out, two errors at one position, or the tick's time ran
+out), no new attempt starts anywhere; the attempts already running finish and
+are recorded, and only then is the evaluation paused or closed, once. A
+proposal has one to four checks (up to two drafted and up to two regression
+checks), so with `check_runs_per_arm: 3` its evaluation is 6 to 24 attempts;
+an explicit capture's proposal then finishes in a few rounds of parallel
+attempts rather than one attempt at a time, which is what spec §10
+criterion 9's five-minute target needs.
 
 ### The job and re-queues
 

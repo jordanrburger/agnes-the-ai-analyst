@@ -136,7 +136,25 @@ never in the file:
 `agnes telemetry headers` prints the stored token as a JSON header and is what
 `agnes telemetry enable` writes into the user's own `~/.claude/settings.json`.
 The person must have run `agnes telemetry enable` (or have a token stored by
-other means) for the helper to answer.
+other means) for the helper to answer. On a managed machine, `agnes onboard
+--telemetry` does that right after sign-in. The helper answers whenever a server
+is configured and the stored token belongs to it: the telemetry token is its own
+credential, so it keeps working after the CLI login expires. It refuses, printing
+`{}`, only when no token is stored or the stored token belongs to another server.
+An explicit `agnes auth logout` is different from an expired login: it revokes
+the stored telemetry token on the server and, once the server confirms (or says
+it is already gone), deletes the local record, leaving the client settings in
+place, so the helper then refuses with "No telemetry token stored. Run: agnes
+telemetry enable". If the revoke cannot be confirmed, or the record belongs to
+another server, the record is kept (logout warns; `agnes telemetry disable`
+retries) and the helper keeps answering.
+
+For unattended installs, `agnes onboard --json --yes` never prompts in the
+terminal (the optional auto-mode trust declaration is skipped and reported as the
+`marketplace-trust` step; when a sign-in is needed the browser flow still opens
+and waits up to the login timeout; `--no-browser` with no credential prints the URL and waits, and with a
+rejected saved token it exits 1) and `--login-timeout <seconds>` (30 to 3600, default 180) widens the
+browser sign-in wait for slow first logins.
 
 ## Codex: machine-wide configuration
 

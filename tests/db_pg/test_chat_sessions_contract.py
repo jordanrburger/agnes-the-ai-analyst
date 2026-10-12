@@ -122,6 +122,19 @@ def test_set_title_if_unset_never_invents_a_row(repo):
     assert repo.get_session("chat_does_not_exist") is None
 
 
+def test_a_slack_thread_holds_one_session_per_person(repo):
+    first = repo.create_session(
+        user_email="a@x.com", surface=Surface.SLACK_THREAD, slack_channel_id="C1", slack_thread_ts="100.1"
+    )
+    second = repo.create_session(
+        user_email="b@x.com", surface=Surface.SLACK_THREAD, slack_channel_id="C1", slack_thread_ts="100.1"
+    )
+    assert repo.get_slack_thread_session("C1", "100.1", "a@x.com").id == first.id
+    assert repo.get_slack_thread_session("C1", "100.1", "b@x.com").id == second.id
+    assert repo.get_slack_thread_session("C1", "100.1", "c@x.com") is None
+    assert repo.get_slack_thread_session("C1", "100.1").id == first.id
+
+
 # ── archive / restore ─────────────────────────────────────────────────────
 
 
