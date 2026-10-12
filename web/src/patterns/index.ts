@@ -105,10 +105,12 @@ export {
   type SharedToolbar,
   type IndexPageSingle,
   type IndexSearch,
+  type IndexSearchLocal,
+  type IndexSearchServer,
   type QueryLike,
 } from './IndexPage'
 export { IndexCardLink, type IndexCardLinkProps } from './IndexCardLink'
-export { IndexSection, type IndexSectionProps, type ServerSearch } from './IndexSection'
+export { IndexSection, type IndexSectionProps } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
 export { KindTile, type KindTileProps } from './KindTile'
 export { ListSearch, LongList, type ListSearchProps, type LongListProps } from './LongList'
@@ -129,6 +131,7 @@ export { chatHref, PromptList, type PromptListProps } from './PromptList'
 export { ReadMore, type ReadMoreProps } from './ReadMore'
 export { RelatedList, type RelatedItem, type RelatedListProps } from './RelatedList'
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'
+export { QUICK_FILTER_THRESHOLD, foldText, matchesAllTerms } from './quickFilter'
 export { RowActions, type RowAction, type RowActionsProps } from './RowActions'
 export { SectionTabs, type SectionTab } from './SectionTabs'
 export { SidePanel, type SidePanelProps } from './SidePanel'

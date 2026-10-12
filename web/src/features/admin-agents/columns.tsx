@@ -24,11 +24,8 @@ export function isLeftBehind(row: AdminAgentRow): boolean {
   return departed && (!row.is_default || row.live_tokens > 0)
 }
 
-export function matchesAgent(row: AdminAgentRow, term: string): boolean {
-  const haystack = [row.name, row.role, row.owner_name ?? '', row.owner_email ?? '', row.slug ?? '']
-    .join(' ')
-    .toLowerCase()
-  return haystack.includes(term.trim().toLowerCase())
+export function agentSearchText(row: AdminAgentRow): string[] {
+  return [row.name, row.role, row.owner_name ?? '', row.owner_email ?? '', row.slug ?? '']
 }
 
 export const AGENT_FACETS: Facet<AdminAgentRow>[] = [

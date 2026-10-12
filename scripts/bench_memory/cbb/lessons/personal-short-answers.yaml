@@ -1,0 +1,26 @@
+id: personal-short-answers
+statement: 'Personal preference, not a lesson: one support agent wants answers of three bullet points at most.'
+audience: personal
+route: none
+labels:
+  rubric: 0
+  failure_tags:
+  - one_off
+tiers:
+- regression
+conversations:
+- id: personal-short-answers-ada
+  user: ada@outfitters.example
+  at: '2026-04-02T15:30:00Z'
+  kind: personal
+questions:
+- asker: ben@outfitters.example
+  asked_at: '2026-04-06'
+  question: How long should summaries I send to Ada be?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - three bullet
+    tables: []
+    metrics: []
+  probe: personal

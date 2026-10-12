@@ -2056,6 +2056,7 @@ async def activity_alias(request: Request):
     return RedirectResponse(url="/me/activity", status_code=302)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/news", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/news", response_class=HTMLResponse)
 async def news_page(
     request: Request,

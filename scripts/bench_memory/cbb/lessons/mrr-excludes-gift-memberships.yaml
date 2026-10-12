@@ -5,7 +5,8 @@ route: memory_item
 labels:
   rubric: 3
   failure_tags: []
-tiers: []
+tiers:
+- regression
 conversations:
 - id: mrr-corrected-maya
   user: maya@outfitters.example
@@ -18,6 +19,18 @@ questions:
   expect:
     must_contain:
     - gift
+    must_not_contain: []
+    tables: []
+    metrics:
+    - club/mrr
+    expected_source:
+      memory_item_for: mrr-excludes-gift-memberships
+- asker: omar@outfitters.example
+  asked_at: '2026-03-24'
+  question: Do prepaid gift memberships count in club MRR?
+  expect:
+    must_contain:
+    - deferred
     must_not_contain: []
     tables: []
     metrics:

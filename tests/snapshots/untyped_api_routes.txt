@@ -222,7 +222,6 @@ POST /api/admin/discover-and-register
 POST /api/admin/doctor/new-instance
 POST /api/admin/grants/reconcile-everyone-scope
 POST /api/admin/graph/stats/rebuild
-POST /api/admin/initial-workspace/sync
 POST /api/admin/initial-workspace/sync-if-configured
 POST /api/admin/issues/{issue_id}/resolve
 POST /api/admin/issues/{issue_id}/unlink-external
@@ -244,9 +243,6 @@ POST /api/admin/ontology/drafts
 POST /api/admin/ontology/drafts/{draft_id}/import
 POST /api/admin/ontology/drafts/{draft_id}/save
 POST /api/admin/ontology/dry-run
-POST /api/admin/prompts/{kind}/bind-git
-POST /api/admin/prompts/{kind}/preview
-POST /api/admin/prompts/{kind}/source
 POST /api/admin/recipes
 POST /api/admin/recipes/{recipe_id}/restore
 POST /api/admin/register-table
@@ -404,7 +400,6 @@ PUT /api/admin/mcp-tools/{tool_id}/projection-map
 PUT /api/admin/memory-domains/{domain_id}
 PUT /api/admin/news/draft
 PUT /api/admin/ontology/drafts/{draft_id}
-PUT /api/admin/prompts/{kind}
 PUT /api/admin/recipes/{recipe_id}
 PUT /api/admin/registry/{table_id}
 PUT /api/admin/semantic-models/{model_id}

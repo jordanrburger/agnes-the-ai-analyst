@@ -8,6 +8,8 @@ how a workload built around a large stable prefix can be made to look
 expensive on paper.
 """
 
+import pytest
+
 from src.llm_pricing import (
     CACHE_READ_MULTIPLIER,
     CACHE_WRITE_MULTIPLIER,
@@ -106,6 +108,13 @@ class TestCostUsd:
             model="claude-sonnet-5", input_tokens=1_000_000, batch=False
         )
 
+    def test_haiku_5_5_prompts_over_100k_tokens_bill_at_the_long_prompt_rate(self):
+        assert cost_usd(model="claude-haiku-5-5", input_tokens=100_000) == pytest.approx(0.01)
+        assert cost_usd(model="claude-haiku-5-5", input_tokens=150_000) == pytest.approx(0.075)
+        assert cost_usd(
+            model="claude-haiku-5-5", input_tokens=10_000, cache_read_tokens=100_000, output_tokens=1_000_000
+        ) == pytest.approx((10_000 * 0.50 + 100_000 * 0.05 + 1_000_000 * 2.50) / 1_000_000)
+
 
 class TestBudgetTokens:
     def test_excludes_cache_reads_and_includes_cache_writes(self):
@@ -130,6 +139,8 @@ class TestResolvePriceKey:
 
         assert resolve_price_key("claude-sonnet-5-20260101") == "claude-sonnet-5"
         assert resolve_price_key("anthropic.claude-opus-5") == "claude-opus-5"
+        assert resolve_price_key("claude-opus-5-5") == "claude-opus-5-5"
+        assert cost_usd(model="claude-opus-5-5", input_tokens=1_000_000, output_tokens=1_000_000, cache_read_tokens=1_000_000) == pytest.approx(24.2)
         assert resolve_price_key("totally-unknown") is None
         assert resolve_price_key(None) is None
         assert resolve_price("totally-unknown") is DEFAULT_PRICE
