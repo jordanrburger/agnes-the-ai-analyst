@@ -135,15 +135,16 @@ A size check in `scripts/verify_syncmap.py` fails a diff that adds net lines to 
 its claim CTEs read `FROM readable_claims` from the scope instead of adding a predicate each. Two more checks in
 `verify_syncmap.py` over a diff's added lines: no new `FROM claims`, `FROM corpus_files`, `FROM corpus_chunks` or
 `node_alias_sources` outside the scope module and an allow-list of internal writers; and only
-`src/sharepoint_access/predicate.py`, `connectors/sharepoint/access/bindings.py` and `memberships.py` name `sp_*`
-tables, so the O3 move onto the source-native store changes three files plus a data migration.
+`src/sharepoint_access/predicate.py`, `src/sharepoint_access/dependencies.py`, `connectors/sharepoint/access/bindings.py`
+and `memberships.py` name `sp_*` tables, so the O3 move onto the source-native store changes four files plus a data
+migration.
 
 | Module | Responsibility |
 |---|---|
 | `app/auth/human_caller.py` | `resolve_human_caller(principal) -> HumanCaller | None`; `src/access_policy.py:578-625` and `src/source_access/principal.py:120-141` call it (the owner fallback stays an explicit parameter of the access-policy caller) |
 | `src/sharepoint_access/scope.py` | `ReadScope` (with `sp_enforced`), `SharePointReader` (human caller + Entra binding + agent scope), `readable_files()` and `readable_claims()` relations with their parameters, `can_open_folder()` |
 | `src/sharepoint_access/predicate.py` | `readable_sp_sets`, `effective_principals`, the one readability cache (keyed by reader, snapshot generation and binding version, invalidated through coordination pub/sub); the only reader of `sp_*` tables |
-| `src/content_dependencies.py` | the generic dependency store `content_dependencies(subject_kind, subject_id, corpus_file_id, sha256)` with a `legacy` marker, one PG-only repository, `record()`; `subject_kind` is a closed `StrEnum` (digest version, memory revision, agent memory, chat turn). Generic on purpose, so the O3 move does not move it |
+| `src/sharepoint_access/dependencies.py` | the dependency store `sp_content_dependencies(subject_kind, subject_id, corpus_file_id, sha256)` with a `legacy` marker, one PG-only repository, `record()`; `subject_kind` is a closed `StrEnum` (digest version, memory revision, agent memory, chat turn). SharePoint-named on purpose: the source-native design (§3.6) plans generic `provenance` on derived artifacts, so this store does not claim a generic name; at the O3 move each row becomes a `provenance` entry (connection = the SharePoint connection, object = the file) |
 | `src/sharepoint_access/manifest.py` | `manifest_readable(scope, subjects)`, the SharePoint-aware reader of the dependency store |
 | `src/sharepoint_access/settings.py` | one typed reader for the `sharepoint.access` section (staleness limit, refresh and reconcile intervals, rate limit), clamps and the cross-key check |
 | `src/sharepoint_access/read_model.py` | `current()`, the one reader of the `read_model` switch |
@@ -300,8 +301,9 @@ predicate. Nothing changes in `collection` mode.
    An admin with a `surface=all` credential gets "all" for both parts through `access_policy._is_admin_bypass`, made
    public in this PR so the scope calls the table check and does not copy it; a `surface=stack` credential is
    filtered (N5). `sp_enforced` and the four residual mode checks of §2 are listed in the PR description.
-4. **`manifest_readable` and the dependency store** (`src/content_dependencies.py`, PG-only table, generic so the O3
-   move does not move it; reader in `src/sharepoint_access/manifest.py`): the readers of digests, corporate memory
+4. **`manifest_readable` and the dependency store** (`src/sharepoint_access/dependencies.py`, PG-only table
+   `sp_content_dependencies`, temporary until the O3 move onto the source-native `provenance`; reader in
+   `src/sharepoint_access/manifest.py`): the readers of digests, corporate memory
    (delivery funnel and its bypassing readers) and agent memory call `manifest_readable(scope, subjects)`. The
    migration that creates the store writes a `legacy` record for every existing digest version, memory revision and
    agent memory note, so the reader has one rule: `legacy` → today's rule (N8), dependency records → every file
