@@ -20,7 +20,7 @@ web UI works on a fresh deployment without an offline asset pipeline.
 - **License:** BSD-3-Clause
 - **Source:** https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.10.0/highlight.min.js
 - **Used in:** `app/web/templates/chat.html` (code-block highlighting inside
-  the `/chat` web UI).
+  the `/chat` web UI) and `admin_chat.html`.
 
 ## highlight.min.css
 
@@ -32,11 +32,17 @@ web UI works on a fresh deployment without an offline asset pipeline.
 ## mermaid.min.js
 
 - **Project:** [mermaid](https://github.com/mermaid-js/mermaid) — diagrams from text
-- **Version:** 11.16.1
+- **Version:** 11.17.2
 - **License:** MIT
-- **Source:** https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js
+- **Source:** built from the npm package by `web/scripts/build-vendor-mermaid.mjs`
+  (`pnpm --dir web run build:vendor-mermaid`), not copied from a CDN. The
+  published `dist/mermaid.min.js` bundles its own DOMPurify, pinned upstream
+  below the version that fixes GHSA-mmhx-hgw6-hjvh; building the same entry
+  point here lets the workspace's `overrides` lift it. Rebuild rather than
+  hand-edit, and verify the output still ends with the `globalThis["mermaid"]`
+  assignment below.
 - **Used in:** `app/web/static/js/chat.js` (` ```mermaid ` fences in assistant
-  replies).
+  replies) and the artifacts reader's `/_static/mermaid.min.js`.
 - **Size:** 3.5 MB — by far the largest asset here, so it is **not** loaded
   with the page. `renderMermaidBlocks()` injects the script only when a
   message actually contains a diagram, and caches the promise for the session;
@@ -171,7 +177,8 @@ web UI works on a fresh deployment without an offline asset pipeline.
   the exact version, bundles `scripts/vendor/three/entry.mjs` (core +
   `OrbitControls` + `BufferGeometryUtils` only — no loader that needs the
   network, no DRACO/KTX2 decoder, no Worker) with esbuild 0.28.2 into one
-  classic-script IIFE assigning `window.THREE`, and writes this file.
+  classic-script IIFE assigning `window.THREE`, and writes this file. Same
+  provenance pattern as `codemirror.min.js` below.
 - **Used in:** Artifacts, via `GET /_static/three.iife.min.js`, for
   interactive 3D visuals (e.g. a rotating 3D bar chart) with `OrbitControls`
   for camera interaction. `THREE.BufferGeometryUtils` is available for
@@ -318,3 +325,39 @@ bash scripts/vendor/katex/build.sh         # katex.min.js / katex-auto-render.mi
 ```
 
 Then update the version numbers above in the same commit.
+
+## codemirror.min.js
+
+- **Project:** [CodeMirror 6](https://codemirror.net/) — code editor component
+- **Version:** pinned exactly, all 21 packages in the closure — the six the
+  bundle entry imports (`@codemirror/state` 6.7.5, `@codemirror/view`
+  6.43.12, `@codemirror/commands` 6.11.1, `@codemirror/language` 6.12.4,
+  `@codemirror/lang-markdown` 6.5.2, `@lezer/highlight` 1.2.3) **and every
+  transitive one** (`@codemirror/autocomplete`, `lang-css`, `lang-html`,
+  `lang-javascript`, `lint`; `@lezer/common`, `css`, `html`, `javascript`,
+  `lr`, `markdown`; `@marijn/find-cluster-break`, `crelt`, `style-mod`,
+  `w3c-keyname`). The transitive ones are pinned because `npm install` with
+  no lockfile resolves anything it is not given exactly through a `^` range,
+  which would leave the bundle free to change under a recipe that claims to
+  reproduce it. `build.sh` fails if npm installs a package the list does not
+  name.
+- **License:** MIT (every package above)
+- **Source:** **built, not downloaded** — `scripts/vendor/codemirror/build.sh`,
+  which pins every version exactly, bundles
+  `scripts/vendor/codemirror/entry.mjs` with esbuild 0.28.2 and writes this
+  file. That script is the provenance the other entries here keep a CDN URL
+  for, and it is the only one: a page fetching CodeMirror at runtime would
+  break the egress-restricted hosts `docs/on-prem-deployment.md` supports.
+  `tests/test_issue_comment_editor.py` pins this file's SHA-256 always, and
+  re-runs the script and compares byte for byte when
+  `AGNES_VERIFY_VENDOR_BUNDLE=1` — opt-in, because a committed bundle exists
+  precisely so that no build step sits on anyone's CI or deploy path.
+- **Used in:** `app/web/static/js/issue_editor.js` (the reply box on
+  `/me/issues` and `/admin/issues`). Lazy-loaded — only fetched the first
+  time a report drawer is opened, via `window._agCodeMirrorUrl` (stamped in
+  `_app_scripts.html`, same cache-buster pattern as `_agMermaidUrl`), same
+  reasoning as mermaid.min.js: a reader who only looks at the list never
+  downloads it.
+- **To upgrade:** bump the pins in `build.sh`, run it, and update
+  `scripts/vendor/codemirror/bundle.sha256` with the new digest. Nothing else
+  changes, and nothing is installed anywhere else.
