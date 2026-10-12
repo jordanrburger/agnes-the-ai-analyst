@@ -7369,6 +7369,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // draw — see `_openGeneration`.
   const gen = _openGeneration;
   $("chat-messages").innerHTML = "";
+  _clearTranscriptItems();
   _flushUserNoteDismissals();
   _resetUserNoteIndex();
   _endToolGroup();
