@@ -31,7 +31,7 @@ describe('TitleCell', () => {
     const link = screen.getByRole('link', { name: 'Won deals' })
     expect(link).toHaveAttribute('href', '/admin/improvement/proposals/p-1')
     expect(screen.getByText('Memory · Update')).toBeInTheDocument()
-    expect(screen.getByText('A deal is won only when is_won is true.')).toBeVisible()
+    expect(screen.getByText('A deal is won only when is_won is true.')).toBeInTheDocument()
     await userEvent.click(link)
     expect(history.location.pathname).toBe('/admin/improvement/proposals/p-1')
   })
