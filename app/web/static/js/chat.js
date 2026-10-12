@@ -5525,6 +5525,7 @@ let _sessionEmptyConfirmed = false;
 function _noteIncomingActivity() {
   if (_sessionHasTurns && !_sessionEmptyConfirmed) return;
   _markConversationStarted();
+  _claimComposerDraft(currentChatId);
 }
 
 /** The conversation has started: settle the agent AND raise the thread
@@ -7454,6 +7455,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     if (switching) _clearHistoryLoading();
     hideCapabilities();
     _markConversationStarted();
+    _claimComposerDraft(chatId);
     lastAssistantArticle = null;
     lastUserText = "";
     for (const m of history) {
