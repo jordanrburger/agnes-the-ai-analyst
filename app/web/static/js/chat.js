@@ -802,33 +802,53 @@ const currentUserEmail = document.body.dataset.userEmail || "";
 // in an empty/error state, which is acceptable and RBAC-safe.)
 let _initialSessionId = (document.body.dataset.initialSession || "").trim() || null;
 
-// TEAG-205: the composer's text is mirrored into this tab's sessionStorage on
-// every change, so a reload — or a sign-in round trip, or a detour to another
-// page and back — gives back what the reader was typing. One key per tab, not
-// per conversation: the composer keeps its text across conversation switches,
-// so its draft does too. Separate from the 401 stash below
-// (`agnes-chat-draft:<id>`), which also carries what was already lost and
-// would otherwise be restored twice. Keyed by the signed-in user as well, so a
-// sign-out and someone else's sign-in in the same tab starts with an empty box.
-const COMPOSER_DRAFT_KEY = `agnes-chat-composer:${currentUserEmail}`;
+const COMPOSER_DRAFT_PREFIX = `agnes-chat-composer:${currentUserEmail}:`;
+let _composerDraftOwner = _initialSessionId;
+const _unsentChats = new Set();
+
+const _composerDraftKey = (chatId) => COMPOSER_DRAFT_PREFIX + (chatId || "new");
 
 /** Write `value` as this tab's composer draft; an empty value removes it. */
-function _saveComposerDraft(value) {
+function _saveComposerDraft(value, chatId = _composerDraftOwner) {
   try {
-    if (value && value.trim()) sessionStorage.setItem(COMPOSER_DRAFT_KEY, value);
-    else sessionStorage.removeItem(COMPOSER_DRAFT_KEY);
+    if (value && value.trim()) sessionStorage.setItem(_composerDraftKey(chatId), value);
+    else sessionStorage.removeItem(_composerDraftKey(chatId));
   } catch (_) {
     /* storage unavailable (private browsing, quota) — the draft lives on screen only */
   }
 }
 
 /** This tab's saved composer draft, or "" when there is none. */
-function _readComposerDraft() {
+function _readComposerDraft(chatId = _composerDraftOwner) {
   try {
-    return sessionStorage.getItem(COMPOSER_DRAFT_KEY) || "";
+    return sessionStorage.getItem(_composerDraftKey(chatId)) || "";
   } catch (_) {
     return "";
   }
+}
+
+function _moveComposerDraft(fromChatId, toChatId) {
+  const draft = _readComposerDraft(fromChatId);
+  _saveComposerDraft("", fromChatId);
+  if (draft) _saveComposerDraft(draft, toChatId);
+}
+
+function _switchComposerDraft(toChatId) {
+  const toKey = toChatId && !_unsentChats.has(toChatId) ? toChatId : null;
+  if (toKey === _composerDraftOwner) return;
+  const ta = $("chat-input");
+  if (ta) _saveComposerDraft(ta.value, _composerDraftOwner);
+  _composerDraftOwner = toKey;
+  if (!ta) return;
+  ta.value = _readComposerDraft();
+  autosizeComposer();
+}
+
+function _claimComposerDraft(chatId) {
+  if (!chatId || !_unsentChats.delete(chatId) || _composerDraftOwner !== null) return;
+  const ta = $("chat-input");
+  if (!ta || ta.value === _readComposerDraft(null)) _moveComposerDraft(null, chatId);
+  _composerDraftOwner = chatId;
 }
 
 // Gap C (TEAG-126, minimal): the composer refill a 401 mid-submit wrote is
@@ -5238,6 +5258,7 @@ async function archiveSession(chatId) {
   }
   await loadSidebar();
   if (currentChatId === chatId) {
+    _switchComposerDraft(null);
     currentChatId = null;
     _syncSubjectLine(null);
     _syncArtifactsStrip(null);
@@ -5505,6 +5526,7 @@ let _sessionEmptyConfirmed = false;
 function _noteIncomingActivity() {
   if (_sessionHasTurns && !_sessionEmptyConfirmed) return;
   _markConversationStarted();
+  _claimComposerDraft(currentChatId);
 }
 
 /** The conversation has started: settle the agent AND raise the thread
@@ -7098,6 +7120,7 @@ async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null,
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
   if (dockVersion) _pendingDockVersion = { chatId: created.id, version: dockVersion };
+  _unsentChats.add(created.id);
   openSession(created.id, created.ws_url);
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;
@@ -7433,6 +7456,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     if (switching) _clearHistoryLoading();
     hideCapabilities();
     _markConversationStarted();
+    _claimComposerDraft(chatId);
     lastAssistantArticle = null;
     lastUserText = "";
     for (const m of history) {
@@ -7555,6 +7579,7 @@ function scrollToLatestMessage() {
  *  the capability panel still hidden (Devin Review on 9526b6e4). */
 function _clearInaccessibleRestore() {
   if (ws) { ws.close(); ws = null; }
+  _switchComposerDraft(null);
   currentChatId = null;
   _syncSubjectLine(null);
   _syncArtifactsStrip(null);
@@ -7906,6 +7931,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // and a reconnect of THIS one (currentChatId already equals chatId) keeps
   // spending the budget it is on.
   if (_switchingSession) _resetWsReconnect();
+  if (_switchingSession) _switchComposerDraft(chatId);
   currentChatId = chatId;
   ChatAttachments.setChatId(currentChatId);
   _setAgentRefusal(false);
@@ -13737,6 +13763,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // release helper reading the flag later always found it unproven and the
   // abandoned session stayed live against the concurrency cap.
   const releaseLeaving = swapAgent && _sessionEmptyConfirmed;
+  const draftOwner = _composerDraftOwner;
   // The conversation is now under way, so the agent is settled for good: a
   // session's scope/memory/model/budget are fixed at creation and cannot be
   // re-pointed mid-thread. Marking it here rather than at session creation is
@@ -13757,7 +13784,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     autosizeComposer();
     // The box is empty but the message has not left the tab yet: keep the
     // draft until the socket settles, so a reload in that window loses nothing.
-    _saveComposerDraft(text);
+    _saveComposerDraft(text, draftOwner);
     // A sent fold request is done with: its note goes with it.
     _syncFoldCommentNote();
   }
@@ -13818,7 +13845,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // The socket is up but the message has not left the tab: the runner may
     // still be booting. The draft keeps it until the send, or a not-sent row,
     // takes over — unless the reader has typed something new since.
-    if (ta && !keepComposer && !ta.value.trim()) _saveComposerDraft(draftText);
+    if (ta && !keepComposer && !ta.value.trim()) _saveComposerDraft(draftText, draftOwner);
     hideCapabilities();
     // Re-asserted for exactly the reason hideCapabilities() is, one line up.
     // For a brand-new chat this submit created the session itself, so
@@ -13929,7 +13956,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // has done its job. Only while it is still this message's: anything the
   // reader typed since is theirs.
   const _dropDraft = () => {
-    if (!keepComposer && _readComposerDraft() === draftText) _saveComposerDraft("");
+    if (!keepComposer && _readComposerDraft(draftOwner) === draftText) _saveComposerDraft("", draftOwner);
   };
   if (pendingAttachments.length) {
     const { ready, failed } = await ChatAttachments.settle(pendingAttachments);
@@ -14117,6 +14144,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // `_takeBackRefusedArtifacts`.
     ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}) }));
     _dropDraft();
+    _claimComposerDraft(submitChatId);
   } catch (_) {
     // Closed between the readiness check and the send: nothing left.
     setStatus("WebSocket dropped before the message could be sent.", "error");
@@ -14492,6 +14520,7 @@ async function startNewChatFromGesture() {
     // "New chat" is an explicit ask for the default agent, so a pick from the
     // previous landing must not survive the failed create either.
     _clearPendingAgent();
+    _switchComposerDraft(null);
     _syncSessionUrl(null);
     markActiveSidebar(null);
     $("chat-messages").innerHTML = "";
