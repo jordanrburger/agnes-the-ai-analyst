@@ -168,6 +168,13 @@ def _seed() -> None:
             set=set_id,
             st=state,
         )
+    for file_id, corpus_id in [*((f, "col_b" if f == "f_group" else "col_a") for f in FILES), ("f_upload", "col_up")]:
+        _exec(
+            "INSERT INTO corpus_chunks (id, corpus_id, file_id, ordinal, text) VALUES (:id, :c, :f, 0, 'text')",
+            id=f"c_{file_id}",
+            c=corpus_id,
+            f=file_id,
+        )
     for user_id, (oid, user_type, enabled, completed, members) in USERS.items():
         users_repo().create(id=user_id, email=f"{user_id}@test.com", name=user_id)
         if user_id != "u_unlinked":
@@ -259,7 +266,7 @@ def test_readable_files_follow_the_permission_store(store, user_id, expected):
     assert _readable_files(user_id) == expected
 
 
-@pytest.mark.parametrize("narrow_share", [0.0, 1.0], ids=["broad_shape", "narrow_shape"])
+@pytest.mark.parametrize("id_array_cap", [0, 100_000], ids=["join_shape", "id_array_shape"])
 @pytest.mark.parametrize(
     ("mode", "user_id", "expected"),
     [
@@ -269,15 +276,16 @@ def test_readable_files_follow_the_permission_store(store, user_id, expected):
         ("collection", "u_none", {"col_a", "col_b", "col_empty", "col_up"}),
     ],
 )
-def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, narrow_share, mode, user_id, expected):
+def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, id_array_cap, mode, user_id, expected):
     import dataclasses
 
     from src.db_pg import get_engine
     from src.repositories import users_repo
-    from src.sharepoint_access import predicate, read_model
+    from src.sharepoint_access import read_model
+    from src.sharepoint_access import scope as scope_module
     from src.sharepoint_access.scope import read_scope_for_user
 
-    monkeypatch.setattr(predicate, "NARROW_READER_SHARE", narrow_share)
+    monkeypatch.setattr(scope_module, "MAX_FILE_ID_ARRAY", id_array_cap)
 
     if users_repo().get_by_id(user_id) is None:
         users_repo().create(id=user_id, email=f"{user_id}@test.com", name=user_id)
@@ -291,6 +299,7 @@ def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, 
     chunks_rule = scope.readable_chunks("c")
     with get_engine().connect() as conn:
         listed = {r[0] for r in conn.execute(sa.text(f"SELECT f.id FROM {files.text}"), files.params)}
-        conn.execute(sa.text(f"SELECT count(*) FROM {chunks_rule.text}"), chunks_rule.params)
+        chunk_files = {r[0] for r in conn.execute(sa.text(f"SELECT c.file_id FROM {chunks_rule.text}"), chunks_rule.params)}
     if mode == "document":
         assert listed & set(FILES) == _readable_files(user_id)
+    assert chunk_files == listed

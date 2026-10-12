@@ -25,31 +25,17 @@ class Principals:
     empty_reason: str | None = None
 
 
-NARROW_READER_SHARE = 0.1
-
-
 @dataclass(frozen=True)
 class ReadableSets:
     set_ids: tuple[int, ...]
     expires_at: datetime | None
-    readable_files: int = 0
-    bound_files: int = 0
 
     @property
     def digest(self) -> str:
         return hashlib.sha256(",".join(map(str, self.set_ids)).encode()).hexdigest()[:16]
 
-    @property
-    def narrow(self) -> bool:
-        return self.readable_files < NARROW_READER_SHARE * self.bound_files
-
 
 NO_SETS = ReadableSets(set_ids=(), expires_at=None)
-
-_FILE_COUNTS = sa.text(
-    "SELECT count(*) FILTER (WHERE acl_set_id = ANY(:rs_sp_sets)), count(*) "
-    "FROM sp_file_bindings WHERE binding_state = 'verified'"
-)
 
 
 def _empty(reason: str) -> Principals:
@@ -162,13 +148,7 @@ def readable_sp_sets(conn: Any, user_id: str | None, *, now: datetime | None = N
         return ReadableSets(set_ids=(), expires_at=principals.expires_at)
     rows = conn.execute(_readable_sets_query(), {"fresh_after": now - max_age, **_arrays(principals.members)}).all()
     expires_at = _earliest(principals.expires_at, *(r[1] + max_age for r in rows if r[1] is not None))
-    set_ids = tuple(int(r[0]) for r in rows)
-    if not set_ids:
-        return ReadableSets(set_ids=(), expires_at=expires_at)
-    readable_files, bound_files = conn.execute(_FILE_COUNTS, {"rs_sp_sets": list(set_ids)}).one()
-    return ReadableSets(
-        set_ids=set_ids, expires_at=expires_at, readable_files=int(readable_files), bound_files=int(bound_files)
-    )
+    return ReadableSets(set_ids=tuple(int(r[0]) for r in rows), expires_at=expires_at)
 
 
 def _sets_param(sets: ReadableSets) -> dict[str, list[int]]:

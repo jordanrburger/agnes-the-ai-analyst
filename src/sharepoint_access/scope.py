@@ -18,7 +18,7 @@ from src.sharepoint_access.predicate import (
     bound_file_left_join_sql,
 )
 
-_NON_SHAREPOINT_FILE_IDS = "(SELECT id FROM corpus_files WHERE sp_origin <> 'sharepoint')"
+MAX_FILE_ID_ARRAY = 100_000
 
 
 _UNKNOWN = object()
@@ -254,31 +254,58 @@ class ReadScope:
         text = _and(*(p.text for p in parts))
         return Sql(text, merge_params(*parts))
 
+    @cached_property
+    def readable_file_ids(self) -> tuple[str, ...] | None:
+        if not self.sp_active:
+            return None
+        readable = self._unwidened_collection_ids
+        collection = "" if readable is None else " AND corpus_id = ANY(:rs_readable)"
+        parts = [f"SELECT id FROM corpus_files WHERE sp_origin <> 'sharepoint'{collection}"]
+        params: dict[str, Any] = {"rs_limit": MAX_FILE_ID_ARRAY + 1}
+        if readable is not None:
+            params["rs_readable"] = sorted(readable | self.extra_corpora)
+        if self.readable_sets.set_ids:
+            text, bound_params = bound_file_ids_sql(self.readable_sets)
+            parts.append(text)
+            params.update(bound_params)
+        query = sa.text(f"SELECT id FROM ({' UNION ALL '.join(parts)}) AS rs_ids(id) LIMIT :rs_limit")
+        ids = tuple(row[0] for row in self._execute(query, params))
+        return None if len(ids) > MAX_FILE_ID_ARRAY else ids
+
     def readable_files(self, alias: str) -> Sql:
         collection = self._collection_clause("rs_i.corpus_id")
-        sp = self.file_visible("rs_i")
-        where = _and(collection.text, sp.text)
-        if where == "TRUE":
+        if self.sp_active:
+            ids = self.readable_file_ids
+            if ids is not None:
+                where = _and(collection.text, "rs_i.id = ANY(:rs_file_ids)")
+                params = {**collection.params, "rs_file_ids": list(ids)}
+                return Sql(f"(SELECT * FROM corpus_files rs_i WHERE {where}) AS {alias}", params)
+            join, join_params = bound_file_left_join_sql("rs_i.id", self.readable_sets)
+            where = _and(collection.text, "(rs_i.sp_origin <> 'sharepoint' OR rs_b.corpus_file_id IS NOT NULL)")
+            return Sql(
+                f"(SELECT rs_i.* FROM corpus_files rs_i {join} WHERE {where}) AS {alias}",
+                {**collection.params, **join_params},
+            )
+        if collection.text == "TRUE":
             return Sql(f"(SELECT * FROM corpus_files) AS {alias}")
-        return Sql(
-            f"(SELECT * FROM corpus_files rs_i WHERE {where}) AS {alias}",
-            merge_params(collection, sp),
-        )
+        return Sql(f"(SELECT * FROM corpus_files rs_i WHERE {collection.text}) AS {alias}", dict(collection.params))
 
     def readable_chunks(self, alias: str) -> Sql:
         collection = self._collection_clause("rs_i.corpus_id")
         withheld = self._text_withheld_clause("rs_i.corpus_id")
-        if self.sp_active and self.readable_sets.set_ids and not self.readable_sets.narrow:
-            return self._broad_reader_chunks(alias, collection, withheld)
-        sp = self._row_file_rule("rs_i.file_id")
-        where = _and(collection.text, sp.text, withheld.text)
+        if self.sp_active:
+            ids = self.readable_file_ids
+            if ids is None:
+                return self._lateral_chunks(alias, collection, withheld)
+            where = _and(collection.text, "rs_i.file_id = ANY(:rs_file_ids)", withheld.text)
+            params = {**merge_params(collection, withheld), "rs_file_ids": list(ids)}
+            return Sql(f"(SELECT * FROM corpus_chunks rs_i WHERE {where}) AS {alias}", params)
+        where = _and(collection.text, withheld.text)
         if where == "TRUE":
             return Sql(f"(SELECT * FROM corpus_chunks) AS {alias}")
-        return Sql(
-            f"(SELECT * FROM corpus_chunks rs_i WHERE {where}) AS {alias}", merge_params(collection, sp, withheld)
-        )
+        return Sql(f"(SELECT * FROM corpus_chunks rs_i WHERE {where}) AS {alias}", merge_params(collection, withheld))
 
-    def _broad_reader_chunks(self, alias: str, collection: Sql, withheld: Sql) -> Sql:
+    def _lateral_chunks(self, alias: str, collection: Sql, withheld: Sql) -> Sql:
         join, params = bound_file_left_join_sql("rs_f.id", self.readable_sets)
         where = _and(collection.text, withheld.text)
         return Sql(
@@ -286,7 +313,7 @@ class ReadScope:
             f"{join} WHERE rs_f.id = rs_i.file_id "
             "AND (rs_f.sp_origin <> 'sharepoint' OR rs_b.corpus_file_id IS NOT NULL) LIMIT 1) AS rs_ok "
             f"WHERE {where}) AS {alias}",
-            merge_params(collection, withheld, Sql("", params)),
+            {**merge_params(collection, withheld), **params},
         )
 
     def _text_withheld_clause(self, column: str) -> Sql:
@@ -296,33 +323,21 @@ class ReadScope:
         return Sql(f"NOT ({column} = ANY(:rs_text_withheld))", {"rs_text_withheld": sorted(withheld)})
 
     def _bound_file(self, file_id_col: str) -> Sql:
-        sets = self.readable_sets
-        if not sets.set_ids:
+        if not self.readable_sets.set_ids:
             return Sql("FALSE")
-        if sets.narrow:
-            text, params = bound_file_ids_sql(sets)
-            return Sql(f"{file_id_col} IN ({text})", params)
-        text, params = bound_file_exists_sql(file_id_col, sets)
+        text, params = bound_file_exists_sql(file_id_col, self.readable_sets)
         return Sql(text, params)
 
     def _row_file_rule(self, file_id_col: str) -> Sql:
         if not self.sp_active:
             return _TRUE
-        sets = self.readable_sets
-        if not sets.set_ids:
-            return Sql(f"{file_id_col} IN {_NON_SHAREPOINT_FILE_IDS}")
-        if sets.narrow:
-            text, params = bound_file_ids_sql(sets)
-            return Sql(
-                f"{file_id_col} IN (SELECT id FROM corpus_files WHERE sp_origin <> 'sharepoint' UNION ALL {text})",
-                params,
-            )
         bound = self._bound_file(file_id_col)
-        return Sql(
-            f"(EXISTS (SELECT 1 FROM corpus_files rs_f WHERE rs_f.id = {file_id_col} AND rs_f.sp_origin <> 'sharepoint')"
-            f" OR {bound.text})",
-            bound.params,
+        non_sharepoint = (
+            f"EXISTS (SELECT 1 FROM corpus_files rs_f WHERE rs_f.id = {file_id_col} AND rs_f.sp_origin <> 'sharepoint')"
         )
+        if bound.text == "FALSE":
+            return Sql(non_sharepoint)
+        return Sql(f"({non_sharepoint} OR {bound.text})", bound.params)
 
     def readable_claims(self, alias: str) -> Sql:
         rule = self._claim_rule("rs_i")
