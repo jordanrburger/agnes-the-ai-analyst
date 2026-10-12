@@ -1,3 +1,5 @@
+export const LIVE_NOTE_SELECTOR = "[data-live-note]";
+
 function applied(result) {
   return !!result && result.ok !== false;
 }

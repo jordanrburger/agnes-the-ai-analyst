@@ -12,7 +12,7 @@ MODULE_URL = (Path(__file__).resolve().parents[2] / "app" / "web" / "static" / "
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 HARNESS = r"""
-import { createVoiceRefresh, refreshKeepingNotes } from MODULE_URL;
+import { LIVE_NOTE_SELECTOR, createVoiceRefresh, refreshKeepingNotes } from MODULE_URL;
 
 const tick = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 const h = { chat: "s1", busy: false, refreshed: [], results: [] };
@@ -98,3 +98,27 @@ console.log(JSON.stringify({ redrawn: container.children.map((n) => n.id), untou
 """
     )
     assert out == {"redrawn": ["failure-note"], "untouched": 1}
+
+
+def test_a_history_note_appears_once_and_a_live_failure_note_survives():
+    out = _run(
+        """
+const live = { id: "live-failure", live: true };
+const interrupted = { id: "interrupted-from-history", live: false };
+const container = {
+  children: [interrupted, live],
+  querySelectorAll: (selector) => {
+    if (selector !== LIVE_NOTE_SELECTOR) return [];
+    return container.children.filter((n) => n.live);
+  },
+  appendChild(n) { container.children.push(n); },
+};
+const reconcile = async () => {
+  container.children = [{ id: "interrupted-from-history", live: false }];
+  return { ok: true, count: 3 };
+};
+await refreshKeepingNotes({ container, selector: LIVE_NOTE_SELECTOR, reconcile, chatId: "s1" });
+console.log(JSON.stringify(container.children.map((n) => n.id)));
+"""
+    )
+    assert out == ["interrupted-from-history", "live-failure"]

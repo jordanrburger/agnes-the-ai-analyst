@@ -35,7 +35,7 @@ import {
   stopTargetsFromStatus,
   turnStateReconcileAction,
 } from "./chat_turn_status.js";
-import { createVoiceRefresh, refreshKeepingNotes } from "./chat_voice_refresh.js";
+import { LIVE_NOTE_SELECTOR, createVoiceRefresh, refreshKeepingNotes } from "./chat_voice_refresh.js";
 
 const _voiceRefresh = createVoiceRefresh({
   currentChatId: () => currentChatId,
@@ -43,7 +43,7 @@ const _voiceRefresh = createVoiceRefresh({
   refresh: (chatId) =>
     refreshKeepingNotes({
       container: document.getElementById("chat-messages"),
-      selector: ".cloud-chat-system-note",
+      selector: LIVE_NOTE_SELECTOR,
       reconcile: reconcileHistory,
       chatId,
     }),
@@ -1544,6 +1544,7 @@ function renderSystemNote(text, tone, { action } = {}) {
         return n;
       })();
   note.setAttribute("role", "status");
+  note.dataset.liveNote = "1";
   if (action) {
     _retireNoteAction();
     const btn = document.createElement("button");
