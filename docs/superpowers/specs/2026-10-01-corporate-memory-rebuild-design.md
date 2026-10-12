@@ -6,6 +6,8 @@
 - **Not started:** M6 surfaces, re-checks, labelled corpus and Impact tab (#3837).
 - **Neighbouring designs:** semantic annotations, spec #3821 (slice 1 is #3979; tracking #3839); memory benchmarks, spec #3829 and runner #3863 (tracking #3840); the company-brain benchmark, spec #3932.
 
+- **Amended (proposed, 2026-10-12):** personal, agent and organisation memory become one store with a Memory Scope per revision ([unified memory design](2026-10-12-unified-memory-scopes-design.md), ADR [0013](../../adr/0013-one-memory-store-with-scopes.md)). It replaces §8.3, amends §5.2, §5.8 and §6, and adds the M8–M14 track (§14), after M6.
+
 Legacy corporate memory is removed right after M2 (decided 2026-10-08, §12).
 **Date:** 2026-10-01
 **Author:** Jordan Burger
@@ -343,11 +345,16 @@ memory_signal {
 
 This keeps the invariant that only session analysis reads transcripts, and
 bounds cost: the pass runs on the flagged minority, not the corpus. A signal
-whose `audience_hint` is `personal` is never proposed to the organisation and,
-in phase 1, is not stored at all (#3367 drops it). Later it becomes a
-session-analysis origin for the person's own notebook: a pending note in
-"Waiting for you" on `/me/memories`, with the conversation as evidence, behind
-the "Remember things about me" setting (§8.3).
+whose `audience_hint` is `personal` is never proposed to the organisation. In
+phase 1 it is not stored at all (#3367 drops it, `capture.py`). From M9 (§14)
+the drop is replaced by a personal route: facet extraction gains a personal
+kind, `user_stated_self`, with its own excerpt pass whose rules invert this
+one's (it names its subject and resolves dates), and a personal-hint draft of
+an organisation kind is re-run through that pass. The result is a pending note
+in "Waiting for you" on `/me/memories`, with the conversation as evidence,
+behind the "Remember things about me" setting, and is never readable by the
+organisation pipeline ([unified memory design](2026-10-12-unified-memory-scopes-design.md)
+§5.4, §7).
 
 Three checks run in code rather than in the prompt, because the pilot run showed
 the prompt alone does not hold them: a `user_taught` or `user_corrected` signal
@@ -656,7 +663,16 @@ also loses the line's **Suggest for everyone**, and a named agent or a shared
 chat has no line. Accepted for phase 1 on 2026-10-09 and confirmed by the
 product owner on 2026-10-10 (row 19); the fix is a
 draft store of its own for organisation suggestions, separate from the
-notebook.
+notebook. M11 (§14) provides it: the draft becomes an improvement proposal
+whose scope the click decides, so someone with memory about themselves off
+keeps **Suggest for everyone**. A named agent or a shared chat still has no
+line ([unified memory design](2026-10-12-unified-memory-scopes-design.md) §5.1).
+
+**From M11, personal scope writes a proposal, not a note.** `remember` with
+`scope: personal` writes a drafted improvement proposal in the person's own
+Memory Scope, which **Save for me** applies, instead of a pending row in the
+notebook. Everything a person sees on the line is unchanged
+([unified memory design](2026-10-12-unified-memory-scopes-design.md) §5).
 
 **Fast path.** The statement is already distilled, so an explicit signal skips
 the facet field and the excerpt pass. Writing it enqueues an improvement-agent
@@ -801,7 +817,7 @@ backend the feature answers the typed `501 requires_postgres_backend`.
 | `improvement_proposals` | `target_kind` (`memory` and `semantic_model` in phase 1; the semantic object type lives in the address, not in further kinds), `action`, `target_id`, `payload` (statement, audience, domains), `status` (`drafted → evaluating → verified / unverified → applied / rejected`; approving applies, so there is no separate `approved` state, row 27), `support_distinct_users`, `policy_decision`, `decided_by`, timestamps. |
 | `improvement_proposal_evidence` | Links a proposal to signals, conversations (`source`, `thread_id`), annotations and documents. |
 | `memory_signal_captures` | Shipped in #3367. Per `(source, thread_id, prompt_version)`: the `conversation_end` the last completed signal capture covered (including one that found nothing), or a `pending` capture with the lesson references a retry needs, and its attempt count. It is what stops a slower capture of an older state from writing over a newer one, and what lets a failed capture be retried without repeating the facet call. |
-| `memory_items` | The item's current state: `id`, `current_revision`, `status` (`active`, `retired`), `audience`. There is no `is_personal` flag: personal memory belongs to #3113's notebook, not to this table. |
+| `memory_items` | The item's current state: `id`, `current_revision`, `status` (`active`, `retired`), `audience`. In phase 1 there is no `is_personal` flag: personal memory is #3113's notebook. **Amended (proposed, 2026-10-12):** the table holds every kind of memory. Each revision's `audience` becomes a Memory Scope (`all`, `group:<id>`, `user:<id>`, `agent:<id>`, `agent:<id>/user:<id>`), the item carries indexed copies of its current scope, and `agent_memories` is migrated into it and dropped in M11 ([unified memory design](2026-10-12-unified-memory-scopes-design.md) §3, §4). |
 | `memory_item_revisions` | Immutable revisions: statement, entities, audience, `proposal_id`, `created_by`, `created_at`. |
 | `memory_item_domains` | Item ↔ existing `memory_domains`. |
 | `memory_checks`, `memory_check_evaluations`, `memory_check_runs`, `memory_check_attempts` | The subset of the knowledge evaluation design's `knowledge_checks` / `knowledge_check_runs` that memory needs, in the same shape, so the general harness can absorb them later instead of migrating them. An evaluation is one scoring of one proposal; a run is one check in one arm; an attempt is one agent turn, registered before its sandbox spawns so the overlay can find it (§5.4). |
@@ -883,37 +899,63 @@ embedding infrastructure where present. It adds one facet field and one targeted
 pass. It does not depend on increments 3–6. Session analysis must be enabled for
 memory to run.
 
-### 8.3 Personal chat memory (#3113)
+### 8.3 Personal chat memory (#3113): one store, scoped
+
+**Replaced (proposed, 2026-10-12)** by the
+[unified memory design](2026-10-12-unified-memory-scopes-design.md). It
+reverses the 2026-10-04 settlement on the #3113 thread, "one capture gesture,
+two stores", and is merged only once Zdenek Srotyr and Jordan Burger agree
+(ADR [0013](../../adr/0013-one-memory-store-with-scopes.md)).
 
 #3113 (spec, merged), #3352 and #3361 shipped personal memory on the engine
 provider: each person's notebook of Memory Notes, the `remember` tool, the line
-under the answer and `/me/memories`. That is **personal** memory and stays
-separate. The two were settled together on the #3113 thread (2026-10-04):
+under the answer and `/me/memories`. The notebook is the person's default
+agent's rows in `agent_memories`, the same table as every named agent's
+notebook. The 2026-10-11 memory benchmark scored it at 0% when the agent was
+left to itself (no note written), 48% (LoCoMo) and 30% (LongMemEval) when told
+to remember, with 0% about other people and 0% on dates, and its automatic arm
+could not run because nothing routes a personal signal anywhere.
 
-- **One capture gesture, two stores.** `remember` is the one tool, with a
-  `scope`; the person chooses the scope on the line (§5.8). Personal notes go to
-  the notebook and apply on the click; organisation facts become signals and go
-  to review.
-- **The boundary.** Personal memory is about the person and is never delivered
-  to anyone else. Corporate memory is about the organisation and is always
-  evidence-backed and reviewed.
-- **Precedence.** The notes header says notes govern presentation and focus;
-  for definitions, metrics and business rules the organisation's knowledge and
-  data win.
-- **Personal signals.** Dropped in phase 1 (§5.2). Later, a session-analysis
-  origin writes them as pending notes the person reviews, with the conversation
-  as evidence. When it lands, the memory benchmark measures it as arm B2
-  (automatic capture) against B1 (notes written through `remember`) on the
-  regression tier (§8.4).
-- **One personal consent.** #3113's "Remember things about me" setting covers
-  every way a note about a person is captured, including that later origin. The
-  separate memory-mining consent is deleted with memory mining (§9).
-- **Scans.** `remember` already runs the directive scan on notes. #3367's
-  contact-detail finder is added to notes as a flag, not a redaction, since a
-  note is the person's own.
-- **One budget for `.claude/rules/`.** Notes and delivered items both land in
-  the rules a session reads, and nothing allocates that budget between them. It
-  needs one allocator, as its own piece of work, before either store grows large.
+What changes:
+
+- **One store.** `memory_items` holds personal, agent and organisation memory.
+  Each revision carries a **Memory Scope**: everyone, a group, one person, an
+  agent for every caller, or an agent for one caller. Domains stay a separate
+  axis. `agent_memories` is migrated in and dropped, with its frozen DuckDB
+  pair (M11).
+- **One pipeline, a policy per scope.** The owner approves personal and agent
+  items in one click, with no memory check, and can hard-delete them;
+  organisation items keep this spec's review, checks and retire-with-history.
+  The table is §6 of the unified design.
+- **Isolation by construction.** Every read takes a `MemoryReader`; the
+  improvement agent, checks and reviewer surfaces read through one that admits
+  only organisation scopes. Nobody but the owner reads personal items: admins
+  see counts and may erase, audited.
+- **Automatic personal capture** (M9): the `user_stated_self` facet kind and
+  a personal excerpt pass write pending notes with the conversation as
+  evidence, following the person's setting (§5.2).
+- **One delivery.** One selection over every scope a session may see, one
+  allocator for `.claude/rules/` (the "one budget" this section asked for),
+  `knowledge_search` over notes too. Personal items reach a person's private
+  conversations on any agent, never a shared one.
+- **Moving between scopes** is a `rescope` proposal on the same item, with the
+  earlier revisions kept private, not a copy.
+
+What stands:
+
+- **One capture tool** (row 12): `remember` with `scope`, the person choosing
+  on the line.
+- **The boundary**: personal memory is never delivered to anyone else;
+  organisation memory is always evidence-backed and reviewed.
+- **Precedence**: the organisation's knowledge and data win on definitions,
+  metrics and business rules; notes govern presentation and focus.
+- **One personal consent**: "Remember things about me" covers every way a note
+  about a person is captured, including the automatic one. It becomes a
+  per-user setting instead of the default agent's write mode (M11).
+- **Scans**: the directive scan and the contact-detail finder flag a note; they
+  do not redact it.
+
+The track is M8–M14 (§14).
 
 ### 8.4 Eval harness (#2525, #2531)
 
@@ -933,7 +975,10 @@ the on-instance, per-proposal instrument and run through the agent-response
 path; the benchmark adds nothing to the check runner. LoCoMo and LongMemEval
 measure personal memory (Memory Notes) only: corporate signals need several
 distinct users and drop personal-audience facts, so a corporate arm on those
-datasets scores at the floor by construction. #2531's tool-call
+datasets scores at the floor by construction. From M9 (§14) arm B2,
+automatic personal capture, runs on the personal route against B1, and the CBB
+gains a personal-recall probe and four isolation gates
+([unified memory design](2026-10-12-unified-memory-scopes-design.md) §12). #2531's tool-call
 capture is reused for the tool-argument expectations; its chain grader is not
 (it under-scored correct answers, see #2531's thread).
 
@@ -1123,7 +1168,7 @@ can regress anything.
 
 ## 13. Decisions
 
-Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation. Rows 12–14 were settled with #3113 on 2026-10-04, and row 1 was revised then. Rows 15–16 were settled on 2026-10-07 after scoring the pilot instance's first signals, and row 17 on 2026-10-08. Rows 6 and 14 were revised on 2026-10-08 by the decision to remove legacy memory right after M2, which row 18 records. Rows 19–20, and the revision to row 4, answer M5 planning's questions on 2026-10-09. Rows 21–34 answer M4 planning's questions (#3974) on 2026-10-10 by adopting the plan's default, which revises row 5; row 35 records the switch's future. Rows 19, 21, 26 and 34 were product calls, confirmed by Jordan Burger on 2026-10-10.
+Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation. Rows 12–14 were settled with #3113 on 2026-10-04, and row 1 was revised then. Rows 15–16 were settled on 2026-10-07 after scoring the pilot instance's first signals, and row 17 on 2026-10-08. Rows 6 and 14 were revised on 2026-10-08 by the decision to remove legacy memory right after M2, which row 18 records. Rows 19–20, and the revision to row 4, answer M5 planning's questions on 2026-10-09. Rows 21–34 answer M4 planning's questions (#3974) on 2026-10-10 by adopting the plan's default, which revises row 5; row 35 records the switch's future. Rows 19, 21, 26 and 34 were product calls, confirmed by Jordan Burger on 2026-10-10. Row 36, and the amendment to row 13, are proposed on 2026-10-12 by the unified memory design and not yet agreed.
 
 | # | Question | Decision |
 |---|---|---|
@@ -1139,7 +1184,7 @@ Settled on 2026-10-02, before planning. Each row records the decision; rows 1–
 | 10 | What is the audience of an imported Kai note? | The memory domain tagged to its Keboola connection; with none tagged, a person chooses one at review. |
 | 11 | Should Agnes write its items back to Kai's Metastore? | Not in phase 1. Revisit once both products have run with one-way import, and decide which side owns review before writing. |
 | 12 | One capture tool or two? | One: `remember` with `scope: personal \| organization`, the person choosing on the line (settled with #3113, 2026-10-04). `memory_suggest` is not built. |
-| 13 | What happens to a `personal` signal? | Dropped in phase 1; later a pending note in the person's notebook behind "Remember things about me" (§5.2, §8.3). |
+| 13 | What happens to a `personal` signal? | Dropped in phase 1; later a pending note in the person's notebook behind "Remember things about me" (§5.2, §8.3). **Amended (proposed, 2026-10-12):** from M9, routed to the person through the `user_stated_self` kind and a personal excerpt pass, following their setting (unified memory design, rows U2 and U5). |
 | 14 | Are legacy `is_personal` items imported? | No. Since 2026-10-08 no legacy item is imported (§6, row 18); owners can re-save what still matters with `remember` in personal scope. |
 | 15 | Where does a signal that a written-down source is wrong or silent go? | To that source, not to memory: a reviewed proposal to change the semantic model, metric, glossary entry or skill; reviewers get an in-app notification and the gap shows in semantic layer health. A memory item only as a recorded stopgap (§5.10; decided 2026-10-07 after scoring the pilot run). |
 | 16 | One admin page for memory, or for the whole loop? | For the whole loop: memory and source gaps now, skills and prompts later (§7; 2026-10-07). |
@@ -1162,3 +1207,26 @@ Settled on 2026-10-02, before planning. Each row records the decision; rows 1–
 | 33 | "Candidate overlay" and "effective document" both touch the word overlay. | Both terms stand; each glossary entry's _Avoid_ list names the other, and "overlay" alone is not used (§4). |
 | 34 | Is the check runner exempt from `chat.daily_anthropic_spend_usd`? | No. The runner is bound by the per-sender chat cap as well as the check budget; raising the check budget above the chat cap has no effect until the chat cap is raised too (§5.4). Decided 2026-10-10. |
 | 35 | What does `corporate_memory_v2` mean once legacy memory is gone? | It stays as the rebuild's on/off switch. Off means the instance has no corporate memory (§12). |
+| 36 | One store for personal, agent and organisation memory, or two? | **Proposed, 2026-10-12, not yet agreed:** one store with a Memory Scope per revision, reversing the 2026-10-04 "two stores" settlement of §8.3. Merged only once Zdenek Srotyr and Jordan Burger agree. Its own decisions are rows U1–U10 of the [unified memory design](2026-10-12-unified-memory-scopes-design.md) §17. |
+
+## 14. Unified memory track (M8–M14)
+
+**Proposed, 2026-10-12.** §11 already calls skills "Phase 2", so the work of
+the [unified memory design](2026-10-12-unified-memory-scopes-design.md) is a
+track after M6, numbered on from M7. Each milestone is independently mergeable
+and leaves the product working; each migration takes the next free number when
+it is built, after M6's. None changes M6 PR 2 (#4084), M6 PR 4 (re-checks) or
+#4089.
+
+| | Milestone | Outcome | Migration |
+|---|---|---|---|
+| M8 | Note quality | Notes render their dates, `remember` resolves relative dates, names the subject, and may store facts about the people a person works with as they bear on them. Measured on B1. | none |
+| M9 | Personal signals | The `user_stated_self` facet kind (prompt version 4), the personal excerpt pass and router, `memory_signals.owner_user_id`, the `personal_memory_capture` switch. Pending notes reach today's notebook through `write_memory`; arm B2 runs. | small |
+| M10 | Scopes on `memory_items` | `audience` → Memory Scope, group names → ids, indexed scope columns, `MemoryReader` on every read, the organisation reader in the pipeline, isolation sweeps. No personal rows yet. | yes |
+| M11 | Notebooks into `memory_items` | `agent_memories` migrated and dropped with its DuckDB pair; per-user consent; hard erase; admin counts and erase; the admin read removed. The notebook routes keep their shape. | yes |
+| M12 | One delivery | One allocator and renderer for `.claude/rules/`, `knowledge_search` over notes, personal items in private conversations on any agent and provider. | none |
+| M13 | Moving between scopes | `rescope` for promotion and share; the conflict card. | none |
+| M14 | Surfaces | **What Agnes remembers** at `/me/memories` (`/memory/items` redirects), `/api/me/memory/*`, `agnes memory notes …`, admin erase in the CLI, user docs. | none |
+
+M9 depends on M8; M10 on M6; M11 on M9 and M10; M12 and M13 on M11; M14 on M11
+and M13.

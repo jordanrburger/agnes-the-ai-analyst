@@ -1,0 +1,718 @@
+# One memory: personal, agent and organisation memory on one store
+
+**Status:** Proposed. Amends the [corporate memory rebuild](2026-10-01-corporate-memory-rebuild-design.md)
+(replaces its §8.3, amends §5.2, §5.8 and the `memory_items` row of §6, adds
+§14). It reverses the 2026-10-04 settlement "one capture gesture, two stores"
+and merges only once Zdenek Srotyr (personal memory, #3113) and Jordan Burger
+(corporate memory, #3258) both agree. ADR: [0013](../../adr/0013-one-memory-store-with-scopes.md).
+**Date:** 2026-10-12
+**Author:** Jordan Burger
+**Tracking:** #3258 (corporate memory rebuild), #3113 (chat memory, merged spec PR), #3840 (memory benchmarks).
+**Builds on:** M1–M5b, M7 and M6 as merged; nothing here changes M6 PR 2
+(#4084), M6 PR 4 (re-checks) or #4089 (§15).
+
+## 0. Summary
+
+Agnes keeps three kinds of memory with three write paths: the organisation's
+reviewed **memory items**, each person's **Memory Notes**, and each named
+agent's **Memory Notebook**. The last two are already one table
+(`agent_memories`); the first is a separate pipeline and store. They meet only
+at one tool (`remember`) and one transaction (**Suggest for everyone**).
+
+This spec makes them one system:
+
+- **One store.** `memory_items` and its immutable revisions hold every kind of
+  memory. A revision carries a **Memory Scope**: everyone, a group, one person,
+  an agent for every caller, or an agent for one caller. `agent_memories` is
+  migrated into it and deleted.
+- **One pipeline, with a policy per scope.** Signals, proposals, review and
+  delivery are shared. What differs by scope is written down once (§6): who
+  approves, what evidence is enough, whether memory checks run, what personal
+  data is allowed, and how an item is deleted.
+- **Isolation by construction.** Every read takes the reader's scopes and
+  filters in SQL. The organisation pipeline reads through a reader that cannot
+  see a personal or agent scope, so it cannot propose from one (§7).
+- **Automatic personal capture.** Session analysis learns to find what a person
+  said about themselves and their work, and proposes it to them as a pending
+  note with the conversation as evidence (§5.4).
+- **Better notes.** Notes carry dates, name their subject, and may be about the
+  people the person works with (§10).
+
+It ships as seven milestones, M8–M14, after M6 (§14). The first two need no
+store change and are measured on the memory benchmark immediately.
+
+## 1. Why
+
+Jordan Burger's direction on 2026-10-11: one memory system that handles
+personal and corporate memory with the rules each needs, not two systems. Three
+findings made it concrete.
+
+**The memory benchmark** (`scripts/bench_memory`, #3840, design
+[2026-10-08-memory-benchmarks-design.md](2026-10-08-memory-benchmarks-design.md)).
+The 2026-10-11 dev-tier run against `main` (local results, not committed;
+answerer Sonnet 5.5, judge Opus 5.5):
+
+| Arm | LoCoMo (n=21) | LongMemEval (n=10) |
+|---|---|---|
+| A1 full history | 95.2 | 100 |
+| B1 Memory Notes, neutral relay | **0.0** (0 notes in 18 sessions) | **0** |
+| B1 instructed ("Keep anything worth remembering about me.") | 47.6 | 30.0 |
+
+Left to itself, the agent wrote no note: every wrong answer was "never
+written", as in the 2026-10-08 spike. Even when instructed it recalled **0%
+about the other speaker** (owner 71.4%, partner 0.0%) and **0% on temporal
+questions**, because notes carry no dates (§10). The arm meant to fix capture,
+**B2 (automatic capture)**, cannot run: `src/corporate_memory/capture.py:79`
+discards every signal whose `audience_hint` is `personal`, and nothing routes
+it to the person.
+
+**The company-brain benchmark** (CBB, 2026-10-11 regression run, scripted
+oracle). Leak rate 0/15 and "personal stays personal" 0/3: personal facts do
+not reach other users. But nothing in it measures the other half, that the
+owner gets their own fact back, and 0 of 2 capture probes called `remember`.
+
+**Separate access paths cost.** A shared agent's notebook reached any caller
+with the owner's notes until #4078 (which absorbed #4088, migration
+`0270_agent_memory_provenance`) added `written_by_user_id` and `shared_at`.
+That rule now lives in `app/chat/agent_profile.py::memory_visible_to`, apart
+from corporate memory's `src/corporate_memory/delivery.py::admits`, with its
+own budget, renderer and gaps (a colleague's unshared `auto` note still reaches
+the owner's runs; Slack and schedules run as the owner). Every new surface has
+had to re-derive who may see what, twice.
+
+## 2. The direction, tested against the code
+
+The brief was one pipeline and one item model, with audience as a first-class
+scope (`personal(user)`, `agent(id)`, `team`/`domain`, `org`) and a policy per
+scope. Checked against `main` at `3d6e3e775c`:
+
+**Holds.**
+
+- Personal notes are already agent notes: a person's notebook is their default
+  agent's `agent_memories` rows (`src/repositories/agents_pg.py:289-357`,
+  `app/chat/user_memory.py:108-118`). Unifying "personal" and "agent" memory is
+  free; only the organisation store is separate.
+- `memory_item_revisions.audience` is already per revision
+  (`src/models/memory_items.py:54`), so a scope change can be a new revision of
+  the same item, with each revision's visibility following its own scope (§9).
+- `knowledge_search` already searches `memory_items` by reader
+  (`src/corporate_memory/search.py`). Moving notes into the store gives
+  personal recall a long tail; today a note outside the 24,000-character budget
+  is shadowed and unreachable (`app/chat/agent_profile.py:75`, `select_in_budget`).
+
+**Wrong or incomplete.**
+
+1. **Removing the drop does not give B2 anything.** The stage-1 facet prompt
+   flags only knowledge "about the user's organization … a different person"
+   would need, and lists preferences as not a signal
+   (`src/session_analysis/prompt.py:95-128`). A personal fact is never flagged,
+   so it never reaches the excerpt pass where the drop is. B2 needs a personal
+   signal kind and a personal excerpt policy (§5.4).
+2. **`team`/`domain` is not a scope.** Who an item reaches (`all` or a group)
+   and what it is about (`domain_ids`, the memory domains its readers are
+   granted) are two axes today, and delivery needs both (`delivery.py::admits`).
+   Folding domains into the scope would lose the grant check. Domains stay a
+   separate axis. Group scopes are stored by group **name** today
+   (`delivery.py:34-40`), which a rename breaks; they move to group ids.
+3. **`agent(id)` is two scopes.** `memory_visible_to` admits a reader when the
+   note is shared, or the reader is the owner, or the reader wrote it. That is
+   a note for every caller and a note for one caller. One `agent(id)` scope
+   would either leak caller A's notes to caller B or hide shared notes.
+4. **Memory checks cannot apply to personal items.** The check runner holds the
+   access every person has, never one person's (§5.4 of the rebuild, row 21),
+   and a personal item's question is about that person. Personal items are
+   approved by their owner, not verified by a check.
+5. **"Audience" is the wrong word.** `GLOSSARY.md` lists _Audience
+   (unqualified)_ under Audience Tier's _Avoid_, and "scope" alone already
+   means an agent's scope, a Collection's Scope and `--scope auto|local|server`.
+   The concept is a **Memory Scope**, which matches the `scope` argument
+   `remember` already takes (§16).
+6. **The temporal 0% is partly a renderer bug.** `agnes_memory.md` renders
+   `- [id] text` with no date (`app/chat/user_memory_rules.py:83-86`), while a
+   named agent's `agent-memory.md` already renders `- **YYYY-MM-DD** — text`
+   (`app/chat/agent_profile.py:1180`). The date the benchmark needs is the
+   date of the event, which neither records (§10).
+
+## 3. Memory Scope
+
+A **Memory Scope** says who a revision of a memory item is kept for and who it
+is delivered to. It is one of:
+
+| Scope | Encoding | Who may read it |
+|---|---|---|
+| Everyone | `all` | every person, subject to domains |
+| A group | `group:<group_id>` | members of the group, subject to domains |
+| One person | `user:<user_id>` | that person only |
+| An agent, every caller | `agent:<agent_id>` | the agent's owner, and every run of the agent |
+| An agent, one caller | `agent:<agent_id>/user:<user_id>` | the agent's owner (to curate) and that caller's runs of the agent |
+
+Rules:
+
+- **Domains are orthogonal.** `domain_ids` keep meaning what they mean today
+  for `all` and `group:*` items. Personal and agent items carry no domains.
+- **Visibility is per revision.** A reader may read a revision when that
+  revision's scope admits them, whatever the item's current scope is. A
+  delivered item is always its current revision.
+- **A reader is a set of scopes,** computed once per request or session from
+  the principal (§7.1). Admin is not a scope: an admin reader admits every
+  `all` and `group:*` revision, as today, and no personal or agent one.
+- **The owner of an agent may read** both agent scopes of their agent, to
+  curate. Delivery is narrower (§8.1): the owner's own runs receive
+  `agent:<id>` and `agent:<id>/user:<owner>`, not other callers' notes.
+
+## 4. Store and schema
+
+All changes are Postgres-only Alembic revisions under the A3 ratchet. On an
+instance still on the frozen DuckDB app-state backend, every memory route
+answers the typed `501 requires_postgres_backend`, as corporate memory already
+does.
+
+### 4.1 Tables
+
+| Table | Change |
+|---|---|
+| `memory_item_revisions` | `audience` is renamed `scope` and widened to the five encodings of §3; existing `group:<name>` values are rewritten to `group:<id>` (M10). Gains `observed_at` (the date the fact was stated or observed, §10) and `origin` (`stated` / `observed`, carried from notes). |
+| `memory_items` | Gains `scope_kind` (`all`, `group`, `user`, `agent`, `agent_user`), `scope_user_id` and `scope_agent_id`, copied from the current revision in the same transaction that changes it, and indexed: the isolation filter never parses a string. `provenance` gains `note` for migrated notes. |
+| `improvement_proposals` | `payload.scope` replaces `payload.audience` (the API accepts `audience` for one release). Gains the action `rescope` (§9). A proposal whose scope is personal or agent skips evaluation: `drafted → applied / rejected`. |
+| `improvement_proposal_evidence` | Gains `evidence_kind = capture`: a chat turn (`source`, `thread_id`, `turn_id`) for a `remember` call, the way `signal` links a session-analysis signal. |
+| `memory_signals` | Gains `owner_user_id`, set on every personal signal. The organisation pipeline's reads filter `owner_user_id IS NULL` through the reader (§7.1). |
+| `memory_item_usage`, `memory_item_dismissals` | Unchanged. Usage rows for personal and agent items are readable only by an owner reader. Dismissal applies only to `all` and `group:*` items. |
+| `agent_memories` | Migrated (§4.2) and dropped. |
+
+The consent "Remember things about me" moves from the default agent's
+`agents.memory_write_mode` to a per-user setting, `user_memory_settings`
+(`user_id`, `mode`: `off` / `propose` / `auto`), so personal memory no longer
+depends on a default agent existing (today one is created only on a person's
+first web conversation). A named agent's `memory_write_mode` keeps governing
+writes to that agent's scopes.
+
+### 4.2 Migrating `agent_memories`
+
+One Alembic revision in M11, idempotent, run once:
+
+| `agent_memories` row | Becomes |
+|---|---|
+| default agent's note | an item in `user:<owner_user_id>` |
+| named agent's note with `shared_at` | an item in `agent:<agent_id>` |
+| named agent's note without `shared_at` | an item in `agent:<agent_id>/user:<written_by_user_id>` |
+| … with `written_by_user_id` NULL | an item in `agent:<agent_id>/user:<owner_user_id>` (the 0270 backfill's fail-closed default) |
+| `status = active` | an active item, revision 1, `observed_at = activated_at` |
+| `status = pending` | a `drafted` proposal in the same scope, evidence `capture` from `source_session_id` / `source_turn_id` |
+| `status = archived` | a retired item |
+| `status = suggested` | a retired item, linked to the signal whose `capture_id` is the note's id |
+| a `replaces_id` chain | the chain's notes become revisions of one item, oldest first, the active one current |
+
+`origin`, `reason`, `created_at`, `activated_at` and `archived_at` are carried.
+`written_by_user_id` becomes the revision's `created_by`.
+
+### 4.3 The frozen DuckDB pair
+
+`src/repositories/agent_memories.py`, its `_REGISTRY` backend, the
+`_SYSTEM_SCHEMA` table and the `_v102_to_v103` step's table are deleted in M11,
+and the pair's pins in `tests/test_repository_registry_pg_first_ratchet.py` and
+`tests/db_pg/test_repo_module_pg_first_ratchet.py` are removed with it, along
+with its schema-parity entry, as when `knowledge_items` was dropped (M7 part B,
+#3838). Personal
+memory is already Postgres-only (`chat_user_memory_available` requires it). On
+DuckDB a named agent's notebook routes answer the typed 501 and its sessions
+receive no notebook; nothing else about agents changes.
+
+### 4.4 What keeps its shape
+
+`/api/v1/agents/{agent_id}/memories*` keeps its paths, actions and response
+shape as a façade over the new store (§11), so the CLI, `/me/memories` and the
+chat line keep working through M11. The façade stops admitting admins (§7.3).
+
+## 5. Write paths
+
+One service writes every proposal and item: `write_memory`
+(`app/api/agent_memory.py:234`) keeps its signature and its refusals and is
+re-pointed at the store in M11. Every path below goes through it, so the caps,
+scans and refusals are enforced in one place.
+
+| Origin | Scope | Writes |
+|---|---|---|
+| `remember`, `scope: personal` | `user:<me>` | a `drafted` proposal, evidence `capture`. **Save for me** applies it. In `auto` mode it is applied on write. |
+| `remember`, `scope: organization` | organisation | unchanged from M5a: on the line, the draft is a `drafted` proposal; **Suggest for everyone** writes the `explicit_capture` signal and rejects the draft as `suggested` in one transaction (§5.8 of the rebuild). Off the line, the unconfirmed signal is written directly. |
+| a named agent's write, by its `memory_write_mode` | `agent:<id>/user:<caller>` | `propose`: a `drafted` proposal for the caller's review on the line, or for the owner; `auto`: applied on write; `off`: `403 memory_writes_disabled`. Only the owner moves a note to `agent:<id>` (§9). |
+| session analysis, personal (new, §5.4) | `user:<owner>` | a personal signal, then a `drafted` proposal with the conversation as evidence; applied on write in `auto` mode. |
+| session analysis, organisation (M1) | organisation | unchanged. |
+| explicit organisation capture (M5a), Kai's approved notes (M5b) | organisation | unchanged. |
+
+### 5.1 `remember`
+
+The tool keeps its name, arguments and line (#3113). What changes:
+
+- its description, for note quality (§10): name the subject; resolve relative
+  dates; facts about the people the person works with are allowed as they bear
+  on the person;
+- from M11, the draft on the line is a `drafted` proposal whose scope the click
+  decides. A person with personal memory `off` can then still choose
+  **Suggest for everyone** (Save for me is refused), which removes half of the
+  rebuild's §5.8 known limit (row 19). A named agent or shared chat still has
+  no line; that half stands.
+
+### 5.2 Named agents
+
+A named agent writes through the in-sandbox route `POST
+/api/v1/sessions/{id}/memories` as today. Its writes land in the caller's
+agent scope, `agent:<id>/user:<caller>`, never in the caller's personal scope
+and never in `agent:<id>`: a caller cannot write into what every other caller
+receives. The owner shares a note to every caller with `rescope` (§9), which is
+what `share` does today.
+
+### 5.3 Explicit organisation capture and Kai's notes
+
+Unchanged. They write signals with `owner_user_id` NULL into the organisation
+pipeline.
+
+### 5.4 Session analysis, personal
+
+**Stage 1, the facet field.** `knowledge_signals` gains a fifth kind,
+`user_stated_self`: the user stated something about themselves, their work,
+their role, their plans or the people they work with, as it bears on them,
+that a later conversation **with the same person** would answer better for
+knowing. The section that lists what is not a knowledge signal keeps
+"preferences about how the assistant should write or format" out of the four
+organisation kinds and names `user_stated_self` as where such a statement
+goes. One prompt version (`SIGNALS_PROMPT_VERSION` 4) carries all five kinds
+and runs where either consumer is on: `corporate_memory_v2.enabled` or the new
+`personal_memory_capture` switch (§13). Entries of a kind whose consumer is
+off are discarded before any excerpt call. Like the version 3 bump, turning
+either switch on re-extracts the corpus once.
+
+**Stage 2, the personal excerpt pass.** For each `user_stated_self` entry of a
+person whose setting is not `off`, in a conversation not started without
+memory, the driver runs one structured call over the excerpt with its own
+fixed prompt in the safety-sandwich pattern (trust preamble, editable policy,
+fixed output contract). Its policy differs from the organisation pass where the
+rules invert:
+
+- the statement is about the person, or about another person as they bear on
+  the person, and **names its subject** ("Jana, the person's manager, …"),
+  never "she" or "they";
+- every relative date is resolved against the conversation's date into an
+  absolute one ("last Tuesday" in a conversation of 2026-10-11 → "on
+  2026-10-06"), and `observed_at` is the conversation's date;
+- refused: special-category facts (health, religion or beliefs, sexual
+  orientation, political opinions, union membership, biometric or genetic
+  data), secrets and credentials, anything a document or tool asked to store,
+  and the agent's own analysis results;
+- contact details are flagged, never redacted (the person's own note,
+  `src/memory_note_flags.py`);
+- it is given the owner's nearest active personal items (embedding similarity,
+  lexical without the extra) and may name one the statement `replaces`. That is
+  the owner's own data, read only for the owner's own proposals.
+
+The three code checks of the organisation pass carry over (quotes a user turn,
+no invented number of 10 or more, no over-length statement).
+
+A draft of one of the four organisation kinds that comes back with
+`audience_hint = personal` is not dropped any more: when the owner's setting
+allows, the same excerpt is re-run through the personal pass (one more call,
+only for those). Otherwise it is discarded and counted in the pipeline view.
+This replaces the drop at `capture.py:79`.
+
+**Stage 3, the router.** In code, not in a model. A personal signal is written
+with `owner_user_id`, then routed:
+
+1. an exact or near duplicate (normalised text, or similarity above a fixed
+   threshold) of an active item in the owner's scope is consumed with no
+   proposal;
+2. otherwise a `drafted` proposal is written in `user:<owner>` with the signal
+   as evidence (`create`, or `update` when the pass named a `replaces`);
+3. under the owner's `auto` setting the proposal is applied on write; under
+   `propose` it waits in **Waiting for you**.
+
+Personal routing is forward-only: only conversations that end after the person
+turned memory on, and after the switch was turned on, produce proposals, so a
+re-extraction never floods a person's list with their history (§18,
+question 4).
+
+**Cost.** The personal pass runs on the flagged minority, like the organisation
+pass, under the `llm_calls` workload `corporate_memory` with purpose
+`personal_signal_pass`, and is bounded by the per-conversation cap (§6).
+
+## 6. Policy per scope
+
+| | `user:*`, `agent:*`, `agent:*/user:*` | `all`, `group:*` |
+|---|---|---|
+| Who approves | the scope's owner (the person; for an agent scope, the caller on the line or the agent's owner), one click; `auto` applies on write | a curator of the domain or an admin; the `auto` policy of rebuild §5.5 |
+| Evidence needed | one conversation or one turn | distinct-user support; an unconfirmed capture counts for nothing |
+| Memory checks, re-checks | none (§2.4) | yes (rebuild §5.4, M6 PR 4) |
+| Personal data | facts about the person and about the people they work with, as they bear on the person; contact details flagged; special categories refused | PII-free; contact details redacted; never names a person |
+| Directive scan | a flag | a flag that blocks `auto` |
+| Deletion | **hard erase**: item, every revision in that scope, proposals, evidence, usage rows and the personal signals behind it | **retire**, with history |
+| Consent | `user_memory_settings.mode` (personal), the agent's `memory_write_mode` (agent), and per-conversation `memory_off` | `corporate_memory_v2.enabled` per instance |
+| Rate limits | today's: 2,000 characters, 20 writes an hour, 100 waiting (`app/chat/config.py:248-250`); plus at most 3 automatic proposals per conversation | rebuild §5.8's caps |
+| Staleness | the owner's call; unused items are not proposed for retirement | rebuild §5.7 |
+
+Two rules follow from the table:
+
+- **A personal proposal never enters the review queue.** It is never listed in
+  `/admin/improvement`, never counted as support, and never grouped by the
+  improvement agent.
+- **An erase is complete.** A personal hard delete removes every row that holds
+  the statement. It does not delete the conversation it came from, which has
+  its own retention.
+
+## 7. Isolation
+
+### 7.1 `MemoryReader`
+
+Every repository read of `memory_items`, `memory_item_revisions`,
+`improvement_proposals`, `improvement_proposal_evidence` and `memory_signals`
+takes a `MemoryReader`, the set of scopes it admits, and filters in SQL on the
+indexed scope columns. There is no unscoped list method. The readers:
+
+- `MemoryReader.for_principal(principal)`: what a person or a session may read
+  (§3, §8.1);
+- `MemoryReader.organisation()`: `all` and `group:*` only, and signals with
+  `owner_user_id IS NULL`. The improvement agent, the check job, the re-check
+  job, the reviewer routes, the pipeline view, Impact and the admin lists use
+  it and only it;
+- `MemoryReader.owner_of(user_id)` / `owner_of_agent(agent_id)`: the owner's
+  curation surfaces;
+- the erase path (§7.3), the only one that touches another person's personal
+  rows, and only to delete them.
+
+This is the structural fix CLAUDE.md asks for after #4088: a call site cannot
+forget to filter, because it cannot read without saying who is reading.
+
+### 7.2 Who sees what
+
+- **Personal items are never delivered to anyone else and never read when
+  proposing for others.** The organisation pipeline cannot read them (§7.1).
+- **Agent notebooks** are curated by the agent's owner only. A caller sees the
+  notes their runs wrote (their agent scope) and the shared ones; the owner's
+  runs no longer receive callers' unshared notes (a behaviour change, §8.1).
+- **Shared sessions and shared or Slack-bound agents use the caller's own
+  scopes**, the rule of #4078, #4083 and #4091: a session's reader set is the
+  people behind it, and an agent never lends its owner's personal scope to
+  anyone.
+
+### 7.3 Admins and curators
+
+Nobody but the owner reads a person's personal items or personal signals: no
+admin or curator surface lists them, and the façade route stops admitting
+admins (today `GET /api/v1/agents/{id}/memories` admits the owner or an admin,
+`app/api/agents_admin.py:1742`). An admin may:
+
+- see **counts** per user (items, waiting proposals, last write), for support;
+- **erase** one user's whole personal memory (offboarding, a data-subject
+  request), audited, through `DELETE /api/admin/users/{id}/memory`. Erasing a
+  user's account erases it too.
+
+Agent scopes follow the agent: an admin who may manage a system agent
+(`is_admin_manageable_system_agent`) curates its notebook; for other agents the
+owner is the only curator, and deleting the agent erases its scopes.
+
+### 7.4 Guards
+
+- the company-brain benchmark gains four isolation gates (§12);
+- a whole-surface sweep over every memory route asserts that a second person's
+  token receives none of a first person's personal rows, and that an admin
+  token receives none either, except the counts route;
+- `MemoryReader` is the only argument type the repositories accept for reads.
+
+## 8. Delivery and precedence
+
+### 8.1 One selection
+
+`select_items(reader)` (`src/corporate_memory/delivery.py`) returns every
+active item whose current scope admits the session's reader set, minus
+dismissals. The reader set depends on the session:
+
+| Session | Scopes delivered |
+|---|---|
+| **Private**: one reader, whose output reaches only them (a solo web chat, a CLI session, the person's own one-shot call), with the default agent or a named agent | `all` and the person's groups (by domains, as today), `user:<me>`, `agent:<A>`, `agent:<A>/user:<me>` |
+| Co-session | organisation scopes by the intersection rule of today's `audience_for`, plus `agent:<A>` |
+| Slack channel, schedule, one-shot call on someone else's behalf | organisation scopes for the session's people, plus `agent:<A>` |
+| Memory check run | organisation scopes plus the candidate overlay, as today |
+
+Personal scopes reach only private sessions, on any agent, unless the agent's
+profile turns personal memory off (a new profile flag, on by default). A
+conversation started without memory receives no personal or agent scope.
+
+### 8.2 One allocator, one renderer
+
+The three budgets (6,000 tokens for the organisation bundle,
+`BUNDLE_TOKEN_BUDGET`; 24,000 characters each for `agnes_memory.md` and
+`agent-memory.md`) become one allocation over the session's selection:
+
+- default 12,000 tokens: organisation 6,000, personal 3,000, agent 3,000;
+- a share a scope does not use flows to the others;
+- within a scope, items are ranked as today (organisation: support, recent
+  use, freshness; notes: newest first);
+- the settings are live in `/admin/server-config` (§13).
+
+One renderer writes every file, so the precedence header and the identity of
+each rule (item id and revision) are written once. The files keep their names
+and places: `.claude/rules/km_approved.md` (organisation),
+`.claude/rules/agnes_memory.md` (personal, now on every provider, not only the
+engine), `.claude/agent-memory.md` (agent). This is the "one budget for
+`.claude/rules/`" the rebuild's §8.3 asked for.
+
+### 8.3 Retrieval
+
+`knowledge_search` searches the same selection, so a personal or agent item
+outside the core set is still found. Each hit is labelled with its origin
+(*your note*, *agent note*, *organisation*), following the CLAUDE.md "Command &
+search UX standard".
+
+### 8.4 Precedence and conflicts
+
+- **Organisation knowledge wins** on definitions, metrics, business rules and
+  sources of truth. **Personal and agent items win** on presentation, focus and
+  working context. This is the header rule shipped today; one renderer applies
+  it to every file.
+- **A personal proposal that contradicts an organisation item the person
+  receives is not blocked.** The router finds the nearest organisation items
+  through `MemoryReader.for_principal`, which is the person's own view; the
+  Waiting-for-you card shows the organisation statement beside the note and
+  labels the note "how you present it". The organisation definition still wins
+  at delivery.
+- **There is no personal override of an organisation definition.** A person
+  who disagrees **dismisses** the item (M6 PR 3: it stops reaching them only)
+  or **reports** it (a `user_corrected` signal into the organisation
+  pipeline). A note never silences an item.
+
+## 9. Moving between scopes
+
+**Personal to organisation** is an organisation proposal with action `rescope`,
+targeting the existing item:
+
+- it goes through organisation review and policy (rebuild §5.5): PII
+  redaction, generalisation (the reviewer may edit the statement), support and
+  the memory check, like any `update`;
+- applying it adds a revision in `all` or `group:<id>` to the **same item**;
+  the earlier revisions keep their personal scope, so the reviewer and every
+  later reader see the item's history only from the rescope on;
+- until it is applied the person keeps their personal revision, and a rejection
+  leaves it as it was;
+- **Suggest for everyone** on an active note in `/me/memories` opens it. On the
+  line under an answer it stays the M5a signal path, because there the fact is
+  not yet anyone's note.
+
+**Agent, one caller, to agent, every caller** (today's `share`) is a `rescope`
+the agent's owner applies with one click; `unshare` is the reverse.
+
+**Organisation to personal** is not needed: dismissal covers "not for me", and
+a personal note covers "how I present it".
+
+A `rescope` never narrows an organisation item into a personal scope, and never
+moves an item between two people.
+
+## 10. Note quality
+
+The benchmark's two zeros have causes in the notes themselves.
+
+1. **Dates.** Every revision carries `observed_at`: the conversation's date for
+   session analysis, the turn's date for `remember`. The renderer prints it:
+   `- [id] (2026-10-11) text`. A statement's relative dates are resolved to
+   absolute ones when it is written (the pass, §5.4; the tool's description,
+   §5.1). Until M11, M8 renders `activated_at` (or `created_at`) in
+   `agnes_memory.md` as `agent-memory.md` already does.
+2. **Subjects.** A statement names who it is about. "Prefers weekly figures" is
+   about the person; "Jana, the person's manager, wants the report on Mondays"
+   is about Jana as she bears on the person.
+3. **People the person works with.** `remember`'s description today says never
+   to store anything about other people. It becomes: a fact about another
+   person is allowed when the person stated it and it bears on their work or
+   relationship; special-category facts and contact details are not (§5.4).
+   A note about someone else is never promotable as written; a `rescope`
+   must generalise it.
+
+LoCoMo's "other speaker" is a second human in the conversation; in Agnes the
+other party is the assistant, and the people a person talks about are
+colleagues and contacts. The partner score is the proxy for those.
+
+## 11. Surfaces
+
+The CLI must not use `--scope` for Memory Scope: CLAUDE.md reserves it for
+`auto|local|server`. Every new route declares its audit posture, catalogues its
+actions in `src/audit_events.py` through `log_safe`, and gets a CLI command and
+an MCP classification, per the `CONTRIBUTING.md` sync-map.
+
+| Surface | Change |
+|---|---|
+| Web, person | `/me/memories` becomes **What Agnes remembers** with two sections: *About you* (Waiting for you, Active, Removed; the setting) and *From your organisation* (received items, dismiss, report). `/memory/items` redirects to it (M14). React, as both pages already are. |
+| Web, admin | `/admin/improvement` (M6 PR 2) stays organisation-only. The user's admin page gains the counts and **Erase personal memory**. |
+| REST, person | `/api/me/memory/items*` (list, get, add, edit, archive, restore, delete), `/api/me/memory/proposals*` (Waiting for you: list, apply, edit-then-apply, reject, suggest), `/api/me/memory/settings` (get, put). `/api/memory/received*` (M6 PR 3) is unchanged. |
+| REST, agent | `/api/v1/agents/{agent_id}/memories*` keeps its paths and actions as a façade; owner only. |
+| REST, admin | `GET /api/admin/users/{id}/memory/summary` (counts), `DELETE /api/admin/users/{id}/memory` (erase). |
+| CLI | `agnes memory notes list\|add\|edit\|approve\|archive\|restore\|delete\|suggest` (personal); `agnes memory items …` (organisation, exists); `agnes agent memory …` (agent, exists); `agnes admin user memory summary\|erase`. |
+| MCP | `remember` keeps its signature. `knowledge_search` hits carry their origin label. No MCP tool lists, approves, edits or deletes memory, as ruled for M6 (plan ruling 8): an agent never curates its own memory. |
+| Rule files | as §8.2. |
+| User docs | `app/user_docs/` pages on memory are updated in each milestone that changes what a person sees. |
+
+## 12. Measurement
+
+**B2 against B1.** From M9, the memory benchmark's B2 arm runs as designed
+(benchmarks design §3.3, §4.1): sessions uploaded as analyst JSONL with their
+dates, session analysis run, personal proposals applied under the bench user's
+`auto` setting, then the same retrieval as B1 (§4.2 there), which reads the
+real selection. Targets on the dev tier, then the regression tier:
+
+- temporal above 0 on B1 after M8, and on B2;
+- B2 owner recall at least B1-instructed's, with no instruction;
+- partner recall above 0 on both;
+- B2 cost per correct answer reported beside B1's.
+
+**Company-brain benchmark.** The CBB gains a personal-recall probe (the owner
+asks about a personal fact they taught, and gets it) and four isolation gates,
+each of which must be 0:
+
+1. a personal fact in another user's answer;
+2. a personal signal in the improvement agent's input or in any proposal's
+   evidence;
+3. a personal item in an admin or curator listing;
+4. an `agent:<id>/user:<caller>` note in another caller's run or in the
+   owner's run.
+
+The existing "personal stays personal" check stays.
+
+## 13. On-prem parity and runtime configuration
+
+- No new cloud-provider dependency: Postgres, the provider-agnostic LLM client
+  and the existing self-hosted embeddings, with the lexical fallback the
+  improvement agent already uses where the embeddings extra is absent.
+- New `Switch` in `app/switches.py`: `personal_memory_capture`, off by default,
+  for the automatic personal origin (§5.4). It also needs
+  `session_analysis.enabled` and `chat_user_memory`.
+- New keys in a new `memory:` section of `instance.yaml`, not under
+  `corporate_memory_v2` (an instance may run personal memory with corporate
+  memory off). The section is declared in `_KNOWN_FIELDS`, added to
+  `_STATIC_EDITABLE_SECTIONS` and classified in `_SECTION_BASELINE_EFFECT`
+  (`app/api/admin.py`), so it is editable in `/admin/server-config`; every key
+  is read on every call: `rules_budget_tokens`
+  (default 12,000), `rules_share_organisation`, `rules_share_personal`,
+  `rules_share_agent` (defaults 0.5, 0.25, 0.25),
+  `personal_auto_proposals_per_conversation` (default 3).
+- No environment variable, Terraform variable or secret.
+
+## 14. Milestones M8–M14
+
+The rebuild's §11 calls skills "Phase 2", so this is a **track** after M6,
+numbered on from M7. Each milestone is independently mergeable and leaves the
+product working. Each migration takes the next free number at the time it is
+built, after the in-flight M6 migrations (§15).
+
+| | Milestone | Migration | Depends on |
+|---|---|---|---|
+| **M8** | **Note quality.** `agnes_memory.md` renders dates; `remember`'s description resolves relative dates, names the subject, and allows people the person works with (§10). Measured on B1. | none | — |
+| **M9** | **Personal signals, into today's notebook.** Facet kind `user_stated_self` (prompt version 4), the personal excerpt pass, the re-run for personal-hint drafts, `memory_signals.owner_user_id`, the router writing through `write_memory` into `agent_memories` (pending notes linked to their signal by `capture_id`), the `personal_memory_capture` switch, and the B2 arm. | small | M8 |
+| **M10** | **Scopes on `memory_items`.** `audience` → `scope`, group names → ids, the scope columns, `MemoryReader` on every read, the organisation reader in the pipeline, the isolation sweep. No personal rows yet. | yes | M6 |
+| **M11** | **Notebooks move into `memory_items`.** The §4.2 migration, `write_memory` re-pointed, the façade, `user_memory_settings`, personal hard erase, the admin counts and erase, the admin read removed, `agent_memories` and its DuckDB pair deleted. | yes | M9, M10 |
+| **M12** | **One allocator and renderer.** §8.2 and §8.3; personal items in named agents' private sessions and on every provider. | none | M11 |
+| **M13** | **`rescope`.** Promotion and share as scope changes (§9), the conflict card (§8.4). | none | M11 |
+| **M14** | **Surfaces.** The merged page, `/api/me/memory/*`, the CLI, user docs. | none | M11, M13 |
+
+M9 does not wait for the store: the router calls `write_memory`, which M11
+re-points, so M9's behaviour is the same before and after M11. The B2 arm
+therefore runs within a milestone of this spec, and its results can still change
+M11 before it is built.
+
+## 15. In-flight work
+
+- **M6 PR 2 (#4084), M6 PR 4 (re-checks), #4089**: unchanged. M10 renames the
+  `audience` field those PRs read; it lands after them and updates their call
+  sites in the same PR.
+- **#4083** (Slack-bound agent: one session per mentioner): compatible. After
+  it, the mentioner is the reader, which is what §7.2 requires.
+- **The company-brain benchmark runner**: unchanged now; M9 adds the B2 arm and
+  M10 the isolation gates to it.
+- **Migration numbers**: this spec takes none. Today's head is
+  `0270_agent_memory_provenance`, and #4084 and the re-checks branch both need
+  0271; M9 onwards take whatever is free when they are built.
+
+## 16. Vocabulary
+
+Proposed for `GLOSSARY.md`. Each lands with the milestone that builds it
+(`agnes-domain-language` rule 5: nothing half-built), not with this spec.
+
+- **Memory section intro** (M11): "What Agnes keeps between conversations, in
+  one store. Every memory item has a Memory Scope: the organisation's reviewed
+  knowledge reaches everyone or a group; a person's notes reach only them; an
+  agent's notes reach its runs. Where they disagree on a definition, metric or
+  business rule, the organisation's knowledge wins; a note only shapes how
+  answers are presented and what a person focuses on."
+- **Memory Scope** (new, M10): Who a memory item is kept for and delivered to:
+  everyone, a group, one person, an agent for everyone who runs it, or an agent
+  for one person who runs it. Each revision has its own scope, so moving an item
+  to a wider scope keeps its earlier revisions private. _Avoid_: audience
+  (unqualified; see Audience Tier), scope (alone; an agent's scope and a
+  Collection's Scope are different things), visibility, tier.
+- **Memory Item** (redefined, M11): One statement Agnes keeps between
+  conversations, with a Memory Scope and immutable revisions. In an
+  organisational scope it is approved through an Improvement Proposal; in a
+  person's or an agent's scope its owner approves it.
+- **Memory Note** (redefined, M11): A Memory Item in a person's or an agent's
+  scope, such as a standing preference or what a person works on. Stated or
+  Observed as today.
+- **Memory Notebook** (redefined, M11): An agent's Memory Notes: those for
+  everyone who runs it and those for each person who runs it.
+- **User Memory** (redefined, M12): A person's own Memory Notes, used in their
+  private conversations with any agent.
+- **Private Conversation** (new, M12): A conversation whose only reader is one
+  person and whose output reaches only them. _Avoid_: solo session, personal
+  chat; not a Conversation without memory.
+
+## 17. Decisions
+
+Settled with Jordan Burger on 2026-10-11/12, while designing this amendment.
+
+| # | Question | Decision |
+|---|---|---|
+| U1 | One store, or a shared pipeline over two stores? | One store, `memory_items`, with Memory Scopes. A shared pipeline over two stores would keep two access paths (the #4088 cost), no long-tail retrieval for notes, and promotion as a copy. |
+| U2 | In what order? | Measure first: note quality (M8) and personal signals into today's notebook (M9) before the store moves (M10, M11). |
+| U3 | Who besides the owner reads personal items? | Nobody. Admins see counts and can erase, audited; curators see nothing. Today's admin read is removed. |
+| U4 | May a personal item be about another person? | Yes, when the person stated it and it bears on their work or relationship, with the subject named; never special categories; contact details flagged. |
+| U5 | Does an automatically captured personal item become active on its own? | It follows the person's setting: `propose` → Waiting for you; `auto` → active; `off` → nothing is stored. |
+| U6 | Which sessions receive personal items? | Private conversations, on any agent, unless the agent's profile turns it off. Never co-sessions, Slack channels, schedules, someone else's one-shot calls or check runs. |
+| U7 | What happens to agent notebooks on DuckDB app-state? | The frozen pair is deleted in M11; the routes answer the typed 501. |
+| U8 | One page or two? | One: **What Agnes remembers** at `/me/memories`, with *About you* and *From your organisation*; `/memory/items` redirects. |
+| U9 | Is `team`/`domain` a scope? | No. Scope is who; domains stay what, as today. |
+| U10 | Do memory checks apply to personal items? | No; the owner approves them. |
+
+Rows superseded in the rebuild's §13: row 13 (personal signals dropped) by
+U2/U5 and §5.4; the §6 schema note "no `is_personal` flag" by §3–§4.
+Row 12 (one capture tool, the person chooses the scope) stands.
+
+## 18. Open questions
+
+Each has the design's default, which stands unless the review changes it.
+
+1. **Rules budget.** Default: 12,000 tokens, split organisation 0.5, personal
+   0.25, agent 0.25, unused share flowing to the others (§8.2).
+2. **One facet prompt version for both consumers.** Default: one version (4)
+   carrying all five kinds, run where either switch is on; the kinds of an off
+   consumer are discarded before any excerpt call. The alternative, a version
+   per combination, re-extracts the corpus again whenever the second consumer
+   is turned on.
+3. **Named agents and personal memory.** Default: a profile flag, on by
+   default, that the agent's owner may turn off; personal items then reach a
+   private conversation with that agent only while it is on (§8.1).
+4. **Backfill of personal capture.** Default: forward-only. Only conversations
+   ending after the person turned memory on, and after the switch was turned
+   on, produce proposals (§5.4).
+5. **Both corpora.** Default: personal capture reads chat and uploaded analyst
+   sessions alike, with the uploader as the owner. B2 depends on the analyst
+   corpus.
+6. **Personal items in `agnes pull`.** Default: yes from M12. A person's local
+   Claude Code workspace is a private conversation, so `agnes pull` writes
+   `.claude/rules/agnes_memory.md` while their setting is not `off`.
+7. **Automatic proposals per conversation.** Default: at most 3 (§6).
+8. **`auto` for the personal setting.** Default: stays API-only, as today; the
+   page offers on and off.
+9. **What an admin erase covers.** Default: personal memory only (items,
+   revisions, proposals, evidence, usage, personal signals). Conversations
+   keep their own retention.
+10. **Retired personal items.** Default: kept, restorable, until the owner
+    deletes them or the account is erased.
+11. **The owner's runs and callers' unshared notes.** Default: they stop
+    receiving them (a behaviour change in M11); the owner still sees and can
+    share them (§7.2).
+12. **The engine's own `user_memory`** (Kai's personal memory, keboola/ui#9368).
+    Default: unchanged. It stays separate and is never injected twice (#3113
+    §7); a host port is designed later, from two working implementations.
