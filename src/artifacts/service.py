@@ -1218,7 +1218,7 @@ class ArtifactsService:
         manifest = checked["queries"]
         if manifest is None:
             manifest = self._inherited_queries(base)
-        elif artifact.get("data_mode") == "shared" and artifact.get("data_identity_user_id"):
+        if artifact.get("data_mode") == "shared" and artifact.get("data_identity_user_id"):
             self._require_identity_reads(artifact["data_identity_user_id"], manifest)
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the
@@ -1355,11 +1355,15 @@ class ArtifactsService:
             version = self._require_version(artifact_id, number)
             if version["state"] != "live":
                 raise InvalidState(f"v{number} is {version['state']}, only a live version can be the head")
-        with self.repo.engine.begin() as conn:
-            self.repo.update_settings_in(
-                conn, artifact_id, head_mode=mode, head_version=number if mode == "pinned" else None
-            )
-            self.repo.recompute_head(conn, artifact_id)
+        with self.repo.reach_lock(artifact_id):
+            current = self._require(artifact_id)
+            if current.get("data_mode") == "shared" and current.get("data_identity_user_id"):
+                self._require_head_candidate_reads(current, number if mode == "pinned" else None)
+            with self.repo.engine.begin() as conn:
+                self.repo.update_settings_in(
+                    conn, artifact_id, head_mode=mode, head_version=number if mode == "pinned" else None
+                )
+                self.repo.recompute_head(conn, artifact_id)
         self.notify_changed(artifact_id, "version")
         enqueue_index(artifact_id)
         self._request_code_review(artifact_id)
@@ -1793,7 +1797,8 @@ class ArtifactsService:
                         hint="pick a service account with an artifact audience, or use the viewer mode",
                     )
                 self._require_audience_covers(artifact_id, identity, actor)
-                self._require_identity_reads(identity, self._head_manifest(artifact))
+                if "data_mode" in patch or "data_identity_user_id" in patch:
+                    self._require_identity_reads(identity, self._head_manifest(artifact))
             self.repo.set_data_settings(artifact_id, **patch)
         if patch.get("data_mode") == "viewer":
             # Viewer data reaches the author's script; it waits for the
@@ -1826,6 +1831,14 @@ class ArtifactsService:
         if manifest is None or not manifest.queries:
             return []
         return self.live_data.tables_unreadable_by(identity_user_id, manifest)
+
+    def _require_head_candidate_reads(self, artifact: dict, number: int | None) -> None:
+        if number is None:
+            number = max((int(v["number"]) for v in self.repo.list_versions(artifact["id"])), default=None)
+        if number is None:
+            return
+        version = self._require_version(artifact["id"], number)
+        self._require_identity_reads(artifact["data_identity_user_id"], self._inherited_queries(version))
 
     def _require_identity_reads(self, identity_user_id: str, manifest: Manifest | None) -> None:
         if manifest is None or not manifest.queries:

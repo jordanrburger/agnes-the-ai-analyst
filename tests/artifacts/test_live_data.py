@@ -1024,6 +1024,26 @@ def test_a_shared_artifact_refuses_a_version_whose_tables_its_account_cannot_rea
     assert exc.value.extra["tables"] == ["orders"]
     assert repos["pub"].get(pub["id"])["head_version"] == pub["head_version"]
 
+    access.denied.clear()
+    pub = _replace_head_queries(svc, repos, pub, [])
+    access.denied.add(("svc", "orders"))
+    for older_head in (
+        lambda: svc.set_head(actor={"id": "u1"}, artifact_id=pub["id"], mode="pinned", number=1),
+        lambda: svc.submit_version(
+            actor={"id": "u1"},
+            artifact_id=pub["id"],
+            content={"html": "<p>c</p>"},
+            note=None,
+            base_version=1,
+            title=None,
+            design_system_ref=None,
+        ),
+    ):
+        with pytest.raises(ArtifactError) as exc:
+            older_head()
+        assert exc.value.code == "identity_cannot_read"
+    assert repos["pub"].get(pub["id"])["head_version"] == pub["head_version"]
+
 
 def test_a_query_the_head_no_longer_has_is_not_servable(svc, repos, live):
     """A stored snapshot outlives its query; the token must not reach it."""
