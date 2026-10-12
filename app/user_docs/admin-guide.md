@@ -400,6 +400,37 @@ column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
 
+## SharePoint read model
+
+This applies only when you have connected SharePoint. The **SharePoint read
+model** setting (`sharepoint.read_model` in [Server
+config](/admin/server-config)) decides what a person's right to read a
+SharePoint document is based on. It has two values.
+
+- **`collection`** (the default): a SharePoint document is readable by
+  everyone who can read the collection it sits in, as before. Nothing
+  changes until you switch.
+- **`document`**: the right to read is decided per document instead of per
+  collection. In this release the per-document check is not built yet, so
+  `document` is a safe holding mode: SharePoint documents are hidden from
+  everyone in search, file lists, previews, the knowledge graph, Library
+  counts, chat document links, and the digests and memory built from them.
+  The exception is an admin signed in through the browser, or using a
+  credential with full access; an admin's credential limited to the data
+  stack does not see them. Documents that did not come from SharePoint, such
+  as uploads, stay visible to their usual readers. Later releases let the
+  right people see each SharePoint document again.
+
+Before the switch to `document`, {{ brand }} has to know which existing
+documents came from SharePoint. A background job works this out for every
+document, including documents that were moved to another collection and the
+files inside an archive. The save is refused with
+`sharepoint_origin_classification_pending` while that job still has documents
+to go through; save again a few minutes later. It is also refused on an
+instance that does not run on Postgres. Switching back to `collection` is
+never refused, and saving other settings while `document` is already on is
+never refused.
+
 ## Coding-agent session telemetry
 
 {{ brand }} can receive coding-agent sessions (Claude Code, Codex) over
