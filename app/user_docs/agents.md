@@ -85,8 +85,8 @@ your next message.
 If the agent asks you a question, Preview shows it as a card: pick an option
 or type your own answer and choose **Answer**, or choose **Skip**, and the
 agent carries on from there. A tool the agent may only run with your
-permission shows an approval card instead, with **Allow once**, **Allow for
-this session** and **Deny**. If your answer cannot be delivered because too
+permission shows an approval card instead, asking a question with buttons
+named for what happens, such as **Share** / **Don't share**. If your answer cannot be delivered because too
 many of your conversations are open, the card stays, says so, and keeps what
 you picked, so you can close a conversation and answer again.
 

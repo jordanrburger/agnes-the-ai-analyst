@@ -1,7 +1,16 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ANSWER, CLEAR, OPEN, REOPEN, RESOLVED, asOpen, type QuestionSpec } from './events'
+import {
+  ANSWER,
+  CLEAR,
+  OPEN,
+  RECORDS_CLEAR,
+  REOPEN,
+  RESOLVED,
+  asOpen,
+  type QuestionSpec,
+} from './events'
 import { OTHER, answerFor } from './QuestionPanel'
 import { QuestionPanelIsland } from './QuestionPanelIsland'
 
@@ -227,6 +236,34 @@ describe('answers and events', () => {
     screen.getAllByRole('checkbox')[0]!.focus()
     await user.click(screen.getByText('Agnes has a question'))
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show questions' }))
+  })
+
+  it('stays on the question the reader went back to', async () => {
+    const user = setup()
+    open('q-back', [
+      { question: 'First?', multiSelect: false, options: [{ label: 'a1' }, { label: 'a2' }] },
+      { question: 'Second?', multiSelect: false, options: [{ label: 'b1' }, { label: 'b2' }] },
+    ])
+    await user.click(screen.getAllByRole('radio')[0]!)
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await user.click(screen.getByRole('button', { name: 'Back' }))
+    await act(async () => {
+      vi.advanceTimersByTime(400)
+    })
+    expect(screen.getByText('First?')).toBeTruthy()
+  })
+
+  it('drops answered records when the transcript is redrawn', () => {
+    setup()
+    open('q-r', [DECISION])
+    fire(RESOLVED, {
+      requestId: 'q-r',
+      decision: 'answered',
+      answers: { [DECISION.question]: 'Cloud cost target' },
+    })
+    expect(slot.textContent).toContain('Cloud cost target')
+    fire(RECORDS_CLEAR)
+    expect(slot.textContent).toBe('')
   })
 
   describe('composer placeholder', () => {

@@ -50,6 +50,9 @@ export function QuestionPanel({ title, questions, brand, onSubmit, onSkip }: Pro
   const panel = useRef<HTMLElement>(null)
   const focusFollows = useRef(false)
   const toggleButton = useRef<HTMLButtonElement>(null)
+  const advance = useRef<number | undefined>(undefined)
+
+  useEffect(() => () => window.clearTimeout(advance.current), [])
 
   const q = questions[step] ?? questions[0]
   const last = step === questions.length - 1
@@ -73,6 +76,7 @@ export function QuestionPanel({ title, questions, brand, onSubmit, onSkip }: Pro
   }
 
   const goTo = (next: number) => {
+    window.clearTimeout(advance.current)
     focusFollows.current = panel.current?.contains(document.activeElement) ?? false
     setStep(Math.max(0, Math.min(questions.length - 1, next)))
   }
@@ -86,10 +90,11 @@ export function QuestionPanel({ title, questions, brand, onSubmit, onSkip }: Pro
   }
 
   const pickOne = (value: string) => {
+    window.clearTimeout(advance.current)
     setPicked([value])
     if (value === OTHER || last) return
     const at = step
-    window.setTimeout(() => setStep((s) => (s === at ? s + 1 : s)), 220)
+    advance.current = window.setTimeout(() => setStep((s) => (s === at ? s + 1 : s)), 220)
   }
 
   const toggle = (id: string, on: boolean) => {

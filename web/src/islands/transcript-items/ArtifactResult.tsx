@@ -36,22 +36,30 @@ function PreviewFrame({ artifact, onGone }: { artifact: ArtifactItem; onGone: ()
   useEffect(() => {
     const el = box.current
     if (!el) return
+    let active = true
     const start = () => {
       setState('loading')
-      call(`/api/artifacts/${encodeURIComponent(artifact.id)}/embed-codes`, 'POST', { versions: [artifact.version] })
+      call(`/api/artifacts/${encodeURIComponent(artifact.id)}/embed-codes`, 'POST', {
+        versions: [artifact.version],
+      })
         .then((res: { codes?: Record<string, string> } | null) => {
+          if (!active) return
           const code = res?.codes?.[String(artifact.version)]
-          if (code) setSrc(`${artifact.url}/v/${artifact.version}/embed?c=${encodeURIComponent(code)}`)
+          if (code)
+            setSrc(`${artifact.url}/v/${artifact.version}/embed?c=${encodeURIComponent(code)}`)
           else setState('unavailable')
         })
         .catch((err: { status?: number }) => {
+          if (!active) return
           if (err.status === 404) onGone()
           else setState('unavailable')
         })
     }
     if (typeof IntersectionObserver === 'undefined') {
       start()
-      return
+      return () => {
+        active = false
+      }
     }
     const observer = new IntersectionObserver(
       (entries) => {
@@ -62,7 +70,10 @@ function PreviewFrame({ artifact, onGone }: { artifact: ArtifactItem; onGone: ()
       { rootMargin: '400px 0px' },
     )
     observer.observe(el)
-    return () => observer.disconnect()
+    return () => {
+      active = false
+      observer.disconnect()
+    }
   }, [artifact, onGone])
 
   useEffect(() => {
@@ -152,12 +163,18 @@ export function ArtifactResult({ artifact, undoable }: Props) {
       ? 'Moved to the trash'
       : lifecycle === 'gone'
         ? 'No longer available'
-        : [artifact.created ? 'New artifact' : `Version ${artifact.version}`, audienceLabel(artifact)]
+        : [
+            artifact.created ? 'New artifact' : `Version ${artifact.version}`,
+            audienceLabel(artifact),
+          ]
             .filter(Boolean)
             .join(' · ')
 
   return (
-    <section className={`artifact-result${artifact.created ? '' : ' artifact-result--compact'}`} data-lifecycle={lifecycle}>
+    <section
+      className={`artifact-result${artifact.created ? '' : ' artifact-result--compact'}`}
+      data-lifecycle={lifecycle}
+    >
       {artifact.created && lifecycle === 'live' && (
         <PreviewFrame key={mount} artifact={artifact} onGone={markGone} />
       )}
@@ -179,13 +196,23 @@ export function ArtifactResult({ artifact, undoable }: Props) {
             </Button>
           )}
           {lifecycle === 'live' && artifact.created && undoable && (
-            <Button variant="invisible" size="small" onClick={undo} disabled={busy} title="Move it to the trash. You can restore it.">
+            <Button
+              variant="invisible"
+              size="small"
+              onClick={undo}
+              disabled={busy}
+              title="Move it to the trash. You can restore it."
+            >
               Undo
             </Button>
           )}
           {lifecycle === 'live' && !artifact.created && (
             <Button asChild variant="invisible" size="small">
-              <a href={`/artifacts/${encodeURIComponent(artifact.id)}#pd-versions`} target="_blank" rel="noopener">
+              <a
+                href={`/artifacts/${encodeURIComponent(artifact.id)}#pd-versions`}
+                target="_blank"
+                rel="noopener"
+              >
                 Versions
               </a>
             </Button>
