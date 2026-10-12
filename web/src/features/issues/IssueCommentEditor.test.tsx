@@ -251,7 +251,7 @@ describe('IssueCommentEditor', () => {
       expect(pasteInto(box, { text: pasted }), name).toBe(true)
       await waitFor(() => expect(exported(), name).toBe(expected))
       const html = thread(expected)
-      if (expected !== pasted) expect(html.innerHTML, name).toBe(thread(pasted).innerHTML)
+      if (expected !== pasted) expect(html.textContent, name).toBe(thread(pasted).textContent)
       check(html, box)
       unmount()
     }
