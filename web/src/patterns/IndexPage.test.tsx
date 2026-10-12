@@ -52,7 +52,7 @@ describe('IndexPage — state derivation', () => {
     expect(screen.queryByText('No rows yet')).not.toBeInTheDocument()
   })
 
-  it('empty-collection-hides-controls: renders only the empty message when the query returns no rows', () => {
+  it('renders only the empty message when the query returns no rows', () => {
     render(<IndexPage {...baseProps({ isPending: false, isError: false, data: [] })} />)
     expect(screen.getByText('No rows yet')).toBeInTheDocument()
     expect(screen.queryByText('Loading rows…')).not.toBeInTheDocument()

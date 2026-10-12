@@ -12,9 +12,10 @@
 
 **Enforcement:**
 
-- spa: `IndexPage` and `IndexSection` derive the state from the query: no records gives `empty`, which replaces the toolbar and body with the `empty` slot, and a search or filter that leaves no rows gives `nothing_found`, which keeps the toolbar. A page cannot render its toolbar over an empty collection. Tests: `web/src/patterns/IndexSection.test.tsx`, `web/src/patterns/IndexPage.test.tsx`.
+- spa: `IndexSection` derives the state from the query: no records gives `empty`, which replaces the toolbar and body with the `empty` slot, and a search or filter that leaves no rows (a server-side search or an active filter included) gives `nothing_found`, which keeps the toolbar. A section cannot render its toolbar over an empty collection. Tests: `web/src/patterns/IndexSection.test.tsx`. `IndexPage` does not enforce it yet (see Known gaps).
 - jinja: review only. When a Jinja list is touched, render its toolbar only when the list has records.
 
 **Known gaps:**
 
 - `app/web/templates/semantic_layer_list.html` renders its toolbar on an empty list; it is the legacy twin of a flipped page and goes away with its template.
+- `IndexPage` single list (`web/src/patterns/IndexPage.tsx`, `SingleList`) renders its toolbar whatever the state, and its `deriveState` calls a server search that returns no rows `empty` instead of `nothing_found`. Both are fixed in `IndexPage` itself, after keboola/agnes-the-ai-analyst#4119 lands.
