@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -14,8 +15,14 @@ class ActionSession:
 
 
 class _SilentSink:
+    def __init__(self, manager: Any, session_id: str) -> None:
+        self._manager = manager
+        self._session_id = session_id
+        self._detaching: asyncio.Task | None = None
+
     async def send_json(self, frame: dict) -> None:
-        return None
+        if frame.get("type") == "done" and self._detaching is None:
+            self._detaching = asyncio.create_task(self._manager.detach_sink(self._session_id, self))
 
     async def close(self) -> None:
         return None
@@ -47,6 +54,6 @@ async def start_action_session(
         origin=origin,
     )
     await on_created(session.id)
-    await manager.attach(session.id, _SilentSink(), is_primary=True)
+    await manager.attach(session.id, _SilentSink(manager, session.id), is_primary=True)
     await manager.send_user_message(session.id, task_text, sender_email=reader["email"])
     return ActionSession(session_id=session.id, first_message=task_text)

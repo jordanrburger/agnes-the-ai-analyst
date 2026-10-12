@@ -294,6 +294,18 @@ async def start_run(manager: Any, run_id: str) -> str:
     return "started"
 
 
+def settle_failed_start(run_id: str) -> str | None:
+    repo = _repo()
+    run = repo.get(run_id)
+    if run is None or run["status"] != "running":
+        return None
+    if run.get("session_id"):
+        repo.finish(run_id, "unknown", from_statuses=("running",), error_code="start_interrupted")
+        return "unknown"
+    repo.finish(run_id, "failed", from_statuses=("running",), error_code="start_failed")
+    return "failed"
+
+
 def status(artifact: dict, reader: dict, run_id: str) -> dict[str, Any]:
     repo = _repo()
     run = repo.get(run_id)

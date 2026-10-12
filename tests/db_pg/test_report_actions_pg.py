@@ -27,6 +27,7 @@ class FakeManager:
     def __init__(self, fail_send: bool = False) -> None:
         self.created: list[dict] = []
         self.sent: list[tuple[str, str]] = []
+        self.sinks: list = []
         self.fail_send = fail_send
 
     async def create_session(self, **kwargs):
@@ -34,7 +35,10 @@ class FakeManager:
         return SimpleNamespace(id=f"sess-{len(self.created)}")
 
     async def attach(self, session_id, sink, is_primary=True):
-        return None
+        self.sinks.append(sink)
+
+    async def detach_sink(self, session_id, sink):
+        self.sinks.remove(sink)
 
     async def send_user_message(self, session_id, text, sender_email=None):
         if self.fail_send:
@@ -376,3 +380,58 @@ def test_confirm_is_refused_over_the_api_for_a_token_credential(state_backend, s
     assert refused.status_code == 403
     prepare_refused = c.post(f"/api/artifacts/{pub['id']}/actions/file-issue/prepare", json={}, headers=pat)
     assert prepare_refused.status_code == 403
+
+
+def test_the_silent_sink_detaches_when_the_first_turn_is_done(actions_env):
+    env = actions_env
+    _publish(env)
+    run = _prepared(env)["run"]
+    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
+    manager = FakeManager()
+
+    async def go():
+        await action_runs.start_run(manager, run["id"])
+        assert len(manager.sinks) == 1
+        await manager.sinks[0].send_json({"type": "done"})
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+    asyncio.run(go())
+    assert manager.sinks == []
+
+
+def test_concurrent_prepares_return_one_open_preview(actions_env):
+    env = actions_env
+    _publish(env)
+    env["live"].refresh_shared(env["artifact"], actor_user_id=READER)
+    with ThreadPoolExecutor(6) as pool:
+        previews = list(
+            pool.map(lambda _: action_runs.prepare(env["artifact"], _reader(), "file-issue", None), range(6))
+        )
+    assert all(p["state"] == "prepared" for p in previews)
+    with env["runs"]._engine.connect() as conn:
+        open_rows = conn.execute(
+            sa.text("SELECT count(*) FROM report_action_runs WHERE status = 'prepared'")
+        ).scalar_one()
+    assert open_rows == 1
+
+
+def test_a_failed_start_job_settles_the_run_it_was_for(actions_env, monkeypatch):
+    from app.chat import manager as chat_manager
+    from app.worker import kinds
+
+    env = actions_env
+    _publish(env)
+    monkeypatch.setattr(chat_manager, "get_current_chat_manager", lambda: None)
+    run = _prepared(env)["run"]
+    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
+    with pytest.raises(RuntimeError):
+        kinds._run_report_action_start({"run_id": run["id"]})
+    assert action_runs.status(env["artifact"], _reader(), run["id"])["status"] == "failed"
+
+    second = action_runs.prepare(env["artifact"], _reader(), "file-issue", None)["run"]
+    action_runs.confirm(env["artifact"], _reader(), second["id"], second["payload_hash"])
+    env["runs"].bind_session(second["id"], "sess-x")
+    with pytest.raises(RuntimeError):
+        kinds._run_report_action_start({"run_id": second["id"]})
+    assert action_runs.status(env["artifact"], _reader(), second["id"])["status"] == "unknown"

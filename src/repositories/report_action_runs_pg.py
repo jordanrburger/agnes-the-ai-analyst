@@ -103,6 +103,10 @@ class ReportActionRunsPgRepository:
         }
         with self._engine.begin() as conn:
             conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:slot))"),
+                {"slot": f"report_action_prepared:{artifact_id}:{version_number}:{action_id}:{reader_user_id}"},
+            )
+            conn.execute(
                 sa.text(
                     "UPDATE report_action_runs SET status = 'expired', finished_at = :now, updated_at = :now "
                     "WHERE artifact_id = :a AND version_number = :v AND action_id = :act "
