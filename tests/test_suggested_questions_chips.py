@@ -189,6 +189,7 @@ def test_a_failed_first_send_hands_the_chips_back():
         function _syncSessionUrl() {{}}
         function _settleMemoryChoice() {{}}
         function _syncMemoryControl() {{}}
+        function _claimComposerDraft() {{}}
         let _sessionEmptyConfirmed = false;
         {_fn("_markConversationStarted")}
         }}
@@ -219,6 +220,7 @@ def test_no_chips_before_the_sessions_history_has_loaded():
         function _syncSessionUrl() {{}}
         function _settleMemoryChoice() {{}}
         function _syncMemoryControl() {{}}
+        function _claimComposerDraft() {{}}
         let _sessionEmptyConfirmed = false;
         {_fn("_resyncOpenSessionMeta")}
         }}

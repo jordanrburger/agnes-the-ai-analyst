@@ -14508,7 +14508,6 @@ async function startNewChatFromGesture() {
     // would silently continue the PREVIOUS conversation over its old WS
     // while the user believes they're starting fresh.
     if (ws) { ws.close(); ws = null; }
-    _switchComposerDraft(null);
     currentChatId = null;
     _syncSubjectLine(null);
     _syncArtifactsStrip(null);
@@ -14517,6 +14516,7 @@ async function startNewChatFromGesture() {
     // "New chat" is an explicit ask for the default agent, so a pick from the
     // previous landing must not survive the failed create either.
     _clearPendingAgent();
+    _switchComposerDraft(null);
     _syncSessionUrl(null);
     markActiveSidebar(null);
     $("chat-messages").innerHTML = "";
