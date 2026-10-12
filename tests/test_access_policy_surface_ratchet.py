@@ -314,6 +314,26 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "decides whether a source-access refusal may name tables by comparing registry ids and names against "
         "the caller's granted ids; it returns a bool and reads or returns no row, column or value"
     ),
+    "app/api/metric_approvals.py::_authorize": (
+        "refuses a metric approval action when the caller cannot reach the metric's registered tables; it "
+        "compares registry table names against the caller's grants and reads or returns no row, column or value"
+    ),
+    "app/api/certified_queries.py::__init__": (
+        "resolves the caller's accessible table ids to decide which certified queries are visible; it returns "
+        "ids only and reads or returns no row, column or value"
+    ),
+    "app/api/metric_catalog.py::_allowed_tables": (
+        "turns the caller's accessible table ids into the set that gates which metrics the catalog lists; it "
+        "returns ids only and reads or returns no row, column or value"
+    ),
+    "src/semantic/metric_approval.py::table_column_names": (
+        "reads a registered table's profiled column names to check that an approval contract names existing "
+        "columns; it returns names only, never a row or value, to a caller already gated on the table"
+    ),
+    "app/services/agent_recipient_reach.py::_visibility": (
+        "decides whether an attached item's name may be shown to the caller by comparing item ids against the "
+        "caller's own grants; it returns a predicate and reads or returns no row, column or value"
+    ),
 }
 
 EXEMPT: frozenset[str] = frozenset(
@@ -573,7 +593,7 @@ EXEMPT: frozenset[str] = frozenset(
         # into /semantic-layer; that route is a 308 and reads nothing).
         # The gate resolves table IDS and filters metric DEFINITIONS by them;
         # it never reads a table's rows.
-        "app/web/router.py::semantic_layer_list",
+        "app/services/semantic_layer_list.py::build_semantic_layer_context",
         # #1707's metric deep link -- returns a URL STRING and nothing else
         # (`/semantic-layer?tab=all_metrics&q=<metric name>`), never a row, a
         # column list or even the metric's SQL. Its `get_accessible_tables`

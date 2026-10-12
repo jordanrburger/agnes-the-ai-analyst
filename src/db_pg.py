@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import os
 import threading
 import time
@@ -313,6 +314,23 @@ def _alembic_config():
     return cfg
 
 
+_SCRIPT_DIRECTORY_LOCK = threading.Lock()
+
+
+@functools.lru_cache(maxsize=1)
+def _build_script_directory():
+    from alembic.script import ScriptDirectory
+
+    return ScriptDirectory.from_config(_alembic_config())
+
+
+def _script_directory():
+    if _build_script_directory.cache_info().currsize:
+        return _build_script_directory()
+    with _SCRIPT_DIRECTORY_LOCK:
+        return _build_script_directory()
+
+
 def _pg_revisions() -> tuple[Optional[str], Optional[str], bool]:
     """Return ``(db_current, script_head, db_ahead)``.
 
@@ -329,7 +347,6 @@ def _pg_revisions() -> tuple[Optional[str], Optional[str], bool]:
     them would send an operator the wrong way.
     """
     import sqlalchemy as sa
-    from alembic.script import ScriptDirectory
 
     # Read the stamped revision with a plain SELECT rather than
     # MigrationContext.configure(): the latter logs two INFO lines on the
@@ -355,7 +372,7 @@ def _pg_revisions() -> tuple[Optional[str], Optional[str], bool]:
                 raise
             current = None
 
-    script = ScriptDirectory.from_config(_alembic_config())
+    script = _script_directory()
     head = script.get_current_head()
 
     # A revision this image's migration scripts don't know means the DB is
@@ -425,13 +442,6 @@ class _RenumberedRevisionRepair(TypedDict):
 #: the CURRENT chain — what ``alembic_version`` is re-stamped to once that
 #: DDL has landed, since a database that has both is schema-equivalent to
 #: one that walked the current chain in the current order.
-#:
-#: ``ensure_pg_at_head()`` applies a matching entry automatically at
-#: startup; ``assert_pg_at_head()`` never does — it only names the repair
-#: (see its STRANDED message). This map is append-only, like
-#: ``migrations/shipped_revision_ids.txt``: a past renumbering incident
-#: stays listed forever, because an operator's database may still be
-#: sitting on the stranded id years later.
 RENUMBERED_REVISION_REPAIRS: dict[str, _RenumberedRevisionRepair] = {
     "0077_facts_ingest_runs": _RenumberedRevisionRepair(
         apply=("0077_ontology_drafts",),

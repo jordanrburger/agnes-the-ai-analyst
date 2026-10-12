@@ -305,13 +305,6 @@ def _seed_table_registry(conn, *, name: str) -> str:
     return tid
 
 
-def _seed_knowledge_item(conn, *, item_id: str, title: str = "T", status: str = "approved") -> None:
-    conn.execute(
-        "INSERT INTO knowledge_items(id, title, status) VALUES (?, ?, ?)",
-        [item_id, title, status],
-    )
-
-
 def _purge_user_state(conn) -> None:
     """Wipe everything that the parity tests dirty. Called between API/CLI runs.
 
@@ -320,13 +313,11 @@ def _purge_user_state(conn) -> None:
     for sql in (
         "DELETE FROM data_package_tables",
         "DELETE FROM data_packages",
-        "DELETE FROM knowledge_item_domains",
         "DELETE FROM memory_domains",
         "DELETE FROM user_stack_subscriptions",
         "DELETE FROM resource_grants",
         "DELETE FROM user_group_members WHERE source = 'test'",
         "DELETE FROM user_groups WHERE name LIKE 'parity_%'",
-        "DELETE FROM knowledge_items",
         "DELETE FROM table_registry",
         "DELETE FROM audit_log",
     ):
@@ -1078,169 +1069,6 @@ class TestMemoryDomainDeleteParity:
         assert api_live == cli_live == 0
         assert api_soft == cli_soft == 1
         assert len(api_audit) == len(cli_audit) == 1
-
-
-class TestMemoryDomainAddRemoveItemParity:
-    def _setup(self):
-        conn = get_system_db()
-        _purge_user_state(conn)
-        dom_id = _seed_memory_domain(conn, slug="parity-item-dom")
-        _seed_knowledge_item(conn, item_id="parity_item_1", title="T")
-        conn.close()
-        return dom_id, "parity_item_1"
-
-    def test_add_item_parity(self, parity_env):
-        dom_id, item_id = self._setup()
-
-        r = parity_env["client"].post(
-            f"/api/admin/memory-domains/{dom_id}/items",
-            json={"item_id": item_id},
-            headers=_auth(parity_env["admin_token"]),
-        )
-        assert r.status_code == 200
-        conn = get_system_db()
-        api_state = _snapshot_table(
-            conn,
-            "SELECT domain_id, item_id FROM knowledge_item_domains",
-        )
-        api_audit = _snapshot_audit_actions(conn, prefix="memory_domain.add_item")
-        conn.close()
-
-        conn = get_system_db()
-        conn.execute("DELETE FROM knowledge_item_domains")
-        _reset_audit_log(conn)
-        conn.close()
-
-        parity_env["run_cli"](["admin", "memory-domain", "add-item", dom_id, item_id])
-        conn = get_system_db()
-        cli_state = _snapshot_table(
-            conn,
-            "SELECT domain_id, item_id FROM knowledge_item_domains",
-        )
-        cli_audit = _snapshot_audit_actions(conn, prefix="memory_domain.add_item")
-        conn.close()
-
-        assert api_state == cli_state
-        assert api_audit == cli_audit
-        assert api_state == [(dom_id, item_id)]
-
-    def test_remove_item_parity(self, parity_env):
-        dom_id, item_id = self._setup()
-        conn = get_system_db()
-        conn.execute(
-            "INSERT INTO knowledge_item_domains(item_id, domain_id, added_by) VALUES (?, ?, 'test')",
-            [item_id, dom_id],
-        )
-        conn.close()
-
-        r = parity_env["client"].delete(
-            f"/api/admin/memory-domains/{dom_id}/items/{item_id}",
-            headers=_auth(parity_env["admin_token"]),
-        )
-        assert r.status_code == 204
-        conn = get_system_db()
-        api_state = _snapshot_table(
-            conn,
-            "SELECT domain_id, item_id FROM knowledge_item_domains",
-        )
-        api_audit = _snapshot_audit_actions(conn, prefix="memory_domain.remove_item")
-        conn.close()
-
-        # Re-link
-        conn = get_system_db()
-        conn.execute(
-            "INSERT INTO knowledge_item_domains(item_id, domain_id, added_by) VALUES (?, ?, 'test')",
-            [item_id, dom_id],
-        )
-        _reset_audit_log(conn)
-        conn.close()
-
-        parity_env["run_cli"](["admin", "memory-domain", "remove-item", dom_id, item_id, "--yes"])
-        conn = get_system_db()
-        cli_state = _snapshot_table(
-            conn,
-            "SELECT domain_id, item_id FROM knowledge_item_domains",
-        )
-        cli_audit = _snapshot_audit_actions(conn, prefix="memory_domain.remove_item")
-        conn.close()
-
-        assert api_state == cli_state == []
-        assert api_audit == cli_audit
-
-
-# ---------------------------------------------------------------------------
-# Corporate-memory lifecycle moderation (approve / require)
-# ---------------------------------------------------------------------------
-
-
-class TestMemoryModerationParity:
-    """CLI ``agnes admin memory approve|require`` vs the governance batch
-    endpoint they wrap (``POST /api/memory/admin/batch``)."""
-
-    def _setup(self, status: str = "pending") -> str:
-        conn = get_system_db()
-        _purge_user_state(conn)
-        _seed_knowledge_item(conn, item_id="parity_mod_1", title="T", status=status)
-        conn.close()
-        return "parity_mod_1"
-
-    def test_approve_parity(self, parity_env):
-        item_id = self._setup(status="pending")
-
-        r = parity_env["client"].post(
-            "/api/memory/admin/batch",
-            json={"item_ids": [item_id], "action": "approve"},
-            headers=_auth(parity_env["admin_token"]),
-        )
-        assert r.status_code == 200
-        conn = get_system_db()
-        api_status = conn.execute("SELECT status FROM knowledge_items WHERE id = ?", [item_id]).fetchone()[0]
-        api_audit = _snapshot_audit_actions(conn, prefix="corporate_memory.approve")
-        conn.close()
-
-        conn = get_system_db()
-        conn.execute("UPDATE knowledge_items SET status = 'pending' WHERE id = ?", [item_id])
-        _reset_audit_log(conn)
-        conn.close()
-
-        parity_env["run_cli"](["admin", "memory", "approve", item_id])
-        conn = get_system_db()
-        cli_status = conn.execute("SELECT status FROM knowledge_items WHERE id = ?", [item_id]).fetchone()[0]
-        cli_audit = _snapshot_audit_actions(conn, prefix="corporate_memory.approve")
-        conn.close()
-
-        assert api_status == cli_status == "approved"
-        assert api_audit == cli_audit
-        assert len(api_audit) == 1
-
-    def test_require_parity(self, parity_env):
-        item_id = self._setup(status="approved")
-
-        r = parity_env["client"].post(
-            "/api/memory/admin/batch",
-            json={"item_ids": [item_id], "action": "mandate"},
-            headers=_auth(parity_env["admin_token"]),
-        )
-        assert r.status_code == 200
-        conn = get_system_db()
-        api_required = conn.execute("SELECT is_required FROM knowledge_items WHERE id = ?", [item_id]).fetchone()[0]
-        api_audit = _snapshot_audit_actions(conn, prefix="corporate_memory.mandate")
-        conn.close()
-
-        conn = get_system_db()
-        conn.execute("UPDATE knowledge_items SET is_required = FALSE WHERE id = ?", [item_id])
-        _reset_audit_log(conn)
-        conn.close()
-
-        parity_env["run_cli"](["admin", "memory", "require", item_id])
-        conn = get_system_db()
-        cli_required = conn.execute("SELECT is_required FROM knowledge_items WHERE id = ?", [item_id]).fetchone()[0]
-        cli_audit = _snapshot_audit_actions(conn, prefix="corporate_memory.mandate")
-        conn.close()
-
-        assert bool(api_required) is bool(cli_required) is True
-        assert api_audit == cli_audit
-        assert len(api_audit) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -2346,6 +2174,59 @@ class TestMcpToolGrantParity:
             snap = self._grants_snapshot(conn, "tg.parity2")
             conn.close()
             assert snap == [("tg.parity2", gid, False)], f"path={path}"
+
+
+class TestMarketplaceSetTokenParity:
+    MKT = "parity-token-mkt"
+
+    def _seed(self, monkeypatch):
+        from datetime import UTC, datetime
+
+        conn = get_system_db()
+        _reset_audit_log(conn)
+        conn.execute("DELETE FROM marketplace_registry WHERE id = ?", [self.MKT])
+        conn.execute(
+            "INSERT INTO marketplace_registry (id, name, url, registered_at, curator_name, curator_email) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [self.MKT, "Parity token", "https://example.test/t.git", datetime.now(UTC), "C", "c@example.com"],
+        )
+        conn.close()
+        monkeypatch.delenv("AGNES_MARKETPLACE_PARITY_TOKEN_MKT_TOKEN", raising=False)
+
+    def _snapshot(self, conn):
+        row = _snapshot_table(conn, "SELECT token_env FROM marketplace_registry WHERE id = ?", [self.MKT])
+        audit = _snapshot_table(
+            conn,
+            "SELECT action, resource, params FROM audit_log WHERE action = 'marketplace.update' ORDER BY id",
+        )
+        return (row, audit)
+
+    def test_set_token_parity(self, parity_env, monkeypatch):
+        secret = "ghp_parity_secret_123456"
+
+        self._seed(monkeypatch)
+        r = parity_env["client"].patch(
+            f"/api/marketplaces/{self.MKT}",
+            json={"token": secret},
+            headers=_auth(parity_env["admin_token"]),
+        )
+        assert r.status_code == 200, r.text
+        conn = get_system_db()
+        delta_api = self._snapshot(conn)
+        conn.close()
+
+        self._seed(monkeypatch)
+        result = parity_env["run_cli"](["admin", "marketplace", "set-token", self.MKT], input=secret + "\n")
+        assert secret not in result.output
+        conn = get_system_db()
+        delta_cli = self._snapshot(conn)
+        conn.close()
+
+        assert delta_api == delta_cli
+        row, audit = delta_api
+        assert row == [("AGNES_MARKETPLACE_PARITY_TOKEN_MKT_TOKEN",)]
+        assert len(audit) == 1
+        assert json.loads(audit[0][2])["token"] == "rotated"
 
 
 # ---------------------------------------------------------------------------

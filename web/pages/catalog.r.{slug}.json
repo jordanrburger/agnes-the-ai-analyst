@@ -1,0 +1,21 @@
+{
+  "path": "/catalog/r/{slug}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "sheet": true,
+    "title": "Recipe",
+    "chrome": "app",
+    "admin": false,
+    "entity": "recipe_by_slug",
+    "detail_back": "recipe"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "recipe"
+  }
+}

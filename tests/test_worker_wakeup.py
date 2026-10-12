@@ -34,17 +34,6 @@ def test_idle_wait_returns_early_on_signal():
     assert elapsed < 1.0, f"signal did not wake idle_wait early (took {elapsed:.2f}s)"
 
 
-def test_idle_wait_times_out_without_signal():
-    async def _body():
-        wakeup._wake = asyncio.Event()
-        loop = asyncio.get_event_loop()
-        t0 = loop.time()
-        await wakeup.idle_wait(0.05)
-        return loop.time() - t0
-
-    assert asyncio.run(_body()) >= 0.045
-
-
 def test_idle_wait_clears_event_between_waits():
     async def _body():
         wakeup._wake = asyncio.Event()

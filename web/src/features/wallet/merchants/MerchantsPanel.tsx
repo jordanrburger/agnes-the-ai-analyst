@@ -130,7 +130,7 @@ export function MerchantsPanel({ client, canControl, search, onSearch }: Merchan
         <Button
           type="button"
           size="small"
-          variant={status ? 'outline' : 'primary'}
+          variant={status ? 'secondary' : 'primary'}
           aria-pressed={!status}
           onClick={() => setStatus(undefined)}
         >
@@ -141,7 +141,7 @@ export function MerchantsPanel({ client, canControl, search, onSearch }: Merchan
             key={s}
             type="button"
             size="small"
-            variant={status === s ? 'primary' : 'outline'}
+            variant={status === s ? 'primary' : 'secondary'}
             aria-pressed={status === s}
             onClick={() => setStatus(s)}
           >
@@ -149,7 +149,7 @@ export function MerchantsPanel({ client, canControl, search, onSearch }: Merchan
           </Button>
         ))}
         {isFiltered(search) && (
-          <Button type="button" size="small" variant="outline" onClick={() => onSearch({})}>
+          <Button type="button" size="small" variant="secondary" onClick={() => onSearch({})}>
             Clear filters
           </Button>
         )}

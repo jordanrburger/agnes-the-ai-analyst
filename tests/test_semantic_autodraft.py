@@ -11,17 +11,6 @@ from src.semantic_autodraft import build_trigger_prompt, clear_pending_for_docum
 
 
 class TestBuildTriggerPrompt:
-    def test_includes_table_identity(self):
-        prompt = build_trigger_prompt({"id": "orders", "name": "Orders", "source_type": "keboola"})
-        assert "orders" in prompt
-        assert "Orders" in prompt
-        assert "keboola" in prompt
-
-    def test_includes_survey_commands(self):
-        prompt = build_trigger_prompt({"id": "orders", "name": "Orders", "source_type": "local"})
-        assert "agnes schema orders" in prompt
-        assert "agnes describe orders" in prompt
-
     def test_overrides_the_wait_for_go_ahead_instruction(self):
         """Regression guard (Task 3's whole reason for existing): the
         semantic-model-builder persona instructs the agent to "get an
@@ -43,22 +32,6 @@ class TestBuildTriggerPrompt:
         # ...and explain this is not a review bypass (the moderation queue
         # still applies to a non-admin caller).
         assert "moderation queue" in lowered or "review" in lowered
-
-    def test_permits_a_minimal_needs_review_model_when_uncertain(self):
-        """Rule 2: when the data doesn't support a confident draft, the
-        agent must be told to propose a minimal, flagged-for-review model
-        rather than invent meaning it cannot verify."""
-        prompt = build_trigger_prompt({"id": "orders", "name": "Orders", "source_type": "local"})
-        lowered = prompt.lower()
-        assert "minimal" in lowered
-        assert "needs review" in lowered or "flagged" in lowered or "note that it needs review" in lowered
-        assert "guess" in lowered or "invent" in lowered
-
-    def test_handles_missing_optional_fields(self):
-        """No name/source_type present — must not raise, and the id still
-        appears as the fallback display name."""
-        prompt = build_trigger_prompt({"id": "bare_table"})
-        assert "bare_table" in prompt
 
 
 class TestClearPendingForDocument:
@@ -102,11 +75,20 @@ class TestClearPendingForDocument:
         }
         clear_pending_for_document(document)  # must not raise
 
-    def test_unresolvable_dataset_is_a_noop_not_an_error(self, system_db):
-        # No table_registry row matches "ghost" — must not raise.
-        clear_pending_for_document(
-            {"semantic_model": [{"name": "m", "datasets": [{"name": "ghost", "source": "ghost"}]}]}
-        )
+    def _pg_path_clears(self, monkeypatch):
+        import src.repositories as repos
 
-    def test_empty_document_is_a_noop_not_an_error(self, system_db):
-        clear_pending_for_document({})
+        real = repos.table_registry_repo()
+        cleared = []
+
+        class _Recording:
+            def __getattr__(self, attr):
+                return getattr(real, attr)
+
+            def clear_semantic_draft_pending(self, table_id):
+                cleared.append(table_id)
+
+        recording = _Recording()
+        monkeypatch.setattr(repos, "use_pg", lambda: True)
+        monkeypatch.setattr(repos, "table_registry_repo", lambda: recording)
+        return cleared

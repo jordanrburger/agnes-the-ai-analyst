@@ -59,4 +59,4 @@ class WalletRefused(Exception):
         self.detail = detail
 
 
-NO_BUDGET_DETAIL = "No budget for your runs. Create your own in Spending."
+NO_BUDGET_DETAIL = "No budget for your runs. Create your own in Spending or ask the agent owner to share."

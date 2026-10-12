@@ -214,7 +214,7 @@ export function MandatesPanel({
                 {hasNextPage ? (
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="secondary"
                     size="small"
                     disabled={isFetchingNextPage}
                     onClick={() => void fetchNextPage()}

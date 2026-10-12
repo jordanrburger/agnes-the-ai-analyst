@@ -18,6 +18,7 @@ from src.repositories import (
 )
 from src.voice.config import VoiceNotConfigured
 from src.voice.enrolment import EnrolmentError, start_enrolment, verify_enrolment
+from src.voice.lifecycle import chat_session_id_for
 from src.voice.switchboard import PIN_PATTERN, hash_pin, pin_status
 
 router = APIRouter(prefix="/api/me", tags=["me-phone-numbers"])
@@ -206,7 +207,7 @@ def report_phone_call(call_id: str, user: dict = Depends(current_user)) -> Any:
     if row is None:
         return JSONResponse(status_code=404, content={"error": "phone_call_not_found"})
     voice_calls_repo().delete_chunks(call_id)
-    session_id = row.get("chat_session_id") or f"voice-{call_id}"
+    session_id = row.get("chat_session_id") or chat_session_id_for(call_id)
     deleted = bool(chat_session_repo().hard_delete_session(session_id))
     log_safe(
         user_id=user["id"],

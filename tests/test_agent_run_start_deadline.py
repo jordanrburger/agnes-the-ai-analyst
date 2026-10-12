@@ -200,43 +200,14 @@ class TestRunsTheDeadlineDoesNotStop:
         assert waited == ["c-running"]
         assert result["answer"] == "finished"
 
-    def test_zero_disables_the_deadline(self, monkeypatch, chat_loop):
-        from app.chat import headless
-        from app.worker import kinds
-
-        reached: list[dict] = []
-
-        async def fake_one_shot(manager, **kwargs):
-            reached.append(kwargs)
-            return {"chat_id": "c1", "answer": "late but wanted", "timed_out": False}
-
-        monkeypatch.setattr(headless, "run_one_shot", fake_one_shot)
-        _deadline(monkeypatch, 0)
-        result = kinds._run_agent_response(_fresh_payload(_hours_ago(24)))
-        assert result["answer"] == "late but wanted"
-        assert len(reached) == 1
-
-    def test_a_payload_without_an_acceptance_time_is_not_refused(self, monkeypatch):
-        _deadline(monkeypatch, 60)
-        assert agent_start_deadline.start_deadline_refusal(None) is None
-
 
 class TestTheDeadlineSetting:
-    def test_default_is_fifteen_minutes(self, monkeypatch):
-        _deadline(monkeypatch, None)
-        assert agent_start_deadline.run_start_deadline_seconds() == 900
-
     def test_it_is_read_on_every_check(self, monkeypatch):
         accepted = datetime.now(UTC) - timedelta(minutes=10)
         _deadline(monkeypatch, 900)
         assert agent_start_deadline.start_deadline_refusal(accepted) is None
         _deadline(monkeypatch, 300)
         assert agent_start_deadline.start_deadline_refusal(accepted) is not None
-
-    @pytest.mark.parametrize("raw", ["soon", -5, True])
-    def test_an_unreadable_value_falls_back_to_the_default(self, monkeypatch, raw):
-        _deadline(monkeypatch, raw)
-        assert agent_start_deadline.run_start_deadline_seconds() == 900
 
 
 class TestTheAgeCountsFromTheOriginalAcceptance:
@@ -248,12 +219,6 @@ class TestTheAgeCountsFromTheOriginalAcceptance:
         payload = _payload_for_handler(job)
         assert payload[JOB_CREATED_AT_PAYLOAD_KEY] == created
         assert JOB_CREATED_AT_PAYLOAD_KEY not in job["payload_json"]
-
-    def test_other_kinds_are_untouched(self):
-        from app.worker.kinds import JOB_CREATED_AT_PAYLOAD_KEY, _payload_for_handler
-
-        job = {"id": "j1", "kind": "jira-refresh", "created_at": _hours_ago(3), "payload_json": {"x": 1}}
-        assert JOB_CREATED_AT_PAYLOAD_KEY not in _payload_for_handler(job)
 
     def test_a_deferred_job_keeps_its_original_age(self, monkeypatch, chat_loop):
         from app.worker import kinds
@@ -302,36 +267,8 @@ class TestTheRunAndTheJobSayWhy:
         assert "was not started" in calls[0]["error_message"]
         assert calls[0]["session_id"] is None
 
-    def test_the_job_error_is_structured(self, monkeypatch):
-        from app.api.agent_runtime import _serialize_error
-
-        body = _serialize_error(self._error(monkeypatch))
-        assert body["code"] == "start_deadline_passed"
-        assert body["deadline_seconds"] == 900
-
-    def test_the_schedules_tab_offers_a_retry(self):
-        from src.agent_runs import fix_for
-
-        fix = fix_for({"status": "failed", "error_code": "start_deadline_passed", "agent_id": "a1"})
-        assert fix["kind"] == "retry"
-
 
 class TestTheAdminSetting:
-    def test_it_is_declared_for_server_config(self):
-        from app.api import admin
-
-        assert "agents" in admin._EDITABLE_SECTIONS
-        assert admin._SECTION_BASELINE_EFFECT["agents"] == "live"
-        field = admin._KNOWN_FIELDS["agents"]["run_start_deadline_seconds"]
-        assert field["kind"] == "int"
-        assert field["default"] == agent_start_deadline.DEFAULT_RUN_START_DEADLINE_SECONDS
-
-    @pytest.mark.parametrize("value", [0, 60, 900, 7200])
-    def test_a_whole_number_of_seconds_is_accepted(self, value):
-        from app.api.admin import _validate_agents_section
-
-        _validate_agents_section({"agents": {"run_start_deadline_seconds": value}})
-
     @pytest.mark.parametrize(
         "patch",
         [

@@ -4,13 +4,6 @@ import duckdb
 from src.db import _ensure_schema as init_database, SCHEMA_VERSION
 
 
-def test_schema_version_is_at_least_42():
-    # Test name preserved for git-blame continuity; the version-pinned
-    # tests in test_db_schema_version.py, test_home_stats.py and
-    # test_schema_v46_migration.py carry the current commentary.
-    assert SCHEMA_VERSION >= 42
-
-
 def test_v42_tables_exist_after_init(tmp_path):
     db_path = tmp_path / "test.duckdb"
     conn = duckdb.connect(str(db_path))

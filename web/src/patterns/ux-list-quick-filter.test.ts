@@ -7,7 +7,7 @@ const SRC = join(__dirname, '..')
 const EXEMPTIONS = join(SRC, '..', 'ux-exemptions.json')
 const SCANNED = ['routes', 'features']
 const PRINCIPLE = 'list-quick-filter'
-const DEBT_CEILING = 16
+const DEBT_CEILING = 15
 
 interface Exemption {
   kind: string
@@ -69,26 +69,37 @@ export function listsWithoutSearch(source: string): Offender[] {
   )
   const bindings = patternBindings(sf)
   const offenders: Offender[] = []
-  const visit = (node: ts.Node): void => {
+  const sharedSearch = (attr: ts.JsxAttributeLike | undefined): boolean => {
+    const init = attr && ts.isJsxAttribute(attr) ? attr.initializer : undefined
+    const expr = init && ts.isJsxExpression(init) ? init.expression : undefined
+    return (
+      !!expr &&
+      ts.isObjectLiteralExpression(expr) &&
+      expr.properties.some((p) => p.name?.getText(sf) === 'search')
+    )
+  }
+  const visit = (node: ts.Node, covered: boolean): void => {
+    let inner = covered
     if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
       const kind = bindings.get(node.tagName.getText(sf))
       if (kind) {
-        const names = new Set(
+        const attrs = new Map(
           node.attributes.properties.flatMap((a) =>
-            ts.isJsxAttribute(a) ? [a.name.getText(sf)] : [],
+            ts.isJsxAttribute(a) ? [[a.name.getText(sf), a] as const] : [],
           ),
         )
-        const container = kind === 'IndexPage' && names.has('sections')
-        if (!container && !names.has('search'))
+        const container = kind === 'IndexPage' && attrs.has('sections')
+        if (container && sharedSearch(attrs.get('sharedToolbar'))) inner = true
+        if (!container && !covered && !attrs.has('search'))
           offenders.push({
             tag: kind,
             line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1,
           })
       }
     }
-    ts.forEachChild(node, visit)
+    ts.forEachChild(node, (child) => visit(child, inner))
   }
-  visit(sf)
+  visit(sf, false)
   return offenders
 }
 
@@ -141,6 +152,13 @@ describe('list-quick-filter: detector', () => {
   <IndexSection title="a" query={q} search={{ label: 'x', value: '', onChange, server: true }} body={b} />
 </>`
     expect(listsWithoutSearch(source)).toEqual([])
+  })
+
+  it('counts a shared toolbar search for the sections under it, and only one that has a search', () => {
+    const covered = `${imports}const A = () => <IndexPage header={h} sharedToolbar={{ search: s, sections: x }} sections={<IndexSection title="a" query={q} body={b} />} />`
+    const bare = `${imports}const A = () => <IndexPage header={h} sharedToolbar={{ sections: x }} sections={<IndexSection title="a" query={q} body={b} />} />`
+    expect(listsWithoutSearch(covered)).toEqual([])
+    expect(listsWithoutSearch(bare)).toEqual([{ tag: 'IndexSection', line: 2 }])
   })
 
   it('treats an IndexPage with sections as a container', () => {

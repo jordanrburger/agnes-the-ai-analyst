@@ -126,7 +126,7 @@ function MCPToolGrantsRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: 'Agent Experience',
+        eyebrow: 'Agent experience',
         title: tool
           ? `Tool grants · ${tool.exposed_name || tool.original_name || tool.tool_id}`
           : 'Tool grants',

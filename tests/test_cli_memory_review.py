@@ -107,6 +107,17 @@ def test_a_conflict_is_reported(monkeypatch):
     assert "proposal_not_open" in result.output
 
 
+def test_an_approval_without_a_note_names_the_note_option(monkeypatch):
+    from cli.commands import memory_admin
+
+    monkeypatch.setattr(
+        memory_admin, "api_patch", lambda *_a, **_k: _Resp(422, {"detail": {"error": "verification_note_required"}})
+    )
+    result = CliRunner().invoke(memory_admin.memory_admin_app, ["proposals", "approve", "prop_1", "--yes"])
+    assert result.exit_code == 1
+    assert "--note" in result.output
+
+
 def test_items_retire(monkeypatch):
     from cli.commands import memory_admin
 
@@ -144,3 +155,15 @@ def test_proposals_show_strips_control_characters_and_handles_missing_evidence_o
     assert "chat[1A/c1:" in result.output
     assert "None" not in result.output
     assert '  - -: "from the legacy store"' in result.output
+
+
+def test_proposals_show_prints_the_audience_hint_when_there_is_one(monkeypatch):
+    from cli.commands import memory_admin
+
+    rows = iter([{**PROPOSAL, "audience_hint": "team\x1b[2J"}, PROPOSAL])
+    monkeypatch.setattr(memory_admin, "api_get", lambda path, params=None: _Resp(200, next(rows)))
+    hinted = CliRunner().invoke(memory_admin.memory_admin_app, ["proposals", "show", "prop_1"])
+    assert hinted.exit_code == 0, hinted.output
+    assert "Audience: all (hint: team[2J)" in hinted.output
+    plain = CliRunner().invoke(memory_admin.memory_admin_app, ["proposals", "show", "prop_1"])
+    assert "Audience: all\n" in plain.output and "hint" not in plain.output

@@ -270,6 +270,20 @@ session — unpause + reattach under docker, a fresh engine connection by
 chat id under kai-agent — and any in-progress turn output is replayed to
 the new WebSocket so mid-turn reconnects are seamless.
 
+**Silent sockets.** A socket can stay `OPEN` in the browser after the path to
+the server has gone (a half-open TCP connection after a network change or a
+laptop sleep), so no `close` event ever starts that reconnect. The page sends
+`{type: "ping"}` when the socket opens and every 20 s; both conversation
+routes answer that socket with an unsequenced
+`{type: "pong", turn_in_flight}` from `ChatManager.is_turn_in_flight`. A ping
+left unanswered for 45 s (90 s while a turn is in flight and the socket has
+not delivered a frame yet) means the socket is dead. Two pongs in a row saying
+no turn is in flight, while the page still shows one running and has no send
+waiting for its `user_message_ack`, mean the socket is alive but the page
+missed the turn's end. Either way the page drops the socket and runs the
+ordinary reconnect, whose ticket, `ready` frame and history check bring the
+transcript and the working state back in line.
+
 **Active-time cap.** `chat.max_session_seconds` counts only time the
 session is ACTIVE (not the wall-clock including paused intervals), so
 pausing does not burn the session's allotted active time.
@@ -407,6 +421,37 @@ only when its `$schema` is one it recognises — Claude Code
 `https://json.schemastore.org/claude-code-settings.json`; an operator's own
 template must do the same (or carry no `$schema` at all).
 
+Two platform rails are merged into that file on every engine workspace,
+whatever template it comes from, override mode included (TEAG-375, #3613):
+
+- **The turn's request survives compaction.** A `UserPromptSubmit` hook
+  records the user's last five messages, keyed by the SDK session, in
+  `~/.claude/agnes-turn-requests/` (directory `0700`, files `0600`, beside the
+  CLI's own transcripts, which hold the same text). A `SessionStart` hook with
+  matcher `compact` adds them back to the compacted context, verbatim and
+  oldest first, as a JSON array of strings, with a line telling the agent to
+  keep following the request. Keeping several messages is what lets a
+  "continue" after a paused answer still carry the request it continues; the
+  JSON encoding is what stops a message from closing its own quoting and
+  reading as platform text. Both hooks run `.claude/hooks/agnes_turn_request.py`
+  (source: `app/chat/turn_request_hook.py`). Without it a long answer kept
+  `CLAUDE.md` across compaction but lost the user's own steps, output format and
+  launch values, and ended early or in the wrong shape. The re-added text is
+  capped at 9,000 characters, under Claude Code's 10,000-character limit on
+  hook context: older messages are dropped first, and a newest message that is
+  still too long is cut and says so.
+- **Subagents and shell commands stay in the foreground.**
+  `env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` is set to `"1"`, replacing any
+  value the template gives. A chat turn ends when the main agent ends it, and
+  nothing reopens it when a background task finishes, so background work was
+  thrown away ("two deeper document sweeps are still running in the
+  background"). The engine sets the same variable for every spawn from
+  keboola/ui#9445 onward; the workspace copy covers engine builds older than
+  that.
+
+An operator template whose `settings.json` is not a JSON object is shipped
+untouched, as for plugin hooks, and gets neither rail.
+
 Delivery is gated by `chat.bootstrap_marketplace` (the
 `chat_bootstrap_marketplace` switch), **on** by default. Turning it off also
 removes marketplace entries from the slash menu — the menu never offers what
@@ -420,11 +465,14 @@ install offline, and therefore possible.
 
 ### Corporate memory in a chat session
 
-A knowledge item that is approved, marked **required** and whose domain is
-granted to one of the caller's groups reaches their session as
-`.claude/rules/km_<id>.md`, with the optional (approved) tier rolled up into
-`km_approved.md` — the directory Claude Code loads at session start. The
-selection is the body of `GET /api/memory/bundle`
+The memory items that reach the caller (an active item whose audience
+includes them and that sits in a memory domain granted to them, see
+[`corporate-memory-v2.md`](corporate-memory-v2.md) → *Delivery (M3)*) reach
+their session as `.claude/rules/km_approved.md`, the core set within the
+bundle's token budget — the directory Claude Code loads at session start.
+There is no Required tier and no per-item `km_<id>.md` any more, and while
+`corporate_memory_v2` is off nothing is written. The selection is the body
+of `GET /api/memory/bundle`
 (`app.api.memory.build_agent_bundle`), so a sandbox never receives an item the
 caller's own `agnes pull` would not, and the rendering is the module
 `agnes pull` renders through (`src/memory_rules.py`), so a note reads
@@ -441,7 +489,7 @@ not write, so a revoked item leaves the sandbox. Co-drive sessions get none
 answer for a session several people drive) and reach the library through the
 intersection-gated `knowledge_search`. Before #2293 neither provider delivered
 these files at all — `agnes pull` was the only writer, and the sandbox is told
-never to run it, so "required" was inert on the surface most users are on.
+never to run it.
 
 ### Data overview
 
@@ -534,7 +582,7 @@ mode `auto` nothing asks; the line reads "Remembered" with a Remove
 (`{"action": "archive"}`). The composer's notebook button sets `memory_off`
 when the first message creates the session.
 
-The tool and the REST route also take `scope`: `personal` (the default) saves the note for the user, and `organization` is reserved for suggesting it to everyone and is refused with `organization_scope_unavailable` until that ships.
+The tool and the REST route also take `scope`: `personal` (the default) saves the note for the user, and `organization` proposes a fact for everyone: with the confirm line the user chooses **Save for me** or **Suggest for everyone**, which queues it for review; through the REST route it is queued for review directly. It is refused with `organization_scope_unavailable` while corporate memory is off or the backend is DuckDB.
 
 Two ways to be without it: the user's default agent in
 `memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
@@ -1968,6 +2016,101 @@ Workspace Prompt, RBAC-filtered marketplace components, the agent
 persona/memories when the session is bound to an agent, and the chat
 profile's persona and skill when it has one) — never from the
 user's on-host workspace tree.
+
+## Durable turns
+
+`features.chat_durable_turns` (default off, Postgres only, live) makes a web
+chat turn a recorded thing instead of an in-memory one. See
+[`feature-flags.md`](feature-flags.md).
+
+- **Ownership.** `chat_owner` holds, per chat, the gateway that may run it, an
+  ownership generation that only grows, a lease, and the quiesce flag. A
+  gateway acquires ownership when it makes a session live; acquisition is
+  refused while another gateway's lease is live (`503 chat_owned_elsewhere`),
+  and every acquisition bumps the generation. The lease (`chat.durable_turn_lease_seconds`, default 120) is renewed on the
+  reaper tick and by every dispatch; finished turn records are deleted after
+  `chat.durable_turn_retention_days` (default 30) by an hourly sweep. A gateway whose renewal finds another
+  generation is fenced: it stops its session locally and every later write of
+  its is refused by the generation check.
+- **Turns.** `chat_turns` has three independent groups per delivered user
+  message. Execution (`reserved`, `delivered`, `ambiguous`, `ended`,
+  `quiesced`) advances to `ended` only at that turn's own `done`, so an answer
+  persisted before `done` leaves the turn `delivered`. The outcome
+  (`completed`, `failed`, `interrupted`, `not_answered`) is set once, in the
+  same transaction as its transcript row. Evidence (`unknown`, `unverified`,
+  `verified`) only ever rises. Sequence numbers are reserved under the
+  session's stdin lock immediately before the write, so they follow stdin
+  order. Turns that belong to an agent job keep their own bookkeeping and get
+  no row.
+- **Recovery.** A new owner (or the same gateway when it shuts down) recovers
+  turns that no longer have a live runner in three steps, holding and renewing
+  ownership throughout. Quiesce: set `quiesce_generation` and
+  `quiesce_sandbox_id`, which makes every gateway refuse dispatch. Stop: destroy
+  exactly that sandbox by id and verify (the K1 teardown, so it also covers a
+  session that was already paused and has no live handle). Recover: a separate
+  transaction authorized for the new owner, matching the old generation and
+  that sandbox, marks every non-ended turn `quiesced` with `verified` evidence,
+  writes an `interrupted` outcome plus a transcript row only for turns that
+  have no outcome, and clears the quiesce flag and the session's sandbox
+  reference. The reference is kept until the stop is verified. When the stop
+  cannot be verified the conversation answers `503 chat_turn_quiescing` and the
+  next attach starts over from the persisted sandbox id.
+- **Fencing.** Every turn write takes a shared lock on the ownership row and
+  checks owner and generation under it; dispatch extends the lease under the
+  exclusive lock, and recovery additionally needs a live lease. A renewal that
+  keeps failing past the lease fences the session. A database failure while
+  recording an outcome drops the write instead of falling back to an unfenced
+  transcript append, and a crash respawn interrupts the unfinished turn
+  through the same recovery instead of redelivering it. The session cleanup
+  (reference clearing) runs before ownership is released.
+- **kai-agent.** The provider cannot verify termination. It declares
+  `isolates_turns_on_new_handle` (proven by a test that a fresh handle never
+  yields frames of a message the previous handle started), and only then does
+  recovery proceed after an unverified stop: turns are `quiesced` with
+  `unverified` evidence and the next turn runs on a fresh handle.
+- **Shutdown.** With the switch on, a deploy does not pause a session that has
+  an unfinished turn. The quiesce flag is set first, then the runner is stopped
+  and the sandbox verified gone, and only then is the turn closed with its
+  partial output as the interrupted answer; nothing is replayed.
+  Idle sessions and sessions parked with no unfinished turn keep today's pause.
+  If the drain budget runs out first, the quiesce flag and the sandbox
+  reference stay and the next owner finishes the recovery.
+- **Stop.** `POST /api/chat/sessions/{chat_id}/turns/cancel` is a thin adapter
+  onto the same verified-stop machinery as the agent-run cancel, not a second
+  lifecycle. It records a stop request on each named turn (and flags the turn's
+  chat `agent_runs` row in the same transaction), then signals the executing
+  turn with its turn id through a signal-only path: one targeted cancel frame to the runner, no `cancelled` broadcast and no transcript row, so retries repeat nothing and the page keeps showing the answer as running until proof. The request is `requested` and stays so until the turn's
+  evidence reaches `verified` after the request: its `done` with executor-end
+  proof, a dispatch refused before the write, or a verified termination of its
+  sandbox. Confirmation is its own write-once timestamp and never rewrites the
+  outcome, so an answer persisted before `done` stays `completed` and the stop is
+  confirmed later. A provider that cannot verify termination (kai-agent) never
+  confirms from a teardown; only an engine-reported executor end does. The
+  scheduled sweep re-signals an unconfirmed request three times with backoff and
+  then escalates, only through the quiesce barrier: in one transaction it checks
+  that the request is unresolved, that the target is the executing turn by
+  execution state, that this gateway owns the chat (or acquires it when the lease
+  lapsed), and that the session's sandbox is the one recorded when the turn was
+  dispatched. A teardown that could not be verified leaves the session dead but protected from cleanup, and the next sweep resumes the same pending quiesce for that sandbox and turn without a browser reconnect; the session is removed under the same lock that ran the teardown. Turn-end harvesting is quiesced and outputs are harvested before the sandbox is destroyed, as for a session delete. The budget is bounded: an in-flight harvest gets the larger share, and if it still has not finished it is cancelled (its gate released) with a warning, so files it had not uploaded yet are lost by design rather than letting a slow harvest delay the teardown. Known limitation: after a stop is exhausted without proof that the sandbox stopped, the reaper does nothing to that session. It stays registered and protected with its sandbox, one warning is logged per session, and the sandbox remains until the user reconnects (the pending quiesce is processed first) or the gateway restarts; reclaiming it from the reaper needs a fenced sandbox-identity design and is tracked as a follow-up. After a verified teardown the handle is released without a second provider call. A request that nothing could act on for an hour reports `unconfirmed` too, and an explicit new Stop on a turn that is still executing starts a fresh bounded cycle. The sweep is bounded (six attempts that actually delivered a signal or escalation: three signals, then escalation attempts; a sweep that could not resolve the owner spends none), after which the request reports `unconfirmed` ("Stop not confirmed"), keeps the outcome and can still be confirmed by later verified evidence; an ended turn is never escalated into a sandbox that may be idle or reused. A pending quiesce for the same sandbox is adopted by whichever owner holds the chat now, after the target and sandbox are re-checked. Late `done` frames that name an already-ended turn upgrade its evidence by turn id; such a frame is always consumed, never counted as the executing turn's completion, and its write is retried a few times in the background. Any check failing leaves the request `requested` and destroys
+  nothing, so a delayed escalation can never reach a later turn or a replacement
+  sandbox. A queued target is never escalated; the runner drops it unstarted.
+  Turns of the destroyed sandbox that were delivered behind the target end as
+  `interrupted` (`stopped_with_previous`), turns never written to the runner as
+  `not_answered`, and the target as `stopped` unless it already has an outcome.
+- **Reading.** `GET /api/chat/sessions/{chat_id}/status?turn_ids=a,b` returns,
+  next to the running indicator, every pending turn and the turns asked for,
+  so a page can learn how a turn it showed ended.
+- **Stop without durable turns.** A conversation durable turns do not track
+  stops over its socket: `{type: "cancel"}` cancels whatever turn runs, and the
+  server answers that socket with an unsequenced `cancel_result` frame naming
+  `ChatManager.cancel`'s outcome (`delivered`, `published`, `no_runner`, …).
+  Both web Stops pass `running_only`: a session whose runner owes no `done`
+  answers `not_running` and gets no `cancelled` frame or transcript row.
+  When the socket is not open, or neither `cancel_result` nor the turn's end
+  arrives within five seconds, the page posts `turns/cancel` with an empty
+  `turn_ids`, which sends the same untargeted cancel from the server and reports
+  its `signal`. The page always shows the result: "Stop sent", "Nothing is
+  running to stop" or "Stop not confirmed".
 
 ## Known limitations (v1)
 

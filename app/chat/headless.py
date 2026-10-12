@@ -272,6 +272,8 @@ async def run_one_shot(
     start_guard: Callable[[str | None], None] | None = None,
     bind_run: Callable[[str, str], str] | None = None,
     run_id: str | None = None,
+    memory_off: bool = False,
+    on_session_created: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Create a FRESH session, send ``prompt``, and wait up to
     ``timeout_s`` seconds for the turn to complete.
@@ -312,10 +314,21 @@ async def run_one_shot(
         agent_id=agent_id,
         profile=profile,
         origin=origin,
+        **({"memory_off": True} if memory_off else {}),
     )
     chat_id = session.id
+    if on_session_created is not None:
+        try:
+            on_session_created(chat_id)
+        except (Exception, asyncio.CancelledError):
+            await _kill_abandoned(manager, chat_id, "one_shot_hook_refused", archive=True)
+            raise
     if start_guard is not None:
-        start_guard(chat_id)
+        try:
+            start_guard(chat_id)
+        except (Exception, asyncio.CancelledError):
+            await _kill_abandoned(manager, chat_id, "one_shot_start_refused", archive=True)
+            raise
     if mandate is not None:
         await _bind_mandate(manager, chat_id, agent_id, mandate, mandate_id, timeout_s)
     turn_id: str | None = None
@@ -323,7 +336,11 @@ async def run_one_shot(
         turn_id = str(uuid.uuid4())
         await _bind_run_or_kill(manager, chat_id, turn_id, bind_run)
     sink = HeadlessSink(expected_turn_id=turn_id)
-    await manager.attach(chat_id, sink, is_primary=True)
+    try:
+        await manager.attach(chat_id, sink, is_primary=True)
+    except (Exception, asyncio.CancelledError):
+        await _kill_abandoned(manager, chat_id, "one_shot_attach_failed", archive=True)
+        raise
     turn_kwargs = {"turn_id": turn_id} if turn_id is not None else {}
     expect_run = getattr(manager, "expect_run", None)
     if turn_id is not None and run_id and expect_run is not None:
@@ -335,6 +352,13 @@ async def run_one_shot(
             await manager.detach_sink(chat_id, sink)
         except Exception:
             logger.exception("headless: detach after a refused delivery failed for %s", chat_id)
+        raise
+    except (Exception, asyncio.CancelledError):
+        try:
+            await manager.detach_sink(chat_id, sink)
+        except Exception:
+            logger.exception("headless: detach after a failed delivery failed for %s", chat_id)
+        await _kill_abandoned(manager, chat_id, "one_shot_delivery_failed")
         raise
     timed_out = await _wait_for_sink(
         manager,
@@ -356,6 +380,19 @@ async def run_one_shot(
         "completion": sink.verified_completion(),
         **_unattended_fields(live),
     }
+
+
+async def _kill_abandoned(manager, chat_id: str, reason: str, *, archive: bool = False) -> None:
+    try:
+        await manager.kill(chat_id, reason=reason, revoke_preview_tokens=False)
+    except Exception:
+        logger.exception("headless: kill of an abandoned one-shot session failed for %s", chat_id)
+        return
+    if archive:
+        try:
+            manager.archive_abandoned_session(chat_id)
+        except Exception:
+            logger.exception("headless: archiving an abandoned one-shot session failed for %s", chat_id)
 
 
 async def _bind_run_or_kill(manager, chat_id: str, turn_id: str, bind_run: Callable[[str, str], str]) -> None:

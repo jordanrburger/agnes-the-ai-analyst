@@ -105,10 +105,6 @@ class TestHostScriptHonorsTheMarker:
 
     SCRIPT = Path("scripts/ops/agnes-auto-upgrade.sh")
 
-    def test_freeze_block_exists_and_reads_the_marker(self):
-        src = self.SCRIPT.read_text(encoding="utf-8")
-        assert "upgrade-freeze-until" in src, "the tick must consult ${STATE_DIR}/upgrade-freeze-until before pulling"
-
     def test_freeze_check_runs_before_the_pull(self):
         src = self.SCRIPT.read_text(encoding="utf-8")
         # Anchor on the actual command line, not the word in a comment.

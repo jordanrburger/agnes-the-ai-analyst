@@ -33,6 +33,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 _MUTES = "/api/admin/semantic-layer/mutes"
 
 
+PG_ONLY = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
+
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -171,6 +174,7 @@ class TestTheRepository:
         assert repo.get("shm_nope") is None
 
 
+@PG_ONLY
 class TestTheEndpointsOnPostgres:
     def _mute(self, client, admin, **body):
         return client.post(_MUTES, json=body, headers=admin)
@@ -377,6 +381,7 @@ class TestTheEndpointsOnPostgres:
         assert client.delete(f"{_MUTES}/shm_x", headers=analyst).status_code == 403
 
 
+@PG_ONLY
 class TestTheCli:
     """`agnes admin semantic mute|unmute|mutes` — the same three verbs the API
     and the MCP tools carry, so an admin working from a terminal is not the one

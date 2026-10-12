@@ -12,7 +12,7 @@ MODULE = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 HARNESS = r"""
-import { createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY } from "./chat_turn_status.js";
+import { createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY, QUIESCE_COPY, QUIESCE_DEADLINE_MS, TURN_OUTCOME_COPY, quiesceRetryDelay, turnStateReconcileAction, reconcileStillValid } from "./chat_turn_status.js";
 
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
@@ -30,12 +30,13 @@ function makeHarness(over = {}) {
     fetches: [],
     states: [],
     refused: [],
+    outcomes: [],
     reconciles: [],
     fetchImpl: null,
     reconcileImpl: async () => ({ ok: true }),
   };
-  h.fetchStatus = (chatId) => {
-    const call = { chatId, resolve: null, reject: null };
+  h.fetchStatus = (chatId, tracked) => {
+    const call = { chatId, tracked, resolve: null, reject: null };
     h.fetches.push(call);
     if (h.fetchImpl) return h.fetchImpl(chatId, call);
     return new Promise((resolve, reject) => { call.resolve = resolve; call.reject = reject; });
@@ -54,6 +55,7 @@ function makeHarness(over = {}) {
     reconcile: (chatId) => { h.reconciles.push(chatId); return h.reconcileImpl(chatId); },
     onState: (state, chatId) => h.states.push([state, chatId]),
     onRefused: (err, chatId) => h.refused.push([err.status, chatId]),
+    onTurnOutcome: (turn, chatId) => h.outcomes.push([turn.turn_id, turn.state, chatId]),
     ...over,
   });
   h.advance = async (ms) => {
@@ -117,21 +119,6 @@ console.log(JSON.stringify({ afterObserve, afterRunning, end: snapshot(h) }));
     assert out["end"]["timers"] == []
     assert out["end"]["active"] is False
     assert out["end"]["states"][-1] == ["idle", "c1"]
-
-
-def test_polling_slows_to_fifteen_seconds_after_two_minutes() -> None:
-    out = _run(
-        """
-const h = makeHarness();
-h.watcher.observe("c1", 1, { state: "possibly_running", last_assistant_message_id: "a1" });
-for (let i = 0; i < 41; i++) {
-  await h.advance(3000);
-  await h.answer({ state: "possibly_running", last_assistant_message_id: "a1" });
-}
-console.log(JSON.stringify(snapshot(h)));
-"""
-    )
-    assert out["timers"] == [15000]
 
 
 def test_long_running_uncertain_state_is_observed_forever_and_never_becomes_idle() -> None:
@@ -425,21 +412,6 @@ console.log(JSON.stringify(snapshot(h)));
     assert out["fetches"] == 1
 
 
-def test_socket_that_is_connecting_or_failed_counts_as_no_socket() -> None:
-    out = _run(
-        """
-const h = makeHarness();
-h.live = false;
-h.watcher.observe("c1", 1, { state: "running", last_assistant_message_id: "a1" });
-await h.advance(3000);
-await h.answer({ state: "running", last_assistant_message_id: "a1" });
-console.log(JSON.stringify(snapshot(h)));
-"""
-    )
-    assert out["fetches"] == 1
-    assert out["active"] is True
-
-
 def test_assistant_id_is_read_from_the_rendered_fingerprint() -> None:
     out = _run(
         """
@@ -460,3 +432,186 @@ console.log(JSON.stringify({
         "broken": True,
         "copy": ["possibly_running", "uncertain"],
     }
+
+
+def test_a_pending_tracked_turn_keeps_the_poll_alive_after_the_state_goes_idle_and_reports_its_outcome() -> None:
+    out = _run(
+        """
+const h = makeHarness();
+h.watcher.observe("c1", 1, {
+  state: "running",
+  last_assistant_message_id: "a1",
+  turns: [{ turn_id: "t1", seq: 1, state: "running", exec_state: "delivered", evidence: "unknown" }],
+});
+await h.advance(3000);
+const firstAsk = h.fetches[0].tracked;
+await h.answer({
+  state: "idle",
+  last_assistant_message_id: "a1",
+  turns: [{ turn_id: "t1", seq: 1, state: "running", exec_state: "delivered", evidence: "unknown" }],
+});
+const stillPolling = snapshot(h);
+await h.advance(3000);
+const secondAsk = h.fetches[1].tracked;
+await h.answer({
+  state: "idle",
+  last_assistant_message_id: "a1",
+  turns: [{ turn_id: "t1", seq: 1, state: "interrupted", exec_state: "quiesced", evidence: "verified" }],
+});
+console.log(JSON.stringify({ firstAsk, secondAsk, stillPolling, end: snapshot(h), outcomes: h.outcomes }));
+"""
+    )
+    assert out["firstAsk"] == ["t1"]
+    assert out["secondAsk"] == ["t1"]
+    assert out["stillPolling"]["timers"] == [3000]
+    assert out["stillPolling"]["active"] is True
+    assert out["outcomes"] == [["t1", "interrupted", "c1"]]
+    assert out["end"]["timers"] == []
+    assert out["end"]["active"] is False
+
+
+def test_an_outcome_is_reported_once_and_only_for_turns_the_page_was_tracking() -> None:
+    out = _run(
+        """
+const h = makeHarness();
+h.watcher.observe("c1", 1, { state: "idle", last_assistant_message_id: "a1", turns: [] });
+const idleStart = snapshot(h);
+h.watcher.observe("c1", 1, {
+  state: "idle",
+  last_assistant_message_id: "a1",
+  turns: [{ turn_id: "t2", seq: 2, state: "queued", exec_state: "reserved", evidence: "unknown" }],
+});
+await h.advance(3000);
+await h.answer({
+  state: "idle",
+  last_assistant_message_id: "a1",
+  turns: [
+    { turn_id: "t2", seq: 2, state: "completed", exec_state: "ended", evidence: "verified" },
+    { turn_id: "other", seq: 1, state: "completed", exec_state: "ended", evidence: "verified" },
+  ],
+});
+console.log(JSON.stringify({ idleStart, end: snapshot(h), outcomes: h.outcomes }));
+"""
+    )
+    assert out["idleStart"]["active"] is False
+    assert out["outcomes"] == [["t2", "completed", "c1"]]
+    assert out["end"]["active"] is False
+
+
+def test_tracking_is_capped_at_twenty_ids() -> None:
+    out = _run(
+        """
+const h = makeHarness();
+const turns = Array.from({ length: 30 }, (_, i) => ({ turn_id: "t" + i, seq: i, state: "queued", exec_state: "reserved", evidence: "unknown" }));
+h.watcher.observe("c1", 1, { state: "idle", last_assistant_message_id: "a1", turns });
+await h.advance(3000);
+console.log(JSON.stringify({ asked: h.fetches[0].tracked.length }));
+"""
+    )
+    assert out["asked"] == 20
+
+
+def test_a_page_with_no_tracked_turn_asks_for_none() -> None:
+    out = _run(
+        """
+const h = makeHarness();
+h.watcher.observe("c1", 1, { state: "running", last_assistant_message_id: "a1" });
+await h.advance(3000);
+console.log(JSON.stringify({ asked: h.fetches[0].tracked }));
+"""
+    )
+    assert out["asked"] == []
+
+
+def test_quiesce_retry_backs_off_from_two_to_ten_seconds_and_stops_at_two_minutes() -> None:
+    out = _run(
+        """
+const delays = [0, 1, 2, 3, 4, 5].map((attempt) => quiesceRetryDelay(0, 1000, attempt));
+console.log(JSON.stringify({
+  delays,
+  atDeadline: quiesceRetryDelay(0, QUIESCE_DEADLINE_MS, 0),
+  justBefore: quiesceRetryDelay(0, QUIESCE_DEADLINE_MS - 1, 0),
+  copy: QUIESCE_COPY.chat_turn_quiescing,
+  other: QUIESCE_COPY.chat_owned_elsewhere,
+  outcomes: TURN_OUTCOME_COPY,
+}));
+"""
+    )
+    assert out["delays"] == [2000, 4000, 8000, 10000, 10000, 10000]
+    assert out["atDeadline"] is None
+    assert out["justBefore"] == 2000
+    assert out["copy"] == "Finishing the interrupted answer\u2026"
+    assert out["other"].startswith("Reconnecting")
+    assert out["outcomes"]["not_answered"] == "Not answered \u2014 send again"
+
+
+def test_tracked_turns_survive_a_reopen_and_the_outcome_copy_is_not_cleared_by_the_state_callback() -> None:
+    out = _run(
+        """
+const order = [];
+const h = makeHarness({
+  onState: (state) => order.push("state:" + state),
+  onTurnOutcome: (turn) => order.push("outcome:" + turn.state),
+});
+h.watcher.observe("c1", 1, {
+  state: "running",
+  last_assistant_message_id: "a1",
+  turns: [{ turn_id: "t1", seq: 1, state: "running", exec_state: "delivered", evidence: "unknown" }],
+});
+h.watcher.stop();
+const carried = h.watcher.trackedIds("c1");
+h.watcher.observe("c1", 1, { state: "running", last_assistant_message_id: "a1" });
+await h.advance(3000);
+const asked = h.fetches[0].tracked;
+await h.answer({
+  state: "idle",
+  last_assistant_message_id: "a1",
+  turns: [{ turn_id: "t1", seq: 1, state: "interrupted", exec_state: "quiesced", evidence: "verified" }],
+});
+console.log(JSON.stringify({ carried, asked, order, other: h.watcher.trackedIds("other") }));
+"""
+    )
+    assert out["carried"] == ["t1"]
+    assert out["asked"] == ["t1"]
+    assert out["order"][-2:] == ["state:idle", "outcome:interrupted"]
+    assert out["other"] == []
+
+
+def test_turn_state_reconciliation_is_skipped_deferred_or_run_now() -> None:
+    out = _run(
+        """
+const act = (o) => turnStateReconcileAction(o);
+console.log(JSON.stringify({
+  completed: act({ outcome: "completed", turnInFlight: false, submitPending: false }),
+  none: act({ outcome: undefined, turnInFlight: false, submitPending: false }),
+  streaming: act({ outcome: "interrupted", turnInFlight: true, submitPending: false }),
+  submitting: act({ outcome: "not_answered", turnInFlight: false, submitPending: true }),
+  idle: act({ outcome: "interrupted", turnInFlight: false, submitPending: false }),
+  lateCompleted: act({ outcome: "completed", late: true, turnInFlight: false, submitPending: false }),
+}));
+"""
+    )
+    assert out == {
+        "completed": "skip",
+        "none": "skip",
+        "streaming": "defer",
+        "submitting": "defer",
+        "idle": "now",
+        "lateCompleted": "now",
+    }
+
+
+def test_a_fetched_history_is_rendered_only_if_no_turn_or_submit_intervened() -> None:
+    out = _run(
+        """
+const base = { genAtStart: 1, genNow: 1, markAtStart: 4, markNow: 4, turnInFlight: false, submitPending: false };
+console.log(JSON.stringify({
+  quiet: reconcileStillValid(base),
+  switched: reconcileStillValid({ ...base, genNow: 2 }),
+  submitted: reconcileStillValid({ ...base, markNow: 5 }),
+  streaming: reconcileStillValid({ ...base, turnInFlight: true }),
+  submitting: reconcileStillValid({ ...base, submitPending: true }),
+}));
+"""
+    )
+    assert out == {"quiet": True, "switched": False, "submitted": False, "streaming": False, "submitting": False}

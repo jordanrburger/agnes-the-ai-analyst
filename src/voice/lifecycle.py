@@ -68,16 +68,48 @@ def new_call_id() -> str:
 
 
 def chat_session_id_for(call_id: str) -> str:
-    return f"voice-{call_id}"
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"agnes:voice-call:{call_id}"))
+
+
+HANDOFF_LEAD = "The caller now continues this conversation in text. Their message follows."
+
+
+def engine_handoff_context(session_id: str) -> str | None:
+    from src.repositories import RequiresPostgresBackend, chat_message_repo
+
+    try:
+        call = _calls().get_by_chat_session_id(session_id)
+    except RequiresPostgresBackend:
+        return None
+    if call is None:
+        return None
+    prefix = f"{call['id']}:"
+    messages = chat_message_repo().list_messages(session_id)
+    if any(m.role == "assistant" and not (m.client_msg_id or "").startswith(prefix) for m in messages):
+        return None
+    by_client_id = {m.client_msg_id: m.content for m in messages if m.client_msg_id}
+    seed = by_client_id.get(f"{prefix}seed")
+    if not seed:
+        return None
+    parts = [seed]
+    summary = by_client_id.get(f"{prefix}summary")
+    if summary:
+        parts.append(f"Summary of the call:\n{summary}")
+    parts.append(HANDOFF_LEAD)
+    return "\n\n".join(parts)
 
 
 def lease_owner() -> str:
     return f"{socket.gethostname()}:{os.getpid()}"
 
 
-def call_language(hint: str | None, lang: str | None, caller_number: str | None) -> str:
+def call_language(
+    hint: str | None, lang: str | None, caller_number: str | None, *, preferred: str | None = None
+) -> str:
     if hint in ("cs", "en"):
         return hint
+    if preferred in ("cs", "en"):
+        return preferred
     if lang and lang.strip():
         return "cs" if lang.strip().lower().startswith("cs") else "en"
     if caller_number and caller_number.startswith("+420"):
@@ -128,7 +160,7 @@ def admit_call(
     caller_number: str | None = None,
     lang: str | None = None,
 ) -> dict:
-    from src.repositories import agent_voice_settings_repo
+    from src.repositories import agent_voice_settings_repo, user_preferences_repo
     from src.repositories.voice_calls_pg import AdmissionLimits
 
     try:
@@ -137,6 +169,10 @@ def admit_call(
         raise _refuse(user, agent, channel, "voice_not_configured", str(exc)) from exc
     if not caller_may_run_agent(user, agent):
         raise _refuse(user, agent, channel, "agent_not_accessible")
+    from app.auth.run_identity import agent_owner_paused
+
+    if agent_owner_paused(agent, user.get("id")):
+        raise _refuse(user, agent, channel, "agent_owner_deactivated")
     settings = agent_voice_settings_repo().get(str(agent["id"]))
     if not settings.get("enabled"):
         raise _refuse(user, agent, channel, "agent_voice_disabled")
@@ -152,7 +188,12 @@ def admit_call(
         "model": config.model,
         "api_version": config.api_version,
         "voice_name": settings.get("voice_name") or config.default_voice,
-        "language": call_language(settings.get("language_hint"), lang, caller_number),
+        "language": call_language(
+            settings.get("language_hint"),
+            lang,
+            caller_number,
+            preferred=user_preferences_repo().get_language(str(user["id"])),
+        ),
         "instruction_text": instructions.text,
         "agent_name": agent.get("name") or agent.get("slug") or "",
     }
@@ -280,7 +321,13 @@ def _publish_for(call: dict | None) -> None:
 
 
 def finalize_call(call_id: str, terminal_state: str, reason: str) -> bool:
-    row = _calls().to_terminal(call_id, state=terminal_state, reason=reason, now=datetime.now(UTC))
+    row = _calls().to_terminal(
+        call_id,
+        state=terminal_state,
+        reason=reason,
+        now=datetime.now(UTC),
+        chat_session_id=chat_session_id_for(call_id),
+    )
     if row is None:
         return False
     log_safe(

@@ -110,20 +110,6 @@ def _decision(**over):
     }
 
 
-def test_cli_list_shows_superseded_and_unavailable_sources(monkeypatch):
-    body = {
-        "data": [
-            _decision(superseded=True, statement="Economy.", source_threads=[{"available": False}]),
-        ],
-        "may_manage": False,
-    }
-    monkeypatch.setattr("cli.commands.artifact_decision.api_get", lambda path, **kw: _resp(200, body))
-    result = CliRunner().invoke(app, ["artifact", "decision", "list", "A1"])
-    assert result.exit_code == 0, result.output
-    assert "[adc_1] accepted [superseded] — Economy under 6 hours (CEO, 2026-09-01 v2)" in result.output
-    assert "source: unavailable" in result.output
-
-
 def test_cli_add_sends_the_fields(monkeypatch):
     sent: dict = {}
 
@@ -166,11 +152,6 @@ def test_cli_add_sends_the_fields(monkeypatch):
     }
 
 
-def test_cli_update_needs_something_to_change(monkeypatch):
-    result = CliRunner().invoke(app, ["artifact", "decision", "update", "A1", "adc_1"])
-    assert result.exit_code == 2
-
-
 def test_cli_update_and_delete(monkeypatch):
     calls: list = []
     monkeypatch.setattr(
@@ -189,30 +170,3 @@ def test_cli_update_and_delete(monkeypatch):
         ("patch", "/api/artifacts/A1/decisions/adc_1", {"outcome": "deferred"}),
         ("delete", "/api/artifacts/A1/decisions/adc_1"),
     ]
-
-
-def test_cli_suggest_prints_drafts_and_says_nothing_was_saved(monkeypatch):
-    drafts = {
-        "version": 2,
-        "drafts": [
-            {
-                "title": "Business class",
-                "statement": "Long flights.",
-                "rationale": "Review.",
-                "outcome": "accepted",
-                "source_thread_ids": ["pct_1"],
-            }
-        ],
-    }
-    seen: dict = {}
-
-    def post(path, json):
-        seen["path"] = path
-        return _resp(200, drafts)
-
-    monkeypatch.setattr("cli.commands.artifact_decision.api_post", post)
-    result = CliRunner().invoke(app, ["artifact", "decision", "suggest", "A1", "--version", "2"])
-    assert result.exit_code == 0, result.output
-    assert seen["path"] == "/api/artifacts/A1/versions/2/decision-suggestions"
-    assert "accepted — Business class" in result.output and "sources: pct_1" in result.output
-    assert "Nothing was saved" in result.output

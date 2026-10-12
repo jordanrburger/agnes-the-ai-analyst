@@ -2,6 +2,11 @@
 
 > Reviewed by: Claude Opus (author), Google Gemini, Claude Sonnet, OpenAI GPT-5.4
 > Feedback incorporated from all three external reviewers.
+>
+> **Note (2026-10):** the Corporate Memory collector this plan was written for
+> (`services/corporate_memory/`) was removed with the legacy corporate memory
+> (#3838). The `connectors/llm/` factory it introduced stays, as the LLM path
+> for the call sites listed under *Which call sites honor `ai.provider: vertex`*.
 
 ## Context
 
@@ -278,17 +283,13 @@ Every consumer that builds an extractor through `connectors/llm/factory.py`
 `vertex_config_or_none` + `create_vertex_extractor`) is Vertex-capable with no
 further code changes — that's the whole point of routing through the factory
 instead of constructing `anthropic.Anthropic(...)` directly. As of this sweep
-that covers: `services/corporate_memory/collector.py` and its downstream
-callers (`tagger.py`, `entities.py`, `contradiction.py`, `governance.py`,
-`confidence.py` — all take an injected `StructuredExtractor`),
-`services/verification_detector` (via `build_verification_processor`),
-`src/store_guardrails/` (guardrails LLM review — see `llm_review.py` /
+that covers: `src/store_guardrails/` (guardrails LLM review — see `llm_review.py` /
 `craft_review.py` / `runner.py::default_api_key_loader`),
 `src/table_autodoc.py` + `cli/commands/admin_autodoc.py`,
 `src/knowledge_digests.py`, `app/api/admin_usage.py` (`POST /api/admin/telemetry/ask`),
 and the admin builder endpoints (`app/api/package_builder.py`,
 `app/api/mcp_builder.py`, `app/api/entity_builder.py`,
-`app/api/agent_builder.py`, `app/api/memory.py`). `src/ingest/vision.py`
+`app/api/agent_builder.py`). `src/ingest/vision.py`
 (Tier-2 image OCR) and the offline eval harness's `--llm-assist` grading pass
 (`scripts/eval/grade.py::llm_assist_grade`) build a raw `AnthropicVertex`
 client via `vertex_config_or_none()` + `connectors.llm.vertex_provider
@@ -365,8 +366,7 @@ only — no code change and no manual install:
 2. Set the matching secret in `.env` — `ANTHROPIC_API_KEY` for the direct
    provider, `LLM_API_KEY` for an OpenAI-compatible proxy
    (both documented in `config/.env.template`)
-3. Restart the service and verify with a dry run:
-   `python -m services.corporate_memory.collector --dry-run`
+3. Restart the service.
 
 **Rollback**: revert the `ai:` section. The legacy `ai.anthropic_api_key`
 config shape is still honored, so an instance that never moved off it keeps

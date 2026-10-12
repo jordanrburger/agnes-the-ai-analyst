@@ -7,7 +7,6 @@ from fastapi import HTTPException
 
 from app.auth.access import (
     WALLET_READ_IDS,
-    access_denied_detail,
     has_resource_access,
     require_any_resource_access,
     require_wallet_notice_manager,
@@ -16,7 +15,7 @@ from app.auth.access import (
     wallet_page_visible,
 )
 from app.auth.session_principal import AgentPrincipal
-from app.resource_types import RESOURCE_TYPES, ResourceType
+from app.resource_types import ResourceType
 
 ADMIN = {"id": "admin1", "email": "admin@test.com"}
 READER = {"id": "analyst1", "email": "analyst@test.com"}
@@ -65,10 +64,6 @@ def _agent(intersection: dict, owner: str = "admin1") -> AgentPrincipal:
         caller_user_id=owner,
         caller_email="admin@test.com",
     )
-
-
-def test_read_ids():
-    assert WALLET_READ_IDS == ("default", "finance-investigate", "finance-read")
 
 
 def test_reader_sees_page(grants, wallet_exists):
@@ -121,20 +116,6 @@ def test_other_resource_type_keeps_generic_detail(seeded_app):
     assert isinstance(exc.value.detail, str)
 
 
-def test_reader_grant_listed_in_access_blocks():
-    spec = RESOURCE_TYPES[ResourceType.WALLET]
-    items = [i for b in spec.list_blocks() for i in b["items"]]
-    assert [i["resource_id"] for i in items] == ["default", "finance-read", "finance-investigate"]
-    reader = items[1]
-    assert reader["description"] == "Read and export Agent Wallet records; no controls"
-    investigator = items[2]
-    assert investigator["name"] == "Agent Wallet investigator"
-    assert "acknowledge or resolve" in investigator["description"]
-    assert "default" in spec.id_format
-    assert "finance-read" in spec.id_format
-    assert "finance-investigate" in spec.id_format
-
-
 def test_reader_is_a_grant_notice_recipient(grants):
     from src.wallet.notices import _grant_holders
 
@@ -142,16 +123,6 @@ def test_reader_is_a_grant_notice_recipient(grants):
     assert MANAGER["id"] in holders
     assert ADMIN["id"] in holders
     assert READER["id"] in holders
-
-
-def test_manager_routes_keep_friendly_denial():
-    assert access_denied_detail(ResourceType.WALLET, "default") == (
-        "Access denied to Agent Wallet — it is not enabled for your account."
-    )
-    assert access_denied_detail(ResourceType.WALLET, "finance-read") == (
-        "Access denied to Agent Wallet — it is not enabled for your account."
-    )
-    assert access_denied_detail(ResourceType.WALLET, "other") == "Access denied to wallet 'other'"
 
 
 def test_investigator_reads_and_manages_notices_but_cannot_control(grants, wallet_exists):

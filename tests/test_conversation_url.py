@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.agent_runtime import AgentRunListOut, AgentRunOut, _serialize_run
+from app.api.agent_runtime import AgentRunOut, _serialize_run
 from app.chat.conversation_link import ConversationLinks, conversation_url, viewer_email
 from tests.test_chat_agent_binding import _make_app
 
@@ -33,7 +33,6 @@ def test_conversation_url_is_relative_and_quotes_the_id():
 
 _SESSION_OWNER = {"id": "u_session", "email": "session-owner@example.com"}
 _AGENT_OWNER = {"id": "u_agent", "email": "agent-owner@example.com"}
-_GRANTEE = {"id": "u_grantee", "email": "grantee@example.com"}
 _PARTICIPANT = {"id": "u_part", "email": "participant@example.com"}
 _LEFT = {"id": "u_left", "email": "left@example.com"}
 
@@ -73,10 +72,6 @@ def test_a_live_participant_gets_the_conversation_url(sessions):
 
 def test_the_agent_owner_who_cannot_open_the_session_gets_null(sessions):
     assert _url_for(_AGENT_OWNER) is None
-
-
-def test_another_grantee_gets_null(sessions):
-    assert _url_for(_GRANTEE) is None
 
 
 def test_a_participant_who_left_gets_null(sessions):
@@ -135,14 +130,6 @@ def test_the_listing_handlers_resolve_links_off_the_event_loop(sessions, monkeyp
     links = asyncio.run(runtime._conversation_links(_SESSION_OWNER, [_run_row()]))
     assert offloaded == [ConversationLinks.resolve]
     assert links.url_for("chat_abc") == "/chat?session=chat_abc"
-
-
-def test_a_run_without_a_session_has_a_null_url(sessions):
-    body = _serialize_run(_run_row(session_id=None), ConversationLinks.resolve(viewer_email(_SESSION_OWNER), [None]))
-    assert body["url"] is None
-    page = AgentRunListOut.model_validate({"data": [body], "has_more": False, "next_cursor": None})
-    assert page.model_dump()["data"][0]["url"] is None
-    assert sessions == []
 
 
 def test_session_listing_rows_carry_url_in_both_shapes(tmp_path, monkeypatch):

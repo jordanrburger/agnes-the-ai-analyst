@@ -59,6 +59,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from app.agent_run_access import (
     run_provenance,
@@ -83,6 +84,7 @@ from app.auth.access import (
     require_agent_profiles_enabled,
     require_wallet_spending_enabled,
 )
+from app.auth.agent_file_link import file_link_expired, mint_file_link_token, verify_file_link_token
 from app.auth.dependencies import (
     _get_db,
     get_current_user,
@@ -90,11 +92,11 @@ from app.auth.dependencies import (
     require_human_credential,
     require_session_token,
 )
-from app.auth.agent_file_link import file_link_expired, mint_file_link_token, verify_file_link_token
 from app.auth.pat_resolver import agent_id_from_request, session_revoked
-from app.auth.session_binding import request_chat_session_id
 from app.auth.public_url import shareable_origin
+from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.chat.artifact_delegation_guard import deny_in_artifact_conversation
 from app.chat import agent_jobs, agent_outcome
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
 from app.chat.agent_start_deadline import START_DEADLINE_ERROR_PREFIX
@@ -109,6 +111,7 @@ from app.chat.toolset_snapshot import snapshot_for_chat
 from app.chat.types import validate_chat_session_id
 from app.cursor import check_limit, decode_id_cursor, encode_id_cursor, raise_invalid_cursor
 from app.file_response import DisconnectAwareFileResponse
+from app.instance_config import chat_message_max_chars
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
@@ -121,8 +124,8 @@ from src.agent_runs import (
     TRIGGER_KINDS,
     asks_owner,
     cleared_by,
-    end_reason,
     completion_verified,
+    end_reason,
     failure_attention_reason,
     fix_for,
     needs_attention,
@@ -131,8 +134,9 @@ from src.agent_runs import (
     unattended_denial_outcome,
     unattended_denied_tool,
 )
-from src.audit_helpers import log_safe
 from src.agent_tool_preflight import SNAPSHOT_KEYS, ToolsetOut, resolve_agent_toolset
+from src.audit_helpers import log_safe
+from src.notification_wording import person_name
 from src.repositories import (
     RequiresPostgresBackend,
     agent_runs_repo,
@@ -253,6 +257,13 @@ class AgentResponseRequest(BaseModel):
     def _non_empty(cls, v: str) -> str:
         if not v or not v.strip():
             raise ValueError("input must be non-empty")
+        max_chars = chat_message_max_chars()
+        if len(v) > max_chars:
+            raise PydanticCustomError(
+                "message_too_long",
+                "Message exceeds {max_chars} characters; upload longer documents as files",
+                {"max_chars": max_chars},
+            )
         return v
 
 
@@ -313,6 +324,13 @@ def require_agent_runtime_principal(
     return AgentRuntimePrincipal(user=user, agent=agent)
 
 
+def refuse_paused_agent(agent: dict | None, caller_id: Any = None) -> None:
+    from app.auth.run_identity import agent_owner_paused
+
+    if agent_owner_paused(agent, caller_id):
+        raise HTTPException(status_code=403, detail={"code": "agent_owner_deactivated"})
+
+
 def _is_agent_not_found(exc: HTTPException) -> bool:
     return exc.status_code == 404 and isinstance(exc.detail, dict) and exc.detail.get("code") == "agent_not_found"
 
@@ -324,7 +342,9 @@ def require_agent_creation_principal(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> AgentRuntimePrincipal:
     try:
-        return require_agent_runtime_principal(slug, request, user, conn)
+        principal = require_agent_runtime_principal(slug, request, user, conn)
+        refuse_paused_agent(principal.agent, (principal.user or {}).get("id"))
+        return principal
     except HTTPException as exc:
         if (
             _is_agent_not_found(exc)
@@ -379,6 +399,11 @@ def require_agent_usage_principal(
         raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
 
     return AgentRuntimePrincipal(user=user, agent=agent)
+
+
+def _require_chat_access(user: dict) -> None:
+    if not can_access(user["id"], ResourceType.CHAT.value, "chat"):
+        raise HTTPException(status_code=403, detail={"code": "chat_access_denied"})
 
 
 def _job_payload_owner_id(job: dict) -> str | None:
@@ -462,6 +487,8 @@ def _serialize_error(raw_error: str | None) -> Any:
     parsed back out the same way. A malformed/truncated JSON body (should be
     unreachable — it's always this module's own `json.dumps` on the way in)
     falls back to the raw string rather than raising."""
+    if raw_error == "message_too_long":
+        return {"code": "message_too_long", "message": "message exceeds the current character limit"}
     if raw_error is not None and raw_error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):
         return {"code": "concurrency_cap", "message": raw_error[len(_CONCURRENCY_CAP_ERROR_PREFIX) :]}
     for prefix in (
@@ -516,6 +543,7 @@ async def create_agent_response(
     `app/api/query.py`). `client_ip`/`correlation_id`/`client_kind` are
     left to autofill (`src.audit_context`) — this is a plain HTTP handler.
     """
+    deny_in_artifact_conversation(request)
     user = principal.user
     mode = "job" if body.background else "sync"
     log_safe(
@@ -809,6 +837,10 @@ async def _create_agent_response_impl(
     if body.mandate is not None:
         _check_run_mandate(request, user, agent, body.mandate)
 
+    response_format = body.response_format
+    effective_input = body.input
+    if response_format is not None:
+        effective_input = f"{body.input}\n\n{schema_directive(response_format)}"
     raw_body = await request.body()
     request_hash = hashlib.sha256(raw_body).hexdigest()
     idem_key = request.headers.get("Idempotency-Key")
@@ -827,6 +859,10 @@ async def _create_agent_response_impl(
             # middleware always stamps fresh per request.
             return json.loads(existing["response_body"])
 
+    if len(effective_input) > chat_message_max_chars():
+        raise HTTPException(status_code=422, detail={"code": "message_too_long"})
+
+    if idem_key:
         # Reserve the key BEFORE doing any of the actual work below — closes
         # the double-execution race where two concurrent requests under the
         # same key both miss the `get()` above. A conflict here means
@@ -846,17 +882,6 @@ async def _create_agent_response_impl(
 
     timeout_s = _clamp_timeout(body.timeout_s)
     metadata = body.metadata or {}
-    response_format = body.response_format
-
-    # Prompt-steering (C12): when a schema is requested, append the
-    # directive to the INPUT actually sent to the model — there is no
-    # `send_user_message(response_format=...)` param on the chat runtime.
-    # `response_format` itself still rides along in job payloads below so
-    # the worker can validate the answer once the run completes; only the
-    # prompt TEXT needs the directive appended, not the schema dict itself.
-    effective_input = body.input
-    if response_format is not None:
-        effective_input = f"{body.input}\n\n{schema_directive(response_format)}"
 
     # NOTE: a reservation made above is deliberately left in place if
     # anything below raises (including a `ConcurrencyCapHit`-derived 429) —
@@ -981,6 +1006,12 @@ async def _create_agent_response_impl(
                 # envelope shape (every other error here uses `code`, not
                 # `chat.py`'s `kind`).
                 raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
+            except RuntimeError as exc:
+                if str(exc) != "message_too_long":
+                    raise
+                _abandon_run(run_id, "message_too_long", "message exceeds the current character limit")
+                _fulfil_idempotency(idem_key, user, agent, request_hash, {"detail": {"code": "message_too_long"}}, 422)
+                raise HTTPException(status_code=422, detail={"code": "message_too_long"}) from exc
 
             if refused is not None:
                 status_code = 409
@@ -1245,6 +1276,8 @@ def _durable_sync_response(
             detail={"code": "concurrency_cap", "hint": error[len(_CONCURRENCY_CAP_ERROR_PREFIX) :]},
         )
     serialized = _serialize_error(error)
+    if isinstance(serialized, dict) and serialized.get("code") == "message_too_long":
+        return 422, {"detail": {"code": "message_too_long"}}
     if isinstance(serialized, dict) and error.startswith(_MANDATE_REFUSED_ERROR_PREFIX):
         raise HTTPException(
             status_code=int(serialized.get("status") or 422),
@@ -2023,12 +2056,27 @@ async def acknowledge_agent_run(
     Does NOT change `status`: acknowledging is about the reader, not about
     rewriting what the run did, so a failed run stays failed and simply
     stops asking. Idempotent — a second call is not a second event.
+
+    Owner only: the owner's session or PAT, or this agent's own agent PAT. A
+    run asks its owner, so only its owner may say it has been seen; a grantee
+    who may RUN a shared agent, admin included, may not silence the owner's
+    notice. One they started themselves is `403 agent_run_acknowledge_owner_only`;
+    anyone else's run is a `404 run_not_found`.
     """
     row = _load_own_run(principal.agent, run_id)
+    if principal.agent.get("owner_user_id") != principal.user["id"]:
+        if row.get("triggered_by_user_id") != principal.user["id"]:
+            raise HTTPException(status_code=404, detail={"code": "run_not_found"})
+        raise HTTPException(status_code=403, detail={"code": "agent_run_acknowledge_owner_only"})
     repo = agent_runs_repo()
     repo.acknowledge(row["id"], principal.user["id"])
     if row.get("trigger_kind") == "schedule":
-        resolve_if_settled(row.get("trigger_ref"), principal.user["id"], "Dismissed")
+        resolve_if_settled(
+            row.get("trigger_ref"),
+            principal.user["id"],
+            f"Dismissed by {person_name(principal.user)}",
+            by_user_id=str(principal.user["id"]),
+        )
     acknowledged = _load_own_run(principal.agent, run_id)
     return _serialize_run(acknowledged, await _conversation_links(principal.user, [acknowledged]))
 
@@ -2392,7 +2440,9 @@ async def acknowledge_agent_run_attention(
     repo = agent_runs_repo()
     schedule_id = body.schedule_id if body else None
     acknowledged = repo.acknowledge_attention_for_owner(user["id"], user["id"], trigger_ref=schedule_id)
-    resolve_schedule_attention(schedule_id, "Dismissed", owner_id=user["id"])
+    resolve_schedule_attention(
+        schedule_id, f"Dismissed by {person_name(user)}", owner_id=user["id"], by_user_id=str(user["id"])
+    )
     return {"acknowledged": acknowledged, "count": repo.count_attention_for_owner(user["id"])}
 
 
@@ -2637,6 +2687,7 @@ async def list_agent_job_files(
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
 
     job = _owned_job_or_404(job_id, request, user)
+    _require_chat_access(user)
     chat_id = _job_session_id(job)
     if chat_id is None:
         return SessionFilesResponse(files=[], truncated=False)
@@ -2681,6 +2732,7 @@ async def download_agent_job_file(
         raise HTTPException(status_code=404, detail={"code": "job_not_found"})
 
     job = _owned_job_or_404(job_id, request, user)
+    _require_chat_access(user)
     rel = _validate_rel_path(path)
     chat_id = _job_session_id(job)
     if chat_id is None:
@@ -2750,6 +2802,7 @@ def _session_not_found() -> HTTPException:
 def _owned_chat_session_or_404(session_id: str, request: Request, user: dict, *, mint: bool = False) -> Any:
     if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("email"):
         raise _session_not_found()
+    _require_chat_access(user)
     try:
         validate_chat_session_id(session_id)
     except ValueError:

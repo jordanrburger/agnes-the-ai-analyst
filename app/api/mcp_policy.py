@@ -594,6 +594,20 @@ def user_may_use_tool(tool: Dict[str, Any], user_id: Optional[str]) -> bool:
     )
 
 
+def driver_may_use_tool(tool: Dict[str, Any], authority: CallerAuthority) -> bool:
+    return not authority.driven_by_non_owner or user_may_use_tool(tool, authority.driver_user_id)
+
+
+def enforce_driver_grant(tool: Dict[str, Any], authority: CallerAuthority) -> None:
+    if not authority.driven_by_non_owner:
+        return
+    if not driver_may_use_tool(tool, authority):
+        raise GrantDenied(f"no grant on tool {tool.get('tool_id')!r} for your groups")
+    from app.auth.access import _user_group_ids
+
+    check_mutating(tool, is_admin=False, group_ids=list(_user_group_ids(str(authority.driver_user_id))))
+
+
 class SignInUnavailable(GrantDenied):
     def __init__(self, source_label: str):
         super().__init__(
@@ -601,23 +615,38 @@ class SignInUnavailable(GrantDenied):
         )
 
 
+def credential_read_refusal(source: dict[str, Any]) -> str:
+    label = source.get("name") or source["id"]
+    return f"Could not check how {label} signs in for you right now. Try again in a moment."
+
+
 def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
     from src.agent_credentials import AgentCredentialUnavailable
 
     label = source.get("name") or source["id"]
     try:
-        user_id, uses_driver_login = sign_in_plan(source, authority)
+        user_id, _ = sign_in_plan(source, authority)
     except AgentCredentialUnavailable as exc:
         raise SignInUnavailable(label) from exc
     if not user_id:
         raise OwnerLoginNotLent(source_label=label, source_id=source["id"])
-    if uses_driver_login:
-        if not user_may_use_tool(tool, user_id):
-            raise GrantDenied(f"no grant on tool {tool.get('tool_id')!r} for your groups")
-        from app.auth.access import _user_group_ids
-
-        check_mutating(tool, is_admin=False, group_ids=list(_user_group_ids(user_id)))
+    enforce_driver_grant(tool, authority)
     return user_id
+
+
+def _read_or_refuse(source: dict[str, Any], read: Callable[[], Any]) -> Any:
+    from connectors.mcp.client import PerUserCredentialUnavailable
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        return read()
+    except RequiresPostgresBackend:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "per-user credential check failed for source %s — refusing the forward", source["id"], exc_info=True
+        )
+        raise PerUserCredentialUnavailable(source["id"]) from exc
 
 
 def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
@@ -713,7 +742,7 @@ def enforce_per_user_credential(
         if agent_mcp_credential(agent_id, source.get("id")):
             return
     if is_oauth:
-        if _oauth_credential_missing(source["id"], caller_user_id):
+        if _read_or_refuse(source, lambda: _oauth_credential_missing(source["id"], caller_user_id)):
             raise PerUserCredentialMissing(
                 source_label=source.get("name") or source["id"],
                 source_id=source["id"],
@@ -723,7 +752,7 @@ def enforce_per_user_credential(
 
     from src.repositories import per_user_secrets_repo
 
-    if not per_user_secrets_repo().get(source["id"], caller_user_id):
+    if not _read_or_refuse(source, lambda: per_user_secrets_repo().get(source["id"], caller_user_id)):
         raise PerUserCredentialMissing(
             source_label=source.get("name") or source["id"],
             source_id=source["id"],
@@ -831,6 +860,7 @@ def passthrough_forward_verdict(
     authority: CallerAuthority,
     agent_id: Optional[str],
 ) -> Optional[Refusal]:
+    from connectors.mcp.client import PerUserCredentialUnavailable
     from src.agent_credentials import AgentCredentialUnavailable
 
     if source is None:
@@ -848,14 +878,14 @@ def passthrough_forward_verdict(
     except SignInUnavailable as exc:
         return Refusal("sign_in_unavailable", exc)
     except MutatingNotAllowed as exc:
-        return Refusal("mutating_not_allowed", exc)
+        return Refusal("mutating_not_allowed_for_you", exc)
     except GrantDenied as exc:
         return Refusal("no_grant_for_you", exc)
     try:
         enforce_per_user_credential(source, forward_user_id, agent_id=agent_id)
     except PerUserCredentialMissing as exc:
         return Refusal("credential_missing", exc)
-    except AgentCredentialUnavailable as exc:
+    except (AgentCredentialUnavailable, PerUserCredentialUnavailable) as exc:
         return Refusal("sign_in_unavailable", exc)
     return None
 

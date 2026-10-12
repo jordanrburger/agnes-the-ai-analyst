@@ -19,7 +19,19 @@ reflect the state of the repo when they were written. For live docs, start at
   crontab. The feature shipped as a service; see
   [`../../dev_docs/telegram_bot.md`](../../dev_docs/telegram_bot.md).
 - **`pd-ps-comments.md`** — review notes on the corporate-memory v1 branch.
-  Accepted decisions live in [`../ADR-corporate-memory-v1.md`](../ADR-corporate-memory-v1.md).
+  Accepted decisions live in [`ADR-corporate-memory-v1.md`](ADR-corporate-memory-v1.md).
+- **`ADR-corporate-memory-v1.md`** — ADR for the corporate-memory v1
+  decisions (personal items as a privacy boundary, inline contradiction
+  detection, confidence scoring). Archived when the legacy `knowledge_items` store was removed in M7
+  part B (#3838); the rebuilt store is
+  [`../corporate-memory-v2.md`](../corporate-memory-v2.md).
+- **`corporate-memory-governance.md`** — governance design for the legacy
+  corporate memory (votes, Required items, `distribution_mode`, the review
+  queue). Archived with the legacy store in M7 part B (#3838).
+- **`corporate-memory-collector-README.md`** — the README of the legacy
+  corporate-memory services (the `CLAUDE.local.md` collector, confidence
+  scoring, governance, delivery), archived when the collector and the
+  transcript verification detector were removed (#3838).
 - **`security-audit-2026-04.md`** — point-in-time security audit snapshot.
   Findings addressed in later releases; see `CHANGELOG.md`.
 - **`testing/vm_test_plan.md`** — VM acceptance plan for the Flask/nginx-era

@@ -225,10 +225,11 @@ def test_voice_settings_show_extension_and_keep_it_across_disable(env):
     assert again["extension"] == extension and again["require_pin"] is False
 
 
-def test_switchboard_answers_with_a_silent_four_digit_gather(signed, registered):
+def test_switchboard_asks_for_the_code_at_once_inside_a_four_digit_gather(signed, registered):
     twiml = _dial(signed, _sid())
     assert '<Gather input="dtmf"' in twiml and 'numDigits="4"' in twiml and 'timeout="7"' in twiml
-    assert _gather(twiml) == ""
+    assert "Zadejte prosím čtyřmístný kód agenta." in _gather(twiml)
+    assert twiml.index("<Gather") < twiml.index("<Say")
     assert "/api/voice/twilio/extension?" in _action(twiml)
     assert "<Stream" not in twiml
 
@@ -258,6 +259,7 @@ def test_silence_gets_one_prompt_then_goodbye(signed, registered):
     first = _dial(signed, sid)
     prompted = _press(signed, first, sid, "")
     assert "Zadejte prosím čtyřmístný kód agenta." in _gather(prompted)
+    assert 'voice="Google.cs-CZ-Wavenet-B"' in prompted and '<prosody rate="90%">' in prompted
     ended = _press(signed, prompted, sid, "")
     assert "<Gather" not in ended and "<Hangup/>" in ended and "Na shledanou" in ended
 
@@ -272,6 +274,7 @@ def test_english_caller_hears_the_english_prompt(signed, env, pg_engine):  # noq
     sid = _sid()
     prompted = _press(signed, _dial(signed, sid, From=foreign), sid, "", From=foreign)
     assert "Please enter the agent's four-digit code." in prompted
+    assert 'voice="Polly.Joanna-Neural"' in prompted and '<prosody rate="90%">' in prompted
 
 
 def test_unknown_disabled_and_inaccessible_agents_sound_the_same(signed, registered):
@@ -380,14 +383,16 @@ def test_locked_agent_without_pin_tells_the_caller_to_set_one(signed, locked_age
     assert _row(sid)["end_reason"] == "pin_not_set"
 
 
-def test_locked_agent_asks_silently_then_connects_on_the_right_pin(signed, locked_agent):
+def test_locked_agent_asks_for_the_pin_at_once_then_connects_on_the_right_pin(signed, locked_agent):
     _set_pin("4826")
     sid = _sid()
     gather = _dial(signed, sid, To="+420228811899")
-    assert _gather(gather) == "" and 'finishOnKey="#"' in gather and "numDigits" not in gather
+    assert "Zadejte svůj osobní PIN a mřížku." in _gather(gather)
+    assert 'finishOnKey="#"' in gather and "numDigits" not in gather
     assert "/api/voice/twilio/pin?" in _action(gather)
     prompted = _press(signed, gather, sid, "", To="+420228811899")
     assert "Zadejte svůj osobní PIN a mřížku." in _gather(prompted)
+    assert 'voice="Google.cs-CZ-Wavenet-B"' in prompted
     connected = _press(signed, prompted, sid, "4826", To="+420228811899")
     assert "<Stream" in connected
     assert _row(sid)["agent_id"] == "agent-safe"

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Index, Integer, PrimaryKeyConstraint, String, Text, UniqueConstraint, text
+from sqlalchemy import JSON, Boolean, DateTime, Index, Integer, PrimaryKeyConstraint, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -30,10 +30,59 @@ class MemorySignal(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )
+    origin: Mapped[str] = mapped_column(String, nullable=False, server_default="session_analysis")
+    turn_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    capture_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    confirmed_by_user: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consumed_by_proposal_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    source_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    external_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    approved_upstream: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
-        UniqueConstraint(
-            "source", "thread_id", "signal_ordinal", "prompt_version", name="uq_memory_signals_conversation"
+        Index(
+            "uq_memory_signals_conversation",
+            "source",
+            "thread_id",
+            "signal_ordinal",
+            "prompt_version",
+            unique=True,
+            postgresql_where=text("origin = 'session_analysis'"),
+        ),
+        Index(
+            "uq_memory_signals_capture",
+            "source",
+            "thread_id",
+            "turn_id",
+            "capture_id",
+            unique=True,
+            postgresql_where=text("origin = 'explicit_capture'"),
+        ),
+        Index(
+            "uq_memory_signals_item_report",
+            "source",
+            "thread_id",
+            "capture_id",
+            unique=True,
+            postgresql_where=text("origin = 'item_report'"),
+        ),
+        Index(
+            "uq_memory_signals_external",
+            "source",
+            "source_ref",
+            "external_id",
+            unique=True,
+            postgresql_where=text("origin = 'external_kb'"),
+        ),
+        Index(
+            "idx_memory_signals_direct_unconsumed",
+            "created_at",
+            postgresql_where=text("origin <> 'session_analysis' AND consumed_at IS NULL"),
         ),
         Index("idx_memory_signals_kind_created", "signal_kind", "created_at"),
         Index("idx_memory_signals_conversation", "source", "thread_id"),
@@ -50,6 +99,7 @@ class MemorySignalCapture(Base):
     status: Mapped[str] = mapped_column(String, nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     knowledge_signals: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    consumed_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )

@@ -849,35 +849,89 @@ def test_get_job_concurrency_cap_error_is_structured(env, monkeypatch):
     assert failed_get.json()["error"] == {"code": "concurrency_cap", "message": "cap hit"}
 
 
-def test_agnes_agent_ask_names_a_failed_turns_engine_kind(capsys):
-    """`agnes agent ask` renders a failed background turn by the engine's own
-    kind (the job error's `code`), not a generic `error`."""
-    import pytest as _pytest
-    import typer
+def test_live_message_limit_lowered_during_sandbox_start_returns_422(env, monkeypatch, tmp_path):
+    import copy
 
-    from cli.commands.agent import _render_job_result
+    from app import instance_config
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, get_current_chat_manager, set_current_chat_manager
+    from app.chat.persistence import ChatRepository
+    from app.chat.workdir import WorkdirManager
+    from src.db import get_system_db
+    from tests.chat_fakes import FakeProvider
 
-    job = {"status": "failed", "error": {"code": "run_budget_exhausted", "message": "budget spent"}}
-    with _pytest.raises(typer.Exit):
-        _render_job_result(job, as_json=False)
-    assert "Job failed: run_budget_exhausted: budget spent" in capsys.readouterr().err
+    settings = copy.deepcopy(instance_config.load_instance_config())
+    settings.setdefault("chat", {})["max_message_chars"] = 10
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
+    repo = ChatRepository(get_system_db())
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("instructions")
 
+    class LimitChangingProvider(FakeProvider):
+        async def spawn(self, *, workdir, env, argv):
+            settings["chat"]["max_message_chars"] = 5
+            return await super().spawn(workdir=workdir, env=env, argv=argv)
 
-def test_mcp_error_helper_keeps_a_structured_refusal_message():
-    import httpx
-    import pytest
-
-    from app.api.mcp.foundation_tools import _raise_for_status_with_detail
-
-    request = httpx.Request("GET", "http://x/api/v1/agents")
-    response = httpx.Response(
-        403,
-        json={
-            "detail": {"code": "sandbox_credential_not_allowed", "message": "Ask the person to do it in the web UI."}
-        },
-        request=request,
+    provider = LimitChangingProvider()
+    workdir = WorkdirManager(
+        data_dir=tmp_path / "workdir",
+        repo=repo,
+        bundled_template_dir=bundled,
+        server_url="https://example.invalid",
+        agnes_version="0.1.0",
+        get_marketplace_sha=lambda: "sha",
+        get_template_status=lambda: None,
     )
-    with pytest.raises(httpx.HTTPStatusError) as exc:
-        _raise_for_status_with_detail(response)
-    assert "sandbox_credential_not_allowed" in str(exc.value)
-    assert "web UI" in str(exc.value)
+    manager = ChatManager(
+        provider=provider, workdir_mgr=workdir, repo=repo, config=ChatConfig(enabled=True, provider="docker")
+    )
+    previous = get_current_chat_manager()
+    set_current_chat_manager(manager)
+    try:
+        response = env["client"].post(
+            "/api/v1/agents/support-bot/responses",
+            json={"input": "123456"},
+            headers=_auth(env["owner_token"]),
+        )
+    finally:
+        set_current_chat_manager(previous)
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "message_too_long"
+    assert provider.spawned
+    for session in repo.list_sessions(user_email="owner@test.com", include_archived=True):
+        assert not any(message.role == "user" for message in repo.list_messages(session.id))
+
+
+def test_effective_input_refusal_does_not_reserve_idempotency_key(env, monkeypatch):
+    import copy
+
+    from app import instance_config
+    from src.repositories import idempotency_repo
+
+    settings = copy.deepcopy(instance_config.load_instance_config())
+    settings.setdefault("chat", {})["max_message_chars"] = 5
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
+    response = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "hello", "response_format": {"type": "object", "properties": {"answer": {"type": "string"}}}},
+        headers={**_auth(env["owner_token"]), "Idempotency-Key": "oversized-schema"},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "message_too_long"
+    assert idempotency_repo().get("oversized-schema", "owner1", env["agent_id"]) is None
+
+
+def test_background_message_limit_errors_use_structured_422():
+    import json
+
+    from fastapi import Response
+
+    from app.api.agent_runtime import _durable_sync_response, _serialize_error
+    from app.worker.kinds import TURN_FAILED_ERROR_PREFIX
+
+    for error in ("message_too_long", TURN_FAILED_ERROR_PREFIX + json.dumps({"code": "message_too_long"})):
+        assert _serialize_error(error)["code"] == "message_too_long"
+        status, body = _durable_sync_response({"status": "failed", "error": error}, {}, "request", None, Response())
+        assert status == 422
+        assert body["detail"]["code"] == "message_too_long"

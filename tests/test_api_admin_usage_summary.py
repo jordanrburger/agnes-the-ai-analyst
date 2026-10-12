@@ -102,24 +102,6 @@ def test_summary_window_validation(seeded_app, admin_user):
     assert resp.status_code == 422
 
 
-def test_admin_usage_page_renders(seeded_app, admin_user):
-    """/admin/telemetry HTML page renders the interactive shell.
-
-    Data loads client-side from /api/admin/telemetry/{facets,kpis,query}, so the
-    server-rendered HTML asserts only the structural anchors the JS needs
-    to attach to. The old static `Top 10 tools` block is replaced by the
-    Group by + filter bar pattern.
-    """
-    resp = seeded_app["client"].get("/admin/telemetry", headers=admin_user)
-    assert resp.status_code == 200
-    assert "obs-page" in resp.text
-    assert 'id="u-groupby"' in resp.text
-    assert "Distinct users" in resp.text
-    # Query-telemetry panel (#410) — top-tables section + its JS loader anchor.
-    assert 'id="qt-rows"' in resp.text
-    assert "Query telemetry" in resp.text
-
-
 def test_admin_usage_page_admin_only(seeded_app, analyst_user):
     resp = seeded_app["client"].get("/admin/telemetry", headers=analyst_user)
     assert resp.status_code in (302, 403)

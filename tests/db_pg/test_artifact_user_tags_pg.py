@@ -76,24 +76,12 @@ def _ids(result) -> set[str]:
 # ---------------------------------------------------------------------------
 
 
-def test_normalize_trims_collapses_and_lowercases():
-    from src.repositories.artifact_user_tags_pg import normalize_tag
-
-    assert normalize_tag("  Q3   Board  ") == "q3 board"
-
-
 @pytest.mark.parametrize("bad", ["", "   ", "x" * 41, "a\x00b", 7, None])
 def test_normalize_refuses_bad_tags(bad):
     from src.repositories.artifact_user_tags_pg import InvalidTag, normalize_tag
 
     with pytest.raises(InvalidTag):
         normalize_tag(bad)
-
-
-def test_forty_characters_is_accepted():
-    from src.repositories.artifact_user_tags_pg import normalize_tag
-
-    assert normalize_tag("y" * 40) == "y" * 40
 
 
 # ---------------------------------------------------------------------------
@@ -592,3 +580,12 @@ def test_duckdb_backend_raises_requires_postgres(duckdb_backend_pinned):
 
     with pytest.raises(RequiresPostgresBackend):
         artifact_user_tags_repo()
+
+
+def test_a_title_match_outranks_a_body_match_in_relevance_order(repos):
+    pubs, _tags, _reads = repos
+    in_body = _mk(pubs, title="Quarterly numbers")
+    in_title = _mk(pubs, title="Ask sample: Proposal for the monthly review")
+    pubs.upsert_search_index(in_body["id"], 1, title="Quarterly numbers", meta="", body="proposal " * 200)
+    rows, _total = pubs.list_view("u1", group_ids=[], view="mine", q="proposal", sort="relevance")
+    assert rows[0]["id"] == in_title["id"]

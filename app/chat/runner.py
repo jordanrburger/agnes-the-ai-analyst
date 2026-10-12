@@ -313,12 +313,16 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_read",
         "artifact_reads",
         "artifact_share_get",
+        "artifact_starter_get",
         "artifact_tag_list",
         "artifact_versions",
         "artifact_watch_channel_list",
         "artifact_watch_list",
         "artifact_webhook_list",
         "catalog",
+        "certified_queries_list",
+        "certified_query_get",
+        "certification_request_suggest",
         "chat_skills",
         "chat_suggestions",
         "collection_file_read",
@@ -390,6 +394,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_reconciliation",
         "wallet_spend_trend",
         "wallet_my_purchases",
+        "wallet_funding",
         "wallet_status",
         "wallet_top_spend",
         "whoami",
@@ -994,21 +999,6 @@ class _ApprovalCopy:
 
 
 def _action_copy(advice: str) -> _ApprovalCopy:
-    """Copy for a class that gates an ACTION — a command, an MCP tool, an
-    unclassified builtin.
-
-    The three share every string but the closing advice, which is the only
-    thing that differs between "run this command yourself" and "do this in
-    a session you can answer from". Reproduced byte-for-byte from the four
-    outcome branches these templates replaced, and pinned there by
-    ``tests/test_chat_approval_gate.py::test_action_copy_is_unchanged``.
-
-    The timeout wording says "stop", not "carry on", deliberately: the
-    request was never seen, so the tool did not run and nothing downstream
-    of it can be assumed. Without it the model read a bare "timed out" as
-    a transient failure and either retried the same call on its next cycle
-    or proceeded as though the action had happened.
-    """
     return _ApprovalCopy(
         denied="The user denied this action: {reason}",
         timeout=(
@@ -2608,6 +2598,7 @@ def _wallet_body_for_model(raw: str | None) -> dict:
 def present_purchase(status: int | None, data: dict, idempotency_key: str) -> dict:
     if status != 200:
         return {**wallet_error(status, data), "idempotency_key": idempotency_key}
+    funding = {"funding": data["funding"]} if data.get("funding") else {}
     if data.get("quoted"):
         return {
             "quoted": True,
@@ -2619,6 +2610,7 @@ def present_purchase(status: int | None, data: dict, idempotency_key: str) -> di
             "asset": data.get("asset"),
             "resource": data.get("resource"),
             "idempotency_key": idempotency_key,
+            **funding,
         }
     delivered = bool(data.get("delivered"))
     out = {
@@ -2632,6 +2624,7 @@ def present_purchase(status: int | None, data: dict, idempotency_key: str) -> di
         "headers": data.get("headers") or {},
         "truncated": bool(data.get("truncated")),
         "idempotency_key": idempotency_key,
+        **funding,
         **_wallet_body_for_model(data.get("body_base64")),
     }
     refusal = data.get("refusal")

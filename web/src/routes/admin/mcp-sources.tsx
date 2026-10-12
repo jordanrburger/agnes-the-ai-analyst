@@ -117,7 +117,7 @@ function MCPSourcesRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: 'Agent Experience',
+        eyebrow: 'Agent experience',
         title: 'MCP sources',
         subtitle: SUBTITLE_PREFIX + brand + SUBTITLE_SUFFIX,
       }}

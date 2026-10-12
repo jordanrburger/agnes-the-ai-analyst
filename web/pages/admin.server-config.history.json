@@ -1,0 +1,17 @@
+{
+  "path": "/admin/server-config/history",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Server config history",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

@@ -502,24 +502,12 @@ def _memory_domain_curation_blocks() -> list[Block]:
 
 
 def _memory_item_blocks() -> list[Block]:
-    """Project ``knowledge_items`` into the (block → items) shape for the
-    rare per-item grant override.
+    """Project the active ``memory_items`` into the (block → items) shape for
+    a per-group grant on a single memory item. Empty while corporate memory
+    is off or on the DuckDB backend."""
+    from src.corporate_memory.domain_items import active_items
 
-    Default Required tier for a memory item is driven by
-    ``knowledge_items.is_required`` (the global flag). This resource type
-    exists for the per-group override: a group can be granted MEMORY_ITEM
-    on a specific item with ``requirement='required'`` (force-include) or
-    ``'available'`` (force-exclude — counter-acts the global flag for that
-    group). Surfaced as a flat list of approved or pending non-personal
-    items so admins can pick.
-    """
-    from src.repositories import knowledge_repo
-
-    rows = knowledge_repo().list_items(
-        statuses=["approved", "pending"],
-        exclude_personal=True,
-        limit=1000,
-    )
+    rows = active_items()
     if not rows:
         return []
     rows = sorted(rows, key=lambda r: r.get("title") or r["id"])
@@ -839,10 +827,7 @@ def _agent_blocks() -> list[Block]:
 
     Agents are assistants a user composes in the Agent builder (v103). One
     synthetic block ``"Agents"`` holds all live (non-soft-deleted) agents; the
-    ``resource_id`` is ``agents.id``. Unlike most resource types, agent grants
-    are usually written by the OWNER through the Library's Share action rather
-    than by an admin here — this projection exists so an admin can still see
-    and correct them.
+    ``resource_id`` is ``agents.id``.
     """
     from src.repositories import agents_repo
 
@@ -1430,8 +1415,9 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         display_name="Agents",
         description=(
             "An assistant composed in the Agent builder. Grant a group access "
-            "so its members can use the agent. Owners normally write these "
-            "grants themselves via the Library's Share action."
+            "so its members can use the agent, on its owner's access. Owners "
+            "share their own agents from the Agents page; each new group waits "
+            "for an admin's approval on Content → Agents."
         ),
         id_format="<agent_id>",
         list_blocks=_agent_blocks,

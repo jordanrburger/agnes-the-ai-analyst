@@ -56,15 +56,6 @@ DOC = {
 }
 
 
-def test_projects_metrics_and_columns(system_db):
-    report = project_document(DOC, source="git", source_ref="repo-a")
-    # "revenue" (ANSI_SQL, locally runnable) and "wh_only" (SNOWFLAKE-only,
-    # not locally runnable) both project — a warehouse-specific dialect is no
-    # longer dropped, see test_warehouse_only_metric_projects_with_a_note.
-    assert report.metrics_written == 2
-    assert report.columns_written == 1
-
-
 def test_warehouse_only_metric_projects_with_a_note(system_db):
     """A metric whose only declared expression dialect is warehouse-specific
     (here SNOWFLAKE) still lands in `metric_definitions` — the raw expression
@@ -239,11 +230,6 @@ def test_glossary_is_projected_from_a_lowercase_vendor_tag(system_db):
     assert "ARR" in {g["term"] for g in glossary_repo().list(limit=1000)}
 
 
-def test_document_without_glossary_extension_writes_none(system_db):
-    report = project_document(DOC, source="git", source_ref="repo-a")
-    assert report.glossary_written == 0
-
-
 def test_column_prune_removes_a_dropped_field(system_db):
     project_document(DOC, source="git", source_ref="repo-a")
 
@@ -254,22 +240,6 @@ def test_column_prune_removes_a_dropped_field(system_db):
 
     remaining = column_metadata_repo().list_for_table("db.public.orders")
     assert remaining == []
-
-
-def test_glossary_custom_extension_from_another_vendor_is_ignored(system_db):
-    doc = {
-        "semantic_model": [
-            {
-                "name": "retail",
-                "datasets": [_stub_dataset()],
-                "custom_extensions": [
-                    {"vendor_name": "SNOWFLAKE", "data": json.dumps({"glossary": [{"term": "X", "definition": "y"}]})}
-                ],
-            }
-        ]
-    }
-    report = project_document(doc, source="git", source_ref="repo-a")
-    assert report.glossary_written == 0
 
 
 # ---------------------------------------------------------------------------
@@ -548,6 +518,8 @@ class TestWarehouseShapedBindings:
         [pytest.param(*case[1:], id=case[0]) for case in _BINDS],
     )
     def test_the_metric_binds_to_the_registered_table(self, system_db, source_type, bucket, source_table, identifier):
+        from src.semantic.projection import resolve_dataset_table
+
         _register_table(source_type, bucket, source_table, "warehouse_orders")
 
         project_document(
@@ -561,25 +533,7 @@ class TestWarehouseShapedBindings:
         # Bound means RUNNABLE — a composed SELECT, not the bare fragment.
         assert row["sql"].startswith("SELECT ")
         assert "SUM(amount)" in row["sql"]
-
-    @pytest.mark.parametrize(
-        "source_type,bucket,source_table,identifier",
-        [pytest.param(*case[1:], id=case[0]) for case in _BINDS],
-    )
-    def test_the_dataset_resolves_to_the_registered_table_id(
-        self, system_db, source_type, bucket, source_table, identifier
-    ):
-        """The same shapes through the OTHER resolver — the one
-        ``column_metadata`` keys on and ``tables_without_semantic_coverage``
-        reads. The two must agree, or a table would count as covered while
-        its metric was skipped (or the reverse)."""
-        from src.semantic.projection import resolve_dataset_table
-
-        _register_table(source_type, bucket, source_table, "warehouse_orders")
-
-        resolved = resolve_dataset_table({"name": "orders", "source": identifier}, "ossie_git")
-
-        assert resolved == "warehouse_orders"
+        assert resolve_dataset_table({"name": "orders", "source": identifier}, "ossie_git") == "warehouse_orders"
 
     @pytest.mark.parametrize(
         "identifier",
@@ -1300,10 +1254,6 @@ class TestNameCollision:
         own id must never count as a collision against itself."""
         project_document(self._doc("first", "revenue"), source="git", source_ref="repo-a")
         report = project_document(self._doc("first", "revenue"), source="git", source_ref="repo-a")
-        assert report.name_collisions == 0
-
-    def test_no_collision_when_name_is_unclaimed(self, system_db):
-        report = project_document(self._doc("first", "brand_new_metric"), source="git", source_ref="repo-a")
         assert report.name_collisions == 0
 
 

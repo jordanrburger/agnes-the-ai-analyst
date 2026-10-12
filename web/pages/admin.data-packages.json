@@ -1,0 +1,23 @@
+{
+  "path": "/admin/data-packages",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Data Packages",
+    "chrome": "admin",
+    "admin": true,
+    "legacy": false,
+    "section_tabs": true,
+    "stylesheets": [
+      "css/filter_toolbar.css",
+      "css/catalog_card.css",
+      "css/admin_data_packages.css"
+    ]
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

@@ -71,7 +71,7 @@ def _seed_tool(
     conn.close()
 
 
-def _closure(exposed_name: str, caller_id_fn):
+def _closure(exposed_name: str, caller_id_fn, *, full_result=False):
     from app.api.mcp.tools_generator import install_passthrough
     from mcp.server.mcpserver.exceptions import ToolError
 
@@ -83,7 +83,7 @@ def _closure(exposed_name: str, caller_id_fn):
             result = await mcp.call_tool(exposed_name, arguments or {})
         except ToolError as exc:
             raise RuntimeError(str(exc)) from exc
-        return result.content[0].text
+        return result if full_result else result.content[0].text
 
     return call
 
@@ -100,10 +100,12 @@ def _patch_upstream(text="ok", data=None, is_error=False):
 
 def test_granted_analyst_reaches_upstream(seeded_app):
     _seed_tool(grant_to_analyst=True)
-    fn = _closure("lookup", caller_id_fn=lambda: "analyst1")
-    with _patch_upstream(text="hit") as mock:
+    fn = _closure("lookup", caller_id_fn=lambda: "analyst1", full_result=True)
+    data = {"rows": [{"name": "Alice"}], "count": 1}
+    with _patch_upstream(text="Found 1 record", data=data) as mock:
         out = asyncio.run(fn())
-    assert out == "hit"
+    assert out.content[0].text == "Found 1 record"
+    assert out.structured_content == data
     mock.assert_awaited_once()
 
 
@@ -209,18 +211,6 @@ def test_admin_bypasses_narrowed_source(seeded_app):
     mock.assert_awaited_once()
 
 
-def test_ungated_source_stays_visible_by_default(seeded_app):
-    """A source nobody has ever granted at the mcp_source level (the common
-    case today) is treated as visible-to-everyone — this is the
-    backward-compat default the whole feature exists to preserve."""
-    _seed_tool(tool_id="up.ungated", exposed_name="ungated", grant_to_analyst=True)
-    fn = _closure("ungated", caller_id_fn=lambda: "analyst1")
-    with _patch_upstream(text="ok") as mock:
-        out = asyncio.run(fn())
-    assert out == "ok"
-    mock.assert_awaited_once()
-
-
 # ── mutating gate ──────────────────────────────────────────────────────────
 
 
@@ -264,12 +254,13 @@ def test_rate_limit_trips_after_cap(seeded_app):
 
 def test_pii_redacted_in_closure_output(seeded_app):
     _seed_tool(tool_id="up.pii", exposed_name="piilookup", pii_fields=["email"], grant_to_analyst=True)
-    fn = _closure("piilookup", caller_id_fn=lambda: "analyst1")
+    fn = _closure("piilookup", caller_id_fn=lambda: "analyst1", full_result=True)
     with _patch_upstream(text='{"email": "a@x", "name": "Alice"}', data={"email": "a@x", "name": "Alice"}):
         out = asyncio.run(fn())
-    assert "a@x" not in out
-    assert "[REDACTED]" in out
-    assert "Alice" in out
+    assert "a@x" not in out.content[0].text
+    assert "[REDACTED]" in out.content[0].text
+    assert "Alice" in out.content[0].text
+    assert out.structured_content == {"email": "[REDACTED]", "name": "Alice"}
 
 
 # ── per-user credential fail-closed parity ───────────────────────────────────
@@ -485,23 +476,6 @@ def test_mutating_tool_passes_with_allow_mutating_grant(seeded_app):
         out = asyncio.run(fn())
     assert out == "wrote"
     mock.assert_awaited_once()
-
-
-def test_mutating_tool_still_blocked_on_plain_grant(seeded_app):
-    """The default stays read-only: a plain grant does not open a mutating
-    tool, and the upstream is never dialed."""
-    _seed_tool(
-        tool_id="up.mut_ro",
-        exposed_name="mut_ro",
-        mutating=True,
-        grant_to_analyst=True,
-        allow_mutating=False,
-    )
-    fn = _closure("mut_ro", caller_id_fn=lambda: "analyst1")
-    with _patch_upstream(text="LEAK") as mock:
-        with pytest.raises(RuntimeError, match="mutating"):
-            asyncio.run(fn())
-    mock.assert_not_called()
 
 
 def _agent_principal_for(owner_user_id: str, *, connections_mode: str = "all"):

@@ -22,7 +22,7 @@ The practical consequences:
 - **Grants are deterministic and flat.** No nesting, no inheritance, no negative grants. A user's access is the union over their groups — there is no way to express "everything in this package except one table". Split the package instead.
 - **Grants are table-level.** A group either can or cannot see a whole registered table — there is no row- or column-grain grant in this model. The internal `agnes_sessions` / `agnes_telemetry` / `agnes_audit` tables additionally carry a hard-coded per-row filter, applied at query time on top of whatever the grant said (`connectors/internal/access.py`); that mechanism is specific to those tables, not a general primitive. Reaching those tables at all is an ordinary Data-Package grant — see [Internal usage tables](#internal-usage-tables-the-agnes-usage-package).
 
-To limit what an *agent* can reach, use agent scopes (an agent's effective authority is owner grants ∩ agent scope, enforced live at every brokered request) — but the same boundary applies underneath: the agent inherits whatever the connection's upstream principal can see.
+To limit what an *agent* can reach, use agent scopes (an agent's effective authority is owner grants ∩ agent scope, and additionally ∩ the caller's own grants when someone other than the owner runs it, enforced live at every brokered request) — but the same boundary applies underneath: the agent inherits whatever the connection's upstream principal can see.
 
 ### Table grants: agent-scope and co-session ceilings
 
@@ -43,12 +43,27 @@ true with the one-agent-model change (`docs/superpowers/plans/
 2026-08-26-one-agent-model.md`), and the claim outlived it.
 
 What is true: the data axis resolves to `raw TABLE grants ∪ tables in the
-identity's data packages` (`src/agent_scope_intersection.py`
-`_owner_ids_for_type`, the `base | _package_table_ids(pkgs)` branch). A
-declared `data_package` scope row stands for its member tables and is
-expanded LIVE per request, so a package edit reaches every agent scoped to
-it without a re-save. The `/agents` builder only ever declares packages,
-memory domains and collections — never bare table ids.
+identity's data packages ∪ tables derived from the collections the identity
+holds ∪ tables owned by the data apps the identity owns`
+(`src/agent_scope_intersection.py::identity_ids_for_type`). The last two are
+the same two extra paths `src/rbac.py::can_access_table` opens for a person
+reading directly: a collection-derived table (`source_type='collection'`) for
+anyone who holds its collection through a group grant or as its creator, and
+an app-owned table (`source_type='data_app'`) for the app's owner only. Like
+the rest of the axis they are god-mode-free: an admin identity contributes the
+collections and apps it holds, never every one. The same reach measures the
+agent's owner, each `granted_by` granter, a non-owner caller
+(`resolve_caller_authority`) and both sides of a data-app viewer
+(`src/grant_intersection.py::compute_viewer_intersection`), so no one reaches
+a table through an agent or an app that they could not read directly.
+
+A declared `data_package` scope row stands for its member tables, and a
+declared `collection` row stands for the tables derived from it, both expanded
+LIVE per request, so a package edit or a new upload reaches every agent scoped
+to it without a re-save. A declared row only counts when the agent resolves it
+(its granter holds it, or an admin granted it). The `/agents` builder only ever
+declares packages, memory domains and collections — never bare table ids — so
+an app-owned table reaches a `'selected'` agent only through a package.
 
 Practical consequence, restated: putting a table in a Data Package the
 owner holds is normally sufficient for a scoped agent to reach it. A direct
@@ -516,6 +531,8 @@ A group is one object with two sides — an audience, and a bundle of what that 
   - **Who it reaches** — a member count stated as its consequence, avatars, and one search box that both adds someone and answers "is Maria in this group?". **Show all N** expands the full roster with each member's source (`added by admin` / `synced from Google` / `system-managed`) and a Remove button on admin-added rows only.
   - **What it can use** — the grant matrix, by resource type, with a filter matching name, `resource_id`, block, category and description. Backed by `/api/admin/access-overview` + `/api/admin/grants`.
 
+**Waiting shares.** An agent share an owner asked for is not a grant until an admin approves it, so Access shows it separately: a "N waiting" chip on the group row, a "Waiting for approval" section first in the opened group, and the same rows under the agent in the By resource view. **Review →** opens the Requests tab's review panel in a drawer; the drawer closes after a decision and Access updates in place. Requests for deleted agents or for a group that already holds the agent are not listed, and a group whose only entry is a waiting share stays in the list while the Agent kind filter is on. Postgres backend only.
+
 The second lens, **Simulate a person** (`/admin/access?lens=simulate`), walks one person's membership → grant → tier and names what is *not* shared with them.
 
 #### View a page as them (read-only)
@@ -737,7 +754,7 @@ Schema v49 (unified Browse + My Stack for Data Packages and Memory):
 - `resource_grants` gains a `requirement VARCHAR DEFAULT 'available'` column. Enum: `'available'` | `'required'`. Applies to `data_package`, `memory_domain`, and `memory_item` grants. Per-group decision: same resource can be Required for Sales but Available for Engineering without duplicating the resource itself.
 - New resource types in `app.resource_types.ResourceType`:
   - `DATA_PACKAGE` — admin-curated bundle of tables (`data_packages` table; M:N to `table_registry` via `data_package_tables`). At v49 the effective `TABLE` set for a user was `(direct TABLE grants) ∪ (tables in DATA_PACKAGE grants the user has)`. This was later hardened: analyst table visibility now flows through Data Packages **only** (`src/rbac.py::can_access_table` / `get_accessible_tables`) — a direct `TABLE` grant no longer contributes to it at all. See [Table grants: agent-scope and co-session ceilings](#table-grants-agent-scope-and-co-session-ceilings) for what a direct `TABLE` grant is still for.
-  - `MEMORY_ITEM` — per-group item-level Required override. Default for an item comes from `knowledge_items.is_required` flag; a `MEMORY_ITEM` grant flips that for the specified group.
+  - `MEMORY_ITEM` — a per-group grant on a single memory item (since M7 part B, #3838, it references `memory_items`; its picker lists the active items). It was introduced as the per-group override of the legacy `knowledge_items.is_required` flag; that flag and the store are gone, and corporate memory delivery (`src/corporate_memory/delivery.py`) does not read `MEMORY_ITEM` grants — an item reaches a person through its audience and its memory domains only.
 - `MEMORY_DOMAIN` grants migrated from slug strings to `memory_domains.id` references. Orphan grants (pointing at non-existent domains) preserved for admin cleanup.
 - Marketplace plugins: v49 originally left them out (`marketplace_plugins.is_system` was the only mandatory path), but the tier now applies to `marketplace_plugin` grants too — `resolve_user_marketplace` serves `granted ∩ (subscribed ∪ required)`, so a required grant puts the plugin in every group member's served set without a subscription row (unsubscribe/uninstall return 409). There is no longer a second mandatory path: `marketplace_plugins.is_system` was the *global* (all-users) flag beside this *group-scoped* tier, and since `0098` "all users" is the same tier at `scope='everyone'`. The column survives, dead and unread, until the contract half of the expand/contract pair drops it in a later release.
 

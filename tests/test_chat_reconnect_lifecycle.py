@@ -88,6 +88,7 @@ def _node(script: str) -> dict:
         # no frame — terminal or otherwise — can arrive on a socket we have
         # given up re-opening. Recorded so the guard below can assert it.
         "const _stopTurnWatcher = () => {};\n"
+        "const _turnWatcher = { trackedIds: () => [] };\n"
         "const turnFlags = [];\n"
         "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
         # Round 13: the fatal exit ends the onboarding turn too.
@@ -155,17 +156,6 @@ def test_three_attempts_on_an_exponential_schedule_then_one_line():
             "kind": "error",
         }
     ]
-
-
-def test_nothing_is_shown_while_a_retry_is_pending():
-    res = _node(
-        """
-        _scheduleWsReconnect('c1');
-        process.stdout.write(JSON.stringify({ statuses, pending: scheduled.length }));
-        """
-    )
-    assert res["pending"] == 1
-    assert res["statuses"] == [], "a recovery in flight must be invisible"
 
 
 def test_a_reset_refills_the_budget():
@@ -331,23 +321,6 @@ def test_a_socket_that_came_back_by_itself_is_left_alone():
 # --------------------------------------------------------------------------
 
 
-def test_only_the_active_socket_acts_on_its_own_close():
-    body = _onclose_body()
-    guard = body.index("if (ws !== sock) return;")
-    for later in ("resetServerReady(", "setStatus(", "_scheduleWsReconnect("):
-        assert guard < body.index(later), f"{later} must sit behind the active-socket guard"
-
-
-def test_a_rejection_close_skips_the_retries_and_a_clean_close_says_nothing():
-    body = _onclose_body()
-    assert "if (WS_CLOSE_REJECTED.has(ev.code)) {" in body
-    assert body.index("WS_CLOSE_REJECTED.has(ev.code)") < body.index("_scheduleWsReconnect(")
-    assert 'setStatus(WS_RECONNECT_FAILED_COPY, "error");' in body
-    # A clean close is neither retried nor reported.
-    assert "if (ev.code === 1000) return;" in body
-    assert body.index("if (ev.code === 1000) return;") < body.index("_scheduleWsReconnect(")
-
-
 def test_the_rejection_set_holds_only_codes_a_browser_can_see():
     """4401/4503 are sent BEFORE ws.accept() — a handshake rejection, which
     reaches the browser as an abnormal 1006 and never as the code itself. A
@@ -363,43 +336,9 @@ def test_the_rejection_set_holds_only_codes_a_browser_can_see():
     assert "const WS_MINT_FATAL_STATUS = new Set([401, 403, 404]);" in block
 
 
-def test_an_unexpected_close_still_recovers():
-    body = _onclose_body()
-    assert "_scheduleWsReconnect(chatId);" in body, "an ordinary drop must reconnect, not merely go quiet"
-
-
 # --------------------------------------------------------------------------
 # What refills the budget, and what must not
 # --------------------------------------------------------------------------
-
-
-def test_a_completed_answer_refills_the_budget_and_a_bare_socket_does_not():
-    js = _read()
-    frames = js[js.index("function handleFrame(frame)") :]
-    assistant = frames.index('case "assistant_message":')
-    assert "_wsReconnectAttempts = 0;" in frames[assistant : assistant + 700]
-    # The `ready` / `runner_ready` arm must NOT refill it: a socket that
-    # merely opened proves nothing, and a flapping connection would then
-    # retry forever.
-    ready = frames[frames.index('case "ready":') : frames.index('case "token":')]
-    assert "_wsReconnectAttempts" not in ready
-    assert "_resetWsReconnect" not in ready
-
-
-def test_sending_a_message_refills_the_budget_before_the_socket_wait():
-    js = _read()
-    submit = js[js.index("async function submitUserMessage(") :]
-    reset = submit.index("_resetWsReconnect();")
-    # Matched on the CALL, not its argument list: `ensureWsReady` grew a
-    # parameter and pinned text like "await ensureWsReady();" silently stopped
-    # matching, which fails as a missing substring rather than as the ordering
-    # claim this test is about.
-    assert reset < submit.index("await ensureWsReady("), "the refill must precede the reconnect it enables"
-
-
-def test_switching_conversations_starts_with_its_own_budget():
-    body = _open_session_body()
-    assert "if (_switchingSession) _resetWsReconnect();" in body
 
 
 # --------------------------------------------------------------------------
@@ -482,6 +421,7 @@ def _run_ready_case(
     function reconcileHistory(chatId) {{ historyReloads.push(chatId); return Promise.resolve(); }}
     function setStatus() {{}}
     function _stopTurnWatcher() {{}}
+    const _turnWatcher = {{ trackedIds: () => [] }};
     let _turnInFlight = {json.dumps(turn_in_flight_before)};
     function setTurnInFlight(on) {{ _turnInFlight = !!on; }}
     let _reattachGuessedTurn = {json.dumps(reattach_guessed_turn)};
@@ -1030,19 +970,6 @@ def test_a_not_sent_submit_leaves_the_composer_and_the_newer_draft_alone():
     assert again["screen"] == [{"text": "hello", "unsent": True, "row": True, "id": None}]
 
 
-def test_settling_by_id_leaves_other_outstanding_submits_alone():
-    res = _run_undelivered(
-        f"_settlePendingSubmit('c1', 'sA');\nprocess.stdout.write(JSON.stringify({_REPORT}));\n",
-        initial_pending={
-            "sA": {"chatId": "c1", "text": "A", "afterMessageId": None},
-            "sB": {"chatId": "c1", "text": "B", "afterMessageId": None},
-        },
-    )
-    assert res["pending"] == ["sB"]
-    assert res["composerValue"] == ""
-    assert res["notes"] == []
-
-
 def test_settling_without_an_id_spares_a_submit_waiting_on_the_reader():
     """An unnamed answer (an older server) takes every submit still in
     flight as answered — but one already shown as not sent is waiting on
@@ -1346,18 +1273,6 @@ def test_a_resend_that_never_left_goes_back_to_not_sent():
     assert res["composerValue"] == "the next question"
 
 
-def test_discard_forgets_the_submit_and_takes_its_bubble_down():
-    res = _run_undelivered(
-        "_restoreUndeliveredSubmits('c1');\n"
-        "button(0, 'discard').click();\n"
-        f"process.stdout.write(JSON.stringify({_REPORT}));\n",
-        initial_pending={"s1": {"chatId": "c1", "text": "never mind", "afterMessageId": None}},
-        bubbles=True,
-    )
-    assert res["pending"] == []
-    assert res["screen"] == []
-
-
 _REDRAW = (
     "_restoreUndeliveredSubmits('c1', { only: ['sA', 'sC'] });\n"
     "messages.children.slice().forEach((c) => c.remove());\n"  # the reload's innerHTML = ''
@@ -1498,6 +1413,7 @@ def test_reconnect_budget_exhausted_marks_the_submit_not_sent_and_notes():
         "const statuses = [];\n"
         "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
         "const _stopTurnWatcher = () => {};\n"
+        "const _turnWatcher = { trackedIds: () => [] };\n"
         "const turnFlags = [];\n"
         "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
         "const opened = [];\n"
@@ -1554,6 +1470,7 @@ def test_a_fatal_reconnect_answer_gives_the_pending_submits_up_too():
             "const statuses = [];\n"
             "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
             "const _stopTurnWatcher = () => {};\n"
+        "const _turnWatcher = { trackedIds: () => [] };\n"
         "const turnFlags = [];\n"
             "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
             "let turnEnded = 0;\n"

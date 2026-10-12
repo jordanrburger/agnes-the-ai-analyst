@@ -241,6 +241,7 @@ class WalletAccessPgRepository:
         lifetime: timedelta,
         payer_user_id: str | None = None,
         spent_by_user_id: str | None = None,
+        mandate_id: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         spender = spent_by_user_id or manager_user_id
         existing = self._existing_operation(spender, idempotency_key, fingerprint)
@@ -261,6 +262,7 @@ class WalletAccessPgRepository:
                 renew_access_id=renew_access_id,
                 lease_s=lease_s,
                 lifetime=lifetime,
+                mandate_id=mandate_id,
             )
         except RenewalInFlight:
             raced = self._existing_operation(spender, idempotency_key, fingerprint)
@@ -284,6 +286,7 @@ class WalletAccessPgRepository:
         renew_access_id: str | None,
         lease_s: int,
         lifetime: timedelta,
+        mandate_id: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
         try:
             with self._engine.begin() as conn:
@@ -300,8 +303,8 @@ class WalletAccessPgRepository:
                     sa.text(
                         "INSERT INTO access_credentials (id, access_id, generation, payer_user_id, spent_by_user_id,"
                         " idempotency_key, fingerprint, amount_atomic, status, operation_token, operation_expires_at,"
-                        " cleanup_after) VALUES (:id, :access, :generation, :payer, :spender, :key, :fingerprint,"
-                        " :amount, 'pending', :token, :lease, :cleanup) RETURNING *"
+                        " cleanup_after, mandate_id) VALUES (:id, :access, :generation, :payer, :spender, :key,"
+                        " :fingerprint, :amount, 'pending', :token, :lease, :cleanup, :mandate) RETURNING *"
                     ),
                     {
                         "id": _new_id(),
@@ -315,6 +318,7 @@ class WalletAccessPgRepository:
                         "token": _new_id(),
                         "lease": now + timedelta(seconds=lease_s),
                         "cleanup": now + lifetime + timedelta(days=1),
+                        "mandate": mandate_id,
                     },
                 ).one()
             return dict(created._mapping), True

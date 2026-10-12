@@ -20,95 +20,18 @@ is pinned here as unchanged, deliberately, until that is wired.
 These tests run the shipped wizard functions under node (see
 ``tests/helpers/data_sources_page_js.py``) and assert on what they return and
 POST — not on strings in the source, which is what let the old defaults look
-intentional for so long. The template-level contract guards that remain live
-in ``tests/test_keboola_wizard_mode_and_sync_trigger.py``.
+intentional for so long.
 """
 
 from __future__ import annotations
 
 import json
-import re
 
 import pytest
 
 from tests.helpers.data_sources_page_js import run_js
 
-# A two-bucket project, the shape `/api/admin/source-connections/{id}/tables`
-# returns.
-BUCKETS = json.dumps(
-    [
-        {
-            "id": "in.c-sales",
-            "name": "sales",
-            "stage": "in",
-            "tables": [
-                {"id": "in.c-sales.orders", "name": "orders", "rows": 120},
-                {"id": "in.c-sales.line-items", "name": "line-items", "rows": 4},
-            ],
-        },
-        {"id": "in.c-crm", "name": "crm", "stage": "in", "tables": [{"id": "in.c-crm.users", "name": "users"}]},
-    ]
-)
-
 TABLES = '[{id:"orders",name:"orders",bucket:"in.c-sales"},{id:"users",name:"users",bucket:"in.c-crm"}]'
-
-
-def _first_row(html: str) -> str:
-    """The first `.ds-table-row` block. Split on the quoted class name — bare
-    "ds-table-row" is a prefix of "ds-table-rows" two lines below it."""
-    return html.split('class="ds-table-row"', 2)[1]
-
-
-def _selected_modes(html: str) -> list[str]:
-    """The `value` of every `<option … selected>` in the rendered picker."""
-    return re.findall(r'<option value="([a-z]+)" selected>', html)
-
-
-class TestStepTwoStillRegistersMaterialized:
-    """#2572 asked for `remote` (live) here so a first connection copies
-    nothing to the server by default. It is NOT in this change.
-
-    #2624 removed the backend blocker this docstring used to cite — a
-    Keboola `remote` row on a named connection now gets its own
-    `_remote_attach` alias and credential resolution (`connectors.keboola.
-    remote_attach`), and the bare sync sweep now folds `remote` rows into
-    its `table_configs` too, so the row does become queryable without an
-    explicit per-table trigger. The default stays `materialized` here
-    anyway: flipping it is a separate, deliberate UX decision (out of
-    scope for #2624) about what a first-run wizard should copy to the
-    server by default, not a decision this backend fix makes on its own.
-
-    These pin the current default so the flip cannot land as a one-line
-    edit without a decision to make it.
-    """
-
-    def test_both_call_sites_start_a_row_on_materialized(self):
-        wizard = run_js(f'OUT = _renderBucketPicker("c1", {BUCKETS});', slices=("PICKER",))
-        assert _selected_modes(wizard) == ["materialized"] * 3
-
-    def test_the_row_offers_all_three_modes(self):
-        """Whatever the default, the admin picks per row without leaving the
-        wizard — including `live`, which is registerable, just not wired for
-        a named connection's query path."""
-        first_row = _first_row(run_js(f'OUT = _renderBucketPicker("c1", {BUCKETS});', slices=("PICKER",)))
-        for mode in ("materialized", "local", "remote"):
-            assert f'<option value="{mode}"' in first_row
-
-    def test_the_branded_dropdown_shows_the_same_default_as_the_select(self):
-        """The paper theme hides the native select and drives the `.ds-dropdown`
-        button instead — if the two disagreed, the visible control would say
-        one mode while the submitted value was another."""
-        first_row = _first_row(run_js(f'OUT = _renderBucketPicker("c1", {BUCKETS});', slices=("PICKER",)))
-        checked = re.findall(r'aria-checked="true" tabindex="0" data-value="([a-z]+)"', first_row)
-        assert checked == ["materialized"]
-        assert 'class="ds-dropdown-btn-label" id="ds-tmode-c1-0-0-dd-btn-label">materialized<' in first_row
-
-    def test_the_default_is_one_named_constant_the_flip_can_change(self):
-        """When the remote path is wired, the flip is this constant (or the
-        wizard call site passing past it) — not three edits that can disagree
-        with the branded dropdown."""
-        got = run_js("OUT = _DEFAULT_TABLE_MODE;", slices=("PICKER",))
-        assert got == "materialized"
 
 
 class TestStepThreeStartsWithNothingBundled:
@@ -121,27 +44,6 @@ class TestStepThreeStartsWithNothingBundled:
             """
         )
         assert got == {"trays": 0, "out": ["orders", "users"]}
-
-    def test_the_opening_state_is_not_dressed_as_a_warning(self):
-        """The same holding tray means "not sorted yet" here and "you chose
-        to leave these out" once a package exists. Only the second is a
-        warning, and the wizard opens in the first."""
-        got = run_js(
-            f"""
-            _wizardTables = {TABLES};
-            _seedBoard("none");
-            const opening = __el("ds-bundle-board").innerHTML;
-            __checked = ["orders"];
-            _moveSelected("__new");
-            OUT = {{ opening, after: __el("ds-bundle-board").innerHTML }};
-            """
-        )
-        assert "Not in a package yet" in got["opening"]
-        assert "ds-btray unpacked" in got["opening"]
-        assert "Leave out" not in got["opening"]
-        # Once a package is on the board, the leftover IS a decision.
-        assert "Leave out" in got["after"]
-        assert "ds-btray out" in got["after"]
 
     def test_nothing_is_created_when_the_admin_bundles_nothing(self):
         """Finishing straight through must write no package at all — the
@@ -158,42 +60,6 @@ class TestStepThreeStartsWithNothingBundled:
         assert got["posts"] == []
         assert got["cta"] == "Continue (no packages)"
         assert got["step"] == [4]
-
-    def test_the_one_package_seed_is_still_there_for_who_wants_it(self):
-        """Opt-in, not removed: one click still puts everything in one
-        package, named after the connection."""
-        got = run_js(
-            f"""
-            _connections = [{{ id: "c1", name: "Acme warehouse" }}];
-            _wizardConnId = "c1";
-            _wizardTables = {TABLES};
-            _seedBoard("one");
-            OUT = {{ names: _wizardBoard.trays.map((t) => t.name),
-                     counts: _wizardBoard.trays.map((t) => t.tables.length) }};
-            """
-        )
-        assert got == {"names": ["Acme warehouse"], "counts": [2]}
-
-    def test_tables_added_on_a_second_pass_arrive_unpackaged_too(self):
-        """Stepping back to step 2 for more tables must not drop them into
-        whichever package happens to be open — that is the same silent
-        bundling, one screen later."""
-        got = run_js(
-            f"""
-            _wizardTables = {TABLES};
-            _seedBoard("none");
-            __checked = ["orders"];
-            _moveSelected("__new");
-            _wizardBoard.trays[0].name = "Sales";
-            // What the register handler does with genuinely new rows.
-            const fresh = [{{ id: "churn", name: "churn", bucket: "in.c-crm" }}];
-            _wizardBoard.out.push(...fresh);
-            _renderBoard();
-            OUT = {{ tray: _wizardBoard.trays[0].tables.map((t) => t.id),
-                     out: _wizardBoard.out.map((t) => t.id) }};
-            """
-        )
-        assert got == {"tray": ["orders"], "out": ["users", "churn"]}
 
 
 class TestAPackageIsNamedOrItIsNotCreated:

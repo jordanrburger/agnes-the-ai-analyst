@@ -32,7 +32,7 @@ from pathlib import Path
 
 import typer
 
-from cli.client import AgnesTransportError, api_get, api_post, error_detail
+from cli.client import AgnesTransportError, api_get, api_post, error_detail, error_detail_object
 
 semantic_model_app = typer.Typer(
     help="The semantic layer: find models, read their documents, validate queries, propose changes"
@@ -58,6 +58,7 @@ feedback_app = typer.Typer(
 semantic_model_app.add_typer(feedback_app, name="feedback")
 
 _FEEDBACK_SUBMIT_PATH = "/api/semantic-feedback"
+_EXPORT_LAYERS = ("effective", "source")
 
 
 def _fail(resp) -> None:
@@ -179,21 +180,33 @@ def show(
 def export_model(
     slug: str = typer.Argument(..., help="Model slug"),
     output: str | None = typer.Option(None, "--output", "-o", help="Write to this file instead of stdout"),
+    layer: str = typer.Option("effective", "--layer", help="effective, or source (admins only)"),
 ):
-    """Print one model's stored document, byte for byte.
+    """Print one model's document as every reader of it receives it.
 
-    Comments and key order survive — the server never re-serializes it. Reads
+    `--layer effective` (the default) is the stored document with its approved
+    annotations applied — byte for byte the stored document when none apply.
+    `--layer source` is the stored document alone, byte for byte, for admins
+    (comments and key order survive; the server never re-serializes it). Reads
     the public, resource-gated `GET /api/semantic-models/{slug}.yaml`, so this
     is not an admin operation: anyone who may read the model may read its
-    document. Round-trip for an edit: export, change, then
+    document. Round-trip for an edit: export `--layer source`, change, then
     `agnes semantic-model apply --expect-hash <content_hash>`.
     """
-    resp = api_get(f"/api/semantic-models/{slug}.yaml")
+    if layer not in _EXPORT_LAYERS:
+        typer.echo(f"Unknown layer {layer!r} — expected one of {', '.join(_EXPORT_LAYERS)}", err=True)
+        raise typer.Exit(2)
+    resp = api_get(f"/api/semantic-models/{slug}.yaml", params={"layer": layer})
     if resp.status_code == 404:
         typer.echo(f"Semantic model not found: {slug}", err=True)
         typer.echo(f"  Look for it: agnes semantic-model search {slug}", err=True)
         raise typer.Exit(1)
     if resp.status_code == 403:
+        detail = error_detail_object(resp)
+        if isinstance(detail, dict) and detail.get("error") == "source_layer_restricted":
+            typer.echo("The source layer is for admins only.", err=True)
+            typer.echo(f"  Read what every reader gets: agnes semantic-model export {slug}", err=True)
+            raise typer.Exit(1)
         typer.echo(f"Access denied: {error_detail(resp)}", err=True)
         typer.echo("  Ask an admin to link the model to a Data Package you are granted.", err=True)
         raise typer.Exit(1)
@@ -205,6 +218,38 @@ def export_model(
         typer.echo(f"Wrote {output}")
         return
     typer.echo(text, nl=not text.endswith("\n"))
+
+
+@semantic_model_app.command("annotations")
+def annotations(
+    slug: str = typer.Argument(..., help="Model slug"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """The approved caveats and corrections every reader of this model receives.
+
+    Mirrors `GET /api/semantic-models/{slug}/annotations`. Empty while semantic
+    annotations are switched off.
+    """
+    resp = api_get(f"/api/semantic-models/{slug}/annotations")
+    if resp.status_code == 404:
+        typer.echo(f"Semantic model not found: {slug}", err=True)
+        typer.echo(f"  Look for it: agnes semantic-model search {slug}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code == 403:
+        typer.echo(f"Access denied: {error_detail(resp)}", err=True)
+        typer.echo("  Ask an admin to link the model to a Data Package you are granted.", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    if not data["annotations"]:
+        typer.echo("No annotations.")
+        return
+    for a in data["annotations"]:
+        typer.echo(f"{a['address'].partition('#')[2] or a['address']}: {a['text']}")
 
 
 # ---------------------------------------------------------------------------

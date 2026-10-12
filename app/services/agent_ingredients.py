@@ -106,7 +106,6 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
         corpus_files_repo,
         data_packages_repo,
         file_corpora_repo,
-        memory_domains_repo,
     )
 
     resolver = StackResolver()
@@ -142,12 +141,15 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
         logger.warning("agent ingredients: could not resolve data stack: %s", e)
 
     try:
-        domains_repo = memory_domains_repo()
+        from app.api.stack_views import domain_item_audience
+        from src.corporate_memory.domain_items import counts_by_domain
+
+        try:
+            domain_counts = counts_by_domain(domain_item_audience(user))
+        except Exception:
+            domain_counts = {}
         for entry in resolver.stack(user["id"], ResourceType.MEMORY_DOMAIN):
-            try:
-                items_count = len(domains_repo.list_items_of_domain(entry.id, limit=10000))
-            except Exception:
-                items_count = 0
+            items_count = domain_counts.get(entry.id, 0)
             sources.append(
                 {
                     "id": entry.id,

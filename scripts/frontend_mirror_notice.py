@@ -6,14 +6,18 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MIRRORS_PATH = REPO_ROOT / "web" / "mirrors.json"
+PAGES_DIR = REPO_ROOT / "web" / "pages"
 
 
-def load_registry(path: Path = MIRRORS_PATH) -> list[dict]:
+def load_registry(pages_dir: Path = PAGES_DIR) -> list[dict]:
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
     try:
-        data = json.loads(path.read_text())
+        from app.web.page_registry import mirrors_document
+
+        data = mirrors_document(pages_dir)
         return [*data["mirrors"], *data.get("staged", [])]
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, ImportError):
         return []
 
 
@@ -53,7 +57,7 @@ def _flipped_lines(m: dict, edited: str, kind: str) -> list[str]:
 def _staged_lines(m: dict, edited: str, kind: str) -> list[str]:
     return [
         f"frontend-mirror: {edited} is a {kind} of a page whose React head is built but not live yet.",
-        f"  {m['route']}  (served by Jinja; the React head is staged, spa:false in web/spa-routes.json)",
+        f"  {m['route']}  (served by Jinja; the React head is staged, spa:false in its web/pages fragment)",
         *(f"  jinja:  {p}" for p in m["heads"]["jinja"]),
         *(f"  react:  {p}" for p in m["heads"]["react"]),
     ]

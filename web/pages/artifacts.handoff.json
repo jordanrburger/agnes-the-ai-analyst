@@ -1,0 +1,11 @@
+{
+  "path": "/artifacts/handoff",
+  "status": {
+    "state": "jinja"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Not a page: step 2 of the reader-host session handoff, whose only HTML is a `<meta refresh>` continuation stub for an admin arriving cross-site (the rest of its branches redirect or raise). It answers 404 whenever artifacts is disabled — which the gate server cannot change, see /artifacts — and even enabled it needs `share` and `n` query parameters that this manifest's bare router paths cannot express, the same limit that keeps /skills out."
+  }
+}

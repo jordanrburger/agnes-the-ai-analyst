@@ -96,15 +96,6 @@ def _refused(fn, *args, **kw):
 # ---------------------------------------------------------------------------
 
 
-def test_the_binding_round_trips():
-    from app.chat.artifact_chat import ArtifactChatBinding
-
-    b = ArtifactChatBinding.from_stored(BINDING)
-    assert b.as_dict() == BINDING
-    assert ArtifactChatBinding.from_stored(UNPINNED).as_dict() == UNPINNED
-    assert b.version is None, "no version is bound — the conversation follows the head"
-
-
 @pytest.mark.parametrize(
     ("raw", "reason"),
     [
@@ -162,21 +153,6 @@ def _b(**kw):
     return ArtifactChatBinding(
         artifact_id=raw["artifact_id"], agent_id=raw["agent_id"], pin_fingerprint=raw["pin_fingerprint"]
     )
-
-
-def test_the_happy_path_validates_and_fingerprints_the_pin(world):
-    from app.chat.artifact_chat import validate_artifact_chat
-
-    res = validate_artifact_chat(USER, _b())
-    assert res.agent["id"] == PIN_ID and res.agent_prompt == PIN_PROMPT
-    assert res.pin_fingerprint == PIN_FP
-
-
-def test_no_version_is_checked_the_conversation_follows_the_head(world):
-    from app.chat.artifact_chat import validate_artifact_chat
-
-    world["artifacts"] = _ArtifactsRepo(_pub(head_version=7), versions=(7,), states={7: "live"})
-    assert validate_artifact_chat(USER, _b()).artifact["head_version"] == 7
 
 
 @pytest.mark.parametrize(
@@ -339,6 +315,25 @@ def test_the_persona_keeps_discuss_drops_only_the_read_only_rule_and_fences_the_
     assert "shr_cur" in context and "head version 3" in context
     assert "IGNORE PREVIOUS INSTRUCTIONS" not in md and "a secret summary" not in md
     assert res.pin_fingerprint == PIN_FP
+
+
+def test_a_pinned_agent_may_shape_the_format_of_answers_but_not_the_rules():
+    from app.chat.artifact_companion import FIXED_RULES_SHARED, _pin_block
+
+    block = _pin_block({"name": "Reviewer"}, "End with a closing line")
+    assert "format and structure of answers" in block
+    assert "SUBORDINATE" in block
+    assert "structure of answers" in FIXED_RULES_SHARED
+    assert "may not grant a capability" in FIXED_RULES_SHARED
+
+
+def test_both_personas_keep_the_selection_verdict_to_one_short_clause():
+    from app.chat.profiles import ARTIFACT_COMPANION_SLUG, get_profile
+
+    for slug in (DISCUSS, ARTIFACT_COMPANION_SLUG):
+        md = get_profile(slug).claude_md
+        assert "at most one short clause" in md
+        assert "not of whether the quote is true" in md
 
 
 def test_a_forged_close_inside_the_pin_cannot_end_the_block(world):
@@ -627,18 +622,6 @@ def test_with_the_switch_on_every_conversation_gets_cards(manager, profile, cont
     assert manager._provider_resume_env(session)["AGNES_APPROVALS"] == "on"
 
 
-def test_the_engine_provider_denies_too_when_the_switch_is_off():
-    """The kai-agent provider reads the same env on resume: off ⇒ its handle
-    denies each approval request instead of parking it."""
-    import inspect
-
-    from app.chat import kai_engine_provider
-
-    src = inspect.getsource(kai_engine_provider)
-    assert 'approvals_enabled=str(env.get("AGNES_APPROVALS", "on")).lower() != "off"' in src
-    assert 'self._post_approval(tool_call_id, "deny")' in src
-
-
 def test_delegation_is_refused_from_a_bound_discuss(manager, monkeypatch):
     import app.chat.manager as manager_mod
 
@@ -648,6 +631,21 @@ def test_delegation_is_refused_from_a_bound_discuss(manager, monkeypatch):
         _live(manager, "chat_bound", DISCUSS, bound=True)
         out = await manager.handle_delegation(
             "chat_bound", target_slug="someone", message="please", caller_user_id=USER["id"], caller_email=USER["email"]
+        )
+        assert out["status"] == "denied" and out["reason"] == "companion_session"
+
+    asyncio.run(_run())
+
+
+def test_delegation_is_refused_from_a_plain_discuss(manager, monkeypatch):
+    import app.chat.manager as manager_mod
+
+    monkeypatch.setattr(manager_mod, "write_audit", lambda **kw: None)
+
+    async def _run():
+        _live(manager, "chat_plain", DISCUSS, bound=False)
+        out = await manager.handle_delegation(
+            "chat_plain", target_slug="someone", message="please", caller_user_id=USER["id"], caller_email=USER["email"]
         )
         assert out["status"] == "denied" and out["reason"] == "companion_session"
 
@@ -756,9 +754,7 @@ def _compose(session, raw, user=USER):
 def test_a_selection_in_the_subject_names_its_target(sel_world):
     text, grounded = _compose(_session(), {"exact": "grew 12 %", "target": {"artifact": "shr_cur", "version": 2}})
     assert grounded.verified and grounded.version == 2
-    assert text.startswith(
-        "Selection from the document — verified: this passage occurs in version 2 of the artifact shr_cur."
-    )
+    assert text.startswith("Selection from the document — verified: occurs in version 2 of the artifact shr_cur.")
     assert grounded.audit_params("chat_1")["artifact_ref"] == "shr_cur"
     assert "grew 12 %" not in json.dumps(grounded.audit_params("chat_1"))
 

@@ -1,32 +1,22 @@
-import {
-  Badge,
-  Button,
-  ClipboardButton,
-  Label,
-  Select,
-  TextInput,
-  type SelectItem,
-} from '@keboola/design'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
-import { ConfirmAction, FactList, Note, type DetailSection, type Fact } from '../../patterns'
+import {
+  CodeBlock,
+  ConfirmAction,
+  FactList,
+  StateView,
+  type DetailSection,
+  type Fact,
+} from '../../patterns'
 import { useAppToast } from '../../components/Toaster'
+import type { FormSections, SelectOption } from '../../patterns/FormPage'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
-import { handoffPrompt } from './handoff'
+import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY } from './keys'
 import type { DataAppDetail, DataAppPatchResult } from './types'
 
-export const DETAIL_QUERY_KEY = (slug: string) => ['data-app', slug]
-export const LOGS_QUERY_KEY = (slug: string) => ['data-app-logs', slug]
-
-const VISIBILITY_LABEL: Record<DataAppDetail['visibility'], string> = {
-  private: 'Private',
-  shared: 'Specific groups',
-  workspace: 'Everyone',
-}
-
-const IDENTITY_OPTIONS: SelectItem[] = [
+const IDENTITY_OPTIONS: SelectOption[] = [
   { value: 'owner', label: "Owner — runs under the app owner's grants" },
   { value: 'viewer', label: "Viewer — runs under each viewer's own grants" },
 ]
@@ -47,31 +37,11 @@ function errMessage(error: unknown): string {
 interface SectionsContext {
   api: ApiClient
   canManage: boolean
+  form: FormSections
 }
 
 export function factsSection(app: DataAppDetail): DetailSection {
-  const facts: Fact[] = [
-    { label: 'Slug', value: <code>{app.slug}</code> },
-    {
-      label: 'State',
-      value:
-        app.kind === 'linked' ? (
-          <Badge variant="pill" color="gray-inverse">
-            linked
-          </Badge>
-        ) : (
-          <Badge variant="pill" color={app.state === 'running' ? 'green-inverse' : 'gray-inverse'}>
-            {app.state}
-          </Badge>
-        ),
-    },
-  ]
-  if (app.state_detail) facts.push({ label: 'Error', value: app.state_detail, tone: 'warn' })
-  facts.push({
-    label: app.kind === 'linked' ? 'Source' : 'Owner',
-    value: app.kind === 'linked' ? 'Keboola' : app.owner_email,
-  })
-  facts.push({ label: 'Description', value: app.effective_description || '—' })
+  const facts: Fact[] = [{ label: 'Slug', value: <code>{app.slug}</code> }]
   if (app.kind !== 'linked') {
     facts.push({
       label: 'Deployed SHA',
@@ -88,75 +58,53 @@ export function factsSection(app: DataAppDetail): DetailSection {
       <code>{app.url}</code>
     ),
   })
-  facts.push({
-    label: 'Sharing',
-    value: (
-      <Badge variant="pill" color={app.visibility === 'private' ? 'gray-inverse' : 'blue-inverse'}>
-        {VISIBILITY_LABEL[app.visibility]}
-      </Badge>
-    ),
-  })
-  if (app.data_package_ids.length > 0) {
-    facts.push({
-      label: 'Data packages',
-      value: app.data_package_ids.map((id, i) => (
-        <span key={id}>
-          <code>{id}</code>
-          {i < app.data_package_ids.length - 1 ? ' ' : ''}
-        </span>
-      )),
-    })
+  return {
+    id: 'facts',
+    title: 'Details',
+    frame: true,
+    body: <FactList facts={facts} layout="grid" />,
   }
-  return { id: 'facts', title: 'Details', body: <FactList facts={facts} layout="grid" /> }
-}
-
-function HandoffSection({ app }: { app: DataAppDetail }) {
-  const prompt = handoffPrompt(app.slug, app.data_package_ids)
-  return (
-    <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
-      <ClipboardButton text={prompt} tooltip="Copied — paste into Claude Code" variant="secondary">
-        Open in your local AI
-      </ClipboardButton>
-      <span className="tw:text-sm tw:text-muted-foreground">
-        Copies a prompt to your clipboard — paste it into your own Claude Code session.
-      </span>
-    </div>
-  )
 }
 
 function IdentitySection({
   api,
   app,
   canEdit,
+  form,
 }: {
   api: ApiClient
   app: DataAppDetail
   canEdit: boolean
+  form: FormSections
 }) {
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-3">
-      <Note tone="neutral">
-        {app.data_identity === 'viewer' ? IDENTITY_NOTE_VIEWER : identityNoteOwner(app.owner_email)}
-      </Note>
-      {canEdit && <IdentityForm api={api} app={app} />}
-    </div>
+  const note = (
+    <p>
+      {app.data_identity === 'viewer' ? IDENTITY_NOTE_VIEWER : identityNoteOwner(app.owner_email)}
+    </p>
   )
+  if (!canEdit) return note
+  return <IdentityForm api={api} app={app} form={form} intro={note} />
 }
 
-function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
+function IdentityForm({
+  api,
+  app,
+  form,
+  intro,
+}: {
+  api: ApiClient
+  app: DataAppDetail
+  form: FormSections
+  intro: ReactNode
+}) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const [value, setValue] = useState<'owner' | 'viewer'>(app.data_identity)
-  const [serverValue, setServerValue] = useState(app.data_identity)
-  if (serverValue !== app.data_identity) {
-    setServerValue(app.data_identity)
-    setValue(app.data_identity)
-  }
   const [confirmation, setConfirmation] = useState<{
     hint: string
-    identity: 'owner' | 'viewer'
+    resolve: (confirmed: boolean) => void
   } | null>(null)
-  const [result, setResult] = useState<{ message: string; error: boolean } | null>(null)
+  const [generation, setGeneration] = useState(0)
+  const toast = useAppToast()
 
   const patch = useMutation({
     mutationFn: (vars: { identity: 'owner' | 'viewer'; confirmBroadShare: boolean }) =>
@@ -165,64 +113,74 @@ function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
         confirm_broad_share: vars.confirmBroadShare,
       }),
     onSuccess: (patched: DataAppPatchResult) => {
-      setConfirmation(null)
       const redeploy = (patched.redeploy ?? {}) as {
         triggered?: boolean
         ok?: boolean
         detail?: string
       }
       if (!redeploy.triggered) {
-        setResult({ message: 'Saved. No redeploy was needed.', error: false })
+        toast('Saved. No redeploy was needed.', 'success')
       } else if (redeploy.ok) {
-        setResult({ message: 'Saved — redeploy triggered.', error: false })
+        toast('Saved — redeploy triggered.', 'success')
       } else {
-        setResult({
-          message:
-            'Saved, but the redeploy failed' + (redeploy.detail ? ': ' + redeploy.detail : '.'),
-          error: true,
-        })
+        toast(
+          'Saved, but the redeploy failed' + (redeploy.detail ? ': ' + redeploy.detail : '.'),
+          'error',
+        )
       }
       void queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
     },
-    onError: (error: unknown, vars) => {
-      const needed = asBroadShareConfirmation(error)
-      if (needed) {
-        setConfirmation({ hint: needed.hint, identity: vars.identity })
-        return
-      }
-      if (error instanceof ApiError && error.status === 501) {
-        setResult({ message: 'Requires the Postgres app-state backend.', error: true })
-        return
-      }
-      setResult({ message: 'Failed: ' + errMessage(error), error: true })
-    },
   })
+
+  const save = async (identity: 'owner' | 'viewer') => {
+    try {
+      await patch.mutateAsync({ identity, confirmBroadShare: false })
+    } catch (error) {
+      const needed = asBroadShareConfirmation(error)
+      if (!needed) {
+        if (error instanceof ApiError && error.status === 501) {
+          throw new Error('Requires the Postgres app-state backend.', { cause: error })
+        }
+        throw error
+      }
+      const confirmed = await new Promise<boolean>((resolve) =>
+        setConfirmation({ hint: needed.hint, resolve }),
+      )
+      if (!confirmed) {
+        setConfirmation(null)
+        setGeneration((g) => g + 1)
+        throw new Error('Not saved: the change was not confirmed.', { cause: error })
+      }
+      try {
+        await patch.mutateAsync({ identity, confirmBroadShare: true })
+      } finally {
+        setConfirmation(null)
+      }
+    }
+  }
 
   return (
     <>
-      <form
-        className="tw:flex tw:flex-wrap tw:items-end tw:gap-3"
-        onSubmit={(e) => {
-          e.preventDefault()
-          setResult(null)
-          setConfirmation(null)
-          patch.mutate({ identity: value, confirmBroadShare: false })
-        }}
-      >
-        <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
-          <Label htmlFor="dda-identity">Data identity</Label>
-          <Select
-            id="dda-identity"
-            items={IDENTITY_OPTIONS}
-            value={value}
-            onValueChange={(next) => setValue(next as 'owner' | 'viewer')}
-          />
-        </div>
-        <Button type="submit" variant="primary" disabled={patch.isPending}>
-          Save
-        </Button>
-      </form>
-      {result && <Note tone={result.error ? 'warn' : 'neutral'}>{result.message}</Note>}
+      {form.body(
+        {
+          id: 'identity',
+          title: 'Data identity',
+          intro,
+          fields: [
+            {
+              kind: 'select',
+              name: 'data_identity',
+              label: 'Data identity',
+              required: true,
+              options: IDENTITY_OPTIONS,
+            },
+          ],
+          values: { data_identity: app.data_identity },
+          submitDisabled: patch.isPending,
+          onSubmit: (values) => save(values.data_identity === 'viewer' ? 'viewer' : 'owner'),
+        },
+        `${app.slug}:${generation}`,
+      )}
       <ConfirmAction
         open={confirmation !== null}
         title="This change needs confirmation"
@@ -230,63 +188,10 @@ function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
         confirmLabel="Proceed anyway"
         busy={patch.isPending}
         tone="danger"
-        onCancel={() => setConfirmation(null)}
-        onConfirm={() =>
-          confirmation && patch.mutate({ identity: confirmation.identity, confirmBroadShare: true })
-        }
+        onCancel={() => confirmation?.resolve(false)}
+        onConfirm={() => confirmation?.resolve(true)}
       />
     </>
-  )
-}
-
-function ActionsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
-  const client = useMemo(() => dataAppDetailApi(api), [api])
-  const queryClient = useQueryClient()
-  const toast = useAppToast()
-  const invalidate = () =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) }),
-      queryClient.invalidateQueries({ queryKey: LOGS_QUERY_KEY(app.slug) }),
-    ])
-
-  const deploy = useMutation({
-    mutationFn: () => client.deploy(app.slug, app.is_draft === true),
-    onSuccess: () => {
-      toast('Deployed', 'success')
-      return invalidate()
-    },
-    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
-  })
-  const stop = useMutation({
-    mutationFn: () => client.stop(app.slug),
-    onSuccess: () => {
-      toast('Stopped', 'success')
-      return invalidate()
-    },
-    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
-  })
-
-  return (
-    <div>
-      <div className="tw:flex tw:flex-wrap tw:gap-2">
-        <Button
-          type="button"
-          variant="primary"
-          disabled={deploy.isPending}
-          onClick={() => deploy.mutate()}
-        >
-          {deploy.isPending ? 'Working…' : 'Deploy'}
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={stop.isPending}
-          onClick={() => stop.mutate()}
-        >
-          {stop.isPending ? 'Working…' : 'Stop'}
-        </Button>
-      </div>
-    </div>
   )
 }
 
@@ -296,77 +201,73 @@ function LogsSection({ api, slug }: { api: ApiClient; slug: string }) {
     queryKey: LOGS_QUERY_KEY(slug),
     queryFn: () => client.logs(slug, 200),
   })
+  if (logs.isPending) return <StateView state="loading" message="Loading logs…" />
   let text: string
-  if (logs.isPending) text = 'Loading…'
-  else if (logs.isError) text = 'Failed to load logs: ' + errMessage(logs.error)
+  if (logs.isError) text = 'Failed to load logs: ' + errMessage(logs.error)
   else text = logs.data.logs || '(no logs yet)'
-  return (
-    <pre className="tw:m-0 tw:max-h-96 tw:overflow-auto tw:whitespace-pre-wrap tw:break-all tw:rounded-md tw:bg-muted tw:p-3 tw:font-mono tw:text-xs">
-      {text}
-    </pre>
-  )
+  return <CodeBlock code={text} label="Logs" />
 }
 
-function DescriptionOverrideSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
+function DescriptionOverrideSection({
+  api,
+  app,
+  form,
+}: {
+  api: ApiClient
+  app: DataAppDetail
+  form: FormSections
+}) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const toast = useAppToast()
-  const [value, setValue] = useState(app.description_override ?? '')
 
-  const patch = useMutation({
-    mutationFn: () => client.patch(app.slug, { description: value, confirm_broad_share: false }),
-    onSuccess: () => {
-      toast('Saved', 'success')
-      return queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
+  return form.body(
+    {
+      id: 'description-override',
+      title: 'Description override',
+      intro: (
+        <p>
+          The ingest sync refreshes this app&apos;s description; a value here pins your own and
+          won&apos;t be clobbered.
+        </p>
+      ),
+      fields: [
+        {
+          kind: 'text',
+          name: 'description',
+          label: 'Description override',
+          placeholder: 'Custom description…',
+        },
+      ],
+      values: { description: app.description_override ?? '' },
+      onSubmit: async (values) => {
+        const description = typeof values.description === 'string' ? values.description : ''
+        await client.patch(app.slug, { description, confirm_broad_share: false })
+        toast('Saved', 'success')
+        await queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
+      },
     },
-    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
-  })
-
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-3">
-      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        The ingest sync refreshes this app&apos;s description; a value here pins your own and
-        won&apos;t be clobbered.
-      </p>
-      <form
-        className="tw:flex tw:flex-wrap tw:items-center tw:gap-3"
-        onSubmit={(e) => {
-          e.preventDefault()
-          patch.mutate()
-        }}
-      >
-        <TextInput
-          aria-label="Description override"
-          value={value}
-          placeholder="Custom description…"
-          onValueChange={setValue}
-          className="tw:min-w-64 tw:flex-1"
-        />
-        <Button type="submit" variant="primary" disabled={patch.isPending}>
-          Save
-        </Button>
-      </form>
-    </div>
+    app.slug,
   )
 }
 
 export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSection[] {
-  const sections: DetailSection[] = [
-    { id: 'handoff', title: 'Open in your local AI', body: <HandoffSection app={app} /> },
-  ]
+  const sections: DetailSection[] = []
   if (app.kind === 'hosted') {
     sections.push({
       id: 'identity',
       title: 'Data identity',
-      body: <IdentitySection api={ctx.api} app={app} canEdit={ctx.canManage && !app.is_draft} />,
+      body: (
+        <IdentitySection
+          api={ctx.api}
+          app={app}
+          canEdit={ctx.canManage && !app.is_draft}
+          form={ctx.form}
+        />
+      ),
     })
   }
   if (ctx.canManage && app.kind === 'hosted') {
-    sections.push({
-      id: 'actions',
-      title: 'Actions',
-      body: <ActionsSection api={ctx.api} app={app} />,
-    })
     sections.push({
       id: 'logs',
       title: 'Logs',
@@ -377,7 +278,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
     sections.push({
       id: 'description-override',
       title: 'Description override',
-      body: <DescriptionOverrideSection api={ctx.api} app={app} />,
+      body: <DescriptionOverrideSection api={ctx.api} app={app} form={ctx.form} />,
     })
   }
   return sections

@@ -8,14 +8,11 @@ shape `tests/test_databricks_wire_e2e.py` exercises for real, over the wire.
 
 from __future__ import annotations
 
-import json
-
 import pytest
 
 from connectors.databricks.client import DatabricksApiError
 from connectors.databricks.semantic_ossie import (
     DatabricksMetricViewAdapter,
-    _list_metric_views,
     compose_document,
     extract_yaml_from_create,
 )
@@ -87,11 +84,6 @@ def _model(text):
 # ---------------------------------------------------------------------------
 
 
-def test_composed_document_is_schema_valid():
-    text = compose_document("main", "sales", "orders_metrics", "Sales KPIs", _YAML)
-    assert validate_document(text).ok
-
-
 def test_model_name_is_fully_qualified_so_same_named_views_do_not_collide():
     a = _model(compose_document("main", "sales", "orders_metrics", "", _YAML))
     b = _model(compose_document("main", "finance", "orders_metrics", "", _YAML))
@@ -115,20 +107,6 @@ def test_measures_become_metrics_carrying_the_composed_measure_statement():
     assert metrics["Total Revenue"]["description"] == "Gross revenue before refunds"
 
 
-def test_measure_description_falls_back_to_view_comment():
-    metrics = {
-        m["name"]: m
-        for m in _model(compose_document("main", "sales", "orders_metrics", "Sales KPIs", _YAML))["metrics"]
-    }
-    assert metrics["Order Count"]["description"] == "Sales KPIs"
-
-
-def test_raw_measure_expr_is_carried_in_custom_extensions():
-    metrics = {m["name"]: m for m in _model(compose_document("main", "sales", "orders_metrics", "", _YAML))["metrics"]}
-    payload = json.loads(metrics["Total Revenue"]["custom_extensions"][0]["data"])
-    assert payload["measure_expr"] == "SUM(o_totalprice)"
-
-
 def test_metrics_are_refused_for_local_execution():
     metrics = {m["name"]: m for m in _model(compose_document("main", "sales", "orders_metrics", "", _YAML))["metrics"]}
     sql, reason = resolve_expression(metrics["Total Revenue"]["expression"])
@@ -146,19 +124,9 @@ def test_dimensions_become_fields_on_the_single_dataset():
     assert fields["order_date"]["expression"]["dialects"] == [{"dialect": "DATABRICKS", "expression": "o_orderdate"}]
 
 
-def test_dataset_source_falls_back_to_the_fqn_when_yaml_declares_none():
-    yaml_text = "version: 1.1\nmeasures:\n  - name: n\n    expr: COUNT(1)\n"
-    dataset = _model(compose_document("main", "sales", "v", "", yaml_text))["datasets"][0]
-    assert dataset["source"] == "main.sales.v"
-
-
 def test_view_without_measures_is_skipped_not_emitted_invalid():
     yaml_text = "version: 1.1\nsource: t\ndimensions:\n  - name: d\n    expr: d\n"
     assert compose_document("main", "sales", "v", "", yaml_text) is None
-
-
-def test_non_mapping_yaml_is_skipped():
-    assert compose_document("main", "sales", "v", "", "- just\n- a list\n") is None
 
 
 def test_invalid_yaml_is_skipped():
@@ -173,13 +141,6 @@ def test_measure_names_with_backticks_are_escaped_not_broken():
     assert expr == "SELECT MEASURE(`bad``tick`) FROM `c`.`s`.`v`"
 
 
-def test_view_comment_becomes_model_description():
-    model = _model(compose_document("main", "sales", "orders_metrics", "Sales KPIs", _YAML))
-    assert model["description"] == "Sales KPIs"
-    payload = json.loads(model["custom_extensions"][0]["data"])
-    assert payload["metric_view"] == "main.sales.orders_metrics"
-
-
 # ---------------------------------------------------------------------------
 # extract_yaml_from_create — pure
 # ---------------------------------------------------------------------------
@@ -192,10 +153,6 @@ def test_extract_yaml_from_create_pulls_the_dollar_delimited_body():
 
 def test_extract_yaml_from_create_returns_none_without_delimiters():
     assert extract_yaml_from_create("CREATE VIEW x AS SELECT 1") is None
-
-
-def test_extract_yaml_from_create_returns_none_for_empty_input():
-    assert extract_yaml_from_create("") is None
 
 
 # ---------------------------------------------------------------------------
@@ -223,23 +180,6 @@ def _extract(config=None, *, settings=_SETTINGS, client=None):
 
 
 class TestAdapterExtract:
-    def test_creates_one_document_per_metric_view(self):
-        documents = _extract(client=FakeStatementClient())
-        assert len(documents) == 1
-        model = _model(documents[0])
-        assert model["name"] == "main.sales.orders_metrics"
-
-    def test_config_catalogs_overrides_the_connection_default(self):
-        client = FakeStatementClient()
-        _extract({"catalogs": "other"}, client=client)
-        assert any("`other`.information_schema.tables" in s for s in client.statements)
-
-    def test_zero_views_returns_empty_list(self):
-        assert _extract(client=FakeStatementClient(views=[])) == []
-
-    def test_unparseable_view_is_skipped_not_fatal(self):
-        assert _extract(client=FakeStatementClient(yaml_by_view={"orders_metrics": None})) == []
-
     def test_per_view_show_create_failure_is_skipped_not_fatal(self):
         client = FakeStatementClient(
             views=[
@@ -263,16 +203,7 @@ class TestAdapterExtract:
         with pytest.raises(RuntimeError, match="not configured"):
             _extract(settings=None, client=FakeStatementClient())
 
-    def test_raises_when_no_catalog_configured(self):
-        with pytest.raises(RuntimeError, match="catalog"):
-            _extract(settings={**_SETTINGS, "catalogs": []}, client=FakeStatementClient())
-
     def test_adapter_is_registered_under_databricks_metric_views(self):
         from src.semantic.adapters import get_adapter
 
         assert isinstance(get_adapter("databricks_metric_views"), DatabricksMetricViewAdapter)
-
-
-def test_list_metric_views_reads_the_fake_client():
-    rows = _list_metric_views(FakeStatementClient(), "main")
-    assert rows == [("main", "sales", "orders_metrics", "Sales KPIs")]

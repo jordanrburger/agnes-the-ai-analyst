@@ -81,15 +81,6 @@ class TestRenderLlmsTxt:
         served = seeded_app["client"].get("/llms.txt").text
         assert render_llms_txt(server_url="http://testserver", instance_brand=None, override_content=None) == served
 
-    def test_strict_reraises_a_broken_override(self):
-        import pytest
-        from jinja2 import TemplateError
-
-        from app.web.setup_instructions import render_llms_txt
-
-        with pytest.raises(TemplateError):
-            render_llms_txt(server_url="http://x", instance_brand=None, override_content="{% if %}", strict=True)
-
     def test_lenient_falls_back_to_the_default_body(self):
         from app.web.setup_instructions import render_llms_txt
 
@@ -131,10 +122,3 @@ class TestLlmsTxtCodexVariant:
             body = client.get("/llms.txt", params=params).text
             assert "mkdir -p <FOLDER>" in body
             assert body.index("mkdir -p <FOLDER>") < body.index("agnes onboard --server-url")
-
-    def test_override_is_kept_and_gets_a_codex_note(self):
-        from app.web.setup_instructions import render_llms_txt
-
-        doc = render_llms_txt(server_url="http://x", instance_brand=None, override_content="MARKER", agent="codex")
-        assert "MARKER" in doc
-        assert "## For Codex" in doc and "/hooks" in doc

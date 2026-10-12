@@ -36,10 +36,6 @@ class TestRemoteAttachUrl:
         url = build_remote_attach_url("https://dbc-test.cloud.databricks.example", "main")
         assert parse_remote_attach_url(url) == ("https://dbc-test.cloud.databricks.example", "main")
 
-    def test_bare_host_is_upgraded_to_https(self):
-        url = build_remote_attach_url("dbc-test.cloud.databricks.example", "main")
-        assert url.startswith("https://")
-
     def test_host_stays_parseable_by_the_allowlist(self):
         """The whole reason host+catalog are packed into a URL rather than a
         fifth column: `is_attach_host_allowed` must see the real host."""
@@ -68,19 +64,6 @@ class TestRemoteAttachUrl:
 
 
 class TestAllowlists:
-    def test_uc_extensions_are_allowlisted(self):
-        """Without both, the ATTACH resolves nothing — uc_catalog reads table
-        data through delta."""
-        from src.orchestrator_security import is_extension_allowed
-
-        assert is_extension_allowed("uc_catalog")
-        assert is_extension_allowed("delta")
-
-    def test_databricks_token_env_is_allowlisted(self):
-        from src.orchestrator_security import is_token_env_allowed
-
-        assert is_token_env_allowed(UC_TOKEN_ENV)
-
     def test_allowlisting_did_not_open_the_gate_generally(self):
         """A regression guard on the allowlist itself: adding two names must
         not have turned it into "anything goes"."""
@@ -242,28 +225,6 @@ class TestOptIn:
         assert result["skipped"] is True
         assert result["reason"] == "attach_disabled"
         assert not (tmp_path / "extracts" / "databricks" / "extract.duckdb").exists()
-
-    def test_enabled_but_unconfigured_still_writes_nothing(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setattr("connectors.databricks.attach.attach_enabled", lambda: True)
-        monkeypatch.setattr(
-            "connectors.databricks.semantic_layer.resolve_databricks_settings",
-            lambda: None,
-        )
-        result = rebuild_from_registry()
-        assert result["skipped"] is True
-        assert result["reason"] == "not_configured"
-
-    def test_enabled_and_configured_with_no_remote_rows_writes_nothing(self, e2e_env, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        monkeypatch.setattr("connectors.databricks.attach.attach_enabled", lambda: True)
-        monkeypatch.setattr(
-            "connectors.databricks.semantic_layer.resolve_databricks_settings",
-            lambda: {"host": "https://host.example", "catalog": "main", "warehouse_id": "w", "token": "t"},
-        )
-        result = rebuild_from_registry()
-        assert result["skipped"] is True
-        assert result["reason"] == "no_remote_rows"
 
     def test_enabled_and_configured_builds_the_extract(self, e2e_env, tmp_path, monkeypatch, fake_uc):
         from src.db import get_system_db

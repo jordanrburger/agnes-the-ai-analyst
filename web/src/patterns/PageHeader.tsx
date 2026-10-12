@@ -1,5 +1,10 @@
-import { useState, type ReactNode } from 'react'
+import { Badge, Tooltip, TooltipProvider } from '@keboola/design'
+import { useState, type ComponentProps, type ReactNode } from 'react'
+import { FactStrip, type StripFact } from './FactStrip'
+import { KindTile, type KindTileProps } from './KindTile'
 import { hueFor, monogram } from './LogoOrMonogram'
+import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
+import { usePaneHost } from './PaneHost'
 
 export interface PageHeaderMedia {
   name: string
@@ -11,11 +16,49 @@ export interface PageHeaderMedia {
 export interface PageHeaderProps {
   eyebrow?: string
   title: string
+  /** The record count beside a list title, e.g. "244" or "12 of 244". */
+  count?: ReactNode
+  /** One icon button after the title that explains the page in a dialog, never a link out. */
+  help?: ReactNode
   subtitle?: ReactNode // JSX, never an HTML string
   back?: { href: string; label: string }
-  actions?: ReactNode // the page's primary action(s), right-aligned
+  /** @deprecated Free-form actions. Use secondaryAction, primaryAction and menu; frozen by header-actions-guard.test.ts. */
+  actions?: ReactNode
   media?: PageHeaderMedia
   badges?: ReactNode
+  kind?: KindTileProps['kind']
+  facts?: PageHeaderFact[]
+  status?: PageHeaderStatus
+  primaryAction?: ReactNode
+  secondaryAction?: ReactNode
+  menu?: OverflowMenuItem[]
+  menuLabel?: string
+}
+
+export interface PageHeaderStatus {
+  label: string
+  color?: ComponentProps<typeof Badge>['color']
+  hint?: ReactNode
+}
+
+export type PageHeaderFact = StripFact
+
+function StatusBadge({ label, color = 'gray-inverse', hint }: PageHeaderStatus) {
+  const badge = (
+    <Badge variant="pill" color={color}>
+      {label}
+    </Badge>
+  )
+  if (!hint) return badge
+  return (
+    <TooltipProvider>
+      <Tooltip tooltip={hint} placement="bottom">
+        <span tabIndex={0} className="page-header__status">
+          {badge}
+        </span>
+      </Tooltip>
+    </TooltipProvider>
+  )
 }
 
 function HeaderMedia({ name, src, seed, shape = 'cover' }: PageHeaderMedia) {
@@ -48,20 +91,68 @@ function HeaderMedia({ name, src, seed, shape = 'cover' }: PageHeaderMedia) {
 export function PageHeader({
   eyebrow,
   title,
+  count,
+  help,
   subtitle,
   back,
   actions,
   media,
   badges,
+  kind,
+  facts,
+  status,
+  primaryAction,
+  secondaryAction,
+  menu,
+  menuLabel,
 }: PageHeaderProps) {
-  const heading = <h1 className="page-header__title">{title}</h1>
+  const host = usePaneHost()
+  const slotted = secondaryAction || primaryAction || (menu && menu.length > 0)
+  const actionNodes =
+    actions || slotted ? (
+      <>
+        {actions}
+        {secondaryAction}
+        {primaryAction}
+        {menu && <OverflowMenu label={menuLabel ?? `More actions for ${title}`} items={menu} />}
+      </>
+    ) : null
+  if (host)
+    return actionNodes ? (
+      <div
+        className="page-header__actions"
+        data-pane-actions
+        style={{ justifyContent: 'flex-end' }}
+      >
+        {actionNodes}
+      </div>
+    ) : null
+  const allBadges =
+    badges || status ? (
+      <>
+        {status && <StatusBadge {...status} />}
+        {badges}
+      </>
+    ) : null
+  const heading = (
+    <h1 className="page-header__title">
+      {title}
+      {count !== undefined && count !== null && (
+        <>
+          <span className="tw:sr-only">, </span>
+          <span className="page-header__count">{count}</span>
+        </>
+      )}
+    </h1>
+  )
   const text = (
     <>
       {eyebrow && <div className="page-header__eyebrow">{eyebrow}</div>}
-      {badges ? (
+      {allBadges || help ? (
         <div className="page-header__title-row">
           {heading}
-          <span className="page-header__badges">{badges}</span>
+          {help}
+          {allBadges && <span className="page-header__badges">{allBadges}</span>}
         </div>
       ) : (
         heading
@@ -69,9 +160,40 @@ export function PageHeader({
       {subtitle && <p className="page-header__subtitle">{subtitle}</p>}
     </>
   )
+  if (kind && !media) {
+    return (
+      <section className="page-header page-header--plain page-header--entity">
+        {back && (
+          <a className="page-header__back" href={back.href}>
+            <span aria-hidden="true">←</span> {back.label}
+          </a>
+        )}
+        <div className="page-header__card">
+          <div className="page-header__head">
+            <KindTile kind={kind} size={40} />
+            <div className="page-header__text">
+              {eyebrow && <div className="page-header__eyebrow">{eyebrow}</div>}
+              {allBadges || help ? (
+                <div className="page-header__title-row">
+                  {heading}
+                  {help}
+                  {allBadges && <span className="page-header__badges">{allBadges}</span>}
+                </div>
+              ) : (
+                heading
+              )}
+            </div>
+            {subtitle && <p className="page-header__subtitle">{subtitle}</p>}
+            {actionNodes && <div className="page-header__actions">{actionNodes}</div>}
+          </div>
+        </div>
+        {facts && facts.length > 1 && <FactStrip facts={facts} label="At a glance" />}
+      </section>
+    )
+  }
   return (
     <section
-      className={`page-header page-header--plain${actions ? ' page-header--with-actions' : ''}`}
+      className={`page-header page-header--plain${actionNodes ? ' page-header--with-actions' : ''}`}
     >
       <div className="page-header__main">
         {back && (
@@ -88,7 +210,12 @@ export function PageHeader({
           text
         )}
       </div>
-      {actions && <div className="page-header__actions">{actions}</div>}
+      {actionNodes && <div className="page-header__actions">{actionNodes}</div>}
+      {facts && facts.length > 1 && (
+        <div className="page-header__facts">
+          <FactStrip facts={facts} label="At a glance" />
+        </div>
+      )}
     </section>
   )
 }

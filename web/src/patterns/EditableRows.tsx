@@ -41,6 +41,7 @@ export interface EditableRowsProps<R> {
   empty?: ReactNode
   onSubmit: (entries: EditableRowEntry<R>[]) => Promise<unknown>
   onDirtyChange?: (dirty: boolean) => void
+  disabled?: boolean
 }
 
 type CellErrors = Record<string, Record<string, string>>
@@ -111,6 +112,7 @@ export function EditableRows<R>({
   empty,
   onSubmit,
   onDirtyChange,
+  disabled = false,
 }: EditableRowsProps<R>) {
   const idPrefix = useId()
   const [edits, setEdits] = useState<Readonly<Record<string, RowValues>>>({})
@@ -130,7 +132,7 @@ export function EditableRows<R>({
     return columns.some((column) => (values[column.id] ?? '') !== (start[column.id] ?? ''))
   })
   useReportDirty(dirty, onDirtyChange)
-  if (rows.length === 0) return <>{empty}</>
+  if (rows.length === 0) return <div className="editable-rows__empty">{empty}</div>
   const shown = errors && errorsOf(columns, entries, rowKey)
   const setCell = (row: R, values: RowValues, column: string, value: string) => {
     setEdits((prev) => ({ ...prev, [rowKey(row)]: { ...values, [column]: value } }))
@@ -183,7 +185,7 @@ export function EditableRows<R>({
                             size="small"
                             aria-label={cellLabel}
                             value={value}
-                            disabled={!enabled || busy}
+                            disabled={!enabled || busy || disabled}
                             onValueChange={(next) => {
                               if (next) setCell(row, values, column.id, next)
                             }}
@@ -208,7 +210,7 @@ export function EditableRows<R>({
                           state={error ? 'error' : 'default'}
                           placeholder={column.placeholder}
                           value={enabled ? value : ''}
-                          disabled={!enabled || busy}
+                          disabled={!enabled || busy || disabled}
                           onValueChange={(next) => setCell(row, values, column.id, next)}
                         />
                         {error && (
@@ -232,7 +234,7 @@ export function EditableRows<R>({
       )}
       {submitError && <Alert variant="error">{submitError}</Alert>}
       <div className="form-page__actions">
-        <Button type="button" disabled={busy} onClick={() => void submit()}>
+        <Button type="button" disabled={busy || disabled} onClick={() => void submit()}>
           {busy && busyLabel ? busyLabel : submitLabel}
         </Button>
       </div>

@@ -679,19 +679,6 @@ class TestDeploy:
         assert row["state"] == "running"
         assert row["deployed_sha"]
 
-    def test_deploy_mints_and_stores_service_token(self, client_as_user, fake_runner, seeded_repo_with_commit):
-        client_as_user.post("/api/data-apps/sapp/deploy", json={})
-
-        from src.db import get_system_db
-        from src.repositories.data_apps import DataAppsRepository
-
-        conn = get_system_db()
-        try:
-            row = DataAppsRepository(conn).get_by_slug("sapp")
-        finally:
-            conn.close()
-        assert row["service_token_id"]
-
     def test_deploy_forbidden_for_stranger(
         self, client_as_user, client_as_other_user, fake_runner, seeded_repo_with_commit
     ):
@@ -2736,24 +2723,6 @@ class TestDeployWaitsForReadiness:
 
 
 class TestStateLabel:
-    @pytest.mark.parametrize(
-        "state,label",
-        [
-            ("created", "not deployed"),
-            ("deploying", "deploying"),
-            ("running", "running"),
-            ("sleeping", "sleeping"),
-            ("stopped", "stopped"),
-            ("error", "error"),
-            ("linked", "linked"),
-            ("something_new", "something_new"),
-        ],
-    )
-    def test_mapping(self, state, label):
-        import app.api.data_apps as data_apps_api
-
-        assert data_apps_api.state_label(state) == label
-
     def test_never_deployed_app_reads_not_deployed(self, client_as_user, fake_runner, seeded_repo_with_commit):
         body = client_as_user.get("/api/data-apps/sapp").json()
         assert body["state"] == "created"

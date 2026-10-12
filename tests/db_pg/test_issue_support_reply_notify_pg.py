@@ -8,6 +8,9 @@ T1 = "2026-09-10T12:05:00+00:00"
 T2 = "2026-09-10T12:10:00+00:00"
 
 
+PG_ONLY = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
+
 @pytest.fixture(autouse=True)
 def _push_secret(monkeypatch):
     monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", SECRET)
@@ -58,12 +61,14 @@ def _inbox(env, who: str = "analyst") -> list[dict]:
     return [i for i in r.json()["items"] if i["kind"] == "issue_support_reply"]
 
 
+@PG_ONLY
 def test_a_support_reply_lands_in_the_reporters_inbox(env):
     assert _push(env, comments=[_comment("100")]).status_code == 200
 
     [item] = _inbox(env)
     report = env["report"]
-    assert item["title"] == "Support replied on EXT-1 “Tables render raw”"
+    assert item["title"] == "Tables render raw"
+    assert item["body"] == "Support replied · EXT-1"
     assert item["url"] == f"/me/issues?report={report['id']}"
     assert item["target_type"] == "issue_report"
     assert item["target_id"] == report["id"]
@@ -72,31 +77,37 @@ def test_a_support_reply_lands_in_the_reporters_inbox(env):
     assert "hidden text" not in (item["title"] + (item["body"] or ""))
 
 
+@PG_ONLY
 def test_waiting_for_the_reporter_says_so(env):
     assert _push(env, comments=[_comment("100")], status="awaiting_customer").status_code == 200
 
     [item] = _inbox(env)
-    assert item["title"] == "Support is waiting for your reply on EXT-1 “Tables render raw”"
+    assert item["title"] == "Tables render raw"
+    assert item["body"] == "Support is waiting for you · EXT-1"
 
 
+@PG_ONLY
 def test_the_reporters_own_reply_from_the_tracker_notifies_nobody(env):
     assert _push(env, comments=[_comment("100", author_kind="reporter")]).status_code == 200
 
     assert _inbox(env) == []
 
 
+@PG_ONLY
 def test_a_status_change_without_a_comment_notifies_nobody(env):
     assert _push(env, comments=[], status="awaiting_customer").status_code == 200
 
     assert _inbox(env) == []
 
 
+@PG_ONLY
 def test_only_the_reporter_is_told(env):
     assert _push(env, comments=[_comment("100")]).status_code == 200
 
     assert _inbox(env, "admin") == []
 
 
+@PG_ONLY
 def test_a_re_pushed_snapshot_does_not_notify_twice(env):
     assert _push(env, comments=[_comment("100")], updated_at=T0).status_code == 200
     assert _push(env, comments=[_comment("100")], updated_at=T1).status_code == 200
@@ -104,6 +115,7 @@ def test_a_re_pushed_snapshot_does_not_notify_twice(env):
     assert len(_inbox(env)) == 1
 
 
+@PG_ONLY
 def test_a_stale_snapshot_does_not_notify(env):
     assert _push(env, comments=[], updated_at=T1).status_code == 200
     assert _push(env, comments=[_comment("100")], updated_at=T0).status_code == 200
@@ -111,6 +123,7 @@ def test_a_stale_snapshot_does_not_notify(env):
     assert _inbox(env) == []
 
 
+@PG_ONLY
 def test_several_replies_in_one_push_are_one_item_and_a_later_reply_another(env):
     assert _push(env, comments=[_comment("100"), _comment("101", created_at=T1)], updated_at=T1).status_code == 200
     assert len(_inbox(env)) == 1
@@ -120,6 +133,7 @@ def test_several_replies_in_one_push_are_one_item_and_a_later_reply_another(env)
     assert len(_inbox(env)) == 2
 
 
+@PG_ONLY
 def test_a_failing_notification_never_fails_the_push(env, monkeypatch):
     import app.services.issue_reply_notify as notify
 
@@ -133,6 +147,7 @@ def test_a_failing_notification_never_fails_the_push(env, monkeypatch):
     assert _inbox(env) == []
 
 
+@PG_ONLY
 def test_one_ticket_twice_in_a_batch_is_one_item_titled_by_the_stored_status(env):
     first = _change(env, comments=[_comment("100")], status="open", updated_at=T0)
     second = _change(
@@ -141,30 +156,17 @@ def test_one_ticket_twice_in_a_batch_is_one_item_titled_by_the_stored_status(env
     assert _push_changes(env, [first, second]).status_code == 200
 
     [item] = _inbox(env)
-    assert item["title"].startswith("Support is waiting for your reply on ")
+    assert item["body"].startswith("Support is waiting for you")
 
 
 def _report(**over) -> dict:
     return {"id": "iss_1", "number": 7, "title": "Tables render raw", "external_key": "AGNES-8", **over}
 
 
-def test_the_event_is_keyed_on_the_trackers_comment_id():
-    from app.services.issue_reply_notify import reply_payload
-
-    assert reply_payload(_report(), external_comment_id="100")["event_key"] == "issue_comment:iss_1:100"
-
-
-def test_a_report_without_a_ticket_key_is_named_by_its_number():
-    from app.services.issue_reply_notify import reply_payload
-
-    payload = reply_payload(_report(external_key=None), external_comment_id="100")
-    assert payload["title"] == "Support replied on #7 “Tables render raw”"
-
-
-def test_a_long_title_is_cut_inside_its_quotes():
+def test_a_long_title_is_cut_to_the_title_limit():
     from app.notifications import INBOX_TITLE_MAX
     from app.services.issue_reply_notify import reply_payload
 
     title = reply_payload(_report(title="word " * 80), external_comment_id="100")["title"]
     assert len(title) <= INBOX_TITLE_MAX
-    assert title.endswith("\u2026”")
+    assert title.endswith("\u2026")

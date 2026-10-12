@@ -155,6 +155,8 @@ function _syncFoldCommentNote() {}
 function api() { return Promise.resolve({ skills: [{ name: "agnes" }, { name: "x402" }], commands: [] }); }
 function startNewChatFromGesture() { calls.push("NEW_CHAT"); }
 async function submitUserMessage(t) { calls.push("SUBMIT:" + t); }
+function _selectedAgent() { return null; }
+function _agentPaused() { return false; }
 function state() {
   return {
     value: ta.value,
@@ -174,7 +176,7 @@ def _shipped() -> str:
     js = CHAT_JS.read_text(encoding="utf-8")
     return "\n".join(
         [
-            _slice(js, "let _composerSeed = null;", "/** Ask memory for a follow-up"),
+            _slice(js, "let _composerSeed = null;", "function renderNextActions("),
             _slice(js, '$("chat-form").onsubmit', '$("cancel-btn").onclick'),
         ]
     )

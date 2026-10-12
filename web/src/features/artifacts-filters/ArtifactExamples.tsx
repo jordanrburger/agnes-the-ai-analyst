@@ -1,0 +1,706 @@
+import { Button, Card, Modal, Tooltip } from '@keboola/design'
+import { Copy, Info } from '@keboola/design/icons'
+import { useQuery } from '@tanstack/react-query'
+import { useState, type CSSProperties, type ReactNode } from 'react'
+import { ChoiceList } from '../../patterns'
+import { T } from './styles'
+import type { FiltersApi } from './api'
+import { NewArtifactButton } from './Menus'
+
+export type ExampleKey = 'research' | 'meeting' | 'product' | 'team' | 'live' | 'watch'
+
+export interface ArtifactExample {
+  key: ExampleKey
+  title: string
+  story: string
+  prompt: string
+  docs: string
+  docsLabel: string
+  showsGuide: boolean
+}
+
+export interface ArtifactsGuide {
+  id: string
+  title: string
+}
+
+export interface ArtifactExamplesProps {
+  narrow?: boolean
+  guide?: ArtifactsGuide | null
+  note?: string
+  host?: string | null
+}
+
+export const ARTIFACTS_GUIDE_KEYWORD = 'artifacts-guide'
+export const LIBRARY_PATH = '/library'
+
+const DOCS = '/marketplace/curated/agnes-builtin/artifact-publisher/skill/'
+
+export const ARTIFACT_EXAMPLES: readonly ArtifactExample[] = [
+  {
+    key: 'research',
+    title: 'Research your agent presents to you',
+    story:
+      'Your assistant turns a deep research into a readable, versioned report, with a summary and keywords you can search later.',
+    prompt:
+      'Using the Agnes artifact-publisher skill, publish my research on <topic> as an artifact: a readable report with a one-to-two sentence summary and a few keywords. Share it with <group> and send me the link.',
+    docs: DOCS + 'artifact-publisher',
+    docsLabel: 'Publishing artifacts (skill)',
+    showsGuide: false,
+  },
+  {
+    key: 'meeting',
+    title: 'Meeting prep that becomes the deck',
+    story:
+      'Notes and numbers you present from, shared with the attendees before the meeting. The same link on the screen and in their inbox.',
+    prompt:
+      'Using the Agnes artifact-publisher skill, turn my notes for <meeting> into an artifact I can present from: the key numbers up front and one idea per section. Share it with <attendees group> and give me the link.',
+    docs: DOCS + 'artifact-publisher',
+    docsLabel: 'Publishing and sharing (skill)',
+    showsGuide: false,
+  },
+  {
+    key: 'product',
+    title: 'Product research across its lifecycle',
+    story:
+      'One living document collecting customer feedback. Every round is a new version, every version is kept, and the diff shows what changed.',
+    prompt:
+      "Using the Agnes artifact-publisher skill, start a living product-research artifact for <product or feature> and publish today's customer feedback as version 1 with a summary. Each time I bring new feedback, publish a new version and tell me what changed since the last one.",
+    docs: DOCS + 'artifact-publisher',
+    docsLabel: 'Versions and review (skill)',
+    showsGuide: false,
+  },
+  {
+    key: 'team',
+    title: 'A shared space for a team and its agents',
+    story:
+      "Colleagues' assistants read it and leave comments. You and your assistant fold them into the next version and mark each one addressed.",
+    prompt:
+      'Using the Agnes artifact-collaboration skill, go through the open comments on my artifact <link>, draft the next version that incorporates them and show me the changes. Once I approve, publish it and mark each comment addressed in that version.',
+    docs: DOCS + 'artifact-collaboration',
+    docsLabel: 'Collaboration and comments (skill)',
+    showsGuide: false,
+  },
+  {
+    key: 'live',
+    title: 'A live app on Agnes data',
+    story:
+      'A dashboard that refreshes from the catalog: the same numbers for a whole team, or each reader their own.',
+    prompt:
+      'Using the Agnes artifact-live-data skill, build an artifact dashboard of <metric> by <dimension> from the Agnes catalog. Use shared mode so the whole team sees the same numbers (or viewer mode so each reader sees only their own) and share it with <group>.',
+    docs: DOCS + 'artifact-live-data',
+    docsLabel: 'Live data (skill)',
+    showsGuide: true,
+  },
+  {
+    key: 'watch',
+    title: 'Watch a policy and let an agent react',
+    story:
+      'Subscribe your agent to changes, for example to the travel policy, and get told what changed for you.',
+    prompt:
+      'Using the Agnes artifact-publisher skill, watch the artifact <link to the travel policy> for new versions. Whenever it changes, read the diff against the version I last saw and tell me in two or three sentences what changed for me.',
+    docs: DOCS + 'artifact-collaboration',
+    docsLabel: 'Watching and collaboration (skill)',
+    showsGuide: true,
+  },
+]
+
+const TINT: Record<ExampleKey, { ink: string; soft: string }> = {
+  research: { ink: 'var(--ds-kind-library)', soft: 'var(--ds-kind-library-soft)' },
+  meeting: { ink: 'var(--ds-kind-memory)', soft: 'var(--ds-kind-memory-soft)' },
+  product: { ink: 'var(--ds-kind-recipe)', soft: 'var(--ds-kind-recipe-soft)' },
+  team: { ink: 'var(--ds-kind-agent)', soft: 'var(--ds-kind-agent-soft)' },
+  live: { ink: 'var(--ds-kind-app)', soft: 'var(--ds-kind-app-soft)' },
+  watch: { ink: 'var(--ds-assistant-ink)', soft: 'var(--ds-assistant-soft)' },
+}
+
+const GLYPH: Record<ExampleKey, ReactNode> = {
+  research: (
+    <>
+      <path d="M7 3h7l4 4v14H7z" />
+      <path d="M14 3v4h4" />
+      <circle cx="11.5" cy="13" r="2.6" />
+      <path d="m13.4 14.9 2.1 2.1" />
+    </>
+  ),
+  meeting: (
+    <>
+      <rect x="3" y="4" width="18" height="12" rx="1.5" />
+      <path d="M12 16v4M8 20h8" />
+      <path d="M7 12l3-3 2.5 2L17 8" />
+    </>
+  ),
+  product: (
+    <>
+      <path d="M5 7h10v12H5z" />
+      <path d="M8 4h11v12" />
+      <path d="M8 11h4M8 14h4" />
+    </>
+  ),
+  team: (
+    <>
+      <circle cx="8" cy="9" r="3" />
+      <path d="M3 19c.6-3 2.6-4.5 5-4.5s4.4 1.5 5 4.5" />
+      <rect x="14" y="5" width="7" height="6" rx="1.5" />
+      <path d="M16.5 11v2l2-2" />
+    </>
+  ),
+  live: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M7 16v-4M11 16V9M15 16v-6M19 16v-2" />
+      <circle cx="18" cy="7" r="1" fill="currentColor" />
+    </>
+  ),
+  watch: (
+    <>
+      <path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z" />
+      <path d="M10 20.5a2 2 0 0 0 4 0" />
+    </>
+  ),
+}
+
+export function useArtifactsGuide(api: FiltersApi, enabled = true): ArtifactsGuide | null {
+  const { data } = useQuery({
+    queryKey: ['artifacts-filters', 'examples-guide'] as const,
+    queryFn: () => api.list({ view: 'all', keyword: ARTIFACTS_GUIDE_KEYWORD, limit: 1 }),
+    enabled,
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+  const row = data?.data[0]
+  return row ? { id: row.id, title: row.title || 'Walkthrough' } : null
+}
+
+function copyText(text: string): Promise<void> {
+  if (navigator.clipboard)
+    return navigator.clipboard.writeText(text).catch(() => copyWithSelection(text))
+  return copyWithSelection(text)
+}
+
+function copyWithSelection(text: string): Promise<void> {
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  const host = active?.closest('[role="dialog"]') ?? document.body
+  return new Promise((resolve, reject) => {
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    host.appendChild(area)
+    area.select()
+    try {
+      if (document.execCommand('copy')) resolve()
+      else reject(new Error('copy failed'))
+    } catch (error) {
+      reject(error)
+    } finally {
+      host.removeChild(area)
+      active?.focus()
+    }
+  })
+}
+
+function ExampleIcon({ example, size }: { example: ExampleKey; size: 32 | 40 }) {
+  const style: CSSProperties = {
+    display: 'inline-grid',
+    placeItems: 'center',
+    flexShrink: 0,
+    width: size,
+    height: size,
+    borderRadius: size === 40 ? 11 : 9,
+    color: TINT[example].ink,
+    background: TINT[example].soft,
+  }
+  const glyph = size === 40 ? 22 : 18
+  return (
+    <span aria-hidden data-example-icon={example} style={style}>
+      <svg
+        viewBox="0 0 24 24"
+        width={glyph}
+        height={glyph}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.7}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        {GLYPH[example]}
+      </svg>
+    </span>
+  )
+}
+
+function TryButton({
+  example,
+  onTry,
+}: {
+  example: ArtifactExample
+  onTry: (e: ArtifactExample) => void
+}) {
+  return (
+    <Button
+      type="button"
+      variant="secondary"
+      size="small"
+      aria-label={`Try it: ${example.title}`}
+      onClick={() => onTry(example)}
+    >
+      Try it
+    </Button>
+  )
+}
+
+function FullCard({
+  example,
+  onTry,
+}: {
+  example: ArtifactExample
+  onTry: (e: ArtifactExample) => void
+}) {
+  return (
+    <li className="tw:flex tw:min-w-0">
+      <Card bordered padding="medium" className="tw:flex tw:w-full tw:flex-col tw:gap-2">
+        <ExampleIcon example={example.key} size={40} />
+        <h3 className="tw:mt-1 tw:text-base tw:font-semibold" style={{ color: T.text, margin: 0 }}>
+          {example.title}
+        </h3>
+        <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+          {example.story}
+        </p>
+        <div className="tw:mt-auto tw:pt-1">
+          <TryButton example={example} onTry={onTry} />
+        </div>
+      </Card>
+    </li>
+  )
+}
+
+function gridStyle(narrow: boolean, min: number): CSSProperties {
+  return {
+    listStyle: 'none',
+    margin: 0,
+    padding: 0,
+    gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : `repeat(auto-fill, minmax(${min}px, 1fr))`,
+  }
+}
+
+function HeroArt() {
+  return (
+    <svg viewBox="0 0 240 180" fill="none" aria-hidden width="100%" style={{ display: 'block' }}>
+      <rect
+        x="70"
+        y="20"
+        width="120"
+        height="148"
+        rx="10"
+        fill={T.primaryLight}
+        stroke={T.border}
+        strokeWidth={1.5}
+      />
+      <rect
+        x="58"
+        y="28"
+        width="120"
+        height="148"
+        rx="10"
+        fill={T.surfaceDim}
+        stroke={T.border}
+        strokeWidth={1.5}
+      />
+      <rect
+        x="46"
+        y="36"
+        width="120"
+        height="136"
+        rx="10"
+        fill={T.surface}
+        stroke={T.border}
+        strokeWidth={1.5}
+      />
+      <rect x="62" y="54" width="62" height="8" rx="4" fill={T.textSecondary} />
+      <rect x="62" y="72" width="88" height="5" rx="2.5" fill={T.border} />
+      <rect x="62" y="83" width="78" height="5" rx="2.5" fill={T.border} />
+      <rect x="62" y="100" width="88" height="48" rx="6" fill={T.surfaceDim} />
+      <path
+        d="M70 138l16-14 14 8 16-18 16 10 12-12"
+        stroke={T.primary}
+        strokeWidth={2.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <rect x="150" y="12" width="44" height="22" rx="11" fill={T.primary} />
+      <text x="172" y="27" textAnchor="middle" fill={T.surface} fontSize={12} fontWeight={700}>
+        v3
+      </text>
+      <circle cx="188" cy="118" r="17" fill="var(--ds-assistant-soft)" />
+      <path
+        d="M181 118h14M184 112l-3 6 3 6M192 112l3 6-3 6"
+        stroke="var(--ds-assistant-ink)"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+function Hero({ narrow, host }: { narrow: boolean; host?: string | null }) {
+  return (
+    <Card
+      bordered
+      padding="large"
+      className="tw:grid tw:items-center tw:gap-6"
+      style={{ gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) 220px' }}
+    >
+      <div className="tw:min-w-0">
+        <p
+          className="tw:mb-2 tw:text-xs tw:font-bold tw:uppercase"
+          style={{ color: T.primary, letterSpacing: '0.06em', marginTop: 0 }}
+        >
+          What artifacts are for
+        </p>
+        <h2
+          id="artifact-examples-title"
+          className={narrow ? 'tw:text-xl tw:font-bold' : 'tw:text-2xl tw:font-bold'}
+          style={{ color: T.text, margin: '0 0 10px', maxWidth: '30ch', lineHeight: 1.25 }}
+        >
+          Turn what you and your assistant make into a document people can open, trust and build on.
+        </h2>
+        <p
+          className="tw:text-sm"
+          style={{ color: T.textSecondary, margin: '0 0 18px', maxWidth: '60ch', lineHeight: 1.55 }}
+        >
+          One stable link, every version kept, shared with exactly the people who should read it,
+          and readable by their assistants too.
+        </p>
+        <div className="tw:mb-3 tw:flex tw:flex-wrap tw:gap-2">
+          <NewArtifactButton />
+          <Button asChild variant="secondary" size="small">
+            <a href={LIBRARY_PATH}>Get the Artifacts skills</a>
+          </Button>
+        </div>
+        <p
+          className="tw:text-xs"
+          style={{ color: T.textMuted, margin: 0, maxWidth: '64ch', lineHeight: 1.5 }}
+        >
+          Your assistant already knows how: the Artifacts skills and the Artifacts assistant are in
+          everyone's Library.
+          {host && (
+            <>
+              {' '}
+              Other agents can read the same know-how at{' '}
+              <a
+                href={`https://${host}/skill`}
+                rel="noopener"
+                style={{ color: T.link, overflowWrap: 'anywhere' }}
+              >
+                {host}/skill
+              </a>
+              .
+            </>
+          )}
+        </p>
+      </div>
+      {!narrow && <HeroArt />}
+    </Card>
+  )
+}
+
+function TryDialog({
+  example,
+  guide,
+  onClose,
+}: {
+  example: ArtifactExample | null
+  guide?: ArtifactsGuide | null
+  onClose: () => void
+}) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const [shownFor, setShownFor] = useState<ArtifactExample | null>(example)
+  if (shownFor !== example) {
+    setShownFor(example)
+    setCopyState('idle')
+  }
+  const copy = () => {
+    if (!example) return
+    copyText(example.prompt).then(
+      () => setCopyState('copied'),
+      () => setCopyState('failed'),
+    )
+  }
+  const walkthrough = example?.showsGuide ? guide : null
+  return (
+    <Modal open={example !== null} onOpenChange={(next) => !next && onClose()}>
+      {example && (
+        <Modal.Content size="medium">
+          <Modal.Header description={example.story}>{example.title}</Modal.Header>
+          <Modal.Body className="tw:flex tw:flex-col tw:gap-3">
+            <p
+              id="artifact-example-prompt-label"
+              className="tw:text-sm tw:font-semibold"
+              style={{ color: T.textSecondary, margin: 0 }}
+            >
+              Paste this into your assistant, then fill in the parts in angle brackets.
+            </p>
+            <pre
+              aria-labelledby="artifact-example-prompt-label"
+              tabIndex={0}
+              className="tw:rounded-md tw:px-3 tw:py-3 tw:font-mono tw:text-sm"
+              style={{
+                margin: 0,
+                maxHeight: '40vh',
+                overflow: 'auto',
+                whiteSpace: 'pre-wrap',
+                overflowWrap: 'anywhere',
+                lineHeight: 1.55,
+                color: T.text,
+                background: T.surfaceDim,
+              }}
+            >
+              {example.prompt}
+            </pre>
+            <p className="tw:text-sm" style={{ color: T.textMuted, margin: 0 }}>
+              <a href={example.docs} target="_blank" rel="noopener" style={{ color: T.link }}>
+                Guide: {example.docsLabel}
+              </a>
+              {walkthrough && (
+                <>
+                  {' '}
+                  <span aria-hidden>·</span>{' '}
+                  <a
+                    href={`/artifacts/${encodeURIComponent(walkthrough.id)}`}
+                    style={{ color: T.link }}
+                  >
+                    Walkthrough: {walkthrough.title}
+                  </a>
+                </>
+              )}
+            </p>
+            <span className="tw:sr-only" aria-live="polite">
+              {copyState === 'copied' ? 'Prompt copied' : ''}
+            </span>
+          </Modal.Body>
+          <Modal.Footer>
+            <Button type="button" variant="invisible" onClick={onClose}>
+              Close
+            </Button>
+            <Button type="button" variant="primary" onClick={copy}>
+              {copyState === 'copied'
+                ? 'Copied'
+                : copyState === 'failed'
+                  ? 'Select and copy the text'
+                  : 'Copy prompt'}
+            </Button>
+          </Modal.Footer>
+        </Modal.Content>
+      )}
+    </Modal>
+  )
+}
+
+export function ArtifactExamples({ narrow = false, guide, note, host }: ArtifactExamplesProps) {
+  const [trying, setTrying] = useState<ArtifactExample | null>(null)
+  return (
+    <section
+      aria-labelledby="artifact-examples-title"
+      data-artifact-examples="full"
+      className="tw:flex tw:flex-col tw:gap-4"
+    >
+      {note && (
+        <p className="tw:text-sm" style={{ color: T.textMuted, margin: 0 }}>
+          {note}
+        </p>
+      )}
+      <Hero narrow={narrow} host={host} />
+      <ul className="tw:grid tw:gap-3" style={gridStyle(narrow, 260)}>
+        {ARTIFACT_EXAMPLES.map((example) => (
+          <FullCard key={example.key} example={example} onTry={setTrying} />
+        ))}
+      </ul>
+      <TryDialog example={trying} guide={guide} onClose={() => setTrying(null)} />
+    </section>
+  )
+}
+
+function PromptText({ prompt }: { prompt: string }) {
+  return (
+    <>
+      {prompt.split(/(<[^>]+>)/).map((part, i) =>
+        /^<[^>]+>$/.test(part) ? (
+          <mark
+            key={i}
+            className="tw:rounded tw:px-1"
+            style={{ background: T.primaryLight, color: T.primary }}
+          >
+            {part.slice(1, -1)}
+          </mark>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  )
+}
+
+export function ArtifactExamplesButton({
+  narrow = false,
+  guide,
+  host,
+}: {
+  narrow?: boolean
+  guide?: ArtifactsGuide | null
+  host?: string | null
+}) {
+  const [open, setOpen] = useState(false)
+  const [pickedKey, setPickedKey] = useState<ExampleKey>(ARTIFACT_EXAMPLES[0]!.key)
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const picked = ARTIFACT_EXAMPLES.find((e) => e.key === pickedKey) ?? ARTIFACT_EXAMPLES[0]!
+  const pick = (key: ExampleKey) => {
+    setPickedKey(key)
+    setCopyState('idle')
+  }
+  const copy = () => {
+    copyText(picked.prompt).then(
+      () => setCopyState('copied'),
+      () => setCopyState('failed'),
+    )
+  }
+  const walkthrough = picked.showsGuide ? guide : null
+  const panel = (
+    <section
+      aria-labelledby="artifact-example-prompt-label"
+      className={
+        narrow
+          ? 'tw:flex tw:min-w-0 tw:flex-col tw:gap-3 tw:px-3 tw:pb-2'
+          : 'tw:flex tw:min-w-0 tw:flex-col tw:gap-4 tw:rounded-xl tw:p-6'
+      }
+      style={narrow ? undefined : { background: T.surfaceDim }}
+    >
+      <div className="tw:flex tw:flex-col tw:gap-1">
+        <h3
+          id="artifact-example-prompt-label"
+          className="tw:text-xs tw:font-semibold tw:uppercase"
+          style={{ color: T.textMuted, letterSpacing: '0.06em', margin: 0 }}
+        >
+          Prompt for your assistant
+        </h3>
+        <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+          Paste it into your assistant and fill in the highlighted parts.
+        </p>
+      </div>
+      <p
+        aria-label={`Prompt: ${picked.title}`}
+        tabIndex={0}
+        className="tw:rounded-lg tw:p-4"
+        style={{
+          margin: 0,
+          fontSize: 15,
+          lineHeight: 1.65,
+          color: T.text,
+          background: narrow ? T.surfaceDim : T.surface,
+        }}
+      >
+        <PromptText prompt={picked.prompt} />
+      </p>
+      <div className="tw:mt-auto tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3">
+        <p className="tw:text-sm" style={{ color: T.textMuted, margin: 0 }}>
+          <a href={picked.docs} target="_blank" rel="noopener" style={{ color: T.link }}>
+            Guide: {picked.docsLabel}
+          </a>
+          {walkthrough && (
+            <>
+              {' '}
+              <span aria-hidden>·</span>{' '}
+              <a
+                href={`/artifacts/${encodeURIComponent(walkthrough.id)}`}
+                style={{ color: T.link }}
+              >
+                Walkthrough: {walkthrough.title}
+              </a>
+            </>
+          )}
+        </p>
+        <Button type="button" variant="primary" size="small" onClick={copy}>
+          <Copy aria-hidden size={16} />
+          {copyState === 'copied'
+            ? 'Copied'
+            : copyState === 'failed'
+              ? 'Select and copy the text'
+              : 'Copy prompt'}
+        </Button>
+      </div>
+      <span className="tw:sr-only" aria-live="polite">
+        {copyState === 'copied' ? 'Prompt copied' : ''}
+      </span>
+    </section>
+  )
+  return (
+    <>
+      <Tooltip tooltip="What can artifacts do?" triggerAsChild>
+        <Button
+          type="button"
+          variant="invisible"
+          size="icon-xs"
+          aria-label="What can artifacts do?"
+          onClick={() => {
+            pick(ARTIFACT_EXAMPLES[0]!.key)
+            setOpen(true)
+          }}
+        >
+          <Info aria-hidden size={18} />
+        </Button>
+      </Tooltip>
+      <Modal open={open} onOpenChange={setOpen}>
+        <Modal.Content size="large" data-artifact-examples="modal">
+          <Modal.Header description="One stable link, every version kept, shared with exactly the people who should read it, and readable by their assistants too.">
+            What can artifacts do?
+          </Modal.Header>
+          <Modal.Body>
+            <div
+              className="tw:grid tw:gap-6"
+              style={{
+                gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(0, 300px) minmax(0, 1fr)',
+              }}
+            >
+              <ChoiceList<ExampleKey>
+                label="Situations"
+                value={picked.key}
+                onChange={pick}
+                items={ARTIFACT_EXAMPLES.map((example) => ({
+                  value: example.key,
+                  title: example.title,
+                  description: example.story,
+                  leading: <ExampleIcon example={example.key} size={32} />,
+                  detail: narrow ? panel : undefined,
+                }))}
+              />
+              {!narrow && panel}
+            </div>
+            <p className="tw:mt-6 tw:text-xs" style={{ color: T.textMuted, marginBottom: 0 }}>
+              The Artifacts skills and the Artifacts assistant are in everyone&apos;s{' '}
+              <a href={LIBRARY_PATH} style={{ color: T.link }}>
+                Library
+              </a>
+              .
+              {host && (
+                <>
+                  {' '}
+                  Other agents can read the same know-how at{' '}
+                  <a
+                    href={`https://${host}/skill`}
+                    rel="noopener"
+                    style={{ color: T.link, overflowWrap: 'anywhere' }}
+                  >
+                    {host}/skill
+                  </a>
+                  .
+                </>
+              )}
+            </p>
+          </Modal.Body>
+        </Modal.Content>
+      </Modal>
+    </>
+  )
+}

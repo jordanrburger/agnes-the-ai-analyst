@@ -206,3 +206,26 @@ def test_a_signed_link_token_cannot_be_used_as_a_bearer_credential(env):
     for path in (f"/api/v1/sessions/{session_id}/files", "/api/v1/agents"):
         response = TestClient(env["app"]).get(path, headers=_auth(token))
         assert response.status_code == 401, (path, response.status_code)
+
+
+def test_session_file_routes_refuse_a_credential_whose_owner_lost_chat_access(env):
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    _install_producing_turn(env)
+    session_id = _ask_sync(env)["session_id"]
+    assert _files(env, session_id, env["owner_token"]).status_code == 200
+
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+    user_group_members_repo().remove_member("owner1", everyone["id"])
+
+    listing = _files(env, session_id, env["owner_token"])
+    download = env["client"].get(
+        f"/api/v1/sessions/{session_id}/files/download",
+        params={"path": "outputs/deck.pptx"},
+        headers=_auth(env["owner_token"]),
+    )
+    minted = _mint(env, session_id, "outputs/deck.pptx")
+    for response in (listing, download, minted):
+        assert response.status_code == 403
+        assert response.json()["detail"]["code"] == "chat_access_denied"

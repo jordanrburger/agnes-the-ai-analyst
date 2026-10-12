@@ -1,0 +1,555 @@
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from connectors.llm.exceptions import LLMAuthError, LLMRateLimitError, LLMUnsupportedError
+from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+pytestmark = pytest.mark.pg
+
+T0 = datetime(2026, 10, 1, 10, tzinfo=UTC)
+
+
+@pytest.fixture
+def store(pg_engine_with_schema, monkeypatch, tmp_path):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src import db_pg
+
+    db_pg.dispose()
+    db_pg.get_engine()
+    from src.corporate_memory import review
+
+    monkeypatch.setattr(
+        review, "get_memory_config", lambda: {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}
+    )
+    from src.repositories import (
+        improvement_proposals_repo,
+        memory_domains_repo,
+        memory_items_repo,
+        memory_signals_repo,
+    )
+
+    memory_domains_repo().ensure_seed(domain_id="md_finance", slug="finance", name="Finance")
+    return memory_signals_repo(), improvement_proposals_repo(), memory_items_repo()
+
+
+def _signal(ordinal, statement="Bench means the is_bench flag.", kind="user_taught", user="u1"):
+    return {
+        "signal_ordinal": ordinal,
+        "user_id": user,
+        "signal_kind": kind,
+        "subject": "definition of bench",
+        "statement": statement,
+        "evidence_quote": "bench is the is_bench flag",
+        "evidence_turn_ids": [2],
+        "audience_hint": "org-wide",
+        "entities": ["is_bench"],
+        "pii_findings": [],
+        "model": "m",
+    }
+
+
+def _capture(signals, thread, rows):
+    signals.replace_for_conversation(
+        source="chat", thread_id=thread, conversation_end=T0, prompt_version=SIGNALS_PROMPT_VERSION, rows=rows
+    )
+
+
+def _unconsumed(signals):
+    return signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=1000)
+
+
+class Scripted:
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.calls = 0
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        self.calls += 1
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def _create(statement="Bench means the is_bench flag."):
+    return {
+        "action": "create",
+        "target_id": "",
+        "conflict_item_ids": [],
+        "title": "definition of bench",
+        "statement": statement,
+        "domain_ids": ["md_finance"],
+        "reason": "new",
+    }
+
+
+def _run(extractor, **kw):
+    from src.corporate_memory.improvement_agent import run_improvement
+
+    return run_improvement(extractor, deadline=time.monotonic() + 120, **kw)
+
+
+def test_a_new_lesson_becomes_one_proposal_with_evidence_and_the_conversation_is_consumed(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0)])
+    stats = _run(Scripted(_create()))
+    assert (stats["created"], stats["conversations"]) == (1, 1)
+    [proposal] = proposals.list()
+    stored = proposals.get(proposal["id"])
+    assert stored["action"] == "create"
+    assert stored["created_by"] == "improvement-agent"
+    assert stored["payload"]["domain_ids"] == ["md_finance"]
+    assert stored["evidence"][0]["thread_id"] == "c1"
+    assert stored["evidence"][0]["evidence_quote"] == "bench is the is_bench flag"
+    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
+
+
+def test_the_same_statement_from_another_user_attaches_without_a_model_call(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0, user="u1")])
+    _run(Scripted(_create()))
+    _capture(signals, "c2", [_signal(0, user="u2")])
+    extractor = Scripted()
+    stats = _run(extractor)
+    assert stats["attached"] == 1 and extractor.calls == 0
+    [proposal] = proposals.list()
+    assert proposals.get(proposal["id"])["support_distinct_users"] == 2
+
+
+def test_the_model_can_attach_a_reworded_lesson_to_an_open_proposal(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0, user="u1")])
+    _run(Scripted(_create()))
+    open_id = proposals.list()[0]["id"]
+    _capture(signals, "c2", [_signal(0, statement="Bench = the is_bench flag on assignments.", user="u2")])
+    stats = _run(
+        Scripted(
+            {
+                "action": "attach",
+                "target_id": open_id,
+                "conflict_item_ids": [],
+                "title": "bench",
+                "statement": "",
+                "domain_ids": [],
+                "reason": "same",
+            }
+        )
+    )
+    assert stats["attached"] == 1
+    assert len(proposals.list()) == 1
+    assert proposals.get(open_id)["support_distinct_users"] == 2
+
+
+def test_knowledge_missing_and_empty_statements_are_skipped_but_consumed(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0, kind="knowledge_missing", statement=""), _signal(1, statement="  ")])
+    extractor = Scripted()
+    stats = _run(extractor)
+    assert stats["skipped"] == 2 and extractor.calls == 0
+    assert proposals.list() == []
+    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
+
+
+def test_a_source_gap_becomes_a_memory_proposal(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0, kind="source_gap")])
+    extractor = Scripted(_create())
+    stats = _run(extractor)
+    assert extractor.calls == 1 and stats["created"] == 1
+    [proposal] = proposals.list()
+    assert proposals.get(proposal["id"])["evidence"][0]["signal_kind"] == "source_gap"
+
+
+def test_an_update_of_an_existing_item_targets_it(store):
+    signals, proposals, items = store
+    items.create_item(
+        item_id="mem_1",
+        title="definition of bench",
+        statement="Bench means zero billable hours.",
+        entities=[],
+        audience="all",
+        domain_ids=["md_finance"],
+        provenance="proposal",
+        proposal_id=None,
+        created_by=None,
+    )
+    _capture(
+        signals,
+        "c1",
+        [_signal(0, statement="Bench means the is_bench flag, not zero billable hours.", kind="user_corrected")],
+    )
+    _run(
+        Scripted(
+            {
+                "action": "update",
+                "target_id": "mem_1",
+                "conflict_item_ids": [],
+                "title": "definition of bench",
+                "statement": "Bench means the is_bench flag.",
+                "domain_ids": [],
+                "reason": "correction",
+            }
+        )
+    )
+    [proposal] = proposals.list()
+    assert (proposal["action"], proposal["target_id"]) == ("update", "mem_1")
+    assert proposal["payload"]["domain_ids"] == ["md_finance"]
+    assert items.get("mem_1")["revision"] == 1
+
+
+def test_a_hallucinated_target_becomes_a_reviewable_create(store):
+    signals, proposals, items = store
+    items.create_item(
+        item_id="mem_1",
+        title="definition of bench",
+        statement="Bench means zero billable hours.",
+        entities=[],
+        audience="all",
+        domain_ids=["md_finance"],
+        provenance="proposal",
+        proposal_id=None,
+        created_by=None,
+    )
+    _capture(signals, "c1", [_signal(0)])
+    stats = _run(
+        Scripted(
+            {
+                "action": "retire",
+                "target_id": "mem_404",
+                "conflict_item_ids": [],
+                "title": "x",
+                "statement": "",
+                "domain_ids": [],
+                "reason": "?",
+            }
+        )
+    )
+    assert stats["fallbacks"] == 1
+    [proposal] = proposals.list()
+    assert proposal["action"] == "create"
+    assert items.get("mem_1")["status"] == "active"
+
+
+def test_a_rate_limit_stops_the_run_without_consuming_the_conversation(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0)])
+    stats = _run(Scripted(LLMRateLimitError("slow down")))
+    assert stats["stopped_early"] is True
+    assert proposals.list() == []
+    assert len(signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)) == 1
+
+
+def test_a_rerun_after_an_interrupted_conversation_writes_no_duplicates(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0), _signal(1, statement="The fiscal year starts in July.")])
+    first = _run(Scripted(_create(), LLMRateLimitError("slow down")))
+    assert first["created"] == 1 and first["stopped_early"] is True
+    second = _run(Scripted(_create("The fiscal year starts in July.")))
+    assert second["created"] == 1 and second["skipped"] == 1
+    assert len(proposals.list()) == 2
+    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
+
+
+def test_a_recaptured_conversation_only_sends_its_new_lessons_to_the_model(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0)])
+    assert _run(Scripted(_create()))["created"] == 1
+    signals.replace_for_conversation(
+        source="chat",
+        thread_id="c1",
+        conversation_end=T0 + timedelta(hours=1),
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        rows=[_signal(0), _signal(1, statement="The fiscal year starts in July.")],
+    )
+    assert len(signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)) == 1
+    extractor = Scripted(_create("The fiscal year starts in July."))
+    stats = _run(extractor)
+    assert extractor.calls == 1
+    assert (stats["created"], stats["skipped"], stats["attached"]) == (1, 1, 0)
+    assert len(proposals.list()) == 2
+    assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
+
+
+def test_a_spent_deadline_stops_before_calling_the_model(store):
+    from src.corporate_memory.improvement_agent import run_improvement
+
+    signals, _, _ = store
+    _capture(signals, "c1", [_signal(0)])
+    extractor = Scripted()
+    stats = run_improvement(extractor, deadline=time.monotonic())
+    assert stats["stopped_early"] is True and extractor.calls == 0
+    assert len(signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)) == 1
+
+
+def test_nothing_is_applied_under_the_review_policy(store):
+    signals, _, items = store
+    _capture(signals, "c1", [_signal(0)])
+    stats = _run(Scripted(_create()))
+    assert stats["auto_applied"] == 0
+    assert items.count() == 0
+
+
+def test_a_new_proposal_is_a_candidate_for_the_next_signal_in_the_same_run(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0, user="u1")])
+    _capture(signals, "c2", [_signal(0, statement="Bench is the is_bench flag.", user="u2")])
+    created = _create()
+    attach = {
+        "action": "attach",
+        "target_id": "PLACEHOLDER",
+        "conflict_item_ids": [],
+        "title": "bench",
+        "statement": "",
+        "domain_ids": [],
+        "reason": "same",
+    }
+
+    class AttachToFirst(Scripted):
+        def extract_json(self, prompt, *a, **k):
+            if self.calls == 1:
+                first_id = proposals.list()[0]["id"]
+                assert f"[proposal {first_id}]" in prompt
+                self.replies[0] = {**attach, "target_id": first_id}
+            return super().extract_json(prompt, *a, **k)
+
+    stats = _run(AttachToFirst(created, attach))
+    assert (stats["created"], stats["attached"]) == (1, 1)
+    assert len(proposals.list()) == 1
+
+
+def test_a_closed_proposal_from_the_identical_statement_lookup_falls_through_to_the_model(store, monkeypatch):
+    from src.corporate_memory import review
+    from src.repositories.improvement_proposals_pg import ImprovementProposalsPgRepository
+
+    signals, proposals, _ = store
+    closed = proposals.create(
+        action="create",
+        subject="definition of bench",
+        payload={
+            "title": "definition of bench",
+            "statement": "Bench means the is_bench flag.",
+            "entities": [],
+            "audience": "all",
+            "domain_ids": ["md_finance"],
+        },
+    )
+    review.decide(closed["id"], decision="reject", actor_id=None)
+    monkeypatch.setattr(
+        ImprovementProposalsPgRepository, "open_proposal_with_statement", lambda self, norm: closed["id"]
+    )
+    _capture(signals, "c1", [_signal(0)])
+    extractor = Scripted(_create())
+    stats = _run(extractor)
+    assert extractor.calls == 1
+    assert (stats["created"], stats["attached"]) == (1, 0)
+    assert len(proposals.list()) == 2
+    assert proposals.get(closed["id"])["evidence"] == []
+
+
+def test_a_model_attach_to_a_proposal_closed_mid_run_becomes_a_fallback_create(store):
+    from src.corporate_memory import review
+
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0, user="u1")])
+    _run(Scripted(_create()))
+    target_id = proposals.list()[0]["id"]
+    _capture(signals, "c2", [_signal(0, statement="Bench = the is_bench flag on assignments.", user="u2")])
+
+    class RejectThenAttach(Scripted):
+        def extract_json(self, prompt, *a, **k):
+            review.decide(target_id, decision="reject", actor_id=None)
+            return super().extract_json(prompt, *a, **k)
+
+    stats = _run(
+        RejectThenAttach(
+            {
+                "action": "attach",
+                "target_id": target_id,
+                "conflict_item_ids": [],
+                "title": "bench",
+                "statement": "",
+                "domain_ids": [],
+                "reason": "same",
+            }
+        )
+    )
+    assert (stats["created"], stats["attached"], stats["fallbacks"]) == (1, 0, 1)
+    created = [p for p in proposals.list() if p["id"] != target_id]
+    assert len(created) == 1 and created[0]["action"] == "create"
+    assert created[0]["status"] == "drafted"
+    rejected = proposals.get(target_id)
+    assert rejected["status"] == "rejected"
+    assert len(rejected["evidence"]) == 1
+    assert rejected["support_distinct_users"] == 1
+
+
+def test_an_account_level_model_error_fails_the_run_and_leaves_the_conversation(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0)])
+    with pytest.raises(LLMAuthError):
+        _run(Scripted(LLMAuthError("revoked")))
+    assert proposals.list() == []
+    assert [c["thread_id"] for c in _unconsumed(signals)] == ["c1"]
+
+
+def test_empty_captures_cost_nothing_and_do_not_cap_the_run(store):
+    signals, proposals, _ = store
+    for n in range(250):
+        _capture(signals, f"empty_{n:03d}", [])
+    _capture(signals, "with_signal", [_signal(0)])
+    extractor = Scripted(_create())
+    stats = _run(extractor, max_signals=1)
+    assert extractor.calls == 1
+    assert (stats["conversations"], stats["created"]) == (251, 1)
+    assert _unconsumed(signals) == []
+    assert len(proposals.list()) == 1
+
+
+def test_a_failing_conversation_is_skipped_and_the_next_one_is_processed(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0)])
+    _capture(signals, "c2", [_signal(0, statement="The fiscal year starts in July.")])
+    extractor = Scripted(RuntimeError("bad row"), _create("The fiscal year starts in July."))
+    stats = _run(extractor)
+    assert stats["failed_conversations"] == 1
+    assert (stats["created"], stats["conversations"]) == (1, 1)
+    assert [c["thread_id"] for c in _unconsumed(signals)] == ["c1"]
+    [proposal] = proposals.list()
+    assert proposals.get(proposal["id"])["evidence"][0]["thread_id"] == "c2"
+
+
+def test_a_spent_deadline_leaves_later_conversations_untouched(store):
+    from src.corporate_memory.improvement_agent import run_improvement
+
+    signals, _, _ = store
+    _capture(signals, "c1", [])
+    _capture(signals, "c2", [])
+    stats = run_improvement(Scripted(), deadline=time.monotonic() - 1)
+    assert stats["stopped_early"] is True and stats["conversations"] == 0
+    assert len(_unconsumed(signals)) == 2
+
+
+def test_contact_details_in_the_signal_subject_are_masked_in_the_proposal(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [{**_signal(0), "subject": "bench list from ops@example.com"}])
+    _run(Scripted(_create()))
+    [proposal] = proposals.list()
+    assert "ops@example.com" not in proposal["subject"] and "[email]" in proposal["subject"]
+
+
+def test_the_run_reports_whether_retrieval_used_embeddings(store):
+    signals, _, _ = store
+    _capture(signals, "c1", [])
+    assert _run(Scripted())["uses_embeddings"] is False
+
+
+def test_a_provider_rejected_request_fails_only_its_conversation(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0)])
+    _capture(signals, "c2", [_signal(0, statement="The fiscal year starts in July.")])
+    extractor = Scripted(
+        LLMUnsupportedError("request rejected by the provider"), _create("The fiscal year starts in July.")
+    )
+    stats = _run(extractor)
+    assert (stats["failed_conversations"], stats["fallbacks"], stats["created"]) == (1, 0, 1)
+    assert [c["thread_id"] for c in _unconsumed(signals)] == ["c1"]
+    [proposal] = proposals.list()
+    assert proposals.get(proposal["id"])["evidence"][0]["thread_id"] == "c2"
+
+
+def test_failing_conversations_are_deferred_and_do_not_starve_a_later_one(store):
+    signals, proposals, _ = store
+    failing = [f"bad_{n}" for n in range(3)]
+    for n, thread in enumerate(failing):
+        _capture(signals, thread, [_signal(0, statement=f"Broken lesson number {n}.")])
+    _capture(signals, "healthy", [_signal(0, statement="The fiscal year starts in July.")])
+    before = {c["thread_id"]: c["updated_at"] for c in _unconsumed(signals)}
+    extractor = Scripted(*[RuntimeError("bad row") for _ in failing], _create("The fiscal year starts in July."))
+    stats = _run(extractor, max_signals=2)
+    assert extractor.calls == 4
+    assert (stats["failed_conversations"], stats["created"], stats["conversations"]) == (3, 1, 1)
+    after = {c["thread_id"]: c["updated_at"] for c in _unconsumed(signals)}
+    assert sorted(after) == failing
+    assert all(after[thread] > before[thread] for thread in failing)
+    [proposal] = proposals.list()
+    assert proposals.get(proposal["id"])["evidence"][0]["thread_id"] == "healthy"
+
+
+def test_a_same_end_recapture_of_a_consumed_conversation_sends_only_the_new_lesson(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0)])
+    assert _run(Scripted(_create()))["created"] == 1
+    assert _unconsumed(signals) == []
+    _capture(signals, "c1", [_signal(0), _signal(1, statement="The fiscal year starts in July.")])
+    extractor = Scripted(_create("The fiscal year starts in July."))
+    stats = _run(extractor)
+    assert extractor.calls == 1
+    assert (stats["created"], stats["skipped"]) == (1, 1)
+    assert len(proposals.list()) == 2
+    assert _unconsumed(signals) == []
+
+
+def test_a_team_lesson_keeps_its_audience_hint_in_the_proposal(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [{**_signal(0), "audience_hint": "team"}])
+    _run(Scripted(_create()))
+    [proposal] = proposals.list()
+    assert proposal["payload"]["audience_hint"] == "team"
+    assert proposal["payload"]["audience"] == "all"
+
+
+def test_contact_details_in_entities_are_masked_in_the_proposal(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [{**_signal(0), "entities": ["is_bench", "ops@example.com  list"]}])
+    _run(Scripted(_create()))
+    [proposal] = proposals.list()
+    entities = proposal["payload"]["entities"]
+    assert entities[0] == "is_bench"
+    assert "ops@example.com" not in entities[1] and "[email]" in entities[1]
+    assert "  " not in entities[1]
+
+
+def test_candidates_include_every_active_item_and_open_proposal_without_a_cap(store, monkeypatch):
+    from src.corporate_memory.retrieval import load_candidates
+    from src.repositories.improvement_proposals_pg import ImprovementProposalsPgRepository
+    from src.repositories.memory_items_pg import MemoryItemsPgRepository
+
+    _, proposals, items = store
+    for n in range(3):
+        items.create_item(
+            item_id=f"mem_{n}",
+            title=f"rule {n}",
+            statement=f"Rule number {n}.",
+            entities=[],
+            audience="all",
+            domain_ids=["md_finance"],
+            provenance="proposal",
+            proposal_id=None,
+            created_by=None,
+        )
+        proposals.create(
+            action="create",
+            subject=f"lesson {n}",
+            payload={"title": f"lesson {n}", "statement": f"Lesson number {n}.", "domain_ids": ["md_finance"]},
+        )
+    limits = []
+    list_items, list_proposals = MemoryItemsPgRepository.list_items, ImprovementProposalsPgRepository.list
+    monkeypatch.setattr(
+        MemoryItemsPgRepository, "list_items", lambda self, **kw: limits.append(kw["limit"]) or list_items(self, **kw)
+    )
+    monkeypatch.setattr(
+        ImprovementProposalsPgRepository,
+        "list",
+        lambda self, **kw: limits.append(kw["limit"]) or list_proposals(self, **kw),
+    )
+    candidates = load_candidates()
+    assert set(limits) == {None}
+    assert sorted(c.id for c in candidates if c.kind == "item") == ["mem_0", "mem_1", "mem_2"]
+    assert len([c for c in candidates if c.kind == "proposal"]) == 3
+    assert len(items.list_items(limit=None)) == 3 and len(items.list_items(limit=2)) == 2
+    assert len(proposals.list(limit=None)) == 3 and len(proposals.list(limit=2)) == 2

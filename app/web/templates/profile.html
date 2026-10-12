@@ -46,7 +46,7 @@
   .pf-id { display: flex; align-items: center; gap: 14px; min-width: 0; }
   .pf-ava { width: 52px; height: 52px; border-radius: 14px; background: var(--ds-agnes-soft); color: var(--ds-agnes); display: grid; place-items: center; flex-shrink: 0; font-size: 18px; font-weight: 700; letter-spacing: 0.02em; }
   .pf-id-txt { min-width: 0; }
-  .pf-kicker { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-agnes); }
+  .pf-kicker { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--ds-text-muted); margin-bottom: 4px; }
   .pf-name-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 2px 0 0; }
   .pf-head h1 { overflow-wrap: anywhere; }
   .pf-head-mail { font-size: 14px; color: var(--ds-text-secondary); margin: 4px 0 0; word-break: break-all; }
@@ -158,13 +158,16 @@
   .pf-phone-add input { flex: 1; min-width: 160px; max-width: 240px; font: inherit; font-size: 14px; padding: 0 12px; height: 38px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); background: var(--ds-surface); color: var(--ds-text-primary); }
   .pf-phone-add input:focus { outline: 2px solid var(--ds-primary); outline-offset: -1px; }
   .pf-phone-empty { padding: 10px 0; font-size: 13px; color: var(--ds-text-muted); }
+  .pf-lang-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0 12px; margin-bottom: 4px; border-bottom: 1px solid var(--ds-border); flex-wrap: wrap; }
+  .pf-lang-text { display: flex; flex-direction: column; gap: 2px; }
+  .pf-lang-sub { font-size: 13px; color: var(--ds-text-muted); }
   .pf-phone-sub { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--ds-border); font-size: 13px; font-weight: 600; color: var(--ds-text-secondary); }
   .pf-notif-note { margin: 14px 0 0; padding-top: 12px; font-size: 12.5px; border-top: 1px solid var(--ds-border); color: var(--ds-text-muted); }
 
   /* ── Aside (port of .sk-preview / .ag-preview) ── */
   .pf-aside { position: sticky; top: calc(var(--app-header-height, 0px) + 18px); display: flex; flex-direction: column; gap: 14px; }
   .pf-aside h3 { font-size: 14px; margin: 0 0 10px; }
-  .pf-pv-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; box-shadow: var(--ds-shadow-md); overflow: hidden; }
+  .pf-pv-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); box-shadow: var(--ds-shadow-md); overflow: hidden; }
   .pf-pv-meta { margin: 0; }
   .pf-pv-row { display: flex; justify-content: space-between; gap: 10px; padding: 9px 14px; font-size: 12.5px; border-bottom: 1px solid var(--ds-border); }
   .pf-pv-row:last-child { border-bottom: none; }
@@ -462,6 +465,26 @@
         </div>
       </summary>
       <div class="dsec-body">
+        <div class="pf-lang-row">
+          <div class="pf-lang-text">
+            <span class="pf-notif-name" id="pf-lang-label">Language</span>
+            <span class="pf-lang-sub">The language of the verification call and of voice calls with agents.</span>
+          </div>
+          <select id="pf-lang" aria-labelledby="pf-lang-label" class="ds-dropdown-native">
+            <option value=""{% if not preferred_language %} selected{% endif %}>Not set</option>
+            <option value="cs"{% if preferred_language == 'cs' %} selected{% endif %}>Czech</option>
+            <option value="en"{% if preferred_language == 'en' %} selected{% endif %}>English</option>
+          </select>
+          {{ ds.dropdown(
+            id='pf-lang-dd', target='pf-lang',
+            aria_label='Language', selected=preferred_language or '',
+            options=[
+              {'value': '', 'label': 'Not set'},
+              {'value': 'cs', 'label': 'Czech'},
+              {'value': 'en', 'label': 'English'},
+            ]
+          ) }}
+        </div>
         <ul class="pf-notif-list" role="list" id="pf-phone-list"></ul>
         <div class="pf-phone-add">
           <input type="tel" id="pf-phone-input" placeholder="+420 600 000 000" autocomplete="tel" aria-label="Phone number">
@@ -469,7 +492,7 @@
         </div>
         <div id="pf-phone-verify" class="pf-notif-verify">
           <ol>
-            <li>Answer the call; it reads a six-digit code twice.</li>
+            <li>Answer the call; it reads a six-digit code three times.</li>
             <li>Enter the code within 10 minutes.</li>
           </ol>
           <div class="pf-notif-verify-row">
@@ -744,6 +767,10 @@ async function pfSaveName() {
       };
       let html = `<ul class="pf-list" role="list">`;
       for (const it of items) {
+        // An agent row opens its page (the read-only About view for agents
+        // shared in). Set here from the id so the API need not carry a link.
+        const href = it.href || (it.resource_type === "agent" && !it.unresolved && it.resource_id
+          ? "/agents?open=" + encodeURIComponent(it.resource_id) : null);
         const via = it.via_groups
           .map(g => `<span class="pf-via-g">${escapeHtml(g.group_name)}</span>`)
           .join("");
@@ -752,8 +779,8 @@ async function pfSaveName() {
         html += `<li class="pf-row">
           <span class="${kindCls}">${escapeHtml(String(it.resource_type).replace(/_/g, " "))}</span>
           <span class="pf-row-body"><span class="pf-row-name${it.unresolved ? " pf-mono" : ""}">${
-            it.href
-              ? `<a href="${escapeHtml(it.href)}">${escapeHtml(it.name || it.resource_id)}</a>`
+            href
+              ? `<a href="${escapeHtml(href)}">${escapeHtml(it.name || it.resource_id)}</a>`
               : escapeHtml(it.name || it.resource_id)
           }</span>${
             it.unresolved
@@ -968,6 +995,56 @@ document.addEventListener("DOMContentLoaded", function () {
     document.getElementById("pf-phone-input").value = "";
     document.getElementById("pf-phone-code").value = "";
     loadNumbers();
+  });
+  const langEl = document.getElementById("pf-lang");
+  const langBtn = document.getElementById("pf-lang-dd-btn");
+  function showLanguage(value) {
+    langEl.value = value;
+    document.querySelectorAll('#pf-lang-dd-menu [role="menuitemradio"]').forEach(function (item) {
+      const selected = item.getAttribute("data-value") === value;
+      item.classList.toggle("is-selected", selected);
+      item.setAttribute("aria-checked", selected ? "true" : "false");
+      if (selected) document.getElementById("pf-lang-dd-btn-label").textContent = item.textContent.trim();
+    });
+  }
+  function lockLanguage(locked) {
+    langEl.disabled = locked;
+    if (langBtn) langBtn.disabled = locked;
+  }
+  let langStored = langEl.value;
+  let langWanted = langEl.value;
+  let langSaving = false;
+  async function saveLanguage() {
+    langSaving = true;
+    lockLanguage(true);
+    while (langWanted !== langStored) {
+      const sending = langWanted;
+      let resp = null;
+      try {
+        resp = await fetch("/api/me/preferences/language", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ language: sending || null }),
+        });
+      } catch (err) {
+        resp = null;
+      }
+      if (!resp || !resp.ok) {
+        showError(resp ? await resp.json().catch(() => ({})) : {});
+        langWanted = langStored;
+        break;
+      }
+      const data = await resp.json().catch(() => ({}));
+      langStored = "language" in data ? data.language || "" : sending;
+    }
+    showLanguage(langStored);
+    lockLanguage(false);
+    langSaving = false;
+  }
+  langEl.addEventListener("change", function () {
+    clearError();
+    langWanted = langEl.value;
+    if (!langSaving) saveLanguage();
   });
   const pinState = document.getElementById("pf-pin-state");
   const pinInput = document.getElementById("pf-pin-input");

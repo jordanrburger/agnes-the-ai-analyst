@@ -468,7 +468,10 @@
     cy.on("tap", function (evt) { if (evt.target === cy) pickCenter(); });
     cy.on("dbltap", "node", function (evt) {
       if (evt.target.data("type") === "decision") revealDecision(evt.target.id());
-      else if (!evt.target.data("isCenter")) window.location.href = "/artifacts/" + encodeURIComponent(evt.target.id());
+      else if (!evt.target.data("isCenter")) {
+        const href = "/artifacts/" + encodeURIComponent(evt.target.id());
+        if (window.AgnesNav) window.AgnesNav.go(href); else window.location.href = href;
+      }
     });
     renderLegend();
     fitView();

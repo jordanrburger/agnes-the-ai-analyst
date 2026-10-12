@@ -47,16 +47,18 @@
 .act-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 2px 0 0; }
 .act-head .page-lede { max-width: 62ch; }
 
-.act-seg { display: inline-flex; gap: 4px; flex-wrap: wrap; }
-.act-seg__item {
-    padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
-    border: 1px solid var(--ds-border); color: var(--ds-text-secondary);
-    text-decoration: none; background: var(--ds-surface); white-space: nowrap;
-    transition: background 0.15s, border-color 0.15s, color 0.15s;
+.act-seg {
+    display: inline-flex; gap: 2px; flex-wrap: wrap; padding: 3px;
+    background: var(--ds-surface-sunken); border-radius: var(--ds-radius-lg);
 }
-.act-seg__item:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
+.act-seg__item {
+    padding: 4px 12px; border-radius: var(--ds-radius-sm); font-size: 12.5px; font-weight: 600;
+    color: var(--ds-text-secondary); text-decoration: none; background: transparent; white-space: nowrap;
+    transition: background 0.15s, color 0.15s;
+}
+.act-seg__item:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
 .act-seg__item.is-active {
-    background: var(--ds-primary); border-color: var(--ds-primary); color: var(--ds-text-inverse);
+    background: var(--ds-surface-raised); color: var(--ds-text-primary); box-shadow: var(--ds-shadow-sm);
 }
 .act-period { margin-top: 4px; flex-shrink: 0; }
 
@@ -145,10 +147,10 @@
 .act-tip.is-on { opacity: 1; }
 .act-tip strong { font-weight: 650; }
 
-.act-rhythm-controls { margin: 0 0 12px; padding: 0; border: 0; }
+.act-rhythm-controls { margin: 0 0 12px; padding: 3px; border: 0; width: fit-content; }
 .act-rhythm-controls .act-seg__item { color: var(--ds-text-secondary); }
 .act-rhythm-controls label { cursor: pointer; display: inline-flex; }
-.act-rhythm-controls input:checked + span { background: var(--ds-primary-dark); border-color: var(--ds-primary-dark); color: var(--ds-text-inverse); }
+.act-rhythm-controls input:checked + span { background: var(--ds-surface-raised); color: var(--ds-text-primary); box-shadow: var(--ds-shadow-sm); }
 .act-rhythm-controls input:focus-visible + span { outline: 2px solid var(--ds-primary); outline-offset: 3px; }
 .act-rhythm-panel, .act-rhythm-panel > [data-state="ready"] { flex: 1; display: flex; flex-direction: column; }
 .act-rhythm-panel[hidden], .act-rhythm-panel > [hidden] { display: none; }
@@ -244,7 +246,7 @@
    its own head. ── */
 .act-record .dsec-head { align-items: center; flex-wrap: wrap; gap: 10px 14px; }
 .act-record .dsec-body { padding-top: 14px; }
-.act-record .act-seg { flex: 1 1 auto; }
+.act-record .act-seg { flex: 0 1 auto; }
 .act-record .act-record-label { font-size: 12.5px; font-weight: 600; color: var(--ds-text-muted); margin: 0; flex: 0 0 auto; }
 .act-view { display: none; }
 .act-view.is-active { display: block; }
@@ -278,6 +280,7 @@
 }
 .dl-link:hover { background: var(--ds-border-light); border-color: var(--ds-primary); color: var(--ds-primary); }
 .act-method { margin: 2px 0 0; font-size: 12px; color: var(--ds-text-muted); }
+.act-download-error { margin: 10px 0 0; padding: 8px 12px; border: 1px solid var(--ds-accent-danger-line); border-radius: 6px; background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); font-size: 13px; }
 </style>
 <noscript>
   <style>
@@ -665,6 +668,7 @@
               <tbody data-rows></tbody>
             </table>
           </div>
+          <p class="act-download-error" data-download-error role="alert" hidden></p>
           <p class="act-legend"><strong>Waiting</strong> means the session is on the server but has not been read yet (it runs every 15 minutes). <strong>0 facts</strong> after processing is normal for sessions that were mostly tool calls or coding.</p>
           <div class="stats-paginate">
             {{ ds.button('‹ Newer', variant='secondary', size='sm', type='button', attrs='data-action="prev"') }}
@@ -945,6 +949,49 @@
     document.querySelector('#panel-sessions [data-action="next"]').addEventListener('click', () => {
         sessionsState.offset += sessionsState.limit;
         loadSessions();
+    });
+
+    function sessionDownloadError(status, change) {
+        if (change) {
+            const who = change.email || change.accountId;
+            return `You are now acting as ${who}, not as the account this page was opened for, so this session cannot be downloaded here. Reload the page, or exit view-as, to download your own sessions.`;
+        }
+        if (status === 404) return 'This session is no longer on the server, so there is nothing to download. Reload the page to refresh the list.';
+        if (status === 401) return 'Your sign-in has expired. Reload the page to sign in again.';
+        return `The download failed${status ? ` (HTTP ${status})` : ''}. Try again in a minute.`;
+    }
+
+    async function downloadSession(link) {
+        const errorEl = document.querySelector('#panel-sessions [data-download-error]');
+        errorEl.hidden = true;
+        errorEl.textContent = '';
+        const href = link.getAttribute('href');
+        let status = 0;
+        try {
+            const resp = await fetch(href, { credentials: 'same-origin', cache: 'no-store' });
+            status = resp.redirected ? 401 : resp.status;
+            if (resp.ok && !resp.redirected) {
+                const url = URL.createObjectURL(await resp.blob());
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = href.split('/').pop();
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 10000);
+                return;
+            }
+        } catch (_) {}
+        const change = window.AgnesIdentityWatch ? await window.AgnesIdentityWatch.check(true) : null;
+        errorEl.textContent = sessionDownloadError(status, change);
+        errorEl.hidden = false;
+    }
+
+    document.querySelector('#panel-sessions [data-rows]').addEventListener('click', (ev) => {
+        const link = ev.target.closest('a.dl-link');
+        if (!link) return;
+        ev.preventDefault();
+        downloadSession(link);
     });
 
     const rhythmMetrics = ['sessions', 'tokens', 'prompts'];

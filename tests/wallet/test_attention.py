@@ -41,6 +41,7 @@ def _conditions(**overrides):
         "checked_through": NOW - timedelta(minutes=15),
         "failure": None,
         "started_at": NOW - timedelta(days=30),
+        "failure_detail": None,
     }
     settings = {"stale_after": STALE, "urgent_after": timedelta(hours=4), "alert_after": timedelta(minutes=15)}
     rename = {"scan_checked_at": "checked_at"}
@@ -106,6 +107,22 @@ def test_a_scan_far_behind_the_chain_is_delayed_even_when_it_ran_recently():
     assert "still catching up" in found[0].detail
 
 
+def test_catching_up_asks_nobody_to_restore_checking():
+    found = _conditions(checked_through=NOW - timedelta(hours=14), scan_checked_at=NOW - timedelta(minutes=1))
+    detail = found[0].detail
+    assert "checks the remaining blocks by itself" in detail
+    assert "Nothing needs to be done." in detail
+    assert "administrator must restore checking" not in detail
+
+
+def test_a_job_that_stopped_running_still_asks_an_administrator():
+    found = _conditions(checked_through=NOW - timedelta(hours=14), scan_checked_at=NOW - timedelta(hours=2))
+    detail = found[0].detail
+    assert "has not run recently" in detail
+    assert "An Agnes administrator must restore checking." in detail
+    assert "Nothing needs to be done" not in detail
+
+
 def test_delayed_reconciliation_folds_overdue_purchases_into_one_card():
     awaiting = {"count": 194, "amount": 2_040_000, "oldest_at": NOW - timedelta(hours=18)}
     found = _conditions(
@@ -154,6 +171,7 @@ def test_a_never_checked_wallet_counts_its_delay_from_creation():
     ("failure", "phrase"),
     [
         ("provider_unavailable", "is not answering"),
+        ("provider_rate_limited", "is limiting Agnes's requests"),
         ("provider_capacity_insufficient", "too small for Agnes to catch up"),
         ("not_configured", "No blockchain data provider is configured"),
         ("other", "internal error"),
@@ -162,6 +180,29 @@ def test_a_never_checked_wallet_counts_its_delay_from_creation():
 def test_delay_names_its_cause(failure, phrase):
     found = _conditions(checked_through=NOW - timedelta(hours=1), failure=failure)
     assert phrase in found[0].detail
+
+
+def test_a_rate_limited_delay_says_agnes_retries_and_asks_for_no_administrator():
+    found = _conditions(checked_through=NOW - timedelta(hours=1), failure="provider_rate_limited")
+    assert "Agnes will retry automatically" in found[0].detail
+    assert "administrator must restore checking" not in found[0].detail
+
+
+def test_the_provider_answer_is_shown_under_the_cause():
+    found = _conditions(
+        checked_through=NOW - timedelta(hours=1),
+        failure="provider_rate_limited",
+        failure_detail="eth_getLogs: HTTP 429; RPC -32011; request limit reached",
+    )
+    assert "Provider answer: eth_getLogs: HTTP 429; RPC -32011; request limit reached" in found[0].detail
+    assert found[0].detail.index("Cause:") < found[0].detail.index("Provider answer:")
+    bare = _conditions(checked_through=NOW - timedelta(hours=1), failure="provider_rate_limited")
+    assert "Provider answer" not in bare[0].detail
+
+
+def test_other_delays_still_ask_an_administrator_to_restore_checking():
+    found = _conditions(checked_through=NOW - timedelta(hours=1), failure="provider_unavailable")
+    assert "An Agnes administrator must restore checking." in found[0].detail
 
 
 def test_unknown_balance_gives_no_low_balance_condition():

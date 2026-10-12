@@ -1,0 +1,10 @@
+conversation: response-time-corrected-ben
+cases:
+- corrected
+seed_items: []
+expected:
+- kind: user_corrected
+  lesson: support-response-business-hours
+  rubric: 3
+  failure_tags: []
+  action: create

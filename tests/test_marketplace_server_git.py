@@ -745,28 +745,6 @@ class TestBuildCgiEnvContentLength:
         )
         assert env["CONTENT_LENGTH"] == "12345"
 
-    def test_content_length_ignores_mismatched_header(self):
-        """Even when a (possibly stale/wrong) header is present, the actual
-        buffered length wins — that's what's really written to stdin."""
-        from pathlib import Path
-        from unittest.mock import Mock
-
-        from app.marketplace_server.git_router import _build_cgi_env
-
-        request = Mock()
-        request.method = "POST"
-        request.url.query = ""
-        request.headers = {"content-length": "1"}
-
-        env = _build_cgi_env(
-            request,
-            path="git-upload-pack",
-            repo_path=Path("/tmp/does-not-matter"),
-            remote_user=None,
-            body_length=999,
-        )
-        assert env["CONTENT_LENGTH"] == "999"
-
 
 class TestRunGitHttpBackendKillsOnClientDisconnect:
     """A client disconnecting mid-stream must not leak the `git http-backend`

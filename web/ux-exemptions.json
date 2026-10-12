@@ -44,10 +44,6 @@
       "kind": "debt",
       "reason": "An agent's notes are not capped at 6 and the sections have no search."
     },
-    "routes/notifications.tsx": {
-      "kind": "debt",
-      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
-    },
     "features/wallet/access/AccessPanel.tsx": {
       "kind": "debt",
       "reason": "Offset paginated by the server; needs a server-side search (server: true)."

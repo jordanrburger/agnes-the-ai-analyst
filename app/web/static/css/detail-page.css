@@ -48,7 +48,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     --rdet-gap-section: 40px;   /* between content sections */
     --rdet-gap-block: 24px;     /* between blocks inside a section */
     --rdet-gap-row: 8px;
-    --rdet-radius: 14px;        /* the 12–16px band; tiles use 12px */
+    --rdet-radius: var(--ds-radius-card);
     --rdet-aside-w: 296px;
     --rdet-aside-top: calc(var(--app-header-height, 0px) + 24px);  /* sticky offset for the right rail, below any top chrome */
     --rdet-read: 68ch;          /* comfortable reading measure for prose */
@@ -354,7 +354,6 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     color: var(--ds-primary-ink);
 }
 
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-secondary,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-danger,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-required {
     background: var(--ds-surface);
@@ -362,9 +361,15 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     color: var(--ds-text-secondary);
 }
 
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-secondary {
+    background: color-mix(in srgb, var(--ds-primary) 10%, transparent);
+    border: 1px solid transparent;
+    color: var(--ds-primary);
+}
+
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-secondary:hover {
-    border-color: var(--ds-text-muted);
-    color: var(--ds-text-primary);
+    background: color-mix(in srgb, var(--ds-primary) 16%, transparent);
+    color: var(--ds-primary-dark, var(--ds-primary));
 }
 
 /* Destructive actions commit to danger on hover, not on load — the
@@ -419,110 +424,6 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     background: var(--ds-surface);
     border-color: var(--ds-text-muted);
     color: var(--ds-text-primary);
-}
-
-/* ── Overflow menu ────────────────────────────────────────────────────
-   Secondary actions live here, not in the header row. Built on
-   <details>/<summary> so it opens with no JavaScript and closes on Esc
-   for free; `.detail-menu` is `position: relative` and the panel is
-   absolutely placed, so it never reflows the header when it opens. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu {
-    position: relative;
-    flex: none;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu > summary {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 34px;
-    height: 34px;
-    border-radius: var(--ds-radius-pill);
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    color: var(--ds-text-muted);
-    cursor: pointer;
-    list-style: none;
-    transition: border-color var(--rdet-motion), color var(--rdet-motion);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu > summary::-webkit-details-marker { display: none; }
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu > summary::marker { content: ""; }
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu > summary:hover,
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu[open] > summary {
-    border-color: var(--ds-text-muted);
-    color: var(--ds-text-primary);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu > summary svg {
-    width: 16px;
-    height: 16px;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__panel {
-    position: absolute;
-    z-index: 40;
-    top: calc(100% + 6px);
-    right: 0;
-    min-width: 208px;
-    padding: 6px;
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    border-radius: 12px;
-    box-shadow: var(--ds-shadow-md);
-    animation: rdet-menu-in var(--ds-motion-fast, .16s) var(--ds-ease-enter, ease) both;
-}
-
-@keyframes rdet-menu-in {
-    from { opacity: 0; transform: translateY(-4px); }
-    to   { opacity: 1; transform: none; }
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    padding: 8px 10px;
-    border: 0;
-    border-radius: 8px;
-    background: none;
-    color: var(--ds-text-primary);
-    font: inherit;
-    font-size: 13.5px;
-    text-align: left;
-    text-decoration: none;
-    cursor: pointer;
-    transition: background var(--rdet-motion), color var(--rdet-motion);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item svg {
-    width: 15px;
-    height: 15px;
-    flex: none;
-    color: var(--ds-text-muted);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item:hover {
-    background: var(--ds-surface-dim);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item--danger { color: var(--ds-accent-danger-ink); }
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item--danger svg { color: var(--ds-accent-danger-ink); }
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item--danger:hover { background: var(--ds-accent-danger-bg); }
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item[disabled],
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__item[aria-disabled="true"] {
-    color: var(--ds-text-disabled);
-    cursor: default;
-    pointer-events: none;
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-menu__sep {
-    height: 1px;
-    margin: 5px 4px;
-    background: var(--ds-border-light);
 }
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -1437,7 +1338,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     transition: background var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__link:hover { background: var(--ds-surface-dim); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__link:hover { background: var(--ds-state-hover); }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__glyph {
     flex: none;
@@ -1493,10 +1394,9 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     background: none;
     border-bottom: 1px solid var(--ds-border);
     color: var(--ds-text-muted);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table td,
@@ -1524,7 +1424,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table tbody tr:hover,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section .ds-table tbody tr:hover {
-    background: var(--ds-surface-dim);
+    background: var(--ds-state-hover);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table tbody tr:last-child td,
@@ -1595,7 +1495,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list__item:last-child { border-bottom: 0; }
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list__item:hover { background: var(--ds-surface-dim); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list__item:hover { background: var(--ds-state-hover); }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list__glyph {
     flex: none;
@@ -1657,7 +1557,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .files > .file:last-child { border-bottom: 0; }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .file:hover {
-    background: var(--ds-surface-dim);
+    background: var(--ds-state-hover);
     border-color: var(--ds-border-light);
     box-shadow: none;
 }
@@ -1869,8 +1769,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels {
     /* The page's whole spacing and shape vocabulary, declared once. */
-    --rdp-radius: 14px;          /* panels */
-    --rdp-radius-inner: 10px;    /* surfaces nested inside a panel */
+    --rdp-radius: var(--ds-radius-card);
+    --rdp-radius-inner: var(--ds-radius-md);
     --rdp-radius-tile: 9px;      /* icon tiles */
     --rdp-pad: 22px 24px;        /* panel padding */
     --rdp-gap: 16px;             /* between panels */
@@ -2298,7 +2198,6 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
  * "do this" — a labelled key chip, a hairline, and secondary buttons.
  *
  * Scoped to the paper theme like every other rule in this sheet
- * (tests/test_ui_layout_theme.py::test_detail_page_rules_are_scoped_to_theme):
  * the editorial detail layout IS the paper look, and an unscoped rule here
  * would restyle the pre-redesign pages other instances are entitled to see
  * unchanged. Values are `--ds-*` only, so a future theme inherits it by

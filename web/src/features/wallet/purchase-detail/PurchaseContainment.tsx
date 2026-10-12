@@ -1,7 +1,6 @@
-import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
-import type { DetailSection } from '../../../patterns'
+import type { OverflowMenuItem } from '../../../patterns'
 import { allowancesApi, allowancesKeys, type AllowanceControlResult } from '../api/allowances'
 import { exposureApi, exposureKeys, type ExposureScope } from '../api/exposure'
 import { merchantsApi, merchantsKeys, type MerchantControlResult } from '../api/merchants'
@@ -72,21 +71,26 @@ function allowanceState(state: AllowanceControlResult['before']): ControlState {
   }
 }
 
-function useContainmentData(purchase: PurchaseDetail) {
+function useContainmentData(purchase: PurchaseDetail | undefined, enabled: boolean) {
   const api = useWalletApi()
   const allowances = useQuery({
     queryKey: allowancesKeys.all,
     queryFn: () => allowancesApi(api).list(),
+    enabled: enabled && purchase !== undefined,
   })
   const merchants = useQuery({
     queryKey: merchantsKeys.all,
     queryFn: () => merchantsApi(api).list(),
+    enabled: enabled && purchase !== undefined,
   })
-  const allowance = purchase.funding_user.deleted
-    ? undefined
-    : allowances.data?.find((a) => a.user.id === purchase.funding_user.id)
-  const merchant = merchants.data?.find((m) => m.id === purchase.merchant?.id)
-  return { allowance, merchant, ready: !allowances.isPending && !merchants.isPending }
+  const allowance =
+    !purchase || purchase.funding_user.deleted
+      ? undefined
+      : allowances.data?.find((a) => a.user.id === purchase.funding_user.id)
+  const merchant = purchase
+    ? merchants.data?.find((m) => m.id === purchase.merchant?.id)
+    : undefined
+  return { allowance, merchant }
 }
 
 function exposureTarget(control: Control, purchase: PurchaseDetail): [ExposureScope, string] {
@@ -95,14 +99,16 @@ function exposureTarget(control: Control, purchase: PurchaseDetail): [ExposureSc
   return ['user', purchase.funding_user.id]
 }
 
-function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
+export function usePurchaseControls(purchase: PurchaseDetail | undefined, canControl: boolean) {
   const api = useWalletApi()
   const queryClient = useQueryClient()
   const invalidateWallet = useInvalidateWallet()
-  const { allowance, merchant, ready } = useContainmentData(purchase)
+  const { allowance, merchant } = useContainmentData(purchase, canControl)
   const [control, setControl] = useState<Control | null>(null)
   const [shown, setShown] = useState<Shown | null>(null)
-  const [scope, scopeId] = exposureTarget(control ?? 'revoke_mandate', purchase)
+  const [scope, scopeId] = purchase
+    ? exposureTarget(control ?? 'revoke_mandate', purchase)
+    : (['mandate', ''] as const)
   const exposure = useQuery({
     queryKey: exposureKeys.get(scope, scopeId),
     queryFn: () => exposureApi(api).get(scope, scopeId),
@@ -111,6 +117,7 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
 
   const run = useMutation({
     mutationFn: async ({ kind, reason }: { kind: Control; reason: string }): Promise<Shown> => {
+      if (!purchase) throw new Error('This purchase is not loaded.')
       if (kind === 'revoke_mandate') {
         const r: MandateControlResult = await purchaseDetailApi(api).revokeMandate(
           purchase.mandate_id,
@@ -177,40 +184,49 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
     setControl(kind)
   }
 
-  const canRevoke = purchase.mandate?.status === 'active'
-  const canBlock = merchant !== undefined && merchant.status !== 'blocked'
-  const canFreeze = allowance !== undefined && !allowance.frozen
+  const canRevoke = canControl && purchase?.mandate?.status === 'active'
+  const canBlock = canControl && merchant !== undefined && merchant.status !== 'blocked'
+  const canFreeze = canControl && allowance !== undefined && !allowance.frozen
+  const merchantLabel = purchase ? (merchantName(purchase) ?? '') : ''
+  const personText = purchase ? personLabel(purchase.funding_user) : ''
   const scopeLabel: Record<Control, string> = {
-    revoke_mandate: `the Spending Mandate “${purchase.mandate?.task || purchase.mandate_id}”`,
-    block_merchant: `the Merchant ${merchantName(purchase) ?? ''}`.trim(),
-    freeze_person: `${personLabel(purchase.funding_user)}’s Spending Allowance`,
+    revoke_mandate: `the Spending Mandate “${purchase?.mandate?.task || purchase?.mandate_id}”`,
+    block_merchant: `the Merchant ${merchantLabel}`.trim(),
+    freeze_person: `${personText}’s Spending Allowance`,
   }
 
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-2">
-      {ready && !canRevoke && !canBlock && !canFreeze && (
-        <p>
-          No containment action applies: the mandate, the Merchant and the allowance are already
-          stopped or unknown.
-        </p>
-      )}
-      <div className="tw:flex tw:flex-wrap tw:gap-2">
-        {canRevoke && (
-          <Button type="button" variant="danger" onClick={() => open('revoke_mandate')}>
-            Revoke mandate
-          </Button>
-        )}
-        {canBlock && (
-          <Button type="button" variant="danger" onClick={() => open('block_merchant')}>
-            Block merchant
-          </Button>
-        )}
-        {canFreeze && (
-          <Button type="button" variant="danger" onClick={() => open('freeze_person')}>
-            Freeze Funding User
-          </Button>
-        )}
-      </div>
+  const menu: OverflowMenuItem[] = [
+    ...(canRevoke
+      ? [
+          {
+            label: "Revoke this purchase's mandate",
+            danger: true,
+            onSelect: () => open('revoke_mandate'),
+          },
+        ]
+      : []),
+    ...(canBlock
+      ? [
+          {
+            label: `Block merchant ${merchantLabel}`.trim(),
+            danger: true,
+            onSelect: () => open('block_merchant'),
+          },
+        ]
+      : []),
+    ...(canFreeze
+      ? [
+          {
+            label: `Freeze ${personText}’s allowance`,
+            danger: true,
+            onSelect: () => open('freeze_person'),
+          },
+        ]
+      : []),
+  ]
+
+  const dialogs = (
+    <>
       {control && (
         <ContainmentDialog
           open
@@ -236,15 +252,7 @@ function PurchaseContainment({ purchase }: { purchase: PurchaseDetail }) {
           onClose={closeResult}
         />
       )}
-    </div>
+    </>
   )
-}
-
-export function containmentSection(purchase: PurchaseDetail): DetailSection {
-  return {
-    id: 'containment',
-    title: 'Stop further spending',
-    meta: 'Payments already signed can still settle.',
-    body: <PurchaseContainment purchase={purchase} />,
-  }
+  return { menu, dialogs }
 }

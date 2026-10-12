@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 import math
+import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -82,10 +83,44 @@ def make_provider() -> VoiceProvider:
     return GeminiLiveProvider(connect_timeout_s=timeout)
 
 
+_COURTESY_TAIL = (
+    r"(?:[\s,.!]+(?:thanks|thank you|díky|děkuju|děkuji|zatím|hezký den|have a (?:nice|good|great) day"
+    r"|měj(?:te)? se|ahoj|bye|goodbye|na shledanou))*[\s.!]*$"
+)
+CALLER_FAREWELL = re.compile(
+    r"\b(?:ahoj|čau|nashle|na shledanou|měj(?:te)? se|to je (?:všechno|vše)|bye|goodbye|that's all|that is all)"
+    + _COURTESY_TAIL,
+    re.IGNORECASE,
+)
+AGENT_FAREWELL = re.compile(
+    r"\b(?:ahoj|čau|nashle|na shledanou|měj(?:te)? se|hezký den|bye|goodbye|take care)" + _COURTESY_TAIL,
+    re.IGNORECASE,
+)
+FAREWELL_REPLY_MAX_WORDS = 20
+SPOKEN_HANGUP = re.compile(r"[\s,]*\bend[_ ]call\b[.!]?\s*$", re.IGNORECASE)
+
+
 @dataclass
 class _Turn:
     segments: list[list[str]] = field(default_factory=list)
     marks: set[int] = field(default_factory=set)
+
+    def is_farewell_exchange(self) -> bool:
+        caller = " ".join(text for speaker, text in self.segments if speaker == "caller").strip()
+        agent = " ".join(text for speaker, text in self.segments if speaker == "agent").strip()
+        if not caller or not agent or "?" in agent or len(agent.split()) > FAREWELL_REPLY_MAX_WORDS:
+            return False
+        return bool(CALLER_FAREWELL.search(caller) and AGENT_FAREWELL.search(agent))
+
+    def strip_spoken_hangup(self) -> bool:
+        agent_positions = [index for index, segment in enumerate(self.segments) if segment[0] == "agent"]
+        if not agent_positions:
+            return False
+        last = self.segments[agent_positions[-1]]
+        if not SPOKEN_HANGUP.search(last[1]):
+            return False
+        last[1] = SPOKEN_HANGUP.sub("", last[1]).strip()
+        return True
 
     def add(self, speaker: str, text: str) -> None:
         if self.segments and self.segments[-1][0] == speaker:
@@ -127,6 +162,7 @@ class VoiceSession:
         self._uplink: asyncio.Queue[bytes] = asyncio.Queue(maxsize=UPLINK_QUEUE_MAX)
         self._done = asyncio.Event()
         self._turn_completed = asyncio.Event()
+        self._completed_turns = 0
         self._outcome: tuple[str, str] | None = None
         self._turn = _Turn()
         self._seq = 0
@@ -328,9 +364,15 @@ class VoiceSession:
         elif isinstance(event, OutputTranscript):
             self._turn.add("agent", event.text)
         elif isinstance(event, TurnComplete):
+            spoken_hangup = self._turn.strip_spoken_hangup()
+            farewell = self._completed_turns > 0 and self._turn.is_farewell_exchange()
+            self._completed_turns += 1
             await self.transport.end_turn()
             await self._persist(self._write_turn(interrupted=False))
             self._turn_completed.set()
+            if spoken_hangup or farewell:
+                await self._wait_played(self.PLAYBACK_DRAIN_S)
+                self.stop("ended", "allowance_exhausted" if self._saying_goodbye else "agent_hangup")
         elif isinstance(event, Interrupted):
             await self.transport.flush()
             await self._persist(self._settle_interrupted())

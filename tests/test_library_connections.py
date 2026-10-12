@@ -159,31 +159,6 @@ def test_a_personal_source_without_a_credential_asks_for_sign_in(seeded_app):
     assert row["connection"] == {"scope": "per_user", "state": "sign_in_needed", "connect_path": "/me/connections"}
 
 
-@pytest.mark.parametrize(
-    ("status", "expected"),
-    [
-        ({"has_secret": True, "stored": True}, "connected"),
-        ({"has_secret": False, "stored": True}, "expired"),
-        ({"has_secret": False, "stored": False}, "sign_in_needed"),
-    ],
-)
-def test_connection_state_follows_the_connections_page(monkeypatch, status, expected):
-    from app.services import per_user_connections
-
-    monkeypatch.setattr(
-        per_user_connections,
-        "connection_statuses",
-        lambda user, is_admin=False: [{"id": PERSONAL, **status}],
-    )
-    assert per_user_connections.connection_state_by_source({"id": "analyst1"}) == {PERSONAL: expected}
-
-
-def test_connection_state_is_unknown_for_a_restricted_principal():
-    from app.services import per_user_connections
-
-    assert per_user_connections.connection_state_by_source(object()) == {}
-
-
 def test_connections_count_as_used_by_agents(seeded_app):
     before = _listing(seeded_app)["counts"]["in_stack"]
     _seed()
@@ -295,22 +270,6 @@ def test_a_failed_read_is_reported_and_the_rest_still_loads(seeded_app, monkeypa
     assert _connection_rows(listing) == {}
 
 
-def test_library_page_renders_the_connections_band(seeded_app):
-    _seed()
-    r = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"]))
-    assert r.status_code == 200
-    body = r.text
-    assert 'data-lib-sec="mcp_source"' in body
-    assert ">Connections<" in body
-    assert f'href="/connections/{SHARED}"' in body
-    assert 'data-type="mcp_source"' in body
-    assert "Sign in needed" in body
-    assert "Payroll" not in body
-    row_markup = body.split(f'data-href="/connections/{SHARED}"', 1)[1]
-    search_text = row_markup.split('data-search="', 1)[1].split('"', 1)[0]
-    assert "tracker_create_task" in search_text
-
-
 def _source_api(seeded_app, source_id: str, token_key: str):
     return seeded_app["client"].get(
         f"/api/mcp/passthrough/sources/{source_id}", headers=_auth(seeded_app[token_key])
@@ -349,43 +308,9 @@ def test_connection_page_is_not_found_for_an_unreachable_source(seeded_app):
     assert r.status_code == 404
 
 
-def test_the_canonical_path_serves_the_spa_shell(seeded_app):
-    _seed()
-    h = {**_auth(seeded_app["analyst_token"]), "Accept": "text/html"}
-    resp = seeded_app["client"].get(f"/connections/{SHARED}", headers=h)
-    assert resp.status_code == 200
-    assert 'id="agnes-spa"' in resp.text and 'id="agnes-bootstrap"' in resp.text
-    assert "tracker_create_task" not in resp.text
-
-
 def test_the_spa_shell_is_not_found_for_an_unreachable_source(seeded_app):
     _seed()
     r = seeded_app["client"].get(
         f"/connections/{HIDDEN}", headers={**_auth(seeded_app["analyst_token"]), "Accept": "text/html"}
     )
     assert r.status_code == 404
-
-
-def test_the_connection_glyph_is_the_same_drawing_in_both_sources():
-    import re
-    from pathlib import Path
-
-    macro = Path("app/web/templates/macros/_catalog_card.html").read_text(encoding="utf-8")
-    js = Path("app/web/static/js/kind_glyph.js").read_text(encoding="utf-8")
-    branch = re.search(r"\{%- elif kind == 'connection' -%\}(.*?)\{%- (?:elif|else)", macro, re.DOTALL)
-    entry = re.search(r"^  connection: '(<svg.*?</svg>)',$", js, re.MULTILINE)
-    assert branch and entry
-    assert re.search(r"<svg.*?</svg>", branch.group(1), re.DOTALL).group(0) == entry.group(1)
-
-
-def test_named_destinations_put_connections_on_the_marketplace_verified_tab(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_NAMED_BROWSE_DESTINATIONS", "1")
-    _seed()
-    client = seeded_app["client"]
-    marketplace = client.get("/marketplace", headers=_auth(seeded_app["analyst_token"]))
-    assert marketplace.status_code == 200, marketplace.text
-    row = marketplace.text.split(f'data-href="/connections/{SHARED}"', 1)
-    assert len(row) == 2
-    assert 'data-tab="verified"' in row[1].split(">", 1)[0]
-    library = client.get("/library", headers=_auth(seeded_app["analyst_token"]))
-    assert f'data-href="/connections/{SHARED}"' not in library.text

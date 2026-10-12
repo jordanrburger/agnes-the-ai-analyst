@@ -1,10 +1,12 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
+import { useState, type ReactElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
+import type { FacetSelection } from './facets'
 import { ConfirmAction } from './ConfirmAction'
 import { IndexPage } from './IndexPage'
 import { PageHeader } from './PageHeader'
+import { PaneHostContext } from './PaneHost'
 import { SectionTabs } from './SectionTabs'
 import type { QueryLike } from './IndexPage'
 
@@ -159,7 +161,7 @@ describe('IndexPage — search', () => {
         header={{ title: 'Rows' }}
         query={{ isPending: false, isError: false, data: ROWS }}
         body={{ columns: COLUMNS, rowKey: (r) => r.id, messages: MESSAGES }}
-        search={{ label: 'Filter', value: 'zzz', onChange: () => {}, server: true }}
+        search={{ label: 'Filter', value: 'zzz', onChange: () => {}, server: true as const }}
       />,
     )
     expect(screen.getByText('alpha')).toBeInTheDocument()
@@ -208,19 +210,158 @@ describe('IndexPage — primary action', () => {
 })
 
 describe('IndexPage — filter slot', () => {
-  it('renders the filter in the toolbar ahead of the trailing group', () => {
+  it('renders the filter in the toolbar', () => {
     render(
       <IndexPage
         {...baseProps({ isPending: false, isError: false, data: ROWS })}
         filter={<span>status facet</span>}
+      />,
+    )
+    expect(screen.getByText('status facet').closest('.index-toolbar')).not.toBeNull()
+  })
+})
+
+describe('IndexPage — the page header carries the primary action', () => {
+  it('puts it in the header, not the toolbar', () => {
+    render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        search={{ label: 'Filter', value: '', onChange: () => {}, server: true as const }}
         primaryAction={{ label: 'New row', onClick: () => {} }}
       />,
     )
-    const filter = screen.getByText('status facet')
-    const end = screen.getByRole('button', { name: 'New row' }).closest('.index-toolbar__end')
-    expect(filter.closest('.index-toolbar')).not.toBeNull()
-    expect(end).not.toBeNull()
-    expect(end).not.toContainElement(filter)
+    const button = screen.getByRole('button', { name: 'New row' })
+    expect(button.closest('.page-header__actions')).not.toBeNull()
+    expect(button.closest('.index-toolbar')).toBeNull()
+  })
+
+  it('draws no toolbar when the page has only a primary action', () => {
+    const { container } = render(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        primaryAction={{ label: 'New row', onClick: () => {} }}
+      />,
+    )
+    expect(container.querySelector('.index-toolbar')).toBeNull()
+  })
+})
+
+describe('IndexPage — views, filter menu and display', () => {
+  const FACETS = [{ key: 'name', label: 'Name', values: (r: Row) => [r.name] }]
+
+  function Harness({ initial = {} as FacetSelection, display = false }) {
+    const [selection, setSelection] = useState<FacetSelection>(initial)
+    return (
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        views={<nav aria-label="Views">tabs</nav>}
+        facets={{
+          label: 'Filter rows',
+          list: FACETS,
+          selection,
+          onChange: setSelection,
+          noun: 'row',
+        }}
+        display={display ? <button type="button">Display</button> : undefined}
+        cards={{ card: (r: Row) => <strong>{r.name} card</strong>, storageKey: 'toolbar-test' }}
+      />
+    )
+  }
+
+  it('renders the views row ahead of the toolbar', () => {
+    render(<Harness />)
+    const views = screen.getByRole('navigation', { name: 'Views' })
+    const toolbar = document.querySelector('.index-toolbar') as HTMLElement
+    expect(views.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('narrows the rows by the applied facets and shows chips with the count', () => {
+    render(<Harness initial={{ name: ['alpha'] }} />)
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+    expect(screen.getByRole('cell', { name: 'alpha' })).toBeInTheDocument()
+    expect(screen.queryByRole('cell', { name: 'beta' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Clear all' })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('1 of 2 rows')
+  })
+
+  it('clears the facets from the chip row', async () => {
+    render(<Harness initial={{ name: ['alpha'] }} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(screen.getByRole('cell', { name: 'beta' })).toBeInTheDocument()
+  })
+
+  it('keeps the cards toggle without a display menu and drops it with one', () => {
+    const { rerender } = render(<Harness />)
+    expect(screen.getByRole('radio', { name: 'Cards view' })).toBeInTheDocument()
+    rerender(<Harness display />)
+    expect(screen.queryByRole('radio', { name: 'Cards view' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Display' }).closest('.index-toolbar')).not.toBeNull()
+  })
+})
+
+describe('IndexPage — controlled layout with a display menu', () => {
+  function Controlled() {
+    const [view, setView] = useState<'table' | 'cards'>('table')
+    return (
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        display={
+          <button type="button" onClick={() => setView(view === 'table' ? 'cards' : 'table')}>
+            Layout
+          </button>
+        }
+        cards={{
+          card: (r: Row) => <strong>{r.name} card</strong>,
+          view,
+          onViewChange: setView,
+        }}
+      />
+    )
+  }
+
+  it('lets the display menu drive table and cards, with no toggle of its own', async () => {
+    render(<Controlled />)
+    expect(screen.queryByRole('radio', { name: 'Cards view' })).not.toBeInTheDocument()
+    expect(screen.queryByText('alpha card')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Layout' }))
+    expect(screen.getByText('alpha card')).toBeInTheDocument()
+  })
+})
+
+describe('IndexPage — hosted in a pane', () => {
+  const hosted = (ui: ReactElement) =>
+    render(<PaneHostContext.Provider value={{ element: null }}>{ui}</PaneHostContext.Provider>)
+
+  it('drops the hero and its intro but keeps the page notice and the header actions', () => {
+    hosted(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        header={{
+          title: 'Studio suggestions',
+          subtitle: 'Hero line',
+          actions: <button type="button">Act</button>,
+        }}
+        intro={<p>Hero intro</p>}
+        notice={<p>Setup callout</p>}
+      />,
+    )
+    expect(screen.queryByRole('heading', { name: 'Studio suggestions' })).toBeNull()
+    expect(screen.queryByText('Hero line')).toBeNull()
+    expect(screen.queryByText('Hero intro')).toBeNull()
+    expect(screen.getByText('Setup callout')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Act' })).toBeInTheDocument()
+  })
+
+  it('opens in the cards layout when the page offers one', () => {
+    window.localStorage.clear()
+    hosted(
+      <IndexPage
+        {...baseProps({ isPending: false, isError: false, data: ROWS })}
+        cards={{ card: (r: Row) => <strong>{r.name} card</strong>, storageKey: 'rows-test' }}
+      />,
+    )
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.getByText('alpha card')).toBeInTheDocument()
   })
 })
 

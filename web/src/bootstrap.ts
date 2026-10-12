@@ -18,7 +18,12 @@ export const BootstrapSchema = z.object({
     can_chat: z.boolean().optional(),
   }),
   csrf_token: z.string(),
-  instance: z.object({ name: z.string(), brand: z.string(), brand_short: z.string().optional() }),
+  instance: z.object({
+    name: z.string(),
+    brand: z.string(),
+    brand_short: z.string().optional(),
+    support: z.array(z.object({ text: z.string(), href: z.string().nullable() })).optional(),
+  }),
   route: z.string(),
   routes: z.array(
     z.object({
@@ -30,9 +35,17 @@ export const BootstrapSchema = z.object({
       // web/spa-routes.json) — resolved server-side for that entry's own path.
       section_tabs: z.array(SectionTabSchema).optional(),
       detail_back: z.object({ href: z.string(), label: z.string() }).optional(),
+      stylesheets: z.array(z.string()).optional(),
     }),
   ),
   chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
+  artifacts: z
+    .object({
+      public_links: z.boolean(),
+      default_visibility: z.enum(['instance', 'public']),
+      host: z.string().nullable(),
+    })
+    .optional(),
 })
 
 export type Bootstrap = z.infer<typeof BootstrapSchema>

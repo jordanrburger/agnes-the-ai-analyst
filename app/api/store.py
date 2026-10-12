@@ -71,6 +71,7 @@ from app.instance_config import (
     get_guardrails_min_distinct_words,
     get_guardrails_review_model,
 )
+from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.journey import mark_journey
 from app.utils import get_store_dir
 from src.audit_helpers import log_safe
@@ -146,6 +147,36 @@ MAX_ZIP_UNCOMPRESSED = 200 * 1024 * 1024  # 200 MB
 # thousands of tiny files and exhaust inodes / stall extraction on the data
 # volume. Generous: real skill/agent/plugin trees are well under a thousand.
 MAX_ZIP_ENTRIES = 2000
+
+
+def _owner_name_conflict(existing: dict) -> HTTPException:
+    name = existing.get("name") or ""
+    entity_id = existing["id"]
+    status = existing.get("visibility_status") or "approved"
+    entity_type = existing.get("type") or "item"
+    owner_can_delete = not (
+        status not in ("approved", "archived")
+        and entity_has_adverse_verdict(entity_id)
+        and not is_own_unflagged_private(existing, existing.get("owner_user_id") or "")
+    )
+    way_forward = (
+        f"`agnes store status {entity_id}` shows its review state; deleting it frees the name."
+        if owner_can_delete
+        else f"`agnes store status {entity_id}` shows its review state; you cannot delete it, "
+        "so update it or ask an admin to remove it."
+    )
+    return HTTPException(
+        status_code=409,
+        detail={
+            "code": "conflict_owner_name",
+            "message": f"You already have a {entity_type} named '{name}' (id {entity_id}, status {status}).",
+            "entity_id": entity_id,
+            "name": name,
+            "type": entity_type,
+            "status": status,
+            "hint": f"Pick a different name, or work on the existing {entity_type} ({entity_id}) instead. {way_forward}",
+        },
+    )
 
 
 def _suffixed_already_taken(
@@ -2112,6 +2143,50 @@ _STATUS_HINTS: dict = {
 }
 
 
+def _status_text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _status_findings(raw: Any) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    findings: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        findings.append(
+            {
+                "severity": _status_text(item.get("severity")),
+                "category": _status_text(item.get("category")),
+                "file": _status_text(item.get("file")),
+                "message": _status_text(item.get("explanation") or item.get("message") or item.get("reason")),
+                "fix_hint": _status_text(item.get("fix_hint")),
+            }
+        )
+    return findings
+
+
+def _status_content_quality(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    issues: list[dict[str, str]] = []
+    raw_issues = raw.get("issues")
+    for item in raw_issues if isinstance(raw_issues, list) else []:
+        if not isinstance(item, dict):
+            continue
+        issues.append(
+            {
+                "file": _status_text(item.get("file")),
+                "field": _status_text(item.get("field")),
+                "issue": _status_text(item.get("issue")),
+                "hint": _status_text(item.get("hint")),
+            }
+        )
+    raw_verdict = raw.get("verdict")
+    verdict = raw_verdict if isinstance(raw_verdict, str) and raw_verdict in {"pass", "fail"} else "unknown"
+    return {"verdict": verdict, "issues": issues}
+
+
 @router.get("/entities/{entity_id}/status")
 async def get_entity_status(
     entity_id: str,
@@ -2147,6 +2222,10 @@ async def get_entity_status(
             "error": findings.get("error") if isinstance(findings, dict) else None,
             "risk_level": findings.get("risk_level") if isinstance(findings, dict) else None,
             "summary": findings.get("summary") if isinstance(findings, dict) else None,
+            "findings": _status_findings(findings.get("findings") if isinstance(findings, dict) else None),
+            "content_quality": _status_content_quality(
+                findings.get("content_quality") if isinstance(findings, dict) else None
+            ),
             "created_at": _to_iso(sub.get("created_at")),
             "updated_at": _to_iso(sub.get("updated_at")),
         }
@@ -3495,8 +3574,9 @@ async def create_entity(
         # Skip archived rows: archive renames the row to free the slot,
         # so a same-name re-upload after archive succeeds. Active rows
         # (approved / pending / hidden) still 409 on collision.
-        if repo.get_by_owner_and_name(user["id"], final_name, exclude_archived=True):
-            raise HTTPException(status_code=409, detail="conflict_owner_name")
+        conflicting = repo.get_by_owner_and_name(user["id"], final_name, exclude_archived=True)
+        if conflicting:
+            raise _owner_name_conflict(conflicting)
 
         entity_id = uuid.uuid4().hex
         suffixed = suffixed_name(final_name, username)
@@ -3990,12 +4070,13 @@ async def _update_entity_locked(
         if not _NAME_RE.match(new_name):
             raise HTTPException(status_code=400, detail="invalid_name_format")
         # Same-owner conflict (skip archived which already freed slot).
-        if repo.get_by_owner_and_name(
+        conflicting = repo.get_by_owner_and_name(
             entity["owner_user_id"],
             new_name,
             exclude_archived=True,
-        ):
-            raise HTTPException(status_code=409, detail="conflict_owner_name")
+        )
+        if conflicting:
+            raise _owner_name_conflict(conflicting)
         # Cross-owner suffix — must be globally unique post-rename.
         new_suffixed = suffixed_name(new_name, entity["owner_username"])
         if _suffixed_already_taken(
@@ -4709,21 +4790,30 @@ def _notify_author(entity: dict, payload: dict) -> None:
         logger.warning("verification notification dropped for entity %s", entity.get("id"))
 
 
-_VERIFICATION_TITLES: dict[str, str] = {
-    "verified": "“{name}” was verified",
-    "changes_requested": "Changes were requested on “{name}”",
-    "none": "Verification was removed from “{name}”",
+_VERIFICATION_BODIES: dict[str, str] = {
+    "verified": "Verified",
+    "changes_requested": "Changes requested",
+    "none": "Verification removed",
 }
 
-_SUBMISSION_TITLES: dict[str, str] = {
-    "approved": "“{name}” passed review",
-    "overridden": "An admin approved “{name}”",
-    "blocked_llm": "“{name}” was blocked by the automatic review",
-    "deleted": "An admin removed “{name}”",
+_SUBMISSION_BODIES: dict[str, str] = {
+    "approved": "Approved",
+    "overridden": "Approved by an admin",
+    "blocked_llm": "Blocked by AI review",
+    "deleted": "Removed by an admin",
 }
 
 
-def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> None:
+def _submission_body(decision: str, actor: dict | None) -> str:
+    from src.notification_wording import person_name
+
+    if decision in ("overridden", "deleted") and actor:
+        verb = "Approved by" if decision == "overridden" else "Removed by"
+        return f"{verb} {person_name(actor, 'an admin')}"
+    return _SUBMISSION_BODIES.get(decision, "Reviewed")
+
+
+def _notify_submitter(sub: dict, *, decision: str, note: str | None = None, actor: dict | None = None) -> None:
     """Tell a submitter their flea-market submission reached a terminal
     decision (approved / overridden / blocked / deleted).
 
@@ -4758,7 +4848,8 @@ def _notify_submitter(sub: dict, *, decision: str, note: str | None = None) -> N
                 "version": sub.get("version"),
                 "decision": decision,
                 "note": note,
-                "title": _SUBMISSION_TITLES.get(decision, "Your submission “{name}” was reviewed").format(name=name),
+                "title": name,
+                "body": _submission_body(decision, actor),
                 "url": f"/marketplace/flea/{quote(entity_id, safe='')}"
                 if entity_id and decision != "deleted"
                 else None,
@@ -4827,6 +4918,7 @@ async def set_entity_publisher(
 
 
 @router.put("/entities/{entity_id}/verification", response_model=StoreEntityResponse)
+@refreshes_admin_queue
 async def set_entity_verification(
     entity_id: str,
     payload: VerificationUpdateRequest,
@@ -4868,7 +4960,8 @@ async def set_entity_verification(
             "entity_name": entity.get("title") or entity.get("name"),
             "verification_state": payload.verification_state,
             "note": payload.note,
-            "title": _VERIFICATION_TITLES[payload.verification_state].format(name=entity_name),
+            "title": entity_name,
+            "body": _VERIFICATION_BODIES[payload.verification_state],
             "url": f"/marketplace/flea/{quote(entity_id, safe='')}",
             "event_key": f"store_verification:{entity_id}:{payload.verification_state}:{datetime.now(UTC).isoformat()}",
             "target_type": "store_entity",

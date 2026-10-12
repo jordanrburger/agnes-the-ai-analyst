@@ -116,7 +116,7 @@ export function NoticesPanel({
               }
             />
             {filtered && (
-              <Button type="button" variant="outline" size="small" onClick={() => onSearch({})}>
+              <Button type="button" variant="secondary" size="small" onClick={() => onSearch({})}>
                 Clear filters
               </Button>
             )}
@@ -147,7 +147,7 @@ export function NoticesPanel({
       {notices.hasNextPage && (
         <Button
           type="button"
-          variant="outline"
+          variant="secondary"
           size="small"
           disabled={notices.isFetchingNextPage}
           onClick={() => void notices.fetchNextPage()}

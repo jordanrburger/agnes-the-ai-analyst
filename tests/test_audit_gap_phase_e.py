@@ -98,16 +98,19 @@ class TestCatalogListAudit:
         resp = c.get("/api/v2/catalog", headers=analyst_user)
         assert resp.status_code == 200
 
-    def test_catalog_list_error_path_has_audit(self):
-        """Source-level verification: catalog.list error path has audit logging."""
-        import inspect
-        from app.api.v2_catalog import catalog
-        src = inspect.getsource(catalog)
-        # Verify outer except clause for error path audit
-        assert "except Exception as exc:" in src
-        assert "error" in src.lower()
-        # Verify error audit is logged with error message
-        assert 'str(exc)[:200]' in src or "str(exc)" in src
+    def test_catalog_list_error_path_has_audit(self, seeded_app, analyst_user, monkeypatch):
+        def _boom(*a, **kw):
+            raise RuntimeError("catalog source down")
+
+        monkeypatch.setattr("app.api.v2_catalog.build_catalog", _boom)
+        c = seeded_app["client"]
+        before = _count_audit_rows("catalog.list")
+        with pytest.raises(RuntimeError):
+            c.get("/api/v2/catalog", headers=analyst_user)
+        assert _count_audit_rows("catalog.list") == before + 1
+        row = _last_audit_row("catalog.list")
+        assert row[0] == "analyst1"
+        assert row[3] == "error.RuntimeError"
 
 
 # ---------------------------------------------------------------------------

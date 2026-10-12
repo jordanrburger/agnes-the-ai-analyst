@@ -14,8 +14,8 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
 import { ConfirmAction, StateView } from '../../patterns'
-import { T } from '../artifacts-preview/styles'
-import type { ArtifactRowData } from '../artifacts-preview/types'
+import { T } from './styles'
+import type { ArtifactRowData } from './types'
 import {
   KEYS,
   type FiltersApi,
@@ -25,7 +25,7 @@ import {
   type ShareState,
   type SharesUpdate,
 } from './api'
-import { isMine, ownerName } from './columns'
+import { isMine, ownerName, publicLinksOn } from './columns'
 
 export type Reach = 'shared' | 'everyone' | 'public'
 
@@ -53,10 +53,21 @@ const REACH_ITEMS: SelectItem[] = [
   { value: 'public', label: 'Anyone with the link' },
 ]
 
+export function reachItems(publicOn: boolean): SelectItem[] {
+  return publicOn ? REACH_ITEMS : REACH_ITEMS.filter((item) => item.value !== 'public')
+}
+
 const REACH_HELP: Record<Reach, string> = {
   shared: 'Nobody else can open it, even with the link.',
   everyone: 'Anyone who signs in here can open it with the link.',
   public: 'Anyone with the link can open it without signing in.',
+}
+
+const PUBLIC_OFF_HELP =
+  'Public links are turned off on this instance. Only signed-in people can open it, as set below.'
+
+export function reachHelp(reach: Reach, publicOn: boolean): string {
+  return reach === 'public' && !publicOn ? PUBLIC_OFF_HELP : REACH_HELP[reach]
 }
 
 const REACH_DONE: Record<Reach, string> = {
@@ -65,8 +76,8 @@ const REACH_DONE: Record<Reach, string> = {
   public: 'Anyone with the link can open it now',
 }
 
-export function rolesNote(reach: Reach, commentsOpen: boolean): string | null {
-  if (reach === 'shared') return null
+export function rolesNote(reach: Reach, commentsOpen: boolean, publicOn = true): string | null {
+  if (reach === 'shared' || (reach === 'public' && !publicOn)) return null
   const who = reach === 'public' ? 'Anyone with the link' : 'Everyone signed in'
   return commentsOpen
     ? `${who} can already open it and comment. Add someone here only to make them an editor.`
@@ -446,18 +457,20 @@ export function readerAccessText(
     return name ? [name] : []
   })
   const reach = reachOf(row)
+  const publicOn = publicLinksOn(row)
   const viaEveryone = viaIds.some((id) => everyoneIds.has(id))
+  const reachesEveryone = reach === 'everyone' || (reach === 'public' && publicOn)
   const access = row.shared_directly
     ? `It was shared with you directly, so you can ${verb} it.`
     : via.length > 0
       ? `You can ${verb} it as a member of ${via.join(', ')}.`
-      : reach !== 'shared' || viaEveryone
+      : reachesEveryone || viaEveryone
         ? `You can ${verb} it because everyone signed in here can.`
         : `You can ${verb} it.`
   const owner = isMine(row, me) ? 'you' : ownerName(row, me)
   return {
     access,
-    change: `${REACH_HELP[reach]} Only the owner, ${owner}, can change who has access.`,
+    change: `${reachHelp(reach, publicOn)} Only the owner, ${owner}, can change who has access.`,
   }
 }
 
@@ -611,9 +624,10 @@ export function ArtifactSharing({
   const peopleEditable = peopleOf(state) !== null
   const busy = save.isPending || link.isPending || trashed
   const reach = reachOf(row)
+  const publicOn = publicLinksOn(row)
   const commentsOpen = row.comments_open !== false
   const roles = levelItems(commentsOpen)
-  const note = rolesNote(reach, commentsOpen)
+  const note = rolesNote(reach, commentsOpen, publicOn)
   const change = (c: ShareChange, done: string, undo?: ShareChange) =>
     save.mutate({ artifactId: row.id, change: c, done, undo })
 
@@ -674,8 +688,8 @@ export function ArtifactSharing({
         <Select
           aria-labelledby="share-reach"
           sizing="small"
-          items={REACH_ITEMS}
-          value={reach}
+          items={reachItems(publicOn)}
+          value={reach === 'public' && !publicOn ? '' : reach}
           disabled={busy}
           onValueChange={(next) => {
             if (next === reach) return
@@ -685,7 +699,7 @@ export function ArtifactSharing({
           }}
         />
         <span className="tw:text-xs" style={{ color: T.textMuted }}>
-          {REACH_HELP[reach]}
+          {reachHelp(reach, publicOn)}
         </span>
         {actingAsAdmin && (
           <span className="tw:text-xs" style={{ color: T.textMuted }}>

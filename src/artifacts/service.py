@@ -59,6 +59,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from src.artifacts import covers, ids, usage_telemetry
+from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
 from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
 from src.artifacts.diff import FORMATS as DIFF_FORMATS
 from src.artifacts.diff import DiffError, VersionText, compute_diff
@@ -847,6 +848,7 @@ class ArtifactsService:
                     number,
                     queries_key=queries_key,
                     queries_hash=queries.hash,
+                    metrics=[*queries.metric_usage(), *queries.certified_usage()],
                 )
             if state == "live":
                 head = self.repo.recompute_head(conn, artifact_id)
@@ -860,7 +862,25 @@ class ArtifactsService:
         if state == "live":
             enqueue_index(artifact_id)
             self._request_code_review(artifact_id)
+            if queries is not None:
+                self._enqueue_first_certified_checks(queries)
         return self.repo.get_version(artifact_id, number)  # type: ignore[return-value]
+
+    @staticmethod
+    def _enqueue_first_certified_checks(queries: Manifest) -> None:
+        usage = queries.certified_usage()
+        if not usage:
+            return
+        try:
+            from src.repositories import certified_queries_repo
+            from src.semantic.certified_query_checks import enqueue_check
+
+            repo = certified_queries_repo()
+            for certification_id in dict.fromkeys(u["certification_id"] for u in usage):
+                if repo.get_check(certification_id) is None:
+                    enqueue_check(certification_id)
+        except Exception:
+            log.warning("artifacts: could not enqueue the first certified query check", exc_info=True)
 
     def _store_extracted_cover(self, artifact_id: str, number: int, html: str) -> tuple[str | None, str | None]:
         try:
@@ -1666,6 +1686,7 @@ class ArtifactsService:
                 _resolve_expiry_notices(artifact_id, _expiry_outcome(resulting_status, patch))
             if resulting_status == "trashed":
                 _resolve_code_review_notices(artifact_id, "Moved to the bin")
+                _resolve_access_request_notices(artifact_id, ARTIFACT_BINNED)
             return self._require(artifact_id)
         if not bump:
             return self.repo.update_settings(artifact_id, **patch)
@@ -1909,9 +1930,17 @@ class ArtifactsService:
         """
         if queries is None:
             return None
+        from src.artifacts.certified_entries import pin_entry as pin_certified
+        from src.artifacts.verified_metrics import pin_entry
         from src.repositories import table_registry_repo
 
-        return validate_manifest(queries, remote_allowed=remote_allowed, catalog=table_registry_repo())
+        return validate_manifest(
+            queries,
+            remote_allowed=remote_allowed,
+            catalog=table_registry_repo(),
+            metric_pinner=pin_entry,
+            certified_pinner=pin_certified,
+        )
 
     def set_visibility(self, *, actor: Any, artifact_id: str, visibility: str) -> dict:
         """Switch between an instance-only and a public link."""
@@ -2001,6 +2030,9 @@ class ArtifactsService:
             actor=actor,
             attributes={"agnes.lifecycle.action": "status.draft"},
         )
+        from src.artifacts.access_requests import rearm_notices_after_restore
+
+        rearm_notices_after_restore(artifact_id)
         return self._decorated(restored)
 
     def purge(self, *, actor: Any, artifact_id: str) -> None:
@@ -2013,12 +2045,16 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         if artifact["status"] != "trashed":
             raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
+        from src.artifacts.access_requests import pending_request_ids
+
+        request_ids = pending_request_ids(artifact_id)
         derived = self._derived_cover_keys(artifact_id)
         with self.repo.engine.begin() as conn:
             keys = self.repo.delete_in(conn, artifact_id)
             self.repo.enqueue_blob_deletions(conn, artifact_id, list(dict.fromkeys([*keys, *derived])))
         _resolve_expiry_notices(artifact_id, "Deleted")
         _resolve_code_review_notices(artifact_id, "Deleted")
+        _resolve_access_request_notices(artifact_id, ARTIFACT_DELETED, request_ids)
 
     def _derived_cover_keys(self, artifact_id: str) -> list[str]:
         try:
@@ -3591,6 +3627,12 @@ def _resolve_expiry_notices(artifact_id: str, outcome: str) -> None:
     from app.notifications import resolve_target_notifications
 
     resolve_target_notifications("artifact_expiry", "artifact", artifact_id, outcome)
+
+
+def _resolve_access_request_notices(artifact_id: str, outcome: str, request_ids: list[str] | None = None) -> None:
+    from src.artifacts.access_requests import resolve_notices_for_gone_artifact
+
+    resolve_notices_for_gone_artifact(artifact_id, outcome, request_ids)
 
 
 def _resolve_code_review_notices(artifact_id: str, outcome: str) -> None:

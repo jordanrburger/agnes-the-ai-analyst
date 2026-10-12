@@ -12,9 +12,10 @@ import {
 } from '@keboola/design/icons'
 import { useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { Column } from '../../patterns'
-import { Snippet } from '../artifacts-preview/ArtifactRow'
-import { T } from '../artifacts-preview/styles'
-import type { ArtifactRowData } from '../artifacts-preview/types'
+import { Snippet } from './Snippet'
+import { plural } from './format'
+import { T } from './styles'
+import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
 
 const EXPIRY_WARNING_DAYS = 14
@@ -208,13 +209,14 @@ function TitleLine({
         href={ctx.detailsHref(row)}
         aria-current={ctx.selectedId === row.id ? 'true' : undefined}
         data-row-title={row.id}
+        data-card-title=""
         onClick={(event: MouseEvent<HTMLAnchorElement>) => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
           event.preventDefault()
           ctx.onShowDetails(row)
         }}
         className={`${wrap ? 'tw:line-clamp-2' : 'tw:max-w-full tw:shrink-0 tw:truncate'} tw:rounded tw:text-sm tw:font-semibold tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50`}
-        style={{ color: T.text, textDecoration: 'none' }}
+        style={{ textDecoration: 'none' }}
         title={row.title || undefined}
       >
         {row.title || 'Untitled artifact'}
@@ -291,6 +293,10 @@ function MadeByCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
   )
 }
 
+export function publicLinksOn(row: Pick<ArtifactRowData, 'capabilities'>): boolean {
+  return row.capabilities?.public_links !== false
+}
+
 export const ACCESS_ICON = {
   only_owner: Lock,
   selected: Users,
@@ -306,12 +312,19 @@ const ACCESS_SHORT = {
 } as const
 
 export function accessHint(row: ArtifactRowData, me: string | null): string {
-  if (row.access_label === 'only_owner')
+  const hint = grantHint(row, me)
+  return row.visibility === 'public' && !publicLinksOn(row)
+    ? `Public links are turned off on this instance. ${hint}`
+    : hint
+}
+
+function grantHint(row: ArtifactRowData, me: string | null): string {
+  const label = row.access_label
+  if (label === 'only_owner')
     return isMine(row, me) ? 'Only you can open it' : 'Only the owner can open it'
-  if (row.access_label === 'selected')
-    return 'Only the people and groups it is shared with can open it'
-  if (row.access_label === 'everyone') return 'Everyone signed in can open it'
-  if (row.access_label === 'public') return 'Anyone with the link can open it'
+  if (label === 'selected') return 'Only the people and groups it is shared with can open it'
+  if (label === 'everyone') return 'Everyone signed in can open it'
+  if (label === 'public') return 'Anyone with the link can open it'
   return 'Who can open it is not known'
 }
 
@@ -321,9 +334,10 @@ export function accessShort(row: Pick<ArtifactRowData, 'access_label'>): string 
 
 function AccessCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
   const label = accessHint(row, me)
-  const Icon = row.access_label ? ACCESS_ICON[row.access_label] : undefined
+  const effective = row.access_label
+  const Icon = effective ? ACCESS_ICON[effective] : undefined
   const short = accessShort(row) ?? '—'
-  const isPublic = row.access_label === 'public'
+  const isPublic = effective === 'public'
   return (
     <Tooltip tooltip={label} triggerAsChild>
       <span
@@ -334,6 +348,45 @@ function AccessCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
         {short}
       </span>
     </Tooltip>
+  )
+}
+
+export function opensText(row: Pick<ArtifactRowData, 'opens_total' | 'opens_unique'>): {
+  label: string
+  people?: string
+  title: string
+} {
+  if (row.opens_total === null || row.opens_total === undefined)
+    return {
+      label: '—',
+      title: 'Readership is off for this artifact, or only its owner and managers can see it',
+    }
+  const n = row.opens_total
+  const u = row.opens_unique ?? 0
+  const people = `${u} ${u === 1 ? 'person' : 'people'}`
+  return {
+    label: plural(n, 'open'),
+    people: u > 0 ? people : n > 0 ? 'anonymous only' : undefined,
+    title: `${plural(n, 'open')} in total, anonymous readers of a public link included; ${u} distinct signed-in ${u === 1 ? 'person' : 'people'}`,
+  }
+}
+
+function OpensCell({ row }: { row: ArtifactRowData }) {
+  const { label, people, title } = opensText(row)
+  return (
+    <span className="tw:flex tw:flex-col tw:text-sm tw:leading-tight" title={title}>
+      <span
+        className="tw:whitespace-nowrap tw:tabular-nums"
+        style={{ color: row.opens_total ? T.text : T.textMuted }}
+      >
+        {label}
+      </span>
+      {people && (
+        <span className="tw:whitespace-nowrap tw:text-xs" style={{ color: T.textMuted }}>
+          {people}
+        </span>
+      )}
+    </span>
   )
 }
 
@@ -561,6 +614,12 @@ export function columns(
       col: { width: '96px' },
     },
     {
+      id: 'opens',
+      header: 'Opens',
+      cell: (row) => <OpensCell row={row} />,
+      col: { width: '100px' },
+    },
+    {
       id: 'edited',
       header: 'Edited',
       cell: (row) => <EditedCell row={row} />,
@@ -578,7 +637,7 @@ export function columns(
       col: { width: '84px' },
     },
   ]
-  const optional = new Set<string>(['status', 'made_by', 'access', 'created', 'edited'])
+  const optional = new Set<string>(['status', 'made_by', 'access', 'created', 'opens', 'edited'])
   const wanted = all.filter((c) => !optional.has(c.id) || seen(ctx, c.id as Property))
   return compact ? wanted.filter((c) => c.id !== 'access') : wanted
 }
@@ -606,6 +665,9 @@ export function ArtifactCard({
       : null,
     seen(ctx, 'access') ? (accessShort(row) ?? '—') : null,
     seen(ctx, 'created') ? `Created ${created.toLowerCase()}` : null,
+    seen(ctx, 'opens') && row.opens_total !== null && row.opens_total !== undefined
+      ? opensText(row).label
+      : null,
     seen(ctx, 'edited') ? label : null,
   ].filter((part): part is string => part !== null)
   return (

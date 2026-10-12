@@ -1,12 +1,17 @@
-import { SearchInput } from '@keboola/design'
+import { SearchInput, Skeleton } from '@keboola/design'
 import type { ReactNode } from 'react'
-import { FacetChips, FacetFilter, useFacetMenu } from './FacetFilter'
-import { applyFacets, appliedCount, countText, type Facet, type FacetSelection } from './facets'
-import { IndexBody, type IndexBodyProps } from './IndexBody'
+import { useFacetMenu } from './FacetFilter'
+import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
+import { applyFacets, appliedCount, countText } from './facets'
+import { useState } from 'react'
+import { GroupHeadTable, type GroupHeadProps } from './groupToggle'
+import { IndexBody, type IndexBodyProps, type IndexGroup } from './IndexBody'
 import { searchRows, type IndexSearch, type QueryLike } from './IndexPage'
+import { useSharedSection } from './sharedToolbar'
 import type { ViewState } from './StateView'
 
 export interface IndexSectionProps<T> {
+  sectionId?: string
   /** Extra class on the section, for page CSS keyed on the legacy wrapper
       (e.g. `adp-section`). */
   className?: string
@@ -17,14 +22,10 @@ export interface IndexSectionProps<T> {
   actions?: ReactNode
   query: QueryLike<T[]>
   search?: IndexSearch<T>
-  facets?: {
-    label: string
-    list: Facet<T>[]
-    selection: FacetSelection
-    onChange: (s: FacetSelection) => void
-  }
+  filter?: { control: ReactNode; active: boolean }
+  facets?: ListFacets<T>
   /** Filtered-count readout at the toolbar's end; `countText` from facets.ts. */
-  count?: { noun: string }
+  count?: { noun: string } | { text: ReactNode }
   /** Toolbar group aria-label, e.g. "Search and filter data packages". */
   toolbarLabel?: string
   /** Replaces the whole toolbar + body when the query returned no rows. */
@@ -33,13 +34,23 @@ export interface IndexSectionProps<T> {
       renders under the table, as the legacy `.adp-noresults`. Without it the
       body's `messages.nothingFound` fills a row inside the table. */
   nothingFound?: ReactNode
-  body: Omit<IndexBodyProps<T>, 'rows' | 'state'>
+  /** Controls beside Filter in the toolbar (a Display menu). */
+  toolbarExtra?: ReactNode
+  /** `groups` may be a function of the rows left after search and filters. */
+  body: Omit<IndexBodyProps<T>, 'rows' | 'state' | 'groups'> & {
+    groups?: IndexGroup<T>[] | ((rows: T[]) => IndexGroup<T>[] | undefined)
+  }
 }
 
-function sectionState<T>(query: QueryLike<T[]>, rows: T[], narrowed: boolean): ViewState | 'ready' {
+function sectionState<T>(
+  query: QueryLike<T[]>,
+  rows: T[],
+  narrowed: boolean,
+  narrowedOnServer: boolean,
+): ViewState | 'ready' {
   if (query.isPending) return 'loading'
   if (query.isError) return 'failed'
-  if ((query.data ?? []).length === 0) return 'empty'
+  if ((query.data ?? []).length === 0 && !narrowedOnServer) return 'empty'
   if (narrowed && rows.length === 0) return 'nothing_found'
   return 'ready'
 }
@@ -50,38 +61,71 @@ function sectionState<T>(query: QueryLike<T[]>, rows: T[], narrowed: boolean): V
     The head always renders; an empty query swaps the toolbar and table for
     `empty`, as the legacy `{% if … %}…{% else %}<div class="empty-state">`. */
 export function IndexSection<T>({
+  sectionId,
   className,
   title,
   meta,
   actions,
   query,
   search,
+  filter,
   facets,
   count,
   toolbarLabel,
   empty,
   nothingFound,
+  toolbarExtra,
   body,
 }: IndexSectionProps<T>) {
   const menu = useFacetMenu()
+  const [folded, setFolded] = useState(false)
+  const shared = useSharedSection<T>(sectionId)
   const all = query.data ?? []
   const term = search?.value.trim() ?? ''
   const searched = searchRows(all, search)
-  const rows = facets ? applyFacets(searched, facets.list, facets.selection) : searched
-  const narrowed = term !== '' || (facets ? appliedCount(facets.selection) > 0 : false)
-  const state = sectionState(query, rows, narrowed)
+  const rows = shared
+    ? shared.filter(all)
+    : facets
+      ? applyFacets(searched, facets.list, facets.selection)
+      : searched
+  const narrowed = shared
+    ? shared.narrowed
+    : term !== '' ||
+      filter?.active === true ||
+      (facets ? appliedCount(facets.selection) > 0 : false)
+  const narrowedOnServer =
+    !shared && (filter?.active === true || (search?.server === true && term !== ''))
+  const state = sectionState(query, rows, narrowed, narrowedOnServer)
   const showEmpty = state === 'empty' && empty !== undefined
-  const showToolbar = state === 'ready' || state === 'nothing_found'
+  const loading = state === 'loading'
+  const showToolbar = !shared && (loading || state === 'ready' || state === 'nothing_found')
   const belowTable = state === 'nothing_found' && nothingFound !== undefined
 
+  const headMeta = shared ? countText(rows.length, all.length, shared.section.noun) : meta
+  const groupHead: GroupHeadProps | undefined = shared
+    ? {
+        label: title,
+        count: rows.length,
+        countLabel: loading ? '' : headMeta,
+        open: !folded,
+        onToggle: () => setFolded(!folded),
+      }
+    : undefined
   return (
-    <section className={className ? `index-section ${className}` : 'index-section'}>
-      <div className="apg-sechead">
-        <h2 className="apg-sechead__title">{title}</h2>
-        {meta && <span className="apg-sechead__count">{meta}</span>}
-        {actions && <span className="apg-sechead__end">{actions}</span>}
-      </div>
-      {showEmpty ? (
+    <section
+      className={['index-section', shared && 'index-section--grouped', className]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      {shared ? null : (
+        <div className="apg-sechead">
+          <h2 className="apg-sechead__title">{title}</h2>
+          {meta && !loading && <span className="apg-sechead__count">{meta}</span>}
+          {actions && <span className="apg-sechead__end">{actions}</span>}
+        </div>
+      )}
+      {groupHead && (folded || showEmpty) && <GroupHeadTable {...groupHead} />}
+      {shared && folded ? null : showEmpty ? (
         empty
       ) : (
         <>
@@ -103,36 +147,32 @@ export function IndexSection<T>({
                     />
                   </div>
                 )}
-                {facets && (
-                  <FacetFilter
-                    label={facets.label}
-                    facets={facets.list}
-                    rows={all}
-                    selection={facets.selection}
-                    onChange={facets.onChange}
-                    menu={menu}
-                  />
-                )}
+                {filter?.control}
+                {facets && <FacetMenuControl facets={facets} rows={all} menu={menu} />}
+                {toolbarExtra}
                 {count && (
                   <span className="fbar__end">
-                    <span className="fbar__count" role="status" aria-live="polite">
-                      {countText(rows.length, all.length, count.noun)}
-                    </span>
+                    {loading ? (
+                      <span className="fbar__count fbar__count--pending" aria-hidden="true">
+                        <Skeleton height="xxs" />
+                      </span>
+                    ) : (
+                      <span className="fbar__count" role="status" aria-live="polite">
+                        {'text' in count
+                          ? count.text
+                          : countText(rows.length, all.length, count.noun)}
+                      </span>
+                    )}
                   </span>
                 )}
               </div>
-              {facets && (
-                <FacetChips
-                  facets={facets.list}
-                  selection={facets.selection}
-                  onChange={facets.onChange}
-                  onEdit={menu.openAt}
-                />
-              )}
+              {facets && <FacetChipRow facets={facets} menu={menu} />}
             </>
           )}
           <IndexBody
             {...body}
+            groupHead={groupHead}
+            groups={typeof body.groups === 'function' ? body.groups(rows) : body.groups}
             rows={rows}
             state={belowTable ? 'ready' : state}
             footer={belowTable ? nothingFound : body.footer}

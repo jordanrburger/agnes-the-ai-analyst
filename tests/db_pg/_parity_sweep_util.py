@@ -219,3 +219,14 @@ def assert_pg_only_exemptions_fail_clean(client, token, exempt: dict[str, str]):
         "body['error'] == 'requires_postgres_backend' -- got something "
         "else):\n" + "\n".join(f"  {k}: {v}" for k, v in sorted(bad.items()))
     )
+
+
+def assert_no_server_errors(statuses, *, backend, known: dict[str, tuple[int, str]]):
+    unreasoned = sorted(k for k, (_, reason) in known.items() if not reason or not reason.strip())
+    assert not unreasoned, f"known server-error entries without a reason: {unreasoned}"
+    unexpected_kind = sorted(k for k, (expected, _) in known.items() if expected != 500 and expected >= 0)
+    assert not unexpected_kind, f"known server-error entries must expect 500 or -1: {unexpected_kind}"
+    failing = {k: s for k, s in statuses.items() if (s == 500 or s < 0) and not (k in known and known[k][0] == s)}
+    assert not failing, f"Parameter-free routes answer a raw 500 or raise on {backend}:\n" + "\n".join(
+        f"  {k}: {s}" for k, s in sorted(failing.items())
+    )

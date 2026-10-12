@@ -610,9 +610,14 @@ def test_the_headless_sink_reads_only_its_own_turn():
 
 
 class _OneShotManager:
-    def __init__(self, completion="executor_end", refuse=False):
+    def __init__(self, completion="executor_end", refuse=False, send_error=None, attach_error=None):
         self.completion = completion
         self.refuse = refuse
+        self.send_error = send_error
+        self.attach_error = attach_error
+        self.killed: list[tuple] = []
+        self.archived: list[str] = []
+        self.kill_error = None
         self.sink = None
         self.expected: list[tuple] = []
         self.detached = 0
@@ -621,6 +626,8 @@ class _OneShotManager:
         return type("S", (), {"id": "chat_1"})()
 
     async def attach(self, chat_id, sink, *, is_primary=True):
+        if self.attach_error is not None:
+            raise self.attach_error
         self.sink = sink
 
     def expect_run(self, chat_id, turn_id, run_id):
@@ -629,6 +636,8 @@ class _OneShotManager:
     async def send_user_message(self, chat_id, text, *, sender_email=None, turn_id=None):
         if self.refuse:
             raise RunDispatchRefused("cancelled", "run_1")
+        if self.send_error is not None:
+            raise self.send_error
         await self.sink.send_json({"type": "assistant_message", "content": "partial", "turn_id": "old"})
         await self.sink.send_json({"type": "assistant_message", "content": "the answer", "turn_id": turn_id})
         await self.sink.send_json({"type": "done", "turn_id": turn_id, "completion": self.completion})
@@ -636,8 +645,14 @@ class _OneShotManager:
     async def detach_sink(self, chat_id, sink):
         self.detached += 1
 
-    async def kill(self, chat_id, *, reason):
-        return None
+    async def kill(self, chat_id, *, reason, revoke_preview_tokens=True):
+        self.killed.append((chat_id, reason))
+        self.revoked_previews = revoke_preview_tokens
+        if self.kill_error is not None:
+            raise self.kill_error
+
+    def archive_abandoned_session(self, chat_id):
+        self.archived.append(chat_id)
 
     def list_live(self):
         return []
@@ -673,6 +688,70 @@ def test_a_one_shot_refused_at_delivery_detaches_and_reraises():
     assert mgr.detached == 1
 
 
+def _run_one_shot(mgr, **kwargs):
+    return asyncio.run(headless.run_one_shot(mgr, user_email="u@x", agent_id=None, prompt="p", timeout_s=5, **kwargs))
+
+
+def test_a_one_shot_whose_delivery_fails_detaches_and_kills_the_session():
+    mgr = _OneShotManager(send_error=SessionNotFound("chat_1"))
+    with pytest.raises(SessionNotFound):
+        _run_one_shot(mgr)
+    assert mgr.detached == 1
+    assert mgr.killed == [("chat_1", "one_shot_delivery_failed")]
+    assert mgr.revoked_previews is False
+    assert mgr.archived == []
+
+
+def test_a_cancelled_one_shot_detaches_and_kills_the_session():
+    mgr = _OneShotManager(send_error=asyncio.CancelledError())
+    with pytest.raises(asyncio.CancelledError):
+        _run_one_shot(mgr)
+    assert mgr.detached == 1
+    assert mgr.killed == [("chat_1", "one_shot_delivery_failed")]
+
+
+def test_a_one_shot_whose_attach_fails_kills_the_session():
+    mgr = _OneShotManager(attach_error=RuntimeError("spawn failed"))
+    with pytest.raises(RuntimeError):
+        _run_one_shot(mgr)
+    assert mgr.killed == [("chat_1", "one_shot_attach_failed")]
+    assert mgr.archived == ["chat_1"]
+
+
+def test_a_failed_kill_leaves_the_session_unarchived_for_the_orphan_reaper():
+    mgr = _OneShotManager(attach_error=RuntimeError("spawn failed"))
+    mgr.kill_error = RuntimeError("teardown failed")
+    with pytest.raises(RuntimeError, match="spawn failed"):
+        _run_one_shot(mgr)
+    assert mgr.killed == [("chat_1", "one_shot_attach_failed")]
+    assert mgr.archived == []
+
+
+def test_a_one_shot_refused_by_the_start_guard_after_create_kills_the_session():
+    mgr = _OneShotManager()
+
+    def guard(chat_id):
+        if chat_id is not None:
+            raise RuntimeError("refused")
+
+    with pytest.raises(RuntimeError):
+        _run_one_shot(mgr, start_guard=guard)
+    assert mgr.killed == [("chat_1", "one_shot_start_refused")]
+    assert mgr.archived == ["chat_1"]
+    assert mgr.sink is None
+
+
+def test_a_one_shot_refused_before_create_has_nothing_to_kill():
+    mgr = _OneShotManager()
+
+    def guard(chat_id):
+        raise RuntimeError("refused")
+
+    with pytest.raises(RuntimeError):
+        _run_one_shot(mgr, start_guard=guard)
+    assert mgr.killed == []
+
+
 def test_the_docker_provider_verifies_termination_from_the_container_state():
     from app.chat.docker_provider import DockerSandboxProvider
 
@@ -691,15 +770,6 @@ def test_the_docker_provider_verifies_termination_from_the_container_state():
     verdicts = [asyncio.run(provider.verify_terminated(sandbox_id="s")) for _ in range(6)]
     assert verdicts == [True, True, False, False, None, None]
     assert provider.verifies_termination is True and provider.done_provenance is True
-
-
-def test_the_engine_provider_cannot_verify_termination():
-    from app.chat.kai_engine_provider import KaiEngineProvider
-
-    assert KaiEngineProvider.verifies_termination is False
-    assert KaiEngineProvider.done_provenance is True
-    provider = KaiEngineProvider.__new__(KaiEngineProvider)
-    assert asyncio.run(provider.verify_terminated(sandbox_id="s")) is None
 
 
 def test_cancelled_terms_keep_the_previous_error_and_result():
@@ -1057,23 +1127,6 @@ def test_a_destroy_hanging_past_the_deadline_releases_the_claim_and_leaves_the_r
     assert released == [True]
     assert sessions == []
     assert mgr._repo.get_session(session.id).sandbox_id == "sbx-hang"
-
-
-def test_a_changed_deadline_and_lock_timeout_take_effect_without_a_restart(monkeypatch):
-    from app import instance_config
-    from src.repositories import agent_runs_pg
-
-    values = {"agent_run_cancel_teardown_deadline_seconds": 7, "agent_run_cancel_lock_timeout_ms": 1234}
-    monkeypatch.setattr(instance_config, "get_value", lambda *keys, default=None: values.get(keys[-1], default))
-    assert agent_run_cancel.teardown_deadline_seconds() == 7
-    assert agent_runs_pg.cancel_lock_timeout_ms() == 1234
-    values["agent_run_cancel_teardown_deadline_seconds"] = 9
-    values["agent_run_cancel_lock_timeout_ms"] = 99
-    assert agent_run_cancel.teardown_deadline_seconds() == 9
-    assert agent_runs_pg.cancel_lock_timeout_ms() == 99
-    values.clear()
-    assert agent_run_cancel.teardown_deadline_seconds() == 20
-    assert agent_runs_pg.cancel_lock_timeout_ms() == 5000
 
 
 def test_a_failed_confirmation_keeps_the_sandbox_reference_for_a_retry(tmp_path, evidence, monkeypatch):

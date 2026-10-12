@@ -1,0 +1,29 @@
+id: bench-is-flag
+statement: A store associate is on bench when the is_bench flag is set in the staffing_assignments table; having no scheduled
+  hours does not by itself mean bench.
+audience: ops
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers:
+- regression
+conversations:
+- id: bench-taught-cleo
+  user: cleo@outfitters.example
+  at: '2026-03-04T10:15:00Z'
+  kind: user_taught
+questions:
+- asker: lena@outfitters.example
+  asked_at: '2026-03-20'
+  question: How many store associates are on bench this month?
+  expect:
+    must_contain:
+    - is_bench
+    must_not_contain:
+    - no scheduled hours
+    tables:
+    - staffing_assignments
+    metrics: []
+    expected_source:
+      memory_item_for: bench-is-flag

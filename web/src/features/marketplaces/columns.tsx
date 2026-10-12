@@ -1,7 +1,7 @@
 import { Badge, StatusDot, Truncated } from '@keboola/design'
 import { GitForkIcon, PackageIcon } from '@keboola/design/icons'
 import { RowActions, type Column, type RowAction } from '../../patterns'
-import { fmtDate, safeHttpUrl, shortRef, shortSha, urlParts } from './format'
+import { fmtDate, fmtDay, safeHttpUrl, shortRef, shortSha, urlParts } from './format'
 import type { Marketplace } from './types'
 
 export function searchText(m: Marketplace): string[] {
@@ -121,17 +121,30 @@ function UrlCell({ m }: { m: Marketplace }) {
   )
 }
 
+export function tokenExpiryLabel(m: Marketplace): string | null {
+  if (!m.has_token) return null
+  if (m.token_expiry_status === 'expired') return `expired ${fmtDay(m.token_expires_at)}`
+  if (m.token_expiry_status === 'expiring') {
+    const days = m.token_expires_in_days ?? 0
+    return days <= 0 ? 'expires today' : `expires in ${days} day${days === 1 ? '' : 's'}`
+  }
+  if (m.token_expiry_status === 'ok') return `expires ${fmtDay(m.token_expires_at)}`
+  return 'expiry not recorded'
+}
+
 function TokenCell({ m }: { m: Marketplace }) {
+  const expiry = tokenExpiryLabel(m)
   const title = m.has_token
     ? `Authenticated via ${m.token_env || 'PAT'}${m.token_set_by ? ` — set by ${m.token_set_by}` : ''}${
         m.token_set_at ? ` on ${fmtDate(m.token_set_at)}` : ''
-      }`
+      }${expiry ? ` — ${expiry}` : ''}`
     : 'Public / no token'
+  const alert = m.token_expiry_status === 'expired' || m.token_expiry_status === 'expiring'
   return (
     <>
       <span title={title}>
         <StatusDot
-          status={m.has_token ? 'success' : 'neutral'}
+          status={m.has_token ? (alert ? 'warning' : 'success') : 'neutral'}
           size="large"
           label={title}
           className={m.has_token ? 'tw:size-2.5' : 'tw:size-2.5 tw:bg-border'}
@@ -142,6 +155,16 @@ function TokenCell({ m }: { m: Marketplace }) {
           {m.token_set_by.split('@')[0]} · {fmtDate(m.token_set_at)}
         </small>
       )}
+      {alert && expiry && (
+        <Badge
+          variant="pill"
+          color={m.token_expiry_status === 'expired' ? 'red' : 'amber-inverse'}
+          title="Rotate the token in Edit and record the new expiry; the nightly sync fails once the host rejects the old one"
+        >
+          token {expiry}
+        </Badge>
+      )}
+      {m.has_token && m.token_expiry_status === 'ok' && expiry && <small>{expiry}</small>}
     </>
   )
 }
@@ -181,7 +204,8 @@ export const MARKETPLACE_COLUMNS: Column<Marketplace>[] = [
   {
     id: 'token',
     header: 'Token',
-    headTitle: 'Auth token persisted to .env_overlay (not the DB)',
+    headTitle:
+      'Auth token persisted to the instance vault (never the DB), who set it, and when it expires',
     cell: (m) => <TokenCell m={m} />,
   },
 ]

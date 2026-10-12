@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+pytestmark = pytest.mark.pg
+
+T0 = datetime(2026, 10, 1, 10, tzinfo=UTC)
+
+
+@pytest.fixture
+def repo(pg_engine_with_schema, monkeypatch, tmp_path):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src import db_pg
+
+    db_pg.dispose()
+    db_pg.get_engine()
+    from src.repositories import memory_signals_repo
+
+    return memory_signals_repo()
+
+
+def _row(ordinal, statement="Bench means the is_bench flag."):
+    return {
+        "signal_ordinal": ordinal,
+        "user_id": "u1",
+        "signal_kind": "user_taught",
+        "subject": "definition of bench",
+        "statement": statement,
+        "evidence_quote": "bench is the is_bench flag",
+        "evidence_turn_ids": [2],
+        "audience_hint": "org-wide",
+        "entities": ["is_bench"],
+        "pii_findings": [],
+        "model": "m",
+    }
+
+
+def _capture(repo, thread="c1", end=T0, rows=None):
+    repo.replace_for_conversation(
+        source="chat",
+        thread_id=thread,
+        conversation_end=end,
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        rows=[_row(0)] if rows is None else rows,
+    )
+
+
+def _pending(repo):
+    return repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)
+
+
+def _consume(repo, conversation):
+    return repo.mark_consumed(
+        source=conversation["source"],
+        thread_id=conversation["thread_id"],
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        updated_at=conversation["updated_at"],
+    )
+
+
+def test_a_new_capture_is_unconsumed_until_marked(repo):
+    _capture(repo)
+    pending = _pending(repo)
+    assert [(p["source"], p["thread_id"]) for p in pending] == [("chat", "c1")]
+    assert pending[0]["updated_at"] is not None
+    assert _consume(repo, pending[0]) is True
+    assert _pending(repo) == []
+
+
+def test_an_empty_capture_is_still_offered_once(repo):
+    _capture(repo, rows=[])
+    assert len(repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)) == 1
+    assert (
+        repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=SIGNALS_PROMPT_VERSION) == []
+    )
+
+
+def test_a_newer_capture_makes_the_conversation_eligible_again(repo):
+    _capture(repo)
+    _consume(repo, _pending(repo)[0])
+    _capture(repo, end=T0 + timedelta(minutes=5), rows=[_row(0), _row(1, "Fiscal year starts in July.")])
+    pending = repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10)
+    assert [p["thread_id"] for p in pending] == ["c1"]
+    signals = repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=SIGNALS_PROMPT_VERSION)
+    assert [s["signal_ordinal"] for s in signals] == [0, 1]
+
+
+def test_marking_an_outdated_state_does_nothing(repo):
+    _capture(repo)
+    [read] = _pending(repo)
+    _capture(repo, end=T0 + timedelta(minutes=5))
+    assert _consume(repo, read) is False
+    assert len(_pending(repo)) == 1
+
+
+def test_a_same_end_recapture_of_a_consumed_conversation_is_offered_again(repo):
+    _capture(repo)
+    assert _consume(repo, _pending(repo)[0]) is True
+    _capture(repo, rows=[_row(0), _row(1, "Fiscal year starts in July.")])
+    [again] = _pending(repo)
+    assert again["thread_id"] == "c1"
+    assert _consume(repo, again) is True
+    assert _pending(repo) == []
+
+
+def test_a_same_end_recapture_between_read_and_mark_keeps_the_conversation_unconsumed(repo):
+    _capture(repo)
+    [read] = _pending(repo)
+    _capture(repo, rows=[_row(0), _row(1, "Fiscal year starts in July.")])
+    assert _consume(repo, read) is False
+    [still] = _pending(repo)
+    assert still["updated_at"] > read["updated_at"]
+
+
+def test_a_conversation_without_an_end_is_consumed_at_the_marking_time(repo):
+    _capture(repo, end=None)
+    assert _consume(repo, _pending(repo)[0]) is True
+    assert _pending(repo) == []
+
+
+def test_defer_moves_a_capture_to_the_back_of_the_queue(repo):
+    _capture(repo, thread="c1")
+    _capture(repo, thread="c2")
+    before = {p["thread_id"]: p["updated_at"] for p in _pending(repo)}
+    repo.defer(source="chat", thread_id="c1", prompt_version=SIGNALS_PROMPT_VERSION)
+    after = _pending(repo)
+    assert [p["thread_id"] for p in after] == ["c2", "c1"]
+    assert after[1]["updated_at"] > before["c1"]
+    assert after[0]["updated_at"] == before["c2"]
+
+
+def test_pending_captures_are_not_offered(repo):
+    repo.record_incomplete(
+        source="chat",
+        thread_id="c9",
+        conversation_end=T0,
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        knowledge_signals=[],
+        max_attempts=3,
+    )
+    assert repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
+
+
+def test_the_limit_is_respected(repo):
+    for i in range(3):
+        _capture(repo, thread=f"c{i}")
+    assert len(repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=2)) == 2

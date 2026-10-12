@@ -10,7 +10,31 @@ import {
 import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
-import { TURN_COPY, assistantIdFromFingerprint, createTurnStatusWatcher } from "./chat_turn_status.js";
+import {
+  QUIESCE_COPY,
+  SOCKET_STOP_ACK_MS,
+  SOCKET_STOP_SETTLING_FRAMES,
+  STOP_COPY,
+  TURN_COPY,
+  TURN_OUTCOME_COPY,
+  assistantIdFromFingerprint,
+  createTurnStatusWatcher,
+  quiesceRetryDelay,
+  reconcileStillValid,
+  chooseStopTransport,
+  createStopLine,
+  noStopTargetCopy,
+  shouldSendSocketCancel,
+  socketStopCopy,
+  stopContextHolds,
+  stopEntryFromDecision,
+  stopSignalCopy,
+  wsCloseAction,
+  stopPollDelay,
+  stopTargetIds,
+  stopTargetsFromStatus,
+  turnStateReconcileAction,
+} from "./chat_turn_status.js";
 import {
   chatErrorCopy,
   chatErrorTone,
@@ -551,6 +575,7 @@ function _clearPendingAgent() {
   _pendingAgentPicked = false;
   _pendingMemoryOff = false;
   _memoryAdoptedFor = null;
+  if (typeof _syncCallButton === "function") _syncCallButton();
 }
 
 const _userMemoryOn = !!(document.body && document.body.dataset && document.body.dataset.userMemory === "1");
@@ -1066,7 +1091,9 @@ function handleExpiredSession(err) {
     setStatus(
       err.code === "view_as_read_only"
         ? SAY.viewAsReadOnly
-        : "You do not have access to chat — ask an administrator to grant it.",
+        : err.code === "agent_owner_deactivated"
+          ? "This agent is paused: its owner's account is deactivated."
+          : "You do not have access to chat — ask an administrator to grant it.",
       "error",
     );
     return true;
@@ -1089,6 +1116,53 @@ let _wsReconnectTimer = null;
 // match again — so the stale callback would close the replacement socket and
 // spend the freshly reset budget. Same idiom as ``_openGeneration``.
 let _wsReconnectGen = 0;
+
+const WS_HEARTBEAT_INTERVAL_MS = 20000;
+const WS_HEARTBEAT_STALL_MS = 45000;
+const WS_HEARTBEAT_UNCONFIRMED_STALL_MS = 90000;
+const WS_HEARTBEAT_IDLE_PONGS = 2;
+
+function _wsStallDeadline(confirmed, frameSeen) {
+  if (confirmed) return WS_HEARTBEAT_STALL_MS;
+  return !frameSeen && _turnInFlight ? WS_HEARTBEAT_UNCONFIRMED_STALL_MS : null;
+}
+
+function _armWsHeartbeat(sock, onStall) {
+  let pingSentAt = null;
+  let confirmed = false;
+  let frameSeen = false;
+  const ping = () => {
+    pingSentAt = Date.now();
+    try {
+      sock.send(JSON.stringify({ type: "ping" }));
+    } catch (_) {
+      pingSentAt = null;
+    }
+  };
+  sock.addEventListener("open", ping);
+  const timer = setInterval(() => {
+    if (ws !== sock || sock.readyState > WebSocket.OPEN) {
+      clearInterval(timer);
+      return;
+    }
+    if (sock.readyState !== WebSocket.OPEN) return;
+    if (pingSentAt === null) {
+      ping();
+      return;
+    }
+    const deadline = _wsStallDeadline(confirmed, frameSeen);
+    if (deadline === null || Date.now() - pingSentAt < deadline) return;
+    clearInterval(timer);
+    onStall();
+  }, WS_HEARTBEAT_INTERVAL_MS);
+  return {
+    heard(frame) {
+      pingSentAt = null;
+      frameSeen = true;
+      if (frame && (frame.type === "pong" || (frame.type === "ready" && frame.heartbeat === true))) confirmed = true;
+    },
+  };
+}
 
 /** Drop a pending retry, invalidate one already awaiting, and restore the
  *  budget. This is the manual escape hatch from a spent budget — the user
@@ -1145,7 +1219,7 @@ function _scheduleWsReconnect(chatId) {
       // when THEY asked to open the conversation, not for a recovery they
       // never saw start. A server coming back up usually refuses the first
       // ticket and serves the second.
-      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
+      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST", headers: { "X-Turn-Ids": _turnWatcher.trackedIds(chatId).join(",") } });
       if (gen !== _wsReconnectGen) return;
       if (currentChatId !== chatId) return;
       // The watermark is dropped by `openSession` itself now, for every caller
@@ -1265,31 +1339,109 @@ const _toolsNoteByChat = new Map();
 
 const TOOLS_NOTE_LABEL = "Passthrough tools, checked at run start";
 
+function _groupToolsBySource(tools, sentenceOf) {
+  const groups = new Map();
+  for (const [index, t] of tools.entries()) {
+    const source = t.source_name || "a connection you cannot see";
+    const sentence = sentenceOf(t);
+    const key = t.source_id ? `${t.source_id}\u0000${sentence}` : `unidentified\u0000${index}`;
+    if (!groups.has(key)) groups.set(key, { source, sentence, names: [] });
+    groups.get(key).names.push(t.name || "a tool");
+  }
+  return [...groups.values()];
+}
+
+function _toolsGroupLine(prefix, group) {
+  const count = group.names.length;
+  const subject = count === 1
+    ? `${group.names[0]} (${group.source})`
+    : `${count} tools from ${group.source}`;
+  return { text: `${prefix}: ${subject} - ${group.sentence}`, names: group.names };
+}
+
 function _toolsNoteLines(snapshot) {
   if (!snapshot || !snapshot.tools_check) return [];
   const label = snapshot.tools_label || TOOLS_NOTE_LABEL;
+  const unavailableSentence = (t) => t.detail || t.reason || "";
+  const limitedSentence = (t) => [t.message, t.remedy].filter(Boolean).join(" ") || t.code || "";
+  const unavailableLines = (tools) =>
+    _groupToolsBySource(tools, unavailableSentence).map((g) => _toolsGroupLine("Not available", g));
   if (snapshot.tools_check === "not_supported") {
-    const lines = ["Tool availability not checked for this engine"];
-    for (const t of snapshot.tools_unavailable || []) {
-      lines.push(`Not available: ${t.name || "a tool"} (${t.source_name || "a connection you cannot see"}) - ${t.detail || t.reason || ""}`);
-    }
-    return lines;
+    return [
+      { text: "Tool availability not checked for this engine" },
+      ...unavailableLines(snapshot.tools_unavailable || []),
+    ];
   }
   if (snapshot.tools_check === "failed") {
-    return [`${label}: the check failed, so which of this agent's tools work is unknown.`];
+    return [{ text: `${label}: the check failed, so which of this agent's tools work is unknown.` }];
   }
-  const nameOf = (t) => `${t.name || "a tool"} (${t.source_name || "a connection you cannot see"})`;
   const unavailable = snapshot.tools_unavailable || [];
   const limited = snapshot.tools_limited || [];
   const hidden = Number(snapshot.tools_hidden_unavailable) || 0;
   if (!unavailable.length && !limited.length && !hidden) return [];
-  const lines = [`${label}:`];
-  for (const t of unavailable) lines.push(`Not available: ${nameOf(t)} - ${t.detail || t.reason || ""}`);
-  for (const t of limited) {
-    lines.push(`Limited: ${nameOf(t)} - ${[t.message, t.remedy].filter(Boolean).join(" ") || t.code || ""}`);
+  const lines = [{ text: `${label}:` }, ...unavailableLines(unavailable)];
+  for (const group of _groupToolsBySource(limited, limitedSentence)) {
+    lines.push(_toolsGroupLine("Limited", group));
   }
-  if (hidden) lines.push(`${hidden} more ${hidden === 1 ? "tool is" : "tools are"} unavailable; the agent's owner can say why.`);
+  if (hidden) lines.push({ text: `${hidden} more ${hidden === 1 ? "tool is" : "tools are"} unavailable; the agent's owner can say why.` });
   return lines;
+}
+
+const _TOOLS_NOTE_DISMISSED_KEY = "agnes-chat-tools-note-dismissed";
+const _TOOLS_NOTE_DISMISSED_MAX = 200;
+const _CONNECTIONS_HREF = "/me/connections";
+
+function _toolsNoteDismissedIds() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(_TOOLS_NOTE_DISMISSED_KEY) || "[]");
+    return Array.isArray(raw) ? raw.filter((id) => typeof id === "string") : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function _isToolsNoteDismissed(chatId) {
+  return !!chatId && _toolsNoteDismissedIds().includes(chatId);
+}
+
+function _rememberToolsNoteDismissed(chatId) {
+  if (!chatId) return;
+  const ids = _toolsNoteDismissedIds().filter((id) => id !== chatId);
+  ids.push(chatId);
+  try {
+    localStorage.setItem(_TOOLS_NOTE_DISMISSED_KEY, JSON.stringify(ids.slice(-_TOOLS_NOTE_DISMISSED_MAX)));
+  } catch (e) {
+    return;
+  }
+}
+
+function _toolsNoteSummary(snapshot, agentId) {
+  if (!snapshot || !snapshot.tools_check) return null;
+  if (snapshot.tools_check === "failed") {
+    return { text: "Tool availability could not be checked", linkLabel: "", href: "" };
+  }
+  const unavailable = snapshot.tools_unavailable || [];
+  const limited = snapshot.tools_limited || [];
+  const hidden = Number(snapshot.tools_hidden_unavailable) || 0;
+  if (!unavailable.length && !limited.length && !hidden) return null;
+  const notSignedIn = [
+    ...unavailable.map((t) => ({ code: t.reason, source_id: t.source_id })),
+    ...limited.map((t) => ({ code: t.code, source_id: t.source_id })),
+  ];
+  const onlyNotSignedIn = !hidden && notSignedIn.every((t) => t.code === "credential_missing");
+  if (onlyNotSignedIn) {
+    const connections = new Set(notSignedIn.map((t, i) => t.source_id || `unidentified-${i}`)).size;
+    return {
+      text: `${connections} ${connections === 1 ? "connection" : "connections"} not connected \u2013 some tools are unavailable`,
+      linkLabel: "Connect",
+      href: _CONNECTIONS_HREF,
+    };
+  }
+  return {
+    text: "Some tools are unavailable in this chat",
+    linkLabel: "Details",
+    href: agentId ? `/agents?open=${encodeURIComponent(agentId)}` : _CONNECTIONS_HREF,
+  };
 }
 
 function _hideToolsNote() {
@@ -1297,28 +1449,38 @@ function _hideToolsNote() {
   if (host) host.hidden = true;
 }
 
-function _renderToolsNote(snapshot) {
+function _renderToolsNote(snapshot, chatId = currentChatId, agentId = _currentAgentId) {
   const host = $("chat-tools-note");
   const body = $("chat-tools-note-body");
   if (!host || !body) return;
   const dismiss = $("chat-tools-note-dismiss");
   if (dismiss) {
     dismiss.onclick = () => {
-      _toolsNoteByChat.delete(currentChatId);
+      _rememberToolsNoteDismissed(chatId);
       _hideToolsNote();
     };
   }
-  const lines = _toolsNoteLines(snapshot);
   body.textContent = "";
-  if (!lines.length) {
+  const summary = _isToolsNoteDismissed(chatId) ? null : _toolsNoteSummary(snapshot, agentId);
+  if (!summary) {
     host.hidden = true;
     return;
   }
-  lines.forEach((line, index) => {
-    const row = document.createElement(index === 0 ? "strong" : "div");
-    row.textContent = line;
-    body.appendChild(row);
-  });
+  const text = document.createElement("span");
+  text.textContent = summary.text;
+  const details = _toolsNoteLines(snapshot).map((line) => line.text).join("; ");
+  if (details) {
+    text.dataset.tip = details;
+    text.tabIndex = 0;
+  }
+  body.appendChild(text);
+  if (summary.href) {
+    body.append(" \u00b7 ");
+    const link = document.createElement("a");
+    link.href = summary.href;
+    link.textContent = summary.linkLabel;
+    body.appendChild(link);
+  }
   host.hidden = false;
 }
 
@@ -1640,7 +1802,8 @@ function _syncSubjectLine(subject) {
   const url = typeof subject.url === "string" && /^https?:\/\//.test(subject.url) ? subject.url : "";
   if (url) link.href = url;
   else link.removeAttribute("href");
-  version.textContent = Number.isInteger(subject.version) ? `\u00b7 v${subject.version}` : "";
+  const shownVersion = _dockedSubject(subject).version;
+  version.textContent = Number.isInteger(shownVersion) ? `\u00b7 v${shownVersion}` : "";
   line.hidden = false;
 }
 
@@ -1871,6 +2034,13 @@ function _continueLegacyCompanionInNewChat() {
     });
 }
 
+async function _startFreshBoundArtifactChat(ref) {
+  const inputGenAtStart = _composerInputGen;
+  const sessionId = await newChat(null, ref, { ask: true });
+  if (sessionId) _prefillArtifactStarter(ref, null, sessionId, inputGenAtStart);
+  return sessionId;
+}
+
 let _newBoundConversationPending = null;
 
 function _startNewBoundArtifactConversation() {
@@ -1881,7 +2051,7 @@ function _startNewBoundArtifactConversation() {
   const btn = $("chat-subject-new");
   if (btn) btn.disabled = true;
   _newBoundConversationPending = Promise.resolve()
-    .then(() => newChat(null, target.ref, { ask: true }))
+    .then(() => _startFreshBoundArtifactChat(target.ref))
     .catch((err) => {
       if (!handleExpiredSession(err)) showToast(_artifactStartMessage(err), "error");
     })
@@ -1890,6 +2060,21 @@ function _startNewBoundArtifactConversation() {
       if (btn) btn.disabled = false;
     });
   return _newBoundConversationPending;
+}
+
+let _pendingDockVersion = null;
+let _dockedVersion = null;
+
+function _dockedSubject(subject) {
+  if (!subject || !_dockedVersion || _dockedVersion.chatId !== currentChatId) return subject;
+  return Object.assign({}, subject, { version: _dockedVersion.version });
+}
+
+function _takePendingDockVersion() {
+  const pending = _pendingDockVersion;
+  if (!pending || pending.chatId !== currentChatId) return null;
+  _pendingDockVersion = null;
+  return pending.version;
 }
 
 function _syncArtifactDock(subject) {
@@ -1910,16 +2095,43 @@ function _syncArtifactDock(subject) {
     }
     return;
   }
+  const requested = _takePendingDockVersion();
+  if (requested) _dockedVersion = { chatId: currentChatId, version: requested };
+  const shown = _dockedSubject(subject);
   if (_dockChatId === currentChatId) {
+    if (requested) {
+      _showBesideChat(shown);
+      return;
+    }
     _setArtifactDockOpen(!_dockDismissed);
     return;
   }
   _dockChatId = currentChatId;
   _dockDismissed = false;
-  const target = window.ArtifactDock.targetFrom(subject);
+  const target = window.ArtifactDock.targetFrom(shown);
   _setArtifactDockOpen(true);
   _artifactDock.show(target);
   _syncArtifactsStrip(_lastArtifactsStrip);
+}
+
+function _adoptPublishedVersion(artifacts, previous) {
+  const meta = _boundDiscussMeta();
+  const subject = meta && meta.subject;
+  const target = subject && window.ArtifactDock ? window.ArtifactDock.targetFrom(subject) : null;
+  if (!target || !Array.isArray(artifacts)) return;
+  const matches = (item) => item && (item.share_id === target.ref || item.artifact_id === target.ref);
+  const published = artifacts.find((item) => matches(item)
+    && Array.isArray(item.roles) && item.roles.includes("new version"));
+  if (!published) return;
+  const before = Array.isArray(previous) ? previous.find(matches) : null;
+  const hadPublished = !!before && Array.isArray(before.roles) && before.roles.includes("new version");
+  if (hadPublished && before.new_version === published.new_version) return;
+  const version = Number.isInteger(published.new_version) ? published.new_version : published.head_version;
+  if (!Number.isInteger(version) || version <= target.version) return;
+  meta.subject = Object.assign({}, subject, { version });
+  _syncSubjectLine(meta.subject);
+  const pinned = !!_dockedVersion && _dockedVersion.chatId === currentChatId;
+  if (!pinned && !_dockDismissed) _showBesideChat(meta.subject);
 }
 
 function _showBesideChatButton(item, cls) {
@@ -1955,7 +2167,7 @@ function _renderArtifactChatClosed(reason) {
     action: {
       label: "Start a new conversation",
       onClick: () => {
-        const start = target ? newChat(null, target.ref, { ask: true }) : newChat();
+        const start = target ? _startFreshBoundArtifactChat(target.ref) : newChat();
         Promise.resolve(start).catch((err) => {
           if (!handleExpiredSession(err)) showToast(_artifactStartMessage(err), "error");
         });
@@ -1975,31 +2187,25 @@ async function _adoptOrCreateBoundArtifactChat(ref, { fresh = false, version = n
     }
   }
   const row = Array.isArray(rows) ? rows.find(r => r && r.id && r.artifact_chat && r.artifact_chat.bound === true) : null;
-  let result;
-  if (row && !row.artifact_chat.refused) {
-    if (!_sessionsCache.some(s => s.id === row.id)) _sessionsCache.unshift(row);
-    await openSession(row.id);
-    result = { sessionId: row.id, created: false };
-  } else {
+  const dockVersion = Number.isInteger(version) && version >= 1 ? version : null;
+  try {
+    if (row && !row.artifact_chat.refused) {
+      if (!_sessionsCache.some(s => s.id === row.id)) _sessionsCache.unshift(row);
+      if (dockVersion) _pendingDockVersion = { chatId: row.id, version: dockVersion };
+      await openSession(row.id);
+      return { sessionId: row.id, created: false };
+    }
     let sessionId;
     try {
-      sessionId = await newChat(null, ref, { ask: true });
+      sessionId = await newChat(null, ref, { ask: true, dockVersion });
     } catch (err) {
       if (!err || err.status !== 501) throw err;
       return { sessionId: await newChat(null, ref), created: true };
     }
-    result = { sessionId, created: true };
+    return { sessionId, created: true };
+  } finally {
+    _pendingDockVersion = null;
   }
-  _dockRequestedVersion(version, result.sessionId);
-  return result;
-}
-
-function _dockRequestedVersion(version, sessionId) {
-  if (!Number.isInteger(version) || version < 1) return;
-  if (!sessionId || currentChatId !== sessionId) return;
-  const meta = _boundDiscussMeta();
-  if (!meta || !meta.subject || meta.subject.kind !== "artifact") return;
-  _showBesideChat(Object.assign({}, meta.subject, { version }));
 }
 
 {
@@ -2027,7 +2233,7 @@ if (_artifactDock) {
         _dockDismissed = false;
         _setArtifactDockOpen(true);
       } else if (meta && meta.subject) {
-        _showBesideChat(meta.subject);
+        _showBesideChat(_dockedSubject(meta.subject));
       }
     });
   }
@@ -2143,25 +2349,26 @@ function _prefillArtifactStarter(artifactRef, commentId, sessionId, inputGenAtSt
   if (Number.isInteger(inputGenAtStart) && _composerInputGen !== inputGenAtStart) return;
   const ta = $("chat-input");
   if (!ta || ta.value.trim()) return;
-  // The Editor's suggested questions (issue #2983) stand in for the generic
-  // starter: none is inserted when their chips are showing or the created
-  // row already carries questions (the chips come with the history fetch,
-  // which may be after `newChat` resolved). A fold request is the person's
-  // explicit ask and is pre-filled regardless — the chips then leave it be.
-  if (!commentId && (_artifactStarterChipsShown() || _sessionCarriesSuggestedQuestions())) return;
-  _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
-  _starterPrefillGen = commentId ? null : _composerInputGen;
-  autosizeComposer();
-  if (!_composerFocusRaisesKeyboard()) ta.focus();
-  if (!commentId) return;
+  const insertStarter = () => {
+    if (_artifactStarterChipsShown() || _sessionCarriesSuggestedQuestions()) return;
+    _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
+    _starterPrefillGen = _composerInputGen;
+    autosizeComposer();
+    if (!_composerFocusRaisesKeyboard()) ta.focus();
+  };
+  if (!commentId) {
+    insertStarter();
+    return;
+  }
   const untouched = _composerInputGen;
   loadFoldCommentPrefill(artifactRef, commentId).then((fold) => {
-    // Still the conversation the request was asked for, still untouched,
-    // still not under way.
-    if (!fold || currentChatId !== sessionId) return;
+    if (currentChatId !== sessionId) return;
     if (_sessionHasTurns || _turnInFlight) return;
-    if (_composerInputGen !== untouched) return;
-    if (ta.value.trim() !== ARTIFACT_STARTER_PROMPT) return;
+    if (_composerInputGen !== untouched || ta.value.trim()) return;
+    if (!fold) {
+      insertStarter();
+      return;
+    }
     _setComposerText(ta, fold.text);
     autosizeComposer();
     if (!_composerFocusRaisesKeyboard()) ta.focus();
@@ -3545,34 +3752,6 @@ function _releaseComposer(ta, sentText) {
   }
 }
 
-/** Ask memory for a follow-up under the turn `article` carries and, if one
- *  comes back, redraw the chips with it appended as a third, badged chip
- *  (spec 2026-09-16 §2.5). Silent on every failure: a suggestion that could
- *  not be fetched was never promised. Skipped when the conversation has moved
- *  on by the time the answer arrives. */
-async function _loadMemoryFollowUp(article, modelActions) {
-  const turnId = article && article.dataset && article.dataset.turnId;
-  if (!turnId || !currentChatId) return;
-  let data = null;
-  try {
-    data = await api(
-      `/api/chat/sessions/${encodeURIComponent(currentChatId)}/next-actions/memory?turn_id=${encodeURIComponent(turnId)}`,
-    );
-  } catch (_) {
-    return;
-  }
-  const fu = data && Array.isArray(data.follow_ups) ? data.follow_ups[0] : null;
-  if (!fu || !fu.text || article !== lastAssistantArticle) return;
-  const bubble = article.querySelector(".msg-bubble");
-  if (!bubble) return;
-  const badgeText = fu.domains && fu.domains.length ? `${fu.domains.join(", ")} memory` : "memory";
-  // The row holds `_NEXT_ACTIONS_MAX` chips and memory is the third: when the
-  // model wrote three, the last model chip yields its slot rather than the
-  // row growing to four.
-  const kept = (modelActions || []).slice(0, Math.max(0, _NEXT_ACTIONS_MAX - 1));
-  renderNextActions(bubble, [...kept, { text: fu.text, source: "memory", item_id: fu.item_id, badge: badgeText }]);
-}
-
 function renderNextActions(bubble, actions, pending = false) {
   _clearNextActions();
   if (!bubble || !actions || actions.length === 0) return;
@@ -3587,10 +3766,6 @@ function renderNextActions(bubble, actions, pending = false) {
   heading.textContent = "Suggested actions";
   row.appendChild(heading);
   for (const entry of actions) {
-    // A model chip arrives as a plain string; a follow-up served from
-    // corporate memory (spec 2026-09-16 §2.5) as `{text, source: "memory",
-    // item_id, badge}`. The provenance rides on the button's dataset so the
-    // send path can say which chip — and whose — the reader took.
     const action = typeof entry === "string" ? entry : String(entry.text || "");
     if (!action) continue;
     const source = typeof entry === "string" ? "model" : entry.source || "model";
@@ -3627,8 +3802,6 @@ function renderNextActions(bubble, actions, pending = false) {
     label.textContent = action;
     text.appendChild(label);
     if (badge) {
-      // Provenance for a memory chip — the item's domain names, or plain
-      // "memory" — as text only, under the title (the wrapper is a column).
       const b = document.createElement("span");
       b.className = "rdb-action-badge";
       b.textContent = badge;
@@ -3702,7 +3875,7 @@ function _answerDisplayText(content) {
 const _USER_NOTE_TOOL = "remember";
 const _USER_NOTE_HOSTS = ["mcp__host__", "mcp__agnes__"];
 const _USER_NOTE_DISMISS_MS = 8000;
-const _USER_NOTE_COLLAPSED = new Set(["checking", "saved", "dismissed", "removed", "gone", "locked", "unchecked"]);
+const _USER_NOTE_COLLAPSED = new Set(["checking", "saved", "dismissed", "removed", "gone", "locked", "unchecked", "suggested"]);
 const _userNoteCalls = new Map();
 const _userNoteIndexCache = new Map();
 const _userNotePending = new Map();
@@ -3754,6 +3927,8 @@ function _userNoteFromResult(rawResult, args) {
     flags: Array.isArray(result.flags) ? result.flags : [],
     origin: args && args.origin,
     reason: args && args.reason,
+    scope: result.scope === "organization" ? "organization" : "personal",
+    canSuggest: result.can_suggest === true,
   };
 }
 
@@ -3935,6 +4110,8 @@ function _applyUserNoteRow(el, note, rows) {
   } else if (row.status === "active") {
     note.noUndo = note.status !== "active";
     _settleUserNote(el, note, note.status === "active" ? "remembered" : "saved");
+  } else if (row.status === "suggested") {
+    _settleUserNote(el, note, "suggested");
   } else if (row.status === "archived") {
     _settleUserNote(el, note, "removed");
   } else {
@@ -3985,21 +4162,43 @@ function _userNoteOutcome(note) {
   }
   if (note.state === "dismissed") return "Dismissed.";
   if (note.state === "removed") return "Removed.";
+  if (note.state === "suggested") return "Suggested for everyone. A reviewer decides whether everyone gets it.";
   if (note.state === "locked") return "Only the note's owner can change it.";
   if (note.state === "unchecked") return "Couldn't check this note. Reload to try again.";
   return "This note is no longer waiting.";
+}
+
+function _userNoteMaySuggest(note) {
+  return note.canSuggest === true && !note.replaces && note.origin !== "observed";
+}
+
+function _userNoteChoiceButtons(el, note) {
+  const save = (className) => _userNoteButton(el, note, "Save for me", className, _userNoteSave);
+  const suggest = (className) => _userNoteButton(el, note, "Suggest for everyone", className, _userNoteSuggest);
+  return note.scope === "organization"
+    ? [suggest("cloud-chat-note-save"), save("cloud-chat-note-link")]
+    : [save("cloud-chat-note-save"), suggest("cloud-chat-note-link")];
 }
 
 function _userNoteControls(el, note) {
   const actions = document.createElement("div");
   actions.className = "cloud-chat-note-actions";
   const saveLabel = note.replaces ? "Replace" : "Save";
+  const choices = (note.state === "proposal" || note.state === "editing") && _userNoteMaySuggest(note);
   if (note.state === "proposal") {
-    actions.appendChild(_userNoteButton(el, note, saveLabel, "cloud-chat-note-save", _userNoteSave));
+    if (choices) {
+      for (const button of _userNoteChoiceButtons(el, note)) actions.appendChild(button);
+    } else {
+      actions.appendChild(_userNoteButton(el, note, saveLabel, "cloud-chat-note-save", _userNoteSave));
+    }
     actions.appendChild(_userNoteLink(el, note, "Edit", _userNoteEdit));
     actions.appendChild(_userNoteLink(el, note, "Dismiss", _userNoteDismiss));
   } else if (note.state === "editing") {
-    actions.appendChild(_userNoteButton(el, note, saveLabel, "cloud-chat-note-save", _userNoteSave));
+    if (choices) {
+      for (const button of _userNoteChoiceButtons(el, note)) actions.appendChild(button);
+    } else {
+      actions.appendChild(_userNoteButton(el, note, saveLabel, "cloud-chat-note-save", _userNoteSave));
+    }
     actions.appendChild(_userNoteLink(el, note, "Cancel", _userNoteCancel));
   } else if (note.state === "saved" && !note.noUndo) {
     actions.appendChild(_userNoteLink(el, note, "Undo", _userNoteUndo));
@@ -4043,7 +4242,13 @@ function _renderUserNote(el, note) {
   } else {
     const editing = note.state === "editing";
     const heading =
-      note.state === "remembered" ? "Remembered" : note.replaces ? "Update what I remember" : "Remember for next time";
+      note.state === "remembered"
+        ? "Remembered"
+        : note.replaces
+          ? "Update what I remember"
+          : note.scope === "organization" && _userNoteMaySuggest(note)
+            ? "Remember for everyone"
+            : "Remember for next time";
     main.appendChild(_userNoteLine("cloud-chat-note-hd", heading));
     if (note.replaces && note.oldText && !(note.state === "remembered")) {
       main.appendChild(_userNoteLine("cloud-chat-note-old", note.oldText));
@@ -4103,7 +4308,7 @@ function _failUserNote(el, note, message, focus = true) {
   if (focus) _focusUserNote(el);
 }
 
-async function _userNoteWrite(el, note, body, failure, goneOnMissing) {
+async function _userNoteWrite(el, note, body, failure, goneOnMissing, failureByStatus = {}) {
   const held = _userNoteHoldsFocus(el);
   note.busy = true;
   _renderUserNote(el, note);
@@ -4118,7 +4323,7 @@ async function _userNoteWrite(el, note, body, failure, goneOnMissing) {
     } else if (goneOnMissing && err && (err.status === 404 || err.status === 409)) {
       _setUserNoteState(el, note, "gone", focus);
     } else {
-      _failUserNote(el, note, failure, focus);
+      _failUserNote(el, note, (err && failureByStatus[err.status]) || failure, focus);
     }
     return null;
   }
@@ -4151,6 +4356,31 @@ async function _userNoteSave(el, note) {
   _countUserNote(note);
   note.noUndo = false;
   _setUserNoteState(el, note, "saved", done.focus);
+}
+
+async function _userNoteSuggest(el, note) {
+  const body = { action: "suggest" };
+  if (note.state === "editing") {
+    const input = el.querySelector(".cloud-chat-note-input");
+    note.draft = input ? input.value : "";
+    if (!note.draft.trim()) {
+      _failUserNote(el, note, "A note can't be empty.");
+      return;
+    }
+    body.content = note.draft;
+  }
+  const unavailable = "Suggesting for everyone isn't available here.";
+  const done = await _userNoteWrite(el, note, body, "Couldn't suggest this note. Try again.", true, {
+    400: unavailable,
+    501: unavailable,
+  });
+  if (!done) return;
+  if (!done.reply || done.reply.status !== "suggested") {
+    _setUserNoteState(el, note, "gone", done.focus);
+    return;
+  }
+  if (body.content !== undefined) note.content = body.content;
+  _setUserNoteState(el, note, "suggested", done.focus);
 }
 
 async function _userNoteUndo(el, note) {
@@ -5211,11 +5441,16 @@ function _syncSessionUrl(chatId) {
 let _agentsLoaded = Promise.resolve();
 
 /** The caller's OWN agents, newest-listed-first as the API returns them.
- * Deliberately excludes agents merely SHARED with them: `_resolve_agent_id`
- * in app/api/chat.py resolves a slug against the caller's own rows only, so
- * offering a shared agent here would produce a 404 on click. */
+ * Agents merely SHARED with them live in `_runnableAgents` (`mine === false`)
+ * and get their own "Shared with you" group in the picker. A shared agent is
+ * addressed by its id, never its slug (see `_agentPostKey`): the slug is only
+ * unique inside its owner's namespace. */
 let _agentsCache = [];
 let _runnableAgents = [];
+/** Every row the caller may run, drafts included. Only identity lookups read
+ * it (`_agentById`): a draft is kept out of the picker, but a chat opened on
+ * one from its About page still has to show whose agent it is. */
+let _knownAgents = [];
 /** `agents.id` this conversation runs as — null before any session opens. */
 let _currentAgentId = null;
 /** Whether the open conversation has any turns yet. Drives the disabled
@@ -5337,9 +5572,40 @@ function _agentLabel(a) {
   return a.name || "Untitled agent";
 }
 
+function _callableAgent() {
+  if (_boundDiscussMeta()) return null;
+  const agent = _selectedAgent();
+  if (!agent || !agent.voice_enabled || !agent.slug) return null;
+  const voice = window.AgnesVoiceCall;
+  return voice && voice.available() ? agent : null;
+}
+
+function _syncCallButton() {
+  const btn = $("chat-call-btn");
+  if (!btn) return;
+  if (!btn.dataset.bound) {
+    btn.dataset.bound = "1";
+    btn.addEventListener("click", () => {
+      const key = btn.getAttribute("data-ag-call");
+      if (key && window.AgnesVoiceCall) window.AgnesVoiceCall.start(key, btn.getAttribute("data-ag-call-name"));
+    });
+  }
+  const agent = _callableAgent();
+  btn.hidden = !agent;
+  if (!agent) {
+    btn.removeAttribute("data-ag-call");
+    return;
+  }
+  const name = _agentLabel(agent);
+  btn.setAttribute("data-ag-call", _agentPostKey(agent));
+  btn.setAttribute("data-ag-call-name", name);
+  btn.setAttribute("aria-label", `Call ${name}`);
+  btn.title = `Call ${name}`;
+}
+
 function _agentById(id) {
   if (!id) return null;
-  return _agentsCache.find(a => a.id === id) || _runnableAgents.find(a => a.id === id) || null;
+  return _agentsCache.find(a => a.id === id) || _runnableAgents.find(a => a.id === id) || _knownAgents.find(a => a.id === id) || null;
 }
 
 function _defaultAgent() {
@@ -5381,6 +5647,12 @@ function _syncAgentIdentity() {
   // for the life of a conversation, once the hero is off screen.
   _renderAgentHero();
   _syncMemoryControl();
+  _syncCallButton();
+  const sharedMeta = $("chat-thread-agent-meta");
+  if (sharedMeta) {
+    const sharedNow = _boundDiscussMeta() ? null : _namedAgentForSession();
+    sharedMeta.hidden = !(sharedNow && _paintSharedAgentLine(sharedMeta, sharedNow));
+  }
   const badge = $("chat-thread-agent");
   if (!badge) return;
   if (_boundDiscussMeta()) {
@@ -5441,7 +5713,36 @@ function _syncAgentIdentity() {
  * question, and "the ones you were just talking to" beats both alphabetical
  * and creation order. */
 function _rankedNamedAgents() {
-  const named = _agentsCache.filter(a => !a.is_default && a.slug);
+  return _rankByRecency(_agentsCache.filter(a => !a.is_default && a.slug));
+}
+
+/** `ownership` sits under `card` on real API rows; older shapes put it on the row. */
+function _agentOwnership(a) {
+  return (a && (a.ownership || (a.card && a.card.ownership))) || {};
+}
+
+function _sharedOwnerName(a) {
+  return (a && a.owner_name) || _agentOwnership(a).owner_name || "";
+}
+
+/** Ready agents other people built that the caller can use, ranked the same
+ * way as their own. Drafts never reach `_runnableAgents` (see `_refreshAgents`). */
+function _rankedSharedAgents() {
+  return _rankByRecency(
+    _runnableAgents.filter(a => a.mine === false && !a.is_default && a.slug)
+  );
+}
+
+/** What `newChat` posts as `agent_slug` for this agent. The server resolves it
+ * in the caller's own slug namespace first and falls back to an agent id, so a
+ * shared agent must go by id: a slug could collide with one of the caller's
+ * own. This is exactly what the `/chat?agent=<id>` deep link sends. */
+function _agentPostKey(a) {
+  if (!a) return null;
+  return a.mine === false ? (a.id || null) : (a.slug || null);
+}
+
+function _rankByRecency(named) {
   const lastSeen = new Map();
   for (const sess of _sessionsCache) {
     if (!sess.agent_id) continue;
@@ -5477,7 +5778,8 @@ function _agentSelectRows() {
   const brand = (wrap && wrap.dataset.brand) || "Agnes";
   const dflt = _defaultAgent() || {is_default: true, id: null, slug: null};
   return [{...dflt, _label: brand}].concat(
-    _rankedNamedAgents().map(a => ({...a, _label: _agentLabel(a)}))
+    _rankedNamedAgents().map(a => ({...a, _label: _agentLabel(a)})),
+    _rankedSharedAgents().map(a => ({...a, _label: _agentLabel(a), _shared: true}))
   );
 }
 
@@ -5499,7 +5801,8 @@ function _renderAgentSelectMenu(filter) {
   const q = (filter || "").trim().toLowerCase();
   const rows = _agentSelectRows().filter(a => {
     if (!q) return true;
-    return `${a._label} ${a.role || ""}`.toLowerCase().includes(q);
+    const owner = a._shared ? _sharedOwnerName(a) : "";
+    return `${a._label} ${a.role || ""} ${owner}`.toLowerCase().includes(q);
   });
   // What the landing is SHOWING, which before the first turn is the pick —
   // `_namedAgentForSession()` here ticked the session's own agent, so an
@@ -5513,12 +5816,24 @@ function _renderAgentSelectMenu(filter) {
     list.appendChild(none);
     return;
   }
+  // Shared rows go under a heading in their own group. The heading is not an
+  // option: no tabindex, `role="presentation"`, and the group is labelled by
+  // it, so Tab and screen readers move between agents only.
+  let sharedList = null;
+  // "Your agents" only appears once there is a second group to tell it from.
+  const hasShared = rows.some(a => a._shared);
+  let ownList = null;
+  let firstOption = null;
+  let anyCurrent = false;
   for (const a of rows) {
     const li = document.createElement("li");
     li.className = "cloud-chat-agent-select-item";
     li.setAttribute("role", "option");
-    li.tabIndex = 0;
     const isCurrent = a.is_default ? currentId === null : a.id === currentId;
+    li.tabIndex = isCurrent ? 0 : -1;
+    li.dataset.agentKey = a.is_default ? "" : String(a.id);
+    if (!firstOption) firstOption = li;
+    if (isCurrent) anyCurrent = true;
     li.setAttribute("aria-selected", isCurrent ? "true" : "false");
     if (isCurrent) li.classList.add("is-current");
 
@@ -5546,7 +5861,7 @@ function _renderAgentSelectMenu(filter) {
     text.appendChild(name);
     const hint = a.is_default
       ? `The general chat — delegates to your other agents`
-      : (a.role || "");
+      : (a._shared ? _sharedOwnerName(a) : (a.role || ""));
     if (hint) {
       const role = document.createElement("span");
       role.className = "cloud-chat-agent-select-item-role";
@@ -5583,19 +5898,115 @@ function _renderAgentSelectMenu(filter) {
       // Nothing is bound until a message goes: the empty state recomposes for
       // the agent, and `chat_sessions.agent_id` is still written exactly once,
       // at the INSERT the first message triggers.
-      _pendingAgentSlug = a.slug || null;
+      _pendingAgentSlug = _agentPostKey(a);
       _pendingAgentId = a.is_default ? null : a.id;
       _pendingAgentPicked = true;
       _setAgentRefusal(false);
       _syncAgentSelect();
       _syncMemoryControl();
       _renderAgentHero({ animate: true });
+      if (typeof _syncCallButton === "function") _syncCallButton();
     };
     li.addEventListener("click", choose);
     li.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); }
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        choose();
+        const trigger = $("chat-agent-select-btn");
+        if (trigger) trigger.focus();
+      }
     });
-    list.appendChild(li);
+    if (a._shared) {
+      if (!sharedList) {
+        const group = document.createElement("li");
+        group.setAttribute("role", "presentation");
+        group.className = "cloud-chat-agent-select-group";
+        const head = document.createElement("span");
+        head.id = "chat-agent-select-shared-head";
+        head.className = "cloud-chat-agent-select-group-head";
+        head.textContent = "Shared with you";
+        sharedList = document.createElement("ul");
+        sharedList.className = "cloud-chat-agent-select-group-list";
+        sharedList.setAttribute("role", "group");
+        sharedList.setAttribute("aria-labelledby", head.id);
+        group.appendChild(head);
+        group.appendChild(sharedList);
+        list.appendChild(group);
+      }
+      sharedList.appendChild(li);
+    } else {
+      // With a Shared with you group showing, the caller's own agents are a
+      // labelled group too, so a screen reader announces both the same way.
+      if (hasShared && !a.is_default) {
+        if (!ownList) {
+          const group = document.createElement("li");
+          group.setAttribute("role", "presentation");
+          group.className = "cloud-chat-agent-select-group";
+          const head = document.createElement("span");
+          head.id = "chat-agent-select-own-head";
+          head.className = "cloud-chat-agent-select-group-head cloud-chat-agent-select-own-head";
+          head.textContent = "Your agents";
+          ownList = document.createElement("ul");
+          ownList.className = "cloud-chat-agent-select-group-list";
+          ownList.setAttribute("role", "group");
+          ownList.setAttribute("aria-labelledby", head.id);
+          group.appendChild(head);
+          group.appendChild(ownList);
+          list.appendChild(group);
+        }
+        ownList.appendChild(li);
+      } else {
+        list.appendChild(li);
+      }
+    }
+  }
+  if (firstOption && !anyCurrent) firstOption.tabIndex = 0;
+}
+
+function _agentSelectOptions() {
+  const list = $("chat-agent-select-list");
+  return list ? Array.from(list.querySelectorAll('[role="option"]')) : [];
+}
+
+function _focusAgentOption(option) {
+  if (!option) return;
+  for (const o of _agentSelectOptions()) o.tabIndex = o === option ? 0 : -1;
+  option.focus();
+}
+
+let _agentTypeahead = "";
+let _agentTypeaheadAt = 0;
+
+function _onAgentListKey(e) {
+  const options = _agentSelectOptions();
+  const at = options.indexOf(document.activeElement);
+  if (at < 0) return;
+  const filter = $("chat-agent-select-filter");
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    _focusAgentOption(options[Math.min(at + 1, options.length - 1)]);
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    if (at === 0 && filter && !filter.hidden) filter.focus();
+    else _focusAgentOption(options[Math.max(at - 1, 0)]);
+  } else if (e.key === "Home") {
+    e.preventDefault();
+    _focusAgentOption(options[0]);
+  } else if (e.key === "End") {
+    e.preventDefault();
+    _focusAgentOption(options[options.length - 1]);
+  } else if (e.key === "Tab") {
+    _closeAgentSelect();
+  } else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const now = Date.now();
+    _agentTypeahead = (now - _agentTypeaheadAt > 700 ? "" : _agentTypeahead) + e.key.toLowerCase();
+    _agentTypeaheadAt = now;
+    const nameOf = o => (o.querySelector(".cloud-chat-agent-select-item-name") || o).textContent.trim().toLowerCase();
+    const query = /^(.)\1+$/.test(_agentTypeahead) ? _agentTypeahead[0] : _agentTypeahead;
+    const from = query.length > 1 ? at : at + 1;
+    const ordered = options.slice(from).concat(options.slice(0, from));
+    const hit = ordered.find(o => nameOf(o).startsWith(query));
+    if (hit) _focusAgentOption(hit);
   }
 }
 
@@ -5678,7 +6089,7 @@ function _pendingPickChangesAgent() {
   if (_boundDiscussMeta()) return false;
   if (!_pendingAgentPicked) return false;
   const bound = _agentById(_currentAgentId);
-  return ((bound && bound.slug) || null) !== (_pendingAgentSlug || null);
+  return _agentPostKey(bound) !== (_pendingAgentSlug || null);
 }
 
 /** What each agent REACHES, and the starters that follow — embedded at render
@@ -6061,6 +6472,132 @@ function _listNames(items) {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+/** "Sales Ops", "Sales Ops and Finance", "Sales Ops +2" — the same wording the
+ *  /agents card meta line uses for a shared agent's groups. */
+function _viaGroupsPhrase(groups) {
+  const names = (groups || []).map((g) => g && g.name).filter(Boolean);
+  if (!names.length) return "";
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names[0]} +${names.length - 1}`;
+}
+
+/** Fill `host` with the second line for a shared agent:
+ *  `Dana Novak's agent · via Sales Ops · About`, plus a warning chip when some
+ *  of its tools are unavailable to this reader. Everything is textContent: the
+ *  owner and group names are user-authored. `ownership.via_groups` /
+ *  `via_everyone` arrive from the API; when they are absent the line degrades
+ *  to `Dana Novak's agent · About`. */
+function _paintSharedAgentLine(host, agent) {
+  host.textContent = "";
+  if (!agent || agent.mine !== false) return false;
+  const own = _agentOwnership(agent);
+  const owner = _sharedOwnerName(agent);
+  const aboutHref = `/agents?open=${encodeURIComponent(agent.id)}`;
+  const parts = [owner ? `${owner}'s agent` : "Shared agent"];
+  const via = _viaGroupsPhrase(own.via_groups);
+  if (via) parts.push(`via ${via}`);
+  else if (own.via_everyone) parts.push("shared with everyone");
+  const text = document.createElement("span");
+  text.className = "cloud-chat-shared-line-text";
+  text.textContent = `${parts.join(" · ")} · `;
+  host.appendChild(text);
+  const about = document.createElement("a");
+  about.className = "cloud-chat-shared-line-about";
+  about.href = aboutHref;
+  about.textContent = "About";
+  host.appendChild(about);
+  const unavailable = Array.isArray(agent.tools_unavailable) ? agent.tools_unavailable.length : 0;
+  if (unavailable) {
+    const chip = document.createElement("a");
+    chip.className = "cloud-chat-shared-line-warn";
+    chip.href = aboutHref;
+    chip.textContent = unavailable === 1
+      ? "1 tool isn't available to you"
+      : `${unavailable} tools aren't available to you`;
+    host.appendChild(chip);
+  }
+  return true;
+}
+
+const _sharedAgentReach = new Map();
+const _sharedAgentReachPending = new Set();
+let _sharedAgentReachGen = 0;
+
+function _agentPaused(agent) {
+  return !!agent && agent.mine === false && _agentOwnership(agent).owner_active === false;
+}
+
+function _paintPausedComposer(agent) {
+  const paused = _agentPaused(agent);
+  const ta = $("chat-input");
+  const send = document.querySelector("#chat-form .cloud-chat-send-btn");
+  if (ta) {
+    ta.disabled = paused;
+    if (paused) ta.placeholder = "This agent is paused";
+  }
+  if (send) send.disabled = paused;
+}
+
+function _summarizeReach(d) {
+  const data = d && !d.areas && d.data ? d.data : d;
+  if (!data || data.unavailable) return null;
+  const areas = (data.areas || []).filter(Boolean);
+  if (areas.some((a) => a.unresolved)) return null;
+  const dataArea = areas.find((a) => a.area === "data");
+  return {
+    dataOpen: !!(dataArea && dataArea.open_ended),
+    otherOpen: areas.some((a) => a.area !== "data" && a.open_ended),
+    nothing: !areas.some((a) => a.open_ended || (a.items || []).length || a.hidden_count || a.hidden_label),
+  };
+}
+
+function _paintTrustLine(host, agent) {
+  if (!host) return;
+  const shared = !!agent && agent.mine === false;
+  if (!shared) { host.hidden = true; return; }
+  const owner = _sharedOwnerName(agent) || "the owner";
+  if (_agentOwnership(agent).owner_active === false) {
+    host.textContent = `${owner}'s account is deactivated. This agent is paused until an admin reassigns or removes it.`;
+    host.hidden = false;
+    return;
+  }
+  const reach = _sharedAgentReach.get(agent.id);
+  const retryUnresolved = !!reach && reach.unresolved && Date.now() - reach.at > 60000;
+  if ((!reach || reach.gen !== _sharedAgentReachGen || retryUnresolved) && !_sharedAgentReachPending.has(agent.id)) {
+    if (retryUnresolved) reach.at = Date.now();
+    _sharedAgentReachPending.add(agent.id);
+    const gen = _sharedAgentReachGen;
+    fetch(`/api/v1/agents/${encodeURIComponent(agent.id)}/reach`, { credentials: "same-origin", cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((d) => {
+        const summary = _summarizeReach(d);
+        _sharedAgentReach.set(agent.id, summary ? { ...summary, gen } : { unresolved: true, gen, at: Date.now() });
+      })
+      .catch(() => {})
+      .finally(() => {
+        _sharedAgentReachPending.delete(agent.id);
+        const cur = _selectedAgent();
+        const got = _sharedAgentReach.get(agent.id);
+        if (cur && cur.id === agent.id && got && got.gen === gen) _paintTrustLine(host, cur);
+      });
+  }
+  if (!reach || reach.unresolved) {
+    host.hidden = true;
+    return;
+  }
+  if (reach.dataOpen) {
+    host.textContent = `Answers with everything ${owner} can reach, including data you can't open yourself.`;
+  } else if (reach.nothing) {
+    host.textContent = `Answers with ${owner}'s access. Nothing is attached yet, so it can't read data.`;
+  } else if (reach.otherOpen) {
+    host.textContent = `Answers with ${owner}'s access. Data is limited to what they attached; its other areas are open-ended.`;
+  } else {
+    host.textContent = `Answers with ${owner}'s access, limited to what they attached.`;
+  }
+  host.hidden = false;
+}
+
 function _renderAgentHero({ animate = false } = {}) {
   const hero = $("chat-hero");
   const desc = $("chat-agent-desc");
@@ -6104,8 +6641,8 @@ function _renderAgentHero({ animate = false } = {}) {
       // unavailable" and an unscoped agent, showing the same questions from
       // the same packages, said nothing.
       if (sharedAgent) {
-        reach.textContent = "";
         reach.classList.remove("is-note");
+        _paintSharedAgentLine(reach, agent);
       } else {
         _paintReach(reach, source);
       }
@@ -6137,7 +6674,9 @@ function _renderAgentHero({ animate = false } = {}) {
     // about the agent, and not under the default one's, which is already the
     // product sentence. Only rendered at all on a first visit.
     const lede = $("chat-lede");
-    if (lede) lede.hidden = !agent;
+    if (lede) lede.hidden = !agent || sharedAgent;
+    _paintTrustLine($("chat-trust"), agent);
+    _paintPausedComposer(agent);
     // Provenance is dropped when the line above already names the one source
     // everything came from: an agent scoped to a single package printed its
     // name once in the reach line and then again under every question, three
@@ -6183,6 +6722,24 @@ async function initAgentSelect() {
   const menu = $("chat-agent-select-menu");
   const filter = $("chat-agent-select-filter");
   if (btn && menu) {
+    const focusedKey = () => {
+      const el = document.activeElement;
+      return el && el.getAttribute("role") === "option" && menu.contains(el) ? el.dataset.agentKey : null;
+    };
+    const focusChosen = (edge) => {
+      const options = _agentSelectOptions();
+      const start = options.find(o => o.tabIndex === 0);
+      _focusAgentOption(edge === "last" ? options[options.length - 1] : (start || options[0]));
+    };
+    btn.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      if (btn.disabled) return;
+      e.preventDefault();
+      if (menu.hidden) btn.click();
+      focusChosen(e.key === "ArrowUp" ? "last" : "first");
+    });
+    const list = $("chat-agent-select-list");
+    if (list) list.addEventListener("keydown", _onAgentListKey);
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (!menu.hidden) { _closeAgentSelect(); return; }
@@ -6227,14 +6784,28 @@ async function initAgentSelect() {
         `${Math.max(140, Math.round(_side - _chrome))}px`,
       );
       if (filter && !filter.hidden) filter.focus();
+      else if (e.detail === 0) focusChosen("first");
       _refreshAgents().then(() => {
-        if (!menu.hidden) _renderAgentSelectMenu(filter ? filter.value : "");
+        if (!menu.hidden) {
+          const key = focusedKey();
+          _renderAgentSelectMenu(filter ? filter.value : "");
+          if (key !== null) {
+            const again = _agentSelectOptions().find(o => o.dataset.agentKey === key);
+            if (again) _focusAgentOption(again);
+            else focusChosen("first");
+          }
+        }
         _syncAgentSelect();
       });
     });
     if (filter) {
       filter.addEventListener("input", () => _renderAgentSelectMenu(filter.value));
       filter.addEventListener("click", (e) => e.stopPropagation());
+      filter.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowDown") return;
+        e.preventDefault();
+        focusChosen("first");
+      });
     }
     document.addEventListener("click", (e) => {
       if (menu.hidden) return;
@@ -6269,7 +6840,9 @@ async function _refreshAgents() {
     const usable = (res.data || []).filter(
       a => a.slug && (a.status === "ready" || a.is_default)
     );
+    _sharedAgentReachGen += 1;
     _runnableAgents = usable;
+    _knownAgents = (res.data || []).filter(a => a.slug);
     _agentsCache = usable.filter(a => a.mine);
   } catch (err) {
     console.warn("chat: could not load agents", err);
@@ -6437,7 +7010,7 @@ async function _followersStillUploaded(followerIds) {
   }
 }
 
-async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [], onAttached = null } = {}) {
+async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null } = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
   const following = _chipsThatFollowANewChat();
@@ -6503,6 +7076,7 @@ async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
+  if (dockVersion) _pendingDockVersion = { chatId: created.id, version: dockVersion };
   openSession(created.id, created.ws_url);
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;
@@ -6649,6 +7223,7 @@ function _fnv1a(str) {
  *  good transcript had just been fetched (review on this change). */
 async function reconcileHistory(chatId) {
   const gen = _openGeneration;
+  const mark = _submitCounter;
   let history;
   try {
     history = await api(`/api/chat/sessions/${chatId}/messages`);
@@ -6664,6 +7239,20 @@ async function reconcileHistory(chatId) {
     _renderedHistory.fingerprint === _historyFingerprint(history)
   ) {
     return { ok: true, error: null, count: history.length, unchanged: true };
+  }
+  if (
+    !reconcileStillValid({
+      genAtStart: gen,
+      genNow: _openGeneration,
+      markAtStart: mark,
+      markNow: _submitCounter,
+      turnInFlight: _turnInFlight,
+      submitPending: _localSubmitPending,
+    })
+  ) {
+    return gen === _openGeneration
+      ? { ok: false, error: "a turn started while the history was loading", count: 0, unchanged: true }
+      : { ok: true, error: null, count: 0, superseded: true };
   }
   return loadAndRenderHistory(chatId, { prefetched: history });
 }
@@ -6829,6 +7418,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
       renderMessage(m);
       if (m.role === "user") {
         lastUserText = m.content || "";
+        const recalled = ChatAttachments.splitUploadLines(lastUserText).rest;
         // Recall is "this conversation's own sent messages" — a co-drive
         // peer's prompt (sender_email set and not ours) must not surface
         // under MY ArrowUp, matching submitUserMessage's live-send path,
@@ -6838,10 +7428,11 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
         // live session would have ended up with, not re-materialize
         // duplicates the live path would have collapsed).
         if (
+          recalled &&
           (!m.sender_email || m.sender_email === currentUserEmail) &&
-          _promptHistory[_promptHistory.length - 1] !== lastUserText
+          _promptHistory[_promptHistory.length - 1] !== recalled
         ) {
-          _promptHistory.push(lastUserText);
+          _promptHistory.push(recalled);
         }
       }
     }
@@ -6858,9 +7449,6 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     if (lastTurnMsg && lastTurnMsg.role === "assistant" && lastAssistantArticle) {
       const modelActions = extractNextActions(lastTurnMsg.content || "").actions;
       renderNextActions(lastAssistantArticle.querySelector(".msg-bubble"), modelActions);
-      // A newly approved follow-up shows under yesterday's answer on reload —
-      // the chips are about what to do NOW (spec 2026-09-16 §2.4).
-      _loadMemoryFollowUp(lastAssistantArticle, modelActions);
     }
   }
   // Only _historyPos needs re-syncing here — the else branch above grew
@@ -7044,8 +7632,48 @@ function _applyWatchedTurnState(state, chatId) {
   }
 }
 
+const _durableChats = new Set();
+const _stopLines = new Map();
+
+function _stopLine(chatId) {
+  let line = _stopLines.get(chatId);
+  if (!line) {
+    line = createStopLine();
+    _stopLines.set(chatId, line);
+  }
+  return line;
+}
+
+function _noteStopTurns(chatId, turns) {
+  const copy = _stopLine(chatId).merge(turns);
+  if (copy && chatId === currentChatId) setStatus(copy, "info");
+}
+const _durableResolved = new Set();
+
+function _noteDurable(chatId, status) {
+  if (!status || !status.state) return;
+  _durableResolved.add(chatId);
+  if (status.durable === true) _durableChats.add(chatId);
+  else _durableChats.delete(chatId);
+}
+
+async function _resolveDurable(chatId) {
+  if (_durableResolved.has(chatId)) return _durableChats.has(chatId);
+  try {
+    _noteDurable(chatId, await api(`/api/chat/sessions/${chatId}/status`));
+  } catch (_) {
+    return null;
+  }
+  return _durableChats.has(chatId);
+}
+
 const _turnWatcher = createTurnStatusWatcher({
-  fetchStatus: (chatId) => api(`/api/chat/sessions/${chatId}/status`),
+  fetchStatus: async (chatId, tracked = []) => {
+    const query = tracked.length ? `?turn_ids=${encodeURIComponent(tracked.slice(0, 20).join(","))}` : "";
+    const status = await api(`/api/chat/sessions/${chatId}/status${query}`);
+    _noteDurable(chatId, status);
+    return status;
+  },
   now: () => Date.now(),
   setTimer: (fn, ms) => setTimeout(fn, ms),
   clearTimer: (id) => clearTimeout(id),
@@ -7057,8 +7685,101 @@ const _turnWatcher = createTurnStatusWatcher({
   renderedAssistantId: (chatId) => (_renderedHistory.chatId === chatId ? assistantIdFromFingerprint(_renderedHistory.fingerprint) : undefined),
   reconcile: (chatId) => reconcileHistory(chatId),
   onState: _applyWatchedTurnState,
+  onTurnOutcome: (turn, chatId) => {
+    if (turn.stop) return;
+    const copy = TURN_OUTCOME_COPY[turn.state];
+    if (copy && chatId === currentChatId) setStatus(copy, "info");
+  },
+  onStopTurns: (turns, chatId) => _noteStopTurns(chatId, turns),
   onRefused: (err) => { handleExpiredSession(err); },
 });
+
+let _quiesceChatId = null;
+let _quiesceStartedAt = 0;
+let _quiesceAttempt = 0;
+let _quiesceLastAt = 0;
+const QUIESCE_IDLE_RESET_MS = 30000;
+
+function _resetQuiesceRetry() {
+  _quiesceChatId = null;
+  _quiesceStartedAt = 0;
+  _quiesceAttempt = 0;
+}
+
+function _giveUpOnQuiesce(chatId) {
+  _resetQuiesceRetry();
+  _stopTurnWatcher();
+  setTurnInFlight(false);
+  onboardingNoteTurnEnded();
+  _restoreUndeliveredSubmits(chatId);
+  setStatus(WS_RECONNECT_FAILED_COPY, "error");
+}
+
+function _scheduleQuiesceRetry(chatId, reason) {
+  const now = Date.now();
+  if (_quiesceChatId !== chatId || now - _quiesceLastAt > QUIESCE_IDLE_RESET_MS) {
+    _quiesceChatId = chatId;
+    _quiesceStartedAt = now;
+    _quiesceAttempt = 0;
+  }
+  const delay = quiesceRetryDelay(_quiesceStartedAt, now, _quiesceAttempt);
+  if (delay === null) {
+    _giveUpOnQuiesce(chatId);
+    return;
+  }
+  _quiesceAttempt++;
+  _quiesceLastAt = now;
+  setStatus(QUIESCE_COPY[reason], "info");
+  const gen = _wsReconnectGen;
+  if (_wsReconnectTimer !== null) clearTimeout(_wsReconnectTimer);
+  _wsReconnectTimer = setTimeout(async () => {
+    _wsReconnectTimer = null;
+    if (gen !== _wsReconnectGen || currentChatId !== chatId) return;
+    if (ws && ws.readyState === 1) return;
+    try {
+      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST", headers: { "X-Turn-Ids": _turnWatcher.trackedIds(chatId).join(",") } });
+      if (gen !== _wsReconnectGen || currentChatId !== chatId) return;
+      await openSession(chatId, t.ws_url, {
+        reconnecting: true,
+        turnInFlight: !!(t && t.turn_in_flight),
+        turnStatus: t && t.turn_status ? t.turn_status : null,
+      });
+    } catch (err) {
+      if (gen !== _wsReconnectGen) return;
+      if (err && WS_MINT_FATAL_STATUS.has(err.status)) {
+        _giveUpOnQuiesce(chatId);
+        return;
+      }
+      _scheduleQuiesceRetry(chatId, reason);
+    }
+  }, delay);
+}
+
+let _submitCounter = 0;
+
+function applyTurnStateFrame(frame, attempt = 0) {
+  if (frame.stop && currentChatId) {
+    _noteStopTurns(currentChatId, [{ turn_id: frame.turn_id, stop: frame.stop, state: frame.outcome }]);
+  } else {
+    const copy = TURN_OUTCOME_COPY[frame.outcome];
+    if (copy && currentChatId) setStatus(copy, "info");
+  }
+  if (frame.stop === "confirmed" && currentChatId) _turnWatcher.untrack(currentChatId, frame.turn_id);
+  if (!currentChatId) return;
+  const action = turnStateReconcileAction({
+    outcome: frame.outcome,
+    late: frame.late === true,
+    turnInFlight: _turnInFlight,
+    submitPending: _localSubmitPending,
+  });
+  if (action === "defer") {
+    const chatId = currentChatId;
+    setTimeout(() => {
+      if (chatId === currentChatId) applyTurnStateFrame(frame, attempt + 1);
+    }, 2000);
+  }
+  if (action === "now") Promise.resolve(reconcileHistory(currentChatId)).catch(() => {});
+}
 
 function _stopTurnWatcher() {
   _turnWatcher.stop();
@@ -7070,6 +7791,10 @@ function _stopTurnWatcher() {
 }
 
 document.addEventListener("visibilitychange", () => _turnWatcher.visibilityChanged());
+
+function _awaitingSubmitAnswer(chatId) {
+  return _pendingSubmitsFor(chatId).some(([, p]) => !p.unsent);
+}
 
 /** Open (or resume) a chat session.
  *
@@ -7089,11 +7814,13 @@ document.addEventListener("visibilitychange", () => _turnWatcher.visibilityChang
  * the pre-conversation hero with a dead id in hand.
  */
 async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {
+  _stopLines.delete(chatId);
   // Claim this open. Every await below is followed by a check that we are
   // still the newest one; a superseded call returns without touching the
   // transcript, `currentChatId` or `ws`.
   if (typeof _renderToolsNote === "function" && chatId !== currentChatId) {
-    _renderToolsNote(_toolsNoteByChat.get(chatId) || null);
+    const toolsSnapshot = _toolsNoteByChat.get(chatId) || null;
+    _renderToolsNote(toolsSnapshot, chatId, toolsSnapshot && toolsSnapshot.agent_id ? toolsSnapshot.agent_id : null);
   }
   _userNotesOnConversationChange(chatId, currentChatId);
   const openGen = ++_openGeneration;
@@ -7302,7 +8029,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   let turnStatus = turnStatusHint || (turnInFlightHint === true ? { state: "running" } : null);
   if (!wsUrl) {
     try {
-      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST" });
+      const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST", headers: { "X-Turn-Ids": _turnWatcher.trackedIds(chatId).join(",") } });
       if (openGen !== _openGeneration) return; // superseded while minting
       wsUrl = t.ws_url;
       // #1973: the server knows whether an answer is being written right now.
@@ -7378,7 +8105,26 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   if (prevSock && _journeySocketChat.get(prevSock) === chatId) {
     _journeyRetag("chat_first_token", prevSock, sock);
   }
-  sock.onmessage = (ev) => handleFrame(JSON.parse(ev.data));
+  const dropSocket = () => {
+    const reportClose = sock.onclose;
+    sock.onmessage = null;
+    sock.onclose = null;
+    try { sock.close(); } catch (_) {}
+    if (reportClose) reportClose({ code: 1006, reason: "" });
+  };
+  const heartbeat = _armWsHeartbeat(sock, dropSocket);
+  let idlePongs = 0;
+  sock.onmessage = (ev) => {
+    const frame = JSON.parse(ev.data);
+    heartbeat.heard(frame);
+    if (frame && frame.type === "pong") {
+      idlePongs = frame.turn_in_flight === false && _turnInFlight && !_awaitingSubmitAnswer(chatId) ? idlePongs + 1 : 0;
+      if (idlePongs >= WS_HEARTBEAT_IDLE_PONGS) dropSocket();
+      return;
+    }
+    idlePongs = 0;
+    handleFrame(frame);
+  };
   sock.onclose = (ev) => {
     // Only the socket that is STILL the current one may act here. `close()`
     // fires its event a task later, so every deliberate drop — openSession
@@ -7397,28 +8143,30 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     resetServerReady(chatId);
     // A rejection is not a dropped connection — a new socket would be turned
     // away identically, so skip the retries and say so now.
-    if (WS_CLOSE_REJECTED.has(ev.code)) {
+    const closeAction = wsCloseAction(ev.code, ev.reason, {
+      rejected: WS_CLOSE_REJECTED,
+      shuttingDown: WS_CLOSE_SHUTTING_DOWN,
+      quiesce: QUIESCE_COPY,
+    });
+    if (closeAction === "rejected") {
       _stopTurnWatcher();
       setStatus(WS_RECONNECT_FAILED_COPY, "error");
       return;
     }
-    // The server is draining (see WS_CLOSE_SHUTTING_DOWN's own comment) —
-    // no silent reconnect, and no status pill either: same as every other
-    // recovery here, the failure belongs in the transcript with the draft
-    // it protects, not in a corner nobody is looking at while typing.
-    if (WS_CLOSE_SHUTTING_DOWN.has(ev.code)) {
+    if (closeAction === "shutting_down") {
       _stopTurnWatcher();
       _restoreUndeliveredSubmits(currentChatId);
       return;
     }
-    // Everything below is connection state, which the reader is not asked to
-    // care about: clear the line rather than leave stale text behind.
+    if (closeAction === "quiesce_retry") {
+      _scheduleQuiesceRetry(chatId, ev.reason);
+      return;
+    }
     setStatus("");
-    // A clean 1000 is this page or the server ending the stream on purpose.
-    // Nothing to recover, nothing to say.
-    if (ev.code === 1000) return;
+    if (closeAction === "final") return;
     _scheduleWsReconnect(chatId);
   };
+  _noteDurable(chatId, turnStatus);
   _turnWatcher.observe(chatId, openGen, turnStatus);
 }
 
@@ -7458,10 +8206,15 @@ function handleFrame(frame) {
   // co-driver's frames say nothing about THIS submit (Devin Review on
   // #2701; clearing on them lost the draft when the failure came later).
   if (_HINT_ENDING_FRAME_TYPES.has(frame.type)) clearActivityHint();
+  if (SOCKET_STOP_SETTLING_FRAMES.has(frame.type)) _clearSocketStopWait();
   switch (frame.type) {
+    case "cancel_result":
+      _settleSocketStop(frame.outcome);
+      break;
     case "ready":
     case "runner_ready":
       _stopTurnWatcher();
+      if (typeof _resetQuiesceRetry === "function") _resetQuiesceRetry();
       // Connected is the NORMAL state, and so is having reconnected — the
       // permanent "Connected." pill, the "Disconnected" one and the transient
       // "Resuming session…" line all told the reader about infrastructure
@@ -7547,6 +8300,9 @@ function handleFrame(frame) {
       noteActivityHint(frame);
       setTurnInFlight(true);
       break;
+    case "attachment_progress":
+      if (frame.message) renderSystemNote(frame.message, "warn");
+      break;
     case "tool_call":
       _noteIncomingActivity();
       // Data-app preview/refresh/close/credentials tools drive the split
@@ -7630,6 +8386,9 @@ function handleFrame(frame) {
       break;
     case "session_renamed":
       applySessionRename(frame);
+      break;
+    case "turn_state":
+      applyTurnStateFrame(frame);
       break;
     case "approval_request":
       renderApprovalRequest(frame);
@@ -8316,7 +9075,7 @@ function renderMessage(m) {
     const article = createMessageShell({ role: m.role, createdAt: m.created_at });
     const body = article.querySelector(".msg-body");
     if (attachedItems && window.ChatArtifactPicker) body.appendChild(_artifactChipsNode(attachedItems));
-    if (uploadFiles.length) body.appendChild(_uploadChipsNode(uploadFiles));
+    if (uploadFiles.length) body.appendChild(_uploadChipsNode(uploadFiles, m.created_at));
     if (grounded) {
       const quote = document.createElement("span");
       quote.className = "msg-selection-quote";
@@ -9976,7 +10735,6 @@ function _resetStreamingState() {
   renderNextActions(body.closest(".msg-bubble"), modelActions);
   attachMessageActions(article, stripNextActionsFence(text));
   _markLatestAssistant(article);
-  _loadMemoryFollowUp(article, modelActions);
   maybeMakeCollapsible(article);
 }
 
@@ -10043,6 +10801,7 @@ function finalizeAssistantMessage(frame) {
   onboardingNoteAnswered();
   // "Artifacts in this conversation", as of this answer — the server's list
   // (see _syncArtifactsStrip); a frame without one leaves the strip alone.
+  if (frame && Array.isArray(frame.artifacts)) _adoptPublishedVersion(frame.artifacts, _lastArtifactsStrip);
   if (frame && Array.isArray(frame.artifacts)) _syncArtifactsStrip(frame.artifacts);
   const content = (frame && frame.content) || _turnSealedText + currentAssistantText;
   // A turn short enough to finish before the painter's first tick paints its
@@ -10083,9 +10842,6 @@ function finalizeAssistantMessage(frame) {
     if (frame && frame.turn_id) article.dataset.turnId = frame.turn_id;
     attachMessageActions(article, stripNextActionsFence(content));
     _markLatestAssistant(article);
-    // After the tail is marked, so the memory chip lands only if this is
-    // still the conversation's last answer when the fetch returns.
-    _loadMemoryFollowUp(article, modelActions);
     // Every other finish path caps an over-long answer; this one must too, or
     // a turn that ends on a tool card leaves its final segment uncapped.
     maybeMakeCollapsible(article);
@@ -10116,7 +10872,6 @@ function finalizeAssistantMessage(frame) {
     // but nobody copying "the answer" wants it cut at the last tool card.
     attachMessageActions(currentAssistantArticle, stripNextActionsFence(content));
     _markLatestAssistant(currentAssistantArticle);
-    _loadMemoryFollowUp(currentAssistantArticle, modelActions);
     maybeMakeCollapsible(currentAssistantArticle);
     currentAssistantArticle = null;
     currentAssistantBody = null;
@@ -10142,7 +10897,6 @@ function finalizeAssistantMessage(frame) {
       const modelActions = extractNextActions(content).actions;
       renderNextActions(bubble, modelActions);
       renderFactsScopeLine(bubble);
-      _loadMemoryFollowUp(lastAssistantArticle, modelActions);
     } else {
       // No bubble to attach the line to (renderMessage found nothing) — the
       // tally must still not bleed into the next turn.
@@ -10191,24 +10945,169 @@ const _TOOL_JSON_PREVIEW_CHARS = 4000;
 const _HEADER_CONTAINER_RE = /headers$/i;
 const _SENSITIVE_HEADER_RE = /(^|[-_])(authorization|cookie|set-cookie|token|secret|api[-_]?key|password|signature|payment)($|[-_])/i;
 const _MASKED_HEADER_VALUE = "••••••••";
-const _HEADER_LINE_RE = /^([ \t]*)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)$/;
+const _HEADER_LINE_RE = /^([ \t]*(?:[<>*][ \t]*)?)([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)([^\n]+)$/;
 const _CREDENTIAL_HEADER_RE = /^(?:(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature|token|secret|password|passwd)$/i;
 const _CREDENTIAL_SUFFIX_RE = /^.+[-_](token|secret|key|password|signature)$/i;
+
+const _CLI_HEADER_START_RE = /(?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?/gm;
+const _AUTH_SCHEME_RE = /^(?:bearer|basic|token|digest|negotiate|bot)$/i;
+const _HEADER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
+function _isCredentialName(name) {
+  return _CREDENTIAL_HEADER_RE.test(name) || _CREDENTIAL_SUFFIX_RE.test(name);
+}
+
+function _isBreak(ch) {
+  return ch === "\n" || ch === "\r";
+}
+
+function _continuationLength(text, i) {
+  if (text[i + 1] === "\n") return 2;
+  return text[i + 1] === "\r" && text[i + 2] === "\n" ? 3 : 0;
+}
+
+const _QUOTE_MAX_LINES = 4;
+const _QUOTE_MAX_CHARS = 4096;
+
+function _quoteCloses(text, from, quote, escapes) {
+  const limit = Math.min(text.length, from + _QUOTE_MAX_CHARS);
+  let lines = 0;
+  let j = from;
+  while (j < limit) {
+    const ch = text[j];
+    if (ch === "\n") {
+      lines += 1;
+      if (lines > _QUOTE_MAX_LINES) return false;
+    }
+    if (ch === "\\" && escapes) {
+      j += 2;
+    } else if (ch === quote) {
+      return true;
+    } else {
+      j += 1;
+    }
+  }
+  return false;
+}
+
+function _scanShellArg(text, from) {
+  const n = text.length;
+  let i = from;
+  let quote = "";
+  let ansi = false;
+  let name = "";
+  let value = "";
+  let colonAt = -1;
+  let quoteAtColon = "";
+  const take = (ch, next) => {
+    if (colonAt >= 0) {
+      value += ch;
+    } else if (ch === ":") {
+      colonAt = next;
+      quoteAtColon = quote;
+    } else {
+      name += ch;
+    }
+  };
+  while (i < n) {
+    const c = text[i];
+    if (quote) {
+      if (c === quote) {
+        quote = "";
+        ansi = false;
+        i += 1;
+      } else if (c === "\\" && (quote === '"' || ansi) && i + 1 < n) {
+        const skip = _continuationLength(text, i);
+        if (!skip) take(text[i + 1], i + 2);
+        i += skip || 2;
+      } else {
+        if (c === "\n" && !_quoteCloses(text, i, quote, quote === '"' || ansi)) break;
+        take(c, i + 1);
+        i += 1;
+      }
+    } else if (c === " " || c === "\t" || _isBreak(c)) {
+      break;
+    } else if (c === "\\" && i + 1 < n) {
+      const skip = _continuationLength(text, i);
+      if (!skip) take(text[i + 1], i + 2);
+      i += skip || 2;
+    } else if (c === "$" && text[i + 1] === "'") {
+      quote = "'";
+      ansi = true;
+      i += 2;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      i += 1;
+    } else {
+      take(c, i + 1);
+      i += 1;
+    }
+  }
+  return { end: i, name, value, colonAt, quoteAtColon };
+}
+
+function _skipBlanks(text, from) {
+  let i = from;
+  while (i < text.length && (text[i] === " " || text[i] === "\t")) i += 1;
+  return i;
+}
+
+function _maskCliHeaderArg(line, start) {
+  const arg = _scanShellArg(line, start);
+  const raw = line.slice(start, arg.end);
+  if (arg.colonAt < 0 || !_HEADER_NAME_RE.test(arg.name) || !_isCredentialName(arg.name)) {
+    return { end: arg.end, text: raw };
+  }
+  if (arg.value.trim()) {
+    let valueStart = _skipBlanks(line, arg.colonAt);
+    if (valueStart > arg.end) valueStart = arg.end;
+    let closer = arg.quoteAtColon;
+    if (!closer && valueStart < arg.end && (line[valueStart] === '"' || line[valueStart] === "'")) {
+      closer = line[valueStart];
+      valueStart += 1;
+    }
+    const breaks = line.slice(valueStart, arg.end).replace(/[^\r\n]/g, "");
+    return { end: arg.end, text: line.slice(start, valueStart) + _MASKED_HEADER_VALUE + breaks + closer };
+  }
+  if (arg.value !== "" || arg.quoteAtColon || arg.colonAt !== arg.end) return { end: arg.end, text: raw };
+  const next = _skipBlanks(line, arg.end);
+  if (next >= line.length || _isBreak(line[next])) return { end: arg.end, text: raw };
+  const schemeEnd = _scanShellArg(line, next).end;
+  if (!_AUTH_SCHEME_RE.test(line.slice(next, schemeEnd))) return { end: arg.end, text: raw };
+  const credential = _skipBlanks(line, schemeEnd);
+  const hasCredential = credential < line.length && line[credential] !== "-" && !_isBreak(line[credential]);
+  const end = hasCredential ? _scanShellArg(line, credential).end : schemeEnd;
+  return { end, text: raw + line.slice(arg.end, next) + _MASKED_HEADER_VALUE };
+}
+
+function _maskCliHeaders(line) {
+  if (!line.includes("-H") && !line.includes("--header")) return line;
+  let out = "";
+  let pos = 0;
+  _CLI_HEADER_START_RE.lastIndex = 0;
+  let match;
+  while ((match = _CLI_HEADER_START_RE.exec(line))) {
+    const start = match.index + match[0].length;
+    const masked = _maskCliHeaderArg(line, start);
+    out += line.slice(pos, start) + masked.text;
+    pos = masked.end;
+    _CLI_HEADER_START_RE.lastIndex = masked.end;
+  }
+  return out + line.slice(pos);
+}
 
 function _maskHeaderLine(line) {
   const ending = line.endsWith("\r") ? "\r" : "";
   const body = ending ? line.slice(0, -1) : line;
   const match = _HEADER_LINE_RE.exec(body);
   if (!match || !match[4].trim()) return line;
-  const name = match[2];
-  if (!_CREDENTIAL_HEADER_RE.test(name) && !_CREDENTIAL_SUFFIX_RE.test(name)) return line;
+  if (!_isCredentialName(match[2])) return line;
   return `${match[1]}${match[2]}${match[3]}${_MASKED_HEADER_VALUE}${ending}`;
 }
 
 function _maskHeaderLines(text) {
-  const lines = text.split("\n");
-  const masked = lines.map(_maskHeaderLine);
-  return masked.every((line, i) => line === lines[i]) ? text : masked.join("\n");
+  const joined = _maskCliHeaders(text).split("\n").map(_maskHeaderLine).join("\n");
+  return joined === text ? text : joined;
 }
 
 function _maskHeaderMap(headers) {
@@ -10218,6 +11117,19 @@ function _maskHeaderMap(headers) {
     if (out === headers) out = { ...headers };
     out[name] = _MASKED_HEADER_VALUE;
   }
+  return out;
+}
+
+function _maskHeaderPairs(list) {
+  let out = list;
+  list.forEach((item, i) => {
+    const isPair = item && typeof item === "object" && !Array.isArray(item)
+      && typeof item.name === "string" && typeof item.value === "string"
+      && item.value !== "" && _isCredentialName(item.name);
+    if (!isPair) return;
+    if (out === list) out = list.slice();
+    out[i] = { ...item, value: _MASKED_HEADER_VALUE };
+  });
   return out;
 }
 
@@ -10247,8 +11159,11 @@ function _maskSecretHeaders(value) {
   if (!value || typeof value !== "object") return value;
   let out = value;
   for (const [key, item] of Object.entries(value)) {
-    const isHeaderMap = _HEADER_CONTAINER_RE.test(key) && item && typeof item === "object" && !Array.isArray(item);
-    const next = isHeaderMap ? _maskHeaderMap(item) : _maskSecretHeaders(item);
+    const inHeaderKey = _HEADER_CONTAINER_RE.test(key);
+    const isHeaderMap = inHeaderKey && item && typeof item === "object" && !Array.isArray(item);
+    const next = isHeaderMap
+      ? _maskHeaderMap(item)
+      : inHeaderKey && Array.isArray(item) ? _maskSecretHeaders(_maskHeaderPairs(item)) : _maskSecretHeaders(item);
     if (next === item) continue;
     if (out === value) out = { ...value };
     out[key] = next;
@@ -10560,7 +11475,7 @@ function renderApprovalRequest(frame) {
       const parsed = JSON.parse(cmdText);
       if (parsed && typeof parsed === "object") cmdText = JSON.stringify(_maskSecretHeaders(parsed), null, 2);
     } catch {
-      /* not JSON — keep as-is */
+      cmdText = _maskSecretHeaders(cmdText);
     }
     const pre = document.createElement("pre");
     pre.className = "cloud-chat-approval-cmd";
@@ -13059,6 +13974,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // unrelated turn that finished while this chat was disconnected. Only from
   // here on is there an unpersisted bubble the reconciliation could wipe.
   _localSubmitPending = true;
+  _submitCounter++;
   if (echo) renderMessage({ role: "user", content: text });
   // The optimistic bubble just drawn — kept only so that a submit the server
   // never persisted can take it back out of the transcript when the text
@@ -13316,7 +14232,15 @@ function _artifactChipsNode(items) {
   return chips;
 }
 
-function _uploadChipsNode(files) {
+const _sentConversions =
+  typeof ChatConversionBadge !== "undefined"
+    ? ChatConversionBadge.sentTracker({
+        fetchList: () => api("/api/chat/uploads"),
+        getChatId: () => currentChatId,
+      })
+    : null;
+
+function _uploadChipsNode(files, createdAt) {
   const chips = document.createElement("div");
   chips.className = "msg-artifact-chips msg-upload-chips";
   for (const file of files) {
@@ -13327,6 +14251,7 @@ function _uploadChipsNode(files) {
     label.textContent = file.name;
     chip.appendChild(label);
     chips.appendChild(chip);
+    if (_sentConversions) _sentConversions.track(chip, file.name, createdAt);
   }
   return chips;
 }
@@ -13489,7 +14414,7 @@ if (typeof ResizeObserver === "function") {
 }
 
 const _THREAD_TOP_ROW_SELECTOR =
-  ".cloud-chat-main > .cloud-chat-subject, .cloud-chat-main > .cloud-chat-artifacts, .cloud-chat-main > .cloud-chat-artifact-questions";
+  ".cloud-chat-main > .cloud-chat-tools-note, .cloud-chat-main > .cloud-chat-subject, .cloud-chat-main > .cloud-chat-artifacts, .cloud-chat-main > .cloud-chat-artifact-questions";
 
 function _syncThreadTopHeightVar() {
   const shell = document.querySelector(".cloud-chat-shell");
@@ -13566,6 +14491,7 @@ $("chat-form").onsubmit = async (e) => {
   e.preventDefault();
   // The text on screen is already on its way — see `_holdComposer`.
   if (_composerHeld) return;
+  if (_agentPaused(_selectedAgent())) return;
   const text = $("chat-input").value.trim();
   await submitUserMessage(text);
 };
@@ -13905,7 +14831,148 @@ document.addEventListener("keydown", (e) => {
   else startNewChatFromGesture();
 });
 
-$("cancel-btn").onclick = () => ws?.send(JSON.stringify({ type: "cancel" }));
+$("cancel-btn").onclick = () => { requestStop(); };
+
+let _stopGeneration = 0;
+let _socketStopWait = null;
+
+function _clearSocketStopWait() {
+  if (_socketStopWait) clearTimeout(_socketStopWait.timer);
+  _socketStopWait = null;
+}
+
+function _settleSocketStop(outcome) {
+  if (!_socketStopWait) return;
+  const { chatId } = _socketStopWait;
+  _clearSocketStopWait();
+  const copy = socketStopCopy(outcome);
+  if (copy && chatId === currentChatId) setStatus(copy, outcome === "published" ? "info" : "warn");
+}
+
+async function _stopRunningTurnOverHttp(chatId) {
+  let result;
+  try {
+    result = await api(`/api/chat/sessions/${chatId}/turns/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ turn_ids: [] }),
+    });
+  } catch (err) {
+    if (err && [401, 403, 404].includes(err.status)) {
+      handleExpiredSession(err);
+      return;
+    }
+    if (chatId === currentChatId) setStatus(STOP_COPY.unconfirmed, "error");
+    return;
+  }
+  const copy = stopSignalCopy(result && result.signal);
+  if (chatId !== currentChatId || (copy === STOP_COPY.sent && !_turnInFlight)) return;
+  setStatus(copy, "warn");
+}
+
+function _sendSocketCancel(chatId, socket = ws) {
+  const waiting = _socketStopWait && _socketStopWait.chatId === chatId && _socketStopWait.socket === socket;
+  if (waiting && socket.readyState === WebSocket.OPEN) return;
+  _clearSocketStopWait();
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    _stopRunningTurnOverHttp(chatId);
+    return;
+  }
+  try {
+    socket.send(JSON.stringify({ type: "cancel" }));
+  } catch (_) {
+    _stopRunningTurnOverHttp(chatId);
+    return;
+  }
+  const timer = setTimeout(() => {
+    if (!_socketStopWait || _socketStopWait.timer !== timer) return;
+    _socketStopWait = null;
+    if (chatId === currentChatId) _stopRunningTurnOverHttp(chatId);
+  }, SOCKET_STOP_ACK_MS);
+  _socketStopWait = { chatId, socket, timer };
+}
+
+function _reportStopContextLost(chatId) {
+  if (chatId === currentChatId) setStatus(STOP_COPY.unconfirmed, "error");
+}
+
+async function _stopTargets(chatId) {
+  const known = stopTargetIds({
+    tracked: _turnWatcher.trackedIds(chatId),
+    streamingTurnId: currentAssistantArticle && currentAssistantArticle.dataset ? currentAssistantArticle.dataset.turnId : null,
+    turnInFlight: _turnInFlight,
+  });
+  const query = known.length ? `?turn_ids=${encodeURIComponent(known.join(","))}` : "";
+  const status = await api(`/api/chat/sessions/${chatId}/status${query}`);
+  const untracked = !(status.turns || []).length && status.state === "running";
+  return { ids: stopTargetsFromStatus(known, status.turns, _turnInFlight), untracked, state: status.state };
+}
+
+async function _pollStopConfirmation(chatId, ids, generation, startedAt, attempt = 0) {
+  const delay = stopPollDelay(startedAt, Date.now(), attempt);
+  if (delay === null) return;
+  await new Promise((resolve) => setTimeout(resolve, delay));
+  if (generation !== _stopGeneration || chatId !== currentChatId) return;
+  let status;
+  try {
+    status = await api(`/api/chat/sessions/${chatId}/status?turn_ids=${encodeURIComponent(ids.join(","))}`);
+  } catch (err) {
+    if (err && [401, 403, 404].includes(err.status)) return;
+    return _pollStopConfirmation(chatId, ids, generation, startedAt, attempt + 1);
+  }
+  if (generation !== _stopGeneration || chatId !== currentChatId) return;
+  const turns = Array.isArray(status.turns) ? status.turns : [];
+  _noteStopTurns(chatId, turns.filter((t) => ids.includes(t.turn_id)));
+  for (const turn of turns) {
+    if (ids.includes(turn.turn_id) && turn.stop === "confirmed") _turnWatcher.untrack(chatId, turn.turn_id);
+  }
+  if (!_stopLine(chatId).hasRequested(ids)) return;
+  return _pollStopConfirmation(chatId, ids, generation, startedAt, attempt + 1);
+}
+
+async function requestStop() {
+  const chatId = currentChatId;
+  const clickedSocket = ws;
+  if (!chatId) return;
+  const holds = () => stopContextHolds(chatId, clickedSocket, currentChatId, ws);
+  const durable = await _resolveDurable(chatId);
+  const transport = chooseStopTransport(durable);
+  if (transport === "unknown") {
+    if (chatId === currentChatId) setStatus(STOP_COPY.unknown, "error");
+    return;
+  }
+  if (transport === "socket") {
+    if (shouldSendSocketCancel({ transport, holds: holds() })) _sendSocketCancel(chatId, clickedSocket);
+    else _reportStopContextLost(chatId);
+    return;
+  }
+  const generation = ++_stopGeneration;
+  try {
+    const { ids, untracked, state } = await _stopTargets(chatId);
+    if (!ids.length) {
+      if (shouldSendSocketCancel({ transport, holds: holds(), ids, untracked })) _sendSocketCancel(chatId, clickedSocket);
+      else if (chatId === currentChatId) setStatus(noStopTargetCopy(state), "warn");
+      return;
+    }
+    const result = await api(`/api/chat/sessions/${chatId}/turns/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ turn_ids: ids }),
+    });
+    if (generation !== _stopGeneration || chatId !== currentChatId) return;
+    const answered = (result.turns || []).filter((t) => t.state !== "not_found");
+    _stopLine(chatId).follow(answered.map((t) => t.turn_id));
+    _noteStopTurns(chatId, answered.map(stopEntryFromDecision).filter(Boolean));
+    if (answered.some((t) => t.state === "requested")) {
+      _pollStopConfirmation(chatId, answered.map((t) => t.turn_id), generation, Date.now());
+    }
+  } catch (err) {
+    if (generation !== _stopGeneration) return;
+    if (err && [401, 403, 404].includes(err.status)) {
+      handleExpiredSession(err);
+      return;
+    }
+    setStatus("Could not send Stop \u2014 try again", "error");
+  }
+}
 
 // ---------- Sidebar mini-mode --------------------------------------------
 // Collapse the sidebar to a 56px rail showing only icons + per-row
@@ -14310,6 +15377,9 @@ const ChatAttachments = (() => {
     label.setAttribute("data-tip", item.error || item.uploadName);
     chip.appendChild(label);
 
+    const conversion = typeof ChatConversionBadge !== "undefined" ? ChatConversionBadge.render(item.conversion) : null;
+    if (conversion) chip.appendChild(conversion);
+
     if (item.status === "uploading") {
       const spin = document.createElement("span");
       spin.className = "cloud-chat-upload-spinner";
@@ -14355,6 +15425,63 @@ const ChatAttachments = (() => {
     }
     strip.replaceChildren(...nodes);
     strip.hidden = _items.length === 0;
+    _scheduleConversionPoll();
+  }
+
+  let _conversionTimer = null;
+
+  const FAST_CONVERSION_POLLS = 30;
+
+  function _watchesConversion(item) {
+    return typeof ChatConversionBadge !== "undefined" && ChatConversionBadge.needsPolling(item);
+  }
+
+  function _conversionPollDelay() {
+    const watched = _items.filter(_watchesConversion);
+    return watched.some((item) => (item.conversionPolls || 0) < FAST_CONVERSION_POLLS) ? 10000 : 60000;
+  }
+
+  let _conversionTimerDelay = 0;
+
+  function _scheduleConversionPoll() {
+    if (!_items.some(_watchesConversion)) return;
+    const delay = _conversionPollDelay();
+    if (_conversionTimer !== null) {
+      if (delay >= _conversionTimerDelay) return;
+      clearTimeout(_conversionTimer);
+    }
+    _conversionTimerDelay = delay;
+    _conversionTimer = setTimeout(_refreshConversions, delay);
+  }
+
+  async function _refreshConversions() {
+    _conversionTimer = null;
+    const watched = _items.filter(_watchesConversion);
+    if (!watched.length) return;
+    for (const item of watched) item.conversionPolls = (item.conversionPolls || 0) + 1;
+    let listed = null;
+    try {
+      listed = await api("/api/chat/uploads");
+    } catch (_err) {
+      listed = null;
+    }
+    if (Array.isArray(listed)) {
+      const byId = new Map(listed.map((u) => [u.id, u.conversion || null]));
+      let changed = false;
+      for (const item of watched) {
+        if (!byId.has(item.uploadId)) continue;
+        const next = byId.get(item.uploadId);
+        if (next && next !== item.conversion) {
+          item.conversion = next;
+          changed = true;
+        }
+      }
+      if (changed) {
+        _render();
+        return;
+      }
+    }
+    _scheduleConversionPoll();
   }
 
   // ── upload ───────────────────────────────────────────────────────────────
@@ -15721,6 +16848,8 @@ if (_recoveredDraftAttachments.length) {
     name.className = "cloud-chat-existing-upload-name";
     name.textContent = upload.filename;
     info.appendChild(name);
+    const conversion = typeof ChatConversionBadge !== "undefined" ? ChatConversionBadge.render(upload.conversion) : null;
+    if (conversion) info.appendChild(conversion);
 
     const meta = document.createElement("span");
     meta.className = "cloud-chat-existing-upload-meta";
@@ -15847,6 +16976,7 @@ if (_recoveredDraftAttachments.length) {
           previewUrl: null,
           error: null,
           deliveryWarning: data.delivery_warning || null,
+          conversion: upload.conversion || null,
           warningShown: true,
         },
       ]);
@@ -16000,8 +17130,9 @@ if (_recoveredDraftAttachments.length) {
     clearDialogError(artifactErrorEl);
     artifactStatusEl.hidden = false;
     try {
-      const qs = new URLSearchParams({ view: "all", include_trashed: "false", sort: "updated", limit: String(ARTIFACT_PAGE) });
+      const qs = new URLSearchParams({ view: "all", include_trashed: "false", limit: String(ARTIFACT_PAGE) });
       if (q) qs.set("q", q.slice(0, 200));
+      else qs.set("sort", "updated");
       const res = await fetch(`/api/artifacts?${qs.toString()}`, { credentials: "same-origin" });
       if (seq !== _artifactLoadSeq) return;
       if (!res.ok) {
@@ -16131,7 +17262,7 @@ if (_recoveredDraftAttachments.length) {
         '<select id="pub-dlg-visibility">' +
         '<option value="">Instance default</option>' +
         '<option value="instance">Instance — everyone signed in (per sharing)</option>' +
-        '<option value="public">Public — anyone with the link</option>' +
+        (window.AGNES_ARTIFACT_PUBLIC_LINKS === false ? "" : '<option value="public">Public — anyone with the link</option>') +
         '</select>' +
         '<label for="pub-dlg-design-system">Design system</label>' +
         '<select id="pub-dlg-design-system"><option value="">None</option></select>';
@@ -17338,7 +18469,7 @@ if (_recoveredDraftAttachments.length) {
       const _composerGenAtStart = _composerInputGen;
       _adoptOrCreateBoundArtifactChat(_artifactId, { fresh: !!_foldCommentId, version: _artifactVersion })
         .then(({ sessionId, created }) => {
-          if (created && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart);
+          if (sessionId && (created || _foldCommentId)) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart);
         })
         .catch((err) => {
           console.error("chat: could not open the conversation for this artifact", err);

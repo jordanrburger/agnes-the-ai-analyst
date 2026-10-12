@@ -177,3 +177,66 @@ describe('IndexSection', () => {
     expect(container.querySelector('th.adp-cell--pkg')).toBeTruthy()
   })
 })
+
+function ServerHarness() {
+  const [term, setTerm] = useState('')
+  const [onlyShared, setOnlyShared] = useState(false)
+  const served = rows.filter(
+    (r) =>
+      r.name.toLowerCase().includes(term.trim().toLowerCase()) &&
+      (!onlyShared || r.shared === 'Shared'),
+  )
+  return (
+    <IndexSection<Row>
+      title="People"
+      query={ok(served)}
+      search={{ label: 'Search people', value: term, onChange: setTerm, server: true }}
+      filter={{
+        control: (
+          <button type="button" onClick={() => setOnlyShared((v) => !v)}>
+            Shared only
+          </button>
+        ),
+        active: onlyShared,
+      }}
+      count={{ text: <b>{`${served.length} shown`}</b> }}
+      empty={<p>No people yet</p>}
+      body={{
+        columns: [{ id: 'name', header: 'Name', cell: (r) => r.name }],
+        rowKey: (r) => r.id,
+        messages: { loading: 'Loading…', empty: 'None', nothingFound: `No matches for "${term}"` },
+      }}
+    />
+  )
+}
+
+describe('IndexSection with server-side narrowing', () => {
+  it('renders the page-supplied count text and the filter control', () => {
+    render(<ServerHarness />)
+    expect(screen.getByText('2 shown')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Shared only' })).toBeTruthy()
+  })
+
+  it('keeps the toolbar and shows nothing-found when a server search returns no rows', () => {
+    render(<ServerHarness />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
+    expect(screen.getByRole('searchbox', { name: 'Search people' })).toBeTruthy()
+    expect(screen.getByText('No matches for "zzz"')).toBeTruthy()
+    expect(screen.queryByText('No people yet')).toBeNull()
+  })
+
+  it('does not filter rows the server already narrowed', () => {
+    render(<ServerHarness />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rev' } })
+    expect(screen.getByText('Revenue')).toBeTruthy()
+    expect(screen.getByText('1 shown')).toBeTruthy()
+  })
+
+  it('treats an active filter as a narrowing, not an empty list', () => {
+    render(<ServerHarness />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'churn' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Shared only' }))
+    expect(screen.getByRole('button', { name: 'Shared only' })).toBeTruthy()
+    expect(screen.queryByText('No people yet')).toBeNull()
+  })
+})

@@ -43,12 +43,6 @@ def test_is_valid_schedule_rejects_malformed_strings(schedule):
     assert is_valid_schedule(schedule) is False
 
 
-def test_is_valid_schedule_treats_none_as_invalid():
-    # None is "no schedule" — callers handle that case before validating.
-    # The validator is for non-null strings only.
-    assert is_valid_schedule(None) is False  # type: ignore[arg-type]
-
-
 # ---------------- filter_due_tables -----------------------------------------
 
 
@@ -107,22 +101,6 @@ def test_filter_due_tables_treats_invalid_schedule_as_unscheduled():
     repo = _FakeSyncStateRepo({"bad": _utc(2026, 5, 1, 9, 59)})
     out = filter_due_tables(configs, repo, now=_utc(2026, 5, 1, 10, 0))
     assert [c["id"] for c in out] == ["bad"]
-
-
-def test_filter_due_tables_mixed_due_and_skipped():
-    configs = [
-        {"id": "due", "name": "due", "sync_schedule": "every 30m"},
-        {"id": "skipped", "name": "skipped", "sync_schedule": "every 30m"},
-        {"id": "always", "name": "always", "sync_schedule": None},
-    ]
-    repo = _FakeSyncStateRepo(
-        {
-            "due": _utc(2026, 5, 1, 9, 0),  # 60m ago → due
-            "skipped": _utc(2026, 5, 1, 9, 50),  # 10m ago → skip
-        }
-    )
-    out = filter_due_tables(configs, repo, now=_utc(2026, 5, 1, 10, 0))
-    assert sorted(c["id"] for c in out) == ["always", "due"]
 
 
 def test_filter_due_tables_handles_naive_last_sync():

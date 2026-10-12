@@ -55,7 +55,6 @@ _FACTORY_NAMES = (
     "user_curated_subscriptions_repo",
     "store_submissions_repo",
     # Knowledge
-    "knowledge_repo",
 )
 
 

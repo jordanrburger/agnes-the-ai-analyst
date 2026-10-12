@@ -54,12 +54,7 @@ DYNAMIC_CHROME_LINKS = {
 
 # Live user-facing pages deliberately absent from the chrome. Each needs a
 # reason; an entry without one is drift, not a decision.
-KNOWN_UNLINKED = {
-    "/artifacts/content-systems": "cross-linked from /artifacts' tab strip; a nav row would duplicate it",
-    "/marketplace/format-guide": (
-        "linked from the React Flea Market guide (/marketplace/guide/flea), which this template sweep does not read"
-    ),
-}
+KNOWN_UNLINKED: dict[str, str] = {}
 
 # Pages whose chrome answer is a REDIRECT into the Library rather than a link.
 # Kept separate from KNOWN_UNLINKED because these are not "deliberately

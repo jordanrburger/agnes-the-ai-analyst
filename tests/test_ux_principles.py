@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ENTRIES_DIR = REPO_ROOT / "docs" / "ux-principles"
 RULES_FILE = REPO_ROOT / ".claude" / "rules" / "ux-principles.md"
@@ -218,8 +220,11 @@ class TestEntryGuard:
         _write(tmp_path / "entries", "sample-rule", text)
         assert any("'- jinja:' bullet" in p for p in entry_problems(tmp_path / "entries", tmp_path))
 
-    def test_a_surface_that_neither_names_a_test_nor_says_review_only_is_reported(self, tmp_path: Path) -> None:
-        _write(tmp_path / "entries", "sample-rule", _entry(spa="the pattern does it"))
+    @pytest.mark.parametrize("enforcement", ["the pattern does it", "`web/src/helper.ts`"])
+    def test_an_enforcement_that_names_no_test_and_is_not_review_only_is_reported(
+        self, tmp_path: Path, enforcement: str
+    ) -> None:
+        _write(tmp_path / "entries", "sample-rule", _entry(spa=enforcement))
         assert any("names no test path" in p for p in entry_problems(tmp_path / "entries", tmp_path))
 
     def test_a_missing_test_path_is_reported(self, tmp_path: Path) -> None:
@@ -239,10 +244,6 @@ class TestEntryGuard:
         target.write_text("describe('sample-rule: x', () => {})\n")
         _write(tmp_path / "entries", "sample-rule", _entry(spa="`web/src/x.test.ts`"))
         assert entry_problems(tmp_path / "entries", tmp_path) == []
-
-    def test_a_non_test_file_in_enforcement_is_not_taken_for_a_test(self, tmp_path: Path) -> None:
-        _write(tmp_path / "entries", "sample-rule", _entry(spa="`web/src/helper.ts`"))
-        assert any("names no test path" in p for p in entry_problems(tmp_path / "entries", tmp_path))
 
 
 class TestIndexGuard:

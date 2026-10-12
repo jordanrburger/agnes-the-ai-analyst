@@ -417,6 +417,9 @@ class _NoRefresh:
     def passthrough_query_names(self, artifact: dict) -> set[str]:
         return self._live.passthrough_query_names(artifact)
 
+    def verification_detail(self, artifact: dict, name: str, user: dict | None, result_id: str | None) -> Any:
+        return self._live.verification_detail(artifact, name, user, result_id)
+
     def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
         return {"results": {}}
 
@@ -652,12 +655,11 @@ def render_rich(grounded: GroundedRich, question: str) -> str:
             f"{of} is a chart element and/or bound data, described below."
         )
     elif grounded.verified:
-        verdict = f"{BLOCK_LEAD} — {what}, verified: its text occurs in version {grounded.version} of {of}."
+        verdict = f"{BLOCK_LEAD} — {what}, verified: occurs in version {grounded.version} of {of}."
     else:
         verdict = (
-            f"{BLOCK_LEAD} — {what}, unverified: this is what the reader saw on screen; its text was not "
-            f"found in version {grounded.version} of {of} (a chart label, a rendered value or "
-            "dynamic text). Treat it as the reader's report of the screen."
+            f"{BLOCK_LEAD} — {what}, unverified: not in version {grounded.version}'s stored text of {of} "
+            "(may be rendered or dynamic, e.g. a chart label). Treat it as the reader's report of the screen."
         )
     lines = [verdict]
     if grounded.live_data_version is not None and grounded.live_data_version != grounded.version:

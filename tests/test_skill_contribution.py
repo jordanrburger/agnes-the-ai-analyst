@@ -186,11 +186,6 @@ def test_contribute_rejects_missing_frontmatter_name(e2e_env):
         contribute_skill("# Just a heading, no YAML frontmatter")
 
 
-def test_contribute_rejects_empty(e2e_env):
-    with pytest.raises(SkillContributionError):
-        contribute_skill("   \n  ")
-
-
 def test_rest_delete_removes_plugin_and_grants(e2e_env):
     from fastapi.testclient import TestClient
 

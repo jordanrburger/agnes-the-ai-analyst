@@ -30,7 +30,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, model_serializer
 from sqlalchemy import exc as sa_exc
 
-from app.agents_model import build_agent_card, may_manage_agent
+from app.agents_model import build_agent_card, may_manage_agent, shared_via_by_agent, sharing_summaries
 from app.auth.access import is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
@@ -39,7 +39,9 @@ from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
 from app.services.agent_attention_notify import resolve_schedule_attention
 from app.services.journey import mark_journey
+from app.services.library_sharing import withdraw_pending_shares
 from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_caller
+from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
 from src.repositories import (
@@ -387,6 +389,7 @@ def _serialize(
     auth: AuthContext | None = None,
     schedule_counts: dict[str, int] | None = None,
     sign_in_modes: dict[str, dict[str, str]] | None = None,
+    shared_via: dict[str, dict[str, Any]] | None = None,
     voice_enabled_ids: set[str] | None = None,
     with_toolset: bool = True,
 ) -> dict[str, Any]:
@@ -408,13 +411,10 @@ def _serialize(
     `list_agents`'s own `scope_by_agent` pattern.
 
     `uid`, when given, adds `mine` (Task C1.2) — the caller's OWN builder
-    field name for "did I create this row", used by the web chat agent
-    picker (`app/web/static/js/chat.js::_refreshAgents`, pinned by
-    `tests/test_chat_session_as_agent.py::test_the_picker_offers_only_
-    agents_the_caller_owns`) to filter out agents merely SHARED with them —
-    `_resolve_agent_id` in `app/api/chat.py` only ever resolves a slug
-    against the caller's OWN rows, so a shared agent in that menu would 404
-    on click. Every route below passes its caller's id, matching the
+    field name for "did I create this row". The web chat agent picker
+    (`app/web/static/js/chat.js::_refreshAgents`) uses it to group agents
+    shared with the caller under "Shared with you", and /agents to render
+    them read-only. Every route below passes its caller's id, matching the
     builder's own `_agent_out`, which computed `mine` unconditionally.
     """
     from app.api.agents_builder_shared import _decode, _hydrate_builder_axes
@@ -513,6 +513,7 @@ def _serialize(
             info = owner_names.get(owner_id)
             if info:
                 out["owner_name"] = info.get("name") or info.get("email")
+                out["owner_active"] = info.get("active") is not False
             # TEAG-220: `(owner_user_id, slug)` is the only unique key on
             # `agents.slug` (`AgentsRepository.get_by_slug`), so the real
             # slug is meaningless outside its owner's namespace — a grantee
@@ -539,7 +540,35 @@ def _serialize(
         # Built from `out` (post-hydration), never the raw `row`, so a
         # governance-scoped agent's `knowledge`/`plugins` counts and its
         # `owner_name` above are exactly what a caller reading `out` sees.
-        out["card"] = build_agent_card(out, auth)
+        shared = None
+        if out.get("mine") is False:
+            if shared_via is None:
+                shared_via = shared_via_by_agent(uid)
+            shared = shared_via.get(str(out["id"]))
+        out["card"] = build_agent_card(out, auth, shared)
+    if uid is not None and not (uid == row.get("owner_user_id") or is_user_admin(uid)):
+        # A recipient reads what the agent does through `/reach`, which names
+        # only what they could see themselves. The raw attachment ids would
+        # tell them what exists on the instance, so they are not sent. The
+        # card's counts (numbers only) were derived above and stay;
+        # `attachments_withheld` tells a script reading both why they differ.
+        out["knowledge"] = []
+        out["plugins"] = []
+        out["connections"] = []
+        out["attachments_withheld"] = True
+        # Sign-in modes say whose login a connection uses — the one thing a
+        # recipient must not be misled about — so keep the modes for the
+        # connections they can see and drop only the ones they can't.
+        modes = out.get("sign_in_modes") or {}
+        if modes:
+            from app.api.mcp_policy import visible_mcp_source_ids
+
+            try:
+                visible = visible_mcp_source_ids(uid, list(modes))
+            except Exception:
+                logger.warning("agents: sign-in mode visibility check failed for %s", out.get("id"), exc_info=True)
+                visible = frozenset()
+            out["sign_in_modes"] = {k: v for k, v in modes.items() if k in visible}
     return out
 
 
@@ -884,26 +913,47 @@ async def list_agents(
     # manage an agent from here.
     auth = build_auth_context(user)
     modes_by_agent = _sign_in_modes_by_agent([r["id"] for r in rows])
+    # ONE grant resolution for every shared card's "via <group>" line.
+    shared_via = shared_via_by_agent(uid) if any(r.get("owner_user_id") != uid for r in rows) else {}
+    data = [
+        _serialize(
+            r,
+            scope_rows=scope_by_agent.get(r["id"], []),
+            prompt_bindings=bindings_by_agent,
+            artifact_bindings=artifact_bindings_by_agent,
+            uid=uid,
+            owner_names=owner_names,
+            auth=auth,
+            schedule_counts=schedules_by_agent,
+            sign_in_modes=modes_by_agent,
+            shared_via=shared_via,
+            voice_enabled_ids=voice_enabled_ids,
+            with_toolset=False,
+        )
+        for r in rows
+    ]
+    sharing = sharing_summaries(
+        [d["id"] for d in data if d.get("mine") and isinstance(d.get("card"), dict)],
+        actor_is_admin=auth.is_admin,
+        owner_id=uid,
+    )
+    for d in data:
+        if d["id"] in sharing:
+            d["card"]["sharing"] = sharing[d["id"]]
     return {
-        "data": [
-            _serialize(
-                r,
-                scope_rows=scope_by_agent.get(r["id"], []),
-                prompt_bindings=bindings_by_agent,
-                artifact_bindings=artifact_bindings_by_agent,
-                uid=uid,
-                owner_names=owner_names,
-                auth=auth,
-                schedule_counts=schedules_by_agent,
-                sign_in_modes=modes_by_agent,
-                voice_enabled_ids=voice_enabled_ids,
-                with_toolset=False,
-            )
-            for r in rows
-        ],
+        "data": data,
         "has_more": False,
         "next_cursor": None,
     }
+
+
+def _attach_sharing(out: dict[str, Any], user: dict, auth: Any) -> None:
+    """Give the owner's own single-agent card the same ``sharing`` summary the
+    list carries, so a re-rendered card (after a save) keeps its Share state."""
+    if out.get("mine") and isinstance(out.get("card"), dict):
+        summary = sharing_summaries([out["id"]], actor_is_admin=auth.is_admin, owner_id=user["id"])
+        if out["id"] in summary:
+            out["card"]["sharing"] = summary[out["id"]]
 
 
 @router.get("/{agent_id}")
@@ -916,12 +966,59 @@ async def get_agent(
     # One scope read, reused both for the builder-shape hydration in
     # `_serialize` and for the raw `scope` list below.
     scope_rows = agents_repo().get_scope(agent_id)
-    out = _serialize(row, scope_rows=scope_rows, uid=user["id"], auth=build_auth_context(user, conn=conn))
+    auth = build_auth_context(user, conn=conn)
+    out = _serialize(row, scope_rows=scope_rows, uid=user["id"], auth=auth)
+    _attach_sharing(out, user, auth)
     # Detail view carries the scope items so callers (the CLI's replace-not-
     # merge warning, the wiring runbooks) can see what a scope PUT would drop
     # without a second bespoke endpoint. List view stays lean.
-    out["scope"] = scope_rows
+    # Owner and admin only: scope rows carry the attached item ids.
+    if user["id"] == row.get("owner_user_id") or is_user_admin(user["id"], conn):
+        out["scope"] = scope_rows
     return out
+
+
+class ReachItem(BaseModel):
+    type: str
+    name: str
+
+
+class ReachArea(BaseModel):
+    area: str
+    open_ended: bool
+    items: list[ReachItem] = []
+    hidden_count: int = 0
+    hidden_label: str | None = None
+    unresolved: bool | None = None
+
+
+class ReachActor(BaseModel):
+    name: str
+
+
+class AgentReachResponse(BaseModel):
+    agent_id: str
+    owner_name: str | None = None
+    areas: list[ReachArea] = []
+    acts_as_owner: list[ReachActor] = []
+    acts_as_owner_hidden: int = 0
+    unavailable: bool | None = None
+
+
+@router.get("/{agent_id}/reach", response_model=AgentReachResponse, response_model_exclude_unset=True)
+async def get_agent_reach(
+    agent_id: str,
+    user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """What this agent can reach, as the caller sees it: named items the caller
+    could see themselves, a count (never names) for the rest, and the
+    connections that run with the owner's login. Owner, grantee or admin;
+    anyone else gets the same 404 as every other agent read."""
+    from app.services.agent_recipient_reach import build_recipient_reach
+
+    row = _load_agent(agent_id, user, conn, require_owner=False)
+    return build_recipient_reach(row, caller_id=user["id"], caller_is_admin=is_user_admin(user["id"], conn))
 
 
 @router.put("/{agent_id}")
@@ -1110,7 +1207,10 @@ async def update_agent(
             connections=supplied.get("connections"),
         )
 
-    return _serialize(agents_repo().get_by_id(agent_id), uid=user["id"], auth=build_auth_context(user, conn=conn))  # type: ignore[arg-type]
+    auth = build_auth_context(user, conn=conn)
+    out = _serialize(agents_repo().get_by_id(agent_id), uid=user["id"], auth=auth)  # type: ignore[arg-type]
+    _attach_sharing(out, user, auth)
+    return out
 
 
 @router.delete("/{agent_id}", status_code=204)
@@ -1124,6 +1224,9 @@ async def delete_agent(
         raise _err(400, "default_agent_undeletable", "the default agent cannot be deleted")
 
     agents_repo().soft_delete(agent_id)
+    from app.services.agent_share_notify import sync_owner_declines
+
+    sync_owner_declines(agent_id)
     # Revoke every PAT minted for this agent — a deleted agent must not
     # leave live credentials behind. Belt-and-suspenders, not the sole
     # guard: `soft_delete` and `revoke_for_agent` are two separate
@@ -1222,6 +1325,7 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     this route.
     """
     _unbind_agent_prompt(agent_id)
+    withdraw_pending_shares(ResourceType.AGENT.value, agent_id)
     webhook_count = len(agent_webhooks_repo().list_for_agent(agent_id))
     if webhook_count:
         agent_webhooks_repo().delete_for_agent(agent_id)
@@ -1529,7 +1633,14 @@ async def create_agent_token(
 # Memory management — inspect/approve/archive/delete (agent-api V1c Task 5)
 # ---------------------------------------------------------------------------
 
-_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "edit", "restore"})
+_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "edit", "restore", "suggest", "share", "unshare"})
+
+_SUGGEST_REFUSALS = {
+    "memory_not_pending": "Only a note waiting for your decision can be suggested for everyone",
+    "organization_scope_unavailable": "Suggesting a fact for everyone is not turned on on this instance",
+    "memory_rate_limited": "Too many suggestions in the last hour; try again later",
+    "invalid_organization_note": "Only a fact you stated yourself, not one that replaces another note, can be suggested for everyone",
+}
 
 
 class MemoryActionRequest(BaseModel):
@@ -1553,6 +1664,8 @@ class MemoryRow(BaseModel):
     origin: str | None = None
     reason: str | None = None
     replaces_id: str | None = None
+    written_by_user_id: str | None = None
+    shared_at: str | None = None
     flags: list[dict[str, Any]] = []
     in_budget: bool | None = None
 
@@ -1607,6 +1720,8 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
         "origin": row.get("origin"),
         "reason": row.get("reason"),
         "replaces_id": row.get("replaces_id"),
+        "written_by_user_id": row.get("written_by_user_id"),
+        "shared_at": str(row["shared_at"]) if row.get("shared_at") is not None else None,
         "flags": note_flags(row["content"]),
     }
     # Only meaningful for active rows — pending/archived memories never
@@ -1667,6 +1782,7 @@ async def create_agent_memory(
         source_session_id=None,
         status="active",
         origin="stated",
+        written_by_user_id=user["id"],
     )
     _audit(user["id"], "agent.memory.create", memory_id, {"agent_id": agent_id, "content_length": len(payload.content)})
     row = agent_memories_repo().get(memory_id)
@@ -1690,9 +1806,15 @@ async def update_agent_memory(
             "invalid_action",
             f"action must be one of {sorted(_MEMORY_ACTIONS)}, got '{payload.action}'",
         )
+    if target["status"] == "suggested":
+        raise _err(
+            409, "memory_suggested", "This note was suggested for everyone; it is no longer in your notebook"
+        )
 
-    if payload.content is not None and payload.action not in ("approve", "edit"):
-        raise _err(400, "content_not_allowed", "content can only be sent with the approve or edit action")
+    if payload.content is not None and payload.action not in ("approve", "edit", "suggest"):
+        raise _err(
+            400, "content_not_allowed", "content can only be sent with the approve, edit or suggest action"
+        )
     if payload.action == "edit" and payload.content is None:
         raise _err(400, "content_required", "The edit action needs the new text")
     if payload.action == "approve" and payload.content is not None and target["status"] != "pending":
@@ -1703,6 +1825,8 @@ async def update_agent_memory(
         raise _err(409, "memory_not_archived", "Only a removed note can be restored")
     if payload.content is not None:
         _refuse_note_text(payload.content)
+    if payload.action in ("share", "unshare") and not use_pg():
+        raise RequiresPostgresBackend("sharing an agent memory")
 
     if payload.action == "revert" and target["status"] != "active":
         raise _err(409, "memory_not_active", "Only an active note can be returned to a proposal")
@@ -1727,6 +1851,21 @@ async def update_agent_memory(
     elif payload.action == "restore":
         if not repo.restore(memory_id):
             raise _err(409, "memory_superseded", "A newer note replaced this one; edit that note instead")
+    elif payload.action in ("share", "unshare"):
+        repo.set_shared(memory_id, payload.action == "share")
+    elif payload.action == "suggest":
+        from app.api.agent_memory import current_memory_config
+
+        try:
+            signal = suggest_memory_note(
+                note=target, user_id=user["id"], content=payload.content, cfg=current_memory_config()
+            )
+        except SuggestRefused as exc:
+            raise _err(exc.status_code, exc.code, _SUGGEST_REFUSALS[exc.code]) from exc
+        audit_params["signal_id"] = signal["id"]
+        if payload.content is not None:
+            audit_params["edited"] = True
+            audit_params["content_length"] = len(payload.content)
     else:
         repo.archive(memory_id)
     _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)

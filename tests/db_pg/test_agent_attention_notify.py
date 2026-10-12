@@ -63,12 +63,13 @@ def test_the_first_failure_notifies_with_a_way_there(repos):
     assert _fail(runs, "r1", 1) is True
     [(user, payload)] = sent
     assert user == "u_owner"
-    assert payload["title"] == "Hourly freshness failed"
+    assert payload["title"] == "Hourly freshness"
+    assert payload["body"] == "Run failed: daily budget used up"
     assert payload["message"] == "The daily budget is used up."
     assert payload["url"] == "/agents/schedules?show=attention"
     assert payload["event_key"] == "agent_run:r1:attention"
     assert payload["target_type"] == "agent_schedule" and payload["target_id"] == "sch_1"
-    assert "body" not in payload
+    assert "The daily budget" not in payload["body"]
 
 
 def test_a_repeat_of_the_same_problem_does_not(repos):
@@ -112,3 +113,13 @@ def test_the_job_close_path_notifies(repos, monkeypatch):
 
     assert runs.get("r_job")["status"] == "failed"
     assert len(sent) == 1 and sent[0][1]["run_id"] == "r_job"
+
+
+def test_known_error_codes_read_as_plain_words_and_unknown_ones_are_never_shown():
+    from app.services.agent_attention_notify import FAILURE_REASONS, _inbox_body
+
+    assert _inbox_body({"status": "failed", "error_code": "turn_idle_timeout"}) == "Run failed: timed out"
+    assert _inbox_body({"status": "failed", "error_code": "budget_exhausted"}) == "Run failed: budget used up"
+    assert _inbox_body({"status": "failed", "error_code": "never_seen_before"}) == "Run failed"
+    assert _inbox_body({"status": "failed", "error_code": None}) == "Run failed"
+    assert all("_" not in reason for reason in FAILURE_REASONS.values())

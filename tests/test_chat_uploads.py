@@ -777,13 +777,21 @@ def test_delivery_warning_absent_for_chat_with_no_live_sandbox(client: TestClien
     this chat started" is not the same question as "is a sandbox live for it
     right now"."""
     from app.chat.config import ChatConfig
+    from app.chat.persistence import ChatRepository
     from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
+    from app.chat.types import Surface
+    from src.db import get_system_db
 
+    repo = ChatRepository(get_system_db())
+    chat = repo.create_session(user_email=TEST_USER["email"], surface=Surface.WEB)
+    repo.append_message(session_id=chat.id, role="user", content="hello")
+    repo.append_message(session_id=chat.id, role="assistant", content="hi")
+    client.app.state.chat_repo = repo
     client.app.state.chat_config = ChatConfig(provider="kai-agent")
     big = b"x" * (MAX_TURN_UPLOAD_BYTES + 1)
     resp = client.post(
         "/api/chat/uploads",
-        data={"kind": "data", "chat_id": "chat-teag213-idle-nobody-claimed-this"},
+        data={"kind": "data", "chat_id": chat.id},
         files={"file": ("big.csv", io.BytesIO(big), "text/csv")},
     )
     assert resp.status_code == 200, resp.text
@@ -1325,3 +1333,16 @@ def test_an_upload_that_was_not_recorded_answers_without_an_id(client: TestClien
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["upload_id"] is None
+
+
+@pytest.mark.parametrize("filename", ["data.txt", "data.json"])
+def test_sr_l03_register_refuses_non_tabular_extension(client: TestClient, data_dir: Path, filename: str) -> None:
+    resp = _post_register(client, filename, b"name,value\na,1\n", "text/plain")
+    assert resp.status_code == 422, resp.text
+    assert _uploaded_files(data_dir) == []
+
+
+def test_sr_l03_register_accepts_uppercase_csv(client: TestClient) -> None:
+    resp = _post_register(client, "DATA.CSV", b"name,value\na,1\n", "text/csv")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["table_name"] is not None

@@ -40,7 +40,7 @@ needs an interactive session token or a full-surface PAT — a
 ``surface='stack'`` PAT does NOT qualify there, because a memory notebook
 can hold free-text content, the most sensitive of the four read surfaces.
 Every other management subcommand (``create``, ``scope set``, ``token``,
-``delete``, ``memory approve/archive``, schedule create/update/delete) still
+``delete``, ``memory approve/archive/suggest``, schedule create/update/delete) still
 needs an interactive session token — the server 403s any PAT outright
 (`require_session_token`). ``ask`` works with either credential too; the CLI
 doesn't distinguish, it just sends whatever `agnes auth` currently holds and
@@ -1659,6 +1659,9 @@ def _print_memory(row: dict) -> None:
     typer.echo(f"status:     {row.get('status')}")
     if row.get("status") == "active":
         typer.echo(f"in_budget:  {_memory_in_budget_marker(row)}")
+    if row.get("written_by_user_id"):
+        typer.echo(f"written_by: {row.get('written_by_user_id')}")
+    typer.echo(f"shared:     {'yes' if row.get('shared_at') else 'no'}")
     typer.echo(f"content:    {row.get('content')}")
     typer.echo(f"created_at: {row.get('created_at')}")
 
@@ -1770,6 +1773,71 @@ def memory_archive(
         typer.echo(json.dumps(body, indent=2))
         return
     typer.echo(f"Memory {memory_id} archived (status={body.get('status')})")
+
+
+def _set_memory_shared(slug: str, memory_id: str, action: str, as_json: bool) -> None:
+    row = _resolve_agent(slug)
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": action})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    verdict = "now reaches everyone who runs the agent" if body.get("shared_at") else "reaches only you and its writer"
+    typer.echo(f"Memory {memory_id} {verdict}")
+
+
+@memory_app.command("share")
+def memory_share(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Share a note with everyone the agent is shared with.
+
+    Without this, a colleague who runs a shared agent sees only the notes their
+    own runs wrote. Needs an interactive (web) sign-in and a Postgres-backed instance.
+    """
+    _set_memory_shared(slug, memory_id, "share", as_json)
+
+
+@memory_app.command("unshare")
+def memory_unshare(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Stop sharing a note: it reaches only you and the person whose run wrote it.
+
+    Needs an interactive (web) sign-in and a Postgres-backed instance.
+    """
+    _set_memory_shared(slug, memory_id, "unshare", as_json)
+
+
+@memory_app.command("suggest")
+def memory_suggest(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    content: str | None = typer.Option(None, "--content", help="Suggest this text instead of the note's"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Suggest a pending note to everyone: it is queued for a reviewer and leaves the owner's notebook.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    row = _resolve_agent(slug)
+    payload: dict[str, str] = {"action": "suggest"}
+    if content is not None:
+        payload["content"] = content
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} suggested for everyone (queued for review)")
 
 
 @memory_app.command("add")

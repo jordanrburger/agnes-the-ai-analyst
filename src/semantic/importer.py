@@ -59,6 +59,7 @@ from typing import Any, Dict, List, Optional
 from src.repositories import semantic_model_repo
 from src.semantic.projection import ProjectionReport, _model_key, project_document
 from src.semantic.document_validation import validate_document
+from src.semantic.scope_projection import effective_scope_documents, orphan_pruned
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +184,7 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
 
     keep_slugs: List[str] = []
     valid_documents: List[Dict[str, Any]] = []
+    valid_model_ids: List[str] = []
     seen_slugs: set[str] = set()
 
     for text in documents:
@@ -238,6 +240,7 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
 
         if status == "valid":
             valid_documents.append(document_json)  # type: ignore[arg-type]
+            valid_model_ids.append("/".join([src_name, src_ref or "_", slug_key]))
 
         if existing is not None and existing.get("content_hash") == content_hash:
             if status == "valid":
@@ -291,8 +294,12 @@ def import_documents(source: dict, documents: List[str]) -> ImportReport:
     else:
         report.models_pruned = repo.delete_missing(source=src_name, source_ref=src_ref, keep_slugs=keep_slugs)
 
+    if not report.invalid:
+        orphan_pruned(src_name, src_ref)
+
     if valid_documents:
-        merged = {"semantic_model": [m for doc in valid_documents for m in (doc.get("semantic_model") or [])]}
+        projected = effective_scope_documents(list(zip(valid_model_ids, valid_documents)), reconcile=True)
+        merged = {"semantic_model": [m for doc in projected for m in (doc.get("semantic_model") or [])]}
         report.projection = project_document(
             merged,
             source=src_name,

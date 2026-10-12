@@ -101,45 +101,18 @@ def test_assert_pg_only_exemptions_fail_clean_accepts_typed_501():
     assert_pg_only_exemptions_fail_clean(client, "tok", {"GET /b": "widgets repo is PG-only"})
 
 
-def test_assert_pg_only_exemptions_fail_clean_rejects_plain_4xx():
-    """Negative control: a route exempted for the wrong reason — it merely
-    404s (e.g. an auth/routing rejection that fires before the PG-only repo
-    is ever reached) — must NOT pass just because 404 is "an error status".
-    Only the specific typed 501 shape is accepted."""
-    client = _FakeClient({"GET /b": _FakeResponse(404, {"detail": "not found"})})
-    with pytest.raises(AssertionError, match="did not fail clean"):
-        assert_pg_only_exemptions_fail_clean(client, "tok", {"GET /b": "widgets repo is PG-only"})
-
-
-def test_meta_assert_pg_only_exemptions_fail_clean_rejects_501_with_wrong_body():
-    """A 501 that is not actually the RequiresPostgresBackend translation
-    (some unrelated "not implemented" path) must still be rejected — status
-    alone is not sufficient."""
-    client = _FakeClient({"GET /b": _FakeResponse(501, {"error": "something_else"})})
-    with pytest.raises(AssertionError, match="did not fail clean"):
-        assert_pg_only_exemptions_fail_clean(client, "tok", {"GET /b": "widgets repo is PG-only"})
-
-
-def test_meta_assert_pg_only_exemptions_fail_clean_rejects_501_with_no_json_body():
-    client = _FakeClient({"GET /b": _FakeResponse(501, None, text="Not Implemented")})
-    with pytest.raises(AssertionError, match="did not fail clean"):
-        assert_pg_only_exemptions_fail_clean(client, "tok", {"GET /b": "widgets repo is PG-only"})
-
-
-def test_meta_assert_pg_only_exemptions_fail_clean_flags_a_raw_500():
-    """The exemption mechanism must not let a real backend-split crash hide
-    behind the exempt list — a raw 500 on the exempted route must still fail
-    the check."""
-    client = _FakeClient({"GET /b": _FakeResponse(500, None, text="Internal Server Error")})
-    with pytest.raises(AssertionError, match="did not fail clean"):
-        assert_pg_only_exemptions_fail_clean(client, "tok", {"GET /b": "widgets repo is PG-only"})
-
-
-def test_meta_assert_pg_only_exemptions_fail_clean_flags_a_2xx():
-    """A PG-only route that somehow returns 200 on DuckDB (no
-    RequiresPostgresBackend was ever raised — the exemption is unjustified)
-    must also be flagged, not just an outright crash."""
-    client = _FakeClient({"GET /b": _FakeResponse(200, {"ok": True})})
+@pytest.mark.parametrize(
+    "response",
+    [
+        pytest.param(_FakeResponse(404, {"detail": "not found"}), id="plain_404"),
+        pytest.param(_FakeResponse(501, {"error": "something_else"}), id="501_wrong_body"),
+        pytest.param(_FakeResponse(501, None, text="Not Implemented"), id="501_no_json"),
+        pytest.param(_FakeResponse(500, None, text="Internal Server Error"), id="raw_500"),
+        pytest.param(_FakeResponse(200, {"ok": True}), id="2xx"),
+    ],
+)
+def test_fail_clean_check_rejects(response):
+    client = _FakeClient({"GET /b": response})
     with pytest.raises(AssertionError, match="did not fail clean"):
         assert_pg_only_exemptions_fail_clean(client, "tok", {"GET /b": "widgets repo is PG-only"})
 

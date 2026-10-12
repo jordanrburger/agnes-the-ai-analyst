@@ -220,6 +220,16 @@ class TestStackAdd:
         assert "Access denied" in result.output
         assert "admin" in result.output.lower()
 
+    def test_add_unknown_reference_surfaces_hint(self):
+        with patch(
+            "cli.commands.stack.api_post",
+            return_value=_resp(404, {"detail": "no_such_resource"}),
+        ):
+            result = runner.invoke(app, ["stack", "add", "data_package", "nope"])
+        assert result.exit_code == 1
+        assert "nope" in result.output
+        assert "Access denied" not in result.output
+
     def test_add_plugin_rejected(self):
         result = runner.invoke(app, ["stack", "add", "plugin", "p1"])
         assert result.exit_code == 2

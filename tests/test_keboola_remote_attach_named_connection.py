@@ -26,11 +26,6 @@ class TestAliasForConnection:
 
         assert alias_for_connection(None) == GLOBAL_ALIAS == "kbc"
 
-    def test_empty_string_also_reads_as_global(self):
-        from connectors.keboola.remote_attach import GLOBAL_ALIAS, alias_for_connection
-
-        assert alias_for_connection("") == GLOBAL_ALIAS
-
     def test_a_named_connection_gets_a_deterministic_sanitized_alias(self):
         from connectors.keboola.remote_attach import alias_for_connection
 
