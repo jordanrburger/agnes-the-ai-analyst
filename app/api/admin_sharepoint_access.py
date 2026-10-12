@@ -20,6 +20,18 @@ router = APIRouter(
 )
 
 
+_FRESHNESS_FIELDS = (
+    "requested_gen",
+    "completed_gen",
+    "content_completed_gen",
+    "acl_read_at",
+    "content_synced_at",
+    "content_read_at",
+    "acl_gap_since",
+    "reconciled_at",
+)
+
+
 def _fresh(ts: datetime | None, max_age: timedelta) -> bool:
     return ts is not None and datetime.now(UTC) - ts <= max_age
 
@@ -32,7 +44,7 @@ async def connection_access_status(connection_id: str, _user: dict = Depends(req
     from connectors.sharepoint.drive_paths import connection_collection_ids
     from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
     from connectors.sharepoint.subscriptions import subscription_state
-    from src.repositories import sharepoint_acl_repo, sharepoint_memberships_repo
+    from src.repositories import sharepoint_acl_repo, sharepoint_drive_sync_repo, sharepoint_memberships_repo
     from src.sharepoint_access.origin import classification_pending
     from src.sharepoint_access.settings import access_settings
 
@@ -44,9 +56,12 @@ async def connection_access_status(connection_id: str, _user: dict = Depends(req
     members = sharepoint_memberships_repo()
     acl_counts = acl.acl_counts(connection_id)
     bindings = acl.binding_counts(connection_id)
+    managed = {m["drive_id"]: m for m in sharepoint_drive_sync_repo().managed_drives(connection_id)}
     drives = [
         {
             **d,
+            **{k: managed.get(d["drive_id"], {}).get(k) for k in _FRESHNESS_FIELDS},
+            "managed": d["drive_id"] in managed,
             "fresh": d["delta_status"] == "ok" and _fresh(d["delta_synced_at"], max_age),
             "acl_sets": acl_counts.get(d["drive_id"], {}),
             "bindings": bindings.get(d["drive_id"], {"verified": 0, "unverified": 0}),

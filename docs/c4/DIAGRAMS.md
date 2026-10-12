@@ -1284,7 +1284,7 @@ flowchart LR
   e_apiKnowledgeApi -->|"memory_items with their usage and dismissals, proposals…"| e_appState
   e_apiCollectionsApi -->|"Ingests uploads when the process holds the worker role [in-process]"| e_apiCollectionsIngest
   e_apiCollectionsApi -->|"Upload type allowlists [in-process]"| e_gwFileIntake
-  e_apiCollectionsApi -->|"Queues collections-purge, corpus-extraction and facts jobs [job queue]"| e_wkRuntime
+  e_apiCollectionsApi -->|"Queues collections-purge, corpus-extraction, facts and, for a walked drive…"| e_wkRuntime
   e_apiCollectionsApi -->|"Ontology drafting [in-process]"| e_wkLlmClient
   e_apiCollectionsApi -->|"Site and drive listing; change subscriptions [Microsoft Graph]"| e_sharepoint
   e_apiCollectionsApi -->|"Purges and rebuilds derived tables when the process holds the worker role…"| e_analytics
@@ -2470,6 +2470,7 @@ flowchart LR
   e_wkMirror["Object store and distribution mirror<br/>[Component in role: worker: Python, S3]"]
   e_wkCrawler["SharePoint crawler<br/>[Component in role: worker: Python, Microsoft Graph]"]
   e_wkSpPermissions["SharePoint permission store<br/>[Component in role: worker: Python, Microsoft Graph, SharePoint REST]"]
+  e_wkSpFreshness["SharePoint freshness<br/>[Component in role: worker: Python, Microsoft Graph]"]
   e_wkFacts["Fact extraction<br/>[Component in role: worker: Python, LLM]"]
   e_wkLlmClient["LLM extraction client<br/>[Component in role: worker: Python]"]
   e_wkMemoryCapture["Corporate memory capture<br/>[Component in role: worker: Python, LLM]"]
@@ -2493,7 +2494,7 @@ flowchart LR
   e_apiAppFactory -->|"Starts the worker loop when the worker role is enabled [in-process]"| e_wkRuntime
   e_apiManifest -->|"Queues data-refresh [job queue]"| e_wkRuntime
   e_apiJiraConnector -->|"Queues a deduplicated jira-refresh [job queue]"| e_wkRuntime
-  e_apiCollectionsApi -->|"Queues collections-purge, corpus-extraction and facts jobs [job queue]"| e_wkRuntime
+  e_apiCollectionsApi -->|"Queues collections-purge, corpus-extraction, facts and, for a walked drive…"| e_wkRuntime
   e_apiArtifactsService -->|"Owner change webhooks [job queue]"| e_wkDeliveries
   e_apiArtifactsSharing -->|"Watch digests and relays [job queue]"| e_wkDeliveries
   e_apiArtifactsSharing -->|"Sends grant and access-request notices to linked Telegram or Slack; delivers a…"| e_wkDeliveries
@@ -2550,12 +2551,13 @@ flowchart LR
   e_wkDeliveries -->|"Watch merge rules and share_notify email and chat sends [in-process]"| e_apiArtifactsSharing
   e_wkOrchestrator -->|"Queues analytics-rebuild when the BigQuery attach URL drifts [job queue]"| e_wkRuntime
   e_wkRuntime -->|"sp-acl-walk, sp-membership-refresh [in-process]"| e_wkSpPermissions
+  e_wkRuntime -->|"sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile…"| e_wkSpFreshness
   e_wkArtifactsJobs -->|"Pinned-IP transport for the telemetry export [in-process]"| e_wkDeliveries
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_apiAppFactory,e_apiTelemetry,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiInstanceAdmin,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkDeliveries,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkArtifactsJobs component
+  class e_apiAppFactory,e_apiTelemetry,e_apiManifest,e_apiJiraConnector,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiSharepointAccess,e_apiArtifactsService,e_apiArtifactsSharing,e_apiArtifactsLiveData,e_apiInstanceAdmin,e_apiNotify,e_apiWalletApi,e_apiWalletPayments,e_apiWalletAccess,e_apiVoice,e_gwAgentSessions,e_gwChatManager,e_gwAgentRuns,e_wkRuntime,e_wkProductJobs,e_wkDeliveries,e_wkOrchestrator,e_wkMirror,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkMemoryChecks,e_wkSessionAnalysis,e_wkSessionCollector,e_wkKnowledgePackaging,e_wkMarketplaceSync,e_wkArtifactsJobs component
   class e_appState datastore
   class e_slack,e_telegram,e_smtpRelay,e_webhookReceivers,e_evmChain,e_x402Network external
   class e_coordination infra
@@ -2741,6 +2743,7 @@ flowchart LR
       subgraph b3["Document path"]
         e_wkCrawler["SharePoint crawler<br/>[Component: Python, Microsoft Graph]"]
         e_wkSpPermissions["SharePoint permission store<br/>[Component: Python, Microsoft Graph, SharePoint REST]"]
+        e_wkSpFreshness["SharePoint freshness<br/>[Component: Python, Microsoft Graph]"]
         e_wkConvert["Document conversion<br/>[Component: Python]"]
         e_wkAnonymize["Anonymization<br/>[Component: Python]"]
         e_wkFacts["Fact extraction<br/>[Component: Python, LLM]"]
@@ -2768,6 +2771,11 @@ flowchart LR
   e_wkSpPermissions -->|"Drive listing, item permissions, site groups and role definitions [Microsoft…"| e_sharepoint
   e_wkSpPermissions -->|"App-only tokens; users' transitive groups, owned groups and account state…"| e_entra
   e_wkSpPermissions -->|"ACL Sets, ACL Bindings, drive leases and Membership Snapshots [SQL]"| e_appState
+  e_wkRuntime -->|"sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile…"| e_wkSpFreshness
+  e_wkSpFreshness -->|"Drive delta, item permissions and change subscriptions [Microsoft Graph]"| e_sharepoint
+  e_wkSpFreshness -->|"Permission reads, mapper and the fenced commit of ACL Sets and ACL Bindings…"| e_wkSpPermissions
+  e_wkSpFreshness -->|"Corpus ingest and purge of changed content, Graph transport [in-process]"| e_wkCrawler
+  e_wkSpFreshness -->|"Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and…"| e_appState
   e_wkCrawler -->|"App-only token with certificate credentials [HTTPS]"| e_entra
   e_wkCrawler -->|"Converts each file to markdown [in-process]"| e_wkConvert
   e_wkCrawler -->|"Anonymizes markdown before ingest [in-process]"| e_wkAnonymize
@@ -2808,7 +2816,7 @@ flowchart LR
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
-  class e_apiEgressSafety,e_apiAudit,e_apiGrants,e_apiPolicies,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiBuilders,e_apiArtifactsService,e_apiStore,e_apiUsage,e_apiSessionPipeline,e_apiLlmObservability,e_apiWalletPayments,e_gwFileIntake,e_wkRuntime,e_wkProductJobs,e_wkCrawler,e_wkSpPermissions,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_cliAdminData component
+  class e_apiEgressSafety,e_apiAudit,e_apiGrants,e_apiPolicies,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiBuilders,e_apiArtifactsService,e_apiStore,e_apiUsage,e_apiSessionPipeline,e_apiLlmObservability,e_apiWalletPayments,e_gwFileIntake,e_wkRuntime,e_wkProductJobs,e_wkCrawler,e_wkSpPermissions,e_wkSpFreshness,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_cliAdminData component
   class e_appState,e_stateDisk datastore
   class e_sharepoint,e_entra,e_anthropic,e_vertex,e_openaiCompat external
 ```

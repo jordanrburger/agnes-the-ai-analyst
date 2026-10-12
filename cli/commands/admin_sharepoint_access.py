@@ -49,6 +49,15 @@ def access_status(
             f"partial {sets.get('partial', 0)} · files bound {drive['bindings'].get('verified', 0)}, "
             f"unverified {drive['bindings'].get('unverified', 0)} · {stats.get('seconds', '-')} s"
         )
+        if drive.get("managed"):
+            typer.echo(
+                f"  generation requested {drive.get('requested_gen')}, permissions {drive.get('completed_gen')}, "
+                f"content {drive.get('content_completed_gen')} · permissions read {drive.get('acl_read_at') or 'never'}, "
+                f"content synced {drive.get('content_synced_at') or 'never'}, "
+                f"content read {drive.get('content_read_at') or 'never'} · "
+                f"permission gap since {drive.get('acl_gap_since') or 'none'}, "
+                f"reconciled {drive.get('reconciled_at') or 'never'}"
+            )
         if drive.get("walk_error"):
             typer.echo(f"  last error: {drive['walk_error']}")
     entries = body.get("entries") or {}

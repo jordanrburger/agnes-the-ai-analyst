@@ -483,14 +483,56 @@ It also counts:
   no SharePoint source id, which a walk cannot find. They stay hidden once
   the `document` read model is on.
 
+**How changes arrive.** Once a library's first walk has completed,
+{{ brand }} keeps it current without another walk. SharePoint tells
+{{ brand }} about every change in the library (content and permissions)
+through a change notification, and {{ brand }} reads what changed and
+applies it within minutes: a changed permission updates the ACL Sets and
+ACL Bindings, a changed document updates its text. A check every 5 minutes
+is the backstop: it reads the changes of any library whose notification did
+not arrive, so a lost notification, or a notification subscription that has
+lapsed, delays a change by about 5 minutes instead of losing it. Every
+library is also reconciled in full every
+`sharepoint.access.reconcile_interval_hours`, which catches what no change
+list reports, such as a change in a Microsoft 365 or Entra group's members.
+At the first walk, {{ brand }} recreates the connection's notification
+subscriptions once so that they include permission changes, and moves the
+connection's webhook secret into the vault: rotating it afterwards no longer
+shows the new value, and `agnes admin sharepoint webhook-secret status`
+shows only whether it is set.
+
+**When Microsoft forgets the position.** If Microsoft answers that
+{{ brand }}'s place in a library's change list is gone (for example after a
+change to the library's own settings), {{ brand }} re-reads the permissions
+of every ACL Set it knows right away and starts a permission re-walk of the
+library in the background. Content changes keep arriving while the re-walk
+runs; a permission change that only the re-walk can find waits for it, so for
+a large library it can take as long as the first walk.
+
+**When Microsoft cannot reach the instance.** Change notifications need
+Microsoft to reach the instance's public address. An instance Microsoft
+cannot reach (for example one on a private network) gets no notifications and
+runs on the 5-minute backstop and the reconcile; its permissions are never
+older than the reconcile interval, and the backstop keeps content current.
+
+**Refreshing by hand.** *Refresh permissions now* on the connection's card
+re-reads the permissions of every ACL Set of every walked library at once
+(`agnes admin sharepoint access acl-refresh <connection>`). *Document
+permissions* also shows, per walked library, the change generation
+requested and applied, when permissions and content were last read, the
+time since which a permission read has been failing, and the last reconcile.
+
 **Settings** (under Privacy in [Server config](/admin/server-config)):
 `sharepoint.access.rate_limit_ru_per_minute` (default 1,000) caps how much
 of the tenant's Microsoft Graph budget {{ brand }} uses per minute, and is
 lowered automatically for a while after Microsoft answers "too many
 requests" — across every process only when the instance runs Redis
 coordination, otherwise per process; `refresh_interval_hours` (default 2)
-is how often a snapshot is renewed; `max_age_hours` (default 24) is how old
-permission data may be before it counts as stale.
+is how often a snapshot and the permissions of the known ACL Sets are
+renewed; `reconcile_interval_hours` (default 3) is how often a full
+reconcile runs; `max_age_hours` (default 24) is how old permission data may
+be before it counts as stale. A save is refused when
+`refresh_interval_hours` plus 20 % jitter is not less than `max_age_hours`.
 
 **Relinking a Microsoft identity.** A person's account is linked to one
 Microsoft identity at their first SSO sign-in. A sign-in to the same account

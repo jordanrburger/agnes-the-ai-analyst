@@ -192,7 +192,7 @@ apiKnowledgeApi -> appState "memory_items with their usage and dismissals, propo
 
 apiCollectionsApi -> apiCollectionsIngest "Ingests uploads when the process holds the worker role" "in-process"
 apiCollectionsApi -> gwFileIntake "Upload type allowlists" "in-process"
-apiCollectionsApi -> wkRuntime "Queues collections-purge, corpus-extraction and facts jobs" "job queue"
+apiCollectionsApi -> wkRuntime "Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs" "job queue"
 apiCollectionsApi -> wkLlmClient "Ontology drafting" "in-process"
 apiCollectionsApi -> sharepoint "Site and drive listing; change subscriptions" "Microsoft Graph"
 apiCollectionsApi -> analytics "Purges and rebuilds derived tables when the process holds the worker role" "DuckDB"

@@ -25,6 +25,7 @@ _SYNC_COLUMNS = (
     "acl_cursor",
     "content_cursor",
     "acl_read_at",
+    "content_synced_at",
     "content_read_at",
     "acl_gap_since",
     "reconciled_at",

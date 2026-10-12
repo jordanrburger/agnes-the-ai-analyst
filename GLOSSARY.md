@@ -255,6 +255,10 @@ _Avoid_: Binding (unqualified, it also means a person's linked Entra identity), 
 One full listing of a SharePoint library that finds every folder and file with its own permissions, reads their ACL Sets and links every held Document to its ACL Set. An admin starts it.
 _Avoid_: ACL sync, crawl (a crawl reads content), sweep
 
+**Permission Refresh**:
+A re-read of the permissions of the ACL Sets already known for a SharePoint library, without listing the library again. It runs on its own schedule and when SharePoint reports a change, and an admin can start it.
+_Avoid_: ACL sync, permission sync, re-walk (a Permission Walk lists the whole library)
+
 **Membership Snapshot**:
 The last complete copy of what a person is a member of for SharePoint access: their Entra groups, the Microsoft 365 groups they own and whether their account is enabled, kept per person, plus the members of each SharePoint site group, kept per group. A failed refresh keeps the last complete copy.
 _Avoid_: Group sync (that is the sign-in group sync), membership cache

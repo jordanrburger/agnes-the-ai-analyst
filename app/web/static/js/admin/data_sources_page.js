@@ -1294,6 +1294,7 @@ function _spAccessPanelHtml(row) {
     <button type="button" class="btn btn-secondary" onclick="spAclSyncNow('${row.id}')">Sync now</button>
     <button type="button" class="btn btn-secondary" onclick="toggleSpMapGroupsForm('${row.id}')">Map site groups&hellip;</button>
     <button type="button" class="btn btn-secondary" onclick="spAccessWalk('${row.id}')">Read permissions now</button>
+    <button type="button" class="btn btn-secondary" onclick="spAclRefresh('${row.id}')">Refresh permissions now</button>
     <button type="button" class="btn btn-secondary" onclick="spConsentCheck('${row.id}')">Check consent</button>`;
   const body = `
   <div class="ds-src__fact" id="ds-sp-acl-${row.id}">
@@ -1374,6 +1375,10 @@ function spAccessWalk(connId) {
   return _spSimplePost(connId, "/access/walk", "Permission walk queued.");
 }
 
+function spAclRefresh(connId) {
+  return _spSimplePost(connId, "/access/acl-refresh", "Permission refresh queued.");
+}
+
 const _num = (v) => _esc(String(v ?? 0));
 
 function _spCountsText(obj) {
@@ -1388,7 +1393,10 @@ function _spDocPermissionsHtml(body) {
       const b = d.bindings || {};
       const stats = d.walk_stats || {};
       const err = d.walk_error ? `<br><span style="color:var(--ds-accent-danger-ink)">${_esc(d.walk_error)}</span>` : "";
-      return `<li><b>${_esc(d.drive_id)}</b>: walk ${_esc(d.walk_state)}${d.delta_synced_at ? `, last ${_esc(String(d.delta_synced_at))}` : ""}${d.fresh ? "" : " (not fresh)"} · ACL Sets ok ${_num(sets.ok)}, partial ${_num(sets.partial)}, last read failed ${_num(sets.last_read_failed)} · files bound ${_num(b.verified)}, unverified ${_num(b.unverified)}${stats.seconds ? ` · ${_num(stats.seconds)} s` : ""}${err}</li>`;
+      const fresh = d.managed
+        ? `<br>generation requested ${_num(d.requested_gen)}, permissions ${_num(d.completed_gen)}, content ${_num(d.content_completed_gen)} · permissions read ${_esc(String(d.acl_read_at ?? "never"))}, content synced ${_esc(String(d.content_synced_at ?? "never"))}, content read ${_esc(String(d.content_read_at ?? "never"))} · permission gap since ${_esc(String(d.acl_gap_since ?? "none"))}, reconciled ${_esc(String(d.reconciled_at ?? "never"))}`
+        : "";
+      return `<li><b>${_esc(d.drive_id)}</b>: walk ${_esc(d.walk_state)}${d.delta_synced_at ? `, last ${_esc(String(d.delta_synced_at))}` : ""}${d.fresh ? "" : " (not fresh)"} · ACL Sets ok ${_num(sets.ok)}, partial ${_num(sets.partial)}, last read failed ${_num(sets.last_read_failed)} · files bound ${_num(b.verified)}, unverified ${_num(b.unverified)}${stats.seconds ? ` · ${_num(stats.seconds)} s` : ""}${fresh}${err}</li>`;
     })
     .join("");
   const e = body.entries || {};
