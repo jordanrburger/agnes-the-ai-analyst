@@ -27,7 +27,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.shared.exceptions import MCPError
 from mcp.shared.inbound import validate_mcp_param_headers
-from mcp.types import CallToolResult, ListToolsResult, TextContent, ToolAnnotations
+from mcp.types import CallToolResult, ListToolsResult, ToolAnnotations
 from mcp.types import Tool as MCPTool
 
 from app.api.mcp_policy import (
@@ -39,6 +39,7 @@ from app.api.mcp_policy import (
 )
 from connectors.mcp.client import PerUserCredentialUnavailable, call_tool_async, exc_summary
 from src.mcp_tool_shape import passthrough_schema_problem
+from src.mcp_tooling import passthrough_tool_result
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -236,7 +237,7 @@ async def _forward_with_gates(
     caller_agent_id: Optional[str] = None,
     row: Optional[Dict[str, Any]] = None,
     headers: Any = None,
-) -> str:
+) -> CallToolResult:
     call = await asyncio.to_thread(
         _authorize_call,
         source=source,
@@ -278,12 +279,12 @@ async def _forward_with_gates(
                 scrubbed=error_scrubbed,
             )
         )
-    text = result.text
+    text, data = result.text, result.data
     if call.pii_fields:
         from app.api.mcp_policy import redact_response
 
-        text, _ = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
-    return text
+        text, data = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
+    return passthrough_tool_result(text, data)
 
 
 def passthrough_annotations(mutating: Any) -> ToolAnnotations:
@@ -597,7 +598,7 @@ def install_passthrough(
         name: str, row: Dict[str, Any], arguments: Dict[str, Any], context: Any
     ) -> CallToolResult:
         try:
-            text = await _forward_with_gates(
+            return await _forward_with_gates(
                 arguments=arguments,
                 caller=_caller(),
                 tool_id=row["tool_id"],
@@ -611,7 +612,6 @@ def install_passthrough(
             raise ToolError(str(exc)) from exc
         except Exception as exc:
             raise UnexpectedToolError(f"Error executing tool {name}") from exc
-        return CallToolResult(content=[TextContent(type="text", text=text)])
 
     async def _call_tool(name: str, arguments: Dict[str, Any], context: Any = None) -> Any:
         if _is_foundation(name):

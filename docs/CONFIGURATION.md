@@ -347,6 +347,40 @@ proportional to its length, so it has its own, lower cap:
 request, so a change in `/admin/server-config` applies without a restart. A
 non-positive or non-numeric value falls back to the default.
 
+### CLAUDE.local.md uploads
+
+`upload.local_md_max_bytes` defaults to 1048576 (1 MiB), in UTF-8 bytes.
+The server and the CLI read it for each upload run; it is editable in
+`/admin/server-config` without a restart. Admin saves require a positive
+integer, excluding booleans; `null` restores the default. Invalid manually
+edited values use the default. `agnes push` skips oversized notes with a warning while
+continuing other uploads. The server refuses oversized notes with
+`422 local_md_too_large` before replacing the existing file. Global HTTP-body
+admission and JSON-parsing limits are separate work.
+
+The CLI bounds the original file before redacting tokens. When the health
+probe cannot read the live limit, the CLI uses 1 MiB for that run and may
+skip a file the server would accept; retry once the health probe recovers.
+Dry-run reports the same size-based skip.
+
+### SQL execution time
+
+`query.timeout_s` limits execution of queries sent to `POST /api/query`.
+The default is 600 seconds. Admins change it in `/admin/server-config`;
+each request reads the current value without a restart. Invalid or
+non-positive values use the default. Interrupted DuckDB statements return
+`400` with `Query error: query timed out`. Internal queries use the same
+limit; direct BigQuery and Databricks calls receive the remaining budget
+and retain any shorter engine limit. BigQuery extension interruption is
+best effort; its configured job timeout remains the backstop.
+
+The execution timer starts after preparation. Catalog routing, BigQuery
+dry runs and copying internal-table rows are not cancellable by this timer.
+
+This does not cap the number of queries executing at once. Aggregate query
+admission is a separate follow-up. Artifact live-data queries retain their
+own deadline.
+
 ### Audit trail
 
 See [`observability.md`](observability.md) for the full audit/activity-trail
@@ -462,6 +496,7 @@ full reference.
 | Memory check budget, USD per UTC day | `corporate_memory_v2.check_daily_budget_usd` | `5.0` (clamped `0`-`1000`) | `get_memory_config()` |
 | Runs per arm of a memory check | `corporate_memory_v2.check_runs_per_arm` | `3` (clamped `1`-`10`) | `get_memory_config()` |
 | Pass-rate lift a proposal must show | `corporate_memory_v2.check_margin` | `0.5` (clamped `0.1`-`1.0`) | `get_memory_config()` |
+| Memory-check attempts of one proposal run at once | `corporate_memory_v2.check_parallel_attempts` | `4` (clamped `1`-`16`) | `get_memory_config()`; the check runner's chat concurrency cap is raised to it |
 | Apply an upstream-approved note without a person | `corporate_memory_v2.trust_upstream_approval` | `false` | `get_memory_config()` |
 
 Off by default. Setting `enabled: true` has session analysis record what
@@ -786,3 +821,8 @@ Three URL variables with distinct jobs:
 - [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) — flea-market guardrail pipeline.
 - `infra/modules/customer-instance/variables.tf` — Terraform knobs the upstream
   module exposes (incl. `home_route`).
+
+
+### Chat message length
+
+`chat.max_message_chars` is a positive integer with a default of `100000`. The shared sender gate and agent request validators read it on every call. It is editable in `/admin/server-config` and applies without restarting any process. Invalid or non-positive values fall back to the default. This is a character limit, not a byte limit. Large documents should use file uploads.

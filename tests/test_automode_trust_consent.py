@@ -207,6 +207,13 @@ class TestConsent:
         assert result.exit_code == 0, result.output
         assert not _declared(init_env["settings"])
 
+    def test_yes_flag_takes_the_default_without_asking(self, init_env, monkeypatch):
+        monkeypatch.setattr("cli.commands.init._stdin_is_interactive", lambda: True)
+        monkeypatch.setattr("typer.confirm", lambda *a, **k: pytest.fail("asked despite --yes"))
+        result = _run_init(init_env["workspace"], "--yes")
+        assert result.exit_code == 0, result.output
+        assert not _declared(init_env["settings"])
+
     def test_interactive_yes_declares(self, init_env, monkeypatch):
         monkeypatch.setattr("cli.commands.init._stdin_is_interactive", lambda: True)
         monkeypatch.setattr("typer.confirm", lambda *a, **k: True)

@@ -22066,6 +22066,21 @@
             ],
             "title": "Description"
           },
+          "font_links": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.",
+            "title": "Font Links"
+          },
           "forked_from": {
             "anyOf": [
               {
@@ -22159,6 +22174,31 @@
               }
             ],
             "title": "Slug"
+          },
+          "swatches": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The head version's role values (colours, font stacks, radius, chart palette); absent when there is no version or its bundle cannot be read.",
+            "title": "Swatches"
           },
           "updated_at": {
             "anyOf": [
@@ -22263,6 +22303,21 @@
             ],
             "title": "Description"
           },
+          "font_links": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.",
+            "title": "Font Links"
+          },
           "forked_from": {
             "anyOf": [
               {
@@ -22356,6 +22411,31 @@
               }
             ],
             "title": "Slug"
+          },
+          "swatches": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The head version's role values (colours, font stacks, radius, chart palette); absent when there is no version or its bundle cannot be read.",
+            "title": "Swatches"
           },
           "updated_at": {
             "anyOf": [
@@ -35590,6 +35670,17 @@
             ],
             "title": "Replaces Id"
           },
+          "shared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared At"
+          },
           "source_session_id": {
             "anyOf": [
               {
@@ -35604,6 +35695,17 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "written_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Written By User Id"
           }
         },
         "required": [
@@ -60784,7 +60886,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.1"
+    "version": "1.5.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -106144,10 +106246,13 @@
         "operationId": "search_collections_api_collections_search_get",
         "parameters": [
           {
+            "description": "Search query, at most 2,000 characters",
             "in": "query",
             "name": "q",
             "required": true,
             "schema": {
+              "description": "Search query, at most 2,000 characters",
+              "maxLength": 2000,
               "title": "Q",
               "type": "string"
             }
@@ -108128,7 +108233,7 @@
         ]
       },
       "patch": {
-        "description": "Update an app's description, data identity, and/or declared data\npackages \u2014 owner or Admin.\n\n**description** (hosted or linked): for a **linked** app the stored\n``description`` is refreshed by the ingest sync, and this writes an\noverride the sync won't clobber. For a **hosted** app there is no sync,\nso the same column simply holds its current description: ``POST\n/api/data-apps`` seeds one at create time and this is the only way to\nchange it afterwards. One column serves both because every data-app\nreader already resolves through ``effective_description``\n(``description_override or description``).\n\n**data_identity** (hosted, non-draft only): ``'owner'`` (default \u2014 the\napp reads data with its owner's grants, \"sharing is publication\") or\n``'viewer'`` (the proxy hands the container a per-request viewer token\nand reads are authorized as ``owner \u2229 viewer``, row policies bound to\nthe viewer \u2014 ``app/auth/data_app_viewer.py``). The owner may flip it\nthemselves. Postgres-backed instances only: the column is PG-only (A3),\nso on DuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501 before\nanything else is touched. A reachable app is redeployed synchronously\n(see ``_redeploy_for_data_identity_locked``); the response carries the outcome\nunder ``redeploy``. Drafts stay ``owner`` (400 ``draft_has_no_data_\nidentity``); linked apps have no container (400, after authz so the\ndistinct code never leaks an app's kind to a caller who'd get 403).\n\n**data_package_ids** (**linked and external-hosted apps only**, issue\n#2554): an **internal-hosted** app sources this declarative claim from\nits own repo's ``agnes-config/tables.json`` at deploy time\n(``src.data_apps.tables_service.apply_tables_file``) \u2014 this write path\nexists for the two shapes that have no repo in Agnes for that hook to\nread: a ``linked`` app has no repo at all, and a ``repo_mode='external'``\napp's repo is cloned by the RUNNER, never fetched into Agnes, so\n``deploy_data_app`` skips the tables hook for it too. An internal-hosted\napp rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``\nrather than silently accepting a value the next deploy would overwrite.\nPostgres-backed instances only: the column is PG-only (A3), so on\nDuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501.",
+        "description": "Update an app's description, data identity, and/or declared data\npackages \u2014 owner or Admin.\n\n**description** (hosted or linked): for a **linked** app the stored\n``description`` is refreshed by the ingest sync, and this writes an\noverride the sync won't clobber. For a **hosted** app there is no sync,\nso the same column simply holds its current description: ``POST\n/api/data-apps`` seeds one at create time and this is the only way to\nchange it afterwards. One column serves both because every data-app\nreader already resolves through ``effective_description``\n(``description_override or description``).\n\n**data_identity** (hosted, non-draft only): ``'owner'`` (default \u2014 the\napp reads data with its owner's grants, \"sharing is publication\") or\n``'viewer'`` (the proxy hands the container a per-request viewer token\nand reads are authorized as ``owner \u2229 viewer``, row policies bound to\nthe viewer \u2014 ``app/auth/data_app_viewer.py``). The owner may flip it\nthemselves. Postgres-backed instances only: the column is PG-only (A3),\nso on DuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501 before\nanything else is touched. A reachable app is redeployed synchronously\n(see ``_redeploy_for_data_identity_locked``); the response carries the outcome\nunder ``redeploy``. A draft follows its parent app's identity: it is\nset on the parent and propagated to every draft (their outcomes are\nunder ``redeploy.drafts``), and a direct PATCH on a draft is refused\n(400 ``draft_has_no_data_identity``); linked apps have no container (400, after authz so the\ndistinct code never leaks an app's kind to a caller who'd get 403).\n\n**data_package_ids** (**linked and external-hosted apps only**, issue\n#2554): an **internal-hosted** app sources this declarative claim from\nits own repo's ``agnes-config/tables.json`` at deploy time\n(``src.data_apps.tables_service.apply_tables_file``) \u2014 this write path\nexists for the two shapes that have no repo in Agnes for that hook to\nread: a ``linked`` app has no repo at all, and a ``repo_mode='external'``\napp's repo is cloned by the RUNNER, never fetched into Agnes, so\n``deploy_data_app`` skips the tables hook for it too. An internal-hosted\napp rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``\nrather than silently accepting a value the next deploy would overwrite.\nPostgres-backed instances only: the column is PG-only (A3), so on\nDuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501.",
         "operationId": "patch_data_app_api_data_apps__slug__patch",
         "parameters": [
           {
@@ -108287,7 +108392,7 @@
     },
     "/api/data-apps/{slug}/drafts": {
       "post": {
-        "description": "Create a draft copy of the prod app ``slug`` on ``payload.branch``.\n\nThe draft row (Task 1's ``create_draft``) is a full ``data_apps`` row\nwith ``is_draft=True`` and ``parent_app_id`` pointing at the prod app \u2014\nit is deployed/stopped/deleted like any other app, just excluded from\nthe default list (Task 6). ``ensure_branch`` (Task 2) creates the\nbranch on the *prod* app's git repo (drafts don't get their own repo \u2014\nthey're a ref + a registry row layered on top of the parent's); the\ngit credential handed back is likewise minted against the parent\n(``_mint_git_credential(parent)``), since that's the repo the branch \u2014\nand thus any push \u2014 actually lives in.\n\nOrdering is deliberate: the registry row is inserted BEFORE the git\nbranch is created. Doing it the other way round would leave an orphaned\nbranch on the parent's repo whenever ``create_draft`` hits a slug\ncollision (409 ``slug_exists``) \u2014 a git side effect with no\ncorresponding row, invisible to any registry-driven cleanup. With the\nrow created first, a slug collision has no git side effect at all; if\n``ensure_branch`` then fails (409 ``parent_has_no_main``), the\njust-inserted row is deleted so a failed create-draft call never leaves\na dangling draft behind either.",
+        "description": "Create a draft copy of the prod app ``slug`` on ``payload.branch``.\n\nThe draft row (Task 1's ``create_draft``) is a full ``data_apps`` row\nwith ``is_draft=True`` and ``parent_app_id`` pointing at the prod app \u2014\nit is deployed/stopped/deleted like any other app, just excluded from\nthe default list (Task 6). ``ensure_branch`` (Task 2) creates the\nbranch on the *prod* app's git repo (drafts don't get their own repo \u2014\nthey're a ref + a registry row layered on top of the parent's); the\ngit credential handed back is likewise minted against the parent\n(``_mint_git_credential(parent)``), since that's the repo the branch \u2014\nand thus any push \u2014 actually lives in.\n\nThe draft starts with its parent's data identity and follows later changes\nto it (``patch_data_app``).\n\nOrdering is deliberate: the registry row is inserted BEFORE the git\nbranch is created. Doing it the other way round would leave an orphaned\nbranch on the parent's repo whenever ``create_draft`` hits a slug\ncollision (409 ``slug_exists``) \u2014 a git side effect with no\ncorresponding row, invisible to any registry-driven cleanup. With the\nrow created first, a slug collision has no git side effect at all; if\n``ensure_branch`` then fails (409 ``parent_has_no_main``), the\njust-inserted row is deleted so a failed create-draft call never leaves\na dangling draft behind either.",
         "operationId": "create_draft_api_data_apps__slug__drafts_post",
         "parameters": [
           {
@@ -112817,12 +112922,13 @@
         "operationId": "knowledge_search_api_knowledge_search_get",
         "parameters": [
           {
-            "description": "Search query",
+            "description": "Search query, at most 2,000 characters",
             "in": "query",
             "name": "q",
             "required": true,
             "schema": {
-              "description": "Search query",
+              "description": "Search query, at most 2,000 characters",
+              "maxLength": 2000,
               "minLength": 1,
               "title": "Q",
               "type": "string"

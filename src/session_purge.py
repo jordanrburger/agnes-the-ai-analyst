@@ -37,6 +37,7 @@ class PurgeReport:
     agent_runs: int = 0
     llm_usage: int = 0
     llm_calls: int = 0
+    agent_scope_snapshots: int = 0
     client_sessions: int = 0
     failed: list[str] = field(default_factory=list)
     skipped_shared_dirs: list[str] = field(default_factory=list)
@@ -95,6 +96,7 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
 
     from src.repositories import (
         agent_runs_repo,
+        agents_repo,
         improvement_proposals_repo,
         llm_usage_repo,
         memory_signals_repo,
@@ -122,12 +124,16 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     )
     report.agent_runs += _attempt(report, "agent_runs", lambda: agent_runs_repo().scrub_sessions(ids))
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_sessions(ids))
+    report.agent_scope_snapshots += _attempt(
+        report, "agent_scope_snapshots", lambda: agents_repo().scrub_scope_snapshot_sessions(ids)
+    )
     return report
 
 
 def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeReport:
     from src.repositories import (
         agent_runs_repo,
+        agents_repo,
         client_sessions_repo,
         llm_calls_repo,
         llm_usage_repo,
@@ -152,6 +158,9 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     report.agent_runs += _attempt(report, "agent_runs", lambda: agent_runs_repo().purge_user(user_id))
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_user_identity(user_id))
     report.llm_calls += _attempt(report, "llm_calls", lambda: llm_calls_repo().scrub_user_identity(user_id))
+    report.agent_scope_snapshots += _attempt(
+        report, "agent_scope_snapshots", lambda: agents_repo().scrub_scope_snapshot_caller(user_id)
+    )
     report.client_sessions += _attempt(
         report, "client_sessions", lambda: client_sessions_repo().purge_owner(user_id, user_email)
     )

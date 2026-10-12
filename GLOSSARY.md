@@ -201,6 +201,10 @@ _Avoid_: Guarantee mode, leak guarantee, cross-audience-leak posture
 
 ### Document Intake
 
+**Image Transcription**:
+Extracting the text in an uploaded image so the Document becomes searchable. An admin can disable it for the instance; disabled images remain pending until reprocessed with transcription enabled.
+_Avoid_: Image captioning
+
 **Document Intake**:
 Bringing Documents from an external system into Collections: crawling, converting, optionally anonymizing, and indexing them.
 _Avoid_: Extraction, ingest
@@ -394,7 +398,7 @@ What a memory check's run sees instead of the delivered memory: the same bundle 
 _Avoid_: Preview, sandbox memory; not the Effective Document (a semantic model with its annotations applied)
 
 **Memory Notebook**:
-An agent's private set of Memory Notes, kept between conversations and used only by that agent; its owner can inspect and curate it. The owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly.
+An agent's private set of Memory Notes, kept between conversations and used only by that agent; its owner can inspect and curate it. The owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly. Each note records whose run wrote it. The owner's runs use every note; a person the agent is shared with gets only the notes their own runs wrote and the notes the owner shared.
 _Avoid_: Agent memory (alone), memory (alone; corporate memory is the organization's shared knowledge, a different thing), knowledge base
 
 **Memory Note**:
@@ -636,7 +640,7 @@ The named kind of identity provider behind the External SSO Sign-in — Microsof
 _Avoid_: Provider type, SSO mode, IdP flavour
 
 **Sign-in Mode**:
-How one of a shared agent's connections signs in when someone other than its owner chats with the agent, for a connection where each person signs in with their own login: each person with their own sign-in (the default), with the owner's sign-in, or only for the owner. A connection with one login for everyone, and a token stored for the agent itself, have no Sign-in Mode.
+How one of a shared agent's connections signs in when someone other than its owner chats with the agent, for a connection where each person signs in with their own login: each person with their own sign-in (the default), with the owner's sign-in, or only for the owner. A connection with one login for everyone, and a token stored for the agent itself, have no Sign-in Mode. It decides only whose login a call uses: whether the person may use a tool at all depends on both their own groups' grants and the owner's.
 _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 
 ## Metrics

@@ -340,6 +340,13 @@ describe('ArtifactsFiltersPage', () => {
               owner_email: 'ada@example.com',
               guide_url: 'https://artifacts.example.com/ds/exec-report',
               head_version: 2,
+              swatches: {
+                background: '#ffffff',
+                accent: '#14284b',
+                font_heading: '"Source Serif 4", Georgia, serif',
+                font_body: 'Inter, sans-serif',
+                chart_palette: ['#14284b', '#b8862b'],
+              },
             },
           ],
           reader_host_configured: true,
@@ -357,6 +364,7 @@ describe('ArtifactsFiltersPage', () => {
     await waitFor(() => expect(history.location.search).toContain('sel=exec-report'))
     const details = await screen.findByRole('complementary', { name: 'Design system' })
     expect(within(details).getByText(/Agnes design system exec-report/)).toBeInTheDocument()
+    expect(within(details).getByText('Source Serif 4')).toBeInTheDocument()
     for (const link of within(details).getAllByRole('link', { name: /Open style guide/ }))
       expect(link).toHaveAttribute('href', 'https://artifacts.example.com/ds/exec-report')
     await user.click(within(details).getByRole('button', { name: 'Close details' }))

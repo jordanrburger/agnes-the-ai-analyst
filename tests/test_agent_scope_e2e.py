@@ -400,3 +400,91 @@ def test_agent_reads_an_in_scope_table_through_the_v2_endpoints(scoped_agent_env
         ids = _audit_user_ids(action)
         assert ids, f"no successful audit_log row for {action}"
         assert ids[-1] == env["owner_id"], (action, ids[-1])
+
+
+@pytest.fixture
+def shared_agent_env(scoped_agent_env):
+    from src.repositories import agents_repo, chat_session_repo, ticket_repo, users_repo
+    from tests.conftest import grant_table_via_package
+
+    env = scoped_agent_env
+    users_repo().create(id="caller1", email="caller@test.com", name="Caller")
+    conn = get_system_db()
+    grant_table_via_package(conn, env["t1_id"], "caller1", group_name="e2e-shared-agent-caller-pkg")
+    _grant_table_direct(conn, env["t1_id"], "caller1", "e2e-shared-agent-caller-direct")
+    conn.close()
+
+    shared_id = str(uuid.uuid4())
+    agents_repo().create(
+        id=shared_id,
+        owner_user_id="owner1",
+        name="Shared Agent",
+        slug="shared-agent-e2e",
+        tables_mode="all",
+        plugins_mode="all",
+        connections_mode="all",
+        memory_mode="all",
+    )
+    caller_session = chat_session_repo().create_session(
+        user_email="caller@test.com", surface=Surface.WEB, agent_id=shared_id
+    )
+    owner_session = chat_session_repo().create_session(
+        user_email="owner@test.com", surface=Surface.WEB, agent_id=shared_id
+    )
+    return {
+        **env,
+        "shared_agent_id": shared_id,
+        "caller_session_id": caller_session.id,
+        "owner_shared_session_id": owner_session.id,
+        "caller_tok": ticket_repo().mint(caller_session.id, "main", ttl_seconds=60),
+        "owner_shared_tok": ticket_repo().mint(owner_session.id, "main", ttl_seconds=60),
+    }
+
+
+def test_shared_agent_never_reads_a_table_its_caller_cannot(shared_agent_env):
+    env = shared_agent_env
+
+    async def _run():
+        transport = httpx.ASGITransport(app=env["app"])
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+            return (
+                await _broker_query(c, env["caller_tok"], "SELECT * FROM t2"),
+                await _broker_query(c, env["caller_tok"], "SELECT * FROM t1"),
+                await _broker_query(c, env["owner_shared_tok"], "SELECT * FROM t2"),
+            )
+
+    caller_t2, caller_t1, owner_t2 = asyncio.run(_run())
+
+    assert caller_t2.status_code == 403, caller_t2.text
+    assert caller_t1.status_code == 200, caller_t1.text
+    assert caller_t1.json()["row_count"] == 1
+    assert owner_t2.status_code == 200, owner_t2.text
+    assert owner_t2.json()["row_count"] == 1
+
+
+def test_audit_snapshot_matches_enforced_authority_for_a_shared_caller(shared_agent_env):
+    from app.chat import agent_profile
+    from app.chat.session_identity import content_principal
+    from src.repositories import agents_repo, chat_session_repo, users_repo
+
+    env = shared_agent_env
+    agent_row = agents_repo().get_by_id(env["shared_agent_id"])
+
+    agent_profile.record_snapshot(env["caller_session_id"], agent_row, "caller@test.com")
+    agent_profile.record_snapshot(env["owner_shared_session_id"], agent_row, "owner@test.com")
+
+    caller_snapshot = json.loads(agents_repo().list_scope_snapshots(env["caller_session_id"])[0]["effective_scope"])
+    principal = content_principal(
+        chat_session_repo().get_session(env["caller_session_id"]), users_repo().get_by_id("caller1")
+    )
+    assert caller_snapshot["tables"] == "all"
+    assert caller_snapshot["caller_user_id"] == "caller1"
+    assert caller_snapshot["caller_authority"] == {rt: sorted(ids) for rt, ids in principal.intersection.items()}
+    assert env["t1_id"] in caller_snapshot["caller_authority"]["table"]
+    assert env["t2_id"] not in caller_snapshot["caller_authority"]["table"]
+
+    owner_snapshot = json.loads(
+        agents_repo().list_scope_snapshots(env["owner_shared_session_id"])[0]["effective_scope"]
+    )
+    assert owner_snapshot["caller_user_id"] == "owner1"
+    assert "caller_authority" not in owner_snapshot

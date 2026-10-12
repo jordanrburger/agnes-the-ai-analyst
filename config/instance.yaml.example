@@ -549,6 +549,7 @@ auth:
 #   check_daily_budget_usd: 5.0   # memory checks, USD per UTC day; 0 = none run
 #   check_runs_per_arm: 3         # runs without and with each proposal, 1-10
 #   check_margin: 0.5             # pass-rate lift a proposal must show, 0.1-1.0
+#   check_parallel_attempts: 4    # check attempts of one proposal run at once, 1-16
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
 
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
@@ -1594,6 +1595,8 @@ sharepoint:
 # Without those, `app/startup_guards.py::validate_deployment` refuses to
 # boot the worker container.
 extraction:
+  image_transcription:
+    enabled: true
   # How many `corpus-extraction` jobs the extraction lane runs at once
   # (Stage 1 of Agnes-owned extraction parallelism). Different connections
   # only — the per-connection idempotency key

@@ -37,6 +37,7 @@ def _seed(tag: str) -> dict:
     users.create(id=caller_id, email=caller_email, name="Colleague")
     group = user_groups_repo().create(name=f"runners-{tag}", description="tool group")
     user_group_members_repo().add_member(owner_id, group["id"], source="admin")
+    user_group_members_repo().add_member(caller_id, group["id"], source="admin")
     source_id = f"src_{tag}"
     mcp_sources_repo().upsert(id=source_id, name=f"up-{tag}", transport="stdio", command="/bin/true", args=[])
     tool_id = f"up-{tag}.run"
@@ -141,7 +142,7 @@ def test_agent_session_token_resolves_to_the_owner_derived_principal(seeded_app,
     assert principal.caller_user_id == seed["caller_id"]
 
 
-def test_shared_agent_session_lists_and_calls_the_owners_granted_tools(seeded_app, monkeypatch):
+def test_shared_agent_session_lists_and_calls_a_tool_the_owner_and_caller_both_hold(seeded_app, monkeypatch):
     from app.api.mcp.tools_generator import _allowed_passthrough_names
 
     seed = _seed(uuid.uuid4().hex[:8])
@@ -150,9 +151,8 @@ def test_shared_agent_session_lists_and_calls_the_owners_granted_tools(seeded_ap
     principal = ms._current_passthrough_caller()
 
     assert seed["exposed"] in _allowed_passthrough_names(principal)
-    assert seed["exposed"] not in _allowed_passthrough_names(seed["caller_id"])
     with _upstream() as upstream:
-        assert _forward(seed, principal) == "ok"
+        assert _forward(seed, principal).content[0].text == "ok"
     assert upstream.await_args.kwargs["caller_user_id"] == seed["owner_id"]
     assert upstream.await_args.kwargs["caller_agent_id"] == agent_id
 
@@ -368,7 +368,7 @@ def test_shared_agent_keeps_a_personal_login_source_it_holds_its_own_credential_
                 source=source, original_name="read", arguments={}, caller=principal, tool_id=personal["tool_id"]
             )
         )
-    assert result == "ok"
+    assert result.content[0].text == "ok"
     assert upstream.await_args.kwargs["caller_agent_id"] == agent_id
 
     client = seeded_app["client"]

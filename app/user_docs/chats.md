@@ -276,7 +276,7 @@ Click **+** next to the message box to add a file:
 
 | Option | What to use it for | Limits |
 |---|---|---|
-| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, not for old `.xls` files (save those as `.xlsx` or CSV first). | 20 MB |
+| Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, only for files with those extensions. Rename a CSV saved as `.txt` to `.csv` first; save old `.xls` files as `.xlsx` or CSV. | 20 MB |
 | Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
 | Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to your [Library](/library), private to you unless you choose to share it. | 50 MB |
 | Previous upload | Reuse a file you already uploaded in another conversation. | — |
@@ -320,8 +320,8 @@ Good to know:
   the original. A very large document arrives in numbered parts over several
   automatic turns — you don't need to send anything to keep it going, and
   you'll see a short progress note as each part lands. A document too large
-  to finish this way after many parts stops with the remainder undelivered,
-  and the assistant is told so. A document with no readable text (a scan, a
+  to finish this way after many parts stops with the remainder undelivered;
+  you see a note saying delivery stopped and the assistant is told so. A document with no readable text (a scan, a
   password-protected or damaged file) cannot be delivered this way, and the
   assistant is told why. When several large documents arrive in one message,
   the extra ones reach the assistant with a later message.
@@ -504,3 +504,8 @@ web chat; {{ brand }} posts a link to continue there when that happens.
   have is faster and more exact than describing it.
 - **Archive rather than delete** when you are tidying up — you can always
   restore an archived conversation.
+
+
+## Long messages
+
+One message can contain up to 100,000 characters by default. Longer messages are refused with a message-too-long notice and are not added to the conversation. Upload large documents as files instead. Your admin can change this limit in [Server config](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.

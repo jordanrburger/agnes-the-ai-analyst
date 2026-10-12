@@ -260,6 +260,33 @@ CARDS: list[_Card] = [
 ]
 
 FIELDS: dict[str, _Field] = {
+    "chat.max_message_chars": {
+        "label": "Characters per message",
+        "area": "costs",
+        "group": "Chat limits",
+        "tier": "basic",
+        "unit": "characters",
+        "control": "number",
+        "help": "Maximum length of one chat message. Positive integer; changes apply without a restart. Upload longer documents as files.",
+    },
+    "upload.local_md_max_bytes": {
+        "label": "CLAUDE.local.md upload limit",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "bytes",
+        "control": "number",
+        "help": "Maximum UTF-8 size of CLAUDE.local.md sent by agnes push. Positive integer; changes apply without a restart.",
+    },
+    "query.timeout_s": {
+        "label": "Query timeout",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "basic",
+        "unit": "seconds",
+        "control": "number",
+        "help": "Stop server queries after this time. Positive number; changes apply without a restart.",
+    },
     "chat.enabled": {
         "label": "Web chat",
         "area": "chat",
@@ -1243,6 +1270,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Minimum seconds between crawls of one SharePoint connection "
         "started by change notifications; later ones wait, they are "
         "never dropped.",
+    },
+    "extraction.image_transcription.enabled": {
+        "label": "Transcribe images with AI",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "basic",
+        "help": "Sends supported images to the configured AI provider to read their text. "
+        "On by default. Turning it off takes effect on the next image without a restart.",
+        "control": "toggle",
     },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",
@@ -2779,6 +2815,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How much higher the pass rate with the proposal must be than without it "
         "for the proposal to count as verified. Between 0.1 and 1.0.",
+    },
+    "corporate_memory_v2.check_parallel_attempts": {
+        "label": "Memory check attempts at once",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How many attempts of one proposal's memory check run at the same time. The check runner may hold "
+        "this many chat sessions at once. Between 1 and 16.",
     },
     "voice.switchboard_number": {
         "label": "Switchboard number",
