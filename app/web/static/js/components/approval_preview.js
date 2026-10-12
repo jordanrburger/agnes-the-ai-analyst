@@ -732,7 +732,48 @@
     return root;
   }
 
+  var BUTTONS = {
+    plan: ["Approve plan", "Keep planning"],
+    Bash: ["Run", "Don't run"],
+    comment: ["Post comment", "Don't post"],
+    reply: ["Post reply", "Don't post"],
+    version: ["Publish version", "Don't publish"],
+    artifact_create: ["Publish", "Don't publish"],
+    artifact_share: ["Share", "Don't share"],
+    artifact_unshare: ["Stop sharing", "Keep sharing"],
+    artifact_password: ["Set password", "Don't set"],
+    artifact_rotate_link: ["Replace link", "Keep link"],
+    artifact_trash: ["Move to trash", "Keep it", true],
+    artifact_restore: ["Restore", "Leave in trash"],
+    artifact_purge: ["Delete forever", "Keep it", true],
+    artifact_version_delete: ["Delete version", "Keep it", true],
+    artifact_comment_delete: ["Delete comment", "Keep it", true],
+    artifact_decision_delete: ["Delete decision", "Keep it", true],
+    artifact_watch_channel_remove: ["Delete channel", "Keep it", true],
+    artifact_settings: ["Apply changes", "Don't change"],
+    artifact_data_settings: ["Apply changes", "Don't change"],
+    artifact_webhook_add: ["Connect", "Don't connect"],
+    artifact_webhook_remove: ["Disconnect", "Keep connected"],
+  };
+
+  function plainTool(tool) {
+    var m = /^mcp__.+?__(.+)$/.exec(tool || "");
+    return m ? m[1] : tool || "";
+  }
+
+  function buttons(key, kind) {
+    var has = function (k) { return typeof k === "string" && Object.prototype.hasOwnProperty.call(BUTTONS, k); };
+    var entry = has(key) ? BUTTONS[key] : has(kind) ? BUTTONS[kind] : null;
+    return entry ? { allow: entry[0], deny: entry[1], danger: entry[2] === true } : { allow: "Allow", deny: "Deny", danger: false };
+  }
+
+  function question(parts) {
+    var text = (parts || []).slice(1).map(function (p) { return p.text; }).join("").trim().replace(/\.$/, "");
+    return text ? text.charAt(0).toUpperCase() + text.slice(1) + "?" : "Allow this?";
+  }
+
   var api = {
+    buttons: buttons, question: question, plainTool: plainTool,
     describe: describe, headline: headline, sentence: sentence, changeSummary: changeSummary,
     truncatedNotice: truncatedNotice, fieldNotice: fieldNotice, liveDataNote: liveDataNote,
     designSystemNote: designSystemNote, contentSystemNote: contentSystemNote, writingStyleNote: writingStyleNote, listing: listing, extras: extras, refusal: refusal, render: render,
