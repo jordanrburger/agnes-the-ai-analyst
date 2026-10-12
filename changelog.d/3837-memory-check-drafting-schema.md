@@ -1,13 +1,10 @@
 ### Fixed
-- **Memory checks run on Anthropic and Vertex instead of ending "Checks
-  inconclusive" two hours later.** The check-drafting request asked for at most
-  two checks with a JSON-Schema `maxItems`, which Claude structured outputs
-  refuses, so every draft failed with a 400 and each evaluation sat retrying
-  until it was swept as `stale`. The Anthropic and Vertex extractor now drops
-  the schema keywords structured outputs does not accept (`maxItems`,
-  `minItems` above 1, string and number bounds) for every caller and states
-  them in the field's description instead, as the Anthropic SDK does, and a
-  drafting request the provider refuses outright ends the evaluation as
-  `error` at once, with the provider's reason in the worker log. A proposal
-  that ended `stale` this way can be checked again from its page on
-  `/admin/improvement`.
+- **A memory check the model provider refuses to draft ends at once as
+  `error`, not two hours later as `stale`.** A drafting request refused outright
+  (an unsupported request, as with the schema fixed in #4110) used to be
+  retried silently every tick until the stale sweep closed the evaluation, which
+  showed as "Checks inconclusive". It now settles the evaluation as `error` at
+  once, with the provider's reason in the worker log. The Anthropic and Vertex
+  extractor also drops `uniqueItems`, another keyword structured outputs
+  rejects. A proposal that ended `stale` this way can be checked again from its
+  page on `/admin/improvement`.

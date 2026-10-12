@@ -366,7 +366,7 @@ export function noteLines(opts: OpenRequest): { text: string; warn?: boolean }[]
   const lines: { text: string; warn?: boolean }[] = [
     {
       text:
-        "Members can chat with it and see how it's set up, but not change it. It answers with your access, limited to what you attached." +
+        "Members can chat with it and see how it's set up, but not change it. It answers each of them with their own access, limited to what you attached." +
         (opts.approvalRequired ? ' Approval also covers later changes.' : ''),
     },
   ]

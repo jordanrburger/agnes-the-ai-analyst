@@ -53,34 +53,6 @@ MAX_TRUNCATION_RETRIES = 2  # 2x then 4x
 TRUNCATION_BUDGET_MULTIPLIER = 2
 
 
-def _strict_json_schema(schema):
-    """Return a copy of the schema with additionalProperties=False on every object type.
-
-    The Anthropic structured-output API rejects schemas where a `{"type": "object"}` node
-    omits `additionalProperties` (HTTP 400 invalid_request_error). We walk the schema
-    recursively and force the field where missing.
-    """
-    if isinstance(schema, dict):
-        out = {}
-        dropped = {}
-        for key, value in schema.items():
-            if _rejected_keyword(key, value):
-                dropped[key] = value
-            elif key in _SCHEMA_MAPS and isinstance(value, dict):
-                out[key] = {name: _strict_json_schema(sub) for name, sub in value.items()}
-            else:
-                out[key] = _strict_json_schema(value)
-        if dropped:
-            bounds = "{" + ", ".join(f"{key}: {value}" for key, value in dropped.items()) + "}"
-            out["description"] = f"{out['description']}\n\n{bounds}" if out.get("description") else bounds
-        if out.get("type") == "object" and "additionalProperties" not in out:
-            out["additionalProperties"] = False
-        return out
-    if isinstance(schema, list):
-        return [_strict_json_schema(item) for item in schema]
-    return schema
-
-
 _UNSUPPORTED_KEYWORDS = frozenset(
     {
         "maxItems",
@@ -94,11 +66,34 @@ _UNSUPPORTED_KEYWORDS = frozenset(
         "multipleOf",
     }
 )
-_SCHEMA_MAPS = frozenset({"properties", "$defs", "definitions"})
+_SCHEMA_MAPS = frozenset({"properties", "patternProperties", "$defs", "definitions"})
+_LITERAL_KEYS = frozenset({"enum", "const", "default", "examples"})
 
 
-def _rejected_keyword(key: str, value: Any) -> bool:
-    return key in _UNSUPPORTED_KEYWORDS or (key == "minItems" and value not in (0, 1))
+def _strict_json_schema(schema):
+    """Return a copy of the schema with additionalProperties=False on every object type.
+
+    The Anthropic structured-output API rejects schemas where a `{"type": "object"}` node
+    omits `additionalProperties` (HTTP 400 invalid_request_error). We walk the schema
+    recursively and force the field where missing.
+    """
+    if isinstance(schema, list):
+        return [_strict_json_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out = {}
+    for key, value in schema.items():
+        if key in _LITERAL_KEYS:
+            out[key] = value
+        elif key in _SCHEMA_MAPS and isinstance(value, dict):
+            out[key] = {name: _strict_json_schema(sub) for name, sub in value.items()}
+        elif key in _UNSUPPORTED_KEYWORDS or (key == "minItems" and isinstance(value, int) and value > 1):
+            continue
+        else:
+            out[key] = _strict_json_schema(value)
+    if out.get("type") == "object" and "additionalProperties" not in out:
+        out["additionalProperties"] = False
+    return out
 
 
 #: Phrases Anthropic uses for an exhausted account/workspace budget, matched
