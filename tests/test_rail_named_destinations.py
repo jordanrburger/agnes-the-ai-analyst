@@ -611,7 +611,7 @@ class TestAuditFollowUps:
         text = _get(seeded_app, "/memory").text
         assert "You are the admin here" in text
         assert "Ask on your team channel" not in text
-        assert ">Create memory</a>" in text
+        assert 'href="/admin/improvement/items"' in text
 
     def test_library_add_menu_has_no_empty_heading(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_DATA_APPS_ENABLED", raising=False)
