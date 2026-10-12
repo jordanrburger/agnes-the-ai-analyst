@@ -3439,6 +3439,21 @@ def _numbers_item(live: Any, ctx: ReaderContext, query: Any) -> dict:
     return item
 
 
+def _held_items(live: Any, artifact: dict, message: str) -> list[dict]:
+    return [
+        {
+            "name": query.name,
+            "columns": [],
+            "rows": [],
+            "total_rows": 0,
+            "mode": "viewer",
+            "error": message,
+            "verification": verified_metrics.unavailable(query, datetime.now(UTC)),
+        }
+        for query in live.manifest(artifact).queries
+    ]
+
+
 def _viewer_result_item(live: Any, runs: Any, ctx: ReaderContext, request: Request, result_id: str) -> dict:
     from src.source_access.refusals import SourceAccessRefusal
 
@@ -3452,14 +3467,14 @@ def _viewer_result_item(live: Any, runs: Any, ctx: ReaderContext, request: Reque
         "verification": verified_metrics.unavailable(None, datetime.now(UTC)),
     }
     try:
+        held = live.viewer_inspection_gate(ctx.artifact, ctx.user, request)
+        if held is not None:
+            return {**unavailable, "error": held}
         found = live.get_viewer_result(ctx.artifact, result_id, ctx.user, http_request=request)
     except SourceAccessRefusal:
         return unavailable
     except ArtifactError:
-        item = runs.numbers_item(ctx.artifact, result_id, ctx.user)
-        return (
-            {**item, "mode": "viewer", "exact": True} if item.get("verification", {}).get("result_id") else unavailable
-        )
+        return runs.viewer_numbers_item(ctx.artifact, result_id, ctx.user) or unavailable
     query = live.manifest(ctx.artifact).get(str(found["query"]))
     item = {
         **unavailable,
@@ -3497,28 +3512,18 @@ def _viewer_result_item(live: Any, runs: Any, ctx: ReaderContext, request: Reque
 
 
 def _viewer_numbers(live: Any, runs: Any, ctx: ReaderContext, request: Request, result_id: str | None) -> list[dict]:
-    from src.artifacts.code_review import viewer_hold
-
     if result_id:
         return [_viewer_result_item(live, runs, ctx, request, result_id)]
     artifact = ctx.artifact
-    hold = viewer_hold(artifact, artifact.get("head_version"), schedule=False)
-    queries = live.manifest(artifact).queries
-    if hold is not None:
-        message = str(hold.get("message") or "per-reader data is held for this report")
-        return [
-            {
-                "name": query.name,
-                "columns": [],
-                "rows": [],
-                "total_rows": 0,
-                "mode": "viewer",
-                "error": message,
-                "verification": verified_metrics.unavailable(query, datetime.now(UTC)),
-            }
-            for query in queries
-        ]
-    return [_numbers_item(live, ctx, query) for query in queries]
+    from src.source_access.refusals import SourceAccessRefusal
+
+    try:
+        held = live.viewer_inspection_gate(artifact, ctx.user, request)
+    except (ArtifactError, SourceAccessRefusal):
+        held = "these numbers cannot be shown to you"
+    if held is not None:
+        return _held_items(live, artifact, held)
+    return [_numbers_item(live, ctx, query) for query in live.manifest(artifact).queries]
 
 
 @router.get("/p/{share_id}/numbers", dependencies=[Depends(_require_host_scope)])

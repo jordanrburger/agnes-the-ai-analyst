@@ -276,10 +276,14 @@ def test_the_inspection_page_finds_a_viewer_filtered_result_for_its_owner_only(s
     pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
     _status, body, _plan = runs.admit(pub, NAME, {"country": ["CZ"]}, None, viewer=VIEWER, requested_by="u2")
     result_id = body["verification"]["result_id"]
-    owned = runs.numbers_item(pub, result_id, VIEWER)
+    owned = runs.viewer_numbers_item(pub, result_id, VIEWER)
     assert owned["rows"] and owned["verification"]["status"] == "verified"
-    foreign = runs.numbers_item(pub, result_id, {**VIEWER, "id": "u9"})
-    assert not foreign["rows"] and foreign["verification"]["result_id"] is None
+    assert owned["refreshed_at"] and owned["detail"]["compiled_sql"]
+    assert runs.viewer_numbers_item(pub, result_id, {**VIEWER, "id": "u9"}) is None
+    assert runs.viewer_numbers_item(pub, result_id, {**VIEWER, "token_type": "pat"}) is None
+    metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+    lapsed = runs.viewer_numbers_item(pub, result_id, VIEWER)
+    assert lapsed["rows"] == [] and lapsed["verification"]["status"] == "lapsed"
 
 
 def test_filtered_runs_and_manifest_capability_are_off_with_the_switch(runs, metrics, monkeypatch):

@@ -908,6 +908,18 @@ class LiveDataService:
             "share_generation": int(artifact.get("share_generation") or 0),
         }
 
+    def viewer_inspection_gate(
+        self, artifact: dict, user: dict | None, http_request: Any = None, rendered_version: Any = None
+    ) -> str | None:
+        if (artifact.get("data_mode") or "none") != "viewer" or not isinstance(user, dict):
+            raise _result_unavailable()
+        self.refuse_view_as_passthrough(artifact, user)
+        self.require_person_session(artifact, user, http_request)
+        hold = self._viewer_hold(artifact, rendered_version)
+        if hold is None:
+            return None
+        return str(hold.get("message") or "per-reader data is held for this report")
+
     def get_viewer_result(
         self,
         artifact: dict,

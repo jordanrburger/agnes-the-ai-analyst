@@ -317,24 +317,63 @@ def test_another_readers_result_id_is_refused_like_an_unknown_one(svc, repos, me
     assert live.get_viewer_result(pub, result_id, VIEWER)["state"] == "ready"
 
 
-def test_the_inspection_page_withholds_a_revoked_result_and_schedules_no_review(svc, repos, metrics, live, monkeypatch):
+def _inspect_ctx(pub, user=VIEWER):
     from types import SimpleNamespace
 
+    return SimpleNamespace(artifact=pub, user=user)
+
+
+def test_the_inspection_page_withholds_a_revoked_result(svc, repos, metrics, live):
     from app.api import artifacts_reader
-    from src.artifacts import code_review
 
     metrics["approve"]()
     pub = _viewer_published(svc, repos, live)
     result_id = live.refresh_viewer(pub, viewer=VIEWER)["results"]["mrr_by_country"]["result_id"]
     metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
-    ctx = SimpleNamespace(artifact=pub, user=VIEWER)
-    item = artifacts_reader._viewer_result_item(live, None, ctx, None, result_id)
+    item = artifacts_reader._viewer_result_item(live, None, _inspect_ctx(pub), None, result_id)
     assert item["rows"] == [] and item["verification"]["status"] == "lapsed"
 
-    seen = []
-    monkeypatch.setattr(code_review, "viewer_hold", lambda *a, **k: seen.append(k) or None)
-    artifacts_reader._viewer_numbers(live, None, ctx, None, None)
-    assert seen and all(call.get("schedule") is False for call in seen)
+
+def test_opening_the_inspection_page_schedules_no_code_review(svc, repos, metrics, live, monkeypatch):
+    from app.api import artifacts_reader
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repos["pub"], raising=False)
+    metrics["approve"]()
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])
+    head = pub["head_version"]
+    before = repos["pub"].get_version(pub["id"], head).get("code_review_state")
+    items = artifacts_reader._viewer_numbers(live, None, _inspect_ctx(pub), None, None)
+    assert items and all(item["rows"] == [] and item["error"] for item in items)
+    assert repos["pub"].get_version(pub["id"], head).get("code_review_state") == before
+
+
+def test_a_held_report_withholds_a_viewer_filtered_result_on_the_inspection_page(svc, repos, metrics, live):
+    from app.api import artifacts_reader
+    from src.artifacts.filtered_runs import FilteredRuns
+
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    runs = FilteredRuns(live)
+    live._viewer_gate = lambda artifact, version: {"message": "held for review"}
+    item = artifacts_reader._viewer_result_item(live, runs, _inspect_ctx(pub), None, "0" * 32)
+    assert item["rows"] == [] and item["error"] == "held for review"
+
+
+def test_a_restricted_session_is_refused_like_an_unknown_result(svc, repos, metrics, live, monkeypatch):
+    from app.api import artifacts_reader
+    from src.artifacts.filtered_runs import FilteredRuns
+
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    runs = FilteredRuns(live)
+    unknown = artifacts_reader._viewer_result_item(live, runs, _inspect_ctx(pub), None, "0" * 32)
+
+    def refuse(artifact, viewer, request):
+        raise ArtifactError("principal_not_supported", 403, "restricted")
+
+    monkeypatch.setattr(live, "require_person_session", refuse)
+    refused = artifacts_reader._viewer_result_item(live, runs, _inspect_ctx(pub), None, "0" * 32)
+    assert refused["error"] == unknown["error"] and refused["rows"] == []
 
 
 def test_the_check_numbers_capability_follows_the_switch_and_the_mode(svc, repos, metrics, live, monkeypatch):
