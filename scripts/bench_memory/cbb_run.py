@@ -461,7 +461,7 @@ def resume_command(argv: list[str], run_dir: Path) -> str:
     )
 
 
-def engine_model(instance_dir: Path, requested: str | None, state: RunState, report_only: bool) -> str:
+def engine_model(instance_dir: Path, requested: str | None, state: RunState, report_only: bool, run_dir: Path) -> str:
     if report_only:
         return state.answer_model
     recorded_file = instance_dir / "engine.model"
@@ -472,6 +472,8 @@ def engine_model(instance_dir: Path, requested: str | None, state: RunState, rep
         raise SystemExit(
             f"the engine answers with {recorded}, not {requested}; restart it with --engine-model {requested}"
         )
+    if not state.answer_model and (run_dir / "answers.jsonl").exists():
+        raise SystemExit(f"{run_dir} holds answers recorded before the answering model was; use a new --run-dir")
     if state.answer_model and state.answer_model != recorded:
         raise SystemExit(
             f"this run directory was answered by {state.answer_model}; the engine now answers with {recorded}"
@@ -509,7 +511,7 @@ def build_context(args: argparse.Namespace) -> Context:
     if unknown:
         raise SystemExit(f"unknown arms {sorted(unknown)}; choose from a0, a1, m3")
     state = RunState.load(run_dir)
-    settings.answer_model = engine_model(args.instance_dir, args.answer_model, state, args.report_only)
+    settings.answer_model = engine_model(args.instance_dir, args.answer_model, state, args.report_only, run_dir)
     state.answer_model = settings.answer_model
     token_file = args.instance_dir / "pat"
     if not token_file.exists() and not args.report_only:

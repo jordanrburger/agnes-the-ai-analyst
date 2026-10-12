@@ -13,7 +13,7 @@ import httpx
 from scripts.eval.arms import ChatSurface
 
 SIDE_WORKLOADS = frozenset({"auto_title"})
-LEDGER_WAITS_S = (2, 5, 10)
+LEDGER_FLUSH_S = 35.0
 TOKEN_KINDS = ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_usd")
 
 
@@ -49,14 +49,8 @@ class Admin:
         return response
 
     def session_models(self, session_id: str) -> list[str]:
-        for pause in LEDGER_WAITS_S:
-            params = {"session_id": session_id, "limit": 1000}
-            rows = self.request("GET", "/api/admin/telemetry/llm-calls", params=params).json()["rows"]
-            models = turn_models(rows)
-            if models:
-                return models
-            time.sleep(pause)
-        return []
+        params = {"session_id": session_id, "limit": 1000}
+        return turn_models(self.request("GET", "/api/admin/telemetry/llm-calls", params=params).json()["rows"])
 
     def user_costs(self) -> dict[str, dict[str, float]]:
         body = self.request("GET", "/api/admin/telemetry/llm-cost", params={"window": "all", "by": "user"}).json()
@@ -96,11 +90,18 @@ class Admin:
 def turn_models(calls: list[dict]) -> list[str]:
     return sorted(
         {
-            str(call.get("model_requested") or call.get("model_response"))
+            str(call.get("model_response") or call.get("model_requested"))
             for call in calls
             if call.get("workload") not in SIDE_WORKLOADS
         }
     )
+
+
+def is_model(observed: str, pinned: str) -> bool:
+    if observed == pinned:
+        return True
+    snapshot = observed.removeprefix(f"{pinned}-")
+    return snapshot != observed and snapshot.isdigit()
 
 
 def load_pool(instance_dir: Path) -> list[BenchUser]:

@@ -66,7 +66,7 @@ def reusable_baselines(
             problems.append(f"{arm} {question_id}: no answer")
         elif row.get("prompt_chars") != len(text) or row.get("prompt_sha", prompt_sha(text)) != prompt_sha(text):
             problems.append(f"{arm} {question_id}: asked with a different prompt")
-        elif row.get("models") != [answer_model]:
+        elif not row.get("models") or not all(agnes.is_model(m, answer_model) for m in row["models"]):
             problems.append(f"{arm} {question_id}: answered by {row.get('models') or 'an unrecorded model'}")
     return list(latest.values()), problems
 
@@ -140,15 +140,7 @@ def _relay(base_url: str, person: Person, text: str, timeout_s: float) -> dict:
 
 
 def ask_one(
-    driver: Driver,
-    person: Person,
-    arm: str,
-    tier: Tier,
-    question: Question,
-    *,
-    timeout_s: float,
-    budget: Any,
-    answer_model: str,
+    driver: Driver, person: Person, arm: str, tier: Tier, question: Question, *, timeout_s: float, budget: Any
 ) -> dict:
     from src.tool_call_capture import extract_tool_calls, extract_tool_results
 
@@ -188,16 +180,6 @@ def ask_one(
             ]
         except Exception as exc:  # noqa: BLE001
             row["transcript_error"] = str(exc)[:300]
-    if row["session_id"]:
-        row["models"] = driver.admin.session_models(row["session_id"])
-        wrong = [m for m in row["models"] if m != answer_model]
-        if wrong:
-            raise WrongModel(
-                f"{question.id} ({arm}) was answered by {', '.join(wrong)}, not {answer_model}; "
-                "restart the stack with stack.sh up --engine-model <id> or pass the matching --answer-model"
-            )
-        if not row["models"] and not row.get("error"):
-            row["error"] = "no llm_calls rows for the session; its model is unknown"
     row["tool_calls"] = calls
     row["tool_results"] = results
     row["retrieved"] = knowledge_refs(results)
@@ -210,7 +192,7 @@ def ask_one(
 
 def answered(path: Path) -> set[tuple[str, str]]:
     latest = {(r["arm"], r["question_id"]): r for r in read_jsonl(path)}
-    return {key for key, row in latest.items() if not row.get("error")}
+    return {key for key, row in latest.items() if not row.get("error") and row.get("models")}
 
 
 def ask_batch(
@@ -236,20 +218,36 @@ def ask_batch(
 
     def work(email: str) -> None:
         for question in by_asker[email]:
-            row = ask_one(
-                driver,
-                people[email],
-                arm,
-                tier,
-                question,
-                timeout_s=timeout_s,
-                budget=budget,
-                answer_model=answer_model,
-            )
+            row = ask_one(driver, people[email], arm, tier, question, timeout_s=timeout_s, budget=budget)
             with lock:
                 append_jsonl(path, row)
                 rows.append(row)
+                finished[0] = time.monotonic()
 
+    finished = [time.monotonic()]
     with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
         list(executor.map(work, sorted(by_asker)))
-    return rows
+    return verify_models(driver, rows, answer_model, path, finished_at=finished[0])
+
+
+def verify_models(
+    driver: Driver, rows: Sequence[dict], answer_model: str, path: Path, *, finished_at: float
+) -> list[dict]:
+    pending = [r for r in rows if r.get("session_id") and not r.get("error")]
+    if pending:
+        time.sleep(max(0.0, agnes.LEDGER_FLUSH_S - (time.monotonic() - finished_at)))
+    verified = [r for r in rows if r not in pending]
+    for row in pending:
+        models = driver.admin.session_models(row["session_id"])
+        wrong = [m for m in models if not agnes.is_model(m, answer_model)]
+        if wrong:
+            raise WrongModel(
+                f"{row['question_id']} ({row['arm']}) was answered by {', '.join(wrong)}, not {answer_model}; "
+                "restart the stack with stack.sh up --engine-model <id> or pass the matching --answer-model"
+            )
+        checked = row | {"models": models}
+        if not models:
+            checked["error"] = "no llm_calls rows for the session after the ledger's flush window; model unknown"
+        append_jsonl(path, checked)
+        verified.append(checked)
+    return verified

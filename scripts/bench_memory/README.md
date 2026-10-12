@@ -151,7 +151,9 @@ Notes:
 - `--engine-model` is required. It becomes the kai engine's `LLM_MODEL_NAME`, the model of every chat turn: the
   `b1`/`b1i` relays, the end-to-end answers and the CBB's answers and memory checks. `up` records it in
   `.bench-runs/instance/engine.model`, and titles and suggestions run on `claude-haiku-4-5`. The report names the
-  models each session actually used, read back from its `llm_calls` rows. Runs before 2026-10-12 left it unset,
+  models the relay and end-to-end sessions actually used, read back from their `llm_calls` rows when it is written
+  (the provider-reported model; the broker flushes those rows every 30 seconds). Memory-check sessions are not read
+  back. Runs before 2026-10-12 left it unset,
   so the engine used its own default, `claude-opus-4-6`.
 - Every phase resumes: `download`, `ingest`, `answer`, `judge`, `diagnose` and `report` each skip work already on
   disk.
@@ -248,8 +250,10 @@ Review policies (`--policy`):
 | `auto` | `approval_policy: auto`, `min_distinct_users: 1`, `check_runs_per_arm: 1`, a $20 check budget | decides nothing; runs the memory-check job the way the scheduler would, until no proposal is left drafted or evaluating, two ticks make no progress, or `--check-timeout-s` passes |
 
 The answers' model is the engine's: `stack.sh up --engine-model` sets and records it, and the runner refuses to start
-without a recorded model or when `--answer-model` names another. Each answer stores the models its session's
-`llm_calls` rows name (title calls aside), and a turn on any other model stops the run. `--baselines-from` reuses only
+without a recorded model or when `--answer-model` names another. After each batch of answers, once the broker's
+30-second ledger flush has passed, every answer stores the provider-reported models its session's `llm_calls` rows
+name (title calls aside; the pin or a dated snapshot of it passes), and a turn on any other model stops the run. A
+run directory whose answers predate this is refused. `--baselines-from` reuses only
 answers recorded on the same model. The runs measured below predate this and answered on the engine's default,
 `claude-opus-4-6`.
 

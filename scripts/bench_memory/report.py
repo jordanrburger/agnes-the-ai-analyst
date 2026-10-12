@@ -6,7 +6,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from scripts.bench_memory import cost, locomo, longmemeval, scoring
+import httpx
+
+from scripts.bench_memory import agnes, cost, locomo, longmemeval, scoring
 from scripts.bench_memory.items import Item
 from scripts.bench_memory.run import (
     ALL_ARMS,
@@ -107,8 +109,19 @@ def _harness_cost(settings: Settings, ledger: cost.GenerationLedger | None) -> d
 def engine_models(settings: Settings) -> dict[str, int]:
     rows = [r for path in sorted(settings.run_dir.glob("b1*/items/*/*/ingest.jsonl")) for r in read_jsonl(path)]
     rows += read_jsonl(settings.run_dir / E2E_ARM / "answers.jsonl")
-    seen = Counter(model for row in rows for model in row.get("engine_models") or ["unrecorded"])
-    return dict(seen) if rows else {}
+    sessions = sorted({str(r["chat_session_id"]) for r in rows if r.get("chat_session_id")})
+    if not sessions:
+        return {}
+    if not settings.admin_token:
+        return {"unrecorded": len(sessions)}
+    admin = agnes.Admin(settings.base_url, settings.admin_token)
+    seen: Counter = Counter()
+    for session_id in sessions:
+        try:
+            seen.update(admin.session_models(session_id) or ["unrecorded"])
+        except httpx.HTTPError:
+            seen.update(["unrecorded"])
+    return dict(seen)
 
 
 def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger | None) -> dict[str, Any]:
@@ -250,8 +263,9 @@ def markdown(result: dict[str, Any]) -> str:
         "",
         f"Answerer `{result['answerer_model']}`; judge `{result['judge_model']}`.",
         (
-            "Engine models in relays and end-to-end answers (the kai engine's `LLM_MODEL_NAME`, read back from each "
-            f"session's `llm_calls` rows): {json.dumps(result.get('engine_models') or {}) or 'none'}."
+            "Engine models in relays and end-to-end answers, counted per session (the kai engine's `LLM_MODEL_NAME`, "
+            f"read back from each session's `llm_calls` rows when the report is written): "
+            f"{json.dumps(result.get('engine_models') or {})}."
         ),
         (
             "LoCoMo headline: categories 1–4, J judge (Mem0-paper prompt) with official token F1; adversarial "

@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from scripts.bench_memory.agnes import turn_models
+from scripts.bench_memory.agnes import is_model, turn_models
 from scripts.bench_memory.cbb_ask import (
     answered,
     knowledge_refs,
@@ -232,10 +232,11 @@ def test_reused_baselines_must_cover_every_question_with_the_same_prompt(tier):
 def test_a_question_counts_as_answered_only_when_its_latest_attempt_succeeded(tmp_path):
     path = tmp_path / "answers.jsonl"
     rows = [
-        {"arm": "a0", "question_id": "q1", "error": None},
+        {"arm": "a0", "question_id": "q1", "error": None, "models": ["m"]},
         {"arm": "a0", "question_id": "q1", "error": "timeout"},
         {"arm": "a0", "question_id": "q2", "error": "timeout"},
-        {"arm": "a0", "question_id": "q2", "error": None},
+        {"arm": "a0", "question_id": "q2", "error": None, "models": ["m"]},
+        {"arm": "a0", "question_id": "q3", "error": None},
     ]
     path.write_text("".join(json.dumps(r) + "\n" for r in rows))
     assert answered(path) == {("a0", "q2")}
@@ -243,15 +244,21 @@ def test_a_question_counts_as_answered_only_when_its_latest_attempt_succeeded(tm
 
 def test_a_turns_model_ignores_side_calls_and_the_run_refuses_an_unrecorded_engine(tmp_path):
     calls = [
-        {"workload": "agent_api", "model_requested": "claude-opus-4-6"},
+        {"workload": "agent_api", "model_requested": "alias", "model_response": "claude-opus-4-6"},
         {"workload": "auto_title", "model_requested": "claude-haiku-4-5"},
     ]
     assert turn_models(calls) == ["claude-opus-4-6"]
+    assert is_model("claude-sonnet-5-5-20260301", "claude-sonnet-5-5")
+    assert not is_model("claude-sonnet-5-5-preview", "claude-sonnet-5-5")
+    assert not is_model("claude-opus-4-6", "claude-sonnet-5-5")
     with pytest.raises(SystemExit, match="not recorded"):
-        engine_model(tmp_path, None, RunState(), report_only=False)
+        engine_model(tmp_path, None, RunState(), report_only=False, run_dir=tmp_path)
     (tmp_path / "engine.model").write_text("claude-sonnet-5-5\n")
-    assert engine_model(tmp_path, None, RunState(), report_only=False) == "claude-sonnet-5-5"
+    assert engine_model(tmp_path, None, RunState(), report_only=False, run_dir=tmp_path) == "claude-sonnet-5-5"
     with pytest.raises(SystemExit, match="not claude-haiku-5-5"):
-        engine_model(tmp_path, "claude-haiku-5-5", RunState(), report_only=False)
+        engine_model(tmp_path, "claude-haiku-5-5", RunState(), report_only=False, run_dir=tmp_path)
     with pytest.raises(SystemExit, match="was answered by claude-opus-4-6"):
-        engine_model(tmp_path, None, RunState(answer_model="claude-opus-4-6"), report_only=False)
+        engine_model(tmp_path, None, RunState(answer_model="claude-opus-4-6"), report_only=False, run_dir=tmp_path)
+    (tmp_path / "answers.jsonl").write_text("{}\n")
+    with pytest.raises(SystemExit, match="before the answering model was"):
+        engine_model(tmp_path, None, RunState(), report_only=False, run_dir=tmp_path)
