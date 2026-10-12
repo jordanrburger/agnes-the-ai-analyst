@@ -165,3 +165,20 @@ def test_refresh_failed_read_keeps_the_version_and_records_the_attempt(refreshed
     stats = asyncio.run(acl_refresh.run_acl_refresh("conn1", DRIVE, all_sets=True))
     assert stats["failed"] >= 1
     assert _set_row(pg_env, "folder-b") == (before, "failed")
+
+
+def test_refresh_of_a_root_that_now_inherits_rebinds_its_files_to_the_parent(refreshed, pg_env):  # noqa: F811
+    from tests.db_pg.test_sharepoint_walk_pg import _perm
+
+    refreshed.permissions["folder-b"] = [_perm("p-g", {"group": {"id": "group-oid"}}, inherited=True)]
+    stats = asyncio.run(acl_refresh.run_acl_refresh("conn1", DRIVE, all_sets=True))
+    assert stats["inherited"] == 1
+    with pg_env.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM sp_acl_sets WHERE root_item_id = 'folder-b'")).scalar() == 0
+        bound_to = conn.execute(
+            sa.text(
+                "SELECT s.root_item_id FROM sp_file_bindings b JOIN sp_acl_sets s ON s.id = b.acl_set_id "
+                "WHERE b.corpus_file_id = 'f_b'"
+            )
+        ).scalar()
+    assert bound_to == "root"
