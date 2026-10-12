@@ -331,6 +331,9 @@ def get_current_user(
             user = _maybe_view_as(user, conn) or user
             user.setdefault("credential_surface", "all")
             _attach_admin_flag(user, conn)
+            from app.auth.pat_resolver import _stash_payload
+
+            _stash_payload(request, {"typ": "session"})
             return _stash_user(request, user)
         # Fall through to normal auth if seed missing — surfaces the bug
         # instead of hiding it.

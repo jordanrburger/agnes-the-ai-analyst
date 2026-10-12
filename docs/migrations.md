@@ -203,6 +203,49 @@ DATABASE_URL=... alembic revision --autogenerate -m "your message"
 # (then hand-review the file in migrations/versions/)
 ```
 
+## Two pull requests on the same parent
+
+The chain is linear: each revision names the one before it in
+`down_revision`. Two pull requests written against the same `main` both name
+the same parent, and since they add different files git merges them without
+complaint; the clash used to surface only when Alembic loaded the merged tree,
+in the merge queue, as `Multiple head revisions are present` on every
+`test-pg` shard and in `docker-build`, after the queue had spent its run.
+
+`migrations/HEAD` turns that clash into a git conflict. It holds one line, the
+id of the chain's head, and every pull request that adds a revision rewrites
+that line to its own id. Two pull requests on the same parent rewrite the same
+line, so once one lands GitHub marks the other as conflicting with `main` —
+which wakes its session's CI monitor — and the merge queue removes it at once
+with `merge_conflict` instead of after its shards. Three guards keep the file
+honest: `tests/test_alembic_revision_ratchet.py` (in the smoke set) fails when
+it does not name the single head, `scripts/verify_syncmap.py` fails a diff
+that adds a revision without rewriting it, and a conflict resolved by keeping
+your own line without re-parenting leaves two heads that the same test catches
+on the pull request.
+
+To resolve it, merge `main` and run:
+
+```bash
+python3 scripts/dev/renumber_migration.py
+```
+
+A revision `origin/main` already has is never touched — that is the shipped
+set, and renumbering one strands databases (next section). Every other
+revision in your chain is re-parented onto `main`'s head and renumbered after
+`main`'s highest number, keeping its name: the file, `revision`,
+`down_revision`, the `Revises:` header, its `migrations/shipped/` marker, every
+mention of the old id in files your branch changed, and `migrations/HEAD`. It
+then checks that Alembic sees a single head and stages the result for you to
+review and commit. `--dry-run` prints the plan; `--base <ref>` targets a branch
+other than `origin/main`. It refuses a branch whose own revisions are not one
+linear chain.
+
+One case it cannot see: a revision of yours that an image built from your
+branch already ran against a real database has shipped there, even though
+`main` never had it. Do not renumber that one; join the lines with a merge
+revision instead, as the source-access branch did (end of the next section).
+
 ## A database stranded by a renumbered revision
 
 Revision ids are immutable once shipped — see
@@ -332,14 +375,17 @@ repo module.
    "<table_name>"`. Read the generated file; verify `downgrade()` is the
    true inverse of `upgrade()`. Nothing lands in `src/db.py` —
    `SCHEMA_VERSION` does not move.
-   Then create an empty marker file named exactly like the new revision id,
-   `migrations/shipped/<revision_id>` (`touch migrations/shipped/<revision_id>`) —
-   the append-only directory of every id that ever shipped (issue #2086, see
-   "A database stranded by a renumbered revision" below);
-   `tests/test_alembic_revision_ratchet.py` fails until it is there. One file per
-   id, never a shared list: two PRs adding different markers never conflict, which
-   a single shared file did in the merge queue. A marker is never deleted or
-   renamed (`scripts/verify_syncmap.py` rejects it).
+   Then run `python3 scripts/dev/renumber_migration.py`. It creates the empty
+   marker file named exactly like the new revision id,
+   `migrations/shipped/<revision_id>` — the append-only directory of every id
+   that ever shipped (issue #2086, see "A database stranded by a renumbered
+   revision" below) — and rewrites `migrations/HEAD` to the new id (see "Two
+   pull requests on the same parent" below); it also re-parents the revision if
+   `main` moved while you wrote it. `tests/test_alembic_revision_ratchet.py`
+   fails until both are there. One marker file per id, never a shared list: two
+   PRs adding different markers never conflict, which a single shared file did
+   in the merge queue. A marker is never deleted or renamed
+   (`scripts/verify_syncmap.py` rejects it).
 3. **Run round-trip + drift + pairwise tests**:
    ```bash
    pytest tests/db_pg/test_alembic_skeleton.py tests/db_pg/test_alembic_roundtrip.py

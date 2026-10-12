@@ -164,22 +164,6 @@ distribution mirror, and the api-role write conversions) map onto:
   makes an accidental/scheduled claim on an instance that hasn't turned the
   feature on harmless, identical to ``ducklake-maintenance``'s and
   ``corpus-extraction``'s no-op postures above.
-- ``sharepoint-subtree-sweep`` (LIGHT) — 2026-08-30 plan, Task 7. Walks each
-  mirrored scope's folder tree, probing ``hasUniqueRoleAssignments`` per
-  folder, to find and exclude broken-inheritance subtrees (spec §3(b),
-  §6.2) — a full pass over a large library is MULTI-HOUR (§6.2's cost
-  model), but that bounds the SWEEP, not its lease (see the "Lease/retry
-  tuning" note below): it gets the same small, heartbeat-protected lease
-  (``AGNES_SP_SWEEP_LEASE_S``) as every other long-running kind, plus
-  NO automatic retry, same "an operator looks at a failed multi-hour run"
-  rationale as ``corpus-extraction`` above. The walk/probe/persist body
-  lives entirely in ``connectors.sharepoint.acl_sync.run_subtree_sweep``
-  (own ``sharepoint.enabled`` gate, own per-connection cadence
-  self-guard) — this kind's handler is a thin delegate. Registered
-  UNCONDITIONALLY, same no-op posture as ``sharepoint-acl-sync`` above. Its
-  output (each mirrored scope's ``excluded_subtrees``) is read straight off
-  the connection's scope rows by the built-in crawler, which HONORS the
-  exclusions itself.
 - ``sharepoint-facts-extraction`` (EXTRACTION — shares ``corpus-extraction``'s
   lane) — run one fact-extraction pass over a connection's ALREADY-INDEXED
   corpus, without a crawl. Before this kind existed, ``maybe_run_after_crawl``
@@ -1939,14 +1923,8 @@ def _run_sharepoint_acl_sync(payload: dict) -> dict:
 
 
 def _run_sharepoint_subtree_sweep(payload: dict) -> dict:
-    """Thin delegate to ``connectors.sharepoint.acl_sync.run_subtree_sweep``
-    — the walk/probe/persist body (broken-inheritance subtree detection,
-    2026-08-30 plan, Task 7) lives entirely in that module; this handler
-    imports and calls it and does not reimplement any of its logic, same as
-    every other kind in this file."""
-    from connectors.sharepoint.acl_sync import run_subtree_sweep
-
-    return run_subtree_sweep(payload)
+    logger.info("sharepoint-subtree-sweep job skipped: the subtree sweep is retired")
+    return {"skipped": "subtree_sweep_retired"}
 
 
 def _run_sharepoint_facts_extraction(payload: dict) -> dict:
@@ -2076,6 +2054,12 @@ def _run_corporate_memory_checks(payload: dict) -> dict:
     from app.worker.kinds_memory_checks import run_corporate_memory_checks
 
     return run_corporate_memory_checks(payload)
+
+
+def _run_corporate_memory_rechecks(payload: dict) -> dict:
+    from app.worker.kinds_memory_rechecks import run_corporate_memory_rechecks
+
+    return run_corporate_memory_rechecks(payload)
 
 
 def _run_session_topics_assign(payload: dict) -> dict:
@@ -3027,6 +3011,15 @@ def register_all_kinds() -> None:
             JobKind(
                 name="corporate-memory-check",
                 handler=_run_corporate_memory_checks,
+                lane=AGENT_LANE,
+                lease_seconds=900,
+                retry_in_seconds=600,
+            )
+        )
+        register_kind(
+            JobKind(
+                name="corporate-memory-recheck",
+                handler=_run_corporate_memory_rechecks,
                 lane=AGENT_LANE,
                 lease_seconds=900,
                 retry_in_seconds=600,

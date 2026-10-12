@@ -1292,13 +1292,12 @@ function _spAccessPanelHtml(row) {
   const toolbar = `
     <button type="button" class="btn btn-secondary" onclick="openSpWizardForConnection('${row.id}')">Edit sharing&hellip;</button>
     <button type="button" class="btn btn-secondary" onclick="spAclSyncNow('${row.id}')">Sync now</button>
-    <button type="button" class="btn btn-secondary" onclick="spSubtreeSweep('${row.id}')">Re-check folder permissions</button>
     <button type="button" class="btn btn-secondary" onclick="toggleSpMapGroupsForm('${row.id}')">Map site groups&hellip;</button>
     <button type="button" class="btn btn-secondary" onclick="spAccessWalk('${row.id}')">Read permissions now</button>
     <button type="button" class="btn btn-secondary" onclick="spConsentCheck('${row.id}')">Check consent</button>`;
   const body = `
   <div class="ds-src__fact" id="ds-sp-acl-${row.id}">
-    <span class="ds-src__fact-k" title="Who can see this content in SharePoint itself — informational metadata, independent of Agnes access (the grants below). Only a scope confirmed with access mode 'mirrored' actually derives Agnes access from this; see docs/sharepoint-extraction.md.">SharePoint says</span>
+    <span class="ds-src__fact-k" title="Who can see this content in SharePoint itself — informational metadata, independent of Agnes access (the grants below). Only a scope that was already in access mode 'mirrored' derives Agnes access from this. Mirrored mode is retired for new scopes because switching to it removed the scope's documents; SharePoint permissions will be enforced per document by the document access model instead.">SharePoint says</span>
     <span class="ds-src__fact-v" style="color:var(--ds-text-muted)">loading&hellip;</span>
     <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="toggleSpAclSnapshotDrawer('${row.id}')">View</button></span>
   </div>
@@ -1451,10 +1450,6 @@ async function spConsentCheck(connId) {
   } catch (e) {
     if (resultEl) { resultEl.className = "ds-conn-test-result show fail"; resultEl.textContent = "✗ Request failed"; }
   }
-}
-
-function spSubtreeSweep(connId) {
-  return _spSimplePost(connId, "/subtree-sweep", "Permission re-check queued.");
 }
 
 /* "Map site groups…" (§2.6) — replaces the old `mapSpSiteGroup`'s two

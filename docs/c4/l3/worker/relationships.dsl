@@ -6,7 +6,7 @@ wkRuntime -> wkCrawler "corpus-extraction, folder reindex, ACL sync" "in-process
 wkRuntime -> wkFacts "sharepoint-facts-extraction" "in-process"
 wkRuntime -> wkMarketplaceSync "marketplaces-sync" "in-process"
 wkRuntime -> wkMemoryCapture "corporate-memory-improve" "in-process"
-wkRuntime -> wkMemoryChecks "corporate-memory-check, claimed only by a process that runs chat" "in-process"
+wkRuntime -> wkMemoryChecks "corporate-memory-check and corporate-memory-recheck, claimed only by a process that runs chat" "in-process"
 wkRuntime -> wkSessionCollector "session-collector" "in-process"
 wkRuntime -> wkKnowledgePackaging "knowledge-packaging" "in-process"
 wkRuntime -> wkArtifactsJobs "artifacts blob delete, reconcile, summarize, code-review and usage jobs" "in-process"
@@ -149,7 +149,7 @@ wkMemoryCapture -> apiSemanticEngine "Applies an approved semantic finding as a 
 
 wkMemoryChecks -> gwChatManager "Runs each check attempt as a headless one-shot turn on the live ChatManager" "in-process"
 wkMemoryChecks -> apiBroker "Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger" "in-process"
-wkMemoryChecks -> wkMemoryCapture "Reads proposals and items; an applied proposal's checks become its item's checks" "in-process"
+wkMemoryChecks -> wkMemoryCapture "Reads proposals and items; an applied proposal's checks become its item's checks; a failing or stale item gets an update or retire proposal" "in-process"
 wkMemoryChecks -> appState "memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget" "SQL"
 
 wkSessionAnalysis -> wkLlmClient "Facet extraction" "in-process"

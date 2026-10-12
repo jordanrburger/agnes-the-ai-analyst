@@ -13,6 +13,8 @@ EVALUATING = "evaluating"
 MEMORY = "memory"
 CANDIDATE_ARM = "candidate"
 BASELINE_ARM = "baseline"
+RECHECK = "recheck"
+ACTIVE = "active"
 
 
 def runner_domain_ids() -> frozenset[str]:
@@ -52,6 +54,24 @@ def rules_fingerprint(files: Mapping[str, str]) -> str:
     return digest.hexdigest()
 
 
+def recheck_audience(item: Mapping, *, domain_ids: frozenset[str]) -> DeliveryAudience | None:
+    if not set(item.get("domain_ids") or ()) & domain_ids:
+        return None
+    return check_audience(item, domain_ids=domain_ids)
+
+
+def _recheck_delivery(session_id: str, evaluation: Mapping) -> CheckDelivery | None:
+    from src.repositories import memory_items_repo
+
+    item = memory_items_repo().get(str(evaluation.get("item_id") or ""))
+    if item is None or item["status"] != ACTIVE or item["revision"] != evaluation.get("item_revision"):
+        return None
+    audience = recheck_audience(item, domain_ids=runner_domain_ids())
+    if audience is None:
+        return None
+    return CheckDelivery(session_id=session_id, arm=BASELINE_ARM, audience=audience, overlay=None)
+
+
 def check_delivery_for_session(session_id: str | None, user_email: str | None) -> CheckDelivery | None:
     if not session_id or not is_check_runner(user_email) or not delivery_enabled():
         return None
@@ -62,6 +82,8 @@ def check_delivery_for_session(session_id: str | None, user_email: str | None) -
     if attempt is None:
         return None
     evaluation = checks.get_evaluation(attempt["evaluation_id"])
+    if evaluation is not None and evaluation.get("trigger") == RECHECK:
+        return _recheck_delivery(session_id, evaluation)
     proposals = improvement_proposals_repo()
     subject = proposals.get(evaluation["proposal_id"]) if evaluation else None
     if subject is None or (subject.get("target_kind") or MEMORY) != MEMORY:

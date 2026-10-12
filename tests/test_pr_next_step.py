@@ -583,6 +583,25 @@ def test_watch_returns_once_the_verdict_is_no_longer_wait():
     assert clock.slept == [60.0, 60.0]
 
 
+def test_watch_returns_when_a_wait_moves_into_the_merge_queue():
+    clock = _Clock()
+    armed = _ready(auto_merge_since=_at(25))
+    states = iter([armed, armed, dataclasses.replace(armed, queued_since=_at(31))])
+    decision, _, gave_up = watch(lambda: next(states), clock=lambda: clock.now, sleep=clock.sleep)
+    assert not gave_up
+    assert (decision.state, decision.verdict) == (State.IN_QUEUE, Verdict.WAIT)
+    assert clock.slept == [60.0, 60.0]
+
+
+def test_watch_outlasts_its_limit_until_the_queue_deadline_escalates():
+    clock = _Clock()
+    queued = _ready(auto_merge_since=_at(25), queued_since=_at(30))
+    decision, _, gave_up = watch(lambda: queued, clock=lambda: clock.now, sleep=clock.sleep)
+    assert not gave_up
+    assert (decision.state, decision.verdict) == (State.IN_QUEUE, Verdict.ESCALATE)
+    assert clock.now == _at(91)
+
+
 def test_watch_gives_up_after_its_limit_on_a_wait_without_a_deadline():
     clock = _Clock()
     stacked = _ready(base_ref="feature-parent", parent_pr=7)

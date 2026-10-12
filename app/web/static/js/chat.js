@@ -35,6 +35,19 @@ import {
   stopTargetsFromStatus,
   turnStateReconcileAction,
 } from "./chat_turn_status.js";
+import { LIVE_NOTE_SELECTOR, createVoiceRefresh, refreshKeepingNotes } from "./chat_voice_refresh.js";
+
+const _voiceRefresh = createVoiceRefresh({
+  currentChatId: () => currentChatId,
+  turnInFlight: () => _turnInFlight,
+  refresh: (chatId) =>
+    refreshKeepingNotes({
+      container: document.getElementById("chat-messages"),
+      selector: LIVE_NOTE_SELECTOR,
+      reconcile: reconcileHistory,
+      chatId,
+    }),
+});
 import {
   chatErrorCopy,
   chatErrorTone,
@@ -1531,6 +1544,7 @@ function renderSystemNote(text, tone, { action } = {}) {
         return n;
       })();
   note.setAttribute("role", "status");
+  note.dataset.liveNote = "1";
   if (action) {
     _retireNoteAction();
     const btn = document.createElement("button");
@@ -5580,6 +5594,10 @@ function _callableAgent() {
   return voice && voice.available() ? agent : null;
 }
 
+window.addEventListener("agnes:voice-call", (ev) => {
+  _voiceRefresh.onVoiceFrame((ev && ev.detail) || {});
+});
+
 function _syncCallButton() {
   const btn = $("chat-call-btn");
   if (!btn) return;
@@ -5587,7 +5605,10 @@ function _syncCallButton() {
     btn.dataset.bound = "1";
     btn.addEventListener("click", () => {
       const key = btn.getAttribute("data-ag-call");
-      if (key && window.AgnesVoiceCall) window.AgnesVoiceCall.start(key, btn.getAttribute("data-ag-call-name"));
+      if (key && window.AgnesVoiceCall) {
+        const chatSessionId = _sessionHasTurns && currentChatId ? currentChatId : null;
+        window.AgnesVoiceCall.start(key, btn.getAttribute("data-ag-call-name"), { chatSessionId });
+      }
     });
   }
   const agent = _callableAgent();
@@ -6587,13 +6608,13 @@ function _paintTrustLine(host, agent) {
     return;
   }
   if (reach.dataOpen) {
-    host.textContent = `Answers with everything ${owner} can reach, including data you can't open yourself.`;
+    host.textContent = `Answers with your access: anything you and ${owner} can both reach.`;
   } else if (reach.nothing) {
-    host.textContent = `Answers with ${owner}'s access. Nothing is attached yet, so it can't read data.`;
+    host.textContent = `Answers with your access. Nothing is attached yet, so it can't read data.`;
   } else if (reach.otherOpen) {
-    host.textContent = `Answers with ${owner}'s access. Data is limited to what they attached; its other areas are open-ended.`;
+    host.textContent = `Answers with your access. Data is limited to what ${owner} attached; its other areas are open-ended.`;
   } else {
-    host.textContent = `Answers with ${owner}'s access, limited to what they attached.`;
+    host.textContent = `Answers with your access, limited to what ${owner} attached.`;
   }
   host.hidden = false;
 }
@@ -10213,6 +10234,7 @@ function setTurnInFlight(on, { immediate = false } = {}) {
   // of those would let a late `ready` frame call off a running turn.
   if (!_turnInFlight) _reattachGuessedTurn = false;
   if (!_turnInFlight) clearActivityHint();
+  if (!_turnInFlight && typeof _voiceRefresh !== "undefined") _voiceRefresh.onTurnEnd();
   syncActivityIndicator({ immediate });
   // Complaint 2 on #2156: the indicator at the foot of the transcript is
   // invisible to the one reader who most needs it — whoever scrolled up to

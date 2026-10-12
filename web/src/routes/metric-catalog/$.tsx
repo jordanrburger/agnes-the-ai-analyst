@@ -49,8 +49,9 @@ function MetricDetailRoute() {
       body:
         row.approval && row.capabilities ? (
           <ApprovalSection
+            api={api}
             client={client}
-            metric={{ id: row.id, label: metricTitle(row) }}
+            metric={{ id: row.id, label: metricTitle(row), grain: row.grain }}
             approval={row.approval}
             capabilities={row.capabilities}
             onDirtyChange={setDirty}

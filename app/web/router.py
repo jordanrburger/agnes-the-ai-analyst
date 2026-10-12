@@ -84,6 +84,8 @@ from app.services.activity_summary import (
     PERIOD_DAYS_CHOICES,
     build_activity_leaderboard,
     build_activity_strip,
+    last_session_upload_at,
+    record_leaderboard_view,
     resolve_activity_view,
     resolve_period_days,
 )
@@ -1995,52 +1997,24 @@ async def me_activity_page(
     from "pushed, not processed yet", and the tokens API cannot see the audit
     trail. Best-effort — a failing audit read must not take the page down.
     """
-    # Kept out of the docstring above deliberately: FastAPI folds a route's
-    # docstring into its OpenAPI `description`, and this comment's content
-    # would make tests/snapshots/openapi.json stale for no schema change —
-    # the strip and leaderboard are template-only additions, not new fields
-    # on this response.
-    #
-    # The "Your activity" strip and the (switch-gated) community leaderboard
-    # are server-rendered too, from ``app.services.activity_summary`` — no
-    # new ``/api/*`` endpoint backs them (design 2026-09-23 §3.6): both read
-    # data the existing tabs already read for this user (sessions, query
-    # events) or a per-user aggregate mirrored on both repository backends.
-    last_session_upload_at = None
-    try:
-        rows, _ = audit_repo().query(user_id=user["id"], action="session.upload", limit=1)
-        stamp = rows[0].get("timestamp") if rows else None
-        if stamp is not None:
-            last_session_upload_at = stamp.strftime("%Y-%m-%d %H:%M UTC") if hasattr(stamp, "strftime") else str(stamp)
-    except Exception:
-        logger.debug("could not read last session.upload for %s", user["id"], exc_info=True)
+    stamp = last_session_upload_at(user["id"])
+    last_upload_label = None
+    if stamp is not None:
+        last_upload_label = stamp.strftime("%Y-%m-%d %H:%M UTC") if hasattr(stamp, "strftime") else str(stamp)
 
     period_days = resolve_period_days(request.query_params.get("days"))
     activity_strip = build_activity_strip(
         user["id"], period_days, username=(user.get("email") or "").split("@")[0] or None
     )
     activity_leaderboard = build_activity_leaderboard(user["id"], period_days)
-    if activity_leaderboard and activity_leaderboard.get("state") == "ready":
-        # Other people's names, teams and activity counts left the server —
-        # a cross-user read, so it is audited like `usage.chat_cost` is. The
-        # self-scoped strip and tabs alone (switch off, or nothing to rank)
-        # write nothing.
-        from src.audit_helpers import log_safe
-
-        log_safe(
-            user_id=str(user["id"]),
-            action="usage.leaderboard_view",
-            resource="activity_leaderboard",
-            params={"days": period_days, "people": len(activity_leaderboard.get("rows") or [])},
-            result="success",
-        )
+    record_leaderboard_view(user["id"], period_days, activity_leaderboard)
 
     ctx = _build_context(
         request,
         user=user,
         conn=conn,
         is_admin=is_user_admin(user["id"], conn),
-        last_session_upload_at=last_session_upload_at,
+        last_session_upload_at=last_upload_label,
         activity_strip=activity_strip,
         activity_leaderboard=activity_leaderboard,
         period_days=period_days,
