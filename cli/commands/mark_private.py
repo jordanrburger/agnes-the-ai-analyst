@@ -10,7 +10,7 @@ from cli.config import get_workspace_root
 from cli.lib.private_list import add_private
 
 mark_private_app = typer.Typer(
-    help="Mark the current session (Claude Code or Codex) as private — exclude it from `agnes push`, erase its conversation from live session telemetry, and remove any copy already on the server.",
+    help="Mark the current session (Claude Code or Codex) as private — exclude it from `agnes push`, erase its content from live session telemetry, and remove any copy already on the server.",
 )
 
 
@@ -66,7 +66,7 @@ def _hide_telemetry(workspace: Path, session_id: str) -> None:
     try:
         if not server_supports_private():
             typer.echo(
-                "This server does not erase the conversation from live session telemetry yet; "
+                "This server does not erase the content from live session telemetry yet; "
                 "`agnes push` tells it once the server is updated."
             )
             return
@@ -75,15 +75,15 @@ def _hide_telemetry(workspace: Path, session_id: str) -> None:
         outcome = FAILED
     if outcome == REMOVED:
         typer.echo(
-            "Erased the conversation from the live session telemetry the server had stored; "
-            "its tool calls and token counts stay, and later messages are not kept."
+            "Erased the content from the live session telemetry the server had stored; "
+            "which tools it used and its token counts stay, and later content is not kept."
         )
     elif outcome == FOREIGN:
         typer.echo("The server holds this session under another account, so it was not changed.")
     elif outcome == FAILED:
-        typer.echo("Could not erase the conversation from live session telemetry; `agnes push` will retry.")
+        typer.echo("Could not erase the content from live session telemetry; `agnes push` will retry.")
     else:
-        typer.echo("The server will keep live session telemetry of it without the conversation.")
+        typer.echo("The server will keep live session telemetry of it without its content.")
 
 
 def _retract_uploaded_copies(workspace: Path, session_id: str) -> None:

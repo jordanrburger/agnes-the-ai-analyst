@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -195,30 +196,42 @@ def _conversation(repo, session_id) -> list:
     return [e["content"] for e in repo.events(session_id) if e["kind"] in ("prompt", "response") and e["content"]]
 
 
-def _tool_content(repo, session_id) -> list:
-    return [(e["event_key"], e["content"], e["attrs"]) for e in repo.events(session_id) if e["kind"].startswith("tool")]
+def _tools(repo, session_id) -> list:
+    return sorted((e["event_key"], e["tool_name"]) for e in repo.events(session_id) if e["kind"].startswith("tool"))
+
+
+def _tool_payloads(repo, session_id) -> list:
+    return [
+        (e["tool_name"], e["content"], e["attrs"].get("command"))
+        for e in repo.events(session_id)
+        if e["kind"].startswith("tool") and (e["content"] or e["attrs"].get("command"))
+    ]
 
 
 def _tokens(repo, session_id) -> int:
     return sum((e["input_tokens"] or 0) + (e["output_tokens"] or 0) for e in repo.events(session_id))
 
 
-def test_a_private_session_keeps_its_usage_and_tools_and_loses_its_conversation(
+def test_a_private_session_keeps_its_usage_and_tool_names_and_loses_its_content(
     repo, pg_engine_with_schema, sessions_repo_bound
 ):
     results = _all("claude_rich")
     session = repo.get(next(iter({c for r in results for c in r.changed_sessions})))
-    tokens, tools = _tokens(repo, session["id"]), _tool_content(repo, session["id"])
-    assert tokens > 0 and _conversation(repo, session["id"]) and any(content for _, content, _ in tools)
+    tokens, tools = _tokens(repo, session["id"]), _tools(repo, session["id"])
+    assert tokens > 0 and _conversation(repo, session["id"]) and len(_tool_payloads(repo, session["id"])) > 2
 
     mark = repo.mark_private(session["client_session_id"], "u-anna")
 
     assert mark is not None and mark.sessions == 1 and mark.events > 0 and mark.batches == 5
     assert repo.get(session["id"])["events"] == session["events"] and _tokens(repo, session["id"]) == tokens
-    assert _conversation(repo, session["id"]) == [] and _tool_content(repo, session["id"]) == tools
+    assert _conversation(repo, session["id"]) == [] and _tools(repo, session["id"]) == tools
+    left = _tool_payloads(repo, session["id"])
+    assert left and all(name in ("Task", "Agent", "Skill") and command is None for name, _, command in left)
+    assert all(set(json.loads(content)) <= {"skill", "name", "subagent_type"} for _, content, _ in left)
     assert _raw_batches(pg_engine_with_schema) == 0
     again = _all("claude_rich")
     assert sum(r.private for r in again) > 0 and _conversation(repo, session["id"]) == []
+    assert _tool_payloads(repo, session["id"]) == left
     assert _raw_batches(pg_engine_with_schema) == 0
 
 

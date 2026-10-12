@@ -52,11 +52,12 @@ Your prompts, the agent's answers, the tools it called with their content, and
 token counts. Whatever appeared in a session is part of it, so never paste
 passwords or keys into one.
 
-To keep the conversation of one session off the server, type `/agnes-private`
-in it (in Codex, ask it to run `agnes mark-private`). The server erases your
-messages and the agent's replies it already received from that session and
-keeps what the session sends afterwards without them; the session stays listed
-with its token counts, models, timing and the tools and skills it used. See
+To keep the content of one session off the server, type `/agnes-private` in it
+(in Codex, ask it to run `agnes mark-private`). The server erases your
+messages, the agent's replies and the tool inputs and outputs it already
+received from that session and keeps what the session sends afterwards without
+them; the session stays listed with its token counts, models, timing and which
+tools, skills and subagents it used. See
 [Privacy and your data](/documentation/privacy-and-your-data).
 
 ## Who can read it

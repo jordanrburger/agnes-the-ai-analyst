@@ -23740,12 +23740,13 @@ export interface paths {
          * Mark Session Private
          * @description Mark one of the caller's own Claude Code or Codex sessions private.
          *
-         *     The session stays listed with its token counts, models, timing and tool
-         *     calls; its conversation goes. The person's messages and the agent's
-         *     replies already received as live session telemetry are erased, the raw
-         *     export batches that carry them are deleted, the analysis derived from the
-         *     conversation (facets, memory signals, improvement-proposal evidence) is
-         *     deleted, and telemetry that arrives later is stored without those messages. Idempotent; a
+         *     The session stays listed with its token counts, models, timing and which
+         *     tools, skills and subagents it called; its content goes. The person's
+         *     messages, the agent's replies and the tool inputs and outputs already
+         *     received as live session telemetry are erased, the raw export batches that
+         *     carry them are deleted, the analysis derived from them (facets, memory
+         *     signals, improvement-proposal evidence) is deleted, and telemetry that
+         *     arrives later is stored the same way. Idempotent; a
          *     session id the server has not seen yet is recorded too. Answers 404 when
          *     the session belongs to another account.
          */

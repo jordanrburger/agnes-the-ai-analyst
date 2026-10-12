@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from collections.abc import Sequence
@@ -52,6 +53,9 @@ _LOCK_NOT_AVAILABLE = "55P03"
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
 _PRIVATE_LOCK_NAMESPACE = 7_301_301
 _CONVERSATION_KINDS = ("prompt", "response", "thinking")
+_PRIVATE_SCRUBBED_KINDS = (*_CONVERSATION_KINDS, "tool_call", "tool_result")
+_TOOL_IDENTITY_KEYS = {"Skill": ("skill", "name"), "Task": ("subagent_type",), "Agent": ("subagent_type",)}
+_CONTENT_ATTRS = ("command",)
 VERIFIED_SOURCES = frozenset({"token", "upload"})
 CLAIMED_SOURCES = frozenset({"management", "client"})
 ASSIGNED_SOURCES = frozenset({"admin"})
@@ -222,8 +226,30 @@ def _private_owner(conn: Connection, client_session_id: str) -> str | None:
     ).scalar()
 
 
-def _without_conversation(event: SessionEvent) -> SessionEvent:
-    return replace(event, content=None) if event.kind in _CONVERSATION_KINDS else event
+def _tool_identity(tool_name: str | None, content: str | None) -> str | None:
+    keys = _TOOL_IDENTITY_KEYS.get(tool_name or "")
+    if not keys or not content:
+        return None
+    try:
+        value = json.loads(content)
+    except ValueError:
+        return None
+    if not isinstance(value, dict):
+        return None
+    kept = {key: value[key] for key in keys if isinstance(value.get(key), str)}
+    return json.dumps(kept) if kept else None
+
+
+def _private_payload(kind: str, tool_name: str | None, content: str | None, attrs: Any) -> tuple[str | None, dict]:
+    kept_attrs = {key: value for key, value in dict(attrs or {}).items() if key not in _CONTENT_ATTRS}
+    if kind not in _PRIVATE_SCRUBBED_KINDS:
+        return content, kept_attrs
+    return (_tool_identity(tool_name, content) if kind == "tool_call" else None), kept_attrs
+
+
+def _private_event(event: SessionEvent) -> SessionEvent:
+    content, attrs = _private_payload(event.kind, event.tool_name, event.content, event.attrs)
+    return replace(event, content=content, attrs=attrs)
 
 
 def _with_attrs(statement: sa.TextClause) -> sa.TextClause:
@@ -370,7 +396,7 @@ class ClientSessionsPgRepository:
         _lock_private_mark(conn, client_session_id)
         private = _private_owner(conn, client_session_id) is not None
         if private:
-            events = [_without_conversation(event) for event in events]
+            events = [_private_event(event) for event in events]
         created_row = conn.execute(
             sa.text(
                 "insert into client_sessions (id, client, client_session_id, part, owner_user_id, owner_source, "
@@ -734,13 +760,33 @@ class ClientSessionsPgRepository:
                 return PrivateMark(0, 0, 0)
             stripped = 0
             for row in sessions:
-                stripped += conn.execute(
+                events = conn.execute(
                     sa.text(
-                        "update client_session_events set content = null where part = :p and session_id = :sid "
-                        "and kind = any(:kinds) and content is not null"
+                        "select event_key, kind, tool_name, content, attrs from client_session_events "
+                        "where part = :p and session_id = :sid and (content is not null or jsonb_exists_any(attrs, :attrs))"
                     ),
-                    {"p": row.part, "sid": row.id, "kinds": list(_CONVERSATION_KINDS)},
-                ).rowcount
+                    {"p": row.part, "sid": row.id, "attrs": list(_CONTENT_ATTRS)},
+                ).all()
+                for event in events:
+                    content, attrs = _private_payload(event.kind, event.tool_name, event.content, event.attrs)
+                    if content == event.content and attrs == dict(event.attrs or {}):
+                        continue
+                    conn.execute(
+                        _with_attrs(
+                            sa.text(
+                                "update client_session_events set content = :content, attrs = :attrs "
+                                "where part = :part and session_id = :session_id and event_key = :event_key"
+                            )
+                        ),
+                        {
+                            "content": content,
+                            "attrs": attrs,
+                            "part": row.part,
+                            "session_id": row.id,
+                            "event_key": event.event_key,
+                        },
+                    )
+                    stripped += 1
             since = min(row.first_received_at for row in sessions).astimezone(UTC).date()
             batches = conn.execute(
                 sa.text("delete from telemetry_batches where received_on >= :since and position(:needle in body) > 0"),
