@@ -129,7 +129,7 @@ class LiveDataService:
         table_access: Callable[[dict, str], bool] | None = None,
         dependency_resolver: Callable[[str], list[str]] | None = None,
         policy_fingerprint: Callable[[str, dict], str | None] | None = None,
-        viewer_gate: Callable[[dict], dict | None] | None = None,
+        viewer_gate: Callable[[dict, Any], dict | None] | None = None,
     ) -> None:
         self.repo = repo
         self.data_repo = data_repo
@@ -748,7 +748,7 @@ class LiveDataService:
                 )
                 continue
             try:
-                versions_before = self._read_versions(resolution, dependencies)
+                versions_before = self._read_versions(dependencies) if resolution is not None else None
                 with bq_references.collect_source_bases() as bases:
                     result = self._run(query, viewer, http_request=http_request, sql=sql)
                 entry = {
@@ -821,6 +821,10 @@ class LiveDataService:
             # Freshness never reads the TTL -- cadence and ``stale_seconds``
             # both come from the stored stamps.
             self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
+            index = result_records.ResultIndex(self.cache, result_records.VIEWER_INDEX_PREFIX)
+            for fresh in results.values():
+                if fresh.get("result_id") and not fresh.get("error") and fresh.get("binding"):
+                    index.put(fresh["result_id"], json.dumps(fresh, allow_nan=False), ttl_s)
         _emit_refresh(artifact, "viewer", results, actor=viewer)
         return {
             "generation": 0,
@@ -832,33 +836,27 @@ class LiveDataService:
             "refreshed": True,
         }
 
-    def _read_versions(self, resolution: Any, dependencies: dict[str, Any]) -> Any:
-        if resolution is None:
-            return None
+    def _read_versions(self, dependencies: dict[str, Any]) -> dict[str, Any]:
+        tables = dependencies["tables"]
         try:
-            return provenance.read_versions(dependencies["tables"], self.catalog.list_all())
+            return provenance.read_versions(tables, self.catalog.list_all())
         except Exception:
             log.warning("artifacts: could not read the data versions of a viewer run", exc_info=True)
-            return None
+            return provenance.unknown_versions(tables)
 
     def _viewer_evidence(
         self, resolution: Any, dependencies: dict[str, Any], before: Any, viewer: dict, scope: dict
     ) -> dict | None:
         if resolution is None or before is None:
             return None
-        try:
-            clock = datetime.now(UTC)
-            after = provenance.read_versions(dependencies["tables"], self.catalog.list_all())
-            return result_records.run_evidence(
-                resolution,
-                provenance.pinned_through_run(before, after),
-                clock,
-                self._viewer_id(viewer),
-                scope,
-            )
-        except Exception:
-            log.warning("artifacts: could not build the evidence of a viewer run", exc_info=True)
-            return None
+        after = self._read_versions(dependencies)
+        return result_records.run_evidence(
+            resolution,
+            provenance.pinned_through_run(before, after),
+            datetime.now(UTC),
+            self._viewer_id(viewer),
+            scope,
+        )
 
     def _viewer_principal(self, artifact: dict, viewer: dict) -> str:
         return f"viewer:{self._viewer_id(viewer)}:g{int(artifact.get('share_generation') or 0)}"
@@ -869,6 +867,7 @@ class LiveDataService:
             "query": name,
             "manifest_hash": manifest.hash,
             "principal": self._viewer_principal(artifact, viewer),
+            "reader": self._viewer_id(viewer),
             "credential": result_records.credential_scope(viewer),
             "mode": "viewer",
             "data_generation": int(artifact.get("data_generation") or 0),
@@ -876,24 +875,29 @@ class LiveDataService:
         }
 
     def get_viewer_result(
-        self, artifact: dict, result_id: str, user: dict | None, *, http_request: Any = None
+        self,
+        artifact: dict,
+        result_id: str,
+        user: dict | None,
+        *,
+        http_request: Any = None,
+        rendered_version: Any = None,
     ) -> dict[str, Any]:
         if (artifact.get("data_mode") or "none") != "viewer" or not isinstance(user, dict):
             raise _result_unavailable()
-        cached = self._viewer_cached(artifact, user)
-        entry, name = None, None
-        for candidate_name, candidate in ((cached or {}).get("results") or {}).items():
-            if isinstance(candidate, dict) and candidate.get("result_id") == result_id:
-                entry, name = candidate, candidate_name
-                break
-        binding = (entry or {}).get("binding")
+        raw = result_records.ResultIndex(self.cache, result_records.VIEWER_INDEX_PREFIX).get(result_id)
+        try:
+            entry = json.loads(raw) if raw else None
+        except ValueError:
+            entry = None
+        binding = entry.get("binding") if isinstance(entry, dict) else None
+        name = binding.get("query") if isinstance(binding, dict) else None
         if (
-            entry is None
-            or not isinstance(binding, dict)
+            not isinstance(binding, dict)
+            or entry.get("result_id") != result_id
             or binding.get("artifact_id") != artifact["id"]
-            or binding.get("query") != name
             or binding.get("mode") != "viewer"
-            or binding.get("principal") != self._viewer_principal(artifact, user)
+            or binding.get("reader") != self._viewer_id(user)
             or binding.get("credential") != result_records.credential_scope(user)
         ):
             raise _result_unavailable()
@@ -901,7 +905,7 @@ class LiveDataService:
         self.require_person_session(artifact, user, http_request)
         manifest = self.manifest(artifact)
         base = {"result_id": result_id, "query": name}
-        withheld = self._result_withheld(artifact, manifest, binding, entry, user)
+        withheld = self._result_withheld(artifact, manifest, binding, entry, user, rendered_version)
         if withheld is not None:
             return {**base, "state": "withheld", "reason": withheld}
         expires = _aware_iso(entry.get("expires_at"))
@@ -921,16 +925,18 @@ class LiveDataService:
         }
 
     def _result_withheld(
-        self, artifact: dict, manifest: Manifest, binding: dict, entry: dict, user: dict
+        self, artifact: dict, manifest: Manifest, binding: dict, entry: dict, user: dict, rendered_version: Any
     ) -> str | None:
-        if binding.get("manifest_hash") != manifest.hash or binding.get("data_generation") != int(
-            artifact.get("data_generation") or 0
+        if (
+            binding.get("manifest_hash") != manifest.hash
+            or binding.get("data_generation") != int(artifact.get("data_generation") or 0)
+            or binding.get("principal") != self._viewer_principal(artifact, user)
         ):
             return "the report or its data settings changed after this result was computed"
         query = manifest.get(str(binding.get("query")))
         if query is None:
             return "the query this result came from is no longer part of the report"
-        hold = self._viewer_hold(artifact)
+        hold = self._viewer_hold(artifact, rendered_version)
         if hold is not None:
             return str(hold.get("message") or "per-reader data is held for this report")
         try:
@@ -940,13 +946,14 @@ class LiveDataService:
             return "your access to this query's tables could not be verified"
         return denial
 
-    def _viewer_hold(self, artifact: dict) -> dict | None:
+    def _viewer_hold(self, artifact: dict, rendered_version: Any = None) -> dict | None:
+        version = artifact.get("head_version") if rendered_version is None else rendered_version
         gate = self._viewer_gate
         if gate is not None:
-            return gate(artifact)
+            return gate(artifact, version)
         from src.artifacts.code_review import viewer_hold
 
-        return viewer_hold(artifact, artifact.get("head_version"), schedule=False)
+        return viewer_hold(artifact, version, schedule=False)
 
     def refuse_view_as_passthrough(self, artifact: dict, viewer: Any) -> None:
         from src.source_access.principal import is_view_as, refuse_view_as

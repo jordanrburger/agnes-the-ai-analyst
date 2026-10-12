@@ -260,7 +260,7 @@ def test_refresh_verifies_and_the_projection_hides_sql_from_a_reader_without_tab
 
 def test_a_viewer_run_of_a_metric_entry_records_the_same_evidence_as_shared_mode(svc, repos, metrics, live, runner):
     metrics["approve"]()
-    live._viewer_gate = lambda artifact: None
+    live._viewer_gate = lambda artifact, version: None
     pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])
     result_id = live.refresh_viewer(pub, viewer=VIEWER)["results"]["mrr_by_country"]["result_id"]
 

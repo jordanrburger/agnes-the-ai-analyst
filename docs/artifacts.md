@@ -857,10 +857,14 @@ BigQuery grant. `POST /api/query` and the internal-table path return the same
 their evidence; a shared result stored before this field existed has none,
 which means unknown, not unscoped.
 
-`LiveDataService.get_viewer_result(artifact, result_id, user)` re-authorizes
-every read: the principal and credential binding, the manifest and data
-generation, the reader's current table grants and access-policy revisions,
-and the viewer-release gates (approved author, passed security check). A
+Each record is also kept under its own `result_id` for the whole retention
+(bounded by the per-query result cap and the cache TTL), so an earlier id stays
+inspectable after a newer refresh replaces the current cache slot.
+`LiveDataService.get_viewer_result(artifact, result_id, user, rendered_version=...)`
+re-authorizes every read: the reader and credential-type binding, the manifest,
+settings and data generation, the reader's current table grants and access-policy revisions,
+and the viewer-release gates (approved author, passed security check) for the
+version the page was rendered from as well as the head. A
 result id that belongs to another reader or credential, or that does not
 exist, raises the same `result_unavailable` (404), so ids cannot be probed.
 For the rightful reader the answer is `state: "ready"` with the record,

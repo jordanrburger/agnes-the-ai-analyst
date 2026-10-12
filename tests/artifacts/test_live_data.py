@@ -695,7 +695,7 @@ POLICIED = {"policied_tables": ["orders"], "note": "filtered by an access policy
 
 @pytest.fixture
 def released(live):
-    live._viewer_gate = lambda artifact: None
+    live._viewer_gate = lambda artifact, version: None
     return live
 
 
@@ -760,22 +760,54 @@ def test_a_policy_change_withholds_the_result(svc, repos, released):
 def test_a_held_viewer_release_withholds_the_result(svc, repos, released):
     pub = _artifact(svc, repos, mode="viewer")
     result_id = _viewer_result_id(released, pub)
-    released._viewer_gate = lambda artifact: {"state": "pending", "message": "under review"}
+    released._viewer_gate = lambda artifact, version: {"state": "pending", "message": "under review"}
     assert released.get_viewer_result(pub, result_id, VIEWER)["state"] == "withheld"
+
+
+def test_a_result_is_withheld_for_a_page_rendered_from_a_held_version(svc, repos, released):
+    pub = _artifact(svc, repos, mode="viewer")
+    result_id = _viewer_result_id(released, pub)
+    released._viewer_gate = lambda artifact, version: {"message": "held"} if version == 0 else None
+    assert released.get_viewer_result(pub, result_id, VIEWER)["state"] == "ready"
+    assert released.get_viewer_result(pub, result_id, VIEWER, rendered_version=0)["state"] == "withheld"
 
 
 def test_an_expired_result_is_reported_expired_and_never_recomputed(svc, repos, released, runner, cache):
     pub = _artifact(svc, repos, mode="viewer")
     result_id = _viewer_result_id(released, pub)
-    key = next(k for k in cache.values if k.startswith("artdata:"))
-    payload = json.loads(cache.values[key])
-    payload["results"]["revenue"]["expires_at"] = "2000-01-01T00:00:00+00:00"
-    cache.values[key] = json.dumps(payload)
+    key = f"artvr-r:{result_id}"
+    record = json.loads(cache.values[key])
+    record["expires_at"] = "2000-01-01T00:00:00+00:00"
+    cache.values[key] = json.dumps(record)
     ran = len(runner.calls)
 
     found = released.get_viewer_result(pub, result_id, VIEWER)
     assert found["state"] == "expired" and "rows" not in found
     assert len(runner.calls) == ran
+
+
+def test_an_older_result_id_stays_ready_after_a_newer_refresh(svc, repos, released, cache):
+    pub = _artifact(svc, repos, mode="viewer")
+    first = _viewer_result_id(released, pub)
+    _age_viewer_cache(cache, seconds=7200)
+    second = _viewer_result_id(released, pub)
+    assert second != first
+    assert released.get_viewer_result(pub, first, VIEWER)["state"] == "ready"
+    assert released.get_viewer_result(pub, second, VIEWER)["state"] == "ready"
+
+
+def test_an_older_result_id_is_withheld_after_a_manifest_or_settings_change(svc, repos, released, monkeypatch):
+    pub = _artifact(svc, repos, mode="viewer")
+    result_id = _viewer_result_id(released, pub)
+    real = released.manifest(pub)
+    monkeypatch.setattr(released, "manifest", lambda artifact: SimpleNamespace(hash="changed", get=real.get))
+    assert released.get_viewer_result(pub, result_id, VIEWER)["state"] == "withheld"
+    monkeypatch.undo()
+
+    repos["pub"].set_data_settings(pub["id"], data_mode="none")
+    repos["pub"].set_data_settings(pub["id"], data_mode="viewer")
+    current = repos["pub"].get(pub["id"])
+    assert released.get_viewer_result(current, result_id, VIEWER)["state"] == "withheld"
 
 
 def _age_viewer_cache(cache, *, seconds: int) -> None:

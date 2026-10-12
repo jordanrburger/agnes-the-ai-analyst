@@ -9,6 +9,7 @@ from uuid import uuid4
 from src.artifacts import certified_entries, verified_metrics
 
 FILTERED_INDEX_PREFIX = "artfr-r"
+VIEWER_INDEX_PREFIX = "artvr-r"
 INTERNAL_FIELDS = ("evidence", "binding", "execution_scope")
 
 

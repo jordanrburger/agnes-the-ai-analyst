@@ -37,6 +37,10 @@ def _unresolved(table_id: str, reason: str) -> dict[str, Any]:
     return {"table_id": table_id, "unverified": reason}
 
 
+def unknown_versions(table_ids: list[str]) -> dict[str, dict[str, Any]]:
+    return {table_id: _unresolved(table_id, PROVENANCE_UNKNOWN) for table_id in table_ids}
+
+
 def read_versions(
     table_ids: Iterable[str],
     registry_rows: Iterable[dict[str, Any]],
