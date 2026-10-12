@@ -24906,6 +24906,9 @@ export interface paths {
         /**
          * Issue Voice Ticket
          * @description Start a browser call to the agent: admit the call and mint the ticket that opens its audio socket.
+         *
+         *     With `chat_session_id` (an open chat of the caller with the same agent) the call's transcript is written into
+         *     that chat and the voice agent hears its recent messages.
          */
         post: operations["issue_voice_ticket_api_v1_agents__slug__voice_ticket_post"];
         delete?: never;
@@ -49410,10 +49413,10 @@ export interface components {
         };
         /** VoiceTicketBody */
         VoiceTicketBody: {
-            /** Lang */
-            lang?: string | null;
             /** Chat Session Id */
             chat_session_id?: string | null;
+            /** Lang */
+            lang?: string | null;
         };
         /**
          * VoiceTicketResponse
