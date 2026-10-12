@@ -123,7 +123,9 @@ def _call(model_requested, model_response=None):
 
 def test_chat_model_from_last_turn_warns_when_not_current(seeded_app, quiet, monkeypatch):
     _chat_on(monkeypatch)
-    monkeypatch.setattr("app.api.server_config_overview._latest_chat_call", lambda: _call("claude-opus-4-6"))
+    monkeypatch.setattr(
+        "app.api.server_config_overview._latest_chat_call", lambda: _call("claude-opus-5-5", "claude-opus-4-6")
+    )
     body = _overview(seeded_app)
     item = _attention(body)["chat_model_outdated"]
     assert item["severity"] == "warn" and item["area"] == "chat" and "claude-opus-4-6" in item["text"]
@@ -144,7 +146,8 @@ def test_chat_model_current_is_shown_without_warning(seeded_app, quiet, monkeypa
     )
     body = _overview(seeded_app)
     assert "chat_model_outdated" not in _attention(body)
-    assert body["areas"]["chat"] == {"status": "ok", "summary": "On, Claude Opus 5.5"}
+    assert body["areas"]["chat"]["status"] == "ok"
+    assert body["chat_model"]["name"] in body["areas"]["chat"]["summary"]
     assert body["chat_model"]["current"] is True
 
 

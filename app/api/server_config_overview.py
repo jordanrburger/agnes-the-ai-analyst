@@ -408,21 +408,27 @@ def _latest_chat_call() -> dict[str, Any] | None:
     return repo.latest_call(workload="chat", without_agent=True)
 
 
-def _chat_model() -> ChatModel | None:
+def _model_family(model_id: str) -> str:
+    return re.sub(r"-\d{8}$", "", model_id)
+
+
+def _is_current_model(model_id: str) -> bool:
     from connectors.llm.factory import CURRENT_CLAUDE_MODELS
 
+    return _model_family(model_id) in {_model_family(m) for m in CURRENT_CLAUDE_MODELS}
+
+
+def _chat_model() -> ChatModel | None:
     row = _latest_chat_call()
     if not row:
         return None
-    requested = str(row.get("model_requested") or "").strip()
-    answered = str(row.get("model_response") or "").strip()
-    model = answered or requested
+    model = str(row.get("model_response") or row.get("model_requested") or "").strip()
     if not model:
         return None
     return ChatModel(
         model=model,
         name=_model_name(model),
-        current=any(m in CURRENT_CLAUDE_MODELS for m in (requested, answered) if m),
+        current=_is_current_model(model),
         seen_at=str(row.get("created_at") or ""),
     )
 
