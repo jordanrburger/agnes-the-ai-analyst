@@ -1,9 +1,12 @@
 import { TooltipProvider } from '@keboola/design'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { typeComment } from './commentEditorTesting'
+import { SidePanel } from '../../patterns/SidePanel'
+import { pasteInto, placeCaretAtEnd, selectAllText, typeComment } from './commentEditorTesting'
 import { IssueCommentEditor } from './IssueCommentEditor'
+import { IssueMarkdown } from './IssueMarkdown'
 
 function Harness({
   initial = '',
@@ -18,25 +21,153 @@ function Harness({
 }) {
   const [value, setValue] = useState(initial)
   return (
-    <TooltipProvider>
-      <IssueCommentEditor
-        id="draft"
-        label="Reply"
-        value={value}
-        onChange={(next) => {
-          spy?.(next)
-          setValue(next)
-        }}
-        onSubmit={onSubmit}
-        placeholder="Write…"
-        maxLength={max}
-      />
-      <button type="button" onClick={() => setValue('')}>
-        reset
-      </button>
-    </TooltipProvider>
+    <SidePanel open onOpenChange={() => {}} title="Report">
+      <TooltipProvider>
+        <IssueCommentEditor
+          id="draft"
+          label="Reply"
+          value={value}
+          onChange={(next) => {
+            spy?.(next)
+            setValue(next)
+          }}
+          onSubmit={onSubmit}
+          placeholder="Write…"
+          maxLength={max}
+        />
+        <button type="button" onClick={() => setValue('')}>
+          reset
+        </button>
+      </TooltipProvider>
+    </SidePanel>
   )
 }
+
+async function mountEditor() {
+  const spy = vi.fn()
+  const view = render(<Harness spy={spy} max={8000} />)
+  const box = await screen.findByLabelText('Reply')
+  return { ...view, box, exported: () => spy.mock.lastCall?.[0] as string | undefined }
+}
+
+function thread(markdown: string): HTMLElement {
+  const { container, unmount } = render(
+    <TooltipProvider>
+      <IssueMarkdown>{markdown}</IssueMarkdown>
+    </TooltipProvider>,
+  )
+  const html = container.cloneNode(true) as HTMLElement
+  unmount()
+  return html
+}
+
+function linkTargets(markdown: string): string[] {
+  return Array.from(thread(markdown).querySelectorAll('a'), (a) =>
+    decodeURI(a.getAttribute('href') ?? ''),
+  )
+}
+
+type User = ReturnType<typeof userEvent.setup>
+
+function toolbarButton(toolbar: HTMLElement, icon: string): HTMLElement {
+  const button = toolbar.querySelector(`svg.lucide-${icon}`)?.closest('button')
+  if (!button) throw new Error(`no toolbar button for ${icon}`)
+  return button
+}
+
+const click = (icon: string) => (toolbar: HTMLElement, user: User) =>
+  user.click(toolbarButton(toolbar, icon))
+
+const TOOLBAR_ACTIONS: [string, (toolbar: HTMLElement, user: User) => Promise<void>, string][] = [
+  ['bold', click('bold'), '**word**'],
+  ['italic', click('italic'), '*word*'],
+  ['strikethrough', click('strikethrough'), '~~word~~'],
+  ['inline code', click('code'), '`word`'],
+  ['bullet list', click('list'), '- word'],
+  ['numbered list', click('list-ordered'), '1. word'],
+  ['quote', click('quote'), '> word'],
+  ['code block', click('square-code'), '```\nword\n```'],
+  [
+    'heading',
+    async (toolbar, user) => {
+      await user.click(within(toolbar).getByRole('button', { name: /Normal/ }))
+      await user.click(await screen.findByRole('menuitem', { name: 'Heading 2' }))
+    },
+    '## word',
+  ],
+  [
+    'link',
+    async (toolbar, user) => {
+      await user.click(toolbarButton(toolbar, 'link'))
+      await user.tab()
+      await user.keyboard('https://example.com/a_b{Enter}')
+    },
+    '[word](https://example.com/a_b)',
+  ],
+]
+
+const URL_WITH_MARKS = 'https://example.com/a_b/~c?q=*x*&r=`y`'
+
+const PASTES: [string, string, string, (html: HTMLElement) => void][] = [
+  [
+    'a fence',
+    '```\nSELECT * FROM t_x\n```',
+    '```\nSELECT * FROM t_x\n```',
+    (html) => expect(html.querySelector('pre > code')?.textContent).toBe('SELECT * FROM t_x\n'),
+  ],
+  [
+    'a list',
+    '- one\n- two',
+    '- one\n- two',
+    (html) => {
+      expect(html.querySelectorAll('ul')).toHaveLength(1)
+      expect(html.querySelectorAll('li')).toHaveLength(2)
+    },
+  ],
+  [
+    'a nested list',
+    '- a\n    - b\n- c',
+    '- a\n    - b\n- c',
+    (html) => expect(html.querySelector('ul > li > ul > li')?.textContent).toBe('b'),
+  ],
+  [
+    'a table',
+    '| a | b |\n| --- | --- |\n| 1 | 2 |',
+    '| a | b |\n| --- | --- |\n| 1 | 2 |',
+    (html) =>
+      expect(Array.from(html.querySelectorAll('th, td'), (c) => c.textContent)).toEqual([
+        'a',
+        'b',
+        '1',
+        '2',
+      ]),
+  ],
+  [
+    'a stack trace with an indented line',
+    'Traceback (most recent call last):\n  File "app.py", line 3, in <module>\n    raise ValueError("bad_id")\nValueError: bad_id',
+    'Traceback (most recent call last):\n  File "app.py", line 3, in <module>\n    raise ValueError("bad\\_id")\nValueError: bad\\_id',
+    (html) => {
+      expect(html.querySelector('pre')).toBeNull()
+      expect(html.querySelectorAll('p')).toHaveLength(1)
+      expect(html.textContent).toContain('raise ValueError("bad_id")')
+    },
+  ],
+  [
+    'bold',
+    '**bold** words',
+    '**bold** words',
+    (html) => expect(html.querySelector('strong')?.textContent).toBe('bold'),
+  ],
+  [
+    'a bare URL',
+    `see ${URL_WITH_MARKS} ok`,
+    `see ${URL_WITH_MARKS} ok`,
+    (html) =>
+      expect(
+        Array.from(html.querySelectorAll('a'), (a) => decodeURI(a.getAttribute('href') ?? '')),
+      ).toEqual([URL_WITH_MARKS]),
+  ],
+]
 
 describe('IssueCommentEditor', () => {
   it('labels the editable box and links it to the counter', async () => {
@@ -88,5 +219,43 @@ describe('IssueCommentEditor', () => {
     const box = await screen.findByLabelText('Reply')
     fireEvent.click(screen.getByText('Reply'))
     expect(document.activeElement).toBe(box)
+  })
+
+  it('applies each toolbar action to the selection inside the panel', async () => {
+    for (const [name, apply, expected] of TOOLBAR_ACTIONS) {
+      const user = userEvent.setup()
+      const { box, exported, unmount } = await mountEditor()
+      typeComment(box, 'word')
+      selectAllText(box)
+      await apply(screen.getByRole('toolbar', { name: 'Formatting options' }), user)
+      await waitFor(() => expect(exported(), name).toBe(expected))
+      unmount()
+    }
+  })
+
+  it('exports a typed bare URL as typed, so the thread links the same address', async () => {
+    const { box, exported } = await mountEditor()
+    typeComment(box, `see ${URL_WITH_MARKS} ok`)
+    await waitFor(() => expect(exported()).toBe(`see ${URL_WITH_MARKS} ok`))
+    expect(linkTargets(exported() ?? '')).toEqual([URL_WITH_MARKS])
+  })
+
+  it('reads a plain-text paste as markdown, so the thread shows what was pasted', async () => {
+    for (const [name, pasted, expected, check] of PASTES) {
+      const { box, exported, unmount } = await mountEditor()
+      placeCaretAtEnd(box)
+      expect(pasteInto(box, { text: pasted }), name).toBe(true)
+      await waitFor(() => expect(exported(), name).toBe(expected))
+      expect(thread(expected).innerHTML, name).toBe(thread(pasted).innerHTML)
+      check(thread(expected))
+      unmount()
+    }
+  })
+
+  it('keeps an HTML paste on the HTML import', async () => {
+    const { box, exported } = await mountEditor()
+    placeCaretAtEnd(box)
+    pasteInto(box, { html: '<p>one <b>two</b></p><p>three</p>', text: '- one\n- two\n- three' })
+    await waitFor(() => expect(exported()).toBe('one **two**\n\nthree'))
   })
 })

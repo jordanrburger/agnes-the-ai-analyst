@@ -768,13 +768,26 @@ describe('MyIssuesPage attachments', () => {
       expect(chipNames()).toEqual([])
     })
 
-    it('leaves a plain text paste to the editor', async () => {
-      const panel = await openPanel()
+    it('leaves a plain text paste to the editor, which reads it as markdown', async () => {
+      let posted: unknown = null
+      const panel = await openPanel({
+        'POST /api/issues/i1/comments': async (req) => {
+          posted = await req.json()
+          return json({ ...COMMENT, id: 'c2' }, 201)
+        },
+      })
       const box = await editorIn(panel)
       placeCaretAtEnd(box)
-      pasteInto(box, { text: ' and more' })
-      await vi.waitFor(() => expect(box.textContent).toBe('Half a sentence and more'))
+      expect(pasteInto(box, { text: '```\nSELECT * FROM t_x\n```' })).toBe(true)
+      await within(panel).findByText('42 / 8000')
       expect(chipNames()).toEqual([])
+      await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
+      await vi.waitFor(() =>
+        expect(posted).toEqual({
+          body: 'Half a sentence\n\n```\nSELECT * FROM t_x\n```',
+          attachment_count: 0,
+        }),
+      )
     })
   })
 
