@@ -132,8 +132,9 @@ dimmed, until the connection is back; if it does not come back, the text is
 still there to send again, and if you open another conversation meanwhile it
 waits in the conversation you wrote it for. Each conversation keeps its own
 unsent text: switching conversations shows the text you left in that one, and
-what you typed in a new chat you did not send comes back with your next new
-chat. Unsent text is also kept if you reload the page in the same browser tab,
+what you typed in a new chat you did not send is waiting in the message box the
+next time you start a new chat. Only the text is kept this way, not files you
+attached. Unsent text is also kept if you reload the page in the same browser tab,
 until the message has actually gone out; opening a link that starts the chat
 with a question puts that question in the box instead.
 
