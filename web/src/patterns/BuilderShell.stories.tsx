@@ -1,6 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
-import { BuilderShell, useBuilderConversation, type BuilderTurnRequest } from './BuilderShell'
+import {
+  BuilderItem,
+  BuilderSection,
+  BuilderShell,
+  useBuilderConversation,
+  type BuilderTurnRequest,
+} from './BuilderShell'
 
 interface Draft {
   name: string
@@ -53,8 +59,20 @@ function Demo({ failing = false, engine = 'model' }: { failing?: boolean; engine
       }}
       conversation={conversation}
       intro="Tell me what the model should answer, and I will fill in the draft on the right."
-      configLabel="Draft"
-      config={<pre>{JSON.stringify(draft, null, 2)}</pre>}
+      configLabel="Configuration"
+      configHint="what the model describes, editable by hand"
+      config={
+        <>
+          <BuilderSection number={1} title="Model" summary={draft.name || 'Not named yet'}>
+            <pre>{JSON.stringify(draft, null, 2)}</pre>
+          </BuilderSection>
+          <BuilderSection number={2} title="Datasets" summary="1 dataset">
+            <BuilderItem title="Dataset 1">
+              <p>orders</p>
+            </BuilderItem>
+          </BuilderSection>
+        </>
+      }
       dirty={Boolean(draft.name)}
     />
   )

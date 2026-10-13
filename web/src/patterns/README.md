@@ -35,7 +35,7 @@ every pattern has a story in the published Storybook
 | One record: header, facts, sections, related records    | `DetailPage` (rules in its `Rules` story)                                  | `patterns`              | `routes/catalog/p/$slug.tsx`              |
 | A settings or edit page that is not a modal over a list | `FormPage`                                                                 | `patterns/FormPage`     | `routes/admin/datasource-credentials.tsx` |
 | One Markdown document (guide, policy, changelog)        | `ProseView`                                                                | `patterns/ProseView`    | `routes/documentation/$slug.tsx`          |
-| An LLM builder: a conversation that fills a live draft  | `BuilderShell` with `useBuilderConversation` (chat pane + `config` pane)   | `patterns/BuilderShell` | `patterns/BuilderShell.stories.tsx`       |
+| An LLM builder: a conversation that fills a live draft  | `BuilderShell` with `useBuilderConversation` (chat pane + `config` pane; the config is numbered `BuilderSection` cards holding fields and `BuilderItem` rows)   | `patterns/BuilderShell` | `patterns/BuilderShell.stories.tsx`       |
 | A large settings surface split into areas               | `SettingsOverview` + `SettingsArea` (they render `SideNavPage` themselves) | their own files         | `routes/admin/server-config/`             |
 | Headline numbers and charts of one subject (dashboard)  | `DetailPage` `wide`, sections of `KpiTiles` and `Chart`                    | `patterns`              | `routes/me/activity.tsx`                  |
 
