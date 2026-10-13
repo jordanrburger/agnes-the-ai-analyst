@@ -1,7 +1,7 @@
 """sharepoint graph aliases: alias provenance by document
 
 Revision ID: 0292_sharepoint_graph_aliases
-Revises: 0287_sharepoint_walk_staging
+Revises: 0288_drop_empty_analyst_facets
 Create Date: 2026-10-13
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0292_sharepoint_graph_aliases"
-down_revision: str | Sequence[str] | None = "0287_sharepoint_walk_staging"
+down_revision: str | Sequence[str] | None = "0288_drop_empty_analyst_facets"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -681,9 +681,9 @@ def _admin_setup_rail() -> object:
     chain claiming zero progress.
     """
     try:
-        from app.services.admin_dashboard import resolve_setup_rail
+        from app.services.admin_dashboard import setup_rail_without_waiting
 
-        return resolve_setup_rail()
+        return setup_rail_without_waiting()
     except Exception:
         logger.warning("rail: admin setup chain unavailable", exc_info=True)
         return None
@@ -9524,8 +9524,9 @@ async def admin_workspace_prompt_page(request: Request):
     return RedirectResponse(url="/admin/prompts", status_code=308)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/me/profile", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/me/profile", response_class=HTMLResponse)
-async def profile_page(
+def profile_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

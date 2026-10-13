@@ -272,3 +272,19 @@ sibling pages stay `SectionTabs`.
 **Why:** a tab held only in component state is lost on reload and cannot be
 linked; one pattern keeps every in-page tab strip alike.
 **Source:** `web/src/patterns/UrlTabs.tsx`, keboola/agnes-the-ai-analyst#3131 (in-page tabs), #3853
+
+### D27: Is a finished page staged first and flipped in a later batch?
+
+**Answer:** No, not by default. A page whose React head is finished lands
+flipped (`spa: true`) in the PR that builds it, with its Jinja twin at
+`/_legacy<path>` as the mirror rule requires. Staging (`spa: false`, flipped
+later) is kept for risky pages only: sign-in and sign-out, chat and the
+builders. Several pages may share one PR. A pull request is not brought up to
+date with `main` unless it conflicts; the merge queue tests it against `main`.
+Templates are still deleted in a later batch. This supersedes D5.
+**Why:** staging made every page pass the merge queue two or three times
+(pattern, staged head, flip), each pass with a fresh Devin review and a
+full-suite run, so a finished page took one to two days to land. The shared
+registry conflict D5 avoided is gone since the per-page `web/pages/*.json`
+files (#3944).
+**Source:** keboola/agnes-the-ai-analyst#3132 (2026-10-13)
