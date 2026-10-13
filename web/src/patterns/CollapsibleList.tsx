@@ -6,6 +6,8 @@ export interface CollapsibleListItem {
   id: string
   summary: ReactNode
   detail?: ReactNode
+  group?: ReactNode
+  groupKey?: string
 }
 
 export interface CollapsibleListProps {
@@ -17,6 +19,18 @@ export interface CollapsibleListProps {
 
 function hasDetail(item: CollapsibleListItem) {
   return item.detail != null && item.detail !== false && item.detail !== true && item.detail !== ''
+}
+
+function groupOf(item: CollapsibleListItem) {
+  return item.groupKey ?? (typeof item.group === 'string' ? item.group : undefined)
+}
+
+function startsGroup(items: CollapsibleListItem[], index: number) {
+  const item = items[index]
+  if (!item) return false
+  const previous = items[index - 1]
+  if (item.group == null || item.group === false || item.group === '') return false
+  return !previous || groupOf(previous) !== groupOf(item)
 }
 
 export function CollapsibleList({
@@ -65,6 +79,9 @@ export function CollapsibleList({
               itemRefs.current[index] = node
             }}
           >
+            {startsGroup(visible, index) && (
+              <h3 className="collapsible-list__group">{item.group}</h3>
+            )}
             {hasDetail(item) ? (
               <Collapsible>
                 <Collapsible.Trigger className="collapsible-list__summary collapsible-list__toggle">

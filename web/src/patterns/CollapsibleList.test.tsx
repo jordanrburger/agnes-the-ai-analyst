@@ -109,6 +109,38 @@ describe('CollapsibleList', () => {
     expect(within(list()).getAllByRole('listitem')).toHaveLength(2)
   })
 
+  it('shows a heading where a run of items with the same group starts', () => {
+    render(
+      <CollapsibleList
+        label="Changes"
+        items={[
+          { id: 'a', summary: 'One', group: 'Added' },
+          { id: 'b', summary: 'Two', group: 'Added' },
+          { id: 'c', summary: 'Three', group: 'Fixed' },
+          { id: 'd', summary: 'Four' },
+        ]}
+      />,
+    )
+    expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual([
+      'Added',
+      'Fixed',
+    ])
+  })
+
+  it('draws no heading for a group cut off by the collapsed count', () => {
+    render(
+      <CollapsibleList
+        label="Changes"
+        initialCount={1}
+        items={[
+          { id: 'a', summary: 'One', group: 'Added' },
+          { id: 'b', summary: 'Two', group: 'Fixed' },
+        ]}
+      />,
+    )
+    expect(screen.getAllByRole('heading')).toHaveLength(1)
+  })
+
   it('wraps long summaries instead of truncating when asked', () => {
     const { container } = render(
       <CollapsibleList label="Notes" wrap items={[{ id: 'a', summary: 'A long note' }]} />,

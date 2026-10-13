@@ -4565,3 +4565,38 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
 .code-field__editor .cm-scroller {
   overflow: auto;
 }
+
+.collapsible-list__group {
+  margin: 12px 0 0;
+  padding: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ds-text-secondary);
+}
+
+.collapsible-list__item:first-child .collapsible-list__group {
+  margin-top: 0;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 20px;
+  font-size: 14px;
+  color: var(--ds-text-muted);
+}
+
+.pager__side--next {
+  text-align: right;
+}
+
+.pager__link {
+  color: var(--ds-text-link);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.pager__link:hover {
+  text-decoration: underline;
+}
