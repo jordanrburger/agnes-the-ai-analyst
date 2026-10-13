@@ -16,7 +16,12 @@ import { formatUtc } from '../../features/admin-news/format'
 
 const QUERY_KEY = ['admin-news'] as const
 
+function validateSearch(raw: Record<string, unknown>): { q?: string } {
+  return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
+}
+
 export const Route = createFileRoute('/admin/news')({
+  validateSearch,
   component: AdminNewsRoute,
 })
 
@@ -26,7 +31,10 @@ function AdminNewsRoute() {
   const queryClient = useQueryClient()
   const forms = useFormSections()
 
-  const [filter, setFilter] = useState('')
+  const navigate = Route.useNavigate()
+  const filter = Route.useSearch().q ?? ''
+  const setFilter = (value: string) =>
+    void navigate({ search: value ? { q: value } : {}, replace: true })
   const [editing, setEditing] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [unpublishing, setUnpublishing] = useState<NewsVersionSummary | null>(null)
@@ -84,7 +92,11 @@ function AdminNewsRoute() {
       }}
       tabs={tabs.length > 0 ? <SectionTabs items={tabs} /> : undefined}
       notice={
-        current.isPending ? null : live ? (
+        current.isPending ? null : current.isError ? (
+          <Note tone="warn" heading="Currently published">
+            {'Could not load the published version: ' + current.error.message}
+          </Note>
+        ) : live ? (
           <Note
             tone="neutral"
             heading="Currently published"

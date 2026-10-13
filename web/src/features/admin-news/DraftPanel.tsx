@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useState } from 'react'
-import { CodeBlock, SidePanel } from '../../patterns'
+import { CodeBlock, ConfirmAction, SidePanel } from '../../patterns'
 import type { FormSection, FormSections, FormValues } from '../../patterns/FormPage'
 import { ProseHtml, type ServerSanitizedHtml } from '../../patterns/ProseView'
 import type { AdminNewsApi, NewsDraftInput, NewsPreview, NewsVersion } from './api'
@@ -75,7 +75,16 @@ export function DraftPanel({
   lockEscape,
 }: DraftPanelProps) {
   const [preview, setPreview] = useState<NewsPreview | null>(null)
+  const [discarding, setDiscarding] = useState(false)
   const shown = preview ?? savedPreview(draft)
+
+  const close = () => {
+    setPreview(null)
+    setDiscarding(false)
+    onOpenChange(false)
+  }
+
+  const dirty = forms.dirty
 
   const section: FormSection = {
     id: 'draft',
@@ -117,23 +126,24 @@ export function DraftPanel({
     <SidePanel
       open={open}
       onOpenChange={(next) => {
-        if (!next) setPreview(null)
-        onOpenChange(next)
+        if (next) onOpenChange(true)
+        else if (dirty) setDiscarding(true)
+        else close()
       }}
       title="News draft"
       subtitle="Compose the news intro shown at the bottom of /home."
       size="wide"
-      lockEscape={lockEscape}
+      lockEscape={lockEscape || discarding}
       footer={
-        <span title={draft ? undefined : 'Save a draft first'}>
-          <Button variant="primary" disabled={!draft} onClick={onPublish}>
+        <span title={!draft || dirty ? 'Save the draft first' : undefined}>
+          <Button variant="primary" disabled={!draft || dirty} onClick={onPublish}>
             Publish this draft
           </Button>
         </span>
       }
     >
       {forms.body(section, String(draft?.version ?? 'new'))}
-      <h3>Preview (sanitized)</h3>
+      <h3>Preview (sanitized, as of the last Preview or save)</h3>
       {shown && (shown.intro || shown.content) ? (
         <>
           <ProseHtml html={shown.intro} />
@@ -143,6 +153,16 @@ export function DraftPanel({
       ) : (
         <p>Nothing to preview yet — write the intro or content, then click Preview.</p>
       )}
+      <ConfirmAction
+        open={discarding}
+        title="Discard unsaved changes?"
+        body="The draft has edits you have not saved. Closing the editor discards them."
+        confirmLabel="Discard"
+        tone="danger"
+        busy={false}
+        onCancel={() => setDiscarding(false)}
+        onConfirm={close}
+      />
     </SidePanel>
   )
 }
