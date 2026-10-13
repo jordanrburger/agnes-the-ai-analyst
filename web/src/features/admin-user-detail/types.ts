@@ -12,8 +12,10 @@ export type UserSessions = Schemas['UserSessionsResponse']
 export type UserSessionRow = Schemas['UserSessionRow']
 export type UserActivity = Schemas['UserActivityResponse']
 export type UserActivityRow = Schemas['UserActivityRow']
+export type TableAccess = Schemas['TableAccessDiagnosis']
 
 export interface ViaGroup {
   group_id: string
   group_name: string
+  kind: string
 }

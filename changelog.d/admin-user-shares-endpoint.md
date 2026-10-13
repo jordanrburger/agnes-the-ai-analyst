@@ -1,6 +1,6 @@
 ### Added
 
-- `GET /api/admin/users/{user_id}/shares` lists what a person owns and shares (data packages, agents, artifacts and the like), the same list the admin person page shows.
+- `GET /api/admin/users/{user_id}/shares` lists what a person owns and shares (agents and collections), the same list the admin person page shows.
 
 ### Internal
 

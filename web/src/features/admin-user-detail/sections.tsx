@@ -15,6 +15,7 @@ import { LOG_PAGE_SIZE } from './api'
 import type {
   EffectiveAccess,
   EffectiveAccessItem,
+  TableAccess,
   Membership,
   UserActivity,
   UserActivityRow,
@@ -93,8 +94,8 @@ const SOURCE_LABELS: Record<string, string> = {
   auto: 'Auto-joined — everyone here is a member',
 }
 
-function accessHref(groupId: string): string {
-  return `/admin/access?group=${encodeURIComponent(groupId)}`
+function accessHref(groupId?: string): string {
+  return groupId ? `/admin/access?group=${encodeURIComponent(groupId)}` : '/admin/access'
 }
 
 const membershipColumns: Column<Membership>[] = [
@@ -125,11 +126,13 @@ export interface GroupsProps {
 
 function AddToGroup({ memberships, groups, busy, onAdd }: GroupsProps) {
   const [picked, setPicked] = useState('')
+  if (groups.isPending || memberships.isPending) return null
+  if (groups.isError || memberships.isError)
+    return <Note tone="warn">Could not load the groups this person can be added to.</Note>
   const memberOf = new Set((memberships.data ?? []).map((m) => m.group_id))
   const all = groups.data ?? []
   const assignable = all.filter((g) => !memberOf.has(g.id) && !g.is_google_managed)
   const skipped = all.filter((g) => !memberOf.has(g.id) && g.is_google_managed).length
-  if (groups.isPending) return null
   if (!assignable.length) {
     if (!all.length) return <Note tone="neutral">No groups exist on this server yet.</Note>
     if (skipped)
@@ -301,7 +304,13 @@ function SharesBody({ shares }: { shares: Loaded<UserShares> }) {
 function viaGroups(item: EffectiveAccessItem): ViaGroup[] {
   return item.via_groups.flatMap((via) =>
     typeof via.group_id === 'string' && typeof via.group_name === 'string'
-      ? [{ group_id: via.group_id, group_name: via.group_name }]
+      ? [
+          {
+            group_id: via.group_id,
+            group_name: via.group_name,
+            kind: typeof via.kind === 'string' ? via.kind : 'group',
+          },
+        ]
       : [],
   )
 }
@@ -332,9 +341,65 @@ const accessColumns: Column<EffectiveAccessItem>[] = [
       viaGroups(item).map((via, index) => (
         <span key={via.group_id}>
           {index > 0 && ', '}
-          <a href={accessHref(via.group_id)}>{via.group_name}</a>
+          <a href={accessHref(via.kind === 'scope' ? undefined : via.group_id)}>{via.group_name}</a>
         </span>
       )),
+  },
+]
+
+type VerdictTone = 'ok' | 'no' | 'warn' | 'info'
+
+const VERDICT_COLOR = {
+  ok: 'green',
+  no: 'gray-inverse',
+  warn: 'orange',
+  info: 'blue',
+} as const
+
+const BLOCKED_LABELS: Record<string, string> = {
+  mapping_empty: "Blocked — the filter's mapping table is empty",
+  identity_unresolvable: 'Blocked — identity does not resolve',
+  policy_error: 'Blocked — the row filter failed',
+}
+
+function tableVerdict(entry: TableAccess): { label: string; tone: VerdictTone; detail?: string } {
+  const policy = entry.policy
+  if (!entry.readable) return { label: 'Not shared', tone: 'no', detail: policy.note ?? undefined }
+  const blocked = BLOCKED_LABELS[policy.reason]
+  if (blocked) return { label: blocked, tone: 'warn', detail: policy.note ?? undefined }
+  if (policy.reason === 'empty_slice')
+    return {
+      label: 'No rows',
+      tone: 'no',
+      detail: 'Shared with them — the row filter on it matches none of their rows.',
+    }
+  if (!policy.applies) return { label: 'Every row', tone: 'ok' }
+  if (policy.rows_visible == null)
+    return {
+      label: 'Filtered — rows not counted',
+      tone: 'info',
+      detail: policy.note ?? undefined,
+    }
+  const rows = policy.rows_visible
+  return { label: plural(rows, 'row', 'rows'), tone: rows === 0 ? 'no' : 'ok' }
+}
+
+const tableColumns: Column<TableAccess>[] = [
+  { id: 'table', header: 'Table', cell: (entry) => <code>{entry.table_id}</code> },
+  {
+    id: 'sees',
+    header: 'What they see',
+    cell: (entry) => {
+      const verdict = tableVerdict(entry)
+      return (
+        <>
+          <Badge variant="pill" color={VERDICT_COLOR[verdict.tone]}>
+            {verdict.label}
+          </Badge>
+          {verdict.detail ? <div>{verdict.detail}</div> : null}
+        </>
+      )
+    },
   },
 ]
 
@@ -359,6 +424,24 @@ function EffectiveAccessBody({ access }: { access: Loaded<EffectiveAccess> }) {
           loading: 'Loading effective access',
           empty: emptyMessage('Nothing granted', 'None of their groups carries a resource.'),
           failed: 'Could not load effective access.',
+        }}
+      />
+      <p>
+        <strong>What Agnes shows in each table</strong>
+      </p>
+      <IndexBody
+        columns={tableColumns}
+        rows={data?.tables}
+        rowKey={(entry) => entry.table_id}
+        state={stateOf(access, !data?.tables.length)}
+        tableClassName="ds-table"
+        messages={{
+          loading: 'Loading table access',
+          empty: emptyMessage(
+            'No tables registered',
+            'There is nothing to read on this server yet.',
+          ),
+          failed: 'Could not load table access.',
         }}
       />
     </>
@@ -515,7 +598,14 @@ function SessionsBody({
   const columns: Column<UserSessionRow>[] = [
     { id: 'started', header: 'Started', cell: (s) => formatDateTime(s.started_at) || '—' },
     { id: 'active', header: 'Active duration', cell: (s) => duration(s.active_seconds) },
-    { id: 'tools', header: 'Tool calls', cell: (s) => s.tool_calls ?? '—' },
+    {
+      id: 'tools',
+      header: 'Tool calls',
+      cell: (s) =>
+        s.tool_calls == null
+          ? '—'
+          : s.tool_calls + (s.mcp_calls ?? 0) + (s.subagent_dispatches ?? 0),
+    },
     { id: 'errors', header: 'Errors', cell: (s) => s.tool_errors ?? '—' },
     { id: 'model', header: 'Model', cell: (s) => s.primary_model ?? '—' },
   ]
@@ -611,7 +701,10 @@ export interface SectionInputs {
 export function userSections(inputs: SectionInputs): DetailSection[] {
   const { user, brand } = inputs
   const memberships = inputs.groups.memberships.data
-  const tokenCount = inputs.tokens.tokens.data?.filter((t) => !t.revoked_at).length
+  const tokenCount = inputs.tokens.tokens.data?.filter(
+    (t) => tokenStatus(t, inputs.tokens.now).label === 'Active',
+  ).length
+  const hasSessions = (inputs.sessions.page.data?.pagination.total ?? 0) > 0
   return [
     {
       id: 'groups',
@@ -642,13 +735,13 @@ export function userSections(inputs: SectionInputs): DetailSection[] {
       id: 'sessions',
       title: 'Sessions',
       collapsible: 'closed',
-      actions: (
+      actions: hasSessions ? (
         <Button variant="secondary" size="small" asChild>
           <a href={`/api/admin/users/${encodeURIComponent(user.id)}/sessions/download-all`}>
             Download all (.zip)
           </a>
         </Button>
-      ),
+      ) : undefined,
       body: <SessionsBody userId={user.id} brand={brand} {...inputs.sessions} />,
     },
     {

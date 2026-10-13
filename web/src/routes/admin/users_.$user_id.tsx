@@ -26,6 +26,7 @@ export const Route = createFileRoute('/admin/users_/$user_id')({
 type Confirm =
   | { kind: 'deactivate' }
   | { kind: 'delete' }
+  | { kind: 'reset' }
   | { kind: 'remove-group'; membership: Membership }
   | { kind: 'revoke'; token: UserToken }
 
@@ -62,19 +63,22 @@ function AdminUserDetailRoute() {
   const sessions = useQuery({
     queryKey: [...key, 'sessions', sessionsOffset],
     queryFn: () => client.sessions(user_id, sessionsOffset),
-    placeholderData: (previous) => previous,
   })
   const activity = useQuery({
     queryKey: [...key, 'activity', activityOffset],
     queryFn: () => client.activity(user_id, activityOffset),
-    placeholderData: (previous) => previous,
   })
 
   useEffect(() => {
     if (query.data) document.title = `${displayName(query.data)} — Person — ${brand}`
   }, [query.data, brand])
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: key })
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: key }),
+      queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
+    ])
+  const isSelf = bootstrap.user.id === user_id
   const failed = (e: Error) => toast('Failed: ' + e.message, 'error')
 
   const setActive = useMutation({
@@ -90,6 +94,7 @@ function AdminUserDetailRoute() {
   const resetPassword = useMutation({
     mutationFn: () => users.resetPassword(user_id),
     onSuccess: (result) => {
+      setConfirm(null)
       if (!query.data) return
       setLink({
         title: 'Password reset link',
@@ -99,7 +104,10 @@ function AdminUserDetailRoute() {
         kind: 'reset',
       })
     },
-    onError: failed,
+    onError: (e: Error) => {
+      setConfirm(null)
+      failed(e)
+    },
   })
 
   const remove = useMutation({
@@ -153,19 +161,24 @@ function AdminUserDetailRoute() {
   })
 
   const confirmBusy =
-    setActive.isPending || remove.isPending || removeGroup.isPending || revoke.isPending
+    setActive.isPending ||
+    remove.isPending ||
+    resetPassword.isPending ||
+    removeGroup.isPending ||
+    revoke.isPending
 
   const menuFor = (user: AdminUser): OverflowMenuItem[] => [
     { label: 'Rename', onSelect: () => setRenaming(true) },
-    ...(user.active
+    ...(user.active && !isSelf
       ? [{ label: 'Deactivate', danger: true, onSelect: () => setConfirm({ kind: 'deactivate' }) }]
       : []),
-    ...(user.is_sso_user
+    ...(user.is_sso_user || isSelf
       ? []
       : [{ label: 'Delete person', danger: true, onSelect: () => setConfirm({ kind: 'delete' }) }]),
   ]
 
   const secondaryFor = (user: AdminUser) => {
+    if (!user.active && isSelf) return undefined
     if (!user.active)
       return (
         <HeaderAction
@@ -181,7 +194,7 @@ function AdminUserDetailRoute() {
         label="Reset password"
         busyLabel="Creating link…"
         busy={resetPassword.isPending}
-        onClick={() => resetPassword.mutate()}
+        onClick={() => setConfirm({ kind: 'reset' })}
       />
     )
   }
@@ -252,39 +265,46 @@ function AdminUserDetailRoute() {
             ? `Deactivate ${name}?`
             : confirm?.kind === 'delete'
               ? `Delete ${name}?`
-              : confirm?.kind === 'remove-group'
-                ? `Remove from ${confirm.membership.group_name}?`
-                : confirm?.kind === 'revoke'
-                  ? `Revoke ${confirm.token.name}?`
-                  : ''
+              : confirm?.kind === 'reset'
+                ? `Reset password for ${name}?`
+                : confirm?.kind === 'remove-group'
+                  ? `Remove from ${confirm.membership.group_name}?`
+                  : confirm?.kind === 'revoke'
+                    ? `Revoke ${confirm.token.name}?`
+                    : ''
         }
         body={
           confirm?.kind === 'deactivate'
             ? 'They will not be able to sign in until reactivated. Groups and tokens stay as they are.'
             : confirm?.kind === 'delete'
               ? 'The account is removed for good, together with its group memberships. This cannot be undone.'
-              : confirm?.kind === 'remove-group'
-                ? `${name} loses everything that ${confirm.membership.group_name} grants.`
-                : confirm?.kind === 'revoke'
-                  ? 'Anything signing in with this token stops working right away.'
-                  : ''
+              : confirm?.kind === 'reset'
+                ? 'A one-time link to set a new password is created and, when email is set up, sent to them.'
+                : confirm?.kind === 'remove-group'
+                  ? `${name} loses everything that ${confirm.membership.group_name} grants.`
+                  : confirm?.kind === 'revoke'
+                    ? 'Anything signing in with this token stops working right away.'
+                    : ''
         }
         confirmLabel={
           confirm?.kind === 'deactivate'
             ? 'Deactivate'
             : confirm?.kind === 'delete'
               ? 'Delete person'
-              : confirm?.kind === 'remove-group'
-                ? 'Remove'
-                : 'Revoke'
+              : confirm?.kind === 'reset'
+                ? 'Create reset link'
+                : confirm?.kind === 'remove-group'
+                  ? 'Remove'
+                  : 'Revoke'
         }
         busyLabel="Working…"
         busy={confirmBusy}
-        tone="danger"
+        tone={confirm?.kind === 'reset' ? 'primary' : 'danger'}
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
           if (confirm?.kind === 'deactivate') setActive.mutate(false)
           else if (confirm?.kind === 'delete') remove.mutate()
+          else if (confirm?.kind === 'reset') resetPassword.mutate()
           else if (confirm?.kind === 'remove-group') removeGroup.mutate(confirm.membership)
           else if (confirm?.kind === 'revoke') revoke.mutate(confirm.token)
         }}
