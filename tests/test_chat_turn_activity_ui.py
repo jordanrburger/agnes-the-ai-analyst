@@ -92,6 +92,8 @@ const jumpBtn = { classes: new Set(), classList: {
 // --- the state the derivation reads -------------------------------------
 let currentAssistantArticle = null;   // a streaming bubble (carries its own caret)
 const inFlightToolCalls = new Map();  // running tool cards
+const _islandQuestionIds = new Set();
+const _islandApprovalIds = new Set();
 /** Approval / question cards still marked is-running. Modelled as real
  *  objects so the turn-end cleanup can operate on them. */
 let decisionCards = [];

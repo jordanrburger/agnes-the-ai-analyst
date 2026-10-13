@@ -54,6 +54,12 @@ interface Problem {
   changes: string[] | null
 }
 
+const CAST_ITEMS = [
+  { value: 'none', label: 'No conversion' },
+  { value: 'DATE', label: 'Text to date' },
+  { value: 'TIMESTAMP', label: 'Text to timestamp' },
+]
+
 const NO_PROBLEM: Problem = { findings: [], message: null, ownerRequired: false, changes: null }
 
 function detailOf(error: unknown): {
@@ -76,6 +82,7 @@ function initialDraft(
   const fields = saved ??
     asContractFields(preview.contract) ?? {
       time_column: '',
+      time_column_cast: '',
       required_predicates: [],
       dimensions: [],
       grains: [],
@@ -112,6 +119,7 @@ export function ApprovalEditor({
   const [revokeOpen, setRevokeOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [revoking, setRevoking] = useState(false)
+  const [invalidTimeCount, setInvalidTimeCount] = useState<number | null | undefined>(undefined)
 
   const dirty = !sameDraft(draft, start) || predicatesDirty || dimensionsDirty
   const report = useRef(onDirtyChange)
@@ -120,6 +128,24 @@ export function ApprovalEditor({
     report.current(dirty)
   }, [dirty])
   useEffect(() => () => report.current(false), [])
+
+  const cast = draft.time_column_cast
+  useEffect(() => {
+    setInvalidTimeCount(undefined)
+    if (!cast) return
+    let current = true
+    client
+      .preview(metric.id, cast)
+      .then((fresh) => {
+        if (current) setInvalidTimeCount(fresh.invalid_time_count ?? null)
+      })
+      .catch(() => {
+        if (current) setInvalidTimeCount(null)
+      })
+    return () => {
+      current = false
+    }
+  }, [cast, client, metric.id])
 
   const hasSaved = approval.contract != null
   const previewFields = asContractFields(preview.contract)
@@ -309,6 +335,34 @@ export function ApprovalEditor({
                 onValueChange={(value) => set({ time_column: value })}
               />
               <FieldProblems messages={findingsFor(findings, 'time_column')} />
+            </FormGroup>
+            <FormGroup>
+              <Label>Convert text to date</Label>
+              <Select
+                aria-label="Convert text to date"
+                sizing="medium"
+                items={CAST_ITEMS}
+                value={draft.time_column_cast || 'none'}
+                disabled={busy}
+                onValueChange={(value) =>
+                  set({
+                    time_column_cast: value === 'none' ? '' : (value as Draft['time_column_cast']),
+                  })
+                }
+              />
+              <FormGroup.Help>
+                Needed when the time column is stored as text. Values that cannot be converted are
+                left out of the numbers and keep them from being verified.
+              </FormGroup.Help>
+              {cast && invalidTimeCount !== undefined && (
+                <div role="status">
+                  <Note tone={invalidTimeCount ? 'warn' : 'neutral'}>
+                    {invalidTimeCount === null
+                      ? 'The unconvertible values could not be counted.'
+                      : `Values that cannot be converted: ${invalidTimeCount}`}
+                  </Note>
+                </div>
+              )}
             </FormGroup>
             <FormGroup>
               <Label>{`Grains${flag('grains')}`}</Label>

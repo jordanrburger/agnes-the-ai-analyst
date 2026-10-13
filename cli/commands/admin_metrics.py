@@ -331,9 +331,21 @@ def metric_owner(
 def metric_approval_preview(
     metric_id: str = typer.Argument(..., help="Metric id, e.g. revenue/mrr"),
     as_json: bool = typer.Option(False, "--json", help="Print the full preview as JSON"),
+    time_column_cast: str | None = typer.Option(
+        None,
+        "--time-column-cast",
+        help="DATE or TIMESTAMP: convert a text time column; rows that cannot be converted are counted in the preview",
+    ),
 ):
-    """Show the contract prefilled from the metric and the hash to approve against."""
-    resp = api_get(f"/api/metric-approvals/{metric_id}/preview")
+    """Show the contract prefilled from the metric and the hash to approve against.
+
+    The time column must be a DATE or TIMESTAMP column, or a text column approved with a
+    time_column_cast of DATE or TIMESTAMP in the contract.
+    """
+    resp = api_get(
+        f"/api/metric-approvals/{metric_id}/preview",
+        params={"time_column_cast": time_column_cast} if time_column_cast else None,
+    )
     if resp.status_code != 200:
         _fail(resp)
     data = resp.json()

@@ -979,7 +979,7 @@ An entry may also carry `"reader_filters": ["country"]` and
   verified one; one that commits after is caught by the serve-time evaluator.
 - **Serve-time evaluator.** Every snapshot answer carries `verification`:
   `status` is `verified`, `verified_narrowed`, `unverified` (reason `sql_entry`,
-  `scope_unknown`, `provenance_unknown`, `remote_table`, `truncated`) or `lapsed` (reason
+  `scope_unknown`, `provenance_unknown`, `remote_table`, `truncated`, `invalid_time_values`) or `lapsed` (reason
   `approval_revoked`, `definition_changed`, `data_too_old`, the last measured
   against the approval's `max_age_s` from `data_as_of`). `approval_revoked`
   and `definition_changed` withhold the rows; `data_too_old` does not. The
@@ -1139,7 +1139,11 @@ allowlist with no author callbacks.
   by query plus canonical selection, ignores a response for an older
   selection, shows a pending card while the run is out (never new selection
   over old rows), and prints the selection echoed by the result. A query
-  that does not allow the dimension shows *Filter not applicable*; a KPI
+  that does not allow the dimension names why in the card: the manifest entry
+  carries `reader_filter_reasons` (dimension to `owner_disallowed`,
+  `not_a_contract_dimension` or `entry_not_opted_in`) and
+  `reader_time_range_reason`, derived next to `FilteredRuns._policy()`, and the
+  server still refuses what the policy does not allow; a KPI
   target that does not follow the selection says so. The chip and the
   *Check numbers* link bind to the filtered result's `result_id`
   (`/numbers?result=<id>`; the docked frame passes the id in the
@@ -1160,6 +1164,20 @@ The artifact-publisher skill documents the contract in
 through `GET /skill`.
 
 ### Viewer data: approved authors and a security check per version
+
+**Activation.** Creation sets no data mode (`none`), so a report starter has
+no data until `artifact_data_settings` selects one; the starter and the
+publisher skill recommend `viewer` and `shared` only with an explicitly chosen
+audience-covering service account. `viewer` runs on the reader's first data
+request: `GET /data/{name}` answers `409 refresh_required`, the helper follows
+it with `POST /data/refresh`. While the version's security check is pending
+the same request answers `409 code_review_pending`; the helper then polls
+`GET /data` (5 s, backing off, at most five minutes) and re-announces its
+data when the hold lifts, so panels load without a page reload. `shared`
+enqueues one deduplicated refresh (`LiveDataService.enqueue_initial_run`) when
+a published head carries queries or the mode is switched to `shared`, only if
+the audience rule holds and some query has no current snapshot; an unchanged
+manifest keeps its snapshot, a changed one is run again.
 
 In `viewer` mode each query runs as the reader and **the reader's own rows
 are handed to the author's JavaScript**. The document is sandboxed (opaque
@@ -1349,6 +1367,16 @@ so an ownership transfer or the owner leaving the covered group stops the
 data the same way; the `artifacts-refresh` job re-checks the rule too before
 it runs anything. `viewer` mode and `none` have nothing to check — a
 `viewer` refresh runs as the reader themselves, never a service account.
+
+**The account must read the queried tables.** Switching an artifact to
+`shared` (`PUT …/data-settings`), and publishing a version of an artifact
+that is already `shared`, also checks that the backing account can read
+every table the queries use (`can_access_table` as the account, the same
+check the refresh makes). Otherwise the write is refused with `409
+identity_cannot_read` and `tables` naming what the account cannot read,
+instead of being accepted and every refresh then failing on access. The
+fix is an admin's: grant the account a data package carrying those tables
+through one of its groups.
 
 **What an `audience_exceeded` refusal says.** Every refusal a person can act
 on — the sharing PUT, `PUT …/data-settings`, `PATCH` of `instance_audience`,
@@ -4739,3 +4767,18 @@ The scheduler triggers all three together, daily at 05:45
 artifacts/gc`). Trigger the same sweep on demand with `agnes admin
 artifacts gc` or the `admin_artifacts_gc` MCP tool — both enqueue the
 identical three job kinds the scheduler does.
+
+
+### Requesting certification from a report
+
+The trusted `/p/{share_id}/numbers` page explains why a number is not verified
+and, when certification would help (an author's own SQL, a withdrawn approval,
+a changed definition, or data Agnes cannot trace), links to
+`{main origin}/metric-catalog/requests/new?artifact=&version=&query=&result=`.
+The query string is only hints: `GET /api/certification-requests/prefill`
+re-authorizes the artifact for the signed-in caller and returns the version,
+query, result id and bound metric or certified query only when they exist and
+the result belongs to that caller. The form runs suggestions, makes the reader
+confirm the target, and files through `POST /api/certification-requests` with
+the occurrence, so a duplicate becomes a vote that keeps it. The reader menu
+stays navigation-only; sandbox and CSP are unchanged.

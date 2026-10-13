@@ -41,7 +41,7 @@ import mimetypes
 import re
 from collections.abc import Sequence
 from pathlib import Path
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlencode
 
 #: The design system, as one inline block. Colours are declared as custom
 #: properties (never as a raw hex in a ``background:``), so the dark block only
@@ -1203,11 +1203,82 @@ def versions_page(
     )
 
 
+_NUMBERS_CAUSES: dict[str, tuple[str, bool]] = {
+    "sql_entry": ("This number comes from the author's own SQL, and no one has certified it.", True),
+    "data_too_old": (
+        "The data behind this number is older than its approval allows. Refresh the numbers in the document,"
+        " then check again.",
+        False,
+    ),
+    "remote_table": (
+        "This number reads a remote table, which cannot be verified. Ask the author to base it on a synced table.",
+        False,
+    ),
+    "truncated": (
+        "The result was cut at the row limit, so it cannot be verified. Ask the author to narrow the query.",
+        False,
+    ),
+    "check_missing": (
+        "The daily check of this certified query has not run yet. Its owner is notified when a check fails.",
+        False,
+    ),
+    "check_mismatch": (
+        "The daily check of this certified query no longer matches its reference answer. The query's owner"
+        " has to fix or recertify it; contact them, requesting certification again does not help.",
+        False,
+    ),
+    "check_error": (
+        "The daily check of this certified query failed to run. The query's owner has to fix or recertify it;"
+        " contact them, requesting certification again does not help.",
+        False,
+    ),
+    "check_overdue": (
+        "The daily check of this certified query is overdue. The query's owner has to get it running again;"
+        " contact them, requesting certification again does not help.",
+        False,
+    ),
+    "feature_disabled": ("Verified numbers are turned off on this instance.", False),
+    "approval_revoked": ("The approval this number relied on was withdrawn.", True),
+    "definition_changed": ("The definition changed after it was approved.", True),
+    "certification_revoked": ("The certification this number relied on was withdrawn.", True),
+    "certification_superseded": (
+        "The query was certified again. Ask the author to publish a new version to pin the new certification.",
+        False,
+    ),
+}
+_NUMBERS_CAUSE_DEFAULT = ("Agnes cannot trace where the data behind this number comes from.", True)
+
+
+def _numbers_request_href(item: dict, request: dict) -> str:
+    verification = item["verification"]
+    params = {"artifact": request["artifact_id"], "query": str(item.get("name") or "")}
+    if request.get("version"):
+        params["version"] = str(request["version"])
+    result_id = item.get("result_id") or verification.get("result_id")
+    if result_id:
+        params["result"] = str(result_id)
+    return f"{request['origin']}/metric-catalog/requests/new?{urlencode(params)}"
+
+
+def _numbers_next_step(item: dict, request: dict | None) -> str:
+    verification = item["verification"]
+    if item.get("pending") or verification["status"] in ("verified", "verified_narrowed"):
+        return ""
+    if item.get("error") and verification.get("reason") in (None, "provenance_unknown"):
+        return ""
+    text, can_request = _NUMBERS_CAUSES.get(str(verification.get("reason") or ""), _NUMBERS_CAUSE_DEFAULT)
+    link = ""
+    if can_request and request and request.get("origin") and request.get("artifact_id"):
+        href = html.escape(_numbers_request_href(item, request), quote=True)
+        link = f' <a class="primary" href="{href}" rel="noopener">Request certification</a>'
+    return f'<p class="empty">Why it is not verified: {html.escape(text)}{link}</p>'
+
+
 def _numbers_cell(value: object) -> str:
     return html.escape("" if value is None else str(value)[:200])
 
 
-def _numbers_item(item: dict) -> str:
+def _numbers_item(item: dict, request: dict | None = None) -> str:
     verification = item["verification"]
     status = str(verification["status"])
     reason = verification.get("reason")
@@ -1277,9 +1348,10 @@ def _numbers_item(item: dict) -> str:
         lead = "This result" if item.get("exact") else "Your latest result"
         origin_note = f'<p class="empty">{lead}, computed {stamp}.</p>'
     note_html = f'<p class="empty">{html.escape(note)}</p>' if note else ""
+    next_step = _numbers_next_step(item, request)
     return (
         f'<section class="num"><h2>{html.escape(str(item["name"]))}</h2>'
-        f'<div class="hero-meta">{_badge(label, kind)}</div>{note_html}{origin_note}'
+        f'<div class="hero-meta">{_badge(label, kind)}</div>{note_html}{next_step}{origin_note}'
         f"<dl>{rows}</dl>{values}{sql}</section>"
     )
 
@@ -1295,21 +1367,33 @@ def _numbers_metric(item: dict, verification: dict) -> str:
     return name
 
 
-def numbers_page(share_id: str, title: str, items: list[dict], *, base_url: str = "") -> str:
+def numbers_page(
+    share_id: str,
+    title: str,
+    items: list[dict],
+    *,
+    base_url: str = "",
+    brand: str = "Agnes",
+    request: dict | None = None,
+) -> str:
     safe_id = html.escape(share_id, quote=True)
-    body = "".join(_numbers_item(item) for item in items) or '<p class="empty">This document shows no live numbers.</p>'
+    safe_brand = html.escape(brand)
+    body = (
+        "".join(_numbers_item(item, request) for item in items)
+        or '<p class="empty">This document shows no live numbers.</p>'
+    )
     return _page(
         f"Check the numbers \u2014 {title}",
         _NUMBERS_CSS,
         f"""<main>
 <h1>Check the numbers</h1>
 <p class="lead">{html.escape(title)} &middot; <code>{safe_id}</code></p>
-<p class="lead">This page is written by Agnes, not by the document's author. A number is
+<p class="lead">This page is written by {safe_brand}, not by the document's author. A number is
 <strong>verified</strong> only when it comes from a metric approved by its owner, from data
-Agnes can trace and that is still fresh enough.</p>
+{safe_brand} can trace and that is still fresh enough.</p>
 {body}
 <div class="hero-links"><a class="primary" href="/p/{safe_id}">back to the document</a></div>
-<footer><span>Agnes &middot; Artifacts</span></footer>
+<footer><span>{safe_brand} &middot; Artifacts</span></footer>
 </main>""",
     )
 

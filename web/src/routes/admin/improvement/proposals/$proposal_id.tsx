@@ -96,15 +96,19 @@ function ProposalRoute() {
     <DetailPage
       query={proposal}
       header={(p) =>
-        proposalHeader(p, {
-          isAdmin: bootstrap.user.is_admin,
-          approve: () => setDialog('approve'),
-          reject: () => setDialog('reject'),
-          requeue: () => requeue.mutate(),
-          retarget: () => setDialog('retarget'),
-        })
+        proposalHeader(
+          p,
+          {
+            isAdmin: bootstrap.user.is_admin,
+            approve: () => setDialog('approve'),
+            reject: () => setDialog('reject'),
+            requeue: () => requeue.mutate(),
+            retarget: () => setDialog('retarget'),
+          },
+          domains.data ?? [],
+        )
       }
-      notes={proposalNotes}
+      notes={(p) => proposalNotes(p, domains.data ?? [])}
       sections={(p) => proposalSections(p, { client, current: current.data ?? null })}
       aside={(p) => proposalAside(p, domains.data ?? [])}
       loading="Loading proposal"

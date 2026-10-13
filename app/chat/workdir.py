@@ -1189,6 +1189,39 @@ class WorkdirManager:
                     shutil.copytree(src, root / ".claude" / "skills" / plug, dirs_exist_ok=True)
         return root
 
+    def existing_action_session_dir(self, chat_id: str) -> Path | None:
+        _contained_session_dir(self._data_dir / "action_sessions", chat_id)
+        base = self._data_dir / "action_sessions"
+        root = base / chat_id
+        if root.is_symlink() or not root.is_dir():
+            return None
+        real_base = base.resolve()
+        if root.resolve().parent != real_base:
+            return None
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            for name in dirnames + filenames:
+                entry = Path(dirpath) / name
+                if entry.is_symlink():
+                    return None
+                if entry.is_file() and entry.stat().st_nlink > 1:
+                    return None
+        return root
+
+    def prepare_action_session_dir(self, chat_id: str, claude_md: str) -> Path:
+        import shutil
+
+        _contained_session_dir(self._data_dir / "action_sessions", chat_id)
+        root = self._data_dir / "action_sessions" / chat_id
+        if root.exists() or root.is_symlink():
+            if root.is_symlink():
+                root.unlink()
+            else:
+                shutil.rmtree(root)
+        (root / ".claude").mkdir(parents=True)
+        (root / "work").mkdir()
+        (root / "CLAUDE.md").write_text(claude_md, encoding="utf-8")
+        return root
+
     def purge_user(self, user_email: str) -> int:
         """GDPR hard-delete. Returns file count removed."""
         import shutil

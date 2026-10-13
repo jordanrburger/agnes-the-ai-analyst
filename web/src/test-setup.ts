@@ -54,6 +54,10 @@ if (typeof Element !== 'undefined') {
   Element.prototype.scrollIntoView ??= () => {}
 }
 
+if (typeof Range !== 'undefined') {
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect()
+}
+
 globalThis.ResizeObserver ??= class {
   observe() {}
   unobserve() {}

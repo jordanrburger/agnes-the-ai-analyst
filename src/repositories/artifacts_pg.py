@@ -1154,6 +1154,23 @@ class ArtifactsPgRepository:
             },
         )
 
+    def set_version_actions(
+        self,
+        conn: Connection,
+        artifact_id: str,
+        number: int,
+        *,
+        actions: list[dict[str, Any]],
+        actions_hash: str,
+    ) -> None:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_versions SET actions = CAST(:actions AS JSONB), actions_hash = :hash "
+                "WHERE artifact_id = :pid AND number = :n"
+            ),
+            {"actions": json.dumps(actions), "hash": actions_hash, "pid": artifact_id, "n": number},
+        )
+
     def sync_metric_usage(self, conn: Connection, artifact_id: str) -> None:
         conn.execute(sa.text("DELETE FROM artifact_metric_usage WHERE artifact_id = :id"), {"id": artifact_id})
         conn.execute(

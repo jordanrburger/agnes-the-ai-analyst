@@ -5482,8 +5482,77 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
 
 /* --- Approval gate card (approval_request / approval_resolved frames) --- */
 .cloud-chat-approval {
-  border-color: var(--ds-accent-warn-line);
-  background: var(--ds-accent-warn-bg);
+  padding: 0;
+  border-left-width: 1px;
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+}
+
+.cloud-chat-approval-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+
+.cloud-chat-approval-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+}
+
+.cloud-chat-approval-question {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--font-semibold);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.cloud-chat-approval-consequence,
+.cloud-chat-approval-refusal {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.cloud-chat-approval-consequence {
+  color: var(--ds-accent-warn-ink);
+}
+
+.cloud-chat-approval-refusal {
+  color: var(--ds-accent-danger-ink);
+}
+
+.cloud-chat-approval-page {
+  position: relative;
+  width: min(100%, 22rem);
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-md);
+  background: var(--ds-surface-dim);
+}
+
+.cloud-chat-approval-page.is-loaded .cloud-chat-artifact-result-iframe {
+  opacity: 1;
+}
+
+.cloud-chat-approval-excerpt {
+  max-height: 12rem;
+  overflow: hidden;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--ds-surface-dim);
+  font-size: var(--text-sm);
+  -webkit-mask-image: linear-gradient(to bottom, #000 75%, transparent);
+  mask-image: linear-gradient(to bottom, #000 75%, transparent);
 }
 
 .cloud-chat-approval-cmd {
@@ -5513,11 +5582,29 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
 /* The readable preview inside an approval card lives in its own sheet,
    approval_preview.css, shared with the agent builder's preview pane. */
 .cloud-chat-approval-details {
-  margin: var(--space-2) 0 0;
   font-size: var(--text-sm);
-  color: var(--ds-text-muted);
+  color: var(--ds-text-secondary);
 }
-.cloud-chat-approval-details summary { cursor: pointer; }
+.cloud-chat-approval-details summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.cloud-chat-approval-details-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.cloud-chat-approval-resolved {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-approval-resolved.is-allow .ds-icon { color: var(--ds-accent-success-ink); }
 .cloud-chat-approval-details .cloud-chat-approval-cmd { margin-top: var(--space-1); }
 /* Behind the disclosure the raw arguments wrap: one long JSON value (a URL,
    a document body) otherwise turns the card into a sideways scroll. */
@@ -5525,31 +5612,11 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* An approval's header is a sentence-length headline, not a short tool
-   label: it wraps inside the card, and so does the status line beside it
-   (a tool step keeps the one-line, ellipsised form). */
-.cloud-chat-approval .cloud-chat-tool-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.cloud-chat-approval .cloud-chat-tool-summary {
-  white-space: normal;
-  overflow: visible;
-}
-
-/* A plan card shows rendered Markdown, not a shell one-liner, so it gets
-   prose styling and a scroll box rather than the dark <pre> above: a plan
-   long enough to matter must not push its own Approve button off-screen. */
 .cloud-chat-approval-plan {
-  margin: var(--space-2) 0 0;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--ds-border);
-  border-radius: var(--radius-sm);
-  background: var(--ds-surface);
+  border-radius: var(--radius-md);
+  background: var(--ds-surface-dim);
   color: var(--ds-text-primary);
-  max-height: 22rem;
-  overflow-y: auto;
 }
 
 .cloud-chat-approval-plan > :first-child {
@@ -5560,35 +5627,30 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
   margin-bottom: 0;
 }
 
+.cloud-chat-approval-plan :is(ol, ul) {
+  padding-left: 1.25em;
+}
+
 .cloud-chat-approval-actions {
   display: flex;
   gap: var(--space-2);
-  margin-top: var(--space-2);
   align-items: center;
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--ds-border);
 }
 
-.cloud-chat-approval-btn {
-  padding: 4px var(--space-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--ds-border);
+.cloud-chat-approval.is-running .cloud-chat-approval-actions {
+  position: sticky;
+  bottom: calc(var(--space-6) - var(--space-12));
+  z-index: 1;
+  border-radius: 0 0 var(--ds-radius-card) var(--ds-radius-card);
   background: var(--ds-surface);
-  cursor: pointer;
-  font: inherit;
 }
 
-.cloud-chat-approval-btn.is-allow {
-  border-color: var(--ds-accent-success-line);
-  color: var(--ds-accent-success-ink);
-}
-
-.cloud-chat-approval-btn.is-deny {
-  border-color: var(--ds-accent-danger-line);
-  color: var(--ds-accent-danger-ink);
-}
-
-.cloud-chat-approval-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
+.cloud-chat-approval.is-resolved {
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .cloud-chat-approval-outcome {
@@ -5607,6 +5669,91 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-threa
   background: var(--ds-accent-danger-bg);
   color: var(--ds-accent-danger-ink);
   border: 1px solid var(--ds-accent-danger-line);
+}
+
+.cloud-chat-artifact-result {
+  flex: none;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-surface);
+  overflow: hidden;
+}
+
+.cloud-chat-artifact-result-frame {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--ds-surface-dim);
+  border-bottom: 1px solid var(--ds-border);
+}
+
+.cloud-chat-artifact-result-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--ds-text-muted);
+}
+
+.cloud-chat-artifact-result-iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms;
+}
+
+.cloud-chat-artifact-result-frame.is-loaded .cloud-chat-artifact-result-iframe {
+  opacity: 1;
+}
+
+.cloud-chat-artifact-result-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+.cloud-chat-artifact-result-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cloud-chat-artifact-result-title {
+  font-weight: var(--font-semibold);
+  color: var(--ds-text-primary);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-chat-artifact-result-title:hover {
+  text-decoration: underline;
+}
+
+.cloud-chat-artifact-result-meta {
+  font-size: var(--text-sm);
+  color: var(--ds-text-muted);
+}
+
+.cloud-chat-artifact-result-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-2);
+}
+
+.cloud-chat-artifact-result:is(.is-undone, .is-gone) .cloud-chat-artifact-result-frame {
+  display: none;
 }
 
 /* --- Question card (question_request / question_resolved frames — the
