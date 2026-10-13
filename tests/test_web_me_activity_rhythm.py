@@ -41,7 +41,7 @@ def test_team_label_keeps_identity_and_statistics(name, label, initials):
 def activity_page(seeded_app):
     def render(days=30, query=""):
         response = seeded_app["client"].get(
-            f"/me/activity?days={days}{query}",
+            f"/_legacy/me/activity?days={days}{query}",
             headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
         )
         assert response.status_code == 200
@@ -317,7 +317,7 @@ def test_team_labels_match_the_leaderboard_without_merging_identities(seeded_app
     conn.close()
     monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
     response = seeded_app["client"].get(
-        "/me/activity", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"}
+        "/_legacy/me/activity", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"}
     )
     assert response.status_code == 200
     page = BeautifulSoup(response.text, "html.parser")
