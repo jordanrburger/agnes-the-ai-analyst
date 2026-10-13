@@ -3808,7 +3808,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "max_wakes_per_day": {
             "kind": "int",
-            "default": 4,
+            "default": 24,
             "hint": (
                 "Most wakes one person's personal agent starts in a UTC day. Mentions and shares are still delivered when the limit is reached. Read on every sweep."
             ),

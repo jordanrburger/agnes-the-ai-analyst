@@ -7,7 +7,7 @@ SECTION = "personal_agent"
 DEFAULTS: dict[str, Any] = {
     "model": "claude-haiku-5-5",
     "autonomous_budget_usd": 2.0,
-    "max_wakes_per_day": 4,
+    "max_wakes_per_day": 24,
     "batch_window_minutes": 10,
     "max_model_calls": 3,
     "max_tool_calls": 6,
