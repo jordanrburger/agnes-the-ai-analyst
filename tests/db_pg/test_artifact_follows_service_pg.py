@@ -168,3 +168,164 @@ def test_out_of_order_commit_gets_later_position(env, pg_engine):
             ).all()
         )
     assert positions[slow_id] > positions[fast_id]
+
+
+NAVIGATION = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document"}
+
+
+def _follows(pg_engine, user_id):
+    with pg_engine.connect() as conn:
+        rows = conn.execute(
+            sa.text("SELECT * FROM artifact_follows WHERE user_id = :u ORDER BY artifact_id"), {"u": user_id}
+        ).mappings()
+        return {r["artifact_id"]: dict(r) for r in rows}
+
+
+def _follow(user_ids, artifact_id, source, actor=None, now=None):
+    from src.artifacts.follows import follow_from_interaction
+    from src.repositories import artifact_follows_repo
+
+    with artifact_follows_repo().engine.begin() as conn:
+        return follow_from_interaction(
+            conn,
+            user_ids=user_ids,
+            artifact_id=artifact_id,
+            source=source,
+            actor=actor if actor is not None else {"id": OWNER},
+            now=now,
+        )
+
+
+def test_comment_creates_follow_for_author_and_mentioned(env, pg_engine):
+    pub = _artifact(env)
+    env.create_comment(actor={"id": READER}, artifact_id=pub["id"], body="Look", mentions=[OTHER])
+
+    assert _follows(pg_engine, READER)[pub["id"]]["source"] == "comment"
+    mentioned = _follows(pg_engine, OTHER)[pub["id"]]
+    assert mentioned["source"] == "mention" and mentioned["state"] == "active"
+
+
+def test_creator_and_publisher_follow(env, pg_engine):
+    from app.api.sharing import add_artifact_user_grant
+
+    pub = _artifact(env)
+    assert _follows(pg_engine, OWNER)[pub["id"]]["source"] == "created"
+
+    add_artifact_user_grant(pub["id"], OTHER, "manage", actor={"id": OWNER})
+    assert _follows(pg_engine, OTHER)[pub["id"]]["source"] == "share"
+    env.submit_version(
+        actor={"id": OTHER, "level": "manage"},
+        artifact_id=pub["id"],
+        content={"markdown": "# Travel policy\n\nEconomy class for flights under 5 hours.\n"},
+        base_version=1,
+        note=None,
+        title=None,
+        design_system_ref=None,
+    )
+    assert _follows(pg_engine, OTHER)[pub["id"]]["source"] == "published"
+
+
+def test_open_follow_expires_unless_reinforced(env, pg_engine):
+    from datetime import UTC, datetime, timedelta
+
+    from src.repositories import artifact_follows_repo
+
+    pub = _artifact(env)
+    opened_at = datetime(2026, 10, 1, 8, 0, tzinfo=UTC)
+    _follow([READER, OTHER], pub["id"], "open", now=opened_at)
+    _follow([OTHER], pub["id"], "comment", now=opened_at + timedelta(days=1))
+
+    later = opened_at + timedelta(days=15)
+    repo = artifact_follows_repo()
+    assert _follows(pg_engine, READER)[pub["id"]]["expires_at"] == opened_at + timedelta(days=14)
+    assert repo.list_for_user(READER, now=later, states=("active",)) == []
+    assert [row["artifact_id"] for row in repo.list_for_user(OTHER, now=later, states=("active",))] == [pub["id"]]
+
+
+def test_agent_credentials_never_create_follows(env, pg_engine):
+    from app.auth.session_principal import AgentPrincipal
+
+    pub = _artifact(env)
+    shapes = [
+        AgentPrincipal(
+            session_id="s1", agent_id="agt_1", owner_user_id=READER, owner_email="r@example.com", intersection={}
+        ),
+        {"id": READER, "principal": object()},
+        {"id": READER, "agent_id": "agt_1"},
+        {"id": READER, "pat_kind": "agent_pat"},
+    ]
+    for shape in shapes:
+        assert _follow([READER], pub["id"], "comment", actor=shape) == {READER: "skipped_agent"}
+    assert _follows(pg_engine, READER) == {}
+
+
+def test_public_link_only_reader_does_not_follow(env, pg_engine):
+    from src.artifacts.follows import follow_on_open
+
+    pub = _artifact(env, instance_audience="shared")
+    artifact = env.repo.get(pub["id"])
+    stranger = {"id": OTHER}
+    assert (
+        follow_on_open(headers=NAVIGATION, actor={"id": OTHER}, user=stranger, artifact=artifact, read_only=False)
+        is None
+    )
+    assert _follows(pg_engine, OTHER) == {}
+
+    owner = {"id": OWNER}
+    assert (
+        follow_on_open(headers=NAVIGATION, actor={"id": OWNER}, user=owner, artifact=artifact, read_only=False)
+        == "refreshed"
+    )
+    for headers in ({}, {**NAVIGATION, "sec-purpose": "prefetch"}, {**NAVIGATION, "origin": "null"}):
+        assert (
+            follow_on_open(headers=headers, actor={"id": OWNER}, user=owner, artifact=artifact, read_only=False) is None
+        )
+
+
+def test_cap_skips_and_records_skipped_limit(env, pg_engine, monkeypatch):
+    import app.instance_config as ic
+
+    real = ic.get_value
+    monkeypatch.setattr(
+        ic,
+        "get_value",
+        lambda *keys, default=None: (
+            2 if keys == ("artifacts", "follows", "max_per_user") else real(*keys, default=default)
+        ),
+    )
+    first, second, third = (_artifact(env, title=f"Policy {n}") for n in range(3))
+    for pub in (first, second):
+        _follow([READER], pub["id"], "comment")
+
+    assert _follow([READER], third["id"], "comment") == {READER: "skipped_limit"}
+    assert _follow([READER], first["id"], "reply") == {READER: "refreshed"}
+    states = {artifact_id: row["state"] for artifact_id, row in _follows(pg_engine, READER).items()}
+    assert states == {first["id"]: "active", second["id"]: "active", third["id"]: "skipped_limit"}
+
+
+def test_concurrent_follows_respect_cap(env, pg_engine, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import app.instance_config as ic
+
+    real = ic.get_value
+    monkeypatch.setattr(
+        ic,
+        "get_value",
+        lambda *keys, default=None: (
+            1 if keys == ("artifacts", "follows", "max_per_user") else real(*keys, default=default)
+        ),
+    )
+    artifacts = [_artifact(env, title=f"Policy {n}") for n in range(4)]
+    barrier = threading.Barrier(len(artifacts))
+
+    def follow(artifact_id):
+        barrier.wait()
+        return _follow([READER], artifact_id, "comment")[READER]
+
+    with ThreadPoolExecutor(max_workers=len(artifacts)) as pool:
+        results = list(pool.map(follow, [pub["id"] for pub in artifacts]))
+
+    assert sorted(results) == ["followed"] + ["skipped_limit"] * 3
+    assert sum(row["state"] == "active" for row in _follows(pg_engine, READER).values()) == 1

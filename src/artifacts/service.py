@@ -51,7 +51,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -90,6 +90,7 @@ from src.artifacts.errors import (
     WritingStyleUnavailable,
 )
 from src.artifacts.export_markdown import head_source
+from src.artifacts.follows import follow_acting_user, follow_participants
 from src.artifacts.ids import prefixed
 from src.artifacts.links import enqueue_index
 from src.artifacts.mentions import mentionable_people, validate_mentions
@@ -880,6 +881,9 @@ class ArtifactsService:
                 if rename_to is not None and head == number:
                     self.repo.update_settings_in(conn, artifact_id, title=rename_to)
                 self._record_head_event(conn, artifact_id, actor, previous_head, head)
+                follow_acting_user(
+                    conn, artifact_id=artifact_id, actor=actor, source="created" if number == 1 else "published"
+                )
         if not summary:
             self._enqueue_summary(artifact_id, number)
         if state == "live":
@@ -907,6 +911,22 @@ class ArtifactsService:
             actor=actor,
             detail={"from_version": previous_head, "to_version": head},
         )
+
+    @staticmethod
+    def _follow_participants_hook(
+        artifact_id: str, actor: Any, author_id: str, mention_ids: list[str], author_source: str
+    ) -> Callable[[Connection], None]:
+        def hook(conn: Connection) -> None:
+            follow_participants(
+                conn,
+                artifact_id=artifact_id,
+                actor=actor,
+                author_id=author_id,
+                mention_ids=mention_ids,
+                author_source=author_source,
+            )
+
+        return hook
 
     @staticmethod
     def _events_committed() -> None:
@@ -2430,6 +2450,7 @@ class ArtifactsService:
             mention_user_ids=mention_ids,
             origin=origin,
             events=self._comment_events(artifact_id, actor, "created", mention_ids),
+            in_transaction=self._follow_participants_hook(artifact_id, actor, user_id, mention_ids, "comment"),
         )
         self._events_committed()
         self._enqueue_mentions(thread.get("mentions") or [])
@@ -2535,6 +2556,7 @@ class ArtifactsService:
             author_user_id=user_id,
             mention_user_ids=mention_ids,
             events=self._comment_events(artifact_id, actor, "replied", mention_ids),
+            in_transaction=self._follow_participants_hook(artifact_id, actor, user_id, mention_ids, "reply"),
         )
         self._events_committed()
         self._enqueue_mentions(added.get("mentions") or [])

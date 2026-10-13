@@ -19,11 +19,12 @@ Storage only: who may write, see or move a thread is decided by
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 #: The thread lifecycle (``src.models.artifacts.COMMENT_STATUSES``).
 STATUSES: tuple[str, ...] = ("open", "addressed", "dismissed")
@@ -92,6 +93,7 @@ class ArtifactCommentsPgRepository:
         mention_user_ids: list[str] | tuple[str, ...] = (),
         origin: str = "comment",
         events: list[dict[str, Any]] | None = None,
+        in_transaction: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any]:
         """``selector=None`` makes a document comment."""
         thread_id = f"pct_{uuid4().hex[:16]}"
@@ -122,6 +124,8 @@ class ArtifactCommentsPgRepository:
             )
             mentions = self._insert_mentions(conn, thread_id, thread_id, mention_user_ids, author_user_id)
             self._write_events(conn, events, thread_id=thread_id, comment_id=thread_id, mentions=mentions)
+            if in_transaction is not None:
+                in_transaction(conn)
         thread = _thread(row)
         thread["mentions"] = mentions
         return thread
@@ -286,6 +290,7 @@ class ArtifactCommentsPgRepository:
         author_user_id: str | None = None,
         mention_user_ids: list[str] | tuple[str, ...] = (),
         events: list[dict[str, Any]] | None = None,
+        in_transaction: Callable[[Connection], None] | None = None,
     ) -> dict[str, Any]:
         reply_id = f"pcr_{uuid4().hex[:16]}"
         with self._engine.begin() as conn:
@@ -316,6 +321,8 @@ class ArtifactCommentsPgRepository:
             )
             mentions = self._insert_mentions(conn, thread_id, reply_id, mention_user_ids, author_user_id)
             self._write_events(conn, events, thread_id=thread_id, comment_id=reply_id, mentions=mentions)
+            if in_transaction is not None:
+                in_transaction(conn)
         reply = dict(row)
         reply["mentions"] = mentions
         return reply
