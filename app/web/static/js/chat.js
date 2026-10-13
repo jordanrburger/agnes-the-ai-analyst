@@ -7230,6 +7230,7 @@ async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null,
   _journeyTag("chat_new", "opening");
   if (dockVersion) _pendingDockVersion = { chatId: created.id, version: dockVersion };
   _unsentChats.add(created.id);
+  _createdThisTab.add(created.id);
   openSession(created.id, created.ws_url);
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;
@@ -7412,6 +7413,7 @@ async function reconcileHistory(chatId) {
 
 const HISTORY_RETRY_WAIT = "Earlier messages will load when this answer finishes.";
 const _startedThisTab = new Set();
+const _createdThisTab = new Set();
 let _historyFailureNote = null;
 let _historyRetryFor = null;
 
@@ -7559,9 +7561,9 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     // Same split as every other entry path: a signed-out reader gets the
     // login, not a warning about history they cannot reach either way.
     const authHandled = handleExpiredSession(err);
-    const meta = _sessionsCache.find((s) => s.id === chatId);
     const transient = !(err && err.status) || err.status >= 500;
-    const offerRetry = switching && !authHandled && transient && (!meta || _showsInRail(meta) || _startedThisTab.has(chatId));
+    const knownEmpty = _createdThisTab.has(chatId) && !_startedThisTab.has(chatId);
+    const offerRetry = switching && !authHandled && transient && !knownEmpty;
     if (switching) {
       _clearHistoryLoading();
       if (offerRetry) {

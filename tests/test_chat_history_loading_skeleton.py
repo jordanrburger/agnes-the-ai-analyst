@@ -89,8 +89,8 @@ def _node(script: str) -> dict:
         "const _paintHistoryLoading = () => events.push('paint');\n"
         "const _clearHistoryLoading = () => events.push('clear');\n"
         "const _markConversationStarted = () => events.push('markStarted');\n"
-        "const _showsInRail = (s) => s.message_count !== 0;\n"
         "const _startedThisTab = new Set();\n"
+        "const _createdThisTab = new Set();\n"
         "const _claimComposerDraft = () => {};\n"
         # The empty branch offers an artifact discussion's suggested questions
         # (issue #2983) from the sidebar row; no row here, and the chips are
@@ -229,7 +229,7 @@ def test_a_failed_switch_clears_the_skeleton_and_shows_capabilities():
     res = _node(
         """
         apiImpl = async () => { throw new Error('503 Service Unavailable'); };
-        _sessionsCache = [{ id: 'c1', message_count: 0 }];
+        _createdThisTab.add('c1');
         loadAndRenderHistory('c1', { switching: true }).then((result) => {
           process.stdout.write(JSON.stringify({ events, result, statuses }));
         });
