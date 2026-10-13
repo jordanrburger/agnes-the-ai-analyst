@@ -36706,6 +36706,8 @@ export interface components {
             owner_user_id: string;
             /** Parent App Id */
             parent_app_id?: string | null;
+            /** Parent Slug */
+            parent_slug?: string | null;
             /** Reachable */
             reachable: boolean;
             /** Repo Branch */
@@ -36911,6 +36913,8 @@ export interface components {
             owner_user_id: string;
             /** Parent App Id */
             parent_app_id?: string | null;
+            /** Parent Slug */
+            parent_slug?: string | null;
             /** Reachable */
             reachable: boolean;
             /** Repo Branch */
@@ -37001,6 +37005,8 @@ export interface components {
             owner_user_id: string;
             /** Parent App Id */
             parent_app_id?: string | null;
+            /** Parent Slug */
+            parent_slug?: string | null;
             /** Reachable */
             reachable: boolean;
             /** Redeploy */

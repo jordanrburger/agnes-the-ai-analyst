@@ -818,7 +818,10 @@ def _size_fields(row: dict) -> tuple[str, dict]:
     try:
         name, size = sizes.resolve(row)
     except ValueError:
-        return sizes.CUSTOM_SIZE, {"memory": row.get("mem_limit") or sizes.SIZES[sizes.DEFAULT_SIZE].mem_limit, "cpus": None}
+        return sizes.CUSTOM_SIZE, {
+            "memory": row.get("mem_limit") or sizes.SIZES[sizes.DEFAULT_SIZE].mem_limit,
+            "cpus": None,
+        }
     return name, sizes.resources(size)
 
 
@@ -860,6 +863,11 @@ def _serialize(row: dict, cfg: dict | None = None, *, include_env: bool = False)
     # (`agnes stack add data_package <id>` already answers `403 no_grant`).
     out["data_package_ids"] = declared_package_ids_of(row)
     out["size"], out["resources"] = _size_fields(row) if kind == "hosted" else (None, None)
+    out["parent_slug"] = None
+    if row.get("is_draft") and row.get("parent_app_id"):
+        parent = data_apps_repo().get(row["parent_app_id"])
+        if parent:
+            out["parent_slug"] = parent["slug"]
     return out
 
 
@@ -1848,6 +1856,7 @@ class DataAppSerialized(BaseModel):
     idle_timeout_s: int | None = None
     sleep_mode: str | None = None
     parent_app_id: str | None = None
+    parent_slug: str | None = None
     is_draft: bool | None = None
     draft_branch: str | None = None
     external_url: str | None = None
@@ -3491,6 +3500,7 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     if state == "deploying" and ready:
         data_apps_repo().set_state(row["id"], "running")
         state = "running"
+        await run_in_threadpool(_finish_pending_deployment, row)
 
     return {"state": state, "ready": ready}
 

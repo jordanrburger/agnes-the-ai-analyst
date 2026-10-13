@@ -20825,6 +20825,17 @@
             ],
             "title": "Parent App Id"
           },
+          "parent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Slug"
+          },
           "reachable": {
             "title": "Reachable",
             "type": "boolean"
@@ -21493,6 +21504,17 @@
             ],
             "title": "Parent App Id"
           },
+          "parent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Slug"
+          },
           "reachable": {
             "title": "Reachable",
             "type": "boolean"
@@ -21839,6 +21861,17 @@
               }
             ],
             "title": "Parent App Id"
+          },
+          "parent_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Slug"
           },
           "reachable": {
             "title": "Reachable",

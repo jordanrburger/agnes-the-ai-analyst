@@ -702,7 +702,10 @@ function DeleteSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const [typed, setTyped] = useState('')
 
   const remove = useMutation({
-    mutationFn: () => client.remove(app.slug),
+    mutationFn: () =>
+      app.is_draft && app.parent_slug
+        ? client.removeDraft(app.parent_slug, app.slug)
+        : client.remove(app.slug),
     onSuccess: () => {
       toast('App deleted', 'success')
       void navigate({ to: '/apps' })

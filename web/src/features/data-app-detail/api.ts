@@ -87,6 +87,12 @@ export function dataAppDetailApi(api: ApiClient) {
       ),
     remove: (slug: string): Promise<void> =>
       unwrap(api.DELETE('/api/data-apps/{slug}', { params: { path: { slug } } })),
+    removeDraft: (parentSlug: string, draftSlug: string): Promise<void> =>
+      unwrap(
+        api.DELETE('/api/data-apps/{slug}/drafts/{draft_slug}', {
+          params: { path: { slug: parentSlug, draft_slug: draftSlug } },
+        }),
+      ),
     readiness: (slug: string): Promise<DataAppReadiness> =>
       unwrap(
         api.GET('/api/data-apps/{slug}/readiness', {

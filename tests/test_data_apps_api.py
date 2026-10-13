@@ -16,6 +16,7 @@ import hashlib
 import json
 import subprocess
 import uuid
+from datetime import UTC
 
 import pytest
 import yaml
@@ -33,11 +34,11 @@ def api_env(e2e_env, monkeypatch, shared_app):
     """Real user/token/group rows + TestClient(app), data_apps enabled."""
     from app.auth.jwt import create_access_token
     from src.db import get_system_db
-    from src.repositories.users import UserRepository
     from src.repositories.access_tokens import AccessTokenRepository
-    from src.repositories.user_groups import UserGroupsRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+    from src.repositories.users import UserRepository
 
     data_dir = e2e_env["data_dir"]
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
@@ -45,7 +46,7 @@ def api_env(e2e_env, monkeypatch, shared_app):
     state = data_dir / "state"
     state.mkdir(parents=True, exist_ok=True)
     (state / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True}}))
-    import app.instance_config as instance_config
+    from app import instance_config
 
     instance_config._instance_config = None
 
@@ -393,10 +394,10 @@ def running_idle_app_with_token(api_env):
     """Like `running_idle_app`, but with a real service token attached —
     proves reap-idle's SLEEP transition must NOT revoke it (unlike explicit
     stop/delete): a sleeping app needs its token to wake later."""
+    from app.auth.jwt import create_access_token
     from src.db import get_system_db
     from src.repositories.access_tokens import AccessTokenRepository
     from src.repositories.data_apps import DataAppsRepository
-    from app.auth.jwt import create_access_token
 
     conn = get_system_db()
     try:
@@ -579,7 +580,7 @@ class TestCrud:
         assert row["url"] == "/apps/sh/"
 
     def test_feature_disabled_404s(self, api_env, monkeypatch):
-        import app.instance_config as instance_config
+        from app import instance_config
 
         original = instance_config._instance_config
         instance_config._instance_config = {**(original or {}), "data_apps": {"enabled": False}}
@@ -612,9 +613,9 @@ class TestDetailRbac:
         client_as_user.post("/api/data-apps", json={"slug": "rbac4", "name": "R"})
 
         from src.db import get_system_db
-        from src.repositories.user_groups import UserGroupsRepository
-        from src.repositories.user_group_members import UserGroupMembersRepository
         from src.repositories.resource_grants import ResourceGrantsRepository
+        from src.repositories.user_group_members import UserGroupMembersRepository
+        from src.repositories.user_groups import UserGroupsRepository
 
         conn = get_system_db()
         try:
@@ -636,9 +637,9 @@ class TestDetailRbac:
         client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"})
 
         from src.db import get_system_db
-        from src.repositories.user_groups import UserGroupsRepository
-        from src.repositories.user_group_members import UserGroupMembersRepository
         from src.repositories.resource_grants import ResourceGrantsRepository
+        from src.repositories.user_group_members import UserGroupMembersRepository
+        from src.repositories.user_groups import UserGroupsRepository
 
         conn = get_system_db()
         try:
@@ -1032,7 +1033,7 @@ def _set_deploy_check_mode(mode):
     """Overrides `data_apps.deploy_checks` in-process the same way
     `test_feature_disabled_404s` overrides `enabled` — returns the ORIGINAL
     `_instance_config` for the caller to restore in a `finally`."""
-    import app.instance_config as instance_config
+    from app import instance_config
 
     original = instance_config._instance_config
     instance_config._instance_config = {**(original or {}), "data_apps": {"enabled": True, "deploy_checks": mode}}
@@ -1066,7 +1067,7 @@ class TestDeployCheck:
             assert not fake_runner.up_calls
             assert resolve_ref("badapp2", "agnes-live") == before
         finally:
-            import app.instance_config as instance_config
+            from app import instance_config
 
             instance_config._instance_config = original
 
@@ -1091,7 +1092,7 @@ class TestDeployCheck:
             assert r.json()["detail"]["error"] == "deploy_check_unavailable_external_repo"
             assert not fake_runner.up_calls
         finally:
-            import app.instance_config as instance_config
+            from app import instance_config
 
             instance_config._instance_config = original
 
@@ -1103,7 +1104,7 @@ class TestDeployCheck:
             assert r.status_code == 200, r.text
             assert "deploy_check" not in r.json()
         finally:
-            import app.instance_config as instance_config
+            from app import instance_config
 
             instance_config._instance_config = original
 
@@ -1360,9 +1361,9 @@ class TestSecrets:
         r = client_as_user.put("/api/data-apps/sec1/secrets", json={"secrets": {"API_KEY": "xyz"}})
         assert r.status_code == 200
 
+        from app.secrets_vault import decrypt_secret
         from src.db import get_system_db
         from src.repositories.data_apps import DataAppsRepository
-        from app.secrets_vault import decrypt_secret
 
         conn = get_system_db()
         try:
@@ -1404,9 +1405,9 @@ class TestReadiness:
         client_as_user.post("/api/data-apps/sapp/deploy", json={})
 
         from src.db import get_system_db
-        from src.repositories.user_groups import UserGroupsRepository
-        from src.repositories.user_group_members import UserGroupMembersRepository
         from src.repositories.resource_grants import ResourceGrantsRepository
+        from src.repositories.user_group_members import UserGroupMembersRepository
+        from src.repositories.user_groups import UserGroupsRepository
 
         conn = get_system_db()
         try:
@@ -1904,7 +1905,7 @@ class TestGitCredential:
         assert client_as_other_user.post("/api/data-apps/sapp/git-credential").status_code == 403
 
     def test_git_credential_feature_disabled_404s(self, api_env):
-        import app.instance_config as instance_config
+        from app import instance_config
 
         original = instance_config._instance_config
         instance_config._instance_config = {**(original or {}), "data_apps": {"enabled": False}}
@@ -1924,7 +1925,7 @@ class TestGitCredential:
         r = client_as_user.post("/api/data-apps/sapp/git-credential")
         assert r.status_code == 200, r.text
 
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
         from src.db import get_system_db
         from src.repositories.access_tokens import AccessTokenRepository
@@ -1939,9 +1940,9 @@ class TestGitCredential:
         expires_at = row["expires_at"]
         assert expires_at is not None
         if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=timezone.utc)
+            expires_at = expires_at.replace(tzinfo=UTC)
 
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         assert now < expires_at <= now + timedelta(hours=24, minutes=1)
 
     def test_git_credential_uses_public_url_when_configured(self, client_as_user, seeded_repo_with_commit, monkeypatch):
@@ -2107,6 +2108,7 @@ class TestDrafts:
         d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
         detail = client_as_user.get(f"/api/data-apps/{d['slug']}").json()
         assert "drafts" not in detail
+        assert detail["parent_slug"] == "sapp"
 
     def test_list_hides_drafts(self, client_as_user, seeded_repo_with_commit):
         d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
