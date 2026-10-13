@@ -15,6 +15,7 @@ CalVer image tags (`stable-YYYY.MM.N`, `dev-YYYY.MM.N`) are produced for every C
 ### Changed
 
 ### Fixed
+- Chat no longer draws the welcome screen on top of a conversation. When a chat's earlier messages fail to load for a temporary reason (server busy, network drop), the chat now says so at the top of the conversation with a Retry button instead of falling back to the welcome screen, and a reload during a server hiccup no longer claims the conversation may have been deleted.
 
 ### Removed
 

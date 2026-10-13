@@ -1313,6 +1313,11 @@ function hideCapabilities() {
   const panel = $("chat-capabilities");
   if (panel) panel.hidden = true;
 }
+function _hideCapabilitiesUnderTranscript() {
+  const panel = $("chat-capabilities");
+  const first = $("chat-messages")?.firstElementChild;
+  if (panel && !panel.hidden && first && !first.classList.contains("cloud-chat-history-loading")) panel.hidden = true;
+}
 function showCapabilities() {
   const panel = $("chat-capabilities");
   if (panel) panel.hidden = false;
@@ -7404,6 +7409,50 @@ async function reconcileHistory(chatId) {
   return loadAndRenderHistory(chatId, { prefetched: history });
 }
 
+let _historyFailureNote = null;
+
+function _renderHistoryLoadFailure(chatId, { again = false } = {}) {
+  const text = again
+    ? "Still couldn't load the earlier messages. Try again in a moment."
+    : "Couldn't load the earlier messages in this conversation. Nothing is lost.";
+  if (_historyFailureNote) _historyFailureNote.remove();
+  renderSystemNote(text, "warn", {
+    action: { label: "Retry", onClick: () => _retryHistoryLoad(chatId, _openGeneration, false) },
+  });
+  const host = $("chat-messages");
+  _historyFailureNote = host.lastElementChild;
+  host.prepend(_historyFailureNote);
+}
+
+async function _retryHistoryLoad(chatId, gen, quiet) {
+  if (chatId !== currentChatId || gen !== _openGeneration) return;
+  if (_turnInFlight || _localSubmitPending) {
+    if (!quiet) setStatus("Earlier messages will load when this answer finishes.", "info");
+    setTimeout(() => _retryHistoryLoad(chatId, gen, quiet), 2000);
+    return;
+  }
+  const mark = _submitCounter;
+  let history;
+  try {
+    history = await api(`/api/chat/sessions/${chatId}/messages`);
+  } catch (err) {
+    if (chatId !== currentChatId || gen !== _openGeneration || handleExpiredSession(err)) return;
+    setStatus("");
+    _renderHistoryLoadFailure(chatId, { again: true });
+    if (!quiet) showToast("Still couldn't load the earlier messages.", "warn");
+    return;
+  }
+  if (chatId !== currentChatId || gen !== _openGeneration) return;
+  if (mark !== _submitCounter || _turnInFlight || _localSubmitPending) {
+    setTimeout(() => _retryHistoryLoad(chatId, gen, quiet), 2000);
+    return;
+  }
+  setStatus("");
+  _historyFailureNote = null;
+  const result = await loadAndRenderHistory(chatId, { prefetched: history });
+  if (result.ok && !result.superseded) await _redrawUnsentSubmits(chatId);
+}
+
 /** Fetch persisted history for ``chatId`` and render it into
  * #chat-messages (or show the capability/intro panel if there is none
  * yet). Shared by openSession's initial hydrate and the ``full_refresh``
@@ -7488,22 +7537,25 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     _historyLoadedFor = chatId;
   } catch (err) {
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
-    // The skeleton promised a transcript was on its way; a failed fetch has
-    // to take that back. Clearing it alone left the reader on a blank panel
-    // behind the warning below — nothing rendered there before this skeleton
-    // existed either, but the skeleton is what makes the emptiness read as
-    // a dead end instead of "nothing happened yet" (Devin Review on #2814).
-    // showCapabilities() is the same fallback `_clearInaccessibleRestore`
-    // uses for the restoring case: not a claim that this conversation is
-    // new, just something other than a blank rectangle under the warning.
-    if (switching) {
-      _clearHistoryLoading();
-      showCapabilities();
-    }
     // Same split as every other entry path: a signed-out reader gets the
     // login, not a warning about history they cannot reach either way.
     const authHandled = handleExpiredSession(err);
-    if (!authHandled) {
+    const meta = _sessionsCache.find((s) => s.id === chatId);
+    const transient = !(err && err.status) || err.status >= 500;
+    const offerRetry = switching && !authHandled && transient && (!meta || _showsInRail(meta));
+    if (switching) {
+      _clearHistoryLoading();
+      if (offerRetry) {
+        hideCapabilities();
+        _markConversationStarted();
+        _renderHistoryLoadFailure(chatId);
+        const retryGen = _openGeneration;
+        setTimeout(() => _retryHistoryLoad(chatId, retryGen, true), 3000);
+      } else {
+        showCapabilities();
+      }
+    }
+    if (!authHandled && !offerRetry) {
       setStatus(`Could not load history: ${err.message}`, "warn");
     }
     // #1973: the outcome is the caller's to act on — a RESTORE that cannot
@@ -7518,7 +7570,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     // handled cases apart. A 401 is mid-redirect and the page is about to be
     // replaced, so it must be left exactly as it is; a 403 stays, and a
     // caller that treats it the same way leaves the reader on a blank chat.
-    return { ok: false, error: err.message, count: 0, authHandled, authStatus: err && err.status };
+    return { ok: false, error: err.message, count: 0, authHandled, authStatus: err && err.status, retryOffered: offerRetry };
   }
   if (history.length === 0) {
     // Proof, not assumption: the fetch above came back and this conversation
@@ -8141,10 +8193,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // fallback: the id may be gone, archived, or someone else's. Say that,
   // rather than dropping the reader on the "Ask anything" hero with the
   // conversation they asked for silently missing (#1973).
-  if (restoring && !hydrated.ok) {
-    // An auth failure has already been explained accurately by
-    // `handleExpiredSession`; every ORDINARY restore failure (404, a 5xx)
-    // still gets the panel, which is the case it was written for.
+  if (restoring && !hydrated.ok && !hydrated.retryOffered) {
     if (!hydrated.authHandled) {
       _renderRestoreFailure(hydrated.error);
     } else if (hydrated.authStatus !== 401) {
@@ -8721,6 +8770,7 @@ function handleFrame(frame) {
   // show drifted apart. Placed after the switch so no half-applied state (a
   // segment sealed, its tool card not yet appended) is ever painted.
   syncActivityIndicator();
+  _hideCapabilitiesUnderTranscript();
 }
 
 /** Apply a server-pushed title update for a session — fires when the
