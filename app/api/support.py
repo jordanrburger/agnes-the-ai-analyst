@@ -227,12 +227,6 @@ def _timestamp(value: Any, field: str) -> datetime:
 
 
 def _text(value: Any, field: str, *, required: bool = True, max_length: int) -> str | None:
-    """A string field, bounded.
-
-    ``max_length`` is mandatory rather than defaulted: every string on this
-    payload is stored in a column a local caller reaches through a capped
-    API, and a cap that is easy to forget is one that gets forgotten.
-    """
     if value is None and not required:
         return None
     if not isinstance(value, str) or (required and not value.strip()):
