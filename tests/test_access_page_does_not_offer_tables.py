@@ -139,13 +139,7 @@ def test_the_overview_projection_omits_tables_but_keeps_table_grants(monkeypatch
     monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
     monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
-    import asyncio
-
-    payload = (
-        asyncio.get_event_loop_policy()
-        .new_event_loop()
-        .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
-    )
+    payload = access_mod.access_overview(user={"id": "admin1", "email": "admin@x"})
 
     type_keys = {r["type_key"] for r in payload["resources"]}
     assert ResourceType.TABLE.value not in type_keys, "the picker payload still offers tables"
@@ -239,7 +233,6 @@ def test_an_unrecorded_source_is_actionable_not_quarantined():
 
 def test_the_overview_payload_carries_a_section_per_grant(monkeypatch):
     """Sent, not re-derived client-side — so the rule has one home."""
-    import asyncio
 
     import app.api.access as access_mod
 
@@ -303,11 +296,7 @@ def test_the_overview_payload_carries_a_section_per_grant(monkeypatch):
     monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
     monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
-    payload = (
-        asyncio.get_event_loop_policy()
-        .new_event_loop()
-        .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
-    )
+    payload = access_mod.access_overview(user={"id": "admin1", "email": "admin@x"})
     by_id = {g["id"]: g for g in payload["grants"]}
     assert by_id["g-own"]["section"] == "change_here"
     assert by_id["g-sync"]["section"] == "set_elsewhere", (
@@ -323,7 +312,6 @@ def test_the_overview_payload_carries_a_section_per_grant(monkeypatch):
 
 def _overview(monkeypatch, rows, groups, carrier_id=None):
     """Drive `access_overview` over a fixed set of rows."""
-    import asyncio
 
     import app.api.access as access_mod
 
@@ -361,11 +349,7 @@ def _overview(monkeypatch, rows, groups, carrier_id=None):
     monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
     monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
-    return (
-        asyncio.get_event_loop_policy()
-        .new_event_loop()
-        .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
-    )
+    return access_mod.access_overview(user={"id": "admin1", "email": "admin@x"})
 
 
 def _row(gid, rid, scope=None, rtype="marketplace_plugin"):

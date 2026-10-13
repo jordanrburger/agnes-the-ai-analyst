@@ -991,7 +991,7 @@ async def get_chats_overview(
 
 
 @router.get("/sessions")
-async def list_sessions(
+def list_sessions(
     request: Request,
     archived: bool = Query(False, description="Only archived conversations"),
     all_: bool = Query(False, alias="all", description="Archived and live together"),
@@ -1057,7 +1057,7 @@ async def list_sessions(
             # 3: adopt the newest), matched by the internal id AND the
             # share id the caller can reach it by — a reader opening the
             # page by one must find the conversation started by the other.
-            aliases = await asyncio.to_thread(_artifact_subject_aliases, subject, user)
+            aliases = _artifact_subject_aliases(subject, user)
             found = repo.find_profile_session(
                 user["email"], profile, subject, subject_aliases=aliases, artifact_bound=True
             )
@@ -1083,14 +1083,14 @@ async def list_sessions(
                 row["artifact_chat"]["refused"] = refused
             return row
 
-        return [await asyncio.to_thread(_project)]
+        return [_project()]
     agent_label_cache: dict[str, str] = {}
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
         sessions = _without_private_under_view_as(
             _without_hidden_agents(user["id"], repo.list_sessions(user["email"])), user
         )
-        subject_map = await asyncio.to_thread(_resolve_session_subjects, sessions, user)
+        subject_map = _resolve_session_subjects(sessions, user)
         return _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map))
 
     mode = _sessions_filter_mode(archived, all_)
@@ -1133,7 +1133,7 @@ async def list_sessions(
     # Project only the page (task-5-review Important 4): `_session_row` does
     # an agent-label lookup per distinct agent id.
     window = _without_private_under_view_as(_without_hidden_agents(user["id"], window), user)
-    subject_map = await asyncio.to_thread(_resolve_session_subjects, window, user)
+    subject_map = _resolve_session_subjects(window, user)
     page = _project_sessions(user["id"], window, agent_label_cache, _subject_resolver(subject_map))
     return {"sessions": page, "next_cursor": next_cursor}
 

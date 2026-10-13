@@ -110,7 +110,6 @@ class TestTheClassificationWorksOnBothBackends:
         [pytest.param({"source": None}, id="postgres_unstamped"), pytest.param({}, id="duckdb_no_column")],
     )
     def test_the_api_resolves_from_both_columns(self, monkeypatch, tmp_path, source_column):
-        import asyncio
         import dataclasses
 
         import app.api.access as access_mod
@@ -158,11 +157,7 @@ class TestTheClassificationWorksOnBothBackends:
         monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
         monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
-        payload = (
-            asyncio.get_event_loop_policy()
-            .new_event_loop()
-            .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
-        )
+        payload = access_mod.access_overview(user={"id": "admin1", "email": "admin@x"})
         grant = next(g for g in payload["grants"] if g["id"] == "g-acl")
         assert grant["source"] == "sharepoint_acl_sync"
         assert grant["managed_by"] == describe("sharepoint_acl_sync")

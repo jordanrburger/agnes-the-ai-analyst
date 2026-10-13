@@ -8,6 +8,7 @@ from scripts.verify_syncmap import (
     BLOCKING,
     WARN,
     Finding,
+    check_async_route_blocking_repo,
     check_cloud_provider_dependencies,
     check_code_comments,
     check_new_env_reads,
@@ -370,3 +371,39 @@ def test_os_alias_imported_inside_one_function_does_not_bind_other_scopes():
     source = "def a():\n    import os as client\n    return client\n\ndef b(client):\n    return client.getenv('AGNES_NEW')\n"
     added, sources = _py("app/helpers.py", source, added=[6])
     assert check_new_env_reads(added, _never_existed, sources=sources) == []
+
+
+_ASYNC_ROUTE = """\
+@router.get("/things")
+async def list_things(user: dict = Depends(require_admin)):
+    return things_repo().list_all()
+"""
+
+
+def test_new_async_route_calling_a_repo_on_the_loop_is_refused():
+    added, sources = _py("app/api/things.py", _ASYNC_ROUTE)
+    findings = check_async_route_blocking_repo(added, sources)
+    assert [(f.severity, f.line) for f in findings] == [(BLOCKING, 2)]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        _ASYNC_ROUTE.replace("async def", "def"),
+        _ASYNC_ROUTE.replace(
+            "return things_repo().list_all()", "return await run_in_threadpool(lambda: things_repo().list_all())"
+        ),
+        _ASYNC_ROUTE.replace(
+            "return things_repo().list_all()",
+            "def _read():\n        return things_repo().list_all()\n\n    return await asyncio.to_thread(_read)",
+        ),
+    ],
+)
+def test_sync_route_or_threadpool_work_is_not_reported(source: str):
+    added, sources = _py("app/api/things.py", source)
+    assert check_async_route_blocking_repo(added, sources) == []
+
+
+def test_existing_async_route_with_an_edited_body_is_not_reported():
+    added, sources = _py("app/api/things.py", _ASYNC_ROUTE, added=[3])
+    assert check_async_route_blocking_repo(added, sources) == []

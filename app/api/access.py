@@ -327,7 +327,7 @@ def _mcp_tool_grants() -> dict:
 
 
 @router.get("/access-overview", response_model=dict)
-async def access_overview(
+def access_overview(
     user: dict = Depends(require_admin),
 ):
     """One-shot snapshot for the group detail page's Access tab.
@@ -809,7 +809,7 @@ def _group_to_response(
 
 
 @router.get("/groups", response_model=list[GroupResponse])
-async def list_groups(
+def list_groups(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):

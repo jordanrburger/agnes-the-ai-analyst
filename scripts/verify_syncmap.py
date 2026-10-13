@@ -686,6 +686,71 @@ def check_entity_scoped_authz(added: dict[str, list[tuple[int, str]]], sources: 
     return findings
 
 
+_THREADPOOL_CALLS = frozenset({"run_in_threadpool", "to_thread", "run_sync"})
+
+
+def _call_name(call: ast.Call) -> str:
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return ""
+
+
+def _repo_calls_on_loop(node: ast.AST) -> list[ast.Call]:
+    found: list[ast.Call] = []
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        if isinstance(child, ast.Call):
+            name = _call_name(child)
+            if name in _THREADPOOL_CALLS:
+                continue
+            if name.endswith("_repo"):
+                found.append(child)
+        found.extend(_repo_calls_on_loop(child))
+    return found
+
+
+def check_async_route_blocking_repo(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.startswith("app/") or not path.endswith(".py"):
+            continue
+        tree = _parse(sources.get(path))
+        if tree is None:
+            continue
+        added_linenos = {lineno for lineno, _ in lines}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.AsyncFunctionDef):
+                continue
+            if not any(_route_path(d) is not None for d in node.decorator_list):
+                continue
+            signature_lines = {node.lineno, *(d.lineno for d in node.decorator_list)}
+            if not signature_lines & added_linenos:
+                continue
+            calls = _repo_calls_on_loop(node)
+            if not calls:
+                continue
+            findings.append(
+                Finding(
+                    file=path,
+                    line=node.lineno,
+                    severity=BLOCKING,
+                    rule="New async route → no blocking repository call on the event loop",
+                    message=(
+                        f"`async def {node.name}` calls `{_call_name(calls[0])}()` on the event loop, which "
+                        f"stalls every other request in the process. Declare the route with `def` (FastAPI "
+                        f"runs it in the threadpool), or move the repository work into "
+                        f"`await run_in_threadpool(...)`."
+                    ),
+                    mirror="starlette.concurrency.run_in_threadpool",
+                )
+            )
+    return findings
+
+
 def _route_path(decorator: ast.expr) -> str | None:
     if not isinstance(decorator, ast.Call):
         return None
@@ -1279,6 +1344,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         *check_code_comments(added, sources),
         *check_cloud_provider_dependencies(added, sources),
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
+        *check_async_route_blocking_repo(added, sources),
     ]
     if agent_rules_only:
         return sorted(agent_rule_findings, key=lambda f: (order[f.severity], f.file, f.line))
