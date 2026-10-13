@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -32,6 +33,10 @@ DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 IMAGE_RE = re.compile(r"^[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+$")
 CHANNEL_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+STAMP_RE = re.compile(r"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\+[0-9]{4}\.[0-9]{2}\.([0-9]{1,20})$")
+RELEASE_WORKFLOW = ".github/workflows/release.yml"
+SMOKE_JOB = "smoke-test"
+JOBS_PAGE_SIZE = 100
 MANIFEST_TYPES = (
     "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, "
     "application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"
@@ -82,12 +87,17 @@ def _env_value(image: Mapping[str, Any], name: str) -> str | None:
     return value
 
 
-def build_identity(image: Any) -> tuple[str, str]:
+def _configs(image: Any) -> list[dict[str, Any]]:
     if not isinstance(image, dict):
         raise CandidateError("the image config is not a JSON object")
     configs = [image] if "config" in image else [item for item in image.values() if isinstance(item, dict)]
     if not configs:
         raise CandidateError("the image has no config to read the build from")
+    return configs
+
+
+def build_identity(image: Any) -> tuple[str, str]:
+    configs = _configs(image)
     identities = {(_env_value(config, "AGNES_BUILD_TAG"), _env_value(config, "AGNES_COMMIT_SHA")) for config in configs}
     if len(identities) != 1:
         raise CandidateError("the image's platforms name different builds")
@@ -97,6 +107,34 @@ def build_identity(image: Any) -> tuple[str, str]:
     if commit is None or not COMMIT_RE.match(commit):
         raise CandidateError(f"the image carries AGNES_COMMIT_SHA {commit!r}, which is not a commit")
     return tag, commit
+
+
+def build_run(image: Any) -> str:
+    stamps = {_env_value(config, "AGNES_VERSION") for config in _configs(image)}
+    if len(stamps) != 1:
+        raise CandidateError("the image's platforms name different builds")
+    stamp = stamps.pop()
+    match = STAMP_RE.match(stamp or "")
+    if match is None:
+        raise CandidateError(
+            f"the image carries AGNES_VERSION {stamp!r}, which is not <version>+<year>.<month>.<run id>"
+        )
+    return match.group(1)
+
+
+def release_run_finished(github: GitHub, repo: str, run_id: str, tag: str, commit: str) -> bool:
+    run = github.get(f"/repos/{repo}/actions/runs/{run_id}")
+    if run.get("path") != RELEASE_WORKFLOW or run.get("head_sha") != commit:
+        raise CandidateError(f"run {run_id} named by {tag} is not a {RELEASE_WORKFLOW} run of {commit}; not freezing")
+    if run.get("status") != "completed":
+        return False
+    jobs = github.get(f"/repos/{repo}/actions/runs/{run_id}/jobs", {"per_page": JOBS_PAGE_SIZE}).get("jobs")
+    passed = isinstance(jobs, list) and any(
+        isinstance(job, dict) and job.get("name") == SMOKE_JOB and job.get("conclusion") == "success" for job in jobs
+    )
+    if not passed:
+        raise CandidateError(f"run {run_id} of {tag} has no {SMOKE_JOB} job that passed; not freezing")
+    return True
 
 
 Runner = Callable[[Sequence[str]], str]
@@ -210,6 +248,10 @@ def freeze(
     tags: RegistryTags,
     github: GitHub,
     now: datetime,
+    wait_s: float,
+    poll_s: float,
+    sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
 ) -> Candidate:
     found = problems(night=night)
     if found:
@@ -217,15 +259,25 @@ def freeze(
     tonight = night_at(now, NIGHT_TZ, NIGHT_OFFSET_HOURS)
     if date.fromisoformat(night) > tonight:
         raise CandidateError(f"night {night} has not started yet (it is night {tonight}); not freezing")
-    digest = registry.digest(f"{image}:{channel}")
-    tag, commit = build_identity(registry.image(f"{image}@{digest}"))
-    tag_digest = registry.digest(f"{image}:{tag}")
-    if tag_digest != digest:
-        raise CandidateError(
-            f":{channel} is {digest} and names itself {tag}, but {image}:{tag} is {tag_digest}; not freezing"
-        )
-    if tags.exists(deprecated_tag(tag)):
-        raise CandidateError(f"{tag} carries :{deprecated_tag(tag)} from a rollback; not freezing")
+    deadline = monotonic() + wait_s
+    while True:
+        digest = registry.digest(f"{image}:{channel}")
+        built = registry.image(f"{image}@{digest}")
+        tag, commit = build_identity(built)
+        run_id = build_run(built)
+        tag_digest = registry.digest(f"{image}:{tag}")
+        if tag_digest != digest:
+            raise CandidateError(
+                f":{channel} is {digest} and names itself {tag}, but {image}:{tag} is {tag_digest}; not freezing"
+            )
+        if tags.exists(deprecated_tag(tag)):
+            raise CandidateError(f"{tag} carries :{deprecated_tag(tag)} from a rollback; not freezing")
+        if release_run_finished(github, repo, run_id, tag, commit):
+            break
+        if monotonic() + poll_s > deadline:
+            raise CandidateError(f"run {run_id} of {tag} has not finished within {wait_s:g} s; not freezing")
+        print(f"run {run_id} of {tag} has not finished; reading :{channel} again in {poll_s:g} s", flush=True)
+        sleep(poll_s)
     git_commit = tag_commit(github, repo, tag)
     if git_commit != commit:
         raise CandidateError(
@@ -252,6 +304,8 @@ def _cmd_freeze(args: argparse.Namespace, env: Mapping[str, str]) -> int:
         raise CandidateError(f"image {args.image!r} must be a registry/repository name without a tag")
     if not CHANNEL_RE.match(args.channel):
         raise CandidateError(f"channel {args.channel!r} must be a tag name such as rapid")
+    if args.poll_s <= 0 or args.wait_s < 0:
+        raise CandidateError("--poll-s must be positive and --wait-s must not be negative")
     values = _required_env(env, [args.token_env, "GITHUB_ACTOR", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY"])
     candidate = freeze(
         night=args.night,
@@ -262,6 +316,8 @@ def _cmd_freeze(args: argparse.Namespace, env: Mapping[str, str]) -> int:
         tags=RegistryTags(args.image, values["GITHUB_ACTOR"], values[args.token_env], args.timeout_s),
         github=GitHub(args.api_url, values[args.token_env], args.timeout_s),
         now=datetime.now(UTC),
+        wait_s=args.wait_s,
+        poll_s=args.poll_s,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(asdict(candidate), indent=2) + "\n", encoding="utf-8")
@@ -297,6 +353,10 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     frozen.add_argument("--api-url", required=True, help="the GitHub REST API URL ($GITHUB_API_URL)")
     frozen.add_argument("--token-env", required=True, help="the environment variable holding the token")
     frozen.add_argument("--timeout-s", required=True, type=float, help="seconds per GitHub request")
+    frozen.add_argument(
+        "--wait-s", required=True, type=float, help="seconds to wait for the build's release run to finish"
+    )
+    frozen.add_argument("--poll-s", required=True, type=float, help="seconds between two reads of the channel tag")
     frozen.add_argument("--out", required=True, type=Path, help="where to write candidate.json")
     check = sub.add_parser("check", description="Exit 1 with one ::error:: line per malformed input.")
     check.add_argument("--night", required=True)
