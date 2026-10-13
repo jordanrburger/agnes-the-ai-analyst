@@ -251,8 +251,17 @@ def open_turn_id(session_id: str) -> str | None:
 def session_turn_ids(session_id: str) -> list[str]:
     from src.repositories import chat_message_repo
 
-    messages = chat_message_repo().list_recent_messages(session_id, limit=500)
-    return list(dict.fromkeys(m.turn_id for m in messages if getattr(m, "role", None) == "user" and m.turn_id))
+    repo = chat_message_repo()
+    turn_ids: dict[str, None] = {}
+    after_id = None
+    while True:
+        page = repo.list_messages(session_id, after_id=after_id, limit=500)
+        for message in page:
+            if getattr(message, "role", None) == "user" and message.turn_id:
+                turn_ids[message.turn_id] = None
+        if len(page) < 500:
+            return list(turn_ids)
+        after_id = page[-1].id
 
 
 def _recent_turn_ids(session_id: str) -> list[str]:
