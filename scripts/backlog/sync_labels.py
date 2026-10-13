@@ -1,0 +1,190 @@
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+EXIT_OK = 0
+EXIT_ERROR = 2
+
+LIST_LIMIT = "1000"
+REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+COLOR_PATTERN = re.compile(r"^[0-9A-Fa-f]{6}$")
+
+
+class SyncConfigError(Exception):
+    pass
+
+
+class GhError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class LabelSpec:
+    name: str
+    color: str
+    description: str
+
+
+@dataclass(frozen=True)
+class Update:
+    current_name: str
+    spec: LabelSpec
+
+
+@dataclass(frozen=True)
+class Plan:
+    create: tuple[LabelSpec, ...]
+    update: tuple[Update, ...]
+    unchanged: int
+
+
+def load_label_specs(path: Path) -> list[LabelSpec]:
+    if not path.is_file():
+        raise SyncConfigError(f"labels file not found: {path}")
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise SyncConfigError(f"labels file {path} is not valid YAML: {exc}") from exc
+    entries = data.get("labels") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        raise SyncConfigError(f"labels file {path} must be a mapping with a 'labels' list")
+    specs: list[LabelSpec] = []
+    seen: set[str] = set()
+    for index, entry in enumerate(entries):
+        specs.append(_parse_entry(path, index, entry))
+        key = specs[-1].name.casefold()
+        if key in seen:
+            raise SyncConfigError(f"{path}: label {specs[-1].name!r} is listed more than once")
+        seen.add(key)
+    return specs
+
+
+def _parse_entry(path: Path, index: int, entry: Any) -> LabelSpec:
+    where = f"{path}: labels[{index}]"
+    if not isinstance(entry, dict):
+        raise SyncConfigError(f"{where} must be a mapping with name, color and description")
+    name = entry.get("name")
+    if not isinstance(name, str) or not name.strip() or name != name.strip():
+        raise SyncConfigError(f"{where} needs a non-empty name without surrounding whitespace")
+    color = entry.get("color")
+    if not isinstance(color, str) or not COLOR_PATTERN.match(color):
+        raise SyncConfigError(f"{where} ({name}) needs a color of six hex digits without '#'")
+    description = entry.get("description")
+    if not isinstance(description, str):
+        raise SyncConfigError(f"{where} ({name}) needs a description string")
+    return LabelSpec(name, color.lower(), description)
+
+
+def run_gh(args: Sequence[str]) -> str:
+    try:
+        completed = subprocess.run(["gh", *args], capture_output=True, text=True, check=False)
+    except FileNotFoundError as exc:
+        raise GhError("gh CLI not found on PATH") from exc
+    if completed.returncode != 0:
+        raise GhError(f"gh {' '.join(args[:2])} failed: {completed.stderr.strip()}")
+    return completed.stdout
+
+
+def fetch_labels(repo: str) -> list[LabelSpec]:
+    raw = run_gh(["label", "list", "--repo", repo, "--limit", LIST_LIMIT, "--json", "name,color,description"])
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise GhError(f"gh label list returned invalid JSON: {exc}") from exc
+    if not isinstance(payload, list):
+        raise GhError("gh label list did not return a JSON list")
+    labels: list[LabelSpec] = []
+    for item in payload:
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            raise GhError("gh label list returned an entry without a name")
+        labels.append(LabelSpec(item["name"], str(item.get("color") or "").lower(), str(item.get("description") or "")))
+    return labels
+
+
+def plan_sync(specs: Sequence[LabelSpec], existing: Sequence[LabelSpec]) -> Plan:
+    by_key = {label.name.casefold(): label for label in existing}
+    create: list[LabelSpec] = []
+    update: list[Update] = []
+    unchanged = 0
+    for spec in specs:
+        current = by_key.get(spec.name.casefold())
+        if current is None:
+            create.append(spec)
+        elif current.color != spec.color or current.description != spec.description:
+            update.append(Update(current.name, spec))
+        else:
+            unchanged += 1
+    return Plan(tuple(create), tuple(update), unchanged)
+
+
+def apply_plan(repo: str, plan: Plan) -> None:
+    for spec in plan.create:
+        run_gh(_write_args("create", repo, spec, spec.name))
+    for item in plan.update:
+        run_gh(_write_args("edit", repo, item.spec, item.current_name))
+
+
+def _write_args(verb: str, repo: str, spec: LabelSpec, name: str) -> list[str]:
+    return [
+        "label",
+        verb,
+        f"--repo={repo}",
+        f"--color={spec.color}",
+        f"--description={spec.description}",
+        "--",
+        name,
+    ]
+
+
+def summary(plan: Plan, dry_run: bool) -> dict[str, Any]:
+    return {
+        "created": [spec.name for spec in plan.create],
+        "updated": [item.current_name for item in plan.update],
+        "unchanged": plan.unchanged,
+        "dry_run": dry_run,
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="sync_labels.py",
+        description=(
+            "Create or update the GitHub labels listed under `labels` in a backlog labels.yml. "
+            "Labels missing from the file are never deleted or renamed."
+        ),
+    )
+    parser.add_argument("--labels", required=True, type=Path, help="Path to the labels.yml allowlist.")
+    parser.add_argument("--repo", required=True, help="owner/name of the repository whose labels are synced.")
+    parser.add_argument("--dry-run", action="store_true", help="Print what would change and write nothing.")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not REPO_PATTERN.match(args.repo):
+        parser.error("--repo must be owner/name")
+    try:
+        specs = load_label_specs(args.labels)
+        plan = plan_sync(specs, fetch_labels(args.repo))
+        if not args.dry_run:
+            apply_plan(args.repo, plan)
+    except (SyncConfigError, GhError) as exc:
+        print(f"sync_labels: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    print(json.dumps(summary(plan, args.dry_run), indent=2, ensure_ascii=False))
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())
