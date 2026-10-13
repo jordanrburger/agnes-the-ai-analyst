@@ -1013,7 +1013,7 @@ def test_a_claimed_job_holds_its_own_kinds_lease_before_the_first_heartbeat(work
         _run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2, until=lambda: "lease" in seen)
     )
 
-    assert seen["lease"] < timedelta(seconds=1800), f"claimed job kept the lane's longest lease: {seen['lease']}"
+    assert timedelta(seconds=30) <= seen["lease"] < timedelta(seconds=60), f"claimed job's lease: {seen['lease']}"
 
 
 def test_admin_cancel_stops_the_heartbeat_and_a_late_finishing_handler_cannot_resurrect_it(worker_db):
