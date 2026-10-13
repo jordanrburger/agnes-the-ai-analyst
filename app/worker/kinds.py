@@ -2688,8 +2688,8 @@ def register_all_kinds() -> None:
         JobKind(
             name="sp-acl-walk",
             handler=_run_sp_acl_walk,
-            lane=EXTRACTION_LANE,
-            lease_seconds=_DEFAULT_EXTRACTION_LEASE_S,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
         )
     )

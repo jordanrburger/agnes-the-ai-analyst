@@ -39,6 +39,8 @@ def _perm(pid: str, grant: dict, *, roles=("read",), inherited: bool = False) ->
 class FakeGraph:
     def __init__(self) -> None:
         self.root_shared = True
+        self.page_size: int | None = None
+        self.expire_next_link_once = False
         self.rows = [
             {"id": "root", "root": {}, "folder": {}, "shared": {}},
             {"id": "folder-a", "folder": {}, "parentReference": {"id": "root"}},
@@ -91,7 +93,17 @@ class FakeGraph:
             rows = [dict(r) for r in self.rows]
             if not self.root_shared:
                 rows[0].pop("shared")
-            return httpx.Response(200, json={"value": rows})
+            if self.page_size is None:
+                return httpx.Response(200, json={"value": rows})
+            page = int(query.get("page", ["0"])[0])
+            if page and self.expire_next_link_once:
+                self.expire_next_link_once = False
+                return httpx.Response(410, json={"error": {"code": "resyncRequired"}})
+            chunk = rows[page * self.page_size : (page + 1) * self.page_size]
+            body: dict = {"value": chunk}
+            if (page + 1) * self.page_size < len(rows):
+                body["@odata.nextLink"] = f"https://graph.microsoft.com/v1.0/drives/{DRIVE}/root/delta?page={page + 1}"
+            return httpx.Response(200, json=body)
         if url.hostname == "contoso.sharepoint.com":
             if path.endswith("/roledefinitions"):
                 return httpx.Response(200, json={"value": []})
@@ -144,8 +156,15 @@ def _rows(engine, sql: str) -> list[tuple]:
         return [tuple(r) for r in conn.execute(sa.text(sql))]
 
 
+def _run_walk(connection_id: str, drive_id: str, *, budget_s: float | None = None) -> dict:
+    while True:
+        outcome = asyncio.run(walk.run_walk_slice(connection_id, drive_id, budget_s=budget_s))
+        if outcome.done:
+            return outcome.summary
+
+
 def test_walk_writes_sets_bindings_and_exclusions(graph, pg_env):  # noqa: F811
-    summary = asyncio.run(walk.run_walk("conn1", DRIVE))
+    summary = _run_walk("conn1", DRIVE)
     assert summary["roots"] == 3 and summary["candidates"] == 4
     assert _rows(
         pg_env,
@@ -183,19 +202,19 @@ def test_walk_writes_sets_bindings_and_exclusions(graph, pg_env):  # noqa: F811
 
 
 def test_walk_without_shared_on_root_fails_and_keeps_earlier_data(graph, pg_env):  # noqa: F811
-    asyncio.run(walk.run_walk("conn1", DRIVE))
+    _run_walk("conn1", DRIVE)
     graph.root_shared = False
     with pytest.raises(EnumerationInvalid):
-        asyncio.run(walk.run_walk("conn1", DRIVE))
+        _run_walk("conn1", DRIVE)
     assert _rows(pg_env, "SELECT delta_status FROM sp_drives") == [("failed",)]
     assert _rows(pg_env, "SELECT count(*) FROM sp_acl_sets WHERE status = 'ok'") == [(3,)]
 
 
 def test_second_walk_bumps_only_the_changed_set(graph, pg_env):  # noqa: F811
-    asyncio.run(walk.run_walk("conn1", DRIVE))
+    _run_walk("conn1", DRIVE)
     graph.permissions["item-unique"] = graph.permissions["item-unique"][1:]
     graph.permissions["item-unique"].append(_perm("p-other", {"user": {"id": "other-oid"}}))
-    asyncio.run(walk.run_walk("conn1", DRIVE))
+    _run_walk("conn1", DRIVE)
     assert _rows(pg_env, "SELECT root_item_id, version FROM sp_acl_sets ORDER BY 1") == [
         ("folder-b", 1),
         ("item-unique", 2),
@@ -220,7 +239,7 @@ def _refresh_memberships(connection_id: str) -> tuple[dict[str, int], int]:
 
 
 def test_membership_refresh_snapshots_users_and_site_groups(graph, pg_env):  # noqa: F811
-    asyncio.run(walk.run_walk("conn1", DRIVE))
+    _run_walk("conn1", DRIVE)
     with pg_env.begin() as conn:
         for user_id, oid in (("u_full", "full-oid"), ("u_off", "off-oid")):
             conn.execute(
@@ -253,7 +272,7 @@ def test_membership_refresh_snapshots_users_and_site_groups(graph, pg_env):  # n
 
 
 def test_failed_membership_refresh_keeps_the_last_complete_snapshot(graph, pg_env):  # noqa: F811
-    asyncio.run(walk.run_walk("conn1", DRIVE))
+    _run_walk("conn1", DRIVE)
     with pg_env.begin() as conn:
         conn.execute(sa.text("INSERT INTO users (id, email, name) VALUES ('u_full', 'u_full@x', 'u_full')"))
         conn.execute(
@@ -289,17 +308,17 @@ def test_failed_membership_refresh_keeps_the_last_complete_snapshot(graph, pg_en
 
 def test_walk_logs_each_entry_of_a_hidden_membership_group(graph, pg_env, caplog):  # noqa: F811
     graph.permissions["folder-b"].append(_perm("p-hidden", {"siteGroup": {"id": "9"}}))
-    asyncio.run(walk.run_walk("conn1", DRIVE))
+    _run_walk("conn1", DRIVE)
     _refresh_memberships("conn1")
     with caplog.at_level("INFO", logger="connectors.sharepoint.access.walk"):
-        asyncio.run(walk.run_walk("conn1", DRIVE))
+        _run_walk("conn1", DRIVE)
     lines = [r.getMessage() for r in caplog.records if "hidden_membership" in r.getMessage()]
     assert len(lines) == 1
     assert "item=folder-b permission=p-hidden" in lines[0] and "principal=9" in lines[0]
 
 
 def test_a_membership_part_past_its_deadline_continues_where_it_stopped(graph, pg_env, monkeypatch):  # noqa: F811
-    asyncio.run(walk.run_walk("conn1", DRIVE))
+    _run_walk("conn1", DRIVE)
     monkeypatch.setattr(memberships, "PART_DEADLINE_S", 0.0)
     summary, runs = _refresh_memberships("conn1")
     assert summary["groups"] == 2 and runs == 3
@@ -307,3 +326,24 @@ def test_a_membership_part_past_its_deadline_continues_where_it_stopped(graph, p
         ("5", "ok"),
         ("9", "forbidden"),
     ]
+
+
+def test_a_walk_cut_into_one_page_slices_gives_the_same_result(graph, pg_env):  # noqa: F811
+    whole = _run_walk("conn1", DRIVE)
+    expected = _rows(pg_env, "SELECT root_item_id, version, principals_hash FROM sp_acl_sets ORDER BY 1")
+    bindings = _rows(pg_env, "SELECT corpus_file_id, item_id FROM sp_file_bindings ORDER BY 1")
+    graph.page_size = 2
+    sliced = _run_walk("conn1", DRIVE, budget_s=0.0)
+    assert sliced["slices"] > whole["slices"] and sliced["pages"] == 4
+    assert _rows(pg_env, "SELECT root_item_id, version, principals_hash FROM sp_acl_sets ORDER BY 1") == expected
+    assert _rows(pg_env, "SELECT corpus_file_id, item_id FROM sp_file_bindings ORDER BY 1") == bindings
+    assert _rows(pg_env, "SELECT count(*) FROM sp_walk_items") == [(0,)]
+    assert _rows(pg_env, "SELECT walk_checkpoint IS NULL FROM sp_drives") == [(True,)]
+
+
+def test_an_expired_delta_link_restarts_the_enumeration_in_the_same_walk(graph, pg_env):  # noqa: F811
+    graph.page_size = 3
+    graph.expire_next_link_once = True
+    summary = _run_walk("conn1", DRIVE, budget_s=0.0)
+    assert summary["enumeration_restarts"] == 1 and summary["roots"] == 3
+    assert _rows(pg_env, "SELECT delta_status FROM sp_drives") == [("ok",)]

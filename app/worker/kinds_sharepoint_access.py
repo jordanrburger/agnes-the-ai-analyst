@@ -13,7 +13,8 @@ WALK_KIND = "sp-acl-walk"
 MEMBERSHIP_KIND = "sp-membership-refresh"
 MEMBERSHIP_PART_KIND = "sp-membership-part"
 WALK_SLOT = "sp-acl-walk-slot"
-WALK_SLOT_TTL_S = 3 * 3600
+WALK_SLOT_TTL_S = 10 * 60
+NEXT_SLICE = timedelta(seconds=5)
 WAIT_FOR_SLOT = timedelta(seconds=60)
 CHAIN_INTERVAL = timedelta(minutes=15)
 
@@ -28,22 +29,30 @@ def membership_idempotency_key(connection_id: str) -> str:
 
 def run_sp_acl_walk(payload: dict) -> dict | Deferred:
     from app.coordination import coordination
-    from connectors.sharepoint.access.walk import run_walk
+    from connectors.sharepoint.access.walk import run_walk_slice
 
     connection_id = str(payload["connection_id"])
     drive_id = str(payload["drive_id"])
     holder = walk_idempotency_key(connection_id, drive_id)
     backend = coordination()
-    if not backend.lease_acquire(WALK_SLOT, holder, ttl_s=WALK_SLOT_TTL_S):
+    held = backend.lease_renew(WALK_SLOT, holder, ttl_s=WALK_SLOT_TTL_S) or backend.lease_acquire(
+        WALK_SLOT, holder, ttl_s=WALK_SLOT_TTL_S
+    )
+    if not held:
         return Deferred(run_after=datetime.now(UTC) + WAIT_FOR_SLOT)
     try:
-        summary = asyncio.run(run_walk(connection_id, drive_id))
+        outcome = asyncio.run(run_walk_slice(connection_id, drive_id))
     except LeaseLost as exc:
-        return {"status": "lease_lost", "detail": str(exc)}
-    finally:
         backend.lease_release(WALK_SLOT, holder)
+        return {"status": "lease_lost", "detail": str(exc)}
+    except BaseException:
+        backend.lease_release(WALK_SLOT, holder)
+        raise
+    if not outcome.done:
+        return Deferred(run_after=datetime.now(UTC) + NEXT_SLICE)
+    backend.lease_release(WALK_SLOT, holder)
     enqueue_membership_refresh(connection_id)
-    return {"status": "ok", **summary}
+    return {"status": "ok", **outcome.summary}
 
 
 def run_sp_membership_refresh(payload: dict) -> dict | Deferred:
