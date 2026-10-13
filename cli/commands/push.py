@@ -6,7 +6,8 @@ macOS where Claude Code delivers empty hook stdin): the workspace root is read
 from the Agnes config (``workspace_root``, written by ``agnes init`` and
 back-filled by ``agnes self-upgrade``). push encodes it to Claude Code's
 projects-dir folder name (``cli/lib/session_paths.py``) and lists the
-``*.jsonl`` transcripts there. Each file's stem is its ``session_id``.
+``*.jsonl`` transcripts there, and in the folders of the workspace repository's
+git worktrees. Each file's stem is its ``session_id``.
 
 Dedup is by ``session_id`` + byte size against the upload ledger
 (``cli/lib/upload_log.py``): unseen -> upload; same size -> skip; larger size
@@ -33,6 +34,11 @@ line of defense against the bootstrap heredoc pasting the raw PAT into the
 setup session's transcript. The upload ledger still records the on-disk
 file size (not the redacted upload size) so size-based dedup/grow detection
 is unaffected.
+
+A transcript whose redacted bytes exceed the server's per-session cap is
+uploaded as a compacted copy (``cli/lib/transcript_compact.py``): long string
+values are cut, everything else stays. The local file is never changed, and the
+ledger still records its on-disk size, so an unchanged session is not re-sent.
 
 Client-reported audit events (F3 — audit-full-coverage plan, Task 9): after
 sessions and CLAUDE.local.md, push also drains ``cli.lib.audit_spool`` (up
@@ -72,6 +78,7 @@ from cli.lib.session_retract import (
     retract_uploaded,
     server_supports_retract,
 )
+from cli.lib.transcript_compact import compact_to_fit
 from cli.lib.transcript_redact import redact_bytes, redact_text
 from cli.lib.upload_log import (
     mark_failed_permanent,
@@ -87,6 +94,7 @@ from cli.lib.upload_log import (
 from services.session_pipeline.lib import CONVERSATION_TURN_TYPES
 
 _CLAUDE = "claude-code"
+_SERVER_SESSION_MAX_BYTES = 50 * 1024 * 1024
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_\-]{1,150}$")
 
 
@@ -146,6 +154,13 @@ def _local_md_limit_warning(limit: int) -> None:
     typer.echo(f"warn: CLAUDE.local.md skipped: exceeds the server limit of {limit} bytes", err=True)
 
 
+def _post_session(payload: bytes, name: str, use_gzip: bool):
+    if use_gzip:
+        payload = gzip.compress(payload)
+        name = f"{name}.gz"
+    return api_post("/api/upload/sessions", files={"file": (name, BytesIO(payload))})
+
+
 def _upload_one(transcript: Path, use_gzip: bool = False, name: str | None = None) -> tuple[bool, dict]:
     """Upload a single session jsonl. Returns (success, error_or_meta).
 
@@ -154,25 +169,34 @@ def _upload_one(transcript: Path, use_gzip: bool = False, name: str | None = Non
     holding a redacted copy in memory is fine. With ``use_gzip`` the redacted
     buffer is additionally gzip-compressed and the part filename gains a
     ``.gz`` suffix (server capability ``session-gzip``); redaction ALWAYS
-    happens first, on the raw bytes. The ledger records the on-disk size
-    (see the caller), not this buffer's size.
+    happens first, on the raw bytes. Redacted bytes over the server's session
+    cap are compacted before sending, and a 413 answer triggers one compacted
+    retry; ``compacted`` in the result says whether the copy sent was
+    compacted. The ledger records the on-disk size (see the caller), not this
+    buffer's size.
     """
     if not transcript.exists():
         return False, {"file": transcript.name, "error": "file not found on disk"}
     try:
-        raw = transcript.read_bytes()
-        payload = redact_bytes(raw)
+        payload = redact_bytes(transcript.read_bytes())
         name = name or transcript.name
-        if use_gzip:
-            payload = gzip.compress(payload)
-            name = f"{name}.gz"
-        buf = BytesIO(payload)
-        resp = api_post("/api/upload/sessions", files={"file": (name, buf)})
+        compacted = len(payload) > _SERVER_SESSION_MAX_BYTES
+        if compacted:
+            shrunk = compact_to_fit(payload, _SERVER_SESSION_MAX_BYTES)
+            if shrunk is None:
+                return False, {"file": transcript.name, "status": 413, "compacted": True}
+            payload = shrunk
+        resp = _post_session(payload, name, use_gzip)
+        if resp.status_code == 413 and not compacted:
+            shrunk = compact_to_fit(payload, len(payload) - 1)
+            if shrunk is not None:
+                compacted = True
+                resp = _post_session(shrunk, name, use_gzip)
     except Exception as exc:
         return False, {"file": transcript.name, "error": str(exc)}
     if resp.status_code == 200:
-        return True, {"file": transcript.name}
-    return False, {"file": transcript.name, "status": resp.status_code}
+        return True, {"file": transcript.name, "compacted": compacted}
+    return False, {"file": transcript.name, "status": resp.status_code, "compacted": compacted}
 
 
 def _other_client_candidates(
@@ -537,6 +561,7 @@ def push(
             "retract_failed": 0,
             "retract_unsupported": 0,
             "dropped_permanent": 0,
+            "compacted": 0,
             "skipped_unchanged": skipped_unchanged,
             "skipped_failed": skipped_failed,
             "workspace_root": str(workspace),
@@ -566,13 +591,15 @@ def push(
             ok, info = _upload_one(p, use_gzip=use_gzip, name=f"{sid}.jsonl")
             if ok:
                 results["sessions"] += 1
+                if info.get("compacted"):
+                    results["compacted"] += 1
                 # Record immediately (crash-safe): the next push won't re-send.
                 mark_uploaded(workspace, sid, size, now)
                 continue
             results["errors"].append(info)
             if _is_permanent_failure(info):
                 # 4xx (except 401 / 408 / 429): server will never accept it.
-                mark_failed_permanent(workspace, sid, p, info["status"], now)
+                mark_failed_permanent(workspace, sid, p, info["status"], now, after_compaction=info["status"] == 413)
                 results["dropped_permanent"] += 1
             # Transient (401 / 408 / 429 / 5xx / network / file-not-found):
             # leave it OUT of the ledger so the next push retries.
@@ -636,6 +663,11 @@ def push(
         typer.echo(f"{describe_policy(export_policy)}; no session content or CLAUDE.local.md was uploaded.")
     else:
         typer.echo(f"Uploaded {results['sessions']} sessions")
+        if results["compacted"]:
+            typer.echo(
+                f"Shortened {results['compacted']} session(s) over the server size limit before upload; "
+                f"your local transcripts are unchanged"
+            )
     if results["private_skipped"]:
         typer.echo(
             f"Skipped {results['private_skipped']} private session(s) (see .claude/agnes-sessions-private-skipped.txt)"
