@@ -818,6 +818,15 @@ tr.is-expired,
   gap: 12px;
 }
 
+#agnes-spa .cm-editor .cm-gutters {
+  background: var(--ds-surface);
+}
+
+#agnes-spa .cm-editor .cm-gutters,
+#agnes-spa .cm-editor .cm-gutterElement {
+  color: var(--ds-text-muted);
+}
+
 .form-page__counter {
   color: var(--ds-text-muted);
   font-size: 12px;

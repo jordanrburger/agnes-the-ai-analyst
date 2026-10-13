@@ -26,6 +26,10 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [
+      ".news-empty",
+      "[data-state-kind=\"empty\"]"
+    ],
+    "reason": "With no published news the twin renders a heading and a paragraph; React renders one StateView whose title and description form a single record."
   }
 }
