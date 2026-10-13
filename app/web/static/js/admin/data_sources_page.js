@@ -1403,7 +1403,7 @@ function _spDocPermissionsHtml(body) {
     ${drives || (notWalked ? "" : "<li>No permission walk yet — use “Read permissions now”.</li>")}
     ${notWalked}
     <li><b>Ignored permission entries</b>: ${_num(e.ignored_total)} (hidden-membership groups ${_num(e.hidden_membership_entries)}; other kinds: ${_spCountsText(e.ignored_entries)})</li>
-    <li><b>Redeemed organization links</b>: ${_num(e.redeemed_link_files)} file(s), ${_num(e.redeemed_link_redeemers)} redeemer(s) — they grant nothing in Agnes</li>
+    <li><b>Redeemed organization links</b>: ${_num(e.redeemed_link_items)} item(s) in SharePoint, ${_num(e.redeemed_link_files)} document(s) in Agnes, ${_num(e.redeemed_link_redeemers)} redeemer(s) — they grant nothing in Agnes</li>
     <li><b>Site groups</b>: ${_spCountsText(body.site_groups)}</li>
     <li><b>Custom levels without “Open Items”</b>: ${levels.length ? levels.map((s) => `${_esc(s.web_url)}: ${_esc((s.levels_without_open_items || []).join(", "))}`).join("; ") + " — not hidden: SharePoint may report such a level as read, and Agnes may then let its holders read the content. Discuss how the level is used with the tenant's IT before switching to the document read model." : "none"}</li>
     <li><b>Membership snapshots</b>: ${_spCountsText(body.membership_snapshots)}</li>

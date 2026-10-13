@@ -1222,6 +1222,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_contributed_skills --
     "GET /api/admin/contributed-skills": "exempt:ui_support",
     # -- app.api.admin_dashboard --
+    "GET /api/admin/dashboard/overview": "exempt:ui_support",
     "GET /api/admin/dashboard/signals": "exempt:ui_support",
     # -- app.api.admin_datasource_secrets --
     "GET /api/admin/datasource-secrets": "datasource.secret.read",
@@ -1777,6 +1778,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.me --
     "GET /api/me": "exempt:self",
     "GET /api/me/external-identity": "exempt:self",
+    "GET /api/me/profile": "exempt:self",
     "GET /api/me/connections": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
     "GET /api/me/onboarding-status": "exempt:self",
@@ -2002,6 +2004,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/adoption": "exempt:ui_support",
     "GET /_legacy/admin/adoption": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
+    "GET /_legacy/admin/adoption/users/{user_id}": "exempt:ui_support",
     # Lists other people's agents (owner, reach, grants, live tokens) — new
     # admin reach, so a real read action rather than the HTML-shell exemption.
     "GET /admin/agents": "admin.agents_browse",
@@ -2050,6 +2053,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/news": "exempt:ui_support",
     "GET /admin/ontology": "exempt:ui_support",
     "GET /admin/prompts": "exempt:ui_support",
+    "GET /_legacy/admin/prompts": "exempt:ui_support",
     "GET /admin/scheduler-runs": "exempt:ui_support",
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
@@ -2679,6 +2683,7 @@ JOB_POSTURE: dict[str, str] = {
     "sharepoint-origin-classify": "job.run",
     "sp-acl-walk": "job.run",
     "sp-membership-refresh": "job.run",
+    "sp-membership-part": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",
     "agent-job-sweep": "job.run",

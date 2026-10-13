@@ -18,6 +18,7 @@ from src.corporate_memory.signal_pass import (
 from src.repositories import memory_signals_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import Facets
+from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION, ConversationRecord
 from src.session_analysis.signals import EXCERPTABLE_KINDS, KnowledgeSignalRef, parse_knowledge_signals
 
@@ -135,7 +136,7 @@ def capture_signals(
         thread_id=record.thread_id,
         conversation_end=record.conversation_end,
         prompt_version=prompt_version,
-        rows=[draft.to_row(record, model=model) for draft in drafts],
+        rows=[draft.to_row(record, model=extractor_model(extractor) or model) for draft in drafts],
     )
     return CaptureStatus.STORED if stored else CaptureStatus.STALE
 

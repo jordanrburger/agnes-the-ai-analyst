@@ -248,3 +248,14 @@ that matches.
 **Answer:** No. A list whose query returns no records shows only its empty state (what the list holds and how to add the first record) under the page head and its actions; the toolbar returns with the first record. When search or filters leave no rows, including a server-side search or an active filter, the toolbar stays and the list shows "nothing found". `IndexSection` does this from the query and `IndexPage` is to follow (its single list still shows the toolbar, a gap listed in the principle); a page does not decide it. Principle: `docs/ux-principles/empty-collection-hides-controls.md`.
 **Why:** Controls over nothing have nothing to act on and push the one useful action, adding the first record, out of view; the React `/semantic-layer` hid them while its Jinja twin did not, and the React behaviour is the one kept.
 **Source:** keboola/agnes-the-ai-analyst#4142
+
+### D25: How does a page edit code, a template or a prompt?
+
+**Answer:** Through a `code` field in `FormPage` (`CodeField`, the design
+system's `CodeEditorField`, loaded lazily). `compareTo` turns on a diff against
+a reference text (the shipped default), `tools` adds actions that read the
+current text (Preview, Copy rendered), and `submitConfirm` can depend on the
+form values. Never a `Textarea` for code and never a second editor.
+**Why:** D14 picked the design system's editor; one field kind keeps every
+prompt, template and YAML editor alike.
+**Source:** `web/src/patterns/CodeField.tsx`, keboola/agnes-the-ai-analyst#3131 (item 4)

@@ -38,19 +38,11 @@ CORPUS_B = "col_b"
 
 
 @pytest.fixture
-def pg_env(tmp_path, monkeypatch, pg_engine):
+def pg_env(tmp_path, monkeypatch, pg_engine_at_head):
     """Alembic-upgraded Postgres wired as the active backend for the repo
     factory + ``app.auth.access``'s group/grant primitives (mirrors
     ``tests/db_pg/test_resolve_agent_authority_pg.py``)."""
-    from alembic.config import Config
-
-    from tests.db_pg._schema_replay import migrate_to_head
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+    pg_engine = pg_engine_at_head
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     import src.db_pg as db_pg

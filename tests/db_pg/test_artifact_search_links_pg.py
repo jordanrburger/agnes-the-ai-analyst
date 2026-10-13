@@ -6,6 +6,8 @@ from src.artifacts.links import run_index_job
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_artifacts_api_pg import _auth, _other_user, _skip_unless_pg
 
+pytestmark = pytest.mark.pg_only
+
 
 @pytest.fixture(autouse=True)
 def _artifacts_env(monkeypatch):

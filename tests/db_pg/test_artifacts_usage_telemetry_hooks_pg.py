@@ -15,6 +15,8 @@ import sqlalchemy as sa
 
 from tests.artifacts.fakes import FakeObjectStore
 
+pytestmark = pytest.mark.pg_only
+
 UT = "src.artifacts.usage_telemetry"
 
 

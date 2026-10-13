@@ -32,7 +32,8 @@ class AclSetRead:
     def content_hash(self) -> str:
         lines = [f"p|{p.kind}|{p.ref}" for p in sorted(self.principals)]
         lines += [
-            f"x|{x.permission_id}|{x.reason}|{x.principal or ''}|{','.join(sorted(x.redeemer_ids))}"
+            f"x|{x.permission_id}|{x.reason}|{x.entry_kind}|{x.link_scope or ''}|{x.principal or ''}|"
+            f"{','.join(sorted(x.redeemer_ids))}"
             for x in sorted(self.exclusions, key=lambda e: e.permission_id)
         ]
         return hashlib.sha256("\n".join(lines).encode()).hexdigest()

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import pytest
 
+pytestmark = pytest.mark.pg_only
+
 SERVICE_BASE = ["data-prj", "ops", "svc_src"]
 PASSTHROUGH_BASE = ["data-prj", "fin", "ue_src"]
 MAT = "bq.ops.mat"

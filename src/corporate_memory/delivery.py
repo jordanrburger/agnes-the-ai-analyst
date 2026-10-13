@@ -167,8 +167,8 @@ def audience_for(subject: Any) -> DeliveryAudience:
         shared: frozenset[str] | None = None
         people = _people_behind(subject)
         for person in people:
-            names = frozenset(members.list_group_names_for_user(person))
-            shared = names if shared is None else shared & names
+            group_ids = frozenset(members.list_groups_for_user(person))
+            shared = group_ids if shared is None else shared & group_ids
         return DeliveryAudience(
             groups=shared or frozenset(),
             domain_ids=frozenset(subject.intersection.get(ResourceType.MEMORY_DOMAIN.value, frozenset())),
@@ -179,7 +179,7 @@ def audience_for(subject: Any) -> DeliveryAudience:
     user_id = subject.get("id") if isinstance(subject, dict) else None
     if not user_id or not users_repo().get_by_id(user_id):
         return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(), restricted=True, scope=scope)
-    groups = frozenset(members.list_group_names_for_user(user_id))
+    groups = frozenset(members.list_groups_for_user(user_id))
     dismissed = dismissed_by_all([user_id])
     if is_user_admin(user_id):
         return DeliveryAudience(groups=groups, domain_ids=None, dismissed=dismissed, scope=scope)

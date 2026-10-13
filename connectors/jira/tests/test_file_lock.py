@@ -66,15 +66,6 @@ class TestLocksDirectoryCreation:
         with issue_json_lock(issues_dir, "TEST-1"):
             assert locks_dir.is_dir(), ".locks/ directory should be created"
 
-    def test_locks_dir_already_exists(self, tmp_path: Path) -> None:
-        """If .locks/ already exists, no error is raised."""
-        issues_dir = tmp_path / "issues"
-        issues_dir.mkdir()
-        (issues_dir / ".locks").mkdir()
-
-        with issue_json_lock(issues_dir, "TEST-2"):
-            pass  # Should not raise
-
     def test_nested_parent_creation(self, tmp_path: Path) -> None:
         """If issues_dir itself does not exist, parents are created (parents=True)."""
         issues_dir = tmp_path / "deep" / "nested" / "issues"

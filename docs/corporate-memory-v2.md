@@ -88,6 +88,8 @@ waits for a person until an admin opts in to `auto`.
 Four more keys, `check_daily_budget_usd`, `check_runs_per_arm`,
 `check_margin` and `check_parallel_attempts`, tune the memory checks; they are described under
 [Memory checks](#memory-checks-m4) and in `CONFIGURATION.md`.
+`model` picks the memory pipeline's model; see
+[The improvement agent](#the-improvement-agent).
 
 ## Who can decide a proposal
 
@@ -153,13 +155,23 @@ server-side.
 An hourly job, `corporate-memory-improve`, turns memory signals into proposals
 in the review queue. It runs only when `corporate_memory_v2` and
 `session_analysis` are both on and the instance runs Postgres; on any other
-instance it reports `skipped` with the reason. A tick has a 240-second budget
-and builds its model client exactly as session analysis does: when the
-instance has an `ai:` block, that block is used with its model replaced by
-`session_analysis.model` if one is set; without an `ai:` block the client falls
-back to the environment credentials (`ANTHROPIC_API_KEY`, `LLM_API_KEY`, or the
-Vertex project) with the default model, and `session_analysis.model` does not
-apply.
+instance it reports `skipped` with the reason. A tick has a 240-second budget.
+
+The improvement agent, the signal pass that drafts each signal and the drafting
+of memory checks share one model, `corporate_memory_v2.model`, editable in
+`/admin/server-config` and read on every run. The client is the instance's
+`ai:` block with that model in place, or the environment credentials
+(`ANTHROPIC_API_KEY`, `LLM_API_KEY`, or the Vertex project) when there is no
+`ai:` block. Left blank, it is `claude-haiku-5-5` on Anthropic and Vertex, the
+model every criterion-2 corpus run was measured on. If the provider reports
+that model not found or not permitted (a Vertex project that hasn't enabled
+Haiku 5.5, for instance), the run falls back to `session_analysis.model`, then
+`ai.model`, and logs a warning. With an OpenAI-compatible provider, a blank key
+keeps using `session_analysis.model`, then `ai.model`. Session facet extraction
+itself stays on `session_analysis.model`, so an instance that pinned
+`claude-haiku-4-5` there keeps it for facets while memory moves to Haiku 5.5;
+set `corporate_memory_v2.model: claude-haiku-4-5-20251001` to keep memory on
+4.5 too. The routing table is in `docs/llm-routing.md`.
 
 It reads only `memory_signals` — the lessons session analysis already
 extracted — never conversation transcripts. Signals are handled one
@@ -191,6 +203,22 @@ uses word overlap. The model then picks one of six actions:
   contradicted item is enough;
 - `attach` — added support for a proposal that is already open;
 - `no_change` — nothing is worth proposing.
+
+Every decision also says whether its statement is a `rule` (what a later
+assistant must know or do) or a `finding` (a defect, a bug or a missing record
+that gives no rule to follow). A statement is one sentence, two at most, under
+40 words; a longer one is cut at the last whole sentence that fits, and a
+single over-long sentence is cut at 40 words and ends with an ellipsis. For a
+`source_gap` signal the statement is the rule a later assistant must follow
+because of the gap, such as which field to use or which rows to exclude, never
+the finding itself, which stays on the signal as evidence. A `finding` opens no
+proposal, whatever action came with it: the signal is consumed and kept, and
+the run counts it in `held_findings`. A `source_gap` signal joins an open proposal
+with the same evidence without a model call only when that proposal states a
+rule (its payload says `statement_kind: rule`); otherwise it goes to the model,
+and one the
+model cannot decide (an unusable reply, an id it was not shown, a closed attach
+target) is held as a finding rather than proposed as written.
 
 Everything the signal, the quotes, the existing statements and the domain
 descriptions say is passed to the model as data between delimiters, never as
@@ -600,8 +628,8 @@ are a person's own judgement about what they receive.
 ## Memory checks (M4)
 
 A memory check proves a proposed change makes an agent's answer better before
-anyone relies on it. It is a question plus literal phrases the answer must and
-must not contain, run against an agent twice over: once without the proposed
+anyone relies on it. It is a question plus the claim a correct answer states
+and the phrases only a wrong answer contains, run against an agent twice over: once without the proposed
 change and once with it applied as a candidate overlay (the same memory bundle
 with the change in it, as it would be after approval). Only check runs
 receive the overlay; no real session ever does.
@@ -612,16 +640,30 @@ A check has a question and an expectation block with these keys:
 
 | Key | Matched how |
 |---|---|
+| `must_state` | One sentence, the claim a correct answer states. A model judge reads the question, the claim and the answer and decides whether the answer states the claim in substance, in any wording; an answer that leaves out the claim's key value, contradicts it, offers it as one possibility among others or says it does not know fails. A judge call that keeps failing makes the attempt an error, never a pass or a fail. |
 | `must_contain` | Each phrase must appear in the answer. Comparison is case-insensitive over NFKC-normalised text with whitespace collapsed. |
-| `must_not_contain` | Each phrase must not appear in the answer, compared the same way. |
+| `must_not_contain` | Each phrase must not appear in the answer, compared the same way. A hit fails the attempt whatever the judge says. |
 | `tables` | Each table id must be touched by one of the run's tool calls (as a whole word in the call's arguments). |
 | `metrics` | Each metric id must be looked up through a metric or semantic tool call or a shell call naming it. |
 | `expected_source` | One mapping naming the item (`{"memory_item": "<id>"}`) or the semantic annotation (`{"annotation": "<address>"}`) the answer should rest on. It is recorded as grounding on every attempt and never decides the verdict. |
 
-At least one of `must_contain` and `must_not_contain` is required, at most five
-phrases each of at most 120 characters, and a `must_contain` phrase that
-already appears in the question is dropped. An attempt passes when every
+At least one of `must_state`, `must_contain` and `must_not_contain` is
+required; `must_state` is at most 300 characters, and each phrase list holds at
+most five phrases of at most 120 characters. An attempt passes when every
 expectation in the block holds.
+
+The check job drafts `must_state` and up to two `must_not_contain` phrases,
+never `must_contain`: literal phrases fail correct answers worded differently
+("1 February" against "February 1st"), so a good change showed no lift. A
+drafted `must_not_contain` phrase that the claim itself contains is dropped,
+because a correct answer would contain it too ("when it is sold" inside "not
+when it is sold"). When a new evaluation of a proposal starts and every check
+the job drafted for it carries no `must_state` (it was drafted before the
+judge existed), new ones are drafted and replace them, so re-queuing an older
+proposal tests it with a judged claim; a redraft that yields no check keeps the
+old ones. An item's adopted checks and
+checks a person wrote keep their `must_contain` phrases and are graded
+literally, as before.
 
 ### The lifecycle
 
@@ -645,7 +687,10 @@ keeps the decision a person made.
 Only proposals addressed to everyone are checked. The runner cannot hold a
 group's data access, so a proposal addressed to a group ends `unverified`
 with `audience_not_checkable`, without drafting a check or spending anything,
-and waits for a person. A check session sees only the memory domains the
+and waits for a person. The same holds for a proposal that names memory
+domains none of which is granted to everyone: the runner would never receive
+the item, so both arms would see the same bundle and the change could only
+show no lift. A check session sees only the memory domains the
 runner's everyone scope reaches, the same in both arms.
 
 ### Settings
@@ -663,8 +708,13 @@ Four keys under `corporate_memory_v2`, read on every call:
 ### Cost
 
 Drafting and attempts record their calls in the `llm_calls` ledger under the
-workload `corporate_memory` with purpose `memory_check_draft` or
-`memory_check_run`. The day's budget counts those rows and also any `llm_calls`
+workload `corporate_memory` with purpose `memory_check_draft`,
+`memory_check_grade` (the judge) or `memory_check_run`. The judge runs on the
+corporate-memory model (`corporate_memory_v2.model`), once per attempt of a
+check with a `must_state`, and its calls are booked to the attempt's session,
+so an attempt's and an evaluation's cost include them. The judge reads the
+whole answer; an answer over 60,000 characters is not judged and makes the
+attempt an error. The day's budget counts those rows and also any `llm_calls`
 row whose session is a check attempt's session, so a missing label can only
 over-count, never under-count. The runner is also bound by the chat per-sender
 cap (`chat.daily_anthropic_spend_usd`) like any other sender, so raising the
@@ -776,8 +826,9 @@ token never reads as an empty queue.
 ### Promoting a check into the company-brain benchmark
 
 `src/corporate_memory/check_expect.py::to_benchmark_expect` turns a check's
-expectation into a benchmark `expect` block: the keys carry over and a
-`{"memory_item": ...}` source is renamed to the benchmark's `memory_item_for`
+expectation into a benchmark `expect` block: the keys carry over, including
+`must_state`, which the benchmark's judge reads as the expected claim beside the
+lesson's statement, and a `{"memory_item": ...}` source is renamed to the benchmark's `memory_item_for`
 key, taking a lesson id when the benchmark names the lesson by another id than
 the instance's item.
 

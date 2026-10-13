@@ -8800,6 +8800,9 @@ async def admin_adoption_page(
     return templates.TemplateResponse(request, "admin_adoption.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/adoption/users/{{user_id}}", response_class=HTMLResponse, include_in_schema=False
+)
 @router.get("/admin/adoption/users/{user_id}", response_class=HTMLResponse)
 async def admin_adoption_user_page(
     user_id: str,
@@ -9551,6 +9554,7 @@ async def admin_scheduler_runs_redirect(_user: dict = Depends(require_admin)):
     return RedirectResponse(url="/admin/activity?source=scheduler", status_code=308)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/prompts", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/prompts", response_class=HTMLResponse)
 async def admin_prompts_page(
     request: Request,

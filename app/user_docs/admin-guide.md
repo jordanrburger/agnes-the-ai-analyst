@@ -128,9 +128,10 @@ groups, grants and the **Simulate a person** check.
 If sign-in through your identity provider (Google, Microsoft or Okta) is set
 up, an account is created the first time each person signs in. To add someone
 yourself, open [People](/admin/users) and choose **+ Invite person**. You
-enter their email, optionally send an invitation link, and pick their
-groups in the same step. When there are more than a handful of groups, a
-search box above the list narrows it by group name or description.
+enter their email and optionally send an invitation link, choose
+**Continue**, then pick their groups and choose **Invite person**. When there
+are more than a handful of groups, a search box above the list narrows it by
+group name or description.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
@@ -378,6 +379,11 @@ transcription, scan OCR, auto-titles and the store's security review fail.
 A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
+Corporate memory uses Claude Haiku 5.5 (`claude-haiku-5-5`) on such an
+instance unless **Corporate memory → Memory model** names another model, so
+enable Haiku 5.5 in the project's Vertex Model Garden. Until it is enabled,
+memory runs on the session analysis model and the server log says so.
+
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
 but a paused sandbox still holds its memory. After **chat →
@@ -531,11 +537,13 @@ It also counts:
   with the site, library, item and permission ids; a person's login is
   masked there (`i:0#.f|membership|j***@example.com`), and the full value is
   kept with the entry.
-- **Redeemed organization links**: documents whose organization-wide link
-  someone has opened. SharePoint keeps such people as readers, but its
-  search does not show them the document, and neither does {{ brand }}. To
-  give them access in {{ brand }}, share the document with them directly in
-  SharePoint.
+- **Redeemed organization links**: files and folders in SharePoint whose
+  organization-wide link someone has opened, the {{ brand }} documents those
+  links cover (a link on a folder covers the documents that inherit its
+  permissions), and how many people opened them. SharePoint keeps such people
+  as readers, but its search does not show them the document, and neither
+  does {{ brand }}. To give them access in {{ brand }}, share the document
+  with them directly in SharePoint.
 - **Custom permission levels without "Open Items"**, per site. Such a site
   is not hidden; see the warning above.
 - **SharePoint documents with no binding**, among them documents that have
@@ -664,7 +672,8 @@ and `/api/admin/telemetry/identities`.
   and AI cost.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
-  {{ brand }}.
+  {{ brand }}. The User, Model and Tag filters have a search box: type
+  part of a name to narrow the list.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal

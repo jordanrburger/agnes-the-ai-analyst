@@ -27,7 +27,8 @@ function WalletPurchasesRoute() {
   const fundingUsers = useMemo(() => fundingUsersApi(api), [api])
   const merchants = useMemo(() => merchantsApi(api), [api])
   const shell = useWalletShell('purchases')
-  const onSearch = (next: PurchaseSearch) => void navigate({ search: compactSearch(next) })
+  const onSearch = (next: PurchaseSearch) =>
+    void navigate({ resetScroll: false, search: compactSearch(next) })
 
   return (
     <IndexPage
