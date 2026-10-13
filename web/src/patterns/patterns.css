@@ -1366,6 +1366,10 @@ tr.is-expired,
   }
 }
 
+.side-panel__body:last-child {
+  padding-bottom: 16px;
+}
+
 /* SidePanel with a `lead` mark: the mark, then title + subtitle, then Close,
    under one hairline. The stock sheet header has no room for a mark that spans
    both lines. */

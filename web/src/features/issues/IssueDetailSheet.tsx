@@ -1,5 +1,6 @@
 import { lazy, Suspense, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
+  Alert,
   Badge,
   Button,
   ButtonInline,
@@ -307,30 +308,23 @@ function PendingChips({
 }
 
 function RepliesClosed({ admin, onReportNew }: { admin: boolean; onReportNew?: () => void }) {
+  if (admin) {
+    return <Alert>This report is closed in the support tracker, so replies are turned off.</Alert>
+  }
   return (
-    <p className="tw:text-sm tw:text-neutral-500">
-      {admin ? (
-        'This report is closed in the support tracker, so replies are turned off.'
-      ) : (
-        <>
-          This report is closed. If you still need help,{' '}
-          {onReportNew ? (
-            <Link
-              href="#"
-              onClick={(event) => {
-                event.preventDefault()
-                onReportNew()
-              }}
-            >
-              report a new problem
-            </Link>
-          ) : (
-            'report a new problem'
-          )}
-          .
-        </>
-      )}
-    </p>
+    <Alert>
+      <div className="tw:flex tw:flex-col tw:items-start tw:gap-3">
+        <p>
+          This report is closed, so replies are turned off. If you still need help, start a new
+          report.
+        </p>
+        {onReportNew && (
+          <Button type="button" onClick={onReportNew}>
+            Report a new problem
+          </Button>
+        )}
+      </div>
+    </Alert>
   )
 }
 
@@ -384,6 +378,7 @@ export function IssueDetailSheetBody({
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {detail.external_category && <Badge variant="tag">{detail.external_category}</Badge>}
           {statusBadge(detail, viewer)}
+          {detail.external_replies_closed && <span className="badge">Replies closed</span>}
         </div>
 
         {reply && (
