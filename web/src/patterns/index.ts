@@ -33,6 +33,7 @@ export {
   type EditableRowsProps,
   type RowValues,
 } from './EditableRows'
+export { ExpandableImage, type ExpandableImageProps } from './ExpandableImage'
 export {
   ExclusiveFacetFilter,
   FacetChips,

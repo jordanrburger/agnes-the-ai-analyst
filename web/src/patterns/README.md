@@ -91,6 +91,7 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 | Edit code, a template or a prompt in a form     | `code` field in `FormPage` (`CodeField`)                     |
 | Compare an edited text with its default         | the `code` field's `compareTo`                               |
 | A value people copy (id, URL, key)              | `CopyValue`                                                  |
+| An image people may need at full size           | `ExpandableImage`                                            |
 | Markdown inside another archetype               | `ProseBlock` from `patterns/ProseView`                       |
 | Stored HTML the server already sanitized (news) | `ProseHtml` from `patterns/ProseView`, or `ProseView` `html` |
 | Example prompts that open chat                  | `PromptList`                                                 |

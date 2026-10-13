@@ -204,10 +204,22 @@ describe('IssueMarkdown links and images', () => {
     ).toBe('https://example.com/x.png')
   })
 
-  it('draws a minted attachment image', () => {
-    const img = renderIssue('![shot.png](/api/issues/i1/attachments/a1)').querySelector('img')
+  it('draws a minted attachment image that opens at full size', () => {
+    const container = renderIssue('![shot.png](/api/issues/i1/attachments/a1)')
+    const img = container.querySelector('img')
     expect(img?.getAttribute('src')).toBe('/api/issues/i1/attachments/a1')
     expect(img?.getAttribute('alt')).toBe('shot.png')
+    expect(img?.closest('button')?.getAttribute('aria-label')).toBe('View shot.png at full size')
+  })
+
+  it('keeps a linked image a plain image inside its link', () => {
+    const container = renderIssue(
+      '[![shot.png](/api/issues/i1/attachments/a1)](https://example.com)',
+    )
+    const img = container.querySelector('a img')
+    expect(img?.getAttribute('src')).toBe('/api/issues/i1/attachments/a1')
+    expect(container.querySelector('button')).toBeNull()
+    expect(img?.hasAttribute('data-linked')).toBe(true)
   })
 })
 
@@ -229,6 +241,7 @@ describe('IssueMarkdown with removed attachments', () => {
     expect(container.querySelector('img')?.getAttribute('src')).toBe(
       '/api/issues/i1/attachments/kept',
     )
+    expect(container.querySelector('img')?.closest('button')).not.toBeNull()
     expect(container.querySelectorAll('br')).toHaveLength(2)
     expect(container.querySelector('pre code')?.textContent).toBe('graph TD\n')
   })

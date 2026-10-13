@@ -4541,3 +4541,41 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   margin: 0;
   color: var(--ds-text-secondary);
 }
+
+.expandable-image {
+  display: inline-flex;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-md);
+  background: none;
+}
+
+.expandable-image:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+
+.expandable-image__dialog {
+  width: max-content;
+  min-width: min(20rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100dvh - 2rem);
+}
+
+.expandable-image__header {
+  overflow-wrap: anywhere;
+}
+
+.expandable-image__body {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.expandable-image__full {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100dvh - 9rem);
+}

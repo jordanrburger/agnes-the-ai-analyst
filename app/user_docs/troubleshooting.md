@@ -191,6 +191,9 @@ To follow up, open [My reports](/me/issues). It shows each report's status,
 any replies and the full comment thread, where you can add more details and attach up to five
 files to a comment: browse for them, drop them anywhere on the comment box
 (the text you are writing included), or paste a screenshot.
+Click any picture in a report (its screenshot, an attached image or one in a
+reply) to see it at its full size, shrunk only as far as your screen needs;
+press Esc, click outside it or use its close button to go back.
 A comment can be formatted: the comment box's formatting toolbar offers bold,
 italic, code, links, headings, lists, quotes and code blocks; Cmd/Ctrl+B and I
 work too, as does Markdown you type (`**bold**`, `- ` for a list). Text you paste is
