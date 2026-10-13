@@ -41,14 +41,6 @@ READER_COMMANDS = [
 ]
 
 
-# One server + one `agnes init` for the whole module. Every command in
-# READER_COMMANDS is read-only (the test asserts it: the workspace tree must
-# be unchanged after each command), so sharing the
-# server and workspace cannot make one command's outcome depend on another's.
-# Starting a uvicorn subprocess and running `agnes init` per command cost
-# ~17 s each against ~1 s of actual command time.
-
-
 @pytest.fixture(scope="module")
 def _module_dir(tmp_path_factory):
     return tmp_path_factory.mktemp("reader_smoke")
@@ -69,7 +61,6 @@ def module_zero_grants_workspace(_module_dir, module_server):
 
 
 def _tree_state(root):
-    """(relative path, size, mtime_ns) of every file under root: any write shows up."""
     return sorted(
         (str(p.relative_to(root)), p.stat().st_size, p.stat().st_mtime_ns)
         for p in root.rglob("*")
@@ -88,18 +79,11 @@ def test_reader_does_not_crash_on_zero_grants(module_zero_grants_workspace, modu
     table-not-found, etc.). What we enforce here is the SHAPE of the failure:
     stderr starts with "Error: " (or is empty for success), never a Python
     `Traceback (most recent call last):` block.
-
-    Also enforces "reader": the command must not write under the workspace, which is what makes the shared server/workspace safe.
     """
     workspace = module_zero_grants_workspace
     env = os.environ.copy()
     env["AGNES_LOCAL_DIR"] = str(workspace)
     env["AGNES_SERVER"] = module_server.url
-    # AGNES_CONFIG_DIR / HOME are deliberately left as they always were in this
-    # matrix: pointing them at the config `agnes init` wrote makes the commands
-    # authenticate, and then catalog/schema/query/explore append to the
-    # workspace's client audit spool -- a different, authenticated test.
-    # AGNES_TOKEN is left unset so cli.config reads the saved token.json.
     watched = [workspace]
     before = [_tree_state(d) for d in watched]
     result = subprocess.run(cmd, cwd=workspace, env=env,

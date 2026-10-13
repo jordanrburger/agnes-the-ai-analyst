@@ -346,23 +346,6 @@ def _grant_table_access(web_session: httpx.Client, group_id: str, table_id: str)
 
 @contextlib.contextmanager
 def start_test_server(base_dir: Path) -> Iterator[_ServerHandle]:
-    """Boot a real FastAPI server in a uvicorn subprocess against base_dir DATA_DIR.
-
-    Pre-seeds:
-    - Two users: admin@example.com (Admin group) and analyst@example.com
-      (Everyone group only). Both have argon2-hashed passwords usable via
-      `/auth/password/login/web`.
-    - Two system groups (Admin, Everyone) — created by `_ensure_schema`.
-    - Three tables in `table_registry`, one per query_mode (local,
-      materialized, remote).
-
-    The subprocess inherits `DATA_DIR=base_dir/agnes-data` plus whatever
-    `JWT_SECRET_KEY` / `TESTING` is in the environment, so the parent
-    process can verify JWTs against the same secret it issued.
-
-    Port is allocated via `_find_free_port` so xdist workers don't
-    collide. Server is shut down via SIGTERM in the fixture teardown.
-    """
     data_dir = base_dir / "agnes-data"
     data_dir.mkdir(parents=True, exist_ok=True)
     seeded = _seed_db(data_dir)
@@ -418,12 +401,6 @@ def start_test_server(base_dir: Path) -> Iterator[_ServerHandle]:
 
 @pytest.fixture
 def fastapi_test_server(tmp_path: Path) -> Iterator[_ServerHandle]:
-    """Function-scoped server: a fresh uvicorn + seeded DB per test.
-
-    See :func:`start_test_server` for what is seeded. A module that only
-    READS through the server can start one per module instead (see
-    ``tests/test_reader_smoke_matrix.py``).
-    """
     with start_test_server(tmp_path) as handle:
         yield handle
 
@@ -490,14 +467,6 @@ def test_pat_no_grants(fastapi_test_server: _ServerHandle) -> str:
 
 
 def init_zero_grants_workspace(base_dir: Path, server: _ServerHandle, pat: str) -> Path:
-    """Run `agnes init` with the no-grants PAT; return the workspace path.
-
-    Subprocess invocation (not in-process Typer call) so the test
-    exercises the same path the paste-prompt installer uses. The CLI
-    binary is the editable install at `.venv/bin/agnes`; we pass
-    `AGNES_CONFIG_DIR=<tmp>/agnes-config` so this test does not stomp on
-    the developer's `~/.config/agnes/`.
-    """
     workspace = base_dir / "workspace"
     workspace.mkdir()
     config_dir = base_dir / "agnes-config"
@@ -549,5 +518,4 @@ def zero_grants_workspace(
     fastapi_test_server: _ServerHandle,
     test_pat_no_grants: str,
 ) -> Path:
-    """Run `agnes init` with the no-grants PAT; return the workspace path."""
     return init_zero_grants_workspace(tmp_path, fastapi_test_server, test_pat_no_grants)
