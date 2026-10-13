@@ -82,11 +82,12 @@ def top_class_for(collection_id: str) -> Optional[str]:
 
 
 def text_withheld_collection_ids(caller: Any, collection_ids: Iterable[str]) -> FrozenSet[str]:
-    tiered = [cid for cid in collection_ids if top_class_for(cid) is not None]
+    class_map = audience_class_map()
+    tiered = [cid for cid in collection_ids if class_map.get(cid)]
     if not tiered:
         return frozenset()
     held = audience_classes_for_caller(caller, tiered)
-    return frozenset(cid for cid in tiered if top_class_for(cid) not in held.get(cid, frozenset()))
+    return frozenset(cid for cid in tiered if class_map[cid][0][0] not in held.get(cid, frozenset()))
 
 
 def _group_based_classes(user_id: str, classes: List[Tuple[str, FrozenSet[str]]]) -> FrozenSet[str]:
