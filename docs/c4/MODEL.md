@@ -969,7 +969,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - ← `gwAgentSessions` Agent sessions API — Flushes the broker usage ledger before reporting an agent's monthly usage [in-process]
   - ← `gwChatManager` ChatManager — Checks the token budget; mints kai-agent engine session tokens [in-process]
   - ← `gwProvider` Sandbox providers — Mints the engine session token; consumes the broker's run-budget refusal [in-process]
-  - ← `wkMemoryChecks` Corporate memory checks — Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger [in-process]
+  - ← `wkMemoryChecks` Corporate memory checks — Check turns, drafting and grading are labelled memory_check_run, memory_check_draft and memory_check_grade so their cost lands in the ledger [in-process]
 
 ##### Agent authority and runs — `apiAgentAuthority`
 
@@ -2024,6 +2024,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
   - → `apiJiraConnector` Jira connector — jira-refresh updates \_meta; jira-org-refresh rebuilds organizations [in-process]
   - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications and sharepoint-crawl-watch [in-process]
+  - → `wkSpPermissions` SharePoint permission store — sp-acl-walk, sp-membership-refresh [in-process]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Starts the worker loop when the worker role is enabled [in-process]
   - ← `apiManifest` Distribution and sync API — Queues data-refresh [job queue]
@@ -2269,6 +2270,19 @@ The SharePoint document pipeline: per-drive Graph delta crawl with persisted del
   - ← `apiCollectionsApi` Collections and fact graph API — Graph client, subscriptions, shard preview and the source ACL ingest gate [in-process]
   - ← `wkRuntime` Job runtime — corpus-extraction, folder reindex, ACL sync [in-process]
 
+##### SharePoint permission store — `wkSpPermissions`
+
+*Component · Python, Microsoft Graph, SharePoint REST*
+
+Admin-started permission walk per drive: one Graph delta listing with the sharing Prefer values, /permissions of every item with its own permissions through $batch with per-sub-request retry, a mapper from permission entries to principals, and one commit of ACL Sets and ACL Bindings fenced on the drive lease. A self-chaining job keeps Membership Snapshots of signed-in Entra users and SharePoint site groups. Every Graph and SharePoint REST call goes through one transport and a per-tenant resource-unit limiter. Reads do not use the store yet.
+
+- Uses:
+  - → `sharepoint` Microsoft SharePoint — Drive listing, item permissions, site groups and role definitions [Microsoft Graph, SharePoint REST]
+  - → `entra` Microsoft Entra ID — App-only tokens; users' transitive groups, owned groups and account state [Microsoft Graph]
+  - → `appState` App state — ACL Sets, ACL Bindings, drive leases and Membership Snapshots [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — sp-acl-walk, sp-membership-refresh [in-process]
+
 ##### Document conversion — `wkConvert`
 
 *Component · Python*
@@ -2381,11 +2395,11 @@ Corporate memory capture and review: the signal pass over analysed conversations
 
 *Component · Python, LLM*
 
-The corporate-memory-check job: drafts one or two questions with must and must-not phrases for each proposal addressed to everyone, runs each as a headless one-shot agent turn several times without the change and several times with it applied as a candidate overlay, and marks the proposal verified or unverified, including budget_exhausted when the day's cap is spent. Runs as the memory-check-runner system identity with the everyone scope, never Admin; its sessions are kept out of session analysis, signals, usage and history. Runs every ten minutes on processes that run chat; request_memory_checks queues a prioritised run for named proposals. An applied proposal's checks become its item's checks. The hourly corporate-memory-recheck job re-runs each item's checks with the item as delivered, under the same identity, lock and budget: a check that stops passing opens an update proposal with the failing run as evidence, an edited approval or a withdrawn Kai note requests one sooner, and items nobody used and nothing re-verified for stale_after_days are proposed for retirement.
+The corporate-memory-check job: drafts one or two questions, each with the claim a correct answer states and the phrases only a wrong answer contains, for each proposal addressed to everyone and in a memory domain the runner receives, runs each as a headless one-shot agent turn several times without the change and several times with it applied as a candidate overlay, has a model judge whether each answer states the claim, and marks the proposal verified or unverified, including budget_exhausted when the day's cap is spent. Runs as the memory-check-runner system identity with the everyone scope, never Admin; its sessions are kept out of session analysis, signals, usage and history. Runs every ten minutes on processes that run chat; request_memory_checks queues a prioritised run for named proposals. An applied proposal's checks become its item's checks. The hourly corporate-memory-recheck job re-runs each item's checks with the item as delivered, under the same identity, lock and budget: a check that stops passing opens an update proposal with the failing run as evidence, an edited approval or a withdrawn Kai note requests one sooner, and items nobody used and nothing re-verified for stale_after_days are proposed for retirement.
 
 - Uses:
   - → `gwChatManager` ChatManager — Runs each check attempt as a headless one-shot turn on the live ChatManager [in-process]
-  - → `apiBroker` Secret broker — Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger [in-process]
+  - → `apiBroker` Secret broker — Check turns, drafting and grading are labelled memory_check_run, memory_check_draft and memory_check_grade so their cost lands in the ledger [in-process]
   - → `wkMemoryCapture` Corporate memory capture — Reads proposals and items; an applied proposal's checks become its item's checks; a failing or stale item gets an update or retire proposal [in-process]
   - → `appState` App state — memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget [SQL]
 - Used by:
@@ -2774,6 +2788,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkOrchestrator` SyncOrchestrator — sync_state, view ownership and the rebuild advisory lease [SQL]
   - ← `wkExtractContract` Extract contract and remote-attach gate — source_connections, connection secrets and remote table_registry rows [SQL]
   - ← `wkProfiler` Data profiler — Reads the metric-to-table map [SQL]
+  - ← `wkSpPermissions` SharePoint permission store — ACL Sets, ACL Bindings, drive leases and Membership Snapshots [SQL]
   - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
   - ← `wkAnonymize` Anonymization — Reads or provisions the anonymization/hmac_key vault row [SQL]
   - ← `wkFacts` Fact extraction — Graph facts, the LLM response cache and per-connection facts state [SQL]
@@ -3220,8 +3235,8 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Databricks** — `databricks`: SQL warehouse through the Statement Execution API; Unity Catalog metric views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkDatabricks`, `wkOrchestrator`.
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
 - **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`.
-- **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`.
-- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`.
+- **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkSpPermissions`.
+- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpPermissions`.
 - **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`.
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`.

@@ -309,6 +309,11 @@ POSTURE: dict[str, str] = {
     # trigger. Handler writes nothing itself; the fallback middleware emits
     # this cataloged action on its behalf (src/audit_events.py CATALOG).
     "POST /api/admin/sharepoint/connections/{connection_id}/acl-sync": "sharepoint_acl.sync_triggered",
+    "POST /api/admin/sharepoint/connections/{connection_id}/access/walk": "sharepoint.access_walk_requested",
+    "POST /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
+        "sharepoint.membership_refresh_requested"
+    ),
+    "POST /api/admin/sharepoint/connections/{connection_id}/access/consent-check": "sharepoint.consent_checked",
     # SharePoint subtree sweep (2026-08-31 plan, Task 8) — admin "re-check
     # subtrees now" trigger. Same "handler writes nothing itself; fallback
     # middleware emits" posture as the acl-sync trigger right above.
@@ -884,6 +889,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/users/{user_id}": "user.update",
     "POST /api/users": "user.create",
     "POST /api/users/{user_id}/activate": "user.update",
+    "POST /api/users/{user_id}/identity-relink": "user.identity_relink",
     "POST /api/users/{user_id}/deactivate": "user.update",
     "POST /api/users/{user_id}/reset-password": "user.reset_password",
     "POST /api/users/{user_id}/set-password": "user.set_password",
@@ -1330,6 +1336,7 @@ READ_POSTURE: dict[str, str] = {
     # (people, groups) with access, the same "another entity's identity
     # data" class as an admin cross-user read.
     "GET /api/admin/sharepoint/connections/{connection_id}/acl-snapshot": "sharepoint_connection.acl_snapshot_read",
+    "GET /api/admin/sharepoint/connections/{connection_id}/access": "sharepoint.access_status_read",
     "GET /api/admin/sharepoint/connections/{connection_id}/certificate": "sharepoint_connection.certificate_read",
     "GET /api/admin/sharepoint/connections/{connection_id}/changes": "sharepoint_connection.changes_read",
     # The source card's "Facts → graph" cell, fetched lazily per connection
@@ -2674,6 +2681,9 @@ JOB_POSTURE: dict[str, str] = {
     "admin-queue-notifications": "job.run",
     "sharepoint-crawl-watch": "job.run",
     "sharepoint-origin-classify": "job.run",
+    "sp-acl-walk": "job.run",
+    "sp-membership-refresh": "job.run",
+    "sp-membership-part": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",
     "agent-job-sweep": "job.run",

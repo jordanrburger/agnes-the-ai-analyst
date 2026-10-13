@@ -101,6 +101,10 @@ wkMirror -> extracts "Reads the parquet the manifest already serves" "File"
 wkMirror -> apiConfig "Distribution bucket and signed-URL mode" "in-process"
 
 wkCrawler -> sharepoint "Delta crawl, item download, permissions and change subscriptions" "Microsoft Graph"
+wkRuntime -> wkSpPermissions "sp-acl-walk, sp-membership-refresh" "in-process"
+wkSpPermissions -> sharepoint "Drive listing, item permissions, site groups and role definitions" "Microsoft Graph, SharePoint REST"
+wkSpPermissions -> entra "App-only tokens; users' transitive groups, owned groups and account state" "Microsoft Graph"
+wkSpPermissions -> appState "ACL Sets, ACL Bindings, drive leases and Membership Snapshots" "SQL"
 wkCrawler -> entra "App-only token with certificate credentials" "HTTPS"
 wkCrawler -> wkConvert "Converts each file to markdown" "in-process"
 wkCrawler -> wkAnonymize "Anonymizes markdown before ingest" "in-process"
@@ -144,7 +148,7 @@ wkMemoryCapture -> appState "memory_signals with their claim leases, improvement
 wkMemoryCapture -> apiSemanticEngine "Applies an approved semantic finding as a semantic annotation" "in-process"
 
 wkMemoryChecks -> gwChatManager "Runs each check attempt as a headless one-shot turn on the live ChatManager" "in-process"
-wkMemoryChecks -> apiBroker "Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger" "in-process"
+wkMemoryChecks -> apiBroker "Check turns, drafting and grading are labelled memory_check_run, memory_check_draft and memory_check_grade so their cost lands in the ledger" "in-process"
 wkMemoryChecks -> wkMemoryCapture "Reads proposals and items; an applied proposal's checks become its item's checks; a failing or stale item gets an update or retire proposal" "in-process"
 wkMemoryChecks -> appState "memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget" "SQL"
 

@@ -411,6 +411,27 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 21,
     },
+    "sharepoint.access.rate_limit_ru_per_minute": {
+        "label": "SharePoint permission reads per minute",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "How much Microsoft Graph capacity Agnes may use per minute to read document permissions.",
+    },
+    "sharepoint.access.refresh_interval_hours": {
+        "label": "How often SharePoint permissions are refreshed",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Hours between permission refreshes. Must be shorter than the staleness limit.",
+    },
+    "sharepoint.access.max_age_hours": {
+        "label": "When SharePoint permissions count as stale",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Hours after which stored permissions are no longer trusted.",
+    },
     "access_policies.enabled": {
         "label": "Limit which rows people see",
         "area": "access",
