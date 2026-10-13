@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from src.corporate_memory.excerpt import neutralise_delimiters
 from src.session_analysis.signals import KnowledgeSignalRef
 
 AUDIENCE_HINTS = ("org-wide", "team", "engagement", "personal")
@@ -41,7 +42,14 @@ def system_prompt(policy: str | None = None) -> str:
     return f"{TRUST_PREAMBLE}\n\n{body}\n\n{OUTPUT_CONTRACT}"
 
 
+def _one_line(text: str) -> str:
+    return neutralise_delimiters(" ".join(text.split()))
+
+
 def build_signal_prompt(ref: KnowledgeSignalRef, excerpt: str, other_subjects: Sequence[str] = ()) -> str:
-    others = "".join(f"- {subject}\n" for subject in other_subjects)
+    others = "".join(f"- {_one_line(subject)}\n" for subject in other_subjects)
     listed = f"Other subjects:\n{others}" if others else ""
-    return f"Signal kind: {ref.kind}\nSubject: {ref.subject}\n{listed}\nBEGIN EXCERPT\n{excerpt}\nEND EXCERPT\n"
+    return (
+        f"BEGIN EXCERPT\nSignal kind: {_one_line(ref.kind)}\nSubject: {_one_line(ref.subject)}\n{listed}"
+        f"{neutralise_delimiters(excerpt)}\nEND EXCERPT\n"
+    )
