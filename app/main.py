@@ -737,6 +737,7 @@ from app.api.admin_ai_key import router as admin_ai_key_router
 from app.api.admin_voice_secrets import router as admin_voice_secrets_router
 from app.api.me_phone_numbers import router as me_phone_numbers_router
 from app.api.me_preferences import router as me_preferences_router
+from app.api.me_memory import router as me_memory_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_group_sources import router as admin_group_sources_router
 from app.api.admin_group_sources_entra import router as admin_group_sources_entra_router
@@ -1794,6 +1795,9 @@ async def lifespan(app):
                         # restart. The seeded password must still be changed.
                         repo.update(id=user_id, password_hash=password_hash, must_change_password=True)
                         logger.info("Set password on existing seed admin: %s", seed_email)
+                from app.auth.provisioning import ensure_default_agent
+
+                ensure_default_agent(user_id)
                 # Make sure the seed admin is actually in the Admin group — this
                 # is what gives them admin access in v12. Idempotent. Look the
                 # group up through the factory so we get the ACTIVE backend's id
@@ -3421,6 +3425,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_voice_secrets_router)
     app.include_router(me_phone_numbers_router)
     app.include_router(me_preferences_router)
+    app.include_router(me_memory_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)

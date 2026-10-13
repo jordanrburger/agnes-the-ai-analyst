@@ -289,6 +289,7 @@ __all__ = [
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
     "agent_connection_sign_ins_repo",
+    "agent_action_policy_repo",
     "wallet_repo",
     "wallet_finance_repo",
     "wallet_access_repo",
@@ -1085,6 +1086,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_connection_sign_ins": {
         PG: ("src.repositories.agent_connection_sign_ins_pg", "AgentConnectionSignInsPgRepository"),
     },
+    "agent_action_policy": {
+        PG: ("src.repositories.agent_action_policy_pg", "AgentActionPolicyPgRepository"),
+    },
     "agent_credentials": {
         PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
     },
@@ -1181,7 +1185,9 @@ def audit_repo() -> Any:
 
 # ops triad
 def table_registry_repo() -> Any:
-    return _build("table_registry")
+    from src.table_registry_read_scope import within_read_scope
+
+    return within_read_scope(_build("table_registry"))
 
 
 def sync_state_repo() -> Any:
@@ -1930,6 +1936,10 @@ def agent_execution_profiles_repo() -> Any:
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def agent_connection_sign_ins_repo() -> Any:
     return _build("agent_connection_sign_ins")
+
+
+def agent_action_policy_repo() -> Any:
+    return _build("agent_action_policy")
 
 
 def agent_credentials_repo() -> Any:

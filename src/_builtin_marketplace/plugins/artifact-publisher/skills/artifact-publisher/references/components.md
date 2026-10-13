@@ -168,6 +168,7 @@ Reset restores the entry as published. A component shows a pending note
 while the filtered run is out, then the numbers, the selection the result
 echoes and the chip of that filtered result; "Check numbers" opens exactly
 that result. A component whose query does not allow the dimension shows
-"Filter not applicable". A KPI whose `target-query` does not allow it
+a reason that says whether the metric owner switched the filter off, the number does not support
+that dimension, or the report does not offer it. A KPI whose `target-query` does not allow it
 keeps the unfiltered target and says "Target unaffected by filter". The
 options entry is a normal entry under the same data identity.

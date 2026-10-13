@@ -31,10 +31,11 @@
     "agnes-filter[hidden],agnes-time-filter[hidden]{display:none}",
     ".agnes-filter-box{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem}",
     ".agnes-filter-box label{display:flex;flex-direction:column;gap:.2rem;font-size:.85em;color:var(--agnes-muted,var(--ds-muted,#667085))}",
-    "agnes-kpi,agnes-table,agnes-chart,agnes-provenance{display:block;box-sizing:border-box;font-family:var(--agnes-font,var(--ds-font-body,inherit));color:var(--agnes-text,var(--ds-text,inherit))}",
+    "agnes-kpi,agnes-table,agnes-chart,agnes-provenance{display:block;box-sizing:border-box;min-width:min(100%,var(--agnes-component-min,10rem));max-width:100%;font-family:var(--agnes-font,var(--ds-font-body,inherit));color:var(--agnes-text,var(--ds-text,inherit))}",
     ".agnes-card{border:1px solid var(--agnes-border,var(--ds-border,#d0d5dd));border-radius:var(--agnes-radius,var(--ds-radius,8px));background:var(--agnes-surface,var(--ds-surface,transparent));padding:var(--agnes-pad,1rem)}",
     ".agnes-label{font-size:.85em;color:var(--agnes-muted,var(--ds-muted,#667085))}",
-    ".agnes-value{font-size:2em;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums}",
+    ".agnes-value{font-size:var(--agnes-value-size,clamp(1.35em,4vw,2em));font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;word-break:keep-all;overflow-wrap:normal}",
+    ".agnes-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--agnes-grid-min,14rem)),1fr));gap:var(--agnes-grid-gap,1rem);margin-bottom:var(--agnes-grid-gap,1rem)}",
     ".agnes-delta,.agnes-note{font-size:.85em;color:var(--agnes-muted,var(--ds-muted,#667085))}",
     ".agnes-badges{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.5rem}",
     ".agnes-badge{display:inline-block;font-size:.75em;padding:.1rem .5rem;border-radius:999px;border:1px solid currentColor}",
@@ -46,10 +47,12 @@
     ".agnes-chip-verified-narrowed{color:var(--agnes-verified,#175cd3);border-style:solid;border-width:2px}",
     ".agnes-chip-unverified{color:var(--agnes-muted,var(--ds-muted,#667085));border-style:dashed}",
     ".agnes-chip-lapsed{color:var(--agnes-warn,#b54708);border-style:dashed}",
+    "agnes-table{overflow-x:auto}",
     "agnes-table table{border-collapse:collapse;width:100%}",
     "agnes-table th,agnes-table td{padding:.35rem .6rem;border-bottom:1px solid var(--agnes-border,var(--ds-border,#d0d5dd));text-align:left}",
     "agnes-table th.agnes-num,agnes-table td.agnes-num{text-align:right;font-variant-numeric:tabular-nums}",
-    ".agnes-chart-box{position:relative;height:var(--agnes-chart-height,320px)}",
+    ".agnes-chart-box{position:relative;height:var(--agnes-chart-height,320px);width:100%;max-width:100%;min-width:0;overflow:hidden}",
+    ".agnes-chart-box canvas{max-width:100%}",
     "agnes-provenance dl{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:.2rem .8rem}",
     "agnes-provenance dt{color:var(--agnes-muted,var(--ds-muted,#667085))}",
     "agnes-provenance dd{margin:0}"
@@ -145,11 +148,13 @@
     return options;
   }
 
-  function failure(error, filtered) {
+  function failure(error, filtered, explained) {
     var code = (error && error.code) || null;
     var reason = "Data unavailable";
     if (filtered) {
-      if (NOT_APPLICABLE[code]) {
+      if (explained) {
+        reason = explained;
+      } else if (NOT_APPLICABLE[code]) {
         reason = "Filter not applicable";
       } else if (LIMIT_CODES[code]) {
         reason = "Filter limit reached, try again later";
@@ -199,19 +204,39 @@
     };
   }
 
+  function titleCase(dim) {
+    var text = String(dim).replace(/[_-]+/g, " ").trim();
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  function refusalText(subject, reason) {
+    if (reason === "owner_disallowed") { return subject + " filtering is disabled by the metric owner"; }
+    if (reason === "entry_not_opted_in") { return "This report does not offer " + subject + " filtering for this number"; }
+    return "This number does not support " + subject + " filtering";
+  }
+
   function selectionRefused(name, selection) {
     var entry = typeof window.Agnes.query === "function" ? window.Agnes.query(name) : null;
-    if (!entry || !Array.isArray(entry.reader_filters)) { return false; }
+    if (!entry || !Array.isArray(entry.reader_filters)) { return ""; }
+    var reasons = entry.reader_filter_reasons || {};
     var dims = Object.keys(selection.filters);
-    return dims.some(function (dim) { return entry.reader_filters.indexOf(dim) < 0; }) ||
-      (!!selection.range && !entry.reader_time_range);
+    for (var i = 0; i < dims.length; i++) {
+      if (entry.reader_filters.indexOf(dims[i]) < 0) {
+        return refusalText(titleCase(dims[i]), reasons[dims[i]] || "not_a_contract_dimension");
+      }
+    }
+    if (selection.range && !entry.reader_time_range) {
+      return refusalText("Period", entry.reader_time_range_reason || "not_a_contract_dimension");
+    }
+    return "";
   }
 
   function fetchQuery(name, selection) {
     if (!name) { return Promise.resolve(normalise(null)); }
     var canon = canonical(selection);
-    if (canon && selectionRefused(name, selection)) {
-      var refused = failure({ code: "filter_not_allowed" }, true);
+    var refusal = canon ? selectionRefused(name, selection) : "";
+    if (refusal) {
+      var refused = failure({ code: "filter_not_allowed" }, true, refusal);
       return Promise.resolve(refused);
     }
     var key = canon ? name + "\u0000" + canon : name;

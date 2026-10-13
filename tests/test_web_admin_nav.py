@@ -745,9 +745,9 @@ def test_the_admin_overview_does_not_point_at_a_column():
 def test_attention_counts_land_on_the_row_that_opens_the_queue():
     from app.web.admin_nav import attention_counts
 
-    counts = attention_counts([("/admin/store/submissions", 2), ("/admin/corporate-memory", 3), ("/nowhere", 9)])
+    counts = attention_counts([("/admin/store/submissions", 2), ("/admin/improvement", 3), ("/nowhere", 9)])
     assert counts["/admin/store/submissions"] == 2
-    assert counts["/admin/corporate-memory"] == 3
+    assert counts["/admin/improvement"] == 3
     assert counts["section:library"] == 5
     assert "/nowhere" not in counts
 
@@ -764,13 +764,13 @@ def test_only_decisions_waiting_on_an_admin_are_counted():
     counts = _admin_nav_attention(
         {
             "needs_you": [
-                resolved("memory", "action", "/admin/corporate-memory", 3),
+                resolved("memory", "action", "/admin/improvement", 3),
                 resolved("lint", "warn", "/admin/store/lint", 4),
                 resolved("broken", "action", "/admin/store/submissions", 0, failed=True),
             ]
         }
     )
-    assert counts == {"/admin/corporate-memory": 3, "section:library": 3}
+    assert counts == {"/admin/improvement": 3, "section:library": 3}
 
 
 def test_agents_item_carries_its_own_tab_strip():

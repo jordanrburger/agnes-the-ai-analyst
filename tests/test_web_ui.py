@@ -96,8 +96,7 @@ class TestWebUISmoke:
 
     def test_analyst_can_access_corporate_memory(self, web_client, analyst_cookie):
         """Curated Memory is user-facing (get_current_user) — non-admins
-        reach it. The admin review queue is separate at
-        /admin/corporate-memory."""
+        reach it."""
         resp = web_client.get("/corporate-memory", cookies=analyst_cookie)
         assert resp.status_code == 200
 
@@ -278,9 +277,10 @@ class TestAdminRoleGuards:
             resp = web_client.get(url, cookies=analyst_cookie, follow_redirects=False)
             assert resp.status_code == 403, url
 
-    def test_analyst_cannot_access_corporate_memory_admin(self, web_client, admin_cookie, analyst_cookie):
-        resp = web_client.get("/admin/corporate-memory", cookies=analyst_cookie)
-        assert resp.status_code == 403
+    def test_corporate_memory_admin_moved_into_improvement(self, web_client, admin_cookie):
+        resp = web_client.get("/admin/corporate-memory?domain=md_x", cookies=admin_cookie, follow_redirects=False)
+        assert resp.status_code == 308
+        assert resp.headers["location"] == "/admin/improvement/items?domain=md_x"
 
     def test_admin_prompts_page_admin_only(self, web_client, admin_cookie, analyst_cookie):
         """The unified /admin/prompts page (#622) is gated by require_admin."""

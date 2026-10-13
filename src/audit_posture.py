@@ -360,6 +360,8 @@ POSTURE: dict[str, str] = {
     "DELETE /api/me/phone-numbers/{number_id}": "phone.number.delete",
     "POST /api/me/phone-calls/{call_id}/report": "phone.call.report",
     "PUT /api/me/preferences/language": "user.language.update",
+    "POST /api/me/memory/notes": "agent.memory.write",
+    "DELETE /api/me/memory/notes/{memory_id}": "agent.memory.archive",
     "PUT /api/me/phone-pin": "phone.pin.set",
     "DELETE /api/me/phone-pin": "phone.pin.clear",
     # -- app.api.admin_source_connections --------------------------------------
@@ -1401,6 +1403,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/phone-pin": "phone.pin.read",
     "GET /api/me/phone-calls": "exempt:self",
     "GET /api/me/preferences/language": "exempt:self",
+    "GET /api/me/memory/notes": "agent.memory.list",
     # -- app.api.admin_source_connections --
     "GET /api/admin/source-connections": "exempt:ui_support",
     "GET /api/admin/source-connections/{connection_id}": "exempt:ui_support",
@@ -1808,6 +1811,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/metrics/{metric_id:path}": "exempt:ui_support",
     "GET /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
     "GET /api/certification-requests/suggestions": "exempt:ui_support",
+    "GET /api/certification-requests/prefill": "exempt:ui_support",
     "GET /api/admin/certification-requests": "exempt:ui_support",
     "GET /api/certified-queries": "exempt:ui_support",
     "GET /api/certified-queries/{query_id}": "exempt:ui_support",
@@ -2159,6 +2163,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/issues": "exempt:ui_support",
     "GET /metric-catalog": "exempt:ui_support",
     "GET /metric-catalog/requests": "exempt:ui_support",
+    "GET /metric-catalog/requests/new": "exempt:ui_support",
     "GET /metric-catalog/{_splat:path}": "exempt:ui_support",
     "GET /certified-queries": "exempt:ui_support",
     "GET /certified-queries/{_splat:path}": "exempt:ui_support",
