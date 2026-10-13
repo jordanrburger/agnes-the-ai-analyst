@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { CodeBlock, ConfirmAction, SidePanel } from '../../patterns'
 import type { FormSection, FormSections, FormValues } from '../../patterns/FormPage'
 import { ProseHtml, type ServerSanitizedHtml } from '../../patterns/ProseView'
@@ -76,9 +76,11 @@ export function DraftPanel({
 }: DraftPanelProps) {
   const [preview, setPreview] = useState<NewsPreview | null>(null)
   const [discarding, setDiscarding] = useState(false)
+  const session = useRef(0)
   const shown = preview ?? savedPreview(draft)
 
   const close = () => {
+    session.current += 1
     setPreview(null)
     setDiscarding(false)
     onOpenChange(false)
@@ -112,7 +114,9 @@ export function DraftPanel({
     test: {
       label: 'Preview',
       run: async (values) => {
-        setPreview(await client.preview(inputOf(values)))
+        const started = session.current
+        const rendered = await client.preview(inputOf(values))
+        if (started === session.current) setPreview(rendered)
         return { ok: true, message: 'Preview updated below.' }
       },
     },
@@ -142,7 +146,7 @@ export function DraftPanel({
         </span>
       }
     >
-      {forms.body(section, String(draft?.version ?? 'new'))}
+      {forms.body(section, 'draft')}
       <h3>Preview (sanitized, as of the last Preview or save)</h3>
       {shown && (shown.intro || shown.content) ? (
         <>

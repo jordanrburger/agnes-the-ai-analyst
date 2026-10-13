@@ -54,6 +54,7 @@ function AdminNewsRoute() {
     mutationFn: (input: NewsDraftInput) => client.saveDraft(input, draftVersion),
     onSuccess: (saved) => {
       toast(`Draft v${saved.version} saved`, 'success')
+      queryClient.setQueryData([...QUERY_KEY, 'draft'], saved)
       return invalidate()
     },
     onError: (e: Error) => toast('Save failed: ' + e.message, 'error'),
