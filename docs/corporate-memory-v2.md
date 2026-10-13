@@ -826,8 +826,9 @@ token never reads as an empty queue.
 ### Promoting a check into the company-brain benchmark
 
 `src/corporate_memory/check_expect.py::to_benchmark_expect` turns a check's
-expectation into a benchmark `expect` block: the keys carry over and a
-`{"memory_item": ...}` source is renamed to the benchmark's `memory_item_for`
+expectation into a benchmark `expect` block: the keys carry over, including
+`must_state`, which the benchmark's judge reads as the expected claim beside the
+lesson's statement, and a `{"memory_item": ...}` source is renamed to the benchmark's `memory_item_for`
 key, taking a lesson id when the benchmark names the lesson by another id than
 the instance's item.
 

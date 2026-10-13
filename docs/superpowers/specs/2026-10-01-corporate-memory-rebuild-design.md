@@ -927,8 +927,8 @@ separate. The two were settled together on the #3113 thread (2026-10-04):
 #3932): the
 labelled corpus of §10 criterion 2 plus multi-user, contradiction and
 access-control scenarios, written in the §5.4 check expectation shape
-(`must_contain` / `must_not_contain` / tables / metrics / `expected_source`),
-so the two instruments share one item format. A check is promoted into the
+(`must_contain` / `must_not_contain` / tables / metrics / `expected_source`,
+plus the judged `must_state`, row 36), so the two instruments share one item format. A check is promoted into the
 CBB by copying its `expect` block; the one rename is the instance's
 `memory_item` to the CBB's `memory_item_for`, which names a fixture lesson. The CBB scores the agent's answer,
 not where a fact came from, so a fact delivered through a semantic annotation
