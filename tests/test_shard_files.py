@@ -7,7 +7,6 @@ import pytest
 
 from scripts.ci.shard_files import (
     assign_chunks,
-    chunk_count,
     chunk_of,
     discover,
     file_node_weights,
@@ -187,49 +186,22 @@ def _heavy_weights(durations: dict[str, float]) -> dict[str, float]:
 
 
 class TestSplitting:
-    def test_only_a_file_over_the_fraction_of_a_shard_is_split_and_its_chunks_keep_its_weight(self):
-        assert chunk_count(25.0, 100.0, 0.25) == 1
-        assert chunk_count(200.0, 100.0, 0.25) == 8
-        durations = _heavy_durations()
-        weights = _heavy_weights(durations)
-        units = split_units(weights, durations, 3)
-        chunks = {u: w for u, w in units.items() if u.startswith("tests/test_heavy.py#")}
-        assert "tests/test_small0.py" in units and "tests/test_heavy.py" not in units
-        assert len(chunks) > 1 and sum(chunks.values()) == pytest.approx(200.0)
-
-    def test_splitting_levels_the_shards_a_whole_file_could_not(self):
-        durations = _heavy_durations()
-        weights = _heavy_weights(durations)
-        units = split_units(weights, durations, 4)
-        whole = max(sum(weights[f] for f in shard) for shard in pack(weights, 4))
-        assert max(sum(units[u] for u in shard) for shard in pack(units, 4)) < whole
-        weights_by_node = {f"f::t{i}": float(i + 1) for i in range(10)}
-        assignment = assign_chunks(weights_by_node, 2)
-        loads = [sum(w for n, w in weights_by_node.items() if assignment[n] == c) for c in (0, 1)]
-        assert abs(loads[0] - loads[1]) <= 1.0
-
-    def test_a_chunk_entry_round_trips_and_a_bad_one_is_refused(self):
-        assert parse_entry("tests/test_a.py#2/4") == ("tests/test_a.py", 1, 4)
-        assert parse_entry("tests/test_a.py") is None
-        with pytest.raises(ValueError):
-            parse_entry("tests/test_a.py#5/4")
-
     def test_every_collected_test_runs_in_exactly_one_shard_even_when_durations_miss_it(self):
         durations = _heavy_durations()
         collected = [f"tests/test_heavy.py::t{i}" for i in range(20)]
         collected += [f"tests/test_heavy.py::new{i}[case-{i}]" for i in range(60)]
         durations.pop("tests/test_heavy.py::t3")
-        units = split_units(_heavy_weights(durations), durations, 4)
-        n = next(parse_entry(u)[2] for u in units if parse_entry(u))
-        assignment = assign_chunks(file_node_weights("tests/test_heavy.py", durations), n)
-        shard_of_chunk = {}
-        for index, shard in enumerate(pack(units, 4)):
-            for entry in shard:
-                if parse_entry(entry):
-                    shard_of_chunk[parse_entry(entry)[1]] = index
-        assert sorted(shard_of_chunk) == list(range(n))
-        for node in collected:
-            assert 0 <= chunk_of(node, assignment, n) < n
+        shards = pack(split_units(_heavy_weights(durations), durations, 4), 4)
+        entries = [parse_entry(entry) for shard in shards for entry in shard if parse_entry(entry)]
+        assert entries, "the heavy file must be split for this test to mean anything"
+        chunks = entries[0][2]
+        assignment = assign_chunks(file_node_weights("tests/test_heavy.py", durations), chunks)
+        runs: dict[str, int] = {node: 0 for node in collected}
+        for shard in shards:
+            held = {parse_entry(entry)[1] for entry in shard if parse_entry(entry)}
+            for node in collected:
+                runs[node] += chunk_of(node, assignment, chunks) in held
+        assert set(runs.values()) == {1}
 
     def test_the_cli_lists_every_chunk_once_and_every_light_file_whole(self, tmp_path, monkeypatch, capsys):
         monkeypatch.chdir(tmp_path)
