@@ -40,6 +40,7 @@ MIN_CALL_SECONDS = 5.0
 DIRECT_LEASE_SECONDS = 300
 DIRECT_MAX_ATTEMPTS = 3
 SKIPPED_KINDS = frozenset({"knowledge_missing"})
+RULE_ACTIONS = frozenset({"create", "update", "resolve_conflict"})
 MEMORY_DOMAIN_RESOURCE = "memory_domain"
 PROPOSAL_NOT_OPEN = "proposal_not_open"
 
@@ -190,7 +191,12 @@ class _Run:
 
     def _states_a_rule(self, proposal_id: str) -> bool:
         proposal = self.proposals.get(proposal_id) or {}
-        return (proposal.get("payload") or {}).get("statement_kind") == STATEMENT_RULE
+        payload = proposal.get("payload") or {}
+        return (
+            proposal.get("action") in RULE_ACTIONS
+            and bool(str(payload.get("statement") or "").strip())
+            and payload.get("statement_kind") == STATEMENT_RULE
+        )
 
     def _write_unless_finding(self, decision: Decision, signal: dict) -> None:
         if decision.statement_kind == STATEMENT_FINDING:
