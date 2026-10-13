@@ -4746,7 +4746,8 @@ deleted id back, so there is no ordering to protect. What a removal does to
 the thread is described under `/api/issues` above.
 
 A comment `body` may hold up to 65,536 characters, and a longer one refuses
-the batch with `400 invalid_payload`. That is deliberately wider than the
+the batch with `400 invalid_payload` (or, with per-change results, that
+change). That is deliberately wider than the
 8,000 a person can type into the reply box here: a support agent's reply in
 the tracker can run longer, and since the sender re-sends the whole thread
 on every push, one refused comment would block its ticket, and every ticket
