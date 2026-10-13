@@ -103,6 +103,7 @@ SVG or a second chart library.
 | Two to four headline numbers (KPI tiles)           | `KpiTiles`                                       |
 | A chart inside a section that already has a title  | `Chart` (bar, line or area, with an empty state) |
 | A chart standing on its own with title and toolbar | `ChartTile`                                      |
+| The time range a dashboard section shows           | `TimeRange` in the section's `actions`           |
 
 ### Actions, menus and dialogs
 
