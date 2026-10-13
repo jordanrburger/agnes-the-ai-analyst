@@ -1399,7 +1399,7 @@ function _spDocPermissionsHtml(body) {
   return `<ul class="ds-sp-scopes">
     ${drives || "<li>No permission walk yet — use “Read permissions now”.</li>"}
     <li><b>Ignored permission entries</b>: ${_num(e.ignored_total)} (hidden-membership groups ${_num(e.hidden_membership_entries)}; other kinds: ${_spCountsText(e.ignored_entries)})</li>
-    <li><b>Redeemed organization links</b>: ${_num(e.redeemed_link_files)} file(s), ${_num(e.redeemed_link_redeemers)} redeemer(s) — they grant nothing in Agnes</li>
+    <li><b>Redeemed organization links</b>: ${_num(e.redeemed_link_items)} item(s) in SharePoint, ${_num(e.redeemed_link_files)} document(s) in Agnes, ${_num(e.redeemed_link_redeemers)} redeemer(s) — they grant nothing in Agnes</li>
     <li><b>Site groups</b>: ${_spCountsText(body.site_groups)}</li>
     <li><b>Custom levels without “Open Items”</b>: ${levels.length ? levels.map((s) => `${_esc(s.web_url)}: ${_esc((s.levels_without_open_items || []).join(", "))}`).join("; ") : "none"}</li>
     <li><b>Membership snapshots</b>: ${_spCountsText(body.membership_snapshots)}</li>

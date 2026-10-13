@@ -64,6 +64,7 @@ from app.switches import switch_value
 # matching what the live factories raise. Attribute access on the module
 # object always resolves to the current definitions.
 from src import repositories as _repositories
+from src.audit_helpers import log_safe
 
 logger = logging.getLogger(__name__)
 
@@ -323,12 +324,7 @@ def _evaluate_issuer_claims(user_info: dict, cfg: dict) -> tuple[str | None, str
 
 def _audit_conflict(user_id: str, provider_type: str, bound_tenant: str, asserted_tenant: str) -> None:
     params = {"provider_type": provider_type, "bound_tenant": bound_tenant, "asserted_tenant": asserted_tenant}
-    try:
-        _repositories.audit_repo().log(
-            user_id=user_id, action="sso.identity.conflict", resource=f"user:{user_id}", params=params
-        )
-    except Exception:
-        logger.warning("audit log failed for sso.identity.conflict")
+    log_safe(user_id=user_id, action="sso.identity.conflict", resource=f"user:{user_id}", params=params)
 
 
 def _audit_linked(user_id: str, provider_type: str, subject: str, replaced_subject: str | None = None) -> None:

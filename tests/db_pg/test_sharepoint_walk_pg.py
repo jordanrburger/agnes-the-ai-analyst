@@ -13,7 +13,7 @@ from connectors.sharepoint.access import memberships, walk
 from connectors.sharepoint.access.enumerate import EnumerationInvalid
 from connectors.sharepoint.access.http import AccessHttp
 from connectors.sharepoint.settings import SharePointSettings
-from src.repositories import sharepoint_memberships_repo
+from src.repositories import corpus_files_repo, sharepoint_acl_repo, sharepoint_memberships_repo
 from tests.db_pg.test_graph_audience import (  # noqa: F401
     _seed_collection,
     _seed_corpus_file,
@@ -347,3 +347,31 @@ def test_an_expired_delta_link_restarts_the_enumeration_in_the_same_walk(graph, 
     summary = _run_walk("conn1", DRIVE, budget_s=0.0)
     assert summary["enumeration_restarts"] == 1 and summary["roots"] == 3
     assert _rows(pg_env, "SELECT delta_status FROM sp_drives") == [("ok",)]
+
+
+def test_a_link_that_only_changes_scope_gets_a_new_version(graph, pg_env):  # noqa: F811
+    _run_walk("conn1", DRIVE)
+    counts = sharepoint_acl_repo().exclusion_counts("conn1")
+    assert (counts["redeemed_link_items"], counts["redeemed_link_files"], counts["redeemed_link_redeemers"]) == (
+        1,
+        1,
+        1,
+    )
+    link = next(e for e in graph.permissions["item-unique"] if e["id"] == "p-link")
+    link["link"] = {"scope": "anonymous"}
+    _run_walk("conn1", DRIVE)
+    assert _rows(pg_env, "SELECT version FROM sp_acl_sets WHERE root_item_id = 'item-unique'") == [(2,)]
+    assert _rows(pg_env, "SELECT entry_kind FROM sp_acl_entry_exclusions WHERE permission_id = 'p-link'") == [
+        ("link:anonymous",)
+    ]
+
+
+def test_a_document_moved_to_another_collection_stays_bound(graph, pg_env):  # noqa: F811
+    _seed_collection(collection_id="col_other", created_by="uploader1")
+    assert corpus_files_repo().move_to_corpus("f_unique", "col_other")
+    _run_walk("conn1", DRIVE)
+    assert _rows(
+        pg_env,
+        "SELECT s.root_item_id, b.binding_state FROM sp_file_bindings b JOIN sp_acl_sets s ON s.id = b.acl_set_id "
+        "WHERE b.corpus_file_id = 'f_unique'",
+    ) == [("item-unique", "verified")]

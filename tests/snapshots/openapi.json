@@ -273,6 +273,10 @@
             "title": "Redeemed Link Files",
             "type": "integer"
           },
+          "redeemed_link_items": {
+            "title": "Redeemed Link Items",
+            "type": "integer"
+          },
           "redeemed_link_redeemers": {
             "title": "Redeemed Link Redeemers",
             "type": "integer"
@@ -282,6 +286,7 @@
           "ignored_entries",
           "hidden_membership_entries",
           "ignored_total",
+          "redeemed_link_items",
           "redeemed_link_files",
           "redeemed_link_redeemers"
         ],

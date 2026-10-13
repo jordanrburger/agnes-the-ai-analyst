@@ -2679,6 +2679,7 @@ JOB_POSTURE: dict[str, str] = {
     "sharepoint-origin-classify": "job.run",
     "sp-acl-walk": "job.run",
     "sp-membership-refresh": "job.run",
+    "sp-membership-part": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",
     "agent-job-sweep": "job.run",

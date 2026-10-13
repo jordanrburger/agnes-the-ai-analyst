@@ -13,7 +13,7 @@ WALK_KIND = "sp-acl-walk"
 MEMBERSHIP_KIND = "sp-membership-refresh"
 MEMBERSHIP_PART_KIND = "sp-membership-part"
 WALK_SLOT = "sp-acl-walk-slot"
-WALK_SLOT_TTL_S = 10 * 60
+WALK_SLOT_TTL_S = 60 * 60
 NEXT_SLICE = timedelta(seconds=5)
 WAIT_FOR_SLOT = timedelta(seconds=60)
 CHAIN_INTERVAL = timedelta(minutes=15)

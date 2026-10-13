@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
 
-from connectors.sharepoint.access.http import AccessHttp
+from connectors.sharepoint.access.http import AccessHttp, HostNotAllowed
 from connectors.sharepoint.graph_client import SharePointGraphError
 
 VIEW_LIST_ITEMS = 0x1
@@ -56,7 +57,18 @@ class SpRest:
             page = resp.json()
             values.extend(page.get("value") or [])
             next_url = page.get("odata.nextLink") or page.get("@odata.nextLink")
+            if next_url and not self._within_site_api(next_url):
+                raise HostNotAllowed(f"SharePoint REST next link leaves the site API: {urlsplit(next_url).path}")
         return values
+
+    def _within_site_api(self, url: str) -> bool:
+        target, site = urlsplit(url), urlsplit(self._web)
+        return (
+            target.scheme == "https"
+            and (target.hostname or "").lower() == (site.hostname or "").lower()
+            and target.port in (None, 443)
+            and target.path.lower().startswith(f"{site.path.rstrip('/')}/_api/".lower())
+        )
 
     async def _list(self, url: str) -> list[dict[str, Any]]:
         result = await self._get_all(url)

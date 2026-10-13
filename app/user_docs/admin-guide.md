@@ -498,11 +498,13 @@ It also counts:
   with the site, library, item and permission ids; a person's login is
   masked there (`i:0#.f|membership|j***@example.com`), and the full value is
   kept with the entry.
-- **Redeemed organization links**: documents whose organization-wide link
-  someone has opened. SharePoint keeps such people as readers, but its
-  search does not show them the document, and neither does {{ brand }}. To
-  give them access in {{ brand }}, share the document with them directly in
-  SharePoint.
+- **Redeemed organization links**: files and folders in SharePoint whose
+  organization-wide link someone has opened, the {{ brand }} documents those
+  links cover (a link on a folder covers the documents that inherit its
+  permissions), and how many people opened them. SharePoint keeps such people
+  as readers, but its search does not show them the document, and neither
+  does {{ brand }}. To give them access in {{ brand }}, share the document
+  with them directly in SharePoint.
 - **Custom permission levels without "Open Items"**, per site.
 - **SharePoint documents with no binding**, among them documents that have
   no SharePoint source id, which a walk cannot find. They stay hidden once

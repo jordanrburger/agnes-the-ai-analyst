@@ -526,7 +526,7 @@ class SharePointAclPgRepository:
             "FROM corpus_files f "
             "LEFT JOIN sp_file_bindings b ON b.corpus_file_id = f.id "
             "LEFT JOIN corpus_file_sources s ON s.corpus_file_id = f.id "
-            "WHERE f.corpus_id = ANY(:collections) AND f.sp_origin = 'sharepoint'"
+            "WHERE (f.corpus_id = ANY(:collections) OR s.corpus_id = ANY(:collections)) AND f.sp_origin = 'sharepoint'"
         )
         with self._engine.connect() as conn:
             row = conn.execute(sql, {"collections": wanted}).mappings().one()
@@ -591,7 +591,11 @@ class SharePointAclPgRepository:
             "WHERE s.connection_id = :cid GROUP BY x.reason, x.entry_kind"
         )
         redeemers = sa.text(
-            "SELECT count(DISTINCT s.id) AS files, count(DISTINCT r.redeemer) AS redeemers "
+            "SELECT count(DISTINCT s.id) AS items, count(DISTINCT r.redeemer) AS redeemers, "
+            "(SELECT count(DISTINCT b.corpus_file_id) FROM sp_file_bindings b WHERE b.acl_set_id IN ("
+            "SELECT s2.id FROM sp_acl_entry_exclusions x2 "
+            "JOIN sp_acl_sets s2 ON s2.id = x2.acl_set_id AND s2.version = x2.version "
+            "WHERE s2.connection_id = :cid AND x2.reason = 'redeemed_link') AND b.binding_state = 'verified') AS files "
             "FROM sp_acl_entry_exclusions x "
             "JOIN sp_acl_sets s ON s.id = x.acl_set_id AND s.version = x.version "
             "CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(x.redeemer_ids, '[]'::jsonb)) AS r(redeemer) "
@@ -616,6 +620,7 @@ class SharePointAclPgRepository:
             "ignored_entries": ignored,
             "hidden_membership_entries": hidden_entries,
             "ignored_total": sum(sum(v.values()) for v in ignored.values()) + hidden_entries,
+            "redeemed_link_items": int(red["items"] or 0),
             "redeemed_link_files": int(red["files"] or 0),
             "redeemed_link_redeemers": int(red["redeemers"] or 0),
         }

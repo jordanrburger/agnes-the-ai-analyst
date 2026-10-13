@@ -30277,6 +30277,8 @@ export interface components {
             ignored_total: number;
             /** Redeemed Link Files */
             redeemed_link_files: number;
+            /** Redeemed Link Items */
+            redeemed_link_items: number;
             /** Redeemed Link Redeemers */
             redeemed_link_redeemers: number;
         };

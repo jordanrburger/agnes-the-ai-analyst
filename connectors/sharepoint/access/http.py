@@ -127,9 +127,12 @@ class AccessHttp:
         return host
 
     def _audience(self, url: str) -> str:
-        host = (urlsplit(url).hostname or "").lower()
-        if urlsplit(url).scheme != "https":
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        if parts.scheme != "https":
             raise HostNotAllowed(f"refusing a non-https URL: {url}")
+        if parts.port not in (None, 443) or parts.username or parts.password:
+            raise HostNotAllowed(f"refusing a request to {host} with a port or credentials in the URL")
         if host == GRAPH_HOST:
             return graph_client.GRAPH_SCOPE
         if self._sharepoint_host is not None and host == self._sharepoint_host:

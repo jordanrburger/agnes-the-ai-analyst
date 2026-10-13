@@ -55,7 +55,8 @@ def access_status(
         f"{entries.get('hidden_membership_entries', 0)}"
     )
     typer.echo(
-        f"redeemed organization links: {entries.get('redeemed_link_files', 0)} file(s), "
+        f"redeemed organization links: {entries.get('redeemed_link_items', 0)} item(s), "
+        f"{entries.get('redeemed_link_files', 0)} bound document(s), "
         f"{entries.get('redeemed_link_redeemers', 0)} redeemer(s)"
     )
     typer.echo(f"site groups: {json.dumps(body.get('site_groups') or {})}")

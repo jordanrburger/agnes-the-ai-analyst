@@ -41,6 +41,7 @@ class AccessEntryCounts(BaseModel):
     ignored_entries: dict[str, dict[str, int]]
     hidden_membership_entries: int
     ignored_total: int
+    redeemed_link_items: int
     redeemed_link_files: int
     redeemed_link_redeemers: int
 
