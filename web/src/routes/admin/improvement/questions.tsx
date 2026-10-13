@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo, useState } from 'react'
-import { useAppToast } from '../../../components/Toaster'
+import { toast } from '../../../patterns/toast'
 import { ConfirmAction, IndexPage, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import { NoteField } from '../../../features/improvement/NoteField'
@@ -44,7 +44,6 @@ function QuestionsRoute() {
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const search = Route.useSearch()
   const view = search.view ?? 'open'
   const update = useCallback(

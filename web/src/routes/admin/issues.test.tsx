@@ -7,6 +7,7 @@ import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { dropOn, typeComment } from '../../features/issues/commentEditorTesting'
 import { createAppRouter } from '../../router'
+import { toastShown } from '../../test-toasts'
 
 const PILOT = '/admin/issues'
 
@@ -21,15 +22,9 @@ function json(body: unknown, status = 200) {
   })
 }
 
-const toasts: { msg: string; kind?: string }[] = []
-
 beforeEach(() => {
   handlers.clear()
   calls.length = 0
-  toasts.length = 0
-  vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-    toasts.push(opts)
-  })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
@@ -254,7 +249,10 @@ describe('AdminIssuesPage', () => {
       'This report is closed in the support tracker, so replies are turned off.',
     )
     expect(within(panel).queryByLabelText('Reply')).toBeNull()
-    expect(toasts.at(-1)?.kind).toBe('error')
+    await toastShown(
+      'Comment failed: This report is closed. If you still need help, report a new problem.',
+      'error',
+    )
   })
 
   it('attaches nothing dropped on a closed report and keeps the browser from opening it', async () => {
@@ -327,7 +325,7 @@ describe('AdminIssuesPage', () => {
       expect(calls.filter((c) => c.path === '/api/admin/issues').length).toBeGreaterThan(before),
     )
     expect(posted).toEqual({ resolution_note: 'Fixed in 1.2.4' })
-    expect(toasts.at(-1)?.msg).toBe('Resolved #42.')
+    await toastShown('Resolved #42.', 'success')
   })
 
   it('says a tracked report is resolved in its tracker and offers no Resolve button', async () => {
@@ -363,7 +361,7 @@ describe('AdminIssuesPage', () => {
     expect(clear).toBeEnabled()
     await userEvent.click(clear)
     await vi.waitFor(() => expect(posted).toEqual({ reason: 'Tracker was decommissioned' }))
-    await vi.waitFor(() => expect(toasts.at(-1)?.msg).toBe('Released #42 from TRACK-7.'))
+    await toastShown('Released #42 from TRACK-7.')
   })
 
   it('shows a parked send failure with the tracker error verbatim', async () => {
@@ -442,9 +440,9 @@ describe('AdminIssuesPage', () => {
   })
 
   it('reports a load failure through the shared toast', async () => {
-    mount({ 'GET /api/admin/issues': () => json({ detail: 'boom' }, 500) })
-    await screen.findByText(/Failed to load/)
-    expect(toasts.at(-1)?.kind).toBe('error')
+    const view = mount({ 'GET /api/admin/issues': () => json({ detail: 'boom' }, 500) })
+    await within(view.container).findByText(/Failed to load/)
+    await toastShown('Failed to load: boom', 'error')
   })
 })
 
