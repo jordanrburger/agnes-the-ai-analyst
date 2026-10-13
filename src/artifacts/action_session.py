@@ -45,6 +45,10 @@ class _SilentSink:
             status, code = outcome_of(self._error, self._cancelled, frame.get("completion"))
             self._detaching = asyncio.create_task(self._finish(status, code))
 
+    async def settled(self) -> None:
+        if self._detaching is not None:
+            await self._detaching
+
     async def _finish(self, status: str, code: str | None) -> None:
         from src.artifacts.action_runs import record_outcome
 

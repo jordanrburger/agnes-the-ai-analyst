@@ -474,7 +474,7 @@ def test_the_silent_sink_detaches_when_the_first_turn_is_done(actions_env):
         await action_runs.start_run(manager, run["id"])
         assert len(manager.sinks) == 1
         await manager.sinks[0].send_json({"type": "done"})
-        await asyncio.sleep(0.3)
+        await manager.sinks[0].settled()
 
     asyncio.run(go())
     assert manager.sinks == []
@@ -566,7 +566,7 @@ def test_the_end_of_the_turn_settles_the_run(actions_env, frames, status, code):
         sink = manager.sinks[0]
         for frame in frames:
             await sink.send_json(frame)
-        await asyncio.sleep(0.3)
+        await sink.settled()
 
     asyncio.run(go())
     shown = action_runs.status(env["artifact"], _reader(), run["id"])
