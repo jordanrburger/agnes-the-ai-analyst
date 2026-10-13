@@ -430,7 +430,10 @@ class ReadScope:
             f" AND {_and(collection.text, file_rule.text)})"
             " OR EXISTS (SELECT 1 FROM node_alias_sources s "
             f"WHERE s.type = {alias}.type AND s.natural_key = {alias}.natural_key"
-            " AND s.corpus_id = ANY(:rs_alias_collections)))",
+            " AND s.corpus_id = ANY(:rs_alias_collections)"
+            f" AND (EXISTS (SELECT 1 FROM claims sc WHERE sc.fact_id = {alias}.fact_id AND sc.corpus_id = s.corpus_id)"
+            " OR EXISTS (SELECT 1 FROM claims sc JOIN edges se ON se.id = sc.edge_id"
+            f" WHERE (se.src = {alias}.fact_id OR se.dst = {alias}.fact_id) AND sc.corpus_id = s.corpus_id))))",
             {**merge_params(collection, file_rule), "rs_alias_collections": self._legacy_alias_collections},
         )
 

@@ -197,3 +197,23 @@ with `client`, alias-provenance rebuild run, `document` mode:
   deleting `facet_values_for_collections` and the sole-alias fallback.
 - The legacy branch's extra claim check costs one `EXISTS` on `claims` per legacy alias row in `document` mode;
   measured with the rest in task 8.
+
+## Decisions (sp-acl-impl-lead, 2026-10-13) and what changed while building
+
+- D1 child table: agreed. D2: build `node_file_membership` only if the latency check needs it; show the numbers
+  either way. D3: fix in `document` mode only; the `collection`-mode leak is #4341 (Library entity facets and
+  typeahead show names from unreadable collections and ignore corrections). D4: deterministic backfill, operator-run
+  only, allowed in `collection` mode.
+- Legacy rule, tightened after the e2e: a legacy row (no file) is shown in `document` mode only for a readable
+  collection that holds no SharePoint file **and** still holds a claim on the alias's entity (own or through an
+  edge). The e2e found that deleting the only SharePoint file of a collection otherwise made its legacy names visible
+  again (`test_a_name_without_a_document_needs_evidence_still_in_its_collection`).
+- `file_graph_summary` keeps its sole-alias fallback in both modes: it is sound (the node was named by this file, and
+  `_resolve_alias` matches exact keys), and replacing it would change `collection` mode.
+- No `verdict = 'revealed'` guard in `syncmap_read_guards.py`: the expressions passed to
+  `scope.revealed_with_evidence` legitimately name the verdict in `graph_pg.py`; the helpers moved into the scope.
+- Not built: `node_file_membership`. At mirror-a scale `document` mode is over budget on `main` already, and the
+  dominant cost is the D13 readable-collection check of slice 3 (#4346), about 4 s per request; this slice adds no
+  measurable cost. A per-file membership table would not remove either cost.
+- No production path gives an entity a second alias (`merge_nodes` and `add_alias` have test callers only), so the
+  backfill residue is about 0; the "alias only one deleted file carried" case was built by hand on the e2e instance.

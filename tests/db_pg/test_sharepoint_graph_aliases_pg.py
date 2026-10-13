@@ -157,3 +157,20 @@ def test_rebuild_attributes_an_alias_only_when_the_collection_established_one_al
     with get_engine().connect() as conn:
         rows = conn.execute(sa.text("SELECT natural_key, corpus_file_id FROM node_alias_file_sources")).all()
     assert [tuple(r) for r in rows] == [("client:solo", "f_direct")]
+
+
+def test_a_name_without_a_document_needs_evidence_still_in_its_collection(store, monkeypatch):
+    from src.repositories import graph_repo
+
+    repo = graph_repo()
+    node = repo.create_node(type="client", natural_key="client:uploaded-name", corpus_id="col_up")
+    repo.add_claim(fact_id=node, corpus_file_id="f_upload", corpus_id="col_up", file_sha256="s", quote="upload")
+    repo.add_claim(fact_id=node, corpus_file_id="f_direct", corpus_id="col_a", file_sha256="s", quote="direct")
+    scope = _scope(monkeypatch, "u_direct", "document")
+    assert {s["id"]: s["aliases"] for s in repo.search(scope, q="uploaded")["subjects"]} == {
+        node: ["client:uploaded-name"]
+    }
+
+    repo.delete_claims_for_file("f_upload")
+
+    assert [s["aliases"] for s in repo.search(scope)["subjects"] if s["id"] == node] == [[]]
