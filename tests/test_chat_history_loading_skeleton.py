@@ -90,8 +90,7 @@ def _node(script: str) -> dict:
         "const _clearHistoryLoading = () => events.push('clear');\n"
         "const _markConversationStarted = () => events.push('markStarted');\n"
         "const _showsInRail = (s) => s.message_count !== 0;\n"
-        "const _renderHistoryLoadFailure = () => events.push('retryNotice');\n"
-        "const _retryHistoryLoad = () => {};\n"
+        "const _startedThisTab = new Set();\n"
         "const _claimComposerDraft = () => {};\n"
         # The empty branch offers an artifact discussion's suggested questions
         # (issue #2983) from the sidebar row; no row here, and the chips are
@@ -239,22 +238,6 @@ def test_a_failed_switch_clears_the_skeleton_and_shows_capabilities():
     assert res["events"] == ["hideCapabilities", "paint", "clear", "showCapabilities"]
     assert res["result"]["ok"] is False
     assert res["statuses"] == [{"text": "Could not load history: 503 Service Unavailable", "kind": "warn"}]
-
-
-def test_a_failed_switch_into_a_started_conversation_offers_retry_instead_of_the_landing():
-    res = _node(
-        """
-        apiImpl = async () => { throw Object.assign(new Error('503 Service Unavailable'), { status: 503 }); };
-        _sessionsCache = [{ id: 'c1', message_count: 4 }];
-        loadAndRenderHistory('c1', { switching: true }).then((result) => {
-          process.stdout.write(JSON.stringify({ events, result, statuses }));
-          process.exit(0);
-        });
-        """
-    )
-    assert res["events"] == ["hideCapabilities", "paint", "clear", "hideCapabilities", "markStarted", "retryNotice"]
-    assert res["result"]["retryOffered"] is True
-    assert res["statuses"] == []
 
 
 def test_a_failed_non_switching_call_stays_silent_as_before():

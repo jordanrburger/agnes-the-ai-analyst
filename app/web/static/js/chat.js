@@ -5672,6 +5672,7 @@ function _setComposerPlaceholder(ta, text) {
 }
 
 function _markConversationStarted() {
+  if (currentChatId) _startedThisTab.add(currentChatId);
   _settleMemoryChoice();
   _sessionHasTurns = true;
   _sessionEmptyConfirmed = false;
@@ -7409,12 +7410,20 @@ async function reconcileHistory(chatId) {
   return loadAndRenderHistory(chatId, { prefetched: history });
 }
 
+const HISTORY_RETRY_WAIT = "Earlier messages will load when this answer finishes.";
+const _startedThisTab = new Set();
 let _historyFailureNote = null;
+let _historyRetryFor = null;
+
+function _clearHistoryRetryWait() {
+  if ($("chat-status")?.textContent === HISTORY_RETRY_WAIT) setStatus("");
+}
 
 function _renderHistoryLoadFailure(chatId, { again = false } = {}) {
   const text = again
     ? "Still couldn't load the earlier messages. Try again in a moment."
     : "Couldn't load the earlier messages in this conversation. Nothing is lost.";
+  _historyRetryFor = chatId;
   if (_historyFailureNote) _historyFailureNote.remove();
   renderSystemNote(text, "warn", {
     action: { label: "Retry", onClick: () => _retryHistoryLoad(chatId, _openGeneration, false) },
@@ -7424,10 +7433,18 @@ function _renderHistoryLoadFailure(chatId, { again = false } = {}) {
   host.prepend(_historyFailureNote);
 }
 
+function _retryHistoryAfterTurn(frame) {
+  if (frame.type !== "done" || !currentChatId || _historyRetryFor !== currentChatId) return;
+  if (_historyLoadedFor === currentChatId) return;
+  const chatId = currentChatId;
+  const gen = _openGeneration;
+  setTimeout(() => _retryHistoryLoad(chatId, gen, true), 1000);
+}
+
 async function _retryHistoryLoad(chatId, gen, quiet) {
-  if (chatId !== currentChatId || gen !== _openGeneration) return;
+  if (chatId !== currentChatId || gen !== _openGeneration || _historyLoadedFor === chatId) return;
   if (_turnInFlight || _localSubmitPending) {
-    if (!quiet) setStatus("Earlier messages will load when this answer finishes.", "info");
+    if (!quiet) setStatus(HISTORY_RETRY_WAIT, "info");
     setTimeout(() => _retryHistoryLoad(chatId, gen, quiet), 2000);
     return;
   }
@@ -7436,19 +7453,21 @@ async function _retryHistoryLoad(chatId, gen, quiet) {
   try {
     history = await api(`/api/chat/sessions/${chatId}/messages`);
   } catch (err) {
-    if (chatId !== currentChatId || gen !== _openGeneration || handleExpiredSession(err)) return;
-    setStatus("");
+    if (chatId !== currentChatId || gen !== _openGeneration || _historyLoadedFor === chatId) return;
+    if (handleExpiredSession(err)) return;
+    _clearHistoryRetryWait();
     _renderHistoryLoadFailure(chatId, { again: true });
     if (!quiet) showToast("Still couldn't load the earlier messages.", "warn");
     return;
   }
-  if (chatId !== currentChatId || gen !== _openGeneration) return;
+  if (chatId !== currentChatId || gen !== _openGeneration || _historyLoadedFor === chatId) return;
   if (mark !== _submitCounter || _turnInFlight || _localSubmitPending) {
     setTimeout(() => _retryHistoryLoad(chatId, gen, quiet), 2000);
     return;
   }
-  setStatus("");
+  _clearHistoryRetryWait();
   _historyFailureNote = null;
+  _historyRetryFor = null;
   const result = await loadAndRenderHistory(chatId, { prefetched: history });
   if (result.ok && !result.superseded) await _redrawUnsentSubmits(chatId);
 }
@@ -7542,7 +7561,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     const authHandled = handleExpiredSession(err);
     const meta = _sessionsCache.find((s) => s.id === chatId);
     const transient = !(err && err.status) || err.status >= 500;
-    const offerRetry = switching && !authHandled && transient && (!meta || _showsInRail(meta));
+    const offerRetry = switching && !authHandled && transient && (!meta || _showsInRail(meta) || _startedThisTab.has(chatId));
     if (switching) {
       _clearHistoryLoading();
       if (offerRetry) {
@@ -8771,6 +8790,7 @@ function handleFrame(frame) {
   // segment sealed, its tool card not yet appended) is ever painted.
   syncActivityIndicator();
   _hideCapabilitiesUnderTranscript();
+  _retryHistoryAfterTurn(frame);
 }
 
 /** Apply a server-pushed title update for a session — fires when the

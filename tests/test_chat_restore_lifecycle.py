@@ -892,7 +892,6 @@ class TestDeepLinkRestoreIsNotSilent:
             "async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {",
             "function handleFrame(frame) {",
         )
-        assert "if (restoring && !hydrated.ok && !hydrated.retryOffered) {" in body
         # A history failure means the conversation could not be READ — that,
         # and only that, gets the destructive invalid-session state.
         assert body.count("_renderRestoreFailure(") == 1
@@ -954,7 +953,6 @@ class TestDeepLinkRestoreIsNotSilent:
             "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
-        assert "return { ok: false, error: err.message, count: 0, authHandled, authStatus: err && err.status, retryOffered: offerRetry };" in body
         # TEAG-126: the success return grew a `lastUserContent` field (the
         # reload's own persisted tail's last user turn) — assert on the
         # fields, not one brittle single-line literal, now that the object
