@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.instance_config import get_memory_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
-from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_GRADE_PURPOSE, CHECK_WORKLOAD, budget_left
+from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, budget_left
 from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
 from src.corporate_memory.check_grading import grade_attempt
@@ -104,7 +104,7 @@ def _drafting_cost(evaluation: Mapping) -> float:
     try:
         return llm_calls_repo().cost_usd_since(
             workload=CHECK_WORKLOAD,
-            purposes=(CHECK_DRAFT_PURPOSE, CHECK_GRADE_PURPOSE),
+            purposes=(CHECK_DRAFT_PURPOSE,),
             since=started_at,
             subject_id=str(evaluation["proposal_id"]),
         )
@@ -440,9 +440,9 @@ def _run_attempt(
     attempt = repo.attempt_for_session(outcome.session_id) if outcome.session_id else None
     if attempt is None:
         return _BUDGET if outcome.error == _BUDGET else _UNRECORDED
-    cost = _session_cost(outcome.session_id)
     problem = _attempt_problem(outcome, attempt)
     if problem is not None:
+        cost = _session_cost(outcome.session_id)
         repo.finish_attempt(outcome.session_id, status=_ERROR, detail={"reason": problem}, cost_usd=cost)
         return _BUDGET if outcome.error == _BUDGET else _ERROR
     try:
@@ -454,12 +454,14 @@ def _run_attempt(
             delivered_ids=(attempt.get("detail") or {}).get("delivered_ids") or [],
             question=check["question"],
             judge=judge,
-            subject_id=proposal_id or check["id"],
+            session_id=outcome.session_id,
         )
     except (ExpectError, MalformedTranscript, JudgeError) as exc:
+        cost = _session_cost(outcome.session_id)
         repo.finish_attempt(outcome.session_id, status=_ERROR, detail={"reason": f"ungradable:{exc}"}, cost_usd=cost)
         return _ERROR
     status = "passed" if grade.passed else "failed"
+    cost = _session_cost(outcome.session_id)
     repo.finish_attempt(
         outcome.session_id,
         status=status,

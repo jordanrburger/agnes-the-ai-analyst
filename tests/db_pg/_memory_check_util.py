@@ -82,6 +82,7 @@ class DraftingExtractor:
         self.calls = 0
         self.judged = 0
         self.labels: list[tuple[str, str, str | None]] = []
+        self.sessions: list[tuple[str, str, str | None]] = []
         self._lock = threading.Lock()
 
     def extract_json(self, **kwargs):
@@ -90,6 +91,7 @@ class DraftingExtractor:
         ctx = current_llm_context()
         with self._lock:
             self.labels.append((ctx.workload, ctx.purpose, ctx.subject_id))
+            self.sessions.append((ctx.workload, ctx.purpose, ctx.session_id))
             if kwargs.get("schema_name") == "memory_check_grade":
                 self.judged += 1
                 answer = kwargs["prompt"].split("ANSWER:\n", 1)[1]

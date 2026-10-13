@@ -14,7 +14,7 @@ class Scripted:
         from src.observability import current_llm_context
 
         ctx = current_llm_context()
-        self.calls.append({**kwargs, "labels": (ctx.workload, ctx.purpose, ctx.subject_id)})
+        self.calls.append({**kwargs, "labels": (ctx.workload, ctx.purpose, ctx.session_id)})
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
@@ -26,14 +26,14 @@ def _judge(extractor, answer="It starts on 1 February."):
         question="When does the fiscal year start?",
         claim="The fiscal year starts on 1 February.",
         answer=answer,
-        subject_id="prop_1",
+        session_id="s1",
     )
 
 
 def test_the_verdict_is_read_and_booked_to_the_grade_purpose():
     extractor = Scripted({"states_claim": True, "reason": "same date"})
     assert _judge(extractor) is True
-    assert extractor.calls[0]["labels"] == ("corporate_memory", "memory_check_grade", "prop_1")
+    assert extractor.calls[0]["labels"] == ("corporate_memory", "memory_check_grade", "s1")
 
 
 def test_an_empty_answer_fails_without_a_model_call():
@@ -48,6 +48,15 @@ def test_a_transient_failure_is_retried_once_then_ungradable():
     assert _judge(Scripted(LLMTimeoutError("slow"), {"states_claim": False, "reason": "no"})) is False
     with pytest.raises(JudgeError):
         _judge(Scripted(LLMFormatError("bad"), {"states_claim": "yes"}))
+
+
+def test_an_answer_too_long_to_judge_whole_is_ungradable_not_truncated():
+    from src.corporate_memory.check_judge import MAX_ANSWER_CHARS
+
+    extractor = Scripted()
+    with pytest.raises(JudgeError):
+        _judge(extractor, answer="x" * (MAX_ANSWER_CHARS + 1))
+    assert extractor.calls == []
 
 
 def test_an_account_level_error_propagates():

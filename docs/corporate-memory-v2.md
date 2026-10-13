@@ -710,7 +710,10 @@ Drafting and attempts record their calls in the `llm_calls` ledger under the
 workload `corporate_memory` with purpose `memory_check_draft`,
 `memory_check_grade` (the judge) or `memory_check_run`. The judge runs on the
 corporate-memory model (`corporate_memory_v2.model`), once per attempt of a
-check with a `must_state`. The day's budget counts those rows and also any `llm_calls`
+check with a `must_state`, and its calls are booked to the attempt's session,
+so an attempt's and an evaluation's cost include them. The judge reads the
+whole answer; an answer over 60,000 characters is not judged and makes the
+attempt an error. The day's budget counts those rows and also any `llm_calls`
 row whose session is a check attempt's session, so a missing label can only
 over-count, never under-count. The runner is also bound by the chat per-sender
 cap (`chat.daily_anthropic_spend_usd`) like any other sender, so raising the

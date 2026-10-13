@@ -141,7 +141,7 @@ def test_the_bench_example_end_to_end(world):
     candidates = [a for a in _attempts(evaluation["id"]) if a["arm"] == "candidate"]
     assert candidates and all(a["overlay_fingerprint"] for a in candidates)
     assert drafting.labels == [("corporate_memory", "memory_check_draft", proposal["id"])] + [
-        ("corporate_memory", "memory_check_grade", proposal["id"])
+        ("corporate_memory", "memory_check_grade", None)
     ] * 4
     assert executor.calls == 4
 
@@ -165,7 +165,7 @@ def test_the_bench_example_end_to_end(world):
         delivered_ids=[i["id"] for i in bundle["approved"]],
         question=check["question"],
         judge=ClaimJudge(drafting),
-        subject_id=item["id"],
+        session_id=None,
     )
     assert grade.passed and grade.grounded is True
 

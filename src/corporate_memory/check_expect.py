@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from typing import Any
 
 EXPECT_KEYS = ("must_contain", "must_not_contain", "must_state", "tables", "metrics", "expected_source")
-BENCHMARK_KEYS = ("must_contain", "must_not_contain", "tables", "metrics", "expected_source")
 MAX_LITERALS = 5
 MAX_LITERAL_CHARS = 120
 MAX_STATE_CHARS = 300
@@ -119,7 +118,7 @@ def expect_to_json(expect: CheckExpect) -> dict:
 
 
 def to_benchmark_expect(expect: CheckExpect, *, lesson_id: str | None = None) -> dict:
-    block = {key: value for key, value in expect_to_json(expect).items() if key in BENCHMARK_KEYS}
+    block = expect_to_json(expect)
     source = expect.expected_source or {}
     if "memory_item" in source:
         block["expected_source"] = {BENCHMARK_ITEM_KEY: lesson_id or source["memory_item"]}

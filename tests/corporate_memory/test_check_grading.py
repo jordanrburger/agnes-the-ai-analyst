@@ -84,8 +84,8 @@ class RecordedJudge:
         self.verdicts = verdicts
         self.calls = []
 
-    def __call__(self, *, question, claim, answer, subject_id):
-        self.calls.append((question, claim, answer, subject_id))
+    def __call__(self, *, question, claim, answer, session_id):
+        self.calls.append((question, claim, answer, session_id))
         return self.verdicts[answer]
 
 
@@ -98,7 +98,7 @@ def _judged(expect, answer, judge):
         delivered_ids=set(),
         question=FISCAL_QUESTION,
         judge=judge,
-        subject_id="prop_1",
+        session_id="s1",
     )
 
 
@@ -108,7 +108,7 @@ def test_the_drafted_literals_fail_a_correct_answer_the_judged_claim_passes():
     grade = _judged(FISCAL_CLAIM, RIGHT, judge)
     assert grade.passed is True
     assert grade.matched["must_state"] == [FISCAL_CLAIM.must_state]
-    assert judge.calls == [(FISCAL_QUESTION, FISCAL_CLAIM.must_state, RIGHT, "prop_1")]
+    assert judge.calls == [(FISCAL_QUESTION, FISCAL_CLAIM.must_state, RIGHT, "s1")]
 
 
 def test_a_forbidden_phrase_fails_an_answer_the_judge_accepted():

@@ -10,7 +10,7 @@ from src.observability import llm_context
 
 JUDGE_TIMEOUT_S = 30.0
 MAX_JUDGE_TOKENS = 400
-MAX_ANSWER_CHARS = 12000
+MAX_ANSWER_CHARS = 60000
 JUDGE_TRIES = 2
 JUDGE_ERRORS = (*PER_CALL_LLM_ERRORS, LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError)
 
@@ -37,7 +37,7 @@ class JudgeError(RuntimeError):
 
 
 class Judge(Protocol):
-    def __call__(self, *, question: str, claim: str, answer: str, subject_id: str | None) -> bool: ...
+    def __call__(self, *, question: str, claim: str, answer: str, session_id: str | None) -> bool: ...
 
 
 def build_judge_prompt(*, question: str, claim: str, answer: str) -> str:
@@ -46,7 +46,7 @@ def build_judge_prompt(*, question: str, claim: str, answer: str) -> str:
             "BEGIN DATA",
             f"QUESTION:\n{question}",
             f"EXPECTED CLAIM:\n{claim}",
-            f"ANSWER:\n{answer[:MAX_ANSWER_CHARS]}",
+            f"ANSWER:\n{answer}",
             "END DATA",
         ]
     )
@@ -63,8 +63,8 @@ class ClaimJudge:
         self._extractor = extractor
         self._timeout_s = timeout_s
 
-    def _ask(self, prompt: str, subject_id: str | None) -> object:
-        with llm_context(workload=CHECK_WORKLOAD, purpose=CHECK_GRADE_PURPOSE, subject_id=subject_id):
+    def _ask(self, prompt: str, session_id: str | None) -> object:
+        with llm_context(workload=CHECK_WORKLOAD, purpose=CHECK_GRADE_PURPOSE, session_id=session_id):
             return self._extractor.extract_json(
                 prompt=prompt,
                 max_tokens=MAX_JUDGE_TOKENS,
@@ -74,14 +74,16 @@ class ClaimJudge:
                 timeout_s=self._timeout_s,
             )
 
-    def __call__(self, *, question: str, claim: str, answer: str, subject_id: str | None) -> bool:
+    def __call__(self, *, question: str, claim: str, answer: str, session_id: str | None) -> bool:
         if not answer.strip():
             return False
+        if len(answer) > MAX_ANSWER_CHARS:
+            raise JudgeError("answer_too_long")
         prompt = build_judge_prompt(question=question, claim=claim, answer=answer)
         failure = "judge_unreadable"
         for _ in range(JUDGE_TRIES):
             try:
-                return read_verdict(self._ask(prompt, subject_id))
+                return read_verdict(self._ask(prompt, session_id))
             except JUDGE_ERRORS as exc:
                 failure = f"judge_failed:{type(exc).__name__}"
             except JudgeError as exc:
