@@ -6,7 +6,7 @@ from typing import Any, cast
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
-from src.models.sharepoint_access import SpDrive
+from src.models.sharepoint_access import SpAclSet, SpDrive
 from src.repositories.sharepoint_fence_pg import (
     STREAM_COLUMNS,
     write_stream_cursor,
@@ -78,15 +78,26 @@ class SharePointDriveSyncPgRepository:
             )
         return dict(row) if row is not None else None
 
-    def dispatch_rows(self) -> list[dict[str, Any]]:
+    def dispatch_rows(self, *, sets_due_before: datetime, retry_failed_before: datetime) -> list[dict[str, Any]]:
         d = self._drives
+        s = cast(sa.Table, SpAclSet.__table__)
         running = sa.and_(
             d.c.walk_started_at.is_not(None),
             sa.or_(d.c.walk_finished_at.is_(None), d.c.walk_finished_at < d.c.walk_started_at),
         )
+        sets_due = sa.exists().where(
+            s.c.connection_id == d.c.connection_id,
+            s.c.drive_id == d.c.drive_id,
+            sa.or_(s.c.fetched_at.is_(None), s.c.fetched_at < sets_due_before),
+            sa.or_(
+                s.c.last_attempt_status.is_distinct_from("failed"),
+                s.c.last_attempt_at.is_(None),
+                s.c.last_attempt_at < retry_failed_before,
+            ),
+        )
         stmt = (
             self._select_sync()
-            .add_columns(running.label("walk_running"))
+            .add_columns(running.label("walk_running"), sets_due.label("sets_due"))
             .where(self._managed())
             .order_by(d.c.connection_id, d.c.drive_id)
         )

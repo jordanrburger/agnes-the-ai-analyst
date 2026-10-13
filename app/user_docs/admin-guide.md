@@ -589,10 +589,15 @@ It also counts:
 **How changes arrive.** Once a library's first walk has completed,
 {{ brand }} keeps its permissions current without another walk: every 5
 minutes it reads the library's permission changes and applies them to the
-ACL Sets and ACL Bindings, and every library is also reconciled in full
-every `sharepoint.access.reconcile_interval_hours`, which catches what no
-change list reports, such as a change in a Microsoft 365 or Entra group's
-members. This runs in either read model. Document content keeps arriving
+ACL Sets and ACL Bindings, and re-reads the permissions of every ACL Set
+older than `sharepoint.access.refresh_interval_hours`, which catches what no
+change list reports. Membership snapshots are renewed on the same interval,
+which catches a change in a Microsoft 365 or Entra group's members. A read
+that failed is tried again after 15 minutes, so content hidden during a
+Microsoft outage returns within about 20 minutes of the outage ending. Every
+`sharepoint.access.reconcile_interval_hours` each library is also
+reconciled: missed content changes and failed files are read again, and
+files without a binding are looked up. This runs in either read model. Document content keeps arriving
 exactly as before (the connection's change notifications start an
 extraction) while the read model is `collection`.
 
@@ -648,8 +653,7 @@ a large library it can take as long as the first walk.
 **When Microsoft cannot reach the instance.** Change notifications need
 Microsoft to reach the instance's public address. An instance Microsoft
 cannot reach (for example one on a private network) gets no notifications and
-runs on the 5-minute check and the reconcile; its permissions are never
-older than the reconcile interval.
+runs on the 5-minute check; its permission changes arrive within 5 minutes.
 
 **Refreshing by hand.** *Refresh permissions now* on the connection's card
 re-reads the permissions of every ACL Set of every walked library at once
@@ -668,7 +672,8 @@ is how often a snapshot and the permissions of the known ACL Sets are
 renewed; `reconcile_interval_hours` (default 3) is how often a full
 reconcile runs; `max_age_hours` (default 24) is how old permission data may
 be before it counts as stale. A save is refused when
-`refresh_interval_hours` plus 20 % jitter is not less than `max_age_hours`.
+`refresh_interval_hours` plus 20 % jitter and the 5-minute check is not less
+than `max_age_hours`.
 
 **Relinking a Microsoft identity.** A person's account is linked to one
 Microsoft identity at their first SSO sign-in. A sign-in to the same account

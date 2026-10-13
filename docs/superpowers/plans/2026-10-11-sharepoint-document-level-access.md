@@ -522,11 +522,15 @@ alias that only one deleted file carried disappears while its entity stays throu
    touches only the notification channel: it never resets or re-seeds an existing cursor and enqueues no crawl, so
    nothing is downloaded, converted or sent to fact extraction again. The #3449 handler cursor
    (`webhook_delta_cursors`) and the held-cursor logic go.
-7. **Recovery dispatcher** (scheduler row every 5 min) and **reconcile** (every 3 h: delta catch-up, ACL set refresh
-   due at `fetched_at + 2 h` with jitter, membership refresh).
+7. **Recovery dispatcher** (scheduler row every 5 min) and **reconcile** (every 3 h: content catch-up, failed-item
+   replay, orphan probes). The dispatcher also queues the ACL set refresh of a drive when one indexed query finds a
+   set past `fetched_at + refresh_interval_hours` (the refresh then reads every set due with jitter); a set whose last
+   attempt failed is retried after a 15-min backoff, and so is a membership user. Changed in slice 5's e2e
+   (2026-10-13, F02): with the refresh only on the reconcile, sets went stale when refresh × 1.2 + reconcile ≥ max
+   age, and content stayed hidden for up to a reconcile interval after a Graph outage ended.
 8. **Staleness**: the `sharepoint.access` section read by `settings.py`: `max_age_hours` (24, clamped 1–72),
-   `refresh_interval_hours` (2), `reconcile_interval_hours` (3), with the cross-key check (refresh + jitter < max
-   age) in one place.
+   `refresh_interval_hours` (2), `reconcile_interval_hours` (3), with the cross-key check (refresh + jitter + the
+   5-min dispatch < max age) in one place.
    **Bounds** (agreed in slice 5's e2e, 2026-10-13). Detection is the webhook (measured 29–33 s) or the 5-min
    backstop. A permission change the ACL delta reports, and a file moved under other permissions (including into a
    new root during a `410` gap), is applied right after detection (measured about 35 s end to end). A change that

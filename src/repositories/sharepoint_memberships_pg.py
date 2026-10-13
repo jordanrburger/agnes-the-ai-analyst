@@ -124,20 +124,31 @@ class SharePointMembershipsPgRepository:
         with self._engine.begin() as conn:
             return bool(conn.execute(sa.delete(s).where(s.c.user_id == user_id)).rowcount)
 
-    def users_due(self, tenant_id: str, older_than: datetime, *, provider_type: str) -> list[dict[str, Any]]:
+    def users_due(
+        self, tenant_id: str, older_than: datetime, *, provider_type: str, retry_failed_before: datetime | None = None
+    ) -> list[dict[str, Any]]:
         sql = sa.text(
             "SELECT i.user_id, i.tenant_id, i.subject AS object_id FROM user_external_identities i "
             "LEFT JOIN sp_membership_snapshots s ON s.user_id = i.user_id "
             "AND lower(s.tenant_id) = lower(i.tenant_id) AND s.object_id = lower(i.subject) "
             "WHERE i.provider_type = :pt AND lower(i.tenant_id) = lower(:tid) "
             "AND (s.completed_at IS NULL OR s.completed_at < :older) "
-            "AND (s.last_attempt_at IS NULL OR s.last_attempt_at < :older OR s.completed_at IS NULL) "
+            "AND (s.last_attempt_at IS NULL OR s.last_attempt_at < :older OR s.completed_at IS NULL "
+            "OR (s.last_attempt_status = 'failed' AND s.last_attempt_at < :retry)) "
             "ORDER BY s.completed_at NULLS FIRST, i.user_id"
         )
         with self._engine.connect() as conn:
             return [
                 dict(r)
-                for r in conn.execute(sql, {"pt": provider_type, "tid": tenant_id, "older": older_than}).mappings()
+                for r in conn.execute(
+                    sql,
+                    {
+                        "pt": provider_type,
+                        "tid": tenant_id,
+                        "older": older_than,
+                        "retry": retry_failed_before or older_than,
+                    },
+                ).mappings()
             ]
 
     def a_linked_object_id(self, tenant_id: str, *, provider_type: str) -> str | None:

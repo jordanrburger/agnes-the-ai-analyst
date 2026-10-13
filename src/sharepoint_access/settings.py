@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 from app.instance_config import get_value
@@ -13,6 +14,8 @@ _SPECS: dict[str, tuple[int, int, int]] = {
 }
 
 REFRESH_JITTER_FRACTION = 0.2
+FAILED_RETRY_BACKOFF = timedelta(minutes=15)
+DISPATCH_INTERVAL = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -53,6 +56,10 @@ def access_settings() -> AccessSettings:
     )
 
 
+def _worst_refresh_age(refresh_interval_hours: int) -> timedelta:
+    return timedelta(hours=refresh_interval_hours * (1 + REFRESH_JITTER_FRACTION)) + DISPATCH_INTERVAL
+
+
 def validate_access_patch(prospective: dict) -> list[str]:
     access = prospective.get("access") if isinstance(prospective, dict) else None
     if not isinstance(access, dict):
@@ -74,9 +81,9 @@ def validate_access_patch(prospective: dict) -> list[str]:
         values[key] = value
     refresh = values.get("refresh_interval_hours")
     max_age = values.get("max_age_hours")
-    if refresh is not None and max_age is not None and refresh * (1 + REFRESH_JITTER_FRACTION) >= max_age:
+    if refresh is not None and max_age is not None and _worst_refresh_age(refresh) >= timedelta(hours=max_age):
         errors.append(
-            "sharepoint.access.refresh_interval_hours plus its 20% jitter must be less than "
-            "sharepoint.access.max_age_hours"
+            "sharepoint.access.refresh_interval_hours plus its 20% jitter and the 5-minute dispatch must be less "
+            "than sharepoint.access.max_age_hours"
         )
     return errors

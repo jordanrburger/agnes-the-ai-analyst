@@ -258,6 +258,23 @@ def test_a_refresh_that_cannot_reach_graph_records_the_failed_attempt(refreshed,
     assert statuses == {"failed"}
 
 
+def test_the_dispatcher_refreshes_stale_sets_and_retries_a_failed_attempt_after_the_backoff(refreshed, pg_env):  # noqa: F811
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE sp_drives SET reconciled_at = now(), acl_read_at = now()"))
+        conn.execute(
+            sa.text(
+                "UPDATE sp_acl_sets SET fetched_at = now() - interval '2 days', "
+                "last_attempt_status = 'failed', last_attempt_at = now() - interval '5 minutes'"
+            )
+        )
+    run_dispatch()
+    assert "sp-acl-refresh" not in dict(_live(pg_env))
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE sp_acl_sets SET last_attempt_at = now() - interval '20 minutes'"))
+    run_dispatch()
+    assert dict(_live(pg_env))["sp-acl-refresh"] == 1
+
+
 def test_refresh_of_a_root_that_now_inherits_rebinds_its_files_to_the_parent(refreshed, pg_env):  # noqa: F811
     from tests.db_pg.test_sharepoint_walk_pg import _perm
 

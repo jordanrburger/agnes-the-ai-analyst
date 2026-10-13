@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -363,6 +363,14 @@ def test_unreachable_graph_records_the_failed_attempt_on_the_part(graph, pg_env,
     assert after["members"] == before["members"] and after["last_attempt_status"] == "failed"
     assert repo.site_group_status("conn1") == {"ok": 1, "forbidden": 1, "last_attempt_failed": 2}
     assert repo.snapshot_counts(TENANT, datetime.now(UTC))["last_attempt_failed"] == 1
+    older = datetime.now(UTC) - timedelta(hours=1)
+    pt = memberships.entra_provider_type()
+    assert (
+        repo.users_due(TENANT, older, provider_type=pt, retry_failed_before=datetime.now(UTC) - timedelta(minutes=15))
+        == []
+    )
+    retried = repo.users_due(TENANT, older, provider_type=pt, retry_failed_before=datetime.now(UTC))
+    assert [u["user_id"] for u in retried] == ["u_full"]
 
 
 def test_walk_logs_each_entry_of_a_hidden_membership_group(graph, pg_env, caplog):  # noqa: F811

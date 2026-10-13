@@ -13,7 +13,7 @@ from connectors.sharepoint.drive_paths import connection_collection_ids
 from connectors.sharepoint.graph_batch import batch_get
 from connectors.sharepoint.settings import resolve_sharepoint_settings
 from src.sharepoint_access import read_model
-from src.sharepoint_access.settings import AccessSettings, access_settings
+from src.sharepoint_access.settings import FAILED_RETRY_BACKOFF, AccessSettings, access_settings
 from src.sharepoint_access.store_types import UnverifiedBinding
 
 logger = logging.getLogger(__name__)
@@ -58,6 +58,8 @@ def plan_dispatch(rows: list[dict[str, Any]], now: datetime, settings: AccessSet
                 intents.append(EnqueueIntent(WALK_KIND, cid, did, trigger="gap"))
             elif row.get("walk_finished_at") is None or now - row["walk_finished_at"] > DAILY_WALK:
                 intents.append(EnqueueIntent(WALK_KIND, cid, did, trigger="daily"))
+        if row.get("sets_due"):
+            intents.append(EnqueueIntent(jobs.ACL_REFRESH_KIND, cid, did))
         if row["reconciled_at"] is None or now - row["reconciled_at"] >= reconcile_every:
             intents.append(EnqueueIntent(jobs.RECONCILE_KIND, cid, did))
     intents.extend(EnqueueIntent(MEMBERSHIP_KIND, cid) for cid in connections)
@@ -77,6 +79,8 @@ def _apply(intent: EnqueueIntent) -> None:
         jobs.enqueue_content_delta(cid, did)
     elif intent.kind == WALK_KIND:
         jobs.enqueue_walk(cid, did, trigger=intent.trigger)
+    elif intent.kind == jobs.ACL_REFRESH_KIND:
+        jobs.enqueue_acl_refresh(cid, did)
     elif intent.kind == jobs.RECONCILE_KIND:
         jobs.enqueue_reconcile(cid, did)
     elif intent.kind == MEMBERSHIP_KIND:
@@ -95,17 +99,23 @@ def _walk_live(row: dict[str, Any]) -> bool:
 
 def run_dispatch() -> dict[str, Any]:
     from app.worker.kinds_sharepoint_access import sync_webhook_plumbing
+    from connectors.sharepoint.access.acl_refresh import due_cutoff
     from src.repositories import sharepoint_drive_sync_repo
 
     repo = sharepoint_drive_sync_repo()
-    rows = repo.dispatch_rows()
+    now = datetime.now(UTC)
+    settings = access_settings()
+    rows = repo.dispatch_rows(
+        sets_due_before=due_cutoff(now, settings.refresh_interval_hours, 0.0),
+        retry_failed_before=now - FAILED_RETRY_BACKOFF,
+    )
     document_mode = read_model.current() == "document"
     if not document_mode:
         for row in rows:
             if row.get("content_read_at") is not None:
                 repo.reset_content_stream(str(row["connection_id"]), str(row["drive_id"]))
     rows = [{**row, "content_managed": document_mode, "walk_running": _walk_live(row)} for row in rows]
-    intents = plan_dispatch(rows, datetime.now(UTC), access_settings())
+    intents = plan_dispatch(rows, now, settings)
     failed = 0
     for intent in intents:
         try:
@@ -159,7 +169,6 @@ async def run_reconcile(connection_id: str, drive_id: str) -> dict[str, Any]:
     repo.request_delta(connection_id, drive_id)
     if content_managed(connection_id, drive_id):
         jobs.enqueue_content_delta(connection_id, drive_id, retry_failed=True)
-    jobs.enqueue_acl_refresh(connection_id, drive_id)
     bound = await _bind_orphans(connection_id, drive_id)
     if bound:
         jobs.enqueue_acl_delta(connection_id, drive_id)
