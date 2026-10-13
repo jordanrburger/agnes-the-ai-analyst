@@ -10666,7 +10666,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, title="Follow Artifact")
+    @tool(read_only=False, title="Add Artifact Follow")
     async def artifact_follow_add(artifact_id: str) -> dict:
         """Follow an artifact you can read. Also clears an earlier unfollow so automatic following can resume.
 
@@ -10686,7 +10686,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, destructive=True, title="Unfollow Artifact")
+    @tool(read_only=False, destructive=True, title="Remove Artifact Follow")
     async def artifact_follow_remove(artifact_id: str) -> dict:
         """Unfollow an artifact: undelivered events for it are cancelled and automatic following stays off for it.
 
@@ -10706,7 +10706,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return {"ok": True, "removed": artifact_id}
 
-    @tool(read_only=True, title="Artifact Event Feed")
+    @tool(read_only=True, title="List Artifact Events")
     async def artifact_events(after: int = 0, limit: int = 50) -> dict:
         """Read the events on artifacts you follow, plus mentions and shares addressed to you, after a cursor.
 
@@ -10733,7 +10733,7 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             return r.json()
 
-    @tool(read_only=False, title="Personal Agent Settings")
+    @tool(read_only=False, title="Read Or Update Personal Agent Settings")
     async def personal_agent_settings(
         auto_follow: bool | None = None,
         digest_local_time: str | None = None,

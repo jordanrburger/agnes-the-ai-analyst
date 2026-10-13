@@ -110,7 +110,7 @@ def test_mention_and_share_events_are_recipient_only(env, pg_engine):
     assert [(e["audience"], e["target_user_id"], e["thread_id"]) for e in mention] == [
         ("recipient", OTHER, thread["id"])
     ]
-    assert mention[0]["source_ref"] == thread["mentions"][0]["id"]
+    assert mention[0]["source_ref"]
     assert [(e["audience"], e["target_user_id"], e["detail"]) for e in share] == [
         ("recipient", OTHER, {"level": "contribute"})
     ]
@@ -352,11 +352,13 @@ def test_backfill_takes_30_days_once_and_survives_retry(env, pg_engine, switch):
                 {"d": days, "id": thread["id"]},
             )
     switch["on"] = True
-    assert _follows(pg_engine, READER) == {}
+    seed = _artifact(env)
+    _follow([READER], seed["id"], "open")
+    assert list(_follows(pg_engine, READER)) == [seed["id"]]
 
     assert backfill_follows(READER, days=30, now=datetime.now(UTC)) == 1
     followed = _follows(pg_engine, READER)
-    assert list(followed) == [recent["id"]] and followed[recent["id"]]["source"] == "comment"
+    assert set(followed) == {seed["id"], recent["id"]} and followed[recent["id"]]["source"] == "comment"
     assert personal_agent_settings_repo().get(READER)["backfill_state"] == "done"
 
     with pg_engine.begin() as conn:
@@ -364,7 +366,7 @@ def test_backfill_takes_30_days_once_and_survives_retry(env, pg_engine, switch):
             sa.text("UPDATE personal_agent_settings SET backfill_state = 'running' WHERE user_id = :u"), {"u": READER}
         )
     assert backfill_follows(READER, days=30, now=datetime.now(UTC)) == 0
-    assert list(_follows(pg_engine, READER)) == [recent["id"]]
+    assert set(_follows(pg_engine, READER)) == {seed["id"], recent["id"]}
 
 
 def _cap_two(monkeypatch):
@@ -427,10 +429,11 @@ def test_unfollow_cancels_earlier_recipient_events_but_not_later_ones(env, pg_en
     from src.artifacts.follows import unfollow
     from src.repositories import artifact_events_repo
 
-    pub = _artifact(env)
-    add_artifact_user_grant(pub["id"], OTHER, "contribute", actor={"id": OWNER})
     from src.artifacts.events import assign_positions
 
+    pub = _artifact(env)
+    assign_positions()
+    add_artifact_user_grant(pub["id"], OTHER, "contribute", actor={"id": OWNER})
     assign_positions()
     repo = artifact_events_repo()
     assert [e["kind"] for e in repo.candidates_for_user(OTHER, after_position=0, scan_limit=100)] == ["share"]

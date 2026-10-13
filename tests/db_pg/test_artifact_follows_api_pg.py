@@ -46,6 +46,9 @@ def _create(env, **extra) -> dict:
     body = {"markdown": "# Travel policy\n\nv1", "instance_audience": "everyone", **extra}
     r = env["c"].post("/api/artifacts", json=body, headers=env["owner"])
     assert r.status_code == 201, r.text
+    from src.artifacts.events import assign_positions
+
+    assign_positions()
     return r.json()
 
 
