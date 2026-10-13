@@ -113,6 +113,35 @@ def test_concurrent_uploads_cannot_overshoot_the_count_quota(repo):
     assert repo.totals("app_1")["count"] == 3
 
 
+def test_path_lock_blocks_a_second_acquirer_until_the_first_releases(repo):
+    holder_acquired = threading.Event()
+    release_holder = threading.Event()
+    second_acquired = threading.Event()
+
+    def holder() -> None:
+        with repo.path_lock("app_1", "shared.png"):
+            holder_acquired.set()
+            release_holder.wait(timeout=5)
+
+    def second() -> None:
+        with repo.path_lock("app_1", "shared.png"):
+            second_acquired.set()
+
+    t1 = threading.Thread(target=holder)
+    t1.start()
+    assert holder_acquired.wait(timeout=5)
+
+    t2 = threading.Thread(target=second)
+    t2.start()
+    t2.join(timeout=0.2)
+    assert not second_acquired.is_set()
+
+    release_holder.set()
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+    assert second_acquired.is_set()
+
+
 def test_list_prefix_is_a_folder_match_and_escapes_like_wildcards(repo):
     for path in ("img/a.png", "img/sub/b.png", "imgx/c.png", "i_g/d.png", "iXg/e.png", "img.png"):
         _put(repo, path)

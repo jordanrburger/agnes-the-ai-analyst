@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import sqlalchemy as sa
@@ -18,6 +20,19 @@ class FilesQuotaExceeded(Exception):
 class DataAppFilesPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
+
+    @contextmanager
+    def path_lock(self, app_id: str, path: str) -> Iterator[None]:
+        key = f"files:{app_id}:{path}"
+        conn = self._engine.connect()
+        try:
+            conn.execute(sa.text("SELECT pg_advisory_lock(hashtextextended(:key, 0))"), {"key": key})
+            conn.commit()
+            yield
+        finally:
+            conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:key, 0))"), {"key": key})
+            conn.commit()
+            conn.close()
 
     def upsert(
         self,

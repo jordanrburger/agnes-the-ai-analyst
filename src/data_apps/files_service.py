@@ -61,25 +61,26 @@ def put_file(
 
     sha256 = hashlib.sha256(data).hexdigest()
     md5 = hashlib.md5(data, usedforsecurity=False).hexdigest()
-    row, previous = repo.upsert(
-        app_id=app_row["id"],
-        path=normalized,
-        content_type=media_type,
-        size_bytes=len(data),
-        sha256=sha256,
-        uploaded_by=actor_id,
-        max_files=limits.max_files_per_app,
-        max_total_bytes=limits.max_total_bytes_per_app,
-    )
-    try:
-        store.put_bytes(files.object_key(app_row["id"], normalized), data, md5)
-    except Exception as exc:
-        logger.warning("data-app file upload failed for %s/%s: %s", app_row["slug"], normalized, type(exc).__name__)
-        if previous is None:
-            repo.delete(app_row["id"], normalized)
-        else:
-            repo.restore(previous)
-        raise StoreWriteFailed(normalized) from exc
+    with repo.path_lock(app_row["id"], normalized):
+        row, previous = repo.upsert(
+            app_id=app_row["id"],
+            path=normalized,
+            content_type=media_type,
+            size_bytes=len(data),
+            sha256=sha256,
+            uploaded_by=actor_id,
+            max_files=limits.max_files_per_app,
+            max_total_bytes=limits.max_total_bytes_per_app,
+        )
+        try:
+            store.put_bytes(files.object_key(app_row["id"], normalized), data, md5)
+        except Exception as exc:
+            logger.warning("data-app file upload failed for %s/%s: %s", app_row["slug"], normalized, type(exc).__name__)
+            if previous is None:
+                repo.delete(app_row["id"], normalized)
+            else:
+                repo.restore(previous)
+            raise StoreWriteFailed(normalized) from exc
 
     log_safe(
         user_id=actor_id,
@@ -112,16 +113,17 @@ def list_files(app_row: dict[str, Any], *, prefix: str | None, limit: int | None
 def delete_file(app_row: dict[str, Any], path: str, *, actor_id: str) -> None:
     repo = data_app_files_repo()
     normalized = files.normalize_path(path)
-    row = repo.get(app_row["id"], normalized)
-    if row is None:
-        raise FileNotFound(normalized)
     store = files_store.files_object_store()
-    try:
-        store.delete_object(files.object_key(app_row["id"], normalized))
-    except Exception as exc:
-        logger.warning("data-app file delete failed for %s/%s: %s", app_row["slug"], normalized, type(exc).__name__)
-        raise StoreWriteFailed(normalized) from exc
-    repo.delete(app_row["id"], normalized)
+    with repo.path_lock(app_row["id"], normalized):
+        row = repo.get(app_row["id"], normalized)
+        if row is None:
+            raise FileNotFound(normalized)
+        try:
+            store.delete_object(files.object_key(app_row["id"], normalized))
+        except Exception as exc:
+            logger.warning("data-app file delete failed for %s/%s: %s", app_row["slug"], normalized, type(exc).__name__)
+            raise StoreWriteFailed(normalized) from exc
+        repo.delete(app_row["id"], normalized)
     log_safe(
         user_id=actor_id,
         action="data_app.file_delete",
