@@ -681,9 +681,9 @@ def _admin_setup_rail() -> object:
     chain claiming zero progress.
     """
     try:
-        from app.services.admin_dashboard import resolve_setup_rail
+        from app.services.admin_dashboard import setup_rail_without_waiting
 
-        return resolve_setup_rail()
+        return setup_rail_without_waiting()
     except Exception:
         logger.warning("rail: admin setup chain unavailable", exc_info=True)
         return None

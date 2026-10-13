@@ -1983,9 +1983,9 @@ class TestRailChatsDestination:
         instance and pinning them would make this a test of the seed data.
         """
         import app.web.router as _router
+        from tests._wait import wait_until
 
-        chain = _router.templates.env.globals["admin_setup_rail"]()
-        assert chain is not None, "the chain resolver returned nothing on a seeded instance"
+        chain = wait_until(_router.templates.env.globals["admin_setup_rail"], timeout=10)
         assert chain["total"] > 0
         assert isinstance(chain["steps"], list) and chain["steps"]
         for st in chain["steps"]:
