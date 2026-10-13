@@ -54,7 +54,7 @@ function SemanticModelBuilderRoute() {
 
   const [draft, setDraft] = useState<ModelDraft>(EMPTY_DRAFT)
   const [saving, setSaving] = useState(false)
-  const [savedDraft, setSavedDraft] = useState<ModelDraft | null>(null)
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null)
   const [message, setMessage] = useState<SaveMessage | null>(null)
   const sent = useRef<ModelDraft>(EMPTY_DRAFT)
 
@@ -83,7 +83,7 @@ function SemanticModelBuilderRoute() {
     client
       .apply(documentText(submitted), submitted.description || '')
       .then((result) => {
-        setSavedDraft(submitted)
+        setSavedSnapshot(JSON.stringify(submitted))
         setMessage(outcomeMessage(result, submitted.name))
       })
       .catch((error: unknown) => setMessage(saveErrorMessage(error)))
@@ -149,7 +149,7 @@ function SemanticModelBuilderRoute() {
       placeholder="Tell me what this model should describe…"
       config={config}
       configLabel="Semantic model"
-      dirty={draft !== savedDraft && isDirty(draft)}
+      dirty={JSON.stringify(draft) !== savedSnapshot && isDirty(draft)}
       tabParam={VIEW_PARAM}
     />
   )
