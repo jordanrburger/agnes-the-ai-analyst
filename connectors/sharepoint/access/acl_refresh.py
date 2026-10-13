@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import random
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -18,7 +19,15 @@ from connectors.sharepoint.access.walk import (
 )
 from connectors.sharepoint.settings import resolve_sharepoint_settings
 from src.sharepoint_access.settings import REFRESH_JITTER_FRACTION, access_settings
-from src.sharepoint_access.store_types import AclPageEffects, AclSetRead, FileMove, FolderParent, LeaseLost, Stream
+from src.sharepoint_access.store_types import (
+    AclPageEffects,
+    AclSetRead,
+    ChangedSet,
+    FileMove,
+    FolderParent,
+    LeaseLost,
+    Stream,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -82,29 +91,69 @@ async def run_acl_refresh(connection_id: str, drive_id: str, *, all_sets: bool =
         "permission_reads": 0,
         "new_roots": 0,
         "ancestor_retry": False,
+        "path_sets": 0,
+        "path_seconds": 0.0,
     }
     if not due:
         return stats
+    started = time.monotonic()
     root = next((str(s["root_item_id"]) for s in due if s["parent_acl_set_id"] is None), "")
     known_roots = set(repo.acl_roots(connection_id, drive_id))
     settings = resolve_sharepoint_settings(load_connection(connection_id))
-    scan: _AncestorScan | None = None
-    extra: list[str] = []
+    changed: list[ChangedSet] = []
+    entries: list[tuple[str, str, str]] = []
     async with access_http(settings) as http:
         site = await drive_site(http, drive_id)
+
+        async def read(items: list[str]) -> dict[str, AclSetRead]:
+            reads, batch_stats, site_group_entries = await read_acl_sets(
+                http, drive_id, items, root, settings.tenant_id, site.site_id
+            )
+            stats["permission_reads"] += batch_stats.sub_requests
+            entries.extend(site_group_entries)
+            return reads
+
+        rest = due
         if all_sets:
             scan = await _bound_ancestors(http, repo, connection_id, drive_id)
-            extra = sorted(scan.folders - known_roots)
             root = root or scan.drive_root or ""
+            path = scan.folders | (scan.items & known_roots)
+            first = [t for t in due if str(t["root_item_id"]) in path]
+            rest = [t for t in due if str(t["root_item_id"]) not in path]
+            extra = sorted(scan.folders - known_roots)
             stats["ancestor_folders"] = len(scan.folders)
             stats["parent_lookups"] = scan.lookups
-        reads, batch_stats, site_group_entries = await read_acl_sets(
-            http, drive_id, [str(s["root_item_id"]) for s in due] + extra, root, settings.tenant_id, site.site_id
-        )
-    stats["permission_reads"] = batch_stats.sub_requests
-    changed = []
+            stats["path_sets"] = len(first) + len(extra)
+            reads = await read([str(t["root_item_id"]) for t in first] + extra)
+            changed += _apply_reads(connection_id, drive_id, first, reads, stats)
+            new_reads = {r: reads[r] for r in extra if r in reads and not reads[r].failed}
+            stats["new_roots"] = _add_new_roots(connection_id, drive_id, scan, new_reads)
+            if scan.incomplete or any(reads[r].failed for r in extra if r in reads):
+                stats["ancestor_retry"] = schedule_ancestor_retry(connection_id, drive_id)
+            stats["path_seconds"] = round(time.monotonic() - started, 1)
+        if rest:
+            reads = await read([str(t["root_item_id"]) for t in rest])
+            changed += _apply_reads(connection_id, drive_id, rest, reads, stats)
+    stats["changed"] = len(changed)
+    log_exclusions(connection_id, site.site_id, drive_id, tuple(changed))
+    if entries:
+        log_hidden_membership_entries(connection_id, site.site_id, drive_id, entries)
+    return stats
+
+
+def _apply_reads(
+    connection_id: str,
+    drive_id: str,
+    targets: list[dict[str, Any]],
+    reads: dict[str, AclSetRead],
+    stats: dict[str, Any],
+) -> list[ChangedSet]:
+    from src.repositories import sharepoint_acl_repo
+
+    repo = sharepoint_acl_repo()
+    changed: list[ChangedSet] = []
     inherited: dict[str, int] = {}
-    for target in due:
+    for target in targets:
         read = reads.get(str(target["root_item_id"]))
         if read is None:
             if target["parent_acl_set_id"] is not None:
@@ -117,17 +166,8 @@ async def run_acl_refresh(connection_id: str, drive_id: str, *, all_sets: bool =
             stats["failed"] += 1
         elif change is not None:
             changed.append(change)
-    stats["changed"] = len(changed)
-    stats["inherited"] = _remove_inherited_roots(connection_id, drive_id, inherited)
-    if scan is not None:
-        new_reads = {r: reads[r] for r in extra if r in reads and not reads[r].failed}
-        stats["new_roots"] = _add_new_roots(connection_id, drive_id, scan, new_reads)
-        if scan.incomplete or any(reads[r].failed for r in extra if r in reads):
-            stats["ancestor_retry"] = schedule_ancestor_retry(connection_id, drive_id)
-    log_exclusions(connection_id, site.site_id, drive_id, tuple(changed))
-    if site_group_entries:
-        log_hidden_membership_entries(connection_id, site.site_id, drive_id, site_group_entries)
-    return stats
+    stats["inherited"] += _remove_inherited_roots(connection_id, drive_id, inherited)
+    return changed
 
 
 def schedule_ancestor_retry(connection_id: str, drive_id: str) -> bool:

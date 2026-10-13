@@ -30304,6 +30304,7 @@ export interface components {
             drive_id: string;
             /** Fresh */
             fresh: boolean;
+            last_full_refresh: components["schemas"]["FullPermissionRefresh"] | null;
             /** Managed */
             managed: boolean;
             /** Reconciled At */
@@ -39283,6 +39284,22 @@ export interface components {
             until?: string | null;
             /** Until Epoch */
             until_epoch?: number | null;
+        };
+        /** FullPermissionRefresh */
+        FullPermissionRefresh: {
+            /** Ancestor Folders */
+            ancestor_folders: number;
+            /**
+             * Finished At
+             * Format: date-time
+             */
+            finished_at: string;
+            /** Path Seconds */
+            path_seconds: number;
+            /** Path Sets */
+            path_sets: number;
+            /** Permission Reads */
+            permission_reads: number;
         };
         /** FundingSwitched */
         FundingSwitched: {

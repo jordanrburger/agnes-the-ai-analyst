@@ -245,6 +245,16 @@
             "title": "Fresh",
             "type": "boolean"
           },
+          "last_full_refresh": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FullPermissionRefresh"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "managed": {
             "title": "Managed",
             "type": "boolean"
@@ -359,6 +369,7 @@
           "acl_gap_since",
           "reconciled_at",
           "managed",
+          "last_full_refresh",
           "fresh",
           "acl_sets",
           "bindings"
@@ -28198,6 +28209,40 @@
           "active"
         ],
         "title": "FreezeStatus",
+        "type": "object"
+      },
+      "FullPermissionRefresh": {
+        "properties": {
+          "ancestor_folders": {
+            "title": "Ancestor Folders",
+            "type": "integer"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "title": "Finished At",
+            "type": "string"
+          },
+          "path_seconds": {
+            "title": "Path Seconds",
+            "type": "number"
+          },
+          "path_sets": {
+            "title": "Path Sets",
+            "type": "integer"
+          },
+          "permission_reads": {
+            "title": "Permission Reads",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "finished_at",
+          "path_sets",
+          "path_seconds",
+          "permission_reads",
+          "ancestor_folders"
+        ],
+        "title": "FullPermissionRefresh",
         "type": "object"
       },
       "FundingSwitched": {

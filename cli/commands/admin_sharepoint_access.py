@@ -58,6 +58,12 @@ def access_status(
                 f"permission gap since {drive.get('acl_gap_since') or 'none'}, "
                 f"reconciled {drive.get('reconciled_at') or 'never'}"
             )
+        full = drive.get("last_full_refresh")
+        if full:
+            typer.echo(
+                f"  last full permission refresh {full['finished_at']}: {full['path_sets']} sets on the path of "
+                f"served files read in {full['path_seconds']} s, {full['permission_reads']} reads in total"
+            )
         if drive.get("walk_error"):
             typer.echo(f"  last error: {drive['walk_error']}")
     entries = body.get("entries") or {}

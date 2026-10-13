@@ -249,6 +249,35 @@ def test_refresh_finds_a_folder_that_broke_inheritance_above_a_bound_file(refres
     assert _bound_root(pg_env, "f_b") == ("folder-b", "verified")
 
 
+def test_the_path_phase_commits_before_the_rest_is_read(refreshed, pg_env, monkeypatch):  # noqa: F811
+    from tests.db_pg.test_sharepoint_walk_pg import _perm
+
+    refreshed.permissions["folder-a"] = [_perm("p-only", {"user": {"id": "only-oid"}})]
+    with pg_env.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO sp_acl_sets (connection_id, drive_id, root_item_id, parent_acl_set_id, version, status) "
+                "SELECT connection_id, drive_id, 'folder-off-path', id, 1, 'ok' FROM sp_acl_sets "
+                "WHERE root_item_id = 'root'"
+            )
+        )
+    real = acl_refresh.read_acl_sets
+    calls: list[list[str]] = []
+
+    async def second_read_fails(http, drive_id, candidates, *rest):
+        calls.append(sorted(candidates))
+        if len(calls) == 2:
+            raise RuntimeError("graph down")
+        return await real(http, drive_id, candidates, *rest)
+
+    monkeypatch.setattr(acl_refresh, "read_acl_sets", second_read_fails)
+    with pytest.raises(RuntimeError):
+        asyncio.run(acl_refresh.run_acl_refresh("conn1", DRIVE, all_sets=True))
+
+    assert "folder-a" in calls[0] and calls[1] == ["folder-off-path"]
+    assert _bound_root(pg_env, "f_plain") == ("folder-a", "verified")
+
+
 def test_a_binding_moved_after_the_refresh_read_is_not_overwritten(refreshed, pg_env, monkeypatch):  # noqa: F811
     from tests.db_pg.test_sharepoint_walk_pg import _perm
 

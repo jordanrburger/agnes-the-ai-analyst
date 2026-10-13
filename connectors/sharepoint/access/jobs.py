@@ -69,3 +69,28 @@ def enqueue_walk(connection_id: str, drive_id: str) -> dict[str, Any] | None:
 
 def enqueue_dispatch() -> dict[str, Any] | None:
     return _enqueue(DISPATCH_KIND, {}, DISPATCH_KIND)
+
+
+def last_full_refresh(connection_id: str, drive_id: str) -> dict[str, Any] | None:
+    from src.repositories import jobs_repo
+
+    done = jobs_repo().list_by_idempotency_prefix(
+        drive_key(ACL_REFRESH_KIND, connection_id, drive_id), statuses=["done"]
+    )
+    full = [
+        j
+        for j in done
+        if (j.get("payload_json") or {}).get("all")
+        and "path_sets" in ((j.get("payload_json") or {}).get("result") or {})
+    ]
+    if not full:
+        return None
+    latest = max(full, key=lambda j: j["finished_at"])
+    result = latest["payload_json"]["result"]
+    return {
+        "finished_at": latest["finished_at"],
+        "path_sets": int(result["path_sets"]),
+        "path_seconds": float(result.get("path_seconds") or 0),
+        "permission_reads": int(result.get("permission_reads") or 0),
+        "ancestor_folders": int(result.get("ancestor_folders") or 0),
+    }

@@ -33,6 +33,14 @@ _FRESHNESS_FIELDS = (
 )
 
 
+class FullPermissionRefresh(BaseModel):
+    finished_at: datetime
+    path_sets: int
+    path_seconds: float
+    permission_reads: int
+    ancestor_folders: int
+
+
 class AccessDriveStatus(BaseModel):
     drive_id: str
     site_id: str
@@ -54,6 +62,7 @@ class AccessDriveStatus(BaseModel):
     acl_gap_since: datetime | None
     reconciled_at: datetime | None
     managed: bool
+    last_full_refresh: FullPermissionRefresh | None
     fresh: bool
     acl_sets: dict[str, int]
     bindings: dict[str, int]
@@ -160,6 +169,7 @@ async def connection_access_status(connection_id: str, _user: dict = Depends(req
     """Document-permission status of one SharePoint connection: per drive the permission walk, ACL Sets
     by status, file bindings, ignored permission entries, redeemed organization links, site groups,
     membership snapshots, and readiness for the `document` read model."""
+    from connectors.sharepoint.access.jobs import last_full_refresh
     from connectors.sharepoint.drive_paths import connection_collection_ids
     from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
     from connectors.sharepoint.subscriptions import subscription_state
@@ -181,6 +191,7 @@ async def connection_access_status(connection_id: str, _user: dict = Depends(req
             **d,
             **{k: managed.get(d["drive_id"], {}).get(k) for k in _FRESHNESS_FIELDS},
             "managed": d["drive_id"] in managed,
+            "last_full_refresh": last_full_refresh(connection_id, d["drive_id"]) if d["drive_id"] in managed else None,
             "fresh": d["delta_status"] == "ok" and _fresh(d["delta_synced_at"], max_age),
             "acl_sets": acl_counts.get(d["drive_id"], {}),
             "bindings": bindings.get(d["drive_id"], {"verified": 0, "unverified": 0}),
