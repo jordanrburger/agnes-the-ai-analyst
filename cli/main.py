@@ -130,6 +130,7 @@ from cli.commands.mcp import mcp_app
 from cli.commands.my_stack import my_stack_app
 from cli.commands.onboard import onboard_app
 from cli.commands.onboarded import onboarded_app
+from cli.commands.personal_agent import personal_agent_app
 from cli.commands.profile import profile_app
 from cli.commands.pull import pull_app
 from cli.commands.push import push_app
@@ -616,6 +617,7 @@ app.add_typer(telemetry_app, name="telemetry", rich_help_panel=_PANEL_LIBRARY_ST
 
 # --- Publishing & Apps ---
 app.add_typer(artifact_app, name="artifact", rich_help_panel=_PANEL_PUBLISHING_APPS)
+app.add_typer(personal_agent_app, name="personal-agent", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(design_system_app, name="design-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(content_system_app, name="content-system", rich_help_panel=_PANEL_PUBLISHING_APPS)
 app.add_typer(data_apps_app, name="app", rich_help_panel=_PANEL_PUBLISHING_APPS)

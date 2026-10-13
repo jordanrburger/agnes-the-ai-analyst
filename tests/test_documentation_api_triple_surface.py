@@ -537,6 +537,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/me/artifact-follows/{artifact_id}": ("artifact follow remove", "artifact_follow_remove"),
     "/api/me/artifact-events": ("artifact events", "artifact_events"),
     "/api/me/personal-agent/settings": ("artifact follow settings", "personal_agent_settings"),
+    "/api/me/personal-agent": ("personal-agent runs", "personal_agent_status"),
+    "/api/me/personal-agent/rules": ("personal-agent rules", "personal_agent_rules"),
     # Artifacts GC (Task 8, spec §6, §18) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
     # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
     "/api/admin/artifacts/gc": ("admin artifacts gc", "admin_artifacts_gc"),
@@ -1206,6 +1208,11 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/me/personal-agent/rules/{rule_id}": (
+        "removing a standing rule is refused unless the request carries the person's own open chat turn with their "
+        "personal agent, so no CLI call or token can do it; the MCP tool `personal_agent_rule_remove` is the only way "
+        "in, behind interactive approval"
+    ),
     "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": (
         "preparing a report action freezes the reader's own results into a task and shows them on the trusted page; "
         "it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has no CLI command "

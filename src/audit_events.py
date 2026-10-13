@@ -2823,6 +2823,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A user changed their personal artifact agent settings (automatic following, digest time, time zone).",
     ),
+    "personal_agent.rule.set": AuditEvent(
+        "personal_agent.rule.set",
+        "mutation",
+        "A user gave their personal artifact agent a standing rule from their own chat turn (the rule text is not recorded).",
+    ),
+    "personal_agent.rule.remove": AuditEvent(
+        "personal_agent.rule.remove",
+        "mutation",
+        "A user removed a standing rule of their personal artifact agent from their own chat turn.",
+    ),
     "artifact.watch.list_all": AuditEvent(
         "artifact.watch.list_all", "read", "An admin listed every user's watches on an artifact (support)."
     ),

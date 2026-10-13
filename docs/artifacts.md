@@ -2062,6 +2062,94 @@ list|add|remove|settings` and `agnes artifact events`; MCP `artifact_follow_list
 `personal_agent_settings`. Audit: `artifact.follow.add`,
 `artifact.follow.remove`, `personal_agent.settings.update`.
 
+## Personal artifact agent
+
+Each person who follows an artifact gets a **personal agent**, an ordinary agent
+profile they own (`My artifact agent`, memory writes off, never shareable:
+`409 personal_agent_not_shareable`), provisioned by the `personal-agent-provision`
+job the first time a follow is made. It watches the person's event feed and tells
+them in Agnes when something matters. Same switch as follows
+(`personal_artifact_agent`); decision record
+[ADR 0013](adr/0013-personal-agent-autonomous-wakes.md).
+
+**A wake is a worker job, not a chat.** The `personal-agent-sweep` job (every
+minute) claims, for each person whose agent is active, one durable batch of the
+feed events past their checkpoint: ten minutes after the oldest (`batch_window_minutes`),
+at once for a mention or a share. At most one batch is open per person, at most
+`max_wakes_per_day` start per UTC day and `instance_concurrency` run at once.
+The batch records its exact event positions; a filtered position is covered too,
+so the checkpoint never stalls on an event the person cannot see. The
+`personal-agent-wake` job then runs a bounded Messages loop with the agent's
+pinned model (default `claude-haiku-5-5`, SDK retries off): no session, no
+workspace, no sandbox. At most `max_model_calls` model calls, `max_tool_calls`
+tool calls and `wake_deadline_seconds` seconds; what is left over is
+`unfinished` and the batch is deferred with a `retry_at`.
+
+**What the agent can do.** Its tools are server functions, all evaluated as the
+owner with the admin flag removed and re-checked on every call: `artifact_get`,
+`artifact_read`, `artifact_diff`, `artifact_comments`, `artifact_versions`
+(`src/personal_agent/owner_reads.py`, the same `effective_level` and
+`user_can_read_thread` rules as the reader host) and three that only stage
+intents, `note`, `digest_add` and `message_owner`. An unknown tool name is
+refused. An event wake has no path to write an artifact, a rule or a setting, so
+text in a comment cannot make it change anything; the only effect outward is a
+message to the owner. Titles, comments, notes and content are fenced as
+untrusted. The final model text is never relayed: silence is a recorded
+disposition, not an inference.
+
+**Atomic finish.** `finalize` is one transaction: dispositions for every member
+event (`messaged`, `digest`, `unimportant`, `inaccessible`, `unfinished`), staged
+intents to `final` or `dropped` (a dependency on an artifact or thread the owner
+can no longer read drops it), the outbox, digest and note rows, the agent run
+(`trigger_kind` `event`, shown with cost under the agent's runs) and the
+checkpoint, which advances only when no member is `unfinished`. A retry of a
+crashed wake takes over with its new lease and reuses semantic keys (message: the
+artifact and sorted event ids; note: the artifact; digest: the event), so it never
+duplicates a message. Notes whose artifact is no longer readable leave later
+prompts.
+
+**Delivery.** `personal-agent-deliver` rechecks switch, pause, account and every
+dependency, then publishes to the Agnes inbox. Slack and Telegram are used only
+for `importance: high` and only when linked; each destination is tracked on its
+own and an unconfirmed send is `uncertain`, never resent. At most
+`max_messages_per_day` per UTC day. Existing mention and share notifications stay
+active and are not replaced.
+
+**Money.** `personal_agent_spend` reserves the upper bound of every model call
+(settled this month + outstanding reservations + the call's cap in tokens at model
+price, cache writes included) under a per-person lock before the call and
+settles it with the real usage. A call whose outcome is unknown keeps its
+reservation; a reservation unsettled for five wake deadlines becomes `unknown`.
+At `autonomous_budget_usd` (2) per calendar month wakes are deferred to the first
+of the next month and the settings show `pause_reason: budget`.
+
+**Pause and rules.** A person pauses with `PATCH /api/me/personal-agent/settings
+{"paused": true}`: no further model calls, staged messages are dropped, the batch
+is deferred without a `retry_at` and resumes when they resume. Standing rules are
+set only by chatting with the personal agent: the MCP tools
+`personal_agent_rule_set` and `personal_agent_rule_remove` need interactive
+approval, show the rule text, and the server accepts them only for a chat session
+of the caller's own personal agent, on a web or chat surface, with an open turn of
+that person and no schedule, trigger, delegation or API run behind it. The rule's
+`source_message_id` is the executing turn's human message, taken from the turn
+record, never from the arguments. Rules are versioned (a replacement supersedes
+the old one) and limited to `personal_agent.rules_max_chars` (4000) in total.
+
+Settings (`/admin/server-config`, section `personal_agent`): `model`,
+`autonomous_budget_usd`, `max_wakes_per_day`, `batch_window_minutes`,
+`max_model_calls`, `max_tool_calls`, `max_input_tokens`, `max_output_tokens`,
+`wake_deadline_seconds`, `instance_concurrency`, `max_messages_per_day`,
+`rules_max_chars`.
+
+Surfaces: `GET /api/me/personal-agent` (binding, month spend, rules, the latest
+wakes with their disposition counts), `GET|POST /api/me/personal-agent/rules`,
+`DELETE /api/me/personal-agent/rules/{rule_id}`; CLI `agnes personal-agent
+runs|rules` and `agnes artifact follow settings --pause|--resume`; MCP
+`personal_agent_status`, `personal_agent_rules`, `personal_agent_rule_set`,
+`personal_agent_rule_remove`. Audit: `personal_agent.rule.set`,
+`personal_agent.rule.remove`, `personal_agent.settings.update`; the three
+`personal-agent-*` job kinds write `job.run`.
+
 ## Comments
 
 Comments are the **one way someone who is not an Editor contributes** —

@@ -952,6 +952,36 @@ def _follow_remove(ctx: _Ctx) -> None:
     ctx.target()
 
 
+def _rule_set(ctx: _Ctx) -> None:
+    text = ctx.get("text")
+    ctx.strong("give your personal agent this standing rule")
+    if isinstance(text, str) and text.strip():
+        ctx.body = _excerpt(text.strip(), "text", "The rule")
+    else:
+        ctx.refuse("it has no rule text")
+    ctx.fact("Replaces rule", _str(ctx.get("replaces")))
+    ctx.note("Your agent follows this rule on every wake until you remove it.")
+
+
+def _rule_remove(ctx: _Ctx) -> None:
+    rule_id = ctx.get("rule_id")
+    ctx.strong("remove a standing rule from your personal agent")
+    current = None
+    user_id = ctx.user.get("id") if isinstance(ctx.user, dict) else None
+    if user_id and isinstance(rule_id, str) and rule_id.strip():
+        try:
+            from src.repositories import personal_agent_rules_repo
+
+            found = personal_agent_rules_repo().get(str(user_id), rule_id.strip())
+            current = found["text"] if found else None
+        except Exception:
+            logger.debug("action approval preview: rule lookup failed", exc_info=True)
+    if current:
+        ctx.body = _excerpt(str(current), "text", "The rule")
+    else:
+        ctx.fact("Rule", _str(rule_id))
+
+
 def _channel_fields(ctx: _Ctx) -> None:
     kind = ctx.get("target_kind")
     url, agent = _str(ctx.get("url")), _str(ctx.get("agent"))
@@ -1322,6 +1352,8 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
     "artifact_code_review": ("Check live-data code for risks", _code_review),
     "artifact_follow_add": ("Follow an artifact", _follow_add),
     "artifact_follow_remove": ("Stop following an artifact", _follow_remove),
+    "personal_agent_rule_set": ("Set a rule for your personal agent", _rule_set),
+    "personal_agent_rule_remove": ("Remove a rule from your personal agent", _rule_remove),
     "artifact_watch_add": ("Watch an artifact", _watch_add),
     "artifact_watch_remove": ("Stop watching an artifact", _watch_remove),
     "artifact_watch_channel_add": ("Create a watch channel", _channel_add),

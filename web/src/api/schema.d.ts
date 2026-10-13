@@ -20352,6 +20352,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/personal-agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Personal Agent
+         * @description Your personal artifact agent: whether it wakes, this month's spend, your standing rules and its latest wakes.
+         */
+        get: operations["get_personal_agent_api_me_personal_agent_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/personal-agent/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Rules
+         * @description Your standing rules for what your personal agent should tell you about.
+         */
+        get: operations["list_rules_api_me_personal_agent_rules_get"];
+        put?: never;
+        /**
+         * Set Rule
+         * @description Add a standing rule, or replace one. Only from your own turn in a chat with your personal agent, after you approve the rule text.
+         */
+        post: operations["set_rule_api_me_personal_agent_rules_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/personal-agent/rules/{rule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Rule
+         * @description Remove a standing rule. Only from your own turn in a chat with your personal agent, after you approve it.
+         */
+        delete: operations["remove_rule_api_me_personal_agent_rules__rule_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/personal-agent/settings": {
         parameters: {
             query?: never;
@@ -34257,6 +34321,32 @@ export interface components {
             /** Content */
             content: string;
         };
+        /** BatchItem */
+        BatchItem: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Defer Reason */
+            defer_reason?: string | null;
+            /** Dispositions */
+            dispositions: {
+                [key: string]: number;
+            };
+            /** Events */
+            events: number;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Retry At */
+            retry_at?: string | null;
+            /** Run Id */
+            run_id?: string | null;
+            /** State */
+            state: string;
+        };
         /** BigQueryTestConnectionResponse */
         BigQueryTestConnectionResponse: {
             /** Billing Project */
@@ -44729,6 +44819,16 @@ export interface components {
             backfill_state: string;
             /** Digest Local Time */
             digest_local_time: string;
+            /**
+             * Pause Reason
+             * @description Why the agent is not waking: user (you paused it) or budget (monthly cap reached).
+             */
+            pause_reason?: string | null;
+            /**
+             * Paused
+             * @default false
+             */
+            paused: boolean;
             /** Timezone */
             timezone?: string | null;
         };
@@ -44742,10 +44842,36 @@ export interface components {
              */
             digest_local_time?: string | null;
             /**
+             * Paused
+             * @description Pause or resume the agent's autonomous wakes.
+             */
+            paused?: boolean | null;
+            /**
              * Timezone
              * @description IANA time zone name, e.g. Europe/Prague.
              */
             timezone?: string | null;
+        };
+        /** PersonalAgentStatus */
+        PersonalAgentStatus: {
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Batches */
+            batches: components["schemas"]["BatchItem"][];
+            /**
+             * Checkpoint Position
+             * @default 0
+             */
+            checkpoint_position: number;
+            /** Pause Reason */
+            pause_reason?: string | null;
+            /** Provisioned */
+            provisioned: boolean;
+            /** Rules */
+            rules: components["schemas"]["RuleItem"][];
+            spend: components["schemas"]["SpendState"];
+            /** State */
+            state?: string | null;
         };
         /**
          * PhoneCall
@@ -46481,6 +46607,35 @@ export interface components {
         RotateSecretRequest: {
             /** Secret */
             secret?: string | null;
+        };
+        /** RuleCreate */
+        RuleCreate: {
+            /**
+             * Replaces
+             * @description Id of a rule this one replaces.
+             */
+            replaces?: string | null;
+            /**
+             * Text
+             * @description The standing rule, in plain words.
+             */
+            text: string;
+        };
+        /** RuleItem */
+        RuleItem: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Source Message Id */
+            source_message_id?: string | null;
+            /** Text */
+            text: string;
+            /** Version */
+            version: number;
         };
         /**
          * RunFixOut
@@ -48732,6 +48887,23 @@ export interface components {
             pending_usd: string | null;
             /** Settled Usd */
             settled_usd: string;
+        };
+        /** SpendState */
+        SpendState: {
+            /** Cap Usd */
+            cap_usd: number;
+            /** Exhausted */
+            exhausted: boolean;
+            /** Outstanding Usd */
+            outstanding_usd: number;
+            /** Period */
+            period: string;
+            /** Remaining Usd */
+            remaining_usd: number;
+            /** Settled Usd */
+            settled_usd: number;
+            /** Unknown Count */
+            unknown_count: number;
         };
         /** SpendTrend */
         SpendTrend: {
@@ -91617,6 +91789,190 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["OnboardingStatusResponse"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_personal_agent_api_me_personal_agent_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalAgentStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_rules_api_me_personal_agent_rules_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleItem"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_rule_api_me_personal_agent_rules_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleItem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_rule_api_me_personal_agent_rules__rule_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
