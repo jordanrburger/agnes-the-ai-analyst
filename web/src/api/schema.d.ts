@@ -2746,6 +2746,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/dashboard/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Dashboard Overview
+         * @description The setup chain and the "Needs you" approval queues of `/admin`.
+         *
+         *     Both are cheap repo counts, resolved on every call. ``setup`` is null only
+         *     when the whole chain failed to build; a step whose area could not be read
+         *     comes back with ``failed: true``.
+         */
+        get: operations["dashboard_overview_api_admin_dashboard_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/dashboard/signals": {
         parameters: {
             query?: never;
@@ -36656,6 +36680,41 @@ export interface components {
             /** Signed Pending Usd */
             signed_pending_usd: string;
         };
+        /** DashboardOverviewResponse */
+        DashboardOverviewResponse: {
+            /** Needs You */
+            needs_you: components["schemas"]["DashboardSignal"][];
+            setup?: components["schemas"]["SetupChain"] | null;
+        };
+        /** DashboardSignal */
+        DashboardSignal: {
+            /** Blurb */
+            blurb: string;
+            /** Count */
+            count: number;
+            /** Failed */
+            failed: boolean;
+            /** Href */
+            href?: string | null;
+            /** Key */
+            key: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "action" | "warn" | "error";
+            /** Title */
+            title: string;
+            /** Zone */
+            zone: string;
+        };
+        /** DashboardSignalsResponse */
+        DashboardSignalsResponse: {
+            /** Signals */
+            signals: components["schemas"]["DashboardSignal"][];
+            /** Zone */
+            zone: string;
+        };
         /**
          * DataAppDeployOut
          * @description Body of `POST /api/data-apps/{slug}/deploy`.
@@ -47034,7 +47093,7 @@ export interface components {
             chat_model?: components["schemas"]["ChatModel"] | null;
             restart: components["schemas"]["RestartState"];
             /** Setup */
-            setup: components["schemas"]["SetupStep"][];
+            setup: components["schemas"]["app__api__server_config_overview__SetupStep"][];
             /**
              * Signin Methods
              * @default []
@@ -47510,6 +47569,19 @@ export interface components {
             /** Workspace Dir */
             workspace_dir: string;
         };
+        /** SetupChain */
+        SetupChain: {
+            /** Complete */
+            complete: boolean;
+            /** Done Count */
+            done_count: number;
+            /** Steps */
+            steps: components["schemas"]["app__api__admin_dashboard__SetupStep"][];
+            /** Summary */
+            summary: string;
+            /** Total */
+            total: number;
+        };
         /** SetupCodeResponse */
         SetupCodeResponse: {
             /** Code */
@@ -47519,18 +47591,31 @@ export interface components {
             /** Server Url */
             server_url: string;
         };
-        /** SetupStep */
-        SetupStep: {
-            /** Area */
-            area: string;
-            /** Done */
-            done: boolean;
-            /** Id */
-            id: string;
+        /** SetupStepFact */
+        SetupStepFact: {
             /** Label */
             label: string;
-            /** Target */
-            target: string;
+            /** N */
+            n: number;
+        };
+        /** SetupStepHealth */
+        SetupStepHealth: {
+            /** Href */
+            href?: string | null;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "ok" | "warn";
+            /** Text */
+            text: string;
+        };
+        /** SetupStepLink */
+        SetupStepLink: {
+            /** Href */
+            href: string;
+            /** Label */
+            label: string;
         };
         /** SetupTokenItem */
         SetupTokenItem: {
@@ -51300,6 +51385,42 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** SetupStep */
+        app__api__admin_dashboard__SetupStep: {
+            aside?: components["schemas"]["SetupStepLink"] | null;
+            /** Cta */
+            cta: string;
+            /** Current */
+            current: boolean;
+            /** Detail */
+            detail: string;
+            /** Done */
+            done: boolean;
+            /** Done Cta */
+            done_cta: string;
+            /** Done Href */
+            done_href: string;
+            /** Facts */
+            facts: components["schemas"]["SetupStepFact"][];
+            /** Failed */
+            failed: boolean;
+            health?: components["schemas"]["SetupStepHealth"] | null;
+            /** Href */
+            href: string;
+            /** Key */
+            key: string;
+            /** N */
+            n: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "done" | "current" | "later";
+            /** Title */
+            title: string;
+            /** Why */
+            why: string;
+        };
         /** SecretBody */
         app__api__admin_mcp__SecretBody: {
             /** Value */
@@ -51419,6 +51540,19 @@ export interface components {
         app__api__prompts__PreviewResponse: {
             /** Content */
             content: string;
+        };
+        /** SetupStep */
+        app__api__server_config_overview__SetupStep: {
+            /** Area */
+            area: string;
+            /** Done */
+            done: boolean;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Target */
+            target: string;
         };
         /** PreviewResponse */
         app__api__store__PreviewResponse: {
@@ -56131,6 +56265,51 @@ export interface operations {
             };
         };
     };
+    dashboard_overview_api_admin_dashboard_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardOverviewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     dashboard_signals_api_admin_dashboard_signals_get: {
         parameters: {
             query?: never;
@@ -56148,9 +56327,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["DashboardSignalsResponse"];
                 };
             };
             /** @description Not authenticated */

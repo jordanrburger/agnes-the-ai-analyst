@@ -8,7 +8,6 @@ GET /api/admin/cache-warmup/status
 GET /api/admin/cache-warmup/stream
 GET /api/admin/contributed-skills
 GET /api/admin/conversations/corpus
-GET /api/admin/dashboard/signals
 GET /api/admin/data-packages
 GET /api/admin/data-packages/{pkg_id}
 GET /api/admin/data-sources/{source_type}/tables
