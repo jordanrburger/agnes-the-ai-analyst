@@ -83,6 +83,18 @@ def test_unreadable_artifact_is_named_as_such_and_never_linked():
 # ── XSS: every string is data ────────────────────────────────────────────────
 
 
+def test_only_a_web_link_reaches_the_card():
+    res = _describe(
+        {
+            "script": {**ACTION_PREVIEW, "artifact_url": "javascript:alert(1)"},
+            "data": {**ACTION_PREVIEW, "artifact_url": "data:text/html,x"},
+            "web": {**ACTION_PREVIEW, "artifact_url": "https://hub.example.com/p/S1"},
+        }
+    )
+    assert res["script"]["link"] is None and res["data"]["link"] is None
+    assert res["web"]["link"] == "https://hub.example.com/p/S1"
+
+
 def test_hostile_title_and_body_stay_plain_strings_in_the_model():
     res = _describe(
         {
@@ -1072,8 +1084,9 @@ def test_agents_page_loads_the_shared_component_and_sheet_before_the_shell():
 
 def test_builder_approval_card_uses_the_shared_body_with_details_behind_a_disclosure():
     """Run the real BuilderShell.approval under node with a DOM shim: a
-    frame with a preview gets the readable body and the raw command behind
-    "Technical details"; one without keeps the plain card."""
+    frame with a preview asks the chat's question with outcome-named
+    buttons, the readable body and the raw command behind "Technical
+    details"; one without keeps the plain card. No session grant."""
     stub = (
         _DOM_STUB
         + r"""
@@ -1108,13 +1121,14 @@ document.createElement = function (t) { const n = _make(t); Object.definePropert
     )
     res = json.loads(_node(script))
     card = res["withPreview"]
-    assert '<div class="ag-q-head">Share an artifact</div>' in card
-    assert "The assistant wants to " in card and "cloud-chat-approval-preview-facts" in card
+    assert '<div class="ag-appr-question">Share Q3 board deck with dana@example.com as Editor?</div>' in card
+    assert "cloud-chat-approval-preview-facts" in card
     assert '<details class="ag-appr-details"><summary>Technical details</summary>' in card
     assert "<img src=x" not in card and "&lt;img src=x" in card
-    assert card.count('data-ag-approve="') == 3
+    assert card.count('data-ag-approve="') == 2 and "allow_session" not in card
+    assert 'data-ag-approve="allow">Share<' in card and 'data-ag-approve="deny">Don&#39;t share<' in card
     assert res["plain"].startswith('<div class="ag-appr" data-ag-appr="r2"')
-    assert "Allow mcp__host__x?" in res["plain"] and "ag-appr-details" not in res["plain"]
+    assert "Allow the assistant to use \u201cx\u201d?" in res["plain"] and "ag-appr-details" not in res["plain"]
 
 
 def test_builder_css_styles_the_details_disclosure():
