@@ -44,6 +44,7 @@ docs/
 !docs/curated-marketplace-format.md
 dev_docs/
 infra/
+scripts/backlog/
 server/
 .dockerignore
 web/node_modules/

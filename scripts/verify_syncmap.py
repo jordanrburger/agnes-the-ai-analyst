@@ -58,6 +58,11 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+try:
+    from scripts.syncmap_read_guards import SP_MODELS_PATH, check_read_guards
+except ImportError:
+    from syncmap_read_guards import SP_MODELS_PATH, check_read_guards
+
 BLOCKING = "BLOCKING"
 WARN = "WARN"
 
@@ -686,6 +691,74 @@ def check_entity_scoped_authz(added: dict[str, list[tuple[int, str]]], sources: 
     return findings
 
 
+def _call_name(call: ast.Call) -> str:
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return ""
+
+
+def _local_helpers(route: ast.AsyncFunctionDef) -> dict[str, ast.FunctionDef]:
+    return {n.name: n for n in ast.walk(route) if isinstance(n, ast.FunctionDef)}
+
+
+def _repo_calls_on_loop(
+    node: ast.AST, helpers: dict[str, ast.FunctionDef], entered: frozenset[str] = frozenset()
+) -> list[ast.Call]:
+    found: list[ast.Call] = []
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        if isinstance(child, ast.Call):
+            name = _call_name(child)
+            if name.endswith("_repo"):
+                found.append(child)
+            elif isinstance(child.func, ast.Name) and name in helpers and name not in entered:
+                found.extend(_repo_calls_on_loop(helpers[name], helpers, entered | {name}))
+        found.extend(_repo_calls_on_loop(child, helpers, entered))
+    return found
+
+
+def check_async_route_blocking_repo(added: dict[str, list[tuple[int, str]]], sources: dict[str, str]) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, lines in added.items():
+        if not path.startswith("app/") or not path.endswith(".py"):
+            continue
+        tree = _parse(sources.get(path))
+        if tree is None:
+            continue
+        added_linenos = {lineno for lineno, _ in lines}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.AsyncFunctionDef):
+                continue
+            if not any(_route_path(d) is not None for d in node.decorator_list):
+                continue
+            signature_lines = {node.lineno, *(d.lineno for d in node.decorator_list)}
+            if not signature_lines & added_linenos:
+                continue
+            calls = _repo_calls_on_loop(node, _local_helpers(node))
+            if not calls:
+                continue
+            findings.append(
+                Finding(
+                    file=path,
+                    line=node.lineno,
+                    severity=BLOCKING,
+                    rule="New async route → no blocking repository call on the event loop",
+                    message=(
+                        f"`async def {node.name}` calls `{_call_name(calls[0])}()` on the event loop, which "
+                        f"stalls every other request in the process. Declare the route with `def` (FastAPI "
+                        f"runs it in the threadpool), or move the repository work into "
+                        f"`await run_in_threadpool(...)`."
+                    ),
+                    mirror="starlette.concurrency.run_in_threadpool",
+                )
+            )
+    return findings
+
+
 def _route_path(decorator: ast.expr) -> str | None:
     if not isinstance(decorator, ast.Call):
         return None
@@ -1259,6 +1332,18 @@ def _env_name_exists_at(base: str) -> Callable[[str], bool]:
     return exists
 
 
+def check_sharepoint_read_guards(
+    added: dict[str, list[tuple[int, str]]],
+    sources: dict[str, str],
+    numstat: str,
+    sp_models_source: str | None,
+) -> list[Finding]:
+    return [
+        Finding(path, line, BLOCKING, rule, message, mirror)
+        for path, line, rule, message, mirror in check_read_guards(added, sources, numstat, sp_models_source)
+    ]
+
+
 def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Finding]:
     """Run every check against the working tree as of ``base``."""
     changed = [p for p in _git_or_empty("diff", "--name-only", base).splitlines() if p.strip()]
@@ -1279,6 +1364,7 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
         *check_code_comments(added, sources),
         *check_cloud_provider_dependencies(added, sources),
         *check_new_env_reads(added, _env_name_exists_at(base), sources),
+        *check_async_route_blocking_repo(added, sources),
     ]
     if agent_rules_only:
         return sorted(agent_rule_findings, key=lambda f: (order[f.severity], f.file, f.line))
@@ -1314,6 +1400,12 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     findings += check_scope_flags(added, sources)
     findings += check_remote_attach(added)
     findings += check_entity_scoped_authz(added, sources)
+    findings += check_sharepoint_read_guards(
+        added,
+        sources,
+        _git_or_empty("diff", "--numstat", base),
+        _read_or_empty(REPO_ROOT / SP_MODELS_PATH),
+    )
     findings += agent_rule_findings
 
     return sorted(findings, key=lambda f: (order[f.severity], f.file, f.line))

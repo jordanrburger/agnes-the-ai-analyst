@@ -170,14 +170,24 @@ def test_knowledge_missing_and_empty_statements_are_skipped_but_consumed(store):
     assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
 
 
-def test_a_source_gap_becomes_a_memory_proposal(store):
+def test_a_source_gap_becomes_a_memory_proposal_only_when_it_states_a_rule(store):
     signals, proposals, _ = store
+    rule = "Exclude stages matching Closed Lost% when counting won deals, because is_won is set wrongly. " + "x " * 60
     _capture(signals, "c1", [_signal(0, kind="source_gap")])
-    extractor = Scripted(_create())
+    _capture(signals, "c2", [_signal(0, kind="source_gap", statement="The graph holds a duplicate client.")])
+    _capture(signals, "c3", [_signal(0, kind="source_gap", statement="The preview reads the wrong table.")])
+    _capture(signals, "c4", [_signal(0, kind="source_gap", user="u2")])
+    extractor = Scripted(
+        _create(rule), {**_create("Duplicate client."), "statement_kind": "finding"}, {"action": "unusable"}
+    )
     stats = _run(extractor)
-    assert extractor.calls == 1 and stats["created"] == 1
+    assert extractor.calls == 3 and stats["created"] == 1 and stats["held_findings"] == 2
+    assert stats["attached"] == 1
     [proposal] = proposals.list()
-    assert proposals.get(proposal["id"])["evidence"][0]["signal_kind"] == "source_gap"
+    stored = proposals.get(proposal["id"])
+    assert stored["evidence"][0]["signal_kind"] == "source_gap"
+    assert stored["payload"]["statement"].endswith("is set wrongly.")
+    assert _unconsumed(signals) == []
 
 
 def test_an_update_of_an_existing_item_targets_it(store):

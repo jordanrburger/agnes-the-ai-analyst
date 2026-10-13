@@ -9,6 +9,8 @@ import sqlalchemy as sa
 from app.chat.types import Surface
 from src.duckdb_conn import _open_duckdb
 
+pytestmark = pytest.mark.pg_only
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 

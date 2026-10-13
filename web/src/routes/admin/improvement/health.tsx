@@ -51,6 +51,7 @@ function HealthRoute() {
           activeId={String(days)}
           onSelect={(id) =>
             void navigate({
+              resetScroll: false,
               search: { days: Number(id) === DEFAULT_DAYS ? undefined : Number(id) },
             })
           }

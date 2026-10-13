@@ -5,7 +5,19 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci.shard_files import discover, file_weights, main, pack, restrict, weights_for
+from scripts.ci.shard_files import (
+    assign_chunks,
+    chunk_of,
+    discover,
+    file_node_weights,
+    file_weights,
+    main,
+    pack,
+    parse_entry,
+    restrict,
+    split_units,
+    weights_for,
+)
 
 
 def _touch(root: Path, *relative: str) -> None:
@@ -161,3 +173,76 @@ class TestShardFilesOption:
         result = self._collect(tmp_path, "\n", "tests/test_shard_files.py")
         assert result.returncode == 4, result.stdout + result.stderr
         assert "lists no test files" in result.stdout + result.stderr
+
+
+def _heavy_durations() -> dict[str, float]:
+    durations = {f"tests/test_heavy.py::t{i}": 10.0 for i in range(20)}
+    durations.update({f"tests/test_small{i}.py::t": 5.0 for i in range(20)})
+    return durations
+
+
+def _heavy_weights(durations: dict[str, float]) -> dict[str, float]:
+    return file_weights(sorted({k.split("::")[0] for k in durations}), durations)
+
+
+class TestSplitting:
+    def test_a_chunk_line_round_trips_and_a_malformed_one_is_refused(self):
+        assert parse_entry("tests/test_a.py#2/4") == ("tests/test_a.py", 1, 4)
+        assert parse_entry("tests/test_a.py") is None
+        for bad in ("tests/test_a.py#5/4", "tests/test_a.py#0/4"):
+            with pytest.raises(ValueError):
+                parse_entry(bad)
+
+    def test_every_collected_test_runs_in_exactly_one_shard_even_when_durations_miss_it(self):
+        durations = _heavy_durations()
+        collected = [f"tests/test_heavy.py::t{i}" for i in range(20)]
+        collected += [f"tests/test_heavy.py::new{i}[case-{i}]" for i in range(60)]
+        durations.pop("tests/test_heavy.py::t3")
+        shards = pack(split_units(_heavy_weights(durations), durations, 4), 4)
+        entries = [parse_entry(entry) for shard in shards for entry in shard if parse_entry(entry)]
+        assert entries, "the heavy file must be split for this test to mean anything"
+        chunks = entries[0][2]
+        assignment = assign_chunks(file_node_weights("tests/test_heavy.py", durations), chunks)
+        runs: dict[str, int] = {node: 0 for node in collected}
+        for shard in shards:
+            held = {parse_entry(entry)[1] for entry in shard if parse_entry(entry)}
+            for node in collected:
+                runs[node] += chunk_of(node, assignment, chunks) in held
+        assert set(runs.values()) == {1}
+
+    def test_the_cli_lists_every_chunk_once_and_every_light_file_whole(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.chdir(tmp_path)
+        _touch(tmp_path, "tests/test_heavy.py", *(f"tests/test_small{i}.py" for i in range(20)))
+        (tmp_path / "durations.json").write_text(json.dumps(_heavy_durations()))
+        lines = []
+        for group in range(1, 5):
+            assert main(["--splits", "4", "--group", str(group), "--durations", "durations.json", "tests"]) == 0
+            lines += capsys.readouterr().out.split()
+        chunk_entries = [line for line in lines if "#" in line]
+        n = parse_entry(chunk_entries[0])[2]
+        assert sorted(parse_entry(e)[1] for e in chunk_entries) == list(range(n))
+        assert sorted(line for line in lines if "#" not in line) == sorted(f"tests/test_small{i}.py" for i in range(20))
+
+
+class TestShardChunksInPytest:
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def _collect(self, tmp_path, listing: str) -> set[str]:
+        import subprocess
+        import sys
+
+        shard_list = tmp_path / "shard.txt"
+        shard_list.write_text(listing)
+        command = [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"]
+        command += ["-p", "no:randomly", "--shard-files", str(shard_list), "tests/", "--ignore=tests/db_pg"]
+        result = subprocess.run(command, cwd=self.ROOT, capture_output=True, text=True, check=False)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return {line for line in result.stdout.splitlines() if "::" in line}
+
+    def test_the_chunks_of_a_file_partition_its_tests_and_a_shard_runs_the_union_of_its_chunks(self, tmp_path):
+        whole = self._collect(tmp_path, "tests/test_shard_files.py\n")
+        parts = [self._collect(tmp_path, f"tests/test_shard_files.py#{k}/3\n") for k in (1, 2, 3)]
+        assert whole and set().union(*parts) == whole
+        assert sum(len(part) for part in parts) == len(whole)
+        both = self._collect(tmp_path, "tests/test_shard_files.py#1/3\ntests/test_shard_files.py#3/3\n")
+        assert both == parts[0] | parts[2]

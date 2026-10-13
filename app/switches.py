@@ -1268,6 +1268,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="sharepoint_read_model",
+        config_keys=("sharepoint", "read_model"),
+        env_var="",
+        kind="select",
+        options=("collection", "document"),
+        default="collection",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Which access model decides who sees SharePoint content. collection "
+            "(default) = the existing model: a document is visible through the "
+            "collection it was ingested into. document = each document is visible "
+            "according to its own SharePoint permissions. Switching to document is "
+            "refused until every ingested SharePoint item has been classified by "
+            "origin, and needs the Postgres app-state backend."
+        ),
+    ),
+    Switch(
         name="acl_max_stale_hours",
         config_keys=("acl_sync", "max_stale_hours"),
         env_var="AGNES_ACL_MAX_STALE_HOURS",

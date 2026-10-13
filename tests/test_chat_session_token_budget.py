@@ -230,7 +230,7 @@ def test_the_web_client_never_attributes_agnes_sender_limits_to_the_engine():
     assert "compact" not in session.lower() and "context" not in session.lower()
     assert "daily spend cap" in daily and "month" not in daily
     assert "faster" in rate
-    assert engine == "Agnes could not finish that answer. The engine reported: engine turn failed: boom"
+    assert engine.startswith("Agnes could not finish that answer.") and "boom" not in engine
     assert "month" in agent
 
 

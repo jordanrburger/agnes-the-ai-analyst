@@ -357,6 +357,7 @@ def _collections_for_user(conn: duckdb.DuckDBPyConnection | None, *, user: dict[
     from app.auth.access import accessible_collection_ids
     from src.collection_sources import collection_sources
     from src.repositories import corpus_files_repo, file_corpora_repo
+    from src.sharepoint_access.scope import file_count_scope
 
     empty: dict[str, Any] = {"entries": [], "total": 0}
     try:
@@ -374,7 +375,7 @@ def _collections_for_user(conn: duckdb.DuckDBPyConnection | None, *, user: dict[
         return empty
     sources = collection_sources()
     try:
-        counts = corpus_files_repo().count_by_corpus()
+        counts = corpus_files_repo().count_by_corpus(file_count_scope(user, conn, allowed))
     except Exception:  # noqa: BLE001 — a count is decoration here, never a reason to fail
         counts = {}
     items = [

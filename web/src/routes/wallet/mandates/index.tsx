@@ -23,7 +23,8 @@ function WalletMandatesRoute() {
   const client = useMemo(() => mandatesApi(api), [api])
   const fundingUsers = useMemo(() => fundingUsersApi(api), [api])
   const shell = useWalletShell('mandates')
-  const onSearch = (next: MandateSearch) => void navigate({ search: compactMandateSearch(next) })
+  const onSearch = (next: MandateSearch) =>
+    void navigate({ resetScroll: false, search: compactMandateSearch(next) })
 
   return (
     <IndexPage

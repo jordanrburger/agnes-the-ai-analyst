@@ -126,7 +126,13 @@ export {
   type PageHeaderProps,
   type PageHeaderStatus,
 } from './PageHeader'
-export { PanelSteps, type PanelStepsProps } from './PanelSteps'
+export {
+  PanelSteps,
+  PanelStepsIndicator,
+  type PanelStep,
+  type PanelStepsIndicatorProps,
+  type PanelStepsProps,
+} from './PanelSteps'
 export { chatHref, PromptList, type PromptListProps } from './PromptList'
 export { ReadMore, type ReadMoreProps } from './ReadMore'
 export { RelatedList, type RelatedItem, type RelatedListProps } from './RelatedList'

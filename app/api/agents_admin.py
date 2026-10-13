@@ -912,7 +912,7 @@ async def create_agent(
 
 
 @router.get("")
-async def list_agents(
+def list_agents(
     user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
     runnable: bool = Query(
         False,

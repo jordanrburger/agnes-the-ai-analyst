@@ -471,6 +471,27 @@ def test_cli_failing_warning_only_exits_zero(tmp_path: Path, capsys: pytest.Capt
     assert (code, report["errors"], report["warnings"]) == (0, 0, 1)
 
 
+def test_cli_title_file_drops_one_trailing_newline(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    title = "Backlog: issue linter verifies titles, descriptions, labels, readinesses"
+    assert len(title) == 72
+    title_file = _write(tmp_path, "title.txt", title + "\n")
+    argv = _file_args(tmp_path, FEATURE_BODY)
+    argv[argv.index("--title") : argv.index("--title") + 2] = ["--title-file", str(title_file)]
+    code = main(argv)
+    report = json.loads(capsys.readouterr().out)
+    c1 = next(result for result in report["results"] if result["id"] == "C1-title-format")
+    assert (code, c1["verdict"]) == (0, "pass")
+
+
+def test_cli_unreadable_title_file_exits_two(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    argv = _file_args(tmp_path, FEATURE_BODY)
+    argv[argv.index("--title") : argv.index("--title") + 2] = ["--title-file", str(tmp_path / "absent.txt")]
+    with pytest.raises(SystemExit) as excinfo:
+        main(argv)
+    assert excinfo.value.code == 2
+    assert "--title-file cannot be read" in capsys.readouterr().err
+
+
 RESOLUTION = "definitions: {kind_resolution: [{kind: from-issue-type}]}\n"
 MINIMAL_TAIL = "kinds: {bug: {rules: []}}\nreadiness: {r0: a, r1: b, r2: c, r3: d}\n" + RESOLUTION
 
@@ -556,6 +577,8 @@ def test_load_rules_rejects_missing_file(tmp_path: Path) -> None:
         ["--title", "Backlog: x y", "--kind", "feature"],
         ["--issue", "1", "--kind", "bug"],
         ["--issue", "1", "--repo", "not-a-repo"],
+        ["--title", "Backlog: x y", "--title-file", str(RULES_PATH), "--body-file", str(RULES_PATH), "--kind", "bug"],
+        ["--issue", "1", "--title-file", str(RULES_PATH)],
     ],
 )
 def test_cli_usage_errors_exit_two(argv: list[str]) -> None:

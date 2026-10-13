@@ -600,7 +600,7 @@ async def list_semantic_models(
 
 
 @router.get("/api/admin/semantic-coverage")
-async def get_semantic_coverage(user: dict = Depends(require_admin)):
+def get_semantic_coverage(user: dict = Depends(require_admin)):
     """Registered tables with NO valid semantic model describing them.
 
     Source-agnostic — unlike ``GET /api/admin/semantic-layer/coverage``

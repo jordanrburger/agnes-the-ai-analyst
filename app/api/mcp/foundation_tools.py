@@ -1335,6 +1335,12 @@ def _graph_caller(headers_fn: Callable[[], dict[str, str]]) -> Any:
     return caller
 
 
+def _graph_scope(headers_fn: Callable[[], dict[str, str]]) -> Any:
+    from src.sharepoint_access.scope import read_scope_for_request
+
+    return read_scope_for_request(_graph_caller(headers_fn))
+
+
 #: The fact-graph query tools — every one of them 404s (``facts_disabled``)
 #: while the ``facts`` feature switch is off, so ``tools/list`` must not offer
 #: them then: each tool's own description tells the agent to reach for it
@@ -3880,11 +3886,11 @@ def register_foundation_tools(
         from src.repositories.graph_pg import GraphQueryTimeout
 
         require_graph_enabled()
-        caller = _graph_caller(headers_fn)
+        scope = _graph_scope(headers_fn)
         try:
             return await asyncio.to_thread(
                 graph_repo().search,
-                caller,
+                scope,
                 type=type,
                 filters=filters or {},
                 q=q,
@@ -3923,9 +3929,9 @@ def register_foundation_tools(
         from src.repositories import graph_repo
 
         require_graph_enabled()
-        caller = _graph_caller(headers_fn)
-        counts = await asyncio.to_thread(graph_repo().count_visible_nodes_by_type, caller)
-        edge_counts = await asyncio.to_thread(graph_repo().count_visible_edges_by_type, caller)
+        scope = _graph_scope(headers_fn)
+        counts = await asyncio.to_thread(graph_repo().count_visible_nodes_by_type, scope)
+        edge_counts = await asyncio.to_thread(graph_repo().count_visible_edges_by_type, scope)
         return {
             "types": [{"type": t, "count": n} for t, n in counts.items()],
             "total": sum(counts.values()),
@@ -3961,11 +3967,11 @@ def register_foundation_tools(
         from src.repositories import graph_repo
 
         require_graph_enabled()
-        caller = _graph_caller(headers_fn)
+        scope = _graph_scope(headers_fn)
         wanted = list(types) if types else list(DEFAULT_FACET_TYPES)
         return {
             "facets": await asyncio.to_thread(
-                graph_repo().facet_values, caller, types=wanted, limit_per_type=limit_per_type
+                graph_repo().facet_values, scope, types=wanted, limit_per_type=limit_per_type
             )
         }
 
@@ -4030,11 +4036,11 @@ def register_foundation_tools(
         from src.repositories.graph_pg import SubjectNotFound
 
         require_graph_enabled()
-        caller = _graph_caller(headers_fn)
+        scope = _graph_scope(headers_fn)
         try:
             result = await asyncio.to_thread(
                 graph_repo().neighbors,
-                caller,
+                scope,
                 subject_id,
                 edge_types=edge_types,
                 depth=depth,
@@ -4128,10 +4134,10 @@ def register_foundation_tools(
         from src.repositories import graph_repo
 
         require_graph_enabled()
-        caller = _graph_caller(headers_fn)
+        scope = _graph_scope(headers_fn)
         result = await asyncio.to_thread(
             graph_repo().edges,
-            caller,
+            scope,
             edge_type=edge_type,
             src_type=src_type,
             dst_type=dst_type,
@@ -4188,9 +4194,9 @@ def register_foundation_tools(
         from src.repositories.graph_pg import SubjectNotFound
 
         require_graph_enabled()
-        caller = _graph_caller(headers_fn)
+        scope = _graph_scope(headers_fn)
         try:
-            result = await asyncio.to_thread(graph_repo().claims, caller, subject_id, limit=limit)
+            result = await asyncio.to_thread(graph_repo().claims, scope, subject_id, limit=limit)
         except SubjectNotFound:
             raise ValueError(_GRAPH_NOT_FOUND_HINT.format(subject_id=subject_id)) from None
         return compact_listing(

@@ -2330,6 +2330,10 @@ function _fetchSharepointGraphCounts() {
       .then((counts) => {
         const v = cell.querySelector(".ds-pipe__v");
         if (!v) return;
+        if (counts.facts == null) {
+          v.textContent = "unavailable";
+          return;
+        }
         const facts = counts.facts || 0;
         const edges = counts.edges || 0;
         v.style.color = "";

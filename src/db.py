@@ -3517,7 +3517,7 @@ def _open_private_reader(db_path: Path) -> duckdb.DuckDBPyConnection:
     return conn
 
 
-def get_analytics_db_readonly() -> duckdb.DuckDBPyConnection:
+def get_analytics_db_readonly(*, attach_remote: bool = True) -> duckdb.DuckDBPyConnection:
     """Read-only connection to analytics DB. Blocks writes and external access.
 
     ATTACHes extract.duckdb files so views that reference them work.
@@ -3619,11 +3619,8 @@ def get_analytics_db_readonly() -> duckdb.DuckDBPyConnection:
     snapshot_local_views(conn)
     # Re-attach remote extensions so BigQuery / other remote views resolve.
     bigquery_posture = _bigquery_read_posture() if (extracts_dir / "bigquery").is_dir() else None
-    _reattach_remote_extensions(
-        conn,
-        extracts_dir,
-        service_bigquery=None if bigquery_posture is None else bigquery_posture.service_attach,
-    )
+    if attach_remote:
+        _attach_remote_catalogs(conn, extracts_dir, bigquery_posture)
     # Access-policy scalar functions (`agnes_hmac`). THE choke point: every
     # surface that can execute a policy body against the analytics catalog —
     # /api/query, /api/mcp/query-table, GET /api/me/effective-access, the
@@ -3639,6 +3636,20 @@ def get_analytics_db_readonly() -> duckdb.DuckDBPyConnection:
     from src.source_access.read_guard import guard_reader
 
     return guard_reader(reader, bigquery_posture.protection)
+
+
+def _attach_remote_catalogs(conn, extracts_dir: Path, bigquery_posture) -> None:
+    _reattach_remote_extensions(
+        conn,
+        extracts_dir,
+        service_bigquery=None if bigquery_posture is None else bigquery_posture.service_attach,
+    )
+
+
+def attach_remote_catalogs(conn) -> None:
+    extracts_dir = _get_data_dir() / "extracts"
+    bigquery_posture = _bigquery_read_posture() if (extracts_dir / "bigquery").is_dir() else None
+    _attach_remote_catalogs(conn, extracts_dir, bigquery_posture)
 
 
 _V1_TO_V2_MIGRATIONS = [

@@ -1061,13 +1061,23 @@ def _parse_fields(parser: argparse.ArgumentParser, values: Sequence[str]) -> dic
     return fields
 
 
+def _read_title_file(parser: argparse.ArgumentParser, value: str) -> str:
+    path = Path(value)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        parser.error(f"--title-file cannot be read: {path} ({exc.__class__.__name__})")
+    return text.removesuffix("\n")
+
+
 def issue_from_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Issue:
     body_path = Path(args.body_file)
     if not body_path.is_file():
         parser.error(f"--body-file not found: {body_path}")
+    title = args.title if args.title is not None else _read_title_file(parser, args.title_file)
     issue_type = args.type or (args.kind.capitalize() if args.kind in TYPED_KINDS else None)
     return Issue(
-        title=args.title,
+        title=title,
         body=body_path.read_text(encoding="utf-8"),
         issue_type=issue_type,
         labels=_split_list(args.labels),
@@ -1090,6 +1100,7 @@ def build_parser() -> argparse.ArgumentParser:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--issue", type=int, help="Issue number to fetch with gh (read-only).")
     source.add_argument("--title", help="Issue title (file input).")
+    source.add_argument("--title-file", help="File holding the issue title, one trailing newline dropped (file input).")
     parser.add_argument("--repo", help="owner/name for --issue; defaults to the repository gh resolves here.")
     parser.add_argument("--body-file", help="File holding the issue body (file input).")
     parser.add_argument("--kind", choices=KINDS, help="Kind of the issue (file input).")
@@ -1123,7 +1134,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.repo is not None:
             parser.error("--repo applies only to --issue")
         if args.body_file is None or args.kind is None:
-            parser.error("file input needs --title, --body-file and --kind")
+            parser.error("file input needs --title or --title-file, --body-file and --kind")
         if args.sub_issues < 0:
             parser.error("--sub-issues must not be negative")
 

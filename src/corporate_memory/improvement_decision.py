@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -15,17 +16,24 @@ from src.anonymization import redact_contact_details
 from src.corporate_memory.improvement_prompt import (
     DECISION_ACTIONS,
     DECISION_SCHEMA,
+    MAX_STATEMENT_WORDS,
+    STATEMENT_FINDING,
+    STATEMENT_KINDS,
+    STATEMENT_RULE,
     build_decision_prompt,
     collapse,
     system_prompt,
 )
 from src.corporate_memory.retrieval import Candidate
+from src.corporate_memory.source_gaps import SOURCE_GAP
 from src.observability.llm_context import llm_context
 
 MAX_DECISION_TOKENS = 700
 MAX_TITLE_CHARS = 120
 MAX_STATEMENT_CHARS = 1000
 _ITEM_ACTIONS = frozenset({"update", "retire", "resolve_conflict"})
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+MAX_STATEMENT_SENTENCES = 2
 _ID_KIND_PREFIXES = ("item ", "proposal ")
 ACCOUNT_LEVEL_LLM_ERRORS = (LLMAuthError, LLMQuotaExhaustedError, LLMModelNotFoundError)
 PER_CALL_LLM_ERRORS = (LLMFormatError, LLMRefusalError)
@@ -41,6 +49,7 @@ class Decision:
     domain_ids: tuple[str, ...]
     reason: str
     fallback: bool
+    statement_kind: str = STATEMENT_RULE
 
 
 def _shown_id(value: Any) -> str:
@@ -55,16 +64,33 @@ def _ids(value: Any) -> list[str]:
     return [_shown_id(entry) for entry in value] if isinstance(value, list) else []
 
 
+def within_ceiling(text: str) -> str:
+    kept: list[str] = []
+    for sentence in _SENTENCE_END.split(text)[:MAX_STATEMENT_SENTENCES]:
+        if len(" ".join([*kept, sentence]).split()) > MAX_STATEMENT_WORDS:
+            break
+        kept.append(sentence)
+    if kept:
+        return " ".join(kept)
+    words = text.split()
+    return " ".join(words[:MAX_STATEMENT_WORDS]) + ("…" if len(words) > MAX_STATEMENT_WORDS else "")
+
+
+def _statement(value: Any) -> str:
+    return within_ceiling(redact_contact_details(collapse(value, MAX_STATEMENT_CHARS)))
+
+
 def fallback_decision(signal: dict, reason: str) -> Decision:
     return Decision(
         action="create",
         target_id=None,
         conflict_item_ids=(),
         title=redact_contact_details(collapse(signal.get("subject"), MAX_TITLE_CHARS)),
-        statement=redact_contact_details(collapse(signal.get("statement"), MAX_STATEMENT_CHARS)),
+        statement=_statement(signal.get("statement")),
         domain_ids=(),
         reason=reason,
         fallback=True,
+        statement_kind=STATEMENT_FINDING if signal.get("signal_kind") == SOURCE_GAP else STATEMENT_RULE,
     )
 
 
@@ -89,9 +115,10 @@ def parse_decision(
     conflicts = tuple(dict.fromkeys(i for i in named if i in items))
     if action != "resolve_conflict":
         conflicts = ()
-    statement = redact_contact_details(collapse(payload.get("statement"), MAX_STATEMENT_CHARS))
+    statement = _statement(payload.get("statement"))
     if action in ("create", "update", "resolve_conflict") and not statement:
-        statement = redact_contact_details(collapse(signal.get("statement"), MAX_STATEMENT_CHARS))
+        statement = _statement(signal.get("statement"))
+    statement_kind = payload.get("statement_kind")
     domains = tuple(dict.fromkeys(d for d in _ids(payload.get("domain_ids")) if d in known_domain_ids))
     if not domains and target in items:
         domains = items[target].domain_ids
@@ -106,6 +133,7 @@ def parse_decision(
         domain_ids=domains,
         reason=redact_contact_details(collapse(payload.get("reason"), 500)),
         fallback=False,
+        statement_kind=statement_kind if statement_kind in STATEMENT_KINDS else STATEMENT_RULE,
     )
 
 

@@ -138,12 +138,13 @@ client-side — there is no separate web-only endpoint.
 **A closed report takes no more replies.** When the support tracker closes
 a report for good (it pushes `replies_closed`, see
 [`api-reference.md`](api-reference.md) under `/api/support/changes`), the
-report stays **Resolved** and its reply box is replaced by "This report is
-closed. If you still need help, report a new problem.", where "report a new
-problem" closes the report's panel and opens the same **Report a problem**
-dialog as everywhere else, with nothing prefilled. The admin's report panel
-shows "This report is closed in the support tracker, so replies are turned
-off." instead. The API refuses a comment or a comment upload on such a report
+report stays **Resolved**, its panel's badge row adds **Replies closed**, and
+its reply box is replaced by an info alert: "This report is closed. If you
+still need help, report a new problem.", with a **Report a new problem**
+button under it that closes the report's panel and opens the same **Report a
+problem** dialog as everywhere else, with nothing prefilled. The admin's
+report panel shows the same badge and an alert reading "This report is closed
+in the support tracker, so replies are turned off." instead, with no button. The API refuses a comment or a comment upload on such a report
 with `409 replies_closed`, for the reporter and for an admin, so `agnes issue
 comment`, `agnes admin issue reply` and the MCP comment tools say the same; a
 panel that meets the refusal shows it and swaps the reply box for the notice.
