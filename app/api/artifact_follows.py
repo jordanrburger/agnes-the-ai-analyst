@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -282,6 +282,48 @@ class BatchItem(BaseModel):
     run_id: str | None = None
 
 
+class DigestItemOut(BaseModel):
+    id: str
+    event_id: str | None = None
+    summary: str
+    created_at: datetime
+    artifact_id: str
+    artifact_title: str | None = None
+    artifact_url: str | None = None
+
+
+class SkippedEventOut(BaseModel):
+    event_id: str
+    kind: str | None = None
+    created_at: datetime | None = None
+    reported: bool
+    artifact_id: str
+    artifact_title: str | None = None
+    artifact_url: str | None = None
+
+
+class DigestOut(BaseModel):
+    id: str
+    local_date: date
+    timezone: str
+    state: str
+    created_at: datetime
+    delivered_at: datetime | None = None
+    items: list[DigestItemOut]
+    skipped: list[SkippedEventOut]
+    unavailable_count: int = Field(description="Entries you can no longer see, shown only as a count.")
+
+
+class MissedCreate(BaseModel):
+    event_id: str = Field(max_length=200, description="The id of a change your agent judged unimportant.")
+
+
+class MissedOut(BaseModel):
+    event_id: str
+    reported_at: datetime
+    already_reported: bool
+
+
 class PersonalAgentStatus(BaseModel):
     provisioned: bool
     agent_id: str | None = None
@@ -291,6 +333,8 @@ class PersonalAgentStatus(BaseModel):
     spend: SpendState
     rules: list[RuleItem]
     batches: list[BatchItem]
+    pending_digest_items: int = Field(description="Parked items waiting for the next digest.")
+    missed_reports: int = Field(description="Changes you reported as missed.")
 
 
 def _rule_out(row: dict) -> dict:
@@ -334,7 +378,11 @@ BATCHES_SHOWN = 10
 def get_personal_agent(user: dict = Depends(_person)) -> dict:
     """Your personal artifact agent: whether it wakes, this month's spend, your standing rules and its latest wakes."""
     from src.personal_agent import spend
-    from src.repositories import personal_agent_batches_repo, personal_agents_repo
+    from src.repositories import (
+        personal_agent_batches_repo,
+        personal_agent_digests_repo,
+        personal_agents_repo,
+    )
 
     user_id = human_id(user)
     binding = personal_agents_repo().get(user_id)
@@ -348,7 +396,48 @@ def get_personal_agent(user: dict = Depends(_person)) -> dict:
         "spend": spend.month_state(user_id),
         "rules": _listed_rules(user_id),
         "batches": [_batch_out(row) for row in personal_agent_batches_repo().recent_for_user(user_id, BATCHES_SHOWN)],
+        "pending_digest_items": personal_agent_digests_repo().pending_item_count(user_id),
+        "missed_reports": personal_agent_digests_repo().missed_count(user_id),
     }
+
+
+@router.get("/api/me/personal-agent/digests", response_model=list[DigestOut])
+def list_digests(
+    limit: int = Query(7, ge=1, le=30, description="How many of the latest digests to return."),
+    user: dict = Depends(_person),
+) -> list[dict]:
+    """Your latest daily digests. Access is rechecked on every read; an entry you can no longer see is only counted."""
+    from src.personal_agent import digest
+
+    return digest.render_recent({**user, "id": human_id(user)}, limit)
+
+
+@router.get("/api/me/personal-agent/digests/{digest_id}", response_model=DigestOut)
+def get_digest(digest_id: str, user: dict = Depends(_person)) -> dict:
+    """One daily digest of your personal agent, with access rechecked now."""
+    from src.personal_agent import digest
+
+    view = digest.render(digest_id, {**user, "id": human_id(user)})
+    if view is None:
+        raise HTTPException(status_code=404, detail={"error": "digest_not_found"})
+    return view
+
+
+@router.post("/api/me/personal-agent/missed", status_code=201, response_model=MissedOut)
+def report_missed(body: MissedCreate, user: dict = Depends(_person)) -> dict:
+    """Tell your personal agent it should have told you about a change it judged unimportant. Only for changes it judged for you."""
+    from src.personal_agent import digest
+
+    row = digest.report_missed(human_id(user), body.event_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error": "event_not_found"})
+    log_safe(
+        user_id=human_id(user),
+        action="personal_agent.missed.report",
+        resource=body.event_id,
+        params={"already_reported": not row["created"]},
+    )
+    return {"event_id": row["event_id"], "reported_at": row["created_at"], "already_reported": not row["created"]}
 
 
 def _listed_rules(user_id: str) -> list[dict]:

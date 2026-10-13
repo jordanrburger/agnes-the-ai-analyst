@@ -20372,6 +20372,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/personal-agent/digests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Digests
+         * @description Your latest daily digests. Access is rechecked on every read; an entry you can no longer see is only counted.
+         */
+        get: operations["list_digests_api_me_personal_agent_digests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/personal-agent/digests/{digest_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Digest
+         * @description One daily digest of your personal agent, with access rechecked now.
+         */
+        get: operations["get_digest_api_me_personal_agent_digests__digest_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/personal-agent/missed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Missed
+         * @description Tell your personal agent it should have told you about a change it judged unimportant. Only for changes it judged for you.
+         */
+        post: operations["report_missed_api_me_personal_agent_missed_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/personal-agent/rules": {
         parameters: {
             query?: never;
@@ -38336,6 +38396,56 @@ export interface components {
              */
             confirm_detach: boolean;
         };
+        /** DigestItemOut */
+        DigestItemOut: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Artifact Title */
+            artifact_title?: string | null;
+            /** Artifact Url */
+            artifact_url?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Event Id */
+            event_id?: string | null;
+            /** Id */
+            id: string;
+            /** Summary */
+            summary: string;
+        };
+        /** DigestOut */
+        DigestOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Delivered At */
+            delivered_at?: string | null;
+            /** Id */
+            id: string;
+            /** Items */
+            items: components["schemas"]["DigestItemOut"][];
+            /**
+             * Local Date
+             * Format: date
+             */
+            local_date: string;
+            /** Skipped */
+            skipped: components["schemas"]["SkippedEventOut"][];
+            /** State */
+            state: string;
+            /** Timezone */
+            timezone: string;
+            /**
+             * Unavailable Count
+             * @description Entries you can no longer see, shown only as a count.
+             */
+            unavailable_count: number;
+        };
         /**
          * DisablePluginRequest
          * @description Optional body of the disable endpoint.
@@ -43624,6 +43734,26 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** MissedCreate */
+        MissedCreate: {
+            /**
+             * Event Id
+             * @description The id of a change your agent judged unimportant.
+             */
+            event_id: string;
+        };
+        /** MissedOut */
+        MissedOut: {
+            /** Already Reported */
+            already_reported: boolean;
+            /** Event Id */
+            event_id: string;
+            /**
+             * Reported At
+             * Format: date-time
+             */
+            reported_at: string;
+        };
         /**
          * ModerationVerificationRequestItem
          * @description One store entity whose author requested an organization verification
@@ -44903,8 +45033,18 @@ export interface components {
              * @default 0
              */
             checkpoint_position: number;
+            /**
+             * Missed Reports
+             * @description Changes you reported as missed.
+             */
+            missed_reports: number;
             /** Pause Reason */
             pause_reason?: string | null;
+            /**
+             * Pending Digest Items
+             * @description Parked items waiting for the next digest.
+             */
+            pending_digest_items: number;
             /** Provisioned */
             provisioned: boolean;
             /** Rules */
@@ -48818,6 +48958,23 @@ export interface components {
         SkillsResponse: {
             /** Skills */
             skills: components["schemas"]["SkillEntry"][];
+        };
+        /** SkippedEventOut */
+        SkippedEventOut: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Artifact Title */
+            artifact_title?: string | null;
+            /** Artifact Url */
+            artifact_url?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Event Id */
+            event_id: string;
+            /** Kind */
+            kind?: string | null;
+            /** Reported */
+            reported: boolean;
         };
         /** SlackSecretBody */
         SlackSecretBody: {
@@ -91889,6 +92046,150 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PersonalAgentStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_digests_api_me_personal_agent_digests_get: {
+        parameters: {
+            query?: {
+                /** @description How many of the latest digests to return. */
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DigestOut"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_digest_api_me_personal_agent_digests__digest_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                digest_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DigestOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_missed_api_me_personal_agent_missed_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MissedCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MissedOut"];
                 };
             };
             /** @description Not authenticated */

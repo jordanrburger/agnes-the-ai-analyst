@@ -37,6 +37,8 @@ def runs(as_json: bool = typer.Option(False, "--json")):
     state = f"paused ({body['pause_reason']})" if body.get("pause_reason") else "waking on your events"
     typer.echo(f"agent: {state}")
     typer.echo(f"spend {spend['period']}: ${spend['settled_usd']:.4f} of ${spend['cap_usd']:.2f}")
+    typer.echo(f"parked for the next digest: {body.get('pending_digest_items', 0)}")
+    typer.echo(f"changes you reported as missed: {body.get('missed_reports', 0)}")
     for batch in body.get("batches") or []:
         reason = f", {batch['defer_reason']}" if batch.get("defer_reason") else ""
         typer.echo(f"{batch['created_at']} {batch['state']}{reason}: {_dispositions(batch['dispositions'])}")
@@ -92,6 +94,62 @@ def reject(rule_id: str = typer.Argument(..., help="Id of the proposed rule or r
     if resp.status_code != 204:
         _fail(resp)
     typer.echo("proposal rejected")
+
+
+def _digest_lines(digest: dict) -> None:
+    typer.echo(f"{digest['local_date']} {digest['id']} ({digest['state']})")
+    for item in digest.get("items") or []:
+        where = item.get("artifact_title") or item["artifact_id"]
+        typer.echo(f"  parked: {where}: {item['summary']}")
+    for event in digest.get("skipped") or []:
+        flag = " [reported]" if event.get("reported") else ""
+        where = event.get("artifact_title") or event["artifact_id"]
+        typer.echo(f"  skipped: {event['event_id']} {event.get('kind') or ''} on {where}{flag}")
+    if digest.get("unavailable_count"):
+        typer.echo(f"  {digest['unavailable_count']} no longer available")
+
+
+@personal_agent_app.command("digests")
+def digests(
+    digest_id: str | None = typer.Argument(None, metavar="[ID]", help="One digest; omit for the latest"),
+    limit: int = typer.Option(7, "--limit", help="How many of the latest digests, 1 to 30"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show your agent's daily digests: what it parked and the changes it judged unimportant, with access rechecked now. Server-only: digests are server app-state, so there is no --scope."""
+    resp = (
+        api_get(f"/api/me/personal-agent/digests/{digest_id}")
+        if digest_id
+        else api_get("/api/me/personal-agent/digests", params={"limit": limit})
+    )
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    shown = [body] if digest_id else body
+    if not shown:
+        typer.echo("No digests yet. One arrives each day your agent has something to report.")
+    for digest in shown:
+        _digest_lines(digest)
+    typer.echo("source: server")
+
+
+@personal_agent_app.command("missed")
+def missed(
+    event_id: str = typer.Argument(..., metavar="EVENT_ID", help="The event_id of a skipped entry in a digest"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Tell your agent a change it judged unimportant was one you wanted to hear about. Only for changes it judged for you; see `agnes personal-agent digests`."""
+    resp = api_post("/api/me/personal-agent/missed", json={"event_id": event_id})
+    if resp.status_code != 201:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    state = "already reported" if body.get("already_reported") else "reported"
+    typer.echo(f"{state}: {body['event_id']}")
 
 
 __all__ = ["personal_agent_app"]

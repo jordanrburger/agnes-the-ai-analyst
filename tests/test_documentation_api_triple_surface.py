@@ -539,6 +539,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/me/personal-agent/settings": ("artifact follow settings", "personal_agent_settings"),
     "/api/me/personal-agent": ("personal-agent runs", "personal_agent_status"),
     "/api/me/personal-agent/rules": ("personal-agent rules", "personal_agent_rules"),
+    "/api/me/personal-agent/digests": ("personal-agent digests", "personal_agent_digests"),
+    "/api/me/personal-agent/digests/{digest_id}": ("personal-agent digests", "personal_agent_digests"),
+    "/api/me/personal-agent/missed": ("personal-agent missed", "personal_agent_report_missed"),
     # Artifacts GC (Task 8, spec §6, §18) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
     # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
     "/api/admin/artifacts/gc": ("admin artifacts gc", "admin_artifacts_gc"),

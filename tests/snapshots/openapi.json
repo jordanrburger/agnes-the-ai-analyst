@@ -24947,6 +24947,137 @@
         "title": "DetachRequest",
         "type": "object"
       },
+      "DigestItemOut": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Title"
+          },
+          "artifact_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Url"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "summary",
+          "created_at",
+          "artifact_id"
+        ],
+        "title": "DigestItemOut",
+        "type": "object"
+      },
+      "DigestOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "delivered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DigestItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "local_date": {
+            "format": "date",
+            "title": "Local Date",
+            "type": "string"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedEventOut"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "unavailable_count": {
+            "description": "Entries you can no longer see, shown only as a count.",
+            "title": "Unavailable Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "local_date",
+          "timezone",
+          "state",
+          "created_at",
+          "items",
+          "skipped",
+          "unavailable_count"
+        ],
+        "title": "DigestOut",
+        "type": "object"
+      },
       "DisablePluginRequest": {
         "description": "Optional body of the disable endpoint.\n\n``revoke_grants=True`` turns the disable into a one-action retirement:\nevery ``marketplace_plugin`` grant on the plugin is deleted in the same\ncall. Without it (or with no body at all \u2014 the pre-existing call shape)\ngrants are left intact, so a later re-enable restores the plugin for the\nsame groups.",
         "properties": {
@@ -39987,6 +40118,45 @@
         "title": "MigrateResponse",
         "type": "object"
       },
+      "MissedCreate": {
+        "properties": {
+          "event_id": {
+            "description": "The id of a change your agent judged unimportant.",
+            "maxLength": 200,
+            "title": "Event Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id"
+        ],
+        "title": "MissedCreate",
+        "type": "object"
+      },
+      "MissedOut": {
+        "properties": {
+          "already_reported": {
+            "title": "Already Reported",
+            "type": "boolean"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "reported_at": {
+            "format": "date-time",
+            "title": "Reported At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "reported_at",
+          "already_reported"
+        ],
+        "title": "MissedOut",
+        "type": "object"
+      },
       "ModerationVerificationRequestItem": {
         "description": "One store entity whose author requested an organization verification\nreview \u2014 the ``/admin/store`` moderation hub's \"Verification requests\"\nrow. ``title`` falls back to ``name`` in the caller the same way the\nJinja twin's ``e.title or e.name`` does.",
         "properties": {
@@ -43718,6 +43888,11 @@
             "title": "Checkpoint Position",
             "type": "integer"
           },
+          "missed_reports": {
+            "description": "Changes you reported as missed.",
+            "title": "Missed Reports",
+            "type": "integer"
+          },
           "pause_reason": {
             "anyOf": [
               {
@@ -43728,6 +43903,11 @@
               }
             ],
             "title": "Pause Reason"
+          },
+          "pending_digest_items": {
+            "description": "Parked items waiting for the next digest.",
+            "title": "Pending Digest Items",
+            "type": "integer"
           },
           "provisioned": {
             "title": "Provisioned",
@@ -43759,7 +43939,9 @@
           "provisioned",
           "spend",
           "rules",
-          "batches"
+          "batches",
+          "pending_digest_items",
+          "missed_reports"
         ],
         "title": "PersonalAgentStatus",
         "type": "object"
@@ -54911,6 +55093,74 @@
           "skills"
         ],
         "title": "SkillsResponse",
+        "type": "object"
+      },
+      "SkippedEventOut": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Title"
+          },
+          "artifact_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Url"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "reported": {
+            "title": "Reported",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "event_id",
+          "reported",
+          "artifact_id"
+        ],
+        "title": "SkippedEventOut",
         "type": "object"
       },
       "SlackSecretBody": {
@@ -125105,6 +125355,211 @@
           }
         },
         "summary": "Get Personal Agent",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/personal-agent/digests": {
+      "get": {
+        "description": "Your latest daily digests. Access is rechecked on every read; an entry you can no longer see is only counted.",
+        "operationId": "list_digests_api_me_personal_agent_digests_get",
+        "parameters": [
+          {
+            "description": "How many of the latest digests to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "description": "How many of the latest digests to return.",
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DigestOut"
+                  },
+                  "title": "Response List Digests Api Me Personal Agent Digests Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Digests",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/personal-agent/digests/{digest_id}": {
+      "get": {
+        "description": "One daily digest of your personal agent, with access rechecked now.",
+        "operationId": "get_digest_api_me_personal_agent_digests__digest_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "digest_id",
+            "required": true,
+            "schema": {
+              "title": "Digest Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DigestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Digest",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/me/personal-agent/missed": {
+      "post": {
+        "description": "Tell your personal agent it should have told you about a change it judged unimportant. Only for changes it judged for you.",
+        "operationId": "report_missed_api_me_personal_agent_missed_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MissedCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Missed",
         "tags": [
           "artifacts"
         ]

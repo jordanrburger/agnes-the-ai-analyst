@@ -19,6 +19,7 @@ _OFF_GET_ROUTES = (
     "/api/me/personal-agent/settings",
     "/api/me/personal-agent",
     "/api/me/personal-agent/rules",
+    "/api/me/personal-agent/digests",
     "/api/design-systems",
     "/api/design-systems/some-ref",
 )

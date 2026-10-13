@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+import sqlalchemy as sa
 
 from tests.db_pg._personal_agent_wake_util import (
     PERSON,
@@ -109,3 +110,92 @@ def test_digest_claims_items_and_dispositions_once(world, pg_engine, monkeypatch
 
     next_day = digest.claim_digest(PERSON, date(2027, 1, 6), "UTC", "e", now=cutoff + timedelta(days=1))
     assert next_day["digest"]["state"] == "empty"
+
+
+def _claimed_digest(world, pg_engine, monkeypatch):
+    from src.personal_agent import digest
+
+    parked = _produce(world, pg_engine, monkeypatch)
+    result = digest.claim_digest(PERSON, date(2027, 1, 5), "UTC", "tok", now=datetime.now(UTC) + timedelta(minutes=1))
+    return parked, result["digest"]["id"]
+
+
+def _person():
+    from src.repositories import users_repo
+
+    return users_repo().get_by_id(PERSON)
+
+
+def test_digest_drops_revoked_items_on_read(world, pg_engine, monkeypatch):
+    from src.personal_agent import digest
+    from tests.db_pg._personal_agent_wake_util import narrow
+
+    parked, digest_id = _claimed_digest(world, pg_engine, monkeypatch)
+    before = digest.render(digest_id, _person())
+    assert [item["summary"] for item in before["items"]] == ["Pricing table moved"]
+    assert before["unavailable_count"] == 0
+
+    narrow(pg_engine, parked["id"])
+    after = digest.render(digest_id, _person())
+
+    assert after["items"] == []
+    assert after["unavailable_count"] >= 1
+    assert after["id"] == digest_id
+
+
+def test_digest_retry_delivers_once(world, pg_engine, monkeypatch):
+    from app import notifications
+    from app.worker.registry import ClaimContext
+    from src.personal_agent import delivery, digest
+
+    live = []
+    monkeypatch.setattr(notifications, "publish_notification", lambda user, payload, **kw: live.append(payload))
+    _produce(world, pg_engine, monkeypatch)
+    payload = {"user_id": PERSON, "local_date": "2027-01-05", "timezone": "UTC"}
+
+    first = digest.run_digest_job(payload, ClaimContext("job_1", "lease_1"))
+    retry = digest.run_digest_job(payload, ClaimContext("job_1", "lease_2"))
+
+    assert (first["created"], retry["created"]) == (True, False)
+    assert first["digest"] == retry["digest"]
+    outbox = rows(pg_engine, "SELECT * FROM personal_agent_outbox WHERE digest_id IS NOT NULL")
+    assert len(outbox) == 1
+    assert delivery.deliver(outbox[0]["id"]) == {"delivered": outbox[0]["id"]}
+    assert delivery.deliver(outbox[0]["id"]) == {"skipped": "not_pending"}
+
+    assert len(rows(pg_engine, "SELECT * FROM notifications WHERE kind = 'personal_agent_message'")) == 1
+    assert len(live) == 1
+    assert rows(pg_engine, "SELECT state FROM personal_agent_digest_items")[0]["state"] == "delivered"
+    assert rows(pg_engine, "SELECT state FROM personal_agent_digests")[0]["state"] == "delivered"
+
+
+def test_inbox_uncertain_is_reconciled_by_event_key(world, pg_engine, monkeypatch):
+    from app import notifications
+    from src.personal_agent import delivery
+
+    live = []
+    monkeypatch.setattr(notifications, "publish_notification", lambda user, payload, **kw: live.append(payload))
+    pub = make_artifact(world)
+    event_id = share_event(pg_engine, pub["id"])
+    batch = claim_batch()
+    install_client(
+        monkeypatch,
+        [
+            reply(tool("message_owner", "t1", artifact_id=pub["id"], event_ids=[event_id], text="Shared")),
+            reply(text("ok")),
+        ],
+    )
+    run(batch)
+    outbox = rows(pg_engine, "SELECT * FROM personal_agent_outbox")[0]
+
+    assert delivery._store_inbox(outbox) is True
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE personal_agent_outbox SET inbox_state = 'uncertain' WHERE id = :id"), {"id": outbox["id"]}
+        )
+
+    assert delivery.deliver(outbox["id"]) == {"delivered": outbox["id"]}
+
+    assert len(rows(pg_engine, "SELECT * FROM notifications WHERE kind = 'personal_agent_message'")) == 1
+    assert rows(pg_engine, "SELECT inbox_state FROM personal_agent_outbox")[0]["inbox_state"] == "sent"
+    assert live == []
