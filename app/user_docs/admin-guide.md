@@ -537,8 +537,13 @@ connection's permission status shows the path sets of the last full refresh
 and how long they took. A folder that newly stops inheriting is found either
 by that refresh or by the background re-walk, whichever finishes first; when
 the documents you serve sit in more than about 9,000 folders at the default
-rate, the re-walk (about 45 minutes per million items) is the faster one. This
-is the limit of read-only consent to SharePoint. A change of the content
+rate, the re-walk (about 45 minutes per million items) is the faster one, and
+{{ brand }} then leaves those folders to the re-walk. For example, a library of
+about a million items whose 330,000 served documents sit in 66,000 folders
+gets a change on an already known permission root within the notification time
+plus about 2 minutes, and a folder that newly stops inheriting within the
+re-walk, about 45 minutes. This is the limit of read-only consent to
+SharePoint. A change of the content
 itself (an edit, a new document, a document moved out of every scoped folder)
 waits until `extraction.webhook_min_interval_s` (default 300 seconds) has
 passed since the previous content read, so it arrives within that interval

@@ -529,9 +529,13 @@ alias that only one deleted file carried disappears while its entity stays throu
    10 s (mirror-a: 475 reads in 2 min 12 s for the whole refresh). **O2 limit for a newly broken folder**: such a
    folder is found by whichever of the two `410` paths finishes first, so the bound is detection + min(phase-1 reads
    × 5 / rate + ~10 s, the walk's listing (~45 min per million items) + its permission reads). The crossover is about
-   9,000 path folders at the default 1,000 RU/min. Production profile (1.16M items, 186k folders): if every file is
-   served, phase 1 would need ~186k reads (~15 h), so the walk path applies (~45 min). The status shows `path_sets` of
-   the last full refresh, so an admin sees which side of the crossover a drive is on. The content stream keeps
+   9,000 path folders at the default 1,000 RU/min. Worked example, a production library measured read-only on
+   2026-10-08: one drive, ~970k items, 329k served files in 66k path folders (median depth 8-9, max 16), 388 roots.
+   Reading the ancestor folders would take ~66k × 5 / 1,000 ≈ 5.5 h, longer than the walk's listing, so the refresh
+   leaves them to the walk (`ancestors_left_to_walk`) and a newly broken folder is applied by the walk (~45 min); a
+   change on one of the 388 known roots is applied within detection + ~2 min. Every refresh and continuation runs at
+   most ~1 min and continues in a new run of the same priority (path phase priority 10). The status shows `path_sets`
+   of the last full refresh, so an admin sees which side of the crossover a drive is on. The content stream keeps
    today's `extraction.webhook_min_interval_s` guard, so a content-only change (an edit, a new file, a move out of
    every scope) is applied within `webhook_min_interval_s` + about 15 s of the previous content read.
 9. **The crawler's fast path** stops using the shard planner and folder-delta targets; full crawls and shards stay
