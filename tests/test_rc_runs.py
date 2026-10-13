@@ -455,3 +455,38 @@ def test_job_annotations_reads_the_check_run_of_the_job():
     github = runs.GitHub("https://api.github.com", "t", 1, opener)
     assert github.job_annotations("o/r", 77) == [{"annotation_level": "failure", "message": "boom"}]
     assert seen == ["/repos/o/r/check-runs/77/annotations"]
+
+
+LOG_LOCATION = "https://results-receiver.example.com/job-logs.txt?sig=signed"
+
+
+def _log_openers(location=LOG_LOCATION, body=b"2026-10-12T22:45:02Z ##[error]boom\n"):
+    seen = []
+
+    def redirectless(request, timeout_s):
+        seen.append((request.full_url, request.get_header("Authorization")))
+        raise urllib.error.HTTPError(request.full_url, 302, "Found", {"Location": location}, None)
+
+    def opener(request, timeout_s):
+        seen.append((request.full_url, request.get_header("Authorization")))
+        return FakeResponse(body)
+
+    return seen, redirectless, opener
+
+
+def test_a_job_log_is_fetched_from_where_github_points_without_the_token():
+    seen, redirectless, opener = _log_openers()
+    github = runs.GitHub("https://api.github.com", "t0ken", 1, opener, redirectless)
+    assert github.job_log("o/r", 77) == "2026-10-12T22:45:02Z ##[error]boom\n"
+    assert seen == [
+        ("https://api.github.com/repos/o/r/actions/jobs/77/logs", "Bearer t0ken"),
+        (LOG_LOCATION, None),
+    ]
+
+
+def test_a_job_log_location_that_is_not_https_is_refused():
+    seen, redirectless, opener = _log_openers(location="http://results-receiver.example.com/log")
+    github = runs.GitHub("https://api.github.com", "t0ken", 1, opener, redirectless)
+    with pytest.raises(runs.RunsError, match="no https:// location"):
+        github.job_log("o/r", 77)
+    assert len(seen) == 1
