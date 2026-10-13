@@ -1,7 +1,7 @@
 """sharepoint chat marks: a sticky unknown record for a chat turn whose mark could not be written
 
 Revision ID: 0294_sharepoint_chat_marks
-Revises: 0287_sharepoint_walk_staging
+Revises: 0288_drop_empty_analyst_facets
 Create Date: 2026-10-13
 """
 
@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "0294_sharepoint_chat_marks"
-down_revision: str | Sequence[str] | None = "0287_sharepoint_walk_staging"
+down_revision: str | Sequence[str] | None = "0288_drop_empty_analyst_facets"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

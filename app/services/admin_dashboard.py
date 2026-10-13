@@ -229,6 +229,24 @@ def resolve_setup_rail(*, force: bool = False) -> dict | None:
             return None
 
 
+_setup_rail_refreshing = threading.Lock()
+
+
+def _refresh_setup_rail() -> None:
+    try:
+        resolve_setup_rail(force=True)
+    finally:
+        _setup_rail_refreshing.release()
+
+
+def setup_rail_without_waiting() -> dict | None:
+    value, at = _setup_rail_value, _setup_rail_at
+    stale = at == 0.0 or time.monotonic() - at >= _SETUP_RAIL_TTL_SECONDS
+    if stale and _setup_rail_refreshing.acquire(blocking=False):
+        threading.Thread(target=_refresh_setup_rail, name="setup-rail-refresh", daemon=True).start()
+    return value
+
+
 def invalidate_cache() -> None:
     """Drop the Zone-2 cache. Used by tests, which must not inherit a rollup
     computed against a previous fixture's data."""
