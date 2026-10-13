@@ -43148,6 +43148,81 @@ export interface components {
              */
             intro: string;
         };
+        /** NewsNotPublished */
+        NewsNotPublished: {
+            /**
+             * Published
+             * @constant
+             */
+            published: false;
+        };
+        /** NewsPreview */
+        NewsPreview: {
+            /** Content */
+            content: string;
+            /** Intro */
+            intro: string;
+        };
+        /** NewsVersion */
+        NewsVersion: {
+            /** Content */
+            content: string | null;
+            /** Created At */
+            created_at: string | null;
+            /** Created By */
+            created_by: string | null;
+            /** Id */
+            id: string;
+            /** Intro */
+            intro: string | null;
+            /** Published */
+            published: boolean;
+            /** Published At */
+            published_at: string | null;
+            /** Published By */
+            published_by: string | null;
+            /** Updated At */
+            updated_at: string | null;
+            /** Version */
+            version: number;
+        };
+        /** NewsVersionList */
+        NewsVersionList: {
+            /** Versions */
+            versions: components["schemas"]["NewsVersionSummary"][];
+        };
+        /** NewsVersionSummary */
+        NewsVersionSummary: {
+            /** Content */
+            content: string | null;
+            /** Content Preview */
+            content_preview: string;
+            /** Created At */
+            created_at: string | null;
+            /** Created By */
+            created_by: string | null;
+            /** Id */
+            id: string;
+            /** Intro */
+            intro: string | null;
+            /** Intro Preview */
+            intro_preview: string;
+            /** Published */
+            published: boolean;
+            /** Published At */
+            published_at: string | null;
+            /** Published By */
+            published_by: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "published";
+            /** Updated At */
+            updated_at: string | null;
+            /** Version */
+            version: number;
+        };
         /** NextActionAcceptBody */
         NextActionAcceptBody: {
             /** Edited */
@@ -62333,7 +62408,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsVersion"] | components["schemas"]["NewsNotPublished"];
                 };
             };
             /** @description Not authenticated */
@@ -62378,7 +62453,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsVersion"];
                 };
             };
             /** @description Not authenticated */
@@ -62429,7 +62504,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsVersion"];
                 };
             };
             /** @description Not authenticated */
@@ -62478,7 +62553,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsPreview"];
                 };
             };
             /** @description Not authenticated */
@@ -62525,7 +62600,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsVersion"];
                 };
             };
             /** @description Not authenticated */
@@ -62572,7 +62647,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsVersion"];
                 };
             };
             /** @description Not authenticated */
@@ -62620,7 +62695,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsVersionList"];
                 };
             };
             /** @description Not authenticated */
@@ -62667,7 +62742,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsVersion"];
                 };
             };
             /** @description Not authenticated */
