@@ -1,0 +1,355 @@
+import { Badge } from '@keboola/design'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import type { ApiClient } from '../../api/client'
+import { ApiError } from '../../api/errors'
+import {
+  IndexBody,
+  KpiTiles,
+  ListSearch,
+  TimeRange,
+  UrlTabs,
+  type Column,
+  type DetailSection,
+  type KpiTile,
+  type TimeRangeOption,
+} from '../../patterns'
+import { formatCount, formatUsd } from '../admin-adoption/sections'
+import {
+  GROUP_BYS,
+  LLM_WINDOWS,
+  PAGE_SIZE,
+  TELEMETRY_WINDOWS,
+  telemetryApi,
+  type GroupBy,
+  type LlmGroup,
+  type LlmWindow,
+  type QueryTableRow,
+  type TelemetryFilters,
+  type TelemetryKpis,
+  type TelemetryWindow,
+  type UsageQuery,
+} from './api'
+
+const EVENTS = { one: 'event', other: 'events' }
+
+const WINDOW_LABELS: Record<TelemetryWindow, { label: string; title: string }> = {
+  '1440': { label: '24h', title: 'Last 24 hours' },
+  '10080': { label: '7d', title: 'Last 7 days' },
+  '43200': { label: '30d', title: 'Last 30 days' },
+  '129600': { label: '90d', title: 'Last 90 days' },
+  '525600': { label: '365d', title: 'Last 365 days' },
+}
+
+export const WINDOW_OPTIONS: TimeRangeOption<TelemetryWindow>[] = TELEMETRY_WINDOWS.map(
+  (value) => ({ value, ...WINDOW_LABELS[value] }),
+)
+
+const LLM_LABELS: Record<LlmWindow, { label: string; title: string }> = {
+  '1d': { label: '24h', title: 'Last 24 hours' },
+  '7d': { label: '7d', title: 'Last 7 days' },
+  '30d': { label: '30d', title: 'Last 30 days' },
+  all: { label: 'All', title: 'All time' },
+}
+
+const LLM_OPTIONS: TimeRangeOption<LlmWindow>[] = LLM_WINDOWS.map((value) => ({
+  value,
+  ...LLM_LABELS[value],
+}))
+
+const GROUP_TITLES: Record<GroupBy, string> = {
+  day: 'Day',
+  username: 'User',
+  tool_name: 'Tool',
+  source: 'Source',
+  ref_id: 'Plugin',
+  raw: 'Raw events',
+}
+
+export function formatBytes(value: number | null | undefined): string {
+  let n = Number(value) || 0
+  if (n < 1024) return `${n} B`
+  const units = ['KB', 'MB', 'GB', 'TB', 'PB']
+  let i = -1
+  do {
+    n /= 1024
+    i++
+  } while (n >= 1024 && i < units.length - 1)
+  return `${n.toFixed(1)} ${units[i]}`
+}
+
+function count(value: number | null | undefined): string {
+  return value == null ? '—' : formatCount(value)
+}
+
+function kpiTiles(kpis: TelemetryKpis): KpiTile[] {
+  return [
+    { label: 'Events', value: count(kpis.events_total), footnote: 'tool and skill events' },
+    { label: 'Distinct users', value: count(kpis.distinct_users), footnote: 'people' },
+    { label: 'Distinct tools', value: count(kpis.distinct_tools), footnote: 'tools and skills' },
+    {
+      label: 'Error rate',
+      value: `${(kpis.error_rate * 100).toFixed(2)}%`,
+      footnote: `${count(kpis.errors)} of ${count(kpis.events_total)} tool events`,
+    },
+    {
+      label: 'Cost',
+      value: formatUsd(kpis.cost_usd ?? null),
+      footnote: 'LLM spend in window · all usage, unfiltered',
+    },
+  ]
+}
+
+type EventRow = UsageQuery['rows'][number]
+
+function whatOf(row: EventRow): string {
+  return row.tool_name || row.skill_name || row.subagent_type || row.command_name || ''
+}
+
+const RAW_COLUMNS: Column<EventRow>[] = [
+  { id: 'when', header: 'When', cell: (row) => row.occurred_at ?? '' },
+  { id: 'user', header: 'User', cell: (row) => row.username || '—' },
+  { id: 'source', header: 'Source', cell: (row) => row.source || 'other' },
+  { id: 'event', header: 'Event', cell: (row) => row.event_type ?? '' },
+  { id: 'what', header: 'Tool / Skill / Subagent', cell: whatOf },
+  {
+    id: 'error',
+    header: 'Err?',
+    cell: (row) =>
+      row.is_error ? (
+        <Badge variant="pill" color="amber-inverse">
+          Error
+        </Badge>
+      ) : null,
+  },
+]
+
+function groupColumns(groupBy: GroupBy): Column<EventRow>[] {
+  return [
+    {
+      id: 'bucket',
+      header: GROUP_TITLES[groupBy],
+      cell: (row) => (row.bucket == null ? '—' : String(row.bucket)),
+    },
+    { id: 'invocations', header: 'Invocations', cell: (row) => count(row.invocations) },
+    { id: 'users', header: 'Users', cell: (row) => count(row.distinct_users) },
+    { id: 'sessions', header: 'Sessions', cell: (row) => count(row.distinct_sessions) },
+    { id: 'errors', header: 'Errors', cell: (row) => count(row.errors) },
+  ]
+}
+
+function EventsTable({
+  api,
+  filters,
+  groupBy,
+}: {
+  api: ApiClient
+  filters: TelemetryFilters
+  groupBy: GroupBy
+}) {
+  const query = useQuery({
+    queryKey: ['admin-telemetry', 'events', filters.window, filters.q, groupBy],
+    queryFn: () => telemetryApi(api).events(filters, groupBy, 0),
+    placeholderData: keepPreviousData,
+  })
+  const state = query.isPending
+    ? 'loading'
+    : query.isError
+      ? 'failed'
+      : query.data.rows.length > 0
+        ? 'ready'
+        : filters.q
+          ? 'nothing_found'
+          : 'empty'
+  return (
+    <>
+      <IndexBody<EventRow>
+        columns={groupBy === 'raw' ? RAW_COLUMNS : groupColumns(groupBy)}
+        rows={query.data?.rows}
+        rowKey={(row) => `${row.occurred_at ?? row.bucket}:${row.username ?? ''}:${whatOf(row)}`}
+        state={state}
+        tableClassName="ds-table"
+        messages={{
+          loading: 'Loading usage…',
+          empty: 'No usage data in this window.',
+          nothingFound: 'No usage matches this search.',
+          failed: 'Failed to load usage.',
+        }}
+      />
+      {query.data && query.data.total > PAGE_SIZE && (
+        <p className="tw:text-muted-foreground">
+          Showing the first {PAGE_SIZE} of {query.data.total.toLocaleString('en-US')}.
+        </p>
+      )}
+    </>
+  )
+}
+
+const QUERY_COLUMNS: Column<QueryTableRow>[] = [
+  {
+    id: 'table',
+    header: 'Table',
+    cell: (row) => (
+      <span className="tw:flex tw:items-center tw:gap-2">
+        {row.table_id ?? '—'}
+        {row.registered === false && (
+          <Badge variant="pill" color="amber-inverse" title="Not in the table registry">
+            unregistered
+          </Badge>
+        )}
+      </span>
+    ),
+  },
+  { id: 'queries', header: 'Queries', cell: (row) => count(row.queries) },
+  { id: 'failed', header: 'Failed', cell: (row) => count(row.failed) },
+  { id: 'remote', header: 'Remote', cell: (row) => count(row.remote) },
+  { id: 'local', header: 'Local', cell: (row) => count(row.local) },
+  { id: 'scan', header: 'Scan bytes', cell: (row) => formatBytes(row.scan_bytes) },
+]
+
+function QueryTelemetryTable({ api, window }: { api: ApiClient; window: TelemetryWindow }) {
+  const query = useQuery({
+    queryKey: ['admin-telemetry', 'queries', window],
+    queryFn: () => telemetryApi(api).queryTelemetry(window),
+  })
+  const tables = query.data?.top_tables ?? []
+  return (
+    <IndexBody<QueryTableRow>
+      columns={QUERY_COLUMNS}
+      rows={tables}
+      rowKey={(row) => row.table_id ?? ''}
+      state={
+        query.isPending
+          ? 'loading'
+          : query.isError
+            ? 'failed'
+            : tables.length > 0
+              ? 'ready'
+              : 'empty'
+      }
+      tableClassName="ds-table"
+      messages={{
+        loading: 'Loading query telemetry…',
+        empty: 'No query activity in this window.',
+        failed: 'Failed to load query telemetry.',
+      }}
+    />
+  )
+}
+
+const LLM_COLUMNS: Column<LlmGroup>[] = [
+  { id: 'workload', header: 'Workload', cell: (row) => row.key || '—' },
+  { id: 'calls', header: 'Calls', cell: (row) => count(row.calls) },
+  { id: 'input', header: 'Input', cell: (row) => count(row.input_tokens) },
+  { id: 'output', header: 'Output', cell: (row) => count(row.output_tokens) },
+  { id: 'read', header: 'Cache read', cell: (row) => count(row.cache_read_tokens) },
+  { id: 'write', header: 'Cache write', cell: (row) => count(row.cache_creation_tokens) },
+  {
+    id: 'share',
+    header: 'Cached %',
+    cell: (row) =>
+      row.cached_input_share == null ? 'n/a' : `${(row.cached_input_share * 100).toFixed(1)}%`,
+  },
+  { id: 'cost', header: 'Cost (USD)', cell: (row) => `$${(row.cost_usd ?? 0).toFixed(4)}` },
+  { id: 'priced', header: 'Priced as', cell: (row) => (row.priced_models ?? []).join(', ') },
+]
+
+function LlmCostTable({ api, window }: { api: ApiClient; window: LlmWindow }) {
+  const query = useQuery({
+    queryKey: ['admin-telemetry', 'llm-cost', window],
+    queryFn: () => telemetryApi(api).llmCost(window),
+    retry: false,
+  })
+  const needsPostgres = query.error instanceof ApiError && query.error.status === 501
+  const groups = query.data?.groups ?? []
+  return (
+    <IndexBody<LlmGroup>
+      columns={LLM_COLUMNS}
+      rows={groups}
+      rowKey={(row) => row.key ?? ''}
+      state={
+        query.isPending
+          ? 'loading'
+          : needsPostgres
+            ? 'blocked'
+            : query.isError
+              ? 'failed'
+              : groups.length > 0
+                ? 'ready'
+                : 'empty'
+      }
+      tableClassName="ds-table"
+      messages={{
+        loading: 'Loading LLM cost…',
+        empty: 'No LLM calls in this window.',
+        failed: 'Failed to load LLM cost.',
+        blocked: 'LLM cost needs the Postgres app-state backend.',
+      }}
+    />
+  )
+}
+
+export interface TelemetryContext {
+  api: ApiClient
+  filters: TelemetryFilters
+  onWindowChange: (window: TelemetryWindow) => void
+  term: string
+  setTerm: (term: string) => void
+  llmWindow: LlmWindow
+  onLlmWindowChange: (window: LlmWindow) => void
+}
+
+export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext): DetailSection[] {
+  const { api, filters, onWindowChange, term, setTerm, llmWindow, onLlmWindowChange } = context
+  return [
+    {
+      id: 'overview',
+      title: 'This window',
+      frame: false,
+      actions: (
+        <TimeRange value={filters.window} options={WINDOW_OPTIONS} onChange={onWindowChange} />
+      ),
+      body: <KpiTiles label="Usage in the selected window" tiles={kpiTiles(kpis)} columns={3} />,
+    },
+    {
+      id: 'events',
+      title: 'Usage events',
+      meta: 'Tool and skill invocations from Claude Code and chat',
+      actions:
+        kpis.events_total > 0 || term ? (
+          <ListSearch count={kpis.events_total} noun={EVENTS} value={term} onChange={setTerm} />
+        ) : undefined,
+      body: (
+        <UrlTabs
+          label="Group usage by"
+          source={{ param: 'group' }}
+          defaultTab="day"
+          tabs={GROUP_BYS.map((groupBy) => ({
+            id: groupBy,
+            title: GROUP_TITLES[groupBy],
+            content: <EventsTable api={api} filters={filters} groupBy={groupBy} />,
+          }))}
+        />
+      ),
+    },
+    {
+      id: 'queries',
+      title: 'Query telemetry',
+      meta: 'Top tables',
+      body: <QueryTelemetryTable api={api} window={filters.window} />,
+    },
+    {
+      id: 'llm-cost',
+      title: 'LLM cost',
+      meta: 'By workload',
+      actions: (
+        <TimeRange
+          label="LLM cost window"
+          value={llmWindow}
+          options={LLM_OPTIONS}
+          onChange={onLlmWindowChange}
+        />
+      ),
+      body: <LlmCostTable api={api} window={llmWindow} />,
+    },
+  ]
+}
