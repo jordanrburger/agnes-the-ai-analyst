@@ -1475,6 +1475,7 @@
       const identitySel = $("pd-data-identity");
       const identityWrap = $("pd-data-identity-wrap");
       const audienceEl = $("pd-data-identity-audience");
+      const readsEl = $("pd-data-identity-reads");
       const cadenceSel = $("pd-data-cadence");
       const remoteCheck = $("pd-data-remote");
       const saveBtn = $("pd-data-save");
@@ -1511,6 +1512,14 @@
         audienceEl.textContent = opt && opt.value
           ? (groups ? "May serve readers in: " + groups : "This account may not serve any group yet.")
           : "Pick the account the numbers are fetched with.";
+        if (readsEl) {
+          const unreadable = opt && opt.value ? opt.dataset.unreadable : "";
+          readsEl.hidden = !unreadable;
+          readsEl.textContent = unreadable
+            ? "This account cannot read " + unreadable + ", which your queries use. An admin has to give it access "
+              + "before it can fetch these numbers, or pick another account."
+            : "";
+        }
       }
       if (identitySel) identitySel.addEventListener("change", showAudience);
       showAudience();

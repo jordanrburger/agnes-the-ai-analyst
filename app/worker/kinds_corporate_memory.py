@@ -47,24 +47,22 @@ def _require_postgres() -> None:
     memory_signals_repo()
 
 
-def _build_extractor(model: str | None):
-    from app.worker.kinds_session_facets import resolve_ai_config
-    from connectors.llm import create_extractor_from_env_or_config
+def _build_extractor():
+    from src.corporate_memory.llm_client import build_memory_extractor
 
-    return create_extractor_from_env_or_config(resolve_ai_config(model))
+    return build_memory_extractor()
 
 
 def run_corporate_memory_improve(payload: dict) -> dict:
     if get_memory_config() is None:
         return {"status": "skipped", "reason": "corporate_memory_v2 disabled"}
-    cfg = get_session_analysis_config()
-    if cfg is None:
+    if get_session_analysis_config() is None:
         return {"status": "skipped", "reason": "session_analysis disabled"}
     try:
         _require_postgres()
     except RequiresPostgresBackend:
         return {"status": "skipped", "reason": "requires the Postgres app-state backend"}
-    extractor = _build_extractor(cfg.get("model"))
+    extractor = _build_extractor()
     direct_only = payload.get("only") == "direct"
     budget = DIRECT_TICK_BUDGET_SECONDS if direct_only else IMPROVE_TICK_BUDGET_SECONDS
     stats = run_improvement(

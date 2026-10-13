@@ -447,7 +447,7 @@ def snapshot_principals(perms: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     for perm in perms:
         roles = [str(r) for r in (perm.get("roles") or [])]
-        via = "link" if perm.get("link") else ("inherited" if perm.get("inheritedFrom") else "direct")
+        via = "link" if perm.get("link") else ("inherited" if "inheritedFrom" in perm else "direct")
         link = perm.get("link")
 
         if link:

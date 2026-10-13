@@ -31,6 +31,8 @@ from tests.db_pg._issue_helpers import backdate_comment as _backdate_comment
 from tests.db_pg._issue_helpers import file_report as _file
 from tests.db_pg._issue_helpers import repo as _repo
 
+pytestmark = pytest.mark.pg_only
+
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 )

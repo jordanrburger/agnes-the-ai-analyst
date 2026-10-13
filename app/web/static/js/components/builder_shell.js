@@ -322,7 +322,9 @@
   function approvalPreview(frame) {
     var api = window.ArtifactApprovalPreview;
     var p = frame.preview;
-    if (!api || !window.document || !p || typeof p !== 'object' || !api.describe(p)) return null;
+    if (!api || !window.document || !p || typeof p !== 'object') return null;
+    var described = api.describe(p, { brand: 'The assistant' });
+    if (!described) return null;
     var md = window.AgnesMarkdown;
     var node = api.render(p, {
       // The builder's speaker is its assistant, and this page has no
@@ -330,22 +332,33 @@
       brand: 'The assistant',
       renderMarkdown: md ? function (t) { return md.render(t); } : undefined,
     });
-    return { headline: api.headline(p), html: node.outerHTML };
+    var lead = node.querySelector ? node.querySelector('.cloud-chat-approval-preview-lead') : null;
+    if (lead) lead.remove();
+    return { question: api.question(described.sentence), kind: p.kind, html: node.outerHTML };
   }
 
   function approval(frame) {
-    var readable = approvalPreview(frame);
+    var api = window.ArtifactApprovalPreview;
+    var plan = typeof frame.plan === 'string' ? frame.plan.trim() : '';
+    var tool = api ? api.plainTool(frame.tool) : String(frame.tool || '').replace(/^mcp__.+?__/, '');
+    var readable = plan ? null : approvalPreview(frame);
+    var labels = api
+      ? api.buttons(plan ? 'plan' : tool, readable && readable.kind)
+      : { allow: 'Allow', deny: 'Deny', danger: false };
+    var question = plan ? 'Start working from this plan?'
+      : readable ? readable.question
+        : tool === 'Bash' ? 'Run this command?'
+          : tool ? 'Allow the assistant to use \u201c' + tool + '\u201d?' : 'Allow the assistant to continue?';
     var command = frame.command ? '<pre class="ag-appr-cmd">' + esc(frame.command) + '</pre>' : '';
-    return '<div class="ag-appr" data-ag-appr="' + esc(frame.request_id) + '" role="group" aria-label="Approval needed">' +
-      (readable
-        ? '<div class="ag-q-head">' + esc(readable.headline) + '</div>' + readable.html +
+    var body = plan ? '<pre class="ag-appr-cmd">' + esc(plan) + '</pre>'
+      : readable ? readable.html +
           (command ? '<details class="ag-appr-details"><summary>Technical details</summary>' + command + '</details>' : '')
-        : '<div class="ag-q-head">Allow ' + esc(frame.tool || 'this tool') + '?</div>' + command +
-          (frame.reason ? '<div class="ag-q-text">' + esc(frame.reason) + '</div>' : '')) +
+        : command + (frame.reason ? '<div class="ag-q-text">' + esc(frame.reason) + '</div>' : '');
+    return '<div class="ag-appr" data-ag-appr="' + esc(frame.request_id) + '" role="group" aria-label="' + esc(question) + '">' +
+      '<div class="ag-appr-question">' + esc(question) + '</div>' + body +
       '<div class="ag-q-acts">' +
-      '<button type="button" class="cc-btn cc-btn--primary" data-ag-approve="allow">Allow once</button>' +
-      '<button type="button" class="cc-btn" data-ag-approve="allow_session">Allow for this session</button>' +
-      '<button type="button" class="cc-btn" data-ag-approve="deny">Deny</button></div></div>';
+      '<button type="button" class="cc-btn ' + (labels.danger ? 'cc-btn--danger' : 'cc-btn--primary') + '" data-ag-approve="allow">' + esc(labels.allow) + '</button>' +
+      '<button type="button" class="cc-btn" data-ag-approve="deny">' + esc(labels.deny) + '</button></div></div>';
   }
 
   /* Shown once when a page could not open a chat session and switched to

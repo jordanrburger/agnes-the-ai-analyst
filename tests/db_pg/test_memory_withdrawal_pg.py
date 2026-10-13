@@ -145,9 +145,11 @@ def test_signals_from_the_signal_repository_withdraw_their_evidence(store):
     assert items.get(item["id"])["status"] == "active"
 
 
-def test_an_item_with_a_note_and_a_chat_signal_gets_no_proposal(store):
+def test_an_item_with_a_note_and_a_chat_signal_gets_no_proposal_and_a_recheck(store, monkeypatch):
+    from src.corporate_memory import checks
     from src.corporate_memory.withdrawal import withdraw_evidence
 
+    monkeypatch.setattr(checks, "get_memory_config", lambda: {"enabled": True, "check_daily_budget_usd": 5.0})
     proposals, items = store
     item = _approve(
         proposals,
@@ -161,6 +163,8 @@ def test_an_item_with_a_note_and_a_chat_signal_gets_no_proposal(store):
     assert result["update_proposals"] == []
     assert result["recheck_items"] == [item["id"]]
     assert result["checks"]["proposal_ids"] == []
+    assert result["rechecks"] == {"status": "requested", "item_ids": [item["id"]], "count": 1}
+    assert items.get(item["id"])["recheck_requested_at"] is not None
     assert _open_proposals(proposals, item["id"], "retire") == []
     assert items.get(item["id"])["status"] == "active"
 

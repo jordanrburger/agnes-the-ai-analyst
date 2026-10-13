@@ -52,7 +52,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
     migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -152,6 +152,10 @@ def test_list_users_subscribed_to(repo):
 
     assert repo.list_users_subscribed_to("data_package", "pkg_2") == ["alice"]
     assert repo.list_users_subscribed_to("data_package", "missing") == []
+
+    many = repo.list_users_subscribed_to_many("data_package", ["pkg_1", "pkg_2", "missing", "pkg_1"])
+    assert {k: sorted(v) for k, v in many.items()} == {"pkg_1": ["alice", "bob"], "pkg_2": ["alice"], "missing": []}
+    assert repo.list_users_subscribed_to_many("data_package", []) == {}
 
 
 # ---------------------------------------------------------------------------

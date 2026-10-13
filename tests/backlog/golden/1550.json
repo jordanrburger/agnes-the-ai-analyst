@@ -1,0 +1,49 @@
+{
+  "issue": 1550,
+  "rules_version": "v2 (1bc2c6bcf0)",
+  "title": "[e2e-nightly] smoke failure — 2026-08-25",
+  "body": "Nightly agent-browser smoke run failed.\n\n**Run:** https://github.com/keboola/agnes-the-ai-analyst/actions/runs/32810009788\n**Commit:** 867c1136325be37241cc7c105858712b18373fc6\n\nCheck the per-script logs + the `e2e-artifacts-*` uploads\n(screenshots from the failing step) on the workflow page.\n\n_Filed automatically by .github/workflows/e2e-nightly.yml._",
+  "kind": null,
+  "inherits": null,
+  "issue_type": null,
+  "labels": [
+    "bug",
+    "agent-browser-nightly"
+  ],
+  "state": "closed",
+  "has_parent": false,
+  "parent": null,
+  "sub_issue_count": 0,
+  "assignees": [],
+  "priority": null,
+  "effort": null,
+  "missing_sections": [],
+  "expected": {
+    "C1-title-format": "fail",
+    "C2-title-outcome": "fail",
+    "C3-type": "fail",
+    "C4-area": "fail",
+    "C5-priority": "fail",
+    "C6-effort": "fail",
+    "C7-readiness": "fail",
+    "C8-header-line": "fail",
+    "C9-related": "fail",
+    "C10-no-duplicate": "fail",
+    "C11-no-sensitive-data": "pass",
+    "C12-labels-allowlist": "pass",
+    "C13-agent-footer": "n/a"
+  },
+  "reasons": {
+    "C1-title-format": "Title does not match '<Area>: <outcome>' (no capitalised area prefix before ': ').",
+    "C2-title-outcome": "Bot title names the event (smoke failure on a date), not an end state.",
+    "C3-type": "No issue type set; kind was inferred from labels and content.",
+    "C4-area": "No area:* label.",
+    "C5-priority": "Priority field is not set.",
+    "C6-effort": "Effort field is not set.",
+    "C7-readiness": "No ready:r0..r3 label.",
+    "C8-header-line": "Body does not start with '**Where:** ...  **In short:** ...'.",
+    "C9-related": "No '## Related' section.",
+    "C10-no-duplicate": "#1522, the canonical issue for the same recurring nightly failure, was still open when this was filed.",
+    "C11-no-sensitive-data": "No credentials, client names or personal data."
+  }
+}

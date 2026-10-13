@@ -207,6 +207,42 @@ def test_arm_and_status_values_are_constrained(pg_engine_with_schema):
         )
 
 
+def test_a_recheck_names_an_item_not_a_proposal_and_runs_once_per_item(pg_engine_with_schema):
+    engine = pg_engine_with_schema
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO improvement_proposals (id, action, status, subject, payload) "
+                "VALUES ('p5', 'create', 'applied', 's', '{}'::jsonb)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_items (id, status, current_revision, provenance) "
+                "VALUES ('m5', 'active', 1, 'proposal')"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_check_evaluations (id, item_id, item_revision, trigger, status, runs_per_arm, "
+                "margin) VALUES ('e5', 'm5', 1, 'recheck', 'running', 3, 0.5)"
+            )
+        )
+    for values in (
+        "('e6', 'p5', NULL, 'recheck')",
+        "('e7', 'p5', 'm5', 'recheck')",
+        "('e8', NULL, 'm5', 'proposal')",
+        "('e9', NULL, 'm5', 'recheck')",
+    ):
+        with pytest.raises(sa.exc.IntegrityError), engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO memory_check_evaluations (id, proposal_id, item_id, trigger, status, runs_per_arm, "
+                    f"margin) VALUES {values[:-1]}, 'running', 3, 0.5)"
+                )
+            )
+
+
 def _alembic_config(db_url: str):
     from alembic.config import Config
 

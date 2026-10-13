@@ -225,7 +225,7 @@ def test_glossary_term_reads_across_the_row_on_a_phone(open_page, seeded_app):
         definition="A term with no place to break.",
     )
 
-    page = open_page("/semantic-layer?tab=all_glossary", PHONE, seeded_app["admin_token"])
+    page = open_page("/_legacy/semantic-layer?tab=all_glossary", PHONE, seeded_app["admin_token"])
     page.wait_for_selector(".sl-row__name")
     page.wait_for_load_state("networkidle")
 
@@ -317,7 +317,7 @@ def chat_list(chat_enabled):
 
 
 def test_chats_title_gets_its_own_line_on_a_phone(open_page, chat_list):
-    page = open_page("/chats", PHONE, chat_list["admin_token"])
+    page = open_page("/_legacy/chats", PHONE, chat_list["admin_token"])
     page.wait_for_selector(".ch-row")
     page.wait_for_load_state("networkidle")
 
@@ -339,7 +339,7 @@ def test_chats_title_gets_its_own_line_on_a_phone(open_page, chat_list):
 
 
 def test_chats_row_stays_one_line_on_a_tablet(open_page, chat_list):
-    page = open_page("/chats", TABLET, chat_list["admin_token"])
+    page = open_page("/_legacy/chats", TABLET, chat_list["admin_token"])
     page.wait_for_selector(".ch-row")
     page.wait_for_load_state("networkidle")
 

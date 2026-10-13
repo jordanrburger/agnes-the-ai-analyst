@@ -654,3 +654,25 @@ class MemorySignalsPgRepository:
             stmt = stmt.where(self._version_filter(prompt_version, include_direct))
         with self._engine.connect() as conn:
             return {kind: int(count) for kind, count in conn.execute(stmt)}
+
+    def volume_since(self, since: datetime) -> dict[str, dict[str, int]]:
+        table = self._table
+        recent = table.c.created_at >= since
+        with self._engine.connect() as conn:
+            kinds = conn.execute(
+                sa.select(table.c.signal_kind, sa.func.count()).where(recent).group_by(table.c.signal_kind)
+            ).all()
+            origins = conn.execute(
+                sa.select(table.c.origin, sa.func.count()).where(recent).group_by(table.c.origin)
+            ).all()
+        return {"by_kind": {k: int(n) for k, n in kinds}, "by_origin": {o: int(n) for o, n in origins}}
+
+    def external_counts(self, *, source: str) -> dict[str, int]:
+        table = self._table
+        withdrawn = table.c.withdrawn_at.is_not(None)
+        stmt = sa.select(
+            sa.func.count().filter(sa.not_(withdrawn)), sa.func.count().filter(withdrawn)
+        ).where(table.c.source == source)
+        with self._engine.connect() as conn:
+            active, gone = conn.execute(stmt).one()
+        return {"active": int(active or 0), "withdrawn": int(gone or 0)}

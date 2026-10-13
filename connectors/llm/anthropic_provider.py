@@ -54,7 +54,17 @@ TRUNCATION_BUDGET_MULTIPLIER = 2
 
 
 _UNSUPPORTED_KEYWORDS = frozenset(
-    {"maxItems", "minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"}
+    {
+        "maxItems",
+        "uniqueItems",
+        "minLength",
+        "maxLength",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "multipleOf",
+    }
 )
 _SCHEMA_MAPS = frozenset({"properties", "patternProperties", "$defs", "definitions"})
 _LITERAL_KEYS = frozenset({"enum", "const", "default", "examples"})

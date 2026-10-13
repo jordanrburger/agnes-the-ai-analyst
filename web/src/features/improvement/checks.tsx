@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { CollapsibleList, FactList, StateView } from '../../patterns'
 import type { ImprovementApi } from './api'
-import { CHECK_LABELS, formatDay, label, percent } from './format'
+import { checkState, checkText, formatDay, percent } from './format'
 import type { Check, CheckListParams } from './types'
 
 function expectationText(expectations: Record<string, unknown>): string {
@@ -64,18 +64,22 @@ export function ChecksList({
   )
 }
 
-export function evaluationFacts(evaluation: {
-  status: string
-  reason?: string | null
-  baseline_rate?: number | null
-  candidate_rate?: number | null
-  finished_at?: string | null
-}) {
+export function evaluationFacts(
+  status: string,
+  evaluation: {
+    status: string
+    reason?: string | null
+    baseline_rate?: number | null
+    candidate_rate?: number | null
+    finished_at?: string | null
+  },
+) {
+  const state = checkState({ status, evaluation })
   return [
-    { label: 'Result', value: label(CHECK_LABELS, evaluation.status) },
+    { label: 'Result', value: checkText(state) },
     { label: 'Without it', value: percent(evaluation.baseline_rate) },
     { label: 'With it', value: percent(evaluation.candidate_rate) },
-    ...(evaluation.reason ? [{ label: 'Why', value: evaluation.reason }] : []),
+    ...(state.detail ? [{ label: 'Why', value: state.detail }] : []),
     ...(evaluation.finished_at
       ? [{ label: 'Finished', value: formatDay(evaluation.finished_at) }]
       : []),

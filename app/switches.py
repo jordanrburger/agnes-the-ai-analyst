@@ -1268,6 +1268,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="sharepoint_read_model",
+        config_keys=("sharepoint", "read_model"),
+        env_var="",
+        kind="select",
+        options=("collection", "document"),
+        default="collection",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Which access model decides who sees SharePoint content. collection "
+            "(default) = the existing model: a document is visible through the "
+            "collection it was ingested into. document = each document is visible "
+            "according to its own SharePoint permissions. Switching to document is "
+            "refused until every ingested SharePoint item has been classified by "
+            "origin, and needs the Postgres app-state backend."
+        ),
+    ),
+    Switch(
         name="acl_max_stale_hours",
         config_keys=("acl_sync", "max_stale_hours"),
         env_var="AGNES_ACL_MAX_STALE_HOURS",
@@ -1402,6 +1421,24 @@ SWITCHES: tuple[Switch, ...] = (
             "`agnes agent run cancel`, MCP `agent_run_cancel`). A stop is reported confirmed only on evidence. "
             "Off: the cancel surfaces answer `409 feature_disabled`. Needs a Postgres-backed instance. Turn on "
             "only once every gateway, API process and worker runs a release that carries the cancellation core."
+        ),
+    ),
+    Switch(
+        name="report_actions",
+        config_keys=("features", "report_actions_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Report actions: a published report version can declare actions, each pinning an agent "
+            "profile and a task built from the reader's own frozen results. A reader prepares an action "
+            "(sees the exact task and numbers), confirms it on a trusted page, and one durable action run "
+            "records what became of it. Off: declaring actions and every action route answer "
+            "`409 feature_disabled`. Postgres only. Needs the restricted action mode for the pinned agent "
+            "before it is useful; turn on only once every gateway, API process and worker runs this release."
         ),
     ),
     Switch(

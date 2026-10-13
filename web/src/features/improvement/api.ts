@@ -11,7 +11,9 @@ import type {
   Item,
   ItemDetail,
   ItemListParams,
+  Impact,
   OpenQuestion,
+  Pipeline,
   Proposal,
   ProposalListParams,
   ProposalSummary,
@@ -114,6 +116,10 @@ export function improvementApi(api: ApiClient) {
           body: note ? { note } : {},
         }),
       ),
+    pipeline: (days: number): Promise<Pipeline> =>
+      unwrap(api.GET('/api/memory/pipeline', { params: { query: { days } } })),
+    impact: (days: number): Promise<Impact> =>
+      unwrap(api.GET('/api/memory/impact', { params: { query: { days } } })),
     reopenQuestion: async (id: string): Promise<void> => {
       await unwrap(
         api.DELETE('/api/memory/open-questions/{question_id}/dismissal', {

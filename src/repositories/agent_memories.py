@@ -47,6 +47,8 @@ class AgentMemoriesRepository:
         reason: Optional[str] = None,
         replaces_id: Optional[str] = None,
         written_by_user_id: Optional[str] = None,
+        client: str | None = None,
+        client_session_id: str | None = None,
     ) -> None:
         # `source_turn_id`/`source_message_id` (migration 0117, design
         # 2026-09-08 §3.5) are Postgres-only — the frozen DuckDB app-state

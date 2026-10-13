@@ -1,10 +1,9 @@
 import { Button, Checkbox, Label, SearchInput, TextInput } from '@keboola/design'
 import { useState } from 'react'
-import { Note, PanelSteps, SidePanel, StateView } from '../../patterns'
+import { Note, PanelSteps, StateView } from '../../patterns'
 import { foldAccents, plural } from './format'
 import type { AdminGroup } from './types'
 
-const STEPS = ['Person', 'Groups'] as const
 const SEARCH_THRESHOLD = 6
 
 export interface InviteForm {
@@ -50,13 +49,11 @@ export function InvitePanel({
   onSubmit,
   onCreateGroup,
 }: InvitePanelProps) {
-  const [step, setStep] = useState(0)
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
   const [sendInvite, setSendInvite] = useState(true)
   const [picked, setPicked] = useState<string[]>([])
   const [search, setSearch] = useState('')
-  const [emailError, setEmailError] = useState<string | null>(null)
   const [added, setAdded] = useState<AdminGroup[]>([])
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
@@ -64,13 +61,11 @@ export function InvitePanel({
   const [groupNote, setGroupNote] = useState<string | null>(null)
 
   const reset = () => {
-    setStep(0)
     setEmail('')
     setName('')
     setSendInvite(true)
     setPicked([])
     setSearch('')
-    setEmailError(null)
     setAdded([])
     setCreating(false)
     setNewName('')
@@ -90,15 +85,6 @@ export function InvitePanel({
   ]
   const pickable = known.filter(isPickable)
   const visible = search.trim() ? pickable.filter((g) => matches(g, search)) : pickable
-
-  const goToGroups = () => {
-    if (!email.trim()) {
-      setEmailError("An email is required — it is the account's identity.")
-      return
-    }
-    setEmailError(null)
-    setStep(1)
-  }
 
   const createGroup = async () => {
     const trimmed = newName.trim()
@@ -130,167 +116,141 @@ export function InvitePanel({
       groupIds: picked,
     })
 
-  const footer =
-    step === 0 ? (
-      <>
-        <Button type="button" variant="invisible" onClick={() => onOpenChange(false)}>
-          Cancel
+  const person = (
+    <>
+      <Label htmlFor="invite-email">Email</Label>
+      <TextInput
+        id="invite-email"
+        type="email"
+        value={email}
+        autoComplete="off"
+        onValueChange={setEmail}
+      />
+      <Label htmlFor="invite-name">Name (optional)</Label>
+      <TextInput
+        id="invite-name"
+        value={name}
+        placeholder="Defaults to the part before the @"
+        autoComplete="off"
+        onValueChange={setName}
+      />
+      <Checkbox checked={sendInvite} onCheckedChange={(on) => setSendInvite(on === true)}>
+        Send an invitation link
+      </Checkbox>
+    </>
+  )
+
+  const groupStep = (
+    <>
+      <p>Pick the groups this person joins. Groups decide what data and tools reach them.</p>
+      <Note tone="neutral">
+        Everyone is automatic — every account belongs to it, so it is not listed.
+      </Note>
+      {pickable.length > SEARCH_THRESHOLD && (
+        <SearchInput
+          aria-label="Search groups"
+          placeholder="Search groups…"
+          value={search}
+          onValueChange={setSearch}
+        />
+      )}
+      {groups.isPending ? (
+        <StateView state="loading" message="Loading groups…" />
+      ) : groups.isError ? (
+        <StateView
+          state="failed"
+          message="Could not load groups — you can still invite this person and add groups on their page."
+        />
+      ) : visible.length === 0 ? (
+        <p>
+          {search.trim()
+            ? 'No group matches that search.'
+            : known.length === 0
+              ? 'No groups yet.'
+              : 'Every group is managed by Google Workspace.'}
+        </p>
+      ) : (
+        <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
+          {visible.map((group) => (
+            <li key={group.id}>
+              <Checkbox
+                aria-label={`Join ${group.name}`}
+                checked={picked.includes(group.id)}
+                description={groupSub(group)}
+                onCheckedChange={(on) =>
+                  setPicked((current) =>
+                    on === true ? [...current, group.id] : current.filter((x) => x !== group.id),
+                  )
+                }
+              >
+                {group.name}
+                {group.name !== 'Admin' &&
+                  ` · ${plural(group.grant_count ?? 0, 'resource', 'resources')}`}
+              </Checkbox>
+            </li>
+          ))}
+        </ul>
+      )}
+      {groupNote && <Note tone="neutral">{groupNote}</Note>}
+      {creating ? (
+        <>
+          <Label htmlFor="invite-new-group">New group name</Label>
+          <TextInput
+            id="invite-new-group"
+            value={newName}
+            autoComplete="off"
+            onValueChange={setNewName}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter') return
+              event.preventDefault()
+              void createGroup()
+            }}
+          />
+          {groupError && <StateView state="failed" message={groupError} />}
+          <Button type="button" variant="primary" size="small" onClick={() => void createGroup()}>
+            Create
+          </Button>
+          <Button
+            type="button"
+            variant="invisible"
+            size="small"
+            onClick={() => {
+              setCreating(false)
+              setGroupError(null)
+            }}
+          >
+            Cancel
+          </Button>
+        </>
+      ) : (
+        <Button type="button" variant="secondary" size="small" onClick={() => setCreating(true)}>
+          + New group
         </Button>
-        <Button type="button" variant="primary" onClick={goToGroups}>
-          Continue
-        </Button>
-      </>
-    ) : (
-      <>
-        <Button type="button" variant="secondary" onClick={() => setStep(0)} disabled={busy}>
-          Back
-        </Button>
-        <Button
-          type="button"
-          variant="invisible"
-          onClick={() => onOpenChange(false)}
-          disabled={busy}
-        >
-          Cancel
-        </Button>
-        <Button type="button" variant="primary" onClick={submit} disabled={busy}>
-          {busy ? 'Inviting…' : 'Invite person'}
-        </Button>
-      </>
-    )
+      )}
+      {error && <StateView state="failed" message={error} />}
+    </>
+  )
 
   return (
-    <SidePanel
+    <PanelSteps
       open={open}
       onOpenChange={onOpenChange}
       title="Invite a person"
       subtitle="An account, and the groups that decide what reaches it."
-      footer={footer}
-    >
-      <PanelSteps label="Invite steps" steps={STEPS} current={step} />
-      {step === 0 ? (
-        <>
-          <Label htmlFor="invite-email">Email</Label>
-          <TextInput
-            id="invite-email"
-            type="email"
-            value={email}
-            autoComplete="off"
-            onValueChange={setEmail}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') goToGroups()
-            }}
-          />
-          {emailError && <StateView state="failed" message={emailError} />}
-          <Label htmlFor="invite-name">Name (optional)</Label>
-          <TextInput
-            id="invite-name"
-            value={name}
-            placeholder="Defaults to the part before the @"
-            autoComplete="off"
-            onValueChange={setName}
-          />
-          <Checkbox checked={sendInvite} onCheckedChange={(on) => setSendInvite(on === true)}>
-            Send an invitation link
-          </Checkbox>
-        </>
-      ) : (
-        <>
-          <p>Pick the groups this person joins. Groups decide what data and tools reach them.</p>
-          <Note tone="neutral">
-            Everyone is automatic — every account belongs to it, so it is not listed.
-          </Note>
-          {pickable.length > SEARCH_THRESHOLD && (
-            <SearchInput
-              aria-label="Search groups"
-              placeholder="Search groups…"
-              value={search}
-              onValueChange={setSearch}
-            />
-          )}
-          {groups.isPending ? (
-            <StateView state="loading" message="Loading groups…" />
-          ) : groups.isError ? (
-            <StateView
-              state="failed"
-              message="Could not load groups — you can still invite this person and add groups on their page."
-            />
-          ) : visible.length === 0 ? (
-            <p>
-              {search.trim()
-                ? 'No group matches that search.'
-                : known.length === 0
-                  ? 'No groups yet.'
-                  : 'Every group is managed by Google Workspace.'}
-            </p>
-          ) : (
-            <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
-              {visible.map((group) => (
-                <li key={group.id}>
-                  <Checkbox
-                    aria-label={`Join ${group.name}`}
-                    checked={picked.includes(group.id)}
-                    description={groupSub(group)}
-                    onCheckedChange={(on) =>
-                      setPicked((current) =>
-                        on === true
-                          ? [...current, group.id]
-                          : current.filter((x) => x !== group.id),
-                      )
-                    }
-                  >
-                    {group.name}
-                    {group.name !== 'Admin' &&
-                      ` · ${plural(group.grant_count ?? 0, 'resource', 'resources')}`}
-                  </Checkbox>
-                </li>
-              ))}
-            </ul>
-          )}
-          {groupNote && <Note tone="neutral">{groupNote}</Note>}
-          {creating ? (
-            <>
-              <Label htmlFor="invite-new-group">New group name</Label>
-              <TextInput
-                id="invite-new-group"
-                value={newName}
-                autoComplete="off"
-                onValueChange={setNewName}
-              />
-              {groupError && <StateView state="failed" message={groupError} />}
-              <Button
-                type="button"
-                variant="primary"
-                size="small"
-                onClick={() => void createGroup()}
-              >
-                Create
-              </Button>
-              <Button
-                type="button"
-                variant="invisible"
-                size="small"
-                onClick={() => {
-                  setCreating(false)
-                  setGroupError(null)
-                }}
-              >
-                Cancel
-              </Button>
-            </>
-          ) : (
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              onClick={() => setCreating(true)}
-            >
-              + New group
-            </Button>
-          )}
-          {error && <StateView state="failed" message={error} />}
-        </>
-      )}
-    </SidePanel>
+      label="Invite steps"
+      steps={[
+        {
+          label: 'Person',
+          body: person,
+          validate: () =>
+            email.trim() ? null : "An email is required — it is the account's identity.",
+        },
+        { label: 'Groups', body: groupStep },
+      ]}
+      finishLabel="Invite person"
+      busyLabel="Inviting…"
+      busy={busy}
+      onFinish={submit}
+    />
   )
 }

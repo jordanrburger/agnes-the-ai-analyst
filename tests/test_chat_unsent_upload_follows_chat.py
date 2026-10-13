@@ -72,6 +72,7 @@ let _sessionEmptyConfirmed = true;
 let _pendingMemoryOff = false;
 let _pendingAgentSlug = null;
 let _sessionsCache = [];
+const _unsentChats = new Set();
 let _openGeneration = 0;
 const _agentsLoaded = Promise.resolve();
 const _flushUserNoteDismissals = () => {};

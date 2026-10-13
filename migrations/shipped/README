@@ -36,12 +36,12 @@ scripts/verify_syncmap.py rejects deleting or renaming a marker.
 
 Add a marker with: touch migrations/shipped/<revision_id>
 Insert new revisions at the HEAD of the chain - never renumber or reuse an id
-that has already shipped, even if it never reached production. An id on main
-has shipped; an id only on an unmerged branch has not, unless an image built
-from that branch migrated a real database. When main moves under a branch,
-python3 scripts/dev/renumber_migration.py re-parents and renumbers only the
-branch's own revisions (never one main has), moves their markers here and
-rewrites migrations/HEAD - see docs/migrations.md -> "Two pull requests on the
-same parent". Older collisions kept both ids, which is why
+that main already has. An id only on an unmerged branch has not reached
+production, but once pushed its dev image may have migrated a database with
+it. When main moves under a branch, python3 scripts/dev/renumber_migration.py
+re-parents and renumbers only the branch's own revisions (never one main has),
+moves their markers here, rewrites migrations/HEAD, and for every old id a
+remote branch carries writes the boot repair migrations/renumbered/<old id>.json
+- see docs/migrations.md -> "Two pull requests on the same parent". Older collisions kept both ids, which is why
 0045/0049/0051/0057/0059/0085/0086/0087/0088/0094/0096 share a numeric prefix.
 README is the only non-marker file here.

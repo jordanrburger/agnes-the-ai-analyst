@@ -63,7 +63,7 @@ export function renderAt(
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: path,
-    routes: [{ path, spa: true }],
+    routes: [{ path: new URL(path, 'http://localhost').pathname, spa: true }],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   render(
@@ -99,6 +99,14 @@ export function proposal(overrides: Record<string, unknown> = {}) {
     domain_ids: ['md_finance'],
     conflict_item_ids: [],
     support_distinct_users: 2,
+    evidence_count: 3,
+    signal_kinds: { user_corrected: 3 },
+    shared_with: {
+      kind: 'groups',
+      groups: ['Finance readers'],
+      unshared_domains: [],
+      narrowed_by: [],
+    },
     directive_findings: [],
     policy_decision: null,
     decided_by: null,
@@ -125,6 +133,12 @@ export function item(overrides: Record<string, unknown> = {}) {
     entities: [],
     audience: 'all',
     domain_ids: ['md_finance'],
+    shared_with: {
+      kind: 'groups',
+      groups: ['Finance readers'],
+      unshared_domains: [],
+      narrowed_by: [],
+    },
     proposal_id: 'prop_1',
     updated_at: '2026-10-10T09:00:00Z',
     ...overrides,

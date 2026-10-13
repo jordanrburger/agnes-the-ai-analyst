@@ -222,6 +222,22 @@ def test_the_seeded_default_is_ready_not_a_draft(repo):
     assert repo.get_or_create_default("u1")["status"] == "ready"
 
 
+def test_concurrent_first_touches_seed_one_default(repo):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    barrier = threading.Barrier(6, timeout=10)
+
+    def touch():
+        barrier.wait()
+        return repo.get_or_create_default("u1")["id"]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        ids = set(pool.map(lambda _: touch(), range(6)))
+    assert len(ids) == 1
+    assert [a["id"] for a in repo.list_for_user("u1") if a.get("is_default")] == list(ids)
+
+
 def test_a_pre_existing_draft_default_is_promoted_on_first_touch(repo):
     """Instances seeded before the fix carry `status='draft'` on their
     default. The DuckDB migration ladder is frozen (A3) and a PG-only Alembic

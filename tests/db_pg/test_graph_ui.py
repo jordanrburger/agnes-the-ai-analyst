@@ -443,7 +443,7 @@ def test_single_valued_conflict_clears_when_second_dst_claims_deleted(seeded_app
     # page regardless -- dst2's OWN fact claim keeps it in the ordinary fact
     # list even once its edge claim is gone) proves the conflict was live.
     assert 'conflicting "owned by" values' in r_before.text
-    assert '>Two<' in r_before.text
+    assert ">Two<" in r_before.text
 
     import sqlalchemy as sa
     from src.db_pg import get_engine
@@ -463,7 +463,7 @@ def test_single_valued_conflict_clears_when_second_dst_claims_deleted(seeded_app
     assert 'conflicting "owned by" values' not in r_after.text
     # dst2 itself is untouched (still evidenced by its own claim) -- only
     # the review item clears, never the fact.
-    assert '>Two<' in r_after.text
+    assert ">Two<" in r_after.text
 
 
 # ---------------------------------------------------------------------------
@@ -547,9 +547,9 @@ def test_library_card_fact_counts_do_not_grow_with_the_number_of_collections(
     calls = {"n": 0}
     real = access.accessible_collection_ids
 
-    def _counting(caller):
+    def _counting(caller, conn=None):
         calls["n"] += 1
-        return real(caller)
+        return real(caller, conn)
 
     monkeypatch.setattr(access, "accessible_collection_ids", _counting)
 

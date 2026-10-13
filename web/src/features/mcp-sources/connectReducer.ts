@@ -7,7 +7,7 @@ export type ConnectPhase =
   | { kind: 'form'; entry: CatalogEntry; failure: string | null }
   | { kind: 'curation'; entry: CatalogEntry; tools: DiscoveredTool[] }
   | { kind: 'grant'; entry: CatalogEntry; registered: number; skipped: string[] }
-  | { kind: 'oauth-done'; entry: CatalogEntry }
+  | { kind: 'oauth-done'; entry: CatalogEntry; signInRedirectUri: string | null }
   | { kind: 'oauth-manual'; entry: CatalogEntry; detail: OAuthDiscoveryDetail }
   | ({
       kind: 'result'
@@ -47,7 +47,7 @@ export type ConnectAction =
   | { type: 'name-taken'; alternative: string; message: string }
   | { type: 'form-failed'; entry: CatalogEntry; failure: string; link?: ErrorLink | null }
   | { type: 'oauth-manual'; entry: CatalogEntry; detail: OAuthDiscoveryDetail }
-  | { type: 'oauth-done'; entry: CatalogEntry }
+  | { type: 'oauth-done'; entry: CatalogEntry; signInRedirectUri: string | null }
   | { type: 'curation'; entry: CatalogEntry; tools: DiscoveredTool[] }
   | { type: 'grant'; entry: CatalogEntry; registered: number; skipped: string[] }
   | ({
@@ -125,7 +125,14 @@ export function connectReducer(state: ConnectState, action: ConnectAction): Conn
         phase: { kind: 'oauth-manual', entry: action.entry, detail: action.detail },
       }
     case 'oauth-done':
-      return { ...state, phase: { kind: 'oauth-done', entry: action.entry } }
+      return {
+        ...state,
+        phase: {
+          kind: 'oauth-done',
+          entry: action.entry,
+          signInRedirectUri: action.signInRedirectUri,
+        },
+      }
     case 'curation':
       return {
         ...state,

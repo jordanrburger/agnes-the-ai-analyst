@@ -230,21 +230,58 @@ To resolve it, merge `main` and run:
 python3 scripts/dev/renumber_migration.py
 ```
 
-A revision `origin/main` already has is never touched — that is the shipped
-set, and renumbering one strands databases (next section). Every other
-revision in your chain is re-parented onto `main`'s head and renumbered after
-`main`'s highest number, keeping its name: the file, `revision`,
-`down_revision`, the `Revises:` header, its `migrations/shipped/` marker, every
-mention of the old id in files your branch changed, and `migrations/HEAD`. It
-then checks that Alembic sees a single head and stages the result for you to
-review and commit. `--dry-run` prints the plan; `--base <ref>` targets a branch
-other than `origin/main`. It refuses a branch whose own revisions are not one
-linear chain.
+A revision `origin/main` already has is never touched: every released image
+carries it, and renumbering one strands production databases (next section).
+Every other revision in your chain is re-parented onto `main`'s head and
+renumbered after `main`'s highest number, keeping its name: the file,
+`revision`, `down_revision`, the `Revises:` header, its `migrations/shipped/`
+marker, every mention of the old id in files your branch changed, and
+`migrations/HEAD`. A revision whose parent changes always gets a new id, and a
+new id never reuses an old id of the same branch. The script then checks that
+Alembic sees a single head and stages the result for you to review and commit.
+`--dry-run` prints the plan; `--base <ref>` targets a branch other than
+`origin/main`. It refuses a branch whose own revisions are not one linear
+chain.
 
-One case it cannot see: a revision of yours that an image built from your
-branch already ran against a real database has shipped there, even though
-`main` never had it. Do not renumber that one; join the lines with a merge
-revision instead, as the source-access branch did (end of the next section).
+**Renumbering a pushed revision still strands its dev database.** An id
+`main` never had has not reached production, but it may have shipped
+somewhere else: `release.yml` builds a `:dev-<slug>` image on every branch
+push, and that image migrates its database at boot. Renumbering the id then
+leaves that database stamped at a string no image knows, which is how #2086
+(`0077_facts_ingest_runs`) and the seven source-access ids of #3428 were
+stranded. So when the commit that added an old id on your branch is on any
+remote branch (`refs/remotes/*` as of your last fetch), the script also writes
+`migrations/renumbered/<old id>.json`. So does an old id that your branch's own
+remote copy (the same branch name on a remote, or its upstream) still carries,
+which covers a pushed commit you have since rebased or amended. Another branch
+that happens to use the same id for its own migration does not count. The
+repair is computed from the pushed copy, not your current file: `apply` starts
+after the `main` revision the pushed copy descends from, so a revision you have
+since re-parented by hand still gets every revision its dev database skipped.
+When the pushed copy of the revision, or of any of your branch's revisions it
+sits on, differs from yours (compared as parsed code, so formatting and the
+docstring do not count, but a changed module-level helper does), no repair can
+be right, so none is written and the script prints a warning: that dev database
+refuses to boot as stranded and needs a reset. A new id
+also never reuses the key of an existing repair file:
+
+```json
+{
+  "apply": ["<main's revisions between the old parent and the new one>"],
+  "stamp": "<the new id>"
+}
+```
+
+`src/db_pg.py` loads every file there into `RENUMBERED_REVISION_REPAIRS`, so
+the next boot of the dev image repairs that database the same way as the
+cataloged repairs in the next section. When a later renumber moves an id that
+an existing file stamps to (a branch overtaken twice, as in #3428), that file
+is updated to apply the newly skipped revisions too and stamp the newest id,
+so every earlier id still repairs in one step. One file per stranded id, so
+two branches never conflict on them. Never delete one: a database may still
+sit on its key. `tests/test_alembic_revision_ratchet.py` checks that no key
+resolves, every `apply` and `stamp` id does, and no file repeats a cataloged
+key.
 
 ## A database stranded by a renumbered revision
 
@@ -282,7 +319,9 @@ Alembic is concerned, that step is already behind it.
 
 **The automatic repair.** `src/db_pg.py`'s `RENUMBERED_REVISION_REPAIRS` maps
 a stranded id to the revision(s) that were inserted ahead of it and the id
-that now occupies its old position in the chain. `ensure_pg_at_head()` (the
+that now occupies its old position in the chain. It merges the hand-written
+`CATALOGED_REVISION_REPAIRS` with the `migrations/renumbered/*.json` files
+`scripts/dev/renumber_migration.py` writes (previous section). `ensure_pg_at_head()` (the
 self-migrating startup path — see "Adding a PG-only feature" below for how
 that path fits together) checks the DB's stamped revision against this map
 before its normal behind-head upgrade: on a match it applies the listed

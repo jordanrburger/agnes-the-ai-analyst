@@ -117,7 +117,7 @@ def test_the_state_is_cleared_wherever_streaming_ends():
     CSS selector happens to hide — clear it at the source instead."""
     js = _read(CHAT_JS)
     assert 'classList.remove("is-streaming")' not in js, "a streaming-end site forgot is-trailing"
-    assert js.count('classList.remove("is-streaming", "is-trailing")') == 3
+    assert js.count('classList.remove("is-streaming", "is-trailing")') == 4
 
 
 def test_the_tail_replaces_the_caret_rather_than_adding_to_it():

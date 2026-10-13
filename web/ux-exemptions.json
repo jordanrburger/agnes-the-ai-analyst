@@ -1,8 +1,28 @@
 {
   "list-quick-filter": {
+    "features/wallet/access/AccessPanel.tsx": {
+      "kind": "debt",
+      "reason": "Offset paginated by the server; needs a server-side search (server: true)."
+    },
+    "features/wallet/mandates/MandatesPanel.tsx": {
+      "kind": "debt",
+      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
+    },
+    "features/wallet/notices/NoticesPanel.tsx": {
+      "kind": "debt",
+      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
+    },
+    "features/wallet/purchases/PurchasesPanel.tsx": {
+      "kind": "debt",
+      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
+    },
     "routes/admin/chat.tsx": {
       "kind": "debt",
       "reason": "Running chat sessions are not capped at 6 and the table has no search."
+    },
+    "routes/admin/improvement/health.tsx": {
+      "kind": "bounded",
+      "reason": "Every table is a fixed set from code: four job kinds, four signal kinds, four corporate-memory cost purposes, judgement rows per signal kind, and the two Kai-note states."
     },
     "routes/admin/issues.tsx": {
       "kind": "debt",
@@ -43,22 +63,6 @@
     "routes/me/memories.tsx": {
       "kind": "debt",
       "reason": "An agent's notes are not capped at 6 and the sections have no search."
-    },
-    "features/wallet/access/AccessPanel.tsx": {
-      "kind": "debt",
-      "reason": "Offset paginated by the server; needs a server-side search (server: true)."
-    },
-    "features/wallet/mandates/MandatesPanel.tsx": {
-      "kind": "debt",
-      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
-    },
-    "features/wallet/notices/NoticesPanel.tsx": {
-      "kind": "debt",
-      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
-    },
-    "features/wallet/purchases/PurchasesPanel.tsx": {
-      "kind": "debt",
-      "reason": "Cursor paginated by the server; needs a server-side search (server: true)."
     }
   }
 }

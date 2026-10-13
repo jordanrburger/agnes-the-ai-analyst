@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
+import { shownToastTexts, toastShown } from '../../test-toasts'
 import { CHANGED, OPEN } from './events'
 import { ShareRequestReviewIsland } from './ShareRequestReviewIsland'
 
@@ -64,7 +65,6 @@ let decided: string[]
 let inventoryReads: number
 let queueUnreadable: boolean
 let history: { id: string; status: string; decided_by_email: string | null }[]
-const toasts: string[] = []
 const changes: number[] = []
 const onChanged = () => changes.push(1)
 
@@ -74,10 +74,8 @@ beforeEach(() => {
   inventoryReads = 0
   queueUnreadable = false
   history = []
-  toasts.length = 0
   changes.length = 0
   document.addEventListener(CHANGED, onChanged)
-  vi.stubGlobal('appToast', (opts: { msg: string }) => toasts.push(opts.msg))
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const { pathname } = new URL(req.url)
@@ -196,7 +194,7 @@ describe('ShareRequestReviewIsland', () => {
     mountIsland()
     pending = []
     await openRequest('r1')
-    await waitFor(() => expect(toasts).toContain('That request was already decided or withdrawn.'))
+    await toastShown('That request was already decided or withdrawn.')
     expect(changes.length).toBe(1)
     expect(screen.queryByRole('dialog')).toBeNull()
   })
@@ -226,7 +224,7 @@ describe('ShareRequestReviewIsland', () => {
     pending = []
     history = [{ id: 'r1', status: 'approved', decided_by_email: 'ada@example.com' }]
     await openRequest('r1', 'a1')
-    await waitFor(() => expect(toasts).toContain('Already approved by ada@example.com.'))
+    await toastShown('Already approved by ada@example.com.')
   })
 
   it('says the owner withdrew it', async () => {
@@ -234,7 +232,7 @@ describe('ShareRequestReviewIsland', () => {
     pending = []
     history = [{ id: 'r1', status: 'withdrawn', decided_by_email: null }]
     await openRequest('r1', 'a1')
-    await waitFor(() => expect(toasts).toContain('The owner withdrew this request.'))
+    await toastShown('The owner withdrew this request.')
   })
 
   it('Escape in the Decline step closes only that step and keeps the review', async () => {
@@ -252,8 +250,8 @@ describe('ShareRequestReviewIsland', () => {
     mountIsland()
     queueUnreadable = true
     await openRequest('r1')
-    await waitFor(() => expect(toasts).toContain('Couldn’t load the request. Try again.'))
-    expect(toasts).not.toContain('That request was already decided or withdrawn.')
+    await toastShown('Couldn’t load the request. Try again.')
+    expect(shownToastTexts()).not.toContain('That request was already decided or withdrawn.')
     expect(changes.length).toBe(0)
   })
 
@@ -264,7 +262,7 @@ describe('ShareRequestReviewIsland', () => {
     await userEvent.keyboard('{Escape}')
     pending = []
     await openRequest('r1')
-    await waitFor(() => expect(toasts).toContain('That request was already decided or withdrawn.'))
+    await toastShown('That request was already decided or withdrawn.')
     expect(inventoryReads).toBeGreaterThanOrEqual(2)
   })
 })

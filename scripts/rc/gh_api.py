@@ -10,6 +10,7 @@ from typing import Any
 
 PER_PAGE = 100
 EXIT_CODE_ANNOTATION = re.compile(r"^Process completed with exit code \d+\.?$")
+LOG_ERROR = re.compile(r"^\ufeff?(?:\S+ )?##\[error\](.*)$")
 
 
 class GitHubError(Exception):
@@ -98,3 +99,12 @@ def error_line(annotations: list[dict[str, Any]], limit: int) -> str:
     specific = [text for text in failures if not EXIT_CODE_ANNOTATION.match(text)]
     text = (specific or failures or [""])[0]
     return text if len(text) <= limit else text[: max(limit - 1, 0)] + "…"
+
+
+def log_error_line(log: str, limit: int) -> str:
+    failures = [
+        {"annotation_level": "failure", "message": match.group(1)}
+        for match in (LOG_ERROR.match(line) for line in log.splitlines())
+        if match
+    ]
+    return error_line(failures, limit)

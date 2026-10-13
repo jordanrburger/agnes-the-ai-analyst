@@ -215,7 +215,7 @@ class LlmCallsPgRepository:
             )
         return [_decode_row(dict(r)) for r in rows]
 
-    def cost_summary(self, *, since: datetime | None, by: str) -> list[dict[str, Any]]:
+    def cost_summary(self, *, since: datetime | None, by: str, workload: str | None = None) -> list[dict[str, Any]]:
         """Grouped totals for the ``llm-cost`` read surface.
 
         ``by`` must be one of :data:`_GROUP_EXPR`'s keys; anything else
@@ -230,11 +230,15 @@ class LlmCallsPgRepository:
             raise ValueError(f"unknown cost_summary group: {by!r} (expected one of {sorted(_GROUP_EXPR)})")
         expr = _GROUP_EXPR[by]
 
-        where = "TRUE"
+        clauses = ["TRUE"]
         params: dict[str, Any] = {}
         if since is not None:
-            where = "created_at >= :since"
+            clauses.append("created_at >= :since")
             params["since"] = since
+        if workload is not None:
+            clauses.append("workload = :workload")
+            params["workload"] = workload
+        where = " AND ".join(clauses)
 
         sql = (
             f"SELECT {expr} AS key, "

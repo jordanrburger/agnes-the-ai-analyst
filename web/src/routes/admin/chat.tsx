@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, SidePanel } from '../../patterns'
 import { adminChatApi } from '../../features/admin-chat/api'
 import { CHAT_SESSION_COLUMNS, chatSessionRowActions } from '../../features/admin-chat/columns'
@@ -19,7 +19,6 @@ function AdminChatRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => adminChatApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const [killing, setKilling] = useState<ChatSession | null>(null)
   const [tailing, setTailing] = useState<ChatSession | null>(null)
 
@@ -31,7 +30,7 @@ function AdminChatRoute() {
 
   useEffect(() => {
     if (sessions.error) toast('Failed to load chat sessions: ' + sessions.error.message, 'error')
-  }, [sessions.error, toast])
+  }, [sessions.error])
 
   const kill = useMutation({
     mutationFn: (id: string) => client.kill(id),
@@ -43,7 +42,7 @@ function AdminChatRoute() {
   })
 
   const closeConfirm = useCallback(() => setKilling(null), [])
-  const reportTailError = useCallback((message: string) => toast(message, 'error'), [toast])
+  const reportTailError = useCallback((message: string) => toast(message, 'error'), [])
 
   return (
     <IndexPage
@@ -97,7 +96,6 @@ function AdminChatRoute() {
           />
         )}
       </SidePanel>
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

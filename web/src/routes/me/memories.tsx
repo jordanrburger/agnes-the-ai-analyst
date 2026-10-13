@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import {
   userMemoryApi,
   type AgentRow,
@@ -41,7 +41,6 @@ function UserMemoriesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => userMemoryApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const userId = bootstrap.user.id ?? ''
   const [editing, setEditing] = useState<MemoryRow | null>(null)
   const [deleting, setDeleting] = useState<MemoryRow | null>(null)

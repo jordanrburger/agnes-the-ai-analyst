@@ -8,6 +8,7 @@ import { queryColumns } from '../../features/certified-queries/columns'
 import { OWNER_FACET_VALUE, STATE_VIEWS } from '../../features/certified-queries/state'
 import type { CertifiedQuery, QuerySearch } from '../../features/certified-queries/types'
 import { CERTIFIED_QUERIES_PATH, certifiedQueryPath } from '../../features/certified-queries/url'
+import { DefinitionsTabs } from '../../features/metrics/DefinitionsTabs'
 
 const OWNERS = ['mine'] as const
 const STATES = ['certified', 'stale', 'uncertified'] as const
@@ -49,6 +50,7 @@ function CertifiedQueriesRoute() {
     if (term === (search.q ?? '')) return
     const timer = window.setTimeout(() => {
       void navigate({
+        resetScroll: false,
         search: (prev) => ({ ...prev, q: term.trim() === '' ? undefined : term.trim() }),
         replace: true,
       })
@@ -71,8 +73,9 @@ function CertifiedQueriesRoute() {
 
   return (
     <IndexPage
+      tabs={<DefinitionsTabs active="certified" />}
       header={{
-        eyebrow: 'Semantic layer',
+        eyebrow: 'Definitions',
         title: 'Certified queries',
         subtitle:
           'Questions with a vetted SQL answer, who owns each one and whether its result is certified.',
@@ -94,6 +97,7 @@ function CertifiedQueriesRoute() {
           activeId={search.state ?? 'all'}
           onSelect={(id) => {
             void navigate({
+              resetScroll: false,
               search: (prev) => ({
                 ...prev,
                 state: id === 'all' ? undefined : (id as QuerySearch['state']),
@@ -116,6 +120,7 @@ function CertifiedQueriesRoute() {
         selection: ownerSelection,
         onChange: (next: FacetSelection) => {
           void navigate({
+            resetScroll: false,
             search: (prev) => ({
               ...prev,
               owner: (next.owner ?? []).length > 0 ? 'mine' : undefined,

@@ -26,6 +26,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from src.sharepoint_access.scope import read_scope_for_user as _scope
 import sqlalchemy as sa
 
 from tests.db_pg._schema_replay import migrate_to_head
@@ -272,11 +273,11 @@ def test_plain_collection_is_unchanged(pg_env, repo):
     users_repo().create(id="alice", email="alice@test.com", name="Alice")
     _add_member("alice", reader_gid)
 
-    result = repo.search(_dict_user("alice"), type="engagement")
+    result = repo.search(_scope(_dict_user("alice")), type="engagement")
     ids = {s["id"] for s in result["subjects"]}
     assert fact_plain in ids
 
-    claims = repo.claims(_dict_user("alice"), fact_plain)
+    claims = repo.claims(_scope(_dict_user("alice")), fact_plain)
     assert len(claims["claims"]) == 1
     assert claims["claims"][0]["quote"] == "Plain evidence, unrestricted."
 
@@ -293,7 +294,7 @@ def test_must_not_no_class_user_sees_nothing_from_tiered_scope(pg_env, repo, mon
     users_repo().create(id="noclass", email="noclass@test.com", name="NoClass")
     _add_member("noclass", reader_gid)
 
-    result = repo.search(_dict_user("noclass"), type="engagement")
+    result = repo.search(_scope(_dict_user("noclass")), type="engagement")
     ids = {s["id"] for s in result["subjects"]}
     assert fact_untagged not in ids
     assert fact_mixed not in ids
@@ -302,9 +303,9 @@ def test_must_not_no_class_user_sees_nothing_from_tiered_scope(pg_env, repo, mon
     from src.repositories.graph_pg import SubjectNotFound
 
     with pytest.raises(SubjectNotFound):
-        repo.claims(_dict_user("noclass"), fact_untagged)
+        repo.claims(_scope(_dict_user("noclass")), fact_untagged)
     with pytest.raises(SubjectNotFound):
-        repo.claims(_dict_user("noclass"), fact_mixed)
+        repo.claims(_scope(_dict_user("noclass")), fact_mixed)
 
 
 def test_must_not_top_class_user_sees_full_variant_only(pg_env, repo, monkeypatch):
@@ -320,7 +321,7 @@ def test_must_not_top_class_user_sees_full_variant_only(pg_env, repo, monkeypatc
     _add_member("topclass", reader_gid)
     _add_member("topclass", full_gid)
 
-    result = repo.search(_dict_user("topclass"), type="engagement")
+    result = repo.search(_scope(_dict_user("topclass")), type="engagement")
     by_id = {s["id"]: s for s in result["subjects"]}
     assert fact_untagged not in by_id
     assert fact_mixed in by_id
@@ -328,7 +329,7 @@ def test_must_not_top_class_user_sees_full_variant_only(pg_env, repo, monkeypatc
     # can't read — the redacted value must never appear here.
     assert by_id[fact_mixed]["attrs"]["budget"]["value"] == "$20k"
 
-    claims = repo.claims(_dict_user("topclass"), fact_mixed)
+    claims = repo.claims(_scope(_dict_user("topclass")), fact_mixed)
     quotes = [c["quote"] for c in claims["claims"]]
     assert quotes == ["The contract value is $20k."]
 
@@ -339,11 +340,11 @@ def test_admin_sees_every_variant(pg_env, repo):
     full_gid, reader_gid, fact_plain, fact_untagged, fact_mixed = _seed_matrix(pg_env, repo)
     admin = _admin_user(pg_env)
 
-    result = repo.search(admin, type="engagement")
+    result = repo.search(_scope(admin), type="engagement")
     ids = {s["id"] for s in result["subjects"]}
     assert {fact_plain, fact_untagged, fact_mixed} <= ids
 
-    claims = repo.claims(admin, fact_mixed)
+    claims = repo.claims(_scope(admin), fact_mixed)
     quotes = {c["quote"] for c in claims["claims"]}
     assert quotes == {"The contract value is $20k.", "The contract value is <redacted>."}
 
@@ -360,12 +361,12 @@ def test_should_not_untagged_is_visible_to_everyone(pg_env, repo, monkeypatch):
     users_repo().create(id="noclass2", email="noclass2@test.com", name="NoClass2")
     _add_member("noclass2", reader_gid)
 
-    result = repo.search(_dict_user("noclass2"), type="engagement")
+    result = repo.search(_scope(_dict_user("noclass2")), type="engagement")
     ids = {s["id"] for s in result["subjects"]}
     assert fact_untagged in ids
     assert fact_mixed not in ids
 
-    claims = repo.claims(_dict_user("noclass2"), fact_untagged)
+    claims = repo.claims(_scope(_dict_user("noclass2")), fact_untagged)
     assert len(claims["claims"]) == 1
 
 
@@ -472,10 +473,10 @@ def test_top_class_reader_sees_claim_written_only_for_a_lower_tier(pg_env, repo)
     )
     hr_lead = _reader_in("hr_lead", groups, "full")
 
-    found = {s["id"]: s for s in repo.search(hr_lead, type="engagement")["subjects"]}
+    found = {s["id"]: s for s in repo.search(_scope(hr_lead), type="engagement")["subjects"]}
     assert fact_id in found
     assert found[fact_id]["attrs"]["budget"]["value"] == "The contract value is <redacted>."
-    quotes = [c["quote"] for c in repo.claims(hr_lead, fact_id)["claims"]]
+    quotes = [c["quote"] for c in repo.claims(_scope(hr_lead), fact_id)["claims"]]
     assert quotes == ["The contract value is <redacted>."]
 
 
@@ -492,9 +493,9 @@ def test_lower_class_reader_still_cannot_see_a_higher_tier_only_claim(pg_env, re
     )
     employee = _reader_in("employee", groups, "redacted")
 
-    assert fact_id not in {s["id"] for s in repo.search(employee, type="engagement")["subjects"]}
+    assert fact_id not in {s["id"] for s in repo.search(_scope(employee), type="engagement")["subjects"]}
     with pytest.raises(SubjectNotFound):
-        repo.claims(employee, fact_id)
+        repo.claims(_scope(employee), fact_id)
 
 
 def test_middle_tier_reader_sees_lower_but_not_upper_tier_claims(pg_env, repo):
@@ -510,7 +511,7 @@ def test_middle_tier_reader_sees_lower_but_not_upper_tier_claims(pg_env, repo):
     )
     manager = _reader_in("manager", groups, "partial")
 
-    ids = {s["id"] for s in repo.search(manager, type="engagement")["subjects"]}
+    ids = {s["id"] for s in repo.search(_scope(manager), type="engagement")["subjects"]}
     assert middle in ids
     assert lower in ids
     assert upper not in ids
@@ -533,7 +534,7 @@ def test_top_class_reader_gets_own_variant_when_both_exist(pg_env, repo):
         )
     hr_lead = _reader_in("hr_lead", groups, "full")
 
-    quotes = [c["quote"] for c in repo.claims(hr_lead, fact_id)["claims"]]
+    quotes = [c["quote"] for c in repo.claims(_scope(hr_lead), fact_id)["claims"]]
     assert quotes == ["The contract value is $20k."]
 
 

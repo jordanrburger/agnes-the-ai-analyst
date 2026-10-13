@@ -19,6 +19,12 @@ export type Annotation = Schemas['SemanticAnnotationAdminOut']
 export type OpenQuestion = Schemas['OpenQuestionOut']
 export type Domain = Schemas['MemoryDomainOut']
 export type ShareTarget = Schemas['ShareTargetResponse']
+export type Pipeline = Schemas['PipelineOut']
+export type Stage = Schemas['StageOut']
+export type CostRow = Schemas['CostRowOut']
+export type JudgementRow = Schemas['JudgementRowOut']
+export type Impact = Schemas['ImpactOut']
+export type TopicImpact = Schemas['TopicImpactOut']
 
 export type ProposalStatus = NonNullable<ProposalListParams['status']>
 export type ProposalAction = NonNullable<ProposalListParams['action']>

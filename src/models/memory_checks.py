@@ -56,9 +56,11 @@ class MemoryCheckEvaluation(Base):
     __tablename__ = "memory_check_evaluations"
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
-    proposal_id: Mapped[str] = mapped_column(
-        String, ForeignKey("improvement_proposals.id", ondelete="CASCADE"), nullable=False
+    proposal_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("improvement_proposals.id", ondelete="CASCADE"), nullable=True
     )
+    item_id: Mapped[str | None] = mapped_column(String, ForeignKey("memory_items.id", ondelete="CASCADE"), nullable=True)
+    item_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     trigger: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default="running")
     reason: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -75,7 +77,12 @@ class MemoryCheckEvaluation(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
-        CheckConstraint("trigger IN ('proposal', 'manual')", name="ck_memory_check_evaluations_trigger"),
+        CheckConstraint("trigger IN ('proposal', 'manual', 'recheck')", name="ck_memory_check_evaluations_trigger"),
+        CheckConstraint(
+            "(trigger = 'recheck' AND item_id IS NOT NULL AND proposal_id IS NULL) "
+            "OR (trigger <> 'recheck' AND proposal_id IS NOT NULL AND item_id IS NULL)",
+            name="ck_memory_check_evaluations_subject",
+        ),
         CheckConstraint(
             "status IN ('running', 'verified', 'unverified', 'abandoned')", name="ck_memory_check_evaluations_status"
         ),
@@ -85,6 +92,13 @@ class MemoryCheckEvaluation(Base):
             "proposal_id",
             unique=True,
             postgresql_where=text("status = 'running'"),
+        ),
+        Index("idx_memory_check_evaluations_item", "item_id", "started_at"),
+        Index(
+            "uq_memory_check_evaluations_running_item",
+            "item_id",
+            unique=True,
+            postgresql_where=text("status = 'running' AND item_id IS NOT NULL"),
         ),
     )
 
@@ -116,7 +130,7 @@ class MemoryCheckRun(Base):
 
     __table_args__ = (
         CheckConstraint("arm IN ('baseline', 'candidate')", name="ck_memory_check_runs_arm"),
-        CheckConstraint("role IN ('proposal', 'regression')", name="ck_memory_check_runs_role"),
+        CheckConstraint("role IN ('proposal', 'regression', 'recheck')", name="ck_memory_check_runs_role"),
         CheckConstraint(
             "verdict IS NULL OR verdict IN ('pass', 'fail', 'flaky', 'error')", name="ck_memory_check_runs_verdict"
         ),

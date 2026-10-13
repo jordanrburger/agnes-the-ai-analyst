@@ -1,2 +1,0 @@
-### Fixed
-- SR-L02: on a host where the Snowflake ADBC driver is missing, `scripts/install-adbc-driver.sh` no longer runs an unpinned `pip install adbc-driver-snowflake`; it stops and tells the operator to install the locked dependencies with `scripts/ci/install-from-lock.sh server`, so the driver version always comes from `uv.lock`. The Docker image is unaffected, and the connector's "driver not found" error gives the same instruction.

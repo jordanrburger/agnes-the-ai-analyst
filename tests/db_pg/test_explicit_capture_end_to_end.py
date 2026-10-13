@@ -88,7 +88,7 @@ def _run_fast_path(monkeypatch, *replies):
     import app.worker.kinds_corporate_memory as job
 
     monkeypatch.setattr(job, "get_session_analysis_config", lambda: {"model": "m"})
-    monkeypatch.setattr(job, "_build_extractor", lambda model: Scripted(*replies))
+    monkeypatch.setattr(job, "_build_extractor", lambda: Scripted(*replies))
     monkeypatch.setattr(job, "default_embedder", lambda: None)
     return job.run_corporate_memory_improve({"only": "direct"})
 

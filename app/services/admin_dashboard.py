@@ -29,7 +29,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 from app.web.admin_signals import (
     ADMIN_SIGNALS,
@@ -60,7 +60,7 @@ class ResolvedSignal:
     title: str
     zone: str
     severity: str
-    signal: Optional[Signal]
+    signal: Signal | None
     failed: bool = False
 
     @property
@@ -80,7 +80,7 @@ class ResolvedSignal:
         }
 
 
-def _resolve_one(spec: SignalSpec) -> Optional[ResolvedSignal]:
+def _resolve_one(spec: SignalSpec) -> ResolvedSignal | None:
     try:
         signal = spec.resolve()
     except Exception:
@@ -139,7 +139,7 @@ def resolve_waiting_decisions() -> list[ResolvedSignal]:
 # --- Zone 2 cache -----------------------------------------------------------
 
 _cache_lock = threading.Lock()
-_cache_value: Optional[list[ResolvedSignal]] = None
+_cache_value: list[ResolvedSignal] | None = None
 _cache_at: float = 0.0
 
 
@@ -167,11 +167,11 @@ def resolve_needs_fixing(*, force: bool = False) -> list[ResolvedSignal]:
 #: sitewide latency regression that would later be blamed on templates.
 _SETUP_RAIL_TTL_SECONDS = 30
 _setup_rail_lock = threading.Lock()
-_setup_rail_value: Optional[dict] = None
+_setup_rail_value: dict | None = None
 _setup_rail_at: float = 0.0
 
 
-def resolve_setup_rail(*, force: bool = False) -> Optional[dict]:
+def resolve_setup_rail(*, force: bool = False) -> dict | None:
     """The chain as the rail needs it, memoised for `_SETUP_RAIL_TTL_SECONDS`.
 
     Returns ``{"done", "total", "complete", "steps": [{label, done, failed,
@@ -521,14 +521,14 @@ def _area_people() -> dict:
     everyone_ids = {g["id"] for g in groups if g.get("is_system") and g.get("name") == "Everyone"}
     admin_ids = {g["id"] for g in groups if g.get("is_system") and g.get("name") == "Admin"}
 
-    members = user_group_members_repo()
+    member_ids = user_group_members_repo().list_active_member_ids_by_group(sorted(admin_ids | granted_group_ids))
 
     def members_of(group_ids: set[str]) -> set[str]:
         if group_ids & everyone_ids:
             return {u["id"] for u in active_users}
         out: set[str] = set()
         for gid in group_ids:
-            out.update(m["id"] for m in members.list_members_for_group(gid))
+            out.update(member_ids.get(gid, ()))
         return out
 
     admin_members = members_of(admin_ids)
@@ -540,7 +540,7 @@ def _area_people() -> dict:
         "groups": len(groups),
         "covered": covered_count,
         "uncovered": len(active_users) - covered_count,
-        **_delivery(active_users, grants, admin_members),
+        **_delivery(active_users, grants, admin_members, member_ids),
     }
 
 
@@ -551,6 +551,7 @@ def _delivery(
     active_users: list[dict],
     grants: list[dict],
     admin_members: set[str],
+    member_ids: dict[str, list[str]] | None = None,
 ) -> dict:
     from app.instance_config import get_stack_auto_membership
     from app.resource_types import ResourceType
@@ -568,20 +569,29 @@ def _delivery(
     }
     people = {u["id"] for u in active_users if is_person(u)} - admin_members
     auto_membership = get_stack_auto_membership()
-    members = user_group_members_repo()
-    subscriptions = user_stack_subscriptions_repo()
+    member_ids = member_ids or {}
+    live_grants = [g for g in grants if g["resource_id"] in deliverable]
+    missing_groups = sorted(
+        {g["group_id"] for g in live_grants if g.get("scope") != EVERYONE and g["group_id"] not in member_ids}
+    )
+    if missing_groups:
+        member_ids = {**member_ids, **user_group_members_repo().list_active_member_ids_by_group(missing_groups)}
+    subscribers: dict[str, list[str]] = {}
+    if not auto_membership:
+        subscribers = user_stack_subscriptions_repo().list_users_subscribed_to_many(
+            "data_package",
+            sorted({g["resource_id"] for g in live_grants if g.get("requirement") != "required"}),
+        )
 
     candidates: set[str] = set()
     reaching_packages: set[str] = set()
-    for grant in grants:
-        if grant["resource_id"] not in deliverable:
-            continue
+    for grant in live_grants:
         if grant.get("scope") == EVERYONE:
             audience = set(people)
         else:
-            audience = {m["id"] for m in members.list_members_for_group(grant["group_id"])} & people
+            audience = set(member_ids.get(grant["group_id"], ())) & people
         if grant.get("requirement") != "required" and not auto_membership:
-            audience &= set(subscriptions.list_users_subscribed_to("data_package", grant["resource_id"]))
+            audience &= set(subscribers.get(grant["resource_id"], ()))
         if audience:
             candidates |= audience
             reaching_packages.add(grant["resource_id"])
@@ -615,7 +625,7 @@ def _area_access() -> dict:
     }
 
 
-def _safe(label: str, resolver) -> Optional[dict]:
+def _safe(label: str, resolver) -> dict | None:
     """Run an area resolver, or log and return None. One broken backend must
     degrade the steps that read it, never the page."""
     try:
@@ -642,12 +652,12 @@ def _step(
     why: str,
     href: str,
     cta: str,
-    area: Optional[dict],
-    done_cta: Optional[str] = None,
-    done_href: Optional[str] = None,
-    facts: Optional[list] = None,
-    health: Optional[dict] = None,
-    aside: Optional[dict] = None,
+    area: dict | None,
+    done_cta: str | None = None,
+    done_href: str | None = None,
+    facts: list | None = None,
+    health: dict | None = None,
+    aside: dict | None = None,
 ) -> dict:
     failed = area is None
     return {
@@ -677,7 +687,7 @@ def _step(
     }
 
 
-def _build_steps(data: Optional[dict], people: Optional[dict], access: Optional[dict]) -> list[dict]:
+def _build_steps(data: dict | None, people: dict | None, access: dict | None) -> list[dict]:
     d = data or {}
     p = people or {}
     a = access or {}

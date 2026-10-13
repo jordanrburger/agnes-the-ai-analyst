@@ -711,6 +711,32 @@ def test_authorize_joins_query_with_ampersand_when_endpoint_has_params(seeded_ap
     assert location.count("?") == 1
 
 
+def test_authorize_asks_google_for_offline_access(seeded_app, monkeypatch):
+    from src.repositories import mcp_source_oauth_clients_repo
+
+    source_id = _seed_oauth_source(source_id="src_oauth_google")
+    mcp_source_oauth_clients_repo().upsert(
+        "src_oauth_google",
+        issuer="https://accounts.google.com",
+        client_id="agnes-client",
+        client_secret="agnes-secret",
+        registration_access_token=None,
+        authorization_endpoint="https://accounts.google.com/o/oauth2/v2/auth",
+        token_endpoint="https://oauth2.googleapis.com/token",
+        scopes="https://www.googleapis.com/auth/calendar.readonly",
+    )
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
+    r = seeded_app["client"].get(
+        f"/api/mcp/sources/{source_id}/oauth/authorize",
+        headers=_analyst_hdr(seeded_app),
+        follow_redirects=False,
+    )
+    assert r.status_code == 302, r.text
+    qs = parse_qs(urlparse(r.headers["location"]).query)
+    assert qs["access_type"] == ["offline"]
+    assert qs["prompt"] == ["consent"]
+
+
 def test_callback_missing_public_url_redirects_instead_of_409(seeded_app, monkeypatch):
     """Every callback failure mode lands back on /me/connections — including
     the 409 from an unset public server URL (Devin Review on #1130)."""

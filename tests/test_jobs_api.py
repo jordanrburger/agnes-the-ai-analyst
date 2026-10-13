@@ -116,7 +116,7 @@ class TestEnqueueJob:
     def test_agent_kinds_are_not_chat_bound_enqueue_kinds(self):
         from app.worker.registry import CHAT_BOUND_JOB_KINDS
 
-        assert CHAT_BOUND_JOB_KINDS == frozenset({"corporate-memory-check"})
+        assert CHAT_BOUND_JOB_KINDS == frozenset({"corporate-memory-check", "corporate-memory-recheck"})
 
     def test_agent_run_is_refused_even_when_registered(self, seeded_app, monkeypatch):
         from app.worker.registry import JOB_KINDS, JobKind

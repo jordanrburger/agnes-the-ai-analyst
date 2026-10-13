@@ -1324,6 +1324,10 @@ const SECTION_META = {
     title: "Agent runtime",
     help: "file_link_ttl_s: how many seconds a signed link to an agent-produced file stays valid (60-86400, default 600). Read on every link mint, so a save applies to the next link without a restart.",
   },
+  certified_queries: {
+    title: "Certified queries",
+    help: "check_time: the time of day (HH:MM, UTC, default 02:30) when the daily sweep re-runs every certified query an artifact uses. Only a daily time is accepted. A check is overdue after 26 hours, so moving the time later can leave a check overdue until the sweep next runs. Read on every scheduler reconcile, no restart.",
+  },
   retention: {
     title: "Retention",
     help: "web_journeys_days: how many days to keep web_journey_samples rows (client-measured web-chat journey timings) before the daily retention-prune sweep deletes them. Default 90; 0 keeps them forever. Read fresh by the sweep, so a save applies at the next run without a restart. daily_backups_days: how many nightly state backups the VM backup job keeps, the new one included (default 8, the pre-setting behavior; at least 1); older ones are removed before the dump and the limit is applied to the new one once its canary passes; read on every run. The other opt-in retention windows (sync_history_days, llm_usage_days, ...) predate this section and stay instance.yaml/env-only.",
@@ -1923,7 +1927,7 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features", "query"] },
-  { label: "Integrations", sections: ["telegram", "ai", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "corporate_memory_v2", "upload", "semantic_layer", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability", "data_apps", "agent_runtime", "knowledge"], bespoke: [
+  { label: "Integrations", sections: ["telegram", "ai", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "corporate_memory_v2", "upload", "semantic_layer", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "certified_queries", "retention", "observability", "data_apps", "agent_runtime", "knowledge"], bespoke: [
     { id: "otlp-export-section", title: "Trace export — headers, test & policy" },
   ]},
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually

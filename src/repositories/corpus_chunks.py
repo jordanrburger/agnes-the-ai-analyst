@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import re
 import secrets
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import duckdb
+
+if TYPE_CHECKING:
+    from src.sharepoint_access.scope import ReadScope
 
 _COLS = [
     "id",
@@ -62,6 +65,16 @@ _TOKEN_RE = re.compile(r"[a-z0-9]+")
 # (multi-word selection, per-term fairness, window filling, scoping), not an
 # identical row order. (PR review on #2420.)
 _MAX_ILIKE_TERMS = 16
+
+
+def _collection_clause(scope: ReadScope, column: str) -> tuple[str, list[Any]]:
+    readable = scope.accessible_collection_ids
+    if readable is None:
+        return "TRUE", []
+    if not readable:
+        return "FALSE", []
+    ids = sorted(readable)
+    return f"{column} IN ({', '.join('?' for _ in ids)})", ids
 
 
 def _ilike_terms(text: str) -> list[str]:
@@ -246,7 +259,7 @@ class CorpusChunksRepository:
 
     def list_for_corpora(
         self,
-        corpus_ids: list[str],
+        scope: ReadScope,
         *,
         query_terms: list[str] | None = None,
         limit: int | None = None,
@@ -271,12 +284,9 @@ class CorpusChunksRepository:
         ``query_terms`` when over cap, otherwise omitted so an under-cap
         corpus is fetched in full (unchanged behavior).
 
-        Empty ``corpus_ids`` → ``[]``.
+        Only the scope's collection set is applied here.
         """
-        if not corpus_ids:
-            return []
-        placeholders = ", ".join("?" for _ in corpus_ids)
-        params: list[Any] = list(corpus_ids)
+        collection_sql, params = _collection_clause(scope, "corpus_id")
         where_extra = ""
         if query_terms:
             term_clause = " OR ".join("text ILIKE ?" for _ in query_terms)
@@ -284,7 +294,7 @@ class CorpusChunksRepository:
             params.extend(f"%{term}%" for term in query_terms)
         sql = (
             f"SELECT {_SELECT_NO_EMBED} FROM corpus_chunks "
-            f"WHERE corpus_id IN ({placeholders}){where_extra} "
+            f"WHERE {collection_sql}{where_extra} "
             "ORDER BY file_id, ordinal"
         )
         if limit is not None:
@@ -298,37 +308,39 @@ class CorpusChunksRepository:
             out.append(d)
         return out
 
-    def count_for_corpora(self, corpus_ids: list[str]) -> int:
-        """Cheap ``COUNT(*)`` across several corpora — the precheck that
+    def count_for_corpora(self, scope: ReadScope) -> int:
+        """Cheap ``COUNT(*)`` over the scope's collections — the precheck that
         decides whether ``list_for_corpora`` needs the cap/prefilter path
-        (#2151). Empty ``corpus_ids`` → 0."""
-        if not corpus_ids:
-            return 0
-        placeholders = ", ".join("?" for _ in corpus_ids)
-        row = self.conn.execute(
-            f"SELECT COUNT(*) FROM corpus_chunks WHERE corpus_id IN ({placeholders})",
-            list(corpus_ids),
-        ).fetchone()
+        (#2151)."""
+        collection_sql, params = _collection_clause(scope, "corpus_id")
+        row = self.conn.execute(f"SELECT COUNT(*) FROM corpus_chunks WHERE {collection_sql}", params).fetchone()
         return int(row[0]) if row else 0
 
-    def list_embeddings_for_ids(self, ids: list[str]) -> dict[str, list[float]]:
+    def count_for_corpus(self, corpus_id: str) -> int:
+        """Unscoped chunk count of one corpus, for the packaging job."""
+        row = self.conn.execute("SELECT COUNT(*) FROM corpus_chunks WHERE corpus_id = ?", [corpus_id]).fetchone()
+        return int(row[0]) if row else 0
+
+    def list_embeddings_for_ids(self, scope: ReadScope, ids: list[str]) -> dict[str, list[float]]:
         """``{chunk_id: embedding}`` for the given ids that HAVE a stored
         vector (#2151) — phase 2 of the retrieval layer's two-phase hybrid
         fetch: rank lexically over ``list_for_corpora``'s (embedding-less)
         candidates first, then fetch vectors only for that shortlist. An id
         with no stored embedding (or that does not exist) is simply absent
-        from the returned mapping. Empty ``ids`` → ``{}``."""
+        from the returned mapping, as is an id outside the scope's
+        collections. Empty ``ids`` → ``{}``."""
         if not ids:
             return {}
         placeholders = ", ".join("?" for _ in ids)
+        collection_sql, collection_params = _collection_clause(scope, "corpus_id")
         rows = self.conn.execute(
-            f"SELECT id, embedding FROM corpus_chunks WHERE id IN ({placeholders})",
-            list(ids),
+            f"SELECT id, embedding FROM corpus_chunks WHERE id IN ({placeholders}) AND {collection_sql}",
+            list(ids) + collection_params,
         ).fetchall()
         return {r[0]: list(r[1]) for r in rows if r[1] is not None}
 
     def search_candidates(
-        self, corpus_ids: list[str], query: str, *, limit: int, path_prefix: str | None = None
+        self, scope: ReadScope, query: str, *, limit: int, path_prefix: str | None = None
     ) -> list[dict[str, Any]]:
         """Bounded, lexically-filtered candidate set for retrieval (P0 OOM
         fix, 2026-09 — see ``CorpusChunksPgRepository.search_candidates``
@@ -343,7 +355,7 @@ class CorpusChunksRepository:
         fixes is Postgres-only). Column-pruned like ``list_for_corpora``
         (#2151): ``embedding`` is always ``None`` on the returned dicts —
         the retrieval layer fetches vectors for its shortlist via
-        ``list_embeddings_for_ids``. Empty ``corpus_ids`` or a query with
+        ``list_embeddings_for_ids``. A query with
         no indexable tokens → ``[]``.
 
         Two things the 2026-09 multi-word fix changed, and one it did not.
@@ -394,8 +406,6 @@ class CorpusChunksRepository:
         ``path_prefix`` narrows to files under one folder; see the PG
         sibling's ``_path_prefix_clause`` for why.
         """
-        if not corpus_ids:
-            return []
         terms = _ilike_terms(query)
         if not terms:
             return []
@@ -403,9 +413,7 @@ class CorpusChunksRepository:
         seen: set[str] = set()
         if len(terms) > 1:
             share = -(-limit // len(terms))  # ceil, so every term gets >= 1
-            per_term = [
-                self._ilike_candidates(corpus_ids, [term], limit=share, path_prefix=path_prefix) for term in terms
-            ]
+            per_term = [self._ilike_candidates(scope, [term], limit=share, path_prefix=path_prefix) for term in terms]
             # Round-robin: one row per term per round, so the `[:limit]`
             # slice below cannot charge the whole overflow to the terms that
             # happen to come last (see the docstring).
@@ -422,7 +430,7 @@ class CorpusChunksRepository:
         # whose matches all sit under one term must not be capped at that
         # term's share.
         if len(rows) < limit:
-            for row in self._ilike_candidates(corpus_ids, terms, limit=limit, path_prefix=path_prefix):
+            for row in self._ilike_candidates(scope, terms, limit=limit, path_prefix=path_prefix):
                 if row[0] in seen:
                     continue
                 seen.add(row[0])
@@ -433,7 +441,7 @@ class CorpusChunksRepository:
 
     def _ilike_candidates(
         self,
-        corpus_ids: list[str],
+        scope: ReadScope,
         terms: list[str],
         *,
         limit: int,
@@ -448,19 +456,19 @@ class CorpusChunksRepository:
         ``row[0]`` — ``id``, the first column of ``_SELECT_NO_EMBED`` —
         without materializing a dict per candidate it may discard.
         """
-        placeholders = ", ".join("?" for _ in corpus_ids)
+        collection_sql, collection_params = _collection_clause(scope, "corpus_id")
         term_clause = " OR ".join("text ILIKE ?" for _ in terms)
-        scope_sql, scope_params = self._path_prefix_clause(path_prefix, corpus_ids, alias="")
-        params: list[Any] = list(corpus_ids) + [f"%{t}%" for t in terms] + scope_params + [limit]
+        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="")
+        params: list[Any] = collection_params + [f"%{t}%" for t in terms] + scope_params + [limit]
         return self.conn.execute(
             f"SELECT {_SELECT_NO_EMBED} FROM corpus_chunks "
-            f"WHERE corpus_id IN ({placeholders}) AND ({term_clause}) {scope_sql} "
+            f"WHERE {collection_sql} AND ({term_clause}) {scope_sql} "
             f"ORDER BY file_id, ordinal LIMIT ?",
             params,
         ).fetchall()
 
     def search_by_filename(
-        self, corpus_ids: list[str], terms: list[str], *, limit: int, path_prefix: str | None = None
+        self, scope: ReadScope, terms: list[str], *, limit: int, path_prefix: str | None = None
     ) -> list[dict[str, Any]]:
         """Bounded candidate set of chunks whose FILE's name matches any of
         ``terms`` (P0 OOM fix, 2026-09).
@@ -475,7 +483,7 @@ class CorpusChunksRepository:
         already stripped — see ``retrieval._content_terms``); this method
         does no NLP of its own, just an OR'd ``ILIKE`` per term.
         Column-pruned (``embedding`` always ``None``) like every candidate
-        fetch here. Empty ``corpus_ids``/``terms`` → ``[]``.
+        fetch here. Empty ``terms`` → ``[]``.
 
         Scoped on both sides of the join — the file row's current
         ``corpus_id`` as well as the chunk's — mirroring the PG sibling
@@ -490,16 +498,17 @@ class CorpusChunksRepository:
         ``corpus_id`` too, so it enforces the same fail-closed property
         independently whenever a prefix is given.
         """
-        if not corpus_ids or not terms:
+        if not terms:
             return []
-        placeholders = ", ".join("?" for _ in corpus_ids)
+        chunk_sql, chunk_params = _collection_clause(scope, "cc.corpus_id")
+        file_sql, file_params = _collection_clause(scope, "cf.corpus_id")
         term_clause = " OR ".join("cf.filename ILIKE ?" for _ in terms)
-        scope_sql, scope_params = self._path_prefix_clause(path_prefix, corpus_ids, alias="cc")
-        params: list[Any] = list(corpus_ids) + list(corpus_ids) + [f"%{t}%" for t in terms] + scope_params + [limit]
+        scope_sql, scope_params = self._path_prefix_clause(scope, path_prefix, alias="cc")
+        params: list[Any] = chunk_params + file_params + [f"%{t}%" for t in terms] + scope_params + [limit]
         rows = self.conn.execute(
             f"SELECT {_SELECT_CC_NO_EMBED} FROM corpus_chunks cc "
             f"JOIN corpus_files cf ON cf.id = cc.file_id "
-            f"WHERE cc.corpus_id IN ({placeholders}) AND cf.corpus_id IN ({placeholders}) "
+            f"WHERE {chunk_sql} AND {file_sql} "
             f"AND ({term_clause}) {scope_sql} "
             f"ORDER BY cc.file_id, cc.ordinal LIMIT ?",
             params,
@@ -507,7 +516,7 @@ class CorpusChunksRepository:
         return [dict(zip(_COLS_NO_EMBED, r), embedding=None) for r in rows]
 
     @staticmethod
-    def _path_prefix_clause(path_prefix: str | None, corpus_ids: list[str], *, alias: str) -> tuple[str, list[Any]]:
+    def _path_prefix_clause(scope: ReadScope, path_prefix: str | None, *, alias: str) -> tuple[str, list[Any]]:
         """``(extra WHERE fragment, positional params)`` narrowing to files
         under ``path_prefix`` — ``("", [])`` when no prefix is given.
 
@@ -521,10 +530,7 @@ class CorpusChunksRepository:
         if not prefix:
             return "", []
         col = f"{alias}.file_id" if alias else "file_id"
-        placeholders = ", ".join("?" for _ in corpus_ids)
+        collection_sql, collection_params = _collection_clause(scope, "corpus_id")
         escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        clause = (
-            f"AND {col} IN (SELECT id FROM corpus_files "
-            f"WHERE corpus_id IN ({placeholders}) AND path LIKE ? ESCAPE '\\')"
-        )
-        return clause, list(corpus_ids) + [f"{escaped}%"]
+        clause = f"AND {col} IN (SELECT id FROM corpus_files WHERE {collection_sql} AND path LIKE ? ESCAPE '\\')"
+        return clause, collection_params + [f"{escaped}%"]

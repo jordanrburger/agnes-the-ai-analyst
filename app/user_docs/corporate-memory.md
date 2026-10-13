@@ -59,11 +59,13 @@ Memory items come from your conversations, in three ways. Session analysis notes
 
 Each of these lessons goes to the improvement agent. For every lesson it looks at the memory items and open proposals closest to it, and decides: propose a new item, propose a change to an existing one, propose retiring one that is no longer true, flag two items that contradict each other, add the lesson as support for a proposal that is already open, or do nothing when the lesson adds nothing. It also picks the memory domain whose readers need the lesson, usually one: the domain shared with everyone for knowledge people across the organization rely on, or a team's domain for knowledge about that team's own work. Each proposal records the conversations it came from, so a reviewer can see why it was made.
 
-A proposal becomes a memory item only after an admin, or a curator of its memory domain, reviews and approves it. Nothing is applied without review unless your organization has chosen to approve some proposals automatically. Reviewers can edit the wording, the domains and who it is shared with before they approve, and they can retire an item that is no longer true. Review happens from the command line or the API; there is no review page in the web app yet.
+A proposal becomes a memory item only after an admin, or a curator of its memory domain, reviews and approves it. Nothing is applied without review unless your organization has chosen to approve some proposals automatically. Reviewers can edit the wording, the domains and who it is shared with before they approve, and they can retire an item that is no longer true. Review happens on [Improvement](/admin/improvement), from the command line or the API.
 
 To get a fact into corporate memory, state it in a chat conversation. That is how admins add knowledge too.
 
 If you want a fact shared, you can suggest it yourself while you chat: when the line under an answer reads **Remember for everyone**, press **Suggest for everyone**. The fact goes to your organization's reviewers as a proposal, usually within minutes, and nobody receives it until a reviewer approves it. See [What the chat remembers about you](/documentation/chat-memory).
+
+Memory items are checked again over time. Each item's checks are re-run every couple of weeks, and sooner after a reviewer reworded it or a note supporting it was withdrawn. When an item's check stops passing, or nobody has used an item for a long time, reviewers receive a proposal to update or retire it. Nothing changes until a reviewer decides.
 
 If your organization also uses Kai with the same Keboola project, the notes a Kai admin approved arrive in {{ brand }} as proposals for review. Nobody receives one until a reviewer approves it, unless an administrator has chosen to trust notes Kai already approved, which takes effect only once {{ brand }} can check them. If a note is deleted or edited in Kai, {{ brand }} proposes retiring the knowledge it supported, or reverting it to its earlier wording, and only when nothing else supports it. A reviewer decides.
 
@@ -100,4 +102,4 @@ If you work with the {{ brand }} CLI (see [The {{ brand }} CLI and Claude Code](
 
 - `agnes admin memory proposals list`, `show`, `approve` and `reject` review proposals.
 - `agnes admin memory items list`, `show` and `retire` look after the items that are already in memory.
-- `agnes admin memory-domain list`, `create`, `edit` and `delete` manage memory domains. In the web app, the same is on [Corporate memory](/admin/corporate-memory), which also shares a domain with groups and restores a deleted one.
+- `agnes admin memory-domain list`, `create`, `edit`, `delete` and `restore` manage memory domains. A domain is shared with groups on [Access](/admin/access); until it is shared with a group, an item in it reaches only admins, which the [Corporate memory](/admin/improvement/items) tab says as "Shared with: admins only".

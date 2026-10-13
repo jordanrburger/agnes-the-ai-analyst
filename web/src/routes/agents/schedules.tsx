@@ -1,7 +1,7 @@
 import { createFileRoute, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, Note, SectionTabs, SidePanel, StateView } from '../../patterns'
 import { agentSchedulesApi } from '../../features/agent-schedules/api'
 import {
@@ -57,7 +57,6 @@ function AgentSchedulesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => agentSchedulesApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
 
   const [filter, setFilter] = useState('')
   const navigate = Route.useNavigate()
@@ -88,7 +87,7 @@ function AgentSchedulesRoute() {
 
   useEffect(() => {
     if (owner.error) toast('Failed to load schedules: ' + owner.error.message, 'error')
-  }, [owner.error, toast])
+  }, [owner.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
@@ -163,7 +162,11 @@ function AgentSchedulesRoute() {
   const show: ScheduleShowFilter =
     owner.data && applyShow(all, requestedShow).length === 0 ? 'all' : requestedShow
   const setShow = (next: ScheduleShowFilter) =>
-    void navigate({ search: next === 'all' ? {} : { show: next }, replace: true })
+    void navigate({
+      resetScroll: false,
+      search: next === 'all' ? {} : { show: next },
+      replace: true,
+    })
   const filtered = applyAgentSelection(applyShow(all, show), agentSelection)
 
   const openedHash = useRef<string | null>(null)
@@ -325,7 +328,6 @@ function AgentSchedulesRoute() {
         onCancel={closeConfirm}
         onConfirm={() => deleting && remove.mutate(deleting)}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

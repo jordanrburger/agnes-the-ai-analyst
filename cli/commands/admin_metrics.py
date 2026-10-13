@@ -331,9 +331,21 @@ def metric_owner(
 def metric_approval_preview(
     metric_id: str = typer.Argument(..., help="Metric id, e.g. revenue/mrr"),
     as_json: bool = typer.Option(False, "--json", help="Print the full preview as JSON"),
+    time_column_cast: str | None = typer.Option(
+        None,
+        "--time-column-cast",
+        help="DATE or TIMESTAMP: convert a text time column; rows that cannot be converted are counted in the preview",
+    ),
 ):
-    """Show the contract prefilled from the metric and the hash to approve against."""
-    resp = api_get(f"/api/metric-approvals/{metric_id}/preview")
+    """Show the contract prefilled from the metric and the hash to approve against.
+
+    The time column must be a DATE or TIMESTAMP column, or a text column approved with a
+    time_column_cast of DATE or TIMESTAMP in the contract.
+    """
+    resp = api_get(
+        f"/api/metric-approvals/{metric_id}/preview",
+        params={"time_column_cast": time_column_cast} if time_column_cast else None,
+    )
     if resp.status_code != 200:
         _fail(resp)
     data = resp.json()
@@ -344,7 +356,7 @@ def metric_approval_preview(
     owner = data.get("owner")
     typer.echo(f"Owner:                  {(owner or {}).get('email') or 'none (assign one first)'}")
     typer.echo(f"Definition hash:        {data['definition_hash']}")
-    typer.echo(f"Metric-only hash:       {data['metric_definition_hash']}")
+    typer.echo(f"Metric-only hash:       {data['metric_definition_hash']}  (pass this as --expected-hash to approve)")
     typer.echo(f"Eligible as prefilled:  {'yes' if data['eligible'] else 'no'}")
     for finding in data["findings"]:
         typer.echo(f"  - {finding['path']}: {finding['message']} ({finding['code']})")
@@ -361,7 +373,11 @@ def metric_approve(
     metric_id: str = typer.Argument(..., help="Metric id, e.g. revenue/mrr"),
     contract: Path = typer.Option(..., "--contract", help="JSON file holding the approval contract"),
     max_age: int = typer.Option(..., "--max-age", help="Maximum age of a number, in seconds (at least 60)"),
-    expected_hash: str = typer.Option(..., "--expected-hash", help="definition_hash from `approval-preview`"),
+    expected_hash: str = typer.Option(
+        ...,
+        "--expected-hash",
+        help="metric_definition_hash from `approval-preview` (the Metric-only hash); it stays valid after you edit the contract",
+    ),
 ):
     """Approve a metric under a contract (metric owner or admin)."""
     try:

@@ -17,6 +17,16 @@ canaries:
   - text: <a distinctive phrase from a restricted document>
     visible_to: [analyst-with-package]
 
+fact_subjects:
+  - id: <opaque subject id>
+    name: <its alias, e.g. a client name>
+    type: <its fact type, e.g. client>
+    visible_to: [analyst-with-package]
+  - id: <opaque subject id>
+    name: <its alias>
+    existence_visible_to: [user-without-package, analyst-with-package]
+    findings_visible_to: [analyst-with-package]
+
 personas:
   # A user outside the allowed domain. Declares nothing: anything that
   # answers is a leak.

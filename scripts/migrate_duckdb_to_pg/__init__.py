@@ -206,6 +206,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_search_index": ["artifact_id"],
     "content_system_example_imports": ["example_slug"],
     "agent_connection_sign_ins": ["agent_id", "source_id"],
+    "agent_action_tools": ["agent_id", "tool_id"],
     "design_system_versions": ["design_system_id", "number"],
     # artifacts wave 2 (0123) — PG-only with no DuckDB source. A stored
     # snapshot is keyed by (artifact, query name) because the object it
@@ -238,6 +239,25 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "memory_open_questions": ["question_key"],
     "agent_job_bindings": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
+    "sp_drives": ["connection_id", "drive_id"],
+    "sp_acl_set_principals": ["acl_set_id", "version", "principal_kind", "principal_ref"],
+    "sp_acl_entry_exclusions": ["acl_set_id", "version", "permission_id"],
+    "sp_file_bindings": ["corpus_file_id"],
+    "sp_site_group_snapshots": ["connection_id", "site_id", "group_id"],
+    "sp_site_group_snapshot_members": [
+        "connection_id",
+        "site_id",
+        "group_id",
+        "generation",
+        "principal_kind",
+        "principal_ref",
+    ],
+    "sp_site_policies": ["connection_id", "site_id"],
+    "sp_site_policy_principals": ["connection_id", "site_id", "list", "principal_kind", "principal_ref"],
+    "sp_membership_snapshots": ["user_id"],
+    "sp_membership_snapshot_members": ["user_id", "generation", "principal_kind", "principal_ref"],
+    "sp_walk_items": ["connection_id", "drive_id", "epoch", "item_id"],
+    "sp_walk_reads": ["connection_id", "drive_id", "epoch", "item_id"],
 }
 
 

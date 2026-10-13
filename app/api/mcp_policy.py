@@ -149,6 +149,7 @@ class CallerAuthority:
     driven_by_non_owner: bool = False
     driver_user_id: Optional[str] = None
     sign_in_modes: Optional[Tuple[Tuple[str, str], ...]] = ()
+    action_mode: bool = False
 
     @property
     def rate_limit_user_id(self) -> Optional[str]:
@@ -178,7 +179,9 @@ def caller_authority(caller: Any) -> CallerAuthority:
         return caller
     if isinstance(caller, PRINCIPAL_TYPES):
         if isinstance(caller, AgentPrincipal):
-            return agent_principal_authority(caller.agent_id, caller.owner_user_id, caller.caller_user_id)
+            return agent_principal_authority(
+                caller.agent_id, caller.owner_user_id, caller.caller_user_id, action_mode=caller.action_mode
+            )
         # Co-session: no single owner whose per-user MCP credentials or tool
         # grants could stand in for the session. Fail closed.
         return CallerAuthority(user_id=None, restricted=True)
@@ -188,7 +191,11 @@ def caller_authority(caller: Any) -> CallerAuthority:
 
 
 def agent_principal_authority(
-    agent_id: Optional[str], owner_user_id: Optional[str], caller_user_id: Optional[str]
+    agent_id: Optional[str],
+    owner_user_id: Optional[str],
+    caller_user_id: Optional[str],
+    *,
+    action_mode: bool = False,
 ) -> CallerAuthority:
     driven_by_non_owner = not caller_user_id or caller_user_id != owner_user_id
     return CallerAuthority(
@@ -199,6 +206,7 @@ def agent_principal_authority(
         driven_by_non_owner=driven_by_non_owner,
         driver_user_id=caller_user_id or None,
         sign_in_modes=_frozen_modes(agent_sign_in_modes(agent_id)) if driven_by_non_owner else (),
+        action_mode=action_mode,
     )
 
 
@@ -307,6 +315,10 @@ def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -
         session = chat_session_repo().get_session(chat_session_id)
         if session is None or getattr(session, "is_co_session", False):
             return None
+        from src.agent_action_policy import is_action_mode_session
+
+        if is_action_mode_session(session):
+            raise AgentIdentityUnavailable(chat_session_id)
         agent_id = getattr(session, "agent_id", None)
         if not agent_id:
             return None
@@ -491,6 +503,99 @@ def _enforce_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, i
         raise ConnectionNotInScope(
             f"tool {tool_id!r} belongs to a connection outside this agent's scope",
         )
+    enforce_agent_tool_policy(tool, authority)
+
+
+class ToolNotInActionPolicy(GrantDenied):
+    pass
+
+
+class ActionArgumentRefused(GrantDenied):
+    pass
+
+
+class ActionPolicyUnavailable(GrantDenied):
+    def __init__(self) -> None:
+        super().__init__("Could not check this agent's action policy right now. Try again in a moment.")
+
+
+class ReaderSignInRequired(GrantDenied):
+    def __init__(self, source_label: str):
+        super().__init__(f"{source_label} does not sign in with each person's own account, so an action cannot use it.")
+
+
+def agent_tool_policy(agent_id: Optional[str]) -> Optional[dict[str, dict[str, Any]]]:
+    if not agent_id:
+        return None
+    from src.repositories import RequiresPostgresBackend, agent_action_policy_repo
+
+    try:
+        policy = agent_action_policy_repo().policy_for_agent(str(agent_id))
+    except RequiresPostgresBackend:
+        return None
+    except Exception as exc:
+        logger.warning("agent_tool_policy: agent %s lookup failed; refusing", agent_id, exc_info=True)
+        raise ActionPolicyUnavailable() from exc
+    return policy or None
+
+
+def enforce_agent_tool_policy(tool: Dict[str, Any], authority: CallerAuthority) -> None:
+    if not authority.agent_id:
+        return
+    policy = agent_tool_policy(authority.agent_id)
+    if policy is None:
+        if authority.action_mode:
+            raise ToolNotInActionPolicy("this agent has no action policy, so it has no tools in action mode")
+        return
+    if tool.get("tool_id") not in policy:
+        raise ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} is not allowed by this agent's action policy")
+
+
+def filter_by_agent_tool_policy(rows: List[Dict[str, Any]], authority: CallerAuthority) -> List[Dict[str, Any]]:
+    if not authority.agent_id:
+        return rows
+    try:
+        policy = agent_tool_policy(authority.agent_id)
+    except ActionPolicyUnavailable:
+        return []
+    if policy is None:
+        return [] if authority.action_mode else rows
+    return [t for t in rows if t.get("tool_id") in policy]
+
+
+def enforce_agent_tool_arguments(tool: Dict[str, Any], authority: CallerAuthority, arguments: Dict[str, Any]) -> None:
+    if not authority.agent_id:
+        return
+    from src.agent_action_policy import argument_violation
+
+    policy = agent_tool_policy(authority.agent_id)
+    if policy is None:
+        if authority.action_mode:
+            raise ToolNotInActionPolicy("this agent has no action policy, so it has no tools in action mode")
+        return
+    constraints = policy.get(tool.get("tool_id"))
+    if constraints is None:
+        raise ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} is not allowed by this agent's action policy")
+    violation = argument_violation(constraints, arguments)
+    if violation:
+        raise ActionArgumentRefused(violation)
+
+
+def forward_agent_id(authority: CallerAuthority, agent_id: Optional[str]) -> Optional[str]:
+    return None if authority.action_mode else agent_id
+
+
+def enforce_action_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> str:
+    label = source.get("name") or source["id"]
+    reader = authority.driver_user_id or authority.user_id
+    if not reader or not uses_personal_login(source):
+        raise ReaderSignInRequired(label)
+    if not user_may_use_tool(tool, reader):
+        raise GrantDenied(f"no grant on tool {tool.get('tool_id')!r} for your groups")
+    from app.auth.access import _user_group_ids
+
+    check_mutating(tool, is_admin=False, group_ids=list(_user_group_ids(reader)))
+    return reader
 
 
 # Remedy message templates. Web-first when a public URL is configured so a
@@ -563,6 +668,10 @@ def lends_owner_login(source: Dict[str, Any], agent_id: Optional[str]) -> bool:
 def sign_in_plan(source: Dict[str, Any], authority: CallerAuthority) -> Tuple[Optional[str], bool]:
     from src.repositories.agent_connection_sign_ins_pg import OWNER, OWNER_ONLY
 
+    if authority.action_mode:
+        if not uses_personal_login(source):
+            return None, False
+        return authority.driver_user_id or authority.user_id, False
     if not authority.driven_by_non_owner or not uses_personal_login(source):
         return authority.user_id, False
     mode = authority.sign_in_mode(source.get("id"))
@@ -623,6 +732,8 @@ def credential_read_refusal(source: dict[str, Any]) -> str:
 def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
     from src.agent_credentials import AgentCredentialUnavailable
 
+    if authority.action_mode:
+        return enforce_action_sign_in(tool, source, authority)
     label = source.get("name") or source["id"]
     try:
         user_id, _ = sign_in_plan(source, authority)

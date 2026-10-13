@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -25,6 +25,13 @@ class DeliveryAudience:
     domain_ids: frozenset[str] | None
     restricted: bool = False
     dismissed: frozenset[str] = frozenset()
+    scope: Any = field(default=None, compare=False)
+
+
+def sharepoint_readable(audience: DeliveryAudience, items: Sequence[dict]) -> list[dict]:
+    from src.sharepoint_access.manifest import readable_memory_items
+
+    return readable_memory_items(audience.scope, items)
 
 
 def delivery_enabled() -> bool:
@@ -152,29 +159,32 @@ def audience_for(subject: Any) -> DeliveryAudience:
     from app.auth.session_principal import PRINCIPAL_TYPES
     from app.resource_types import ResourceType
     from src.repositories import resource_grants_repo, user_group_members_repo, users_repo
+    from src.sharepoint_access.scope import read_scope_for_request
 
+    scope = read_scope_for_request(subject)
     members = user_group_members_repo()
     if isinstance(subject, PRINCIPAL_TYPES):
         shared: frozenset[str] | None = None
         people = _people_behind(subject)
         for person in people:
-            names = frozenset(members.list_group_names_for_user(person))
-            shared = names if shared is None else shared & names
+            group_ids = frozenset(members.list_groups_for_user(person))
+            shared = group_ids if shared is None else shared & group_ids
         return DeliveryAudience(
             groups=shared or frozenset(),
             domain_ids=frozenset(subject.intersection.get(ResourceType.MEMORY_DOMAIN.value, frozenset())),
             restricted=True,
             dismissed=dismissed_by_all(people),
+            scope=scope,
         )
     user_id = subject.get("id") if isinstance(subject, dict) else None
     if not user_id or not users_repo().get_by_id(user_id):
-        return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(), restricted=True)
-    groups = frozenset(members.list_group_names_for_user(user_id))
+        return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(), restricted=True, scope=scope)
+    groups = frozenset(members.list_groups_for_user(user_id))
     dismissed = dismissed_by_all([user_id])
     if is_user_admin(user_id):
-        return DeliveryAudience(groups=groups, domain_ids=None, dismissed=dismissed)
+        return DeliveryAudience(groups=groups, domain_ids=None, dismissed=dismissed, scope=scope)
     granted = resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.MEMORY_DOMAIN.value)
-    return DeliveryAudience(groups=groups, domain_ids=frozenset(granted), dismissed=dismissed)
+    return DeliveryAudience(groups=groups, domain_ids=frozenset(granted), dismissed=dismissed, scope=scope)
 
 
 def memory_items_rows_for(item_ids: Sequence[str | None]) -> dict[str, dict]:
@@ -192,7 +202,7 @@ def select_items(
     from src.repositories import memory_items_repo
 
     rows = apply_overlay(memory_items_repo().list_active_for_delivery(), overlay)
-    return [item for item in rows if admits(audience, item, domain_id=domain_id)]
+    return sharepoint_readable(audience, [item for item in rows if admits(audience, item, domain_id=domain_id)])
 
 
 def _with_candidate_support(base: Mapping[str, int], overlay: CandidateOverlay | None) -> dict[str, int]:
@@ -213,9 +223,7 @@ def agent_bundle(
     if clock.tzinfo is None:
         clock = clock.replace(tzinfo=UTC)
     support = _with_candidate_support(memory_items_repo().support_counts(ids), overlay)
-    recent = memory_item_usage_repo().recent_use_counts(
-        ids, since=clock - timedelta(days=RECENT_USE_DAYS), until=clock
-    )
+    recent = memory_item_usage_repo().recent_use_counts(ids, since=clock - timedelta(days=RECENT_USE_DAYS), until=clock)
     chosen = core_set(items, support=support, recent_use=recent, budget_tokens=budget_tokens)
     return {
         "mandatory": [],
@@ -225,11 +233,11 @@ def agent_bundle(
     }
 
 
-def domain_bundle_from(
-    audience: DeliveryAudience, domain: Mapping, items: Sequence[Mapping]
-) -> tuple[str, list[dict]]:
+def domain_bundle_from(audience: DeliveryAudience, domain: Mapping, items: Sequence[Mapping]) -> tuple[str, list[dict]]:
     domain_id = str(domain["id"])
-    selected = [dict(item) for item in items if admits(audience, item, domain_id=domain_id)]
+    selected = sharepoint_readable(
+        audience, [dict(item) for item in items if admits(audience, item, domain_id=domain_id)]
+    )
     return render_domain_bundle(domain, selected), selected
 
 

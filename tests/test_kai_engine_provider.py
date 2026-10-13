@@ -6297,12 +6297,12 @@ def test_a_history_seed_is_folded_in_before_the_attachment_budget_is_computed(tm
     )
 
 
-def test_a_history_seed_rides_turns_until_it_runs_out():
+def test_a_history_seed_is_looked_up_on_every_turn_so_a_later_call_still_hands_off():
     async def _run():
         engine = FakeEngine()
         finish = {"pre": [{"type": "start"}, {"type": "finish"}]}
         engine.turns = [dict(finish), dict(finish), dict(finish)]
-        seeds = ["Call transcript", None]
+        seeds = ["Call transcript", None, None]
         looked_up: list[str] = []
 
         def _seed(session_id: str) -> str | None:
@@ -6323,7 +6323,7 @@ def test_a_history_seed_rides_turns_until_it_runs_out():
     engine, looked_up, chat_id = asyncio.run(_run())
     texts = [_text_part(r["body"]) for r in engine.chat_requests]
     assert texts == ["Call transcript\n\nfirst", "second", "third"]
-    assert looked_up == [chat_id, chat_id]
+    assert looked_up == [chat_id, chat_id, chat_id]
 
 
 def test_a_fresh_handle_never_yields_frames_of_a_message_the_previous_handle_started(monkeypatch):

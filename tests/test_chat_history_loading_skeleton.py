@@ -79,6 +79,7 @@ def _node(script: str) -> dict:
         "let _sessionEmptyConfirmed = false;\n"
         "const _adoptSessionMemoryChoice = () => {};\n"
         "const _flushUserNoteDismissals = () => {};\n"
+        "const _clearTranscriptItems = () => {};\n"
         "let _agentsLoaded = Promise.resolve();\n"
         "let _agentByIdImpl = () => null;\n"
         "const _agentById = (...args) => _agentByIdImpl(...args);\n"
@@ -88,6 +89,7 @@ def _node(script: str) -> dict:
         "const _paintHistoryLoading = () => events.push('paint');\n"
         "const _clearHistoryLoading = () => events.push('clear');\n"
         "const _markConversationStarted = () => events.push('markStarted');\n"
+        "const _claimComposerDraft = () => {};\n"
         # The empty branch offers an artifact discussion's suggested questions
         # (issue #2983) from the sidebar row; no row here, and the chips are
         # tests/test_suggested_questions_chips.py's concern.

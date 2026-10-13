@@ -41,7 +41,7 @@ def analyst(tmp_path, monkeypatch):
     folder = session_dir(workspace)
     folder.mkdir(parents=True)
     for name in ("on-disk-1", "on-disk-2", "on-disk-3"):
-        (folder / f"{name}.jsonl").write_text('{"event":"x"}\n', encoding="utf-8")
+        (folder / f"{name}.jsonl").write_text('{"type":"user","event":"x"}\n', encoding="utf-8")
     content_export.write_policy(workspace, enabled=True, recorded_by="test")
 
     monkeypatch.setattr("cli.lib.server_features.fetch_server_features", lambda: None)

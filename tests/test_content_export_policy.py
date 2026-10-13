@@ -31,7 +31,7 @@ def _push_env(monkeypatch, workspace, sessions=("s1",)):
     files = []
     for name in sessions:
         path = workspace / f"{name}.jsonl"
-        path.write_text('{"event":"x"}\n', encoding="utf-8")
+        path.write_text('{"type":"user","event":"x"}\n', encoding="utf-8")
         files.append(path)
     monkeypatch.setattr("cli.commands.push.get_server_url", lambda: "http://x")
     monkeypatch.setattr("cli.commands.push.get_token", lambda: "pat")

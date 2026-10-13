@@ -133,10 +133,10 @@ def test_a_healthy_check_under_the_reference_identity_verifies(svc, repos, certi
     assert verification["last_check_at"]
 
 
-def test_a_different_data_identity_is_unverified(svc, repos, certified, live):
+def test_a_different_data_identity_no_longer_fails_verification(svc, repos, certified, live):
     certified["check"](certified["certify"](owner="u2"))
     verification = _verification(svc, repos, live)["verification"]
-    assert (verification["status"], verification["reason"]) == ("unverified", "identity_mismatch")
+    assert (verification["status"], verification["reason"]) == ("verified", None)
 
 
 def test_a_missing_check_is_unverified_and_a_failing_or_overdue_one_lapses(svc, repos, certified, live):
@@ -165,3 +165,24 @@ def test_switch_off_refuses_publishing_and_serves_existing_entries_unverified(sv
     with pytest.raises(ArtifactError) as raised:
         _artifact(svc, repos, mode="shared", queries=[dict(ENTRY, name="other")])
     assert raised.value.code == "feature_disabled"
+
+
+def test_a_moved_check_time_shows_the_catch_up_sweep_as_due_now(svc, repos, certified, tmp_path, monkeypatch):
+    import yaml
+
+    from app.instance_config import reset_cache
+    from src.semantic.certified_query_checks import next_scheduled_sweep
+
+    certified["certify"]()
+    _artifact(svc, repos, mode="shared", queries=[dict(ENTRY)])
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "instance.yaml").write_text(yaml.safe_dump({"certified_queries": {"check_time": "04:15"}}))
+    (state / "scheduler_last_run.json").write_text(
+        json.dumps({"certified-queries-check": "2026-10-12T02:30:00+00:00"})
+    )
+    reset_cache()
+
+    now = datetime(2026, 10, 12, 10, 0, tzinfo=UTC)
+    assert next_scheduled_sweep(certified["query"]["id"], now) == now

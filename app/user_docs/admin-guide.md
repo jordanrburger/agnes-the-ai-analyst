@@ -49,7 +49,7 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
@@ -128,9 +128,10 @@ groups, grants and the **Simulate a person** check.
 If sign-in through your identity provider (Google, Microsoft or Okta) is set
 up, an account is created the first time each person signs in. To add someone
 yourself, open [People](/admin/users) and choose **+ Invite person**. You
-enter their email, optionally send an invitation link, and pick their
-groups in the same step. When there are more than a handful of groups, a
-search box above the list narrows it by group name or description.
+enter their email and optionally send an invitation link, choose
+**Continue**, then pick their groups and choose **Invite person**. When there
+are more than a handful of groups, a search box above the list narrows it by
+group name or description.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
@@ -194,7 +195,8 @@ agnes admin metrics revoke revenue/mrr --reason "definition under review"
 Only admins assign owners. The owner or an admin can preview, approve and revoke.
 `approval-preview` prints a contract prefilled from the metric (its table, its
 aggregate expression, its filters as required predicates, its time column and
-dimensions) and the hash to pass as `--expected-hash`. The prefilled predicates
+dimensions) and the hash to pass as `--expected-hash` (the metric-only hash,
+`metric_definition_hash` in JSON, which stays valid after you edit the contract). The prefilled predicates
 come from the metric's filters, which can omit conditions that the metric's
 canonical SQL applies, so compare them with the SQL it prints before approving.
 The contract is a JSON file with `table`, `aggregate`, `required_predicates`,
@@ -237,6 +239,14 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   tools and gives them to those groups; tools that change data stay off until
   you allow them per tool on the source page. If the client cannot be
   registered automatically, you land on the source page to enter it by hand.
+  Google's own MCP servers (Google Calendar, Drive, Docs and Sheets) cannot
+  register a client automatically, so when Google sign-in is configured
+  Agnes signs people in with the instance's Google sign-in app instead and
+  requests the scopes the server publishes. Before anyone connects, add the
+  redirect URL shown on **Sign-in ready** to that app's authorized redirect
+  URIs in Google Cloud, and enable the service's MCP API in the same project.
+  Without Google sign-in you enter a client from your own Google Cloud
+  project by hand, with the scopes filled in.
   To let groups use a server without choosing its tools first, give it
   **Member Access** with `agnes admin mcp source member-access set <source>
   --group <group id>`: people in those groups see it under My connections
@@ -275,7 +285,15 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   its stored schema stay as they are. The change is audited with the names of
   the fields that changed.
 - [Prompts](/admin/prompts): the managed prompts, and the template
-  repository every chat and analyst workspace starts from.
+  repository every chat and analyst workspace starts from. Its
+  **Repository** tab links a Git repository (HTTPS URL, optional branch,
+  auto-sync schedule and access token), and then shows **Sync now**,
+  **Download zip**, **Edit** and **Delete**. A sync reports the commit and
+  file count and checks that the template renders; when that check fails,
+  the result lists the errors, and analysts may get a broken workspace until
+  you fix the repository and sync again. The same tab binds an agent's system
+  prompt to a file in the repository, so the prompt follows that file on
+  every sync.
 
 ## 8. Server configuration
 
@@ -369,6 +387,11 @@ transcription, scan OCR, auto-titles and the store's security review fail.
 A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
+Corporate memory uses Claude Haiku 5.5 (`claude-haiku-5-5`) on such an
+instance unless **Corporate memory → Memory model** names another model, so
+enable Haiku 5.5 in the project's Vertex Model Garden. Until it is enabled,
+memory runs on the session analysis model and the server log says so.
+
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
 but a paused sandbox still holds its memory. After **chat →
@@ -390,6 +413,133 @@ Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
+
+## SharePoint read model
+
+This applies only when you have connected SharePoint. The **SharePoint read
+model** setting ("How SharePoint access is decided", `sharepoint.read_model`,
+under Privacy in [Server config](/admin/server-config)) decides what a
+person's right to read a SharePoint document is based on. It has two values.
+
+- **`collection`** (the default): a SharePoint document is readable by
+  everyone who can read the collection it sits in, as before. Nothing
+  changes until you switch.
+- **`document`**: the right to read is decided per document instead of per
+  collection. In this release the per-document check is not built yet, so
+  `document` is a safe holding mode: SharePoint documents are hidden from
+  everyone in search, file lists, previews, the knowledge graph, chat
+  document links, and the digests and memory built from them. The
+  SharePoint collections themselves, with their names and file counts, are
+  still listed in this release.
+  The exception is an admin signed in through the browser, or using a
+  credential with full access; an admin's credential limited to the data
+  stack does not see them. Documents that did not come from SharePoint, such
+  as uploads, stay visible to their usual readers. Later releases let the
+  right people see each SharePoint document again.
+
+Before the switch to `document`, {{ brand }} has to know which existing
+documents came from SharePoint. A background job works this out for every
+document, including documents that were moved to another collection and the
+files inside an archive. The first save starts that job and is refused with
+`sharepoint_origin_classification_pending` while it still has documents
+to go through; save again a few minutes later. When the origin of a
+document cannot be proven, it is treated as coming from SharePoint: a file
+uploaded without a source id into a collection that used to be a SharePoint
+scope is also hidden in `document` mode. It is also refused on an
+instance that does not run on Postgres. Switching back to `collection` is
+never refused, and saving other settings while `document` is already on is
+never refused.
+
+## SharePoint document permissions
+
+This applies only when you have connected SharePoint. To decide per document
+who may read it, {{ brand }} reads the permissions of every SharePoint
+document it holds and the group memberships of everyone who signs in with
+Microsoft. In this release it only reads and shows them: nobody's access
+changes, in either read model.
+
+**What the app needs from Microsoft.** The SharePoint connection's app
+registration needs read-only consent: Microsoft Graph `Sites.Selected` and
+SharePoint `Sites.Selected`, both with the site role `read` on every
+connected site (one grant serves both), plus Microsoft Graph
+`User.Read.All`. The connection must use a certificate: SharePoint does not
+accept a client secret for these reads. `agnes admin sharepoint access
+consent-check <connection-id>` tests each of these and shows which one
+answers; once the panel below is shown, *Check consent* on the connection's
+card does the same.
+
+**Permission walk.** `agnes admin sharepoint access walk <connection-id>`
+starts a **Permission Walk** of every SharePoint library the connection's
+scopes cover; once the panel below is shown, *Read permissions now* on the
+connection's card does the same. It lists the library once, finds every folder and file with its own
+permissions, reads who may open each of them (each such list is an **ACL
+Set**) and links every document {{ brand }} holds to the ACL Set that applies
+to it (an **ACL Binding**). A large library takes about as long as listing it
+in Microsoft Graph, for example 45 minutes for a million items. Walks run one
+at a time, and nothing is walked until you start it. A walk works in short
+steps of under a minute and keeps its progress, so other background jobs
+run between the steps, and a walk interrupted by a restart continues where
+it stopped.
+
+**Membership snapshots.** After the first walk, {{ brand }} keeps a
+**Membership Snapshot** of every person who has signed in with their
+Microsoft account through the SSO sign-in: their Entra groups, the Microsoft
+365 groups they own, whether their account is enabled, and the members of
+each SharePoint site group. A new person gets a snapshot within about 15
+minutes of their first sign-in, and each snapshot is renewed every
+`sharepoint.access.refresh_interval_hours`. If a refresh fails, the last
+complete snapshot is kept and the failure is shown.
+
+**When the panel appears.** The *Document permissions* panel and its two
+buttons are on a SharePoint connection's card in
+[Data sources](/admin/data-sources) only once a walk of the connection has
+started (it is running or has finished) or the `document` read model is on. Until
+then the card looks as before; start the first walk from the CLI as above.
+`agnes admin sharepoint access status <connection-id>` shows the same
+figures as the panel.
+
+**What the panel shows.** *Document permissions* on the connection's card
+lists, per library, the last walk and how long it took, the ACL Sets that
+were read and any whose read failed, and how many documents are linked.
+It also counts:
+
+- **Ignored permission entries**: entries that give nobody access in
+  {{ brand }}, because {{ brand }} cannot tell who they mean (a SharePoint group
+  whose members only its members may see, an unknown kind of entry, or a
+  permission level that does not allow opening the document). The other
+  entries of the same document still count. Each one is written to the log
+  with the site, library, item and permission ids; a person's login is
+  masked there (`i:0#.f|membership|j***@example.com`), and the full value is
+  kept with the entry.
+- **Redeemed organization links**: files and folders in SharePoint whose
+  organization-wide link someone has opened, the {{ brand }} documents those
+  links cover (a link on a folder covers the documents that inherit its
+  permissions), and how many people opened them. SharePoint keeps such people
+  as readers, but its search does not show them the document, and neither
+  does {{ brand }}. To give them access in {{ brand }}, share the document
+  with them directly in SharePoint.
+- **Custom permission levels without "Open Items"**, per site.
+- **SharePoint documents with no binding**, among them documents that have
+  no SharePoint source id, which a walk cannot find. They stay hidden once
+  the `document` read model is on.
+
+**Settings** (under Privacy in [Server config](/admin/server-config)):
+`sharepoint.access.rate_limit_ru_per_minute` (default 1,000) caps how much
+of the tenant's Microsoft Graph budget {{ brand }} uses per minute, and is
+lowered automatically for a while after Microsoft answers "too many
+requests" — across every process only when the instance runs Redis
+coordination, otherwise per process; `refresh_interval_hours` (default 2)
+is how often a snapshot is renewed; `max_age_hours` (default 24) is how old
+permission data may be before it counts as stale.
+
+**Relinking a Microsoft identity.** A person's account is linked to one
+Microsoft identity at their first SSO sign-in. A sign-in to the same account
+from another Entra tenant is refused with `sso_identity_conflict`, and so is
+a sign-in from another person whose e-mail address was reused. When the
+change is intended, run `agnes admin relink-identity <email>`: it removes the
+link and the person's membership snapshot, and their next sign-in links the
+new identity. If you move the instance's SSO sign-in to another Entra
+tenant, every person who signed in before is refused until you relink them.
 
 ## Coding-agent session telemetry
 
@@ -491,15 +641,20 @@ and `/api/admin/telemetry/identities`.
   and AI cost.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
-  {{ brand }}.
+  {{ brand }}. The User, Model and Tag filters have a search box: type
+  part of a name to narrow the list.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
-- [Corporate memory](/admin/corporate-memory): create the memory domains
-  that group corporate memory, and share each one with the groups that
-  should receive it. Proposals for new knowledge are reviewed on
-  [Improvement](/admin/improvement), which also lists the memory items with
-  the conversations that used them, conflicts between items, gaps in the
-  semantic layer and open knowledge questions you can answer; the same
-  review is in the CLI as `agnes admin memory proposals`. See
+- [Improvement](/admin/improvement): what {{ brand }} learned from
+  conversations and proposes to change. Its Review tab lists each proposal
+  with the proposed statement, where the evidence came from, who the
+  knowledge is shared with, the check result and the next step; its
+  [Corporate memory](/admin/improvement/items) tab is the approved knowledge
+  itself, with the conversations that used each item. The other tabs are
+  conflicts between items, gaps in the semantic layer and open knowledge
+  questions you can answer; the same review is in the CLI as `agnes admin
+  memory proposals`. Memory domains are shared with groups on
+  [Access](/admin/access) and created, renamed, deleted and restored with
+  `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
 
 ## Best practices

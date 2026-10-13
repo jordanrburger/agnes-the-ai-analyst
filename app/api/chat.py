@@ -108,6 +108,7 @@ from src.repositories import (
     user_journey_repo,
 )
 from src.session_purge import PurgeReport, purge_chat_sessions
+from src.sharepoint_access.scope import read_scope_for_request
 from src.source_access import session_audience
 from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import mark_driven_by_foreign_principal, origin_for_request
@@ -709,11 +710,6 @@ def _attribution_fields(s: Any, display: dict[str, AgentDisplay], unattended: se
     }
 
 
-#: How many DISTINCT artifact-discuss subjects one session listing resolves.
-#: `profile_subject_summary` does a synchronous artifact read + grant check
-#: per distinct subject, so an unbounded listing could do unbounded sync DB
-#: work inside the single `asyncio.to_thread` call below. Beyond the cap a
-#: row simply has no `subject` — the UI already tolerates its absence.
 SESSION_SUBJECT_RESOLUTION_CAP = 50
 
 
@@ -721,9 +717,7 @@ def _resolve_session_subjects(sessions: list[Any], user: dict) -> dict[tuple[str
     """The synchronous half of a listing's subject projection: resolves every
     DISTINCT ``(profile, profile_subject_id)`` pair in ``sessions`` — up to
     :data:`SESSION_SUBJECT_RESOLUTION_CAP` — via `profile_subject_summary`,
-    which does an artifact read and a grant check. Meant to run inside ONE
-    `asyncio.to_thread` call per listing, never one thread hop per session,
-    so the event loop is blocked for the whole projection exactly once."""
+    which does an artifact read and a grant check."""
     resolved: dict[tuple[str, str, int | None], dict | None] = {}
     for s in sessions:
         key = _subject_key(s)
@@ -991,7 +985,7 @@ async def get_chats_overview(
 
 
 @router.get("/sessions")
-async def list_sessions(
+def list_sessions(
     request: Request,
     archived: bool = Query(False, description="Only archived conversations"),
     all_: bool = Query(False, alias="all", description="Archived and live together"),
@@ -1057,7 +1051,7 @@ async def list_sessions(
             # 3: adopt the newest), matched by the internal id AND the
             # share id the caller can reach it by — a reader opening the
             # page by one must find the conversation started by the other.
-            aliases = await asyncio.to_thread(_artifact_subject_aliases, subject, user)
+            aliases = _artifact_subject_aliases(subject, user)
             found = repo.find_profile_session(
                 user["email"], profile, subject, subject_aliases=aliases, artifact_bound=True
             )
@@ -1083,14 +1077,14 @@ async def list_sessions(
                 row["artifact_chat"]["refused"] = refused
             return row
 
-        return [await asyncio.to_thread(_project)]
+        return [_project()]
     agent_label_cache: dict[str, str] = {}
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
         sessions = _without_private_under_view_as(
             _without_hidden_agents(user["id"], repo.list_sessions(user["email"])), user
         )
-        subject_map = await asyncio.to_thread(_resolve_session_subjects, sessions, user)
+        subject_map = _resolve_session_subjects(sessions, user)
         return _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map))
 
     mode = _sessions_filter_mode(archived, all_)
@@ -1133,7 +1127,7 @@ async def list_sessions(
     # Project only the page (task-5-review Important 4): `_session_row` does
     # an agent-label lookup per distinct agent id.
     window = _without_private_under_view_as(_without_hidden_agents(user["id"], window), user)
-    subject_map = await asyncio.to_thread(_resolve_session_subjects, window, user)
+    subject_map = _resolve_session_subjects(window, user)
     page = _project_sessions(user["id"], window, agent_label_cache, _subject_resolver(subject_map))
     return {"sessions": page, "next_cursor": next_cursor}
 
@@ -2702,7 +2696,7 @@ def _message_sources(
         chat_id=getattr(m, "session_id", None),
     ).to_dict()
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
-        attach_document_urls(sources, user)
+        attach_document_urls(sources, user, read_scope_for_request(user))
     # The artifacts this answer was built from (#2983) — from the row's own
     # tool record, resolved for THIS reader under the agent read rule; a
     # no-op (no lookup) for a turn that read no artifact. `artifact_cache`

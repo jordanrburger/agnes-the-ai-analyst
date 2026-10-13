@@ -6,6 +6,11 @@ has is never touched. Every other revision is re-parented onto the base head
 and renumbered after the base's highest number, together with its
 migrations/shipped/ marker, the references to it in files this branch changed,
 and migrations/HEAD; the result must have a single head.
+
+An old id whose adding commit is on any remote branch may have been applied by
+that branch's dev image, so it gets a repair in migrations/renumbered/<old id>.json
+that the app applies at boot, and an existing repair that stamped a renumbered
+id is moved to the new one.
 """
 
 from __future__ import annotations
@@ -22,7 +27,9 @@ from pathlib import Path
 VERSIONS_DIR = "migrations/versions"
 SHIPPED_DIR = "migrations/shipped"
 HEAD_FILE = "migrations/HEAD"
+REPAIRS_DIR = "migrations/renumbered"
 NUMBER_PREFIX = re.compile(r"^(\d+)_")
+IDENTITY_NAMES = frozenset({"revision", "down_revision", "branch_labels", "depends_on"})
 
 
 class RenumberError(Exception):
@@ -34,6 +41,7 @@ class Revision:
     revision: str
     parents: tuple[str, ...]
     path: str
+    fingerprint: str = ""
 
 
 @dataclass(frozen=True)
@@ -66,7 +74,21 @@ def parse_revision(source: str, path: str) -> Revision | None:
         return None
     down = ast.literal_eval(values["down_revision"]) if "down_revision" in values else None
     parents = () if down is None else (down,) if isinstance(down, str) else tuple(down)
-    return Revision(revision=ast.literal_eval(values["revision"]), parents=parents, path=path)
+    return Revision(
+        revision=ast.literal_eval(values["revision"]), parents=parents, path=path, fingerprint=_fingerprint(source)
+    )
+
+
+def _is_identity(node: ast.stmt) -> bool:
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+        return True
+    target = node.target if isinstance(node, ast.AnnAssign) else node.targets[0] if isinstance(node, ast.Assign) else None
+    return isinstance(target, ast.Name) and target.id in IDENTITY_NAMES
+
+
+def _fingerprint(source: str) -> str:
+    body = [node for node in ast.parse(source).body if not _is_identity(node)]
+    return ast.dump(ast.Module(body=body, type_ignores=[]))
 
 
 def _is_revision_file(path: str) -> bool:
@@ -132,18 +154,116 @@ def own_chain(base: dict[str, Revision], working: dict[str, Revision]) -> list[R
     return chain
 
 
-def plan(base: dict[str, Revision], working: dict[str, Revision]) -> tuple[str, list[Move]]:
+def plan(
+    base: dict[str, Revision], working: dict[str, Revision], reserved: frozenset[str] = frozenset()
+) -> tuple[str, list[Move]]:
     base_head = single_head(base, "the base branch")
-    next_number = max(_number(rid) for rid in base) + 1
+    number = max(_number(rid) for rid in base) + 1
     moves: list[Move] = []
     parent = base_head
-    for offset, rev in enumerate(own_chain(base, working)):
-        new_id = f"{next_number + offset:04d}_{NUMBER_PREFIX.sub('', rev.revision)}"
-        if new_id in base:
-            raise RenumberError(f"{new_id} already exists on the base branch")
+    chain = own_chain(base, working)
+    old_ids = {rev.revision for rev in chain}
+    for rev in chain:
+        slug = NUMBER_PREFIX.sub("", rev.revision)
+        new_id = f"{number:04d}_{slug}"
+        while (new_id == rev.revision and rev.parents != (parent,)) or (
+            new_id != rev.revision and (new_id in old_ids or new_id in base or new_id in reserved)
+        ):
+            number += 1
+            new_id = f"{number:04d}_{slug}"
         moves.append(Move(old=rev, new_id=new_id, new_parent=parent))
         parent = new_id
+        number += 1
     return base_head, moves
+
+
+def _ancestors(revisions: dict[str, Revision], start: str) -> set[str]:
+    seen: set[str] = set()
+    stack = [start]
+    while stack:
+        rid = stack.pop()
+        if rid in seen:
+            continue
+        if rid not in revisions:
+            raise RenumberError(f"{rid} is not a revision of the base branch")
+        seen.add(rid)
+        stack.extend(revisions[rid].parents)
+    return seen
+
+
+def skipped_base_revisions(base: dict[str, Revision], old_parent: str, base_head: str) -> list[str]:
+    remaining = _ancestors(base, base_head) - _ancestors(base, old_parent)
+    ordered: list[str] = []
+    while remaining:
+        ready = sorted(rid for rid in remaining if not set(base[rid].parents) & remaining)
+        ordered += ready
+        remaining -= set(ready)
+    return ordered
+
+
+def _own_remote_refs(repo: Path) -> list[str]:
+    branch = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    refs = _git(repo, "for-each-ref", "--format=%(refname)", "refs/remotes").split()
+    own = {ref for ref in refs if ref.endswith(f"/{branch}")}
+    upstream = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--symbolic-full-name", "@{upstream}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    if upstream.startswith("refs/remotes/"):
+        own.add(upstream)
+    return sorted(own)
+
+
+def _carries(repo: Path, ref: str, path: str) -> bool:
+    return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{ref}:{path}"], capture_output=True).returncode == 0
+
+
+def _remote_refs_carrying(repo: Path, move: Move, own_refs: list[str]) -> list[str]:
+    refs = [ref for ref in own_refs if _carries(repo, ref, f"{SHIPPED_DIR}/{move.old.revision}")]
+    log = _git(
+        repo, "log", "--no-renames", "--diff-merges=first-parent", "--diff-filter=A", "--format=%H", "-1", "HEAD", "--", move.old.path
+    ).split()
+    if log:
+        refs += _git(repo, "for-each-ref", "--contains", log[0], "--format=%(refname)", "refs/remotes").split()
+    return refs
+
+
+def pushed_repairs(
+    repo: Path, base: dict[str, Revision], base_head: str, moves: list[Move]
+) -> tuple[dict[str, list[str]], list[str]]:
+    own_refs = _own_remote_refs(repo)
+    local = {move.old.revision: move.old for move in moves}
+    remote_trees: dict[str, dict[str, Revision]] = {}
+    repairs: dict[str, list[str]] = {}
+    warnings: list[str] = []
+    for move in moves:
+        old = move.old.revision
+        if old == move.new_id:
+            continue
+        refs = _remote_refs_carrying(repo, move, own_refs)
+        if not refs:
+            continue
+        remote = remote_trees.setdefault(refs[0], base_revisions(repo, refs[0]))
+        lineage: list[str] = []
+        rid: str | None = old
+        while rid is not None and rid not in base:
+            lineage.append(rid)
+            rid = remote[rid].parents[0] if rid in remote and remote[rid].parents else None
+        if rid is None:
+            warnings.append(f"{old} on {refs[0]} does not descend from the base branch, so no boot repair is written")
+            continue
+        changed = [r for r in lineage if r not in local or remote[r].fingerprint != local[r].fingerprint]
+        if changed:
+            warnings.append(
+                f"{old} as pushed to {refs[0]} differs from this branch in {', '.join(changed)}, so no boot repair "
+                "is written; a dev database that applied it will refuse to boot and needs a reset"
+            )
+            continue
+        parent = rid
+        repairs[old] = skipped_base_revisions(base, parent, base_head)
+    return repairs, warnings
 
 
 def _replace_down_revision(source: str, new_parent: str) -> str:
@@ -158,7 +278,8 @@ def _replace_down_revision(source: str, new_parent: str) -> str:
 def _changed_text_files(repo: Path, base: str) -> list[str]:
     paths = _git(repo, "diff", "--name-only", base).split("\n")
     paths += _git(repo, "ls-files", "--others", "--exclude-standard").split("\n")
-    return sorted({p for p in paths if p and (repo / p).is_file() and not p.startswith(SHIPPED_DIR)})
+    excluded = (SHIPPED_DIR, REPAIRS_DIR)
+    return sorted({p for p in paths if p and (repo / p).is_file() and not p.startswith(excluded)})
 
 
 def _rename_references(repo: Path, base: str, renames: dict[str, str]) -> list[str]:
@@ -184,9 +305,30 @@ def _renamed_path(move: Move) -> str:
     return f"{VERSIONS_DIR}/{move.new_id[: len(old_prefix)]}{stem[len(old_prefix) :]}.py"
 
 
-def apply(repo: Path, base: str, moves: list[Move]) -> list[str]:
+def _write_repair(repo: Path, key: str, apply_ids: list[str], stamp: str) -> str:
+    path = f"{REPAIRS_DIR}/{key}.json"
+    (repo / REPAIRS_DIR).mkdir(parents=True, exist_ok=True)
+    (repo / path).write_text(json.dumps({"apply": apply_ids, "stamp": stamp}, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def write_repairs(repo: Path, moves: list[Move], skipped: list[str], pushed: dict[str, list[str]]) -> list[str]:
     renames = {m.old.revision: m.new_id for m in moves if m.old.revision != m.new_id}
     touched = []
+    for path in sorted((repo / REPAIRS_DIR).glob("*.json")):
+        repair = json.loads(path.read_text(encoding="utf-8"))
+        if repair["stamp"] in renames:
+            apply_ids = list(dict.fromkeys([*repair["apply"], *skipped]))
+            touched.append(_write_repair(repo, path.stem, apply_ids, renames[repair["stamp"]]))
+    for move in moves:
+        if move.old.revision in renames and move.old.revision in pushed:
+            touched.append(_write_repair(repo, move.old.revision, pushed[move.old.revision], move.new_id))
+    return touched
+
+
+def apply(repo: Path, base: str, moves: list[Move], skipped: list[str], pushed: dict[str, list[str]]) -> list[str]:
+    renames = {m.old.revision: m.new_id for m in moves if m.old.revision != m.new_id}
+    touched = write_repairs(repo, moves, skipped, pushed)
     for move in moves:
         if move.old.parents[0] not in renames and move.old.parents != (move.new_parent,):
             file = repo / move.old.path
@@ -229,6 +371,11 @@ def verify(repo: Path, base: dict[str, Revision]) -> str:
     unmarked = sorted(rid for rid in working if not (repo / SHIPPED_DIR / rid).exists())
     if unmarked:
         raise RenumberError(f"revisions without a {SHIPPED_DIR}/ marker: {unmarked}")
+    for path in sorted((repo / REPAIRS_DIR).glob("*.json")):
+        repair = json.loads(path.read_text(encoding="utf-8"))
+        unknown = [rid for rid in (*repair["apply"], repair["stamp"]) if rid not in working]
+        if path.stem in working or unknown:
+            raise RenumberError(f"{path.name} keys a live revision or names unknown ones: {unknown}")
     return heads[0]
 
 
@@ -238,18 +385,24 @@ def run(repo: Path, base: str, dry_run: bool) -> int:
     unmerged = sorted(set(base_revs) - set(working))
     if unmerged:
         raise RenumberError(f"merge {base} first; this tree lacks its revisions {unmerged}")
-    base_head, moves = plan(base_revs, working)
+    reserved = frozenset(path.stem for path in (repo / REPAIRS_DIR).glob("*.json"))
+    base_head, moves = plan(base_revs, working, reserved)
     if not moves:
         print(f"this branch adds no revision; {HEAD_FILE} is {base_head}")
         if not dry_run:
             (repo / HEAD_FILE).write_text(base_head + "\n", encoding="utf-8")
             _git(repo, "add", "--", HEAD_FILE)
         return 0
+    skipped = skipped_base_revisions(base_revs, moves[0].old.parents[0], base_head)
+    pushed, warnings = pushed_repairs(repo, base_revs, base_head, moves)
+    for warning in warnings:
+        print(f"warning: {warning}")
     for move in moves:
-        print(f"{move.old.revision} on {', '.join(move.old.parents)} -> {move.new_id} on {move.new_parent}")
+        repair = f" (on a remote branch: {REPAIRS_DIR}/{move.old.revision}.json)" if move.old.revision in pushed else ""
+        print(f"{move.old.revision} on {', '.join(move.old.parents)} -> {move.new_id} on {move.new_parent}{repair}")
     if dry_run:
         return 0
-    for path in apply(repo, base, moves):
+    for path in apply(repo, base, moves, skipped, pushed):
         print(f"  staged {path}")
     print(f"single head {verify(repo, base_revs)}; review the staged diff, then commit")
     return 0

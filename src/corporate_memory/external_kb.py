@@ -46,6 +46,7 @@ def _result(status: str) -> dict[str, Any]:
         "retire_proposals": 0,
         "update_proposals": 0,
         "recheck_items": 0,
+        "rechecks_requested": 0,
         "unreadable_ids": [],
         "schema_missing": False,
     }
@@ -117,6 +118,7 @@ def _count(result: dict[str, Any], outcome: dict[str, Any]) -> None:
     result["retire_proposals"] += len(outcome["retire_proposals"])
     result["update_proposals"] += len(outcome["update_proposals"])
     result["recheck_items"] += len(outcome["recheck_items"])
+    result["rechecks_requested"] += int((outcome.get("rechecks") or {}).get("count") or 0)
 
 
 def _withdraw_old_text(
