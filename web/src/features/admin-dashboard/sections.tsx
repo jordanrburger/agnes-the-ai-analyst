@@ -146,7 +146,7 @@ export function overviewSections(overview: DashboardOverview, api: ApiClient): D
       id: 'admin-setup',
       title: setup.complete ? 'Setup complete' : 'Set up this instance',
       meta: `${setup.done_count} of ${setup.total} done`,
-      collapsible: setup.complete ? 'closed' : undefined,
+      collapsible: setup.complete ? 'closed' : 'open',
       body: <SetupBody setup={setup} />,
     })
   } else {
