@@ -15,6 +15,7 @@ SWEEP_JOB_KIND = "personal-agent-sweep"
 IMMEDIATE_KINDS = frozenset({"mention", "share"})
 FEED_LIMIT = 500
 SWEEP_BATCH_LIMIT = 100
+PROVISION_SWEEP_LIMIT = 50
 STRANDED_AFTER = timedelta(minutes=5)
 STRANDED_RETRY = timedelta(minutes=15)
 TERMINAL_DISPOSITIONS = frozenset({"messaged", "digest", "unimportant", "inaccessible"})
@@ -268,6 +269,16 @@ def _claim_for(user_id: str, checkpoint: int, now: datetime) -> bool:
     return True
 
 
+def _provision_missing(now: datetime) -> None:
+    from src.personal_agent.provisioning import enqueue_provision
+    from src.repositories import artifact_follows_repo
+
+    try:
+        enqueue_provision(artifact_follows_repo().users_missing_personal_agent(now=now, limit=PROVISION_SWEEP_LIMIT))
+    except Exception:
+        log.warning("personal agent: could not find people missing an agent", exc_info=True)
+
+
 def sweep(now: datetime | None = None) -> int:
     from src.personal_agent import spend
     from src.repositories import personal_agent_batches_repo, personal_agents_repo
@@ -290,6 +301,7 @@ def sweep(now: datetime | None = None) -> int:
         if repo.reopen(batch["id"]):
             enqueue_wake(batch)
             started += 1
+    _provision_missing(moment)
     bindings = personal_agents_repo()
     for user_id in bindings.list_active_user_ids():
         binding = bindings.get(user_id)

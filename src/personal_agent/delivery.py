@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from src.personal_agent.batches import day_start, live_reason
 from src.personal_agent.owner_reads import deps_still_valid
@@ -13,6 +15,29 @@ log = logging.getLogger(__name__)
 DELIVER_JOB_KIND = "personal-agent-deliver"
 DELIVER_BATCH_LIMIT = 100
 INBOX_TITLE = "Your artifact agent"
+LINK_REMOVED = "[link removed]"
+_LINK = re.compile(r"(?:https?://|www\.)[^\s<>()\[\]{}\"']+", re.IGNORECASE)
+
+
+def own_hosts() -> frozenset[str]:
+    from app.auth.public_url import pinned_public_base_url, shareable_origin
+    from app.instance_config import artifacts_config
+
+    hosts = {str(artifacts_config().get("host") or "").strip().lower()}
+    for origin in (shareable_origin(), pinned_public_base_url()):
+        if origin:
+            hosts.add((urlsplit(origin).hostname or "").lower())
+    hosts.discard("")
+    return frozenset(hosts)
+
+
+def neutralize_foreign_links(text: str, hosts: frozenset[str]) -> str:
+    def replace(match: re.Match[str]) -> str:
+        found = match.group(0)
+        parsed = urlsplit(found if "://" in found else f"https://{found}")
+        return found if (parsed.hostname or "").lower() in hosts else LINK_REMOVED
+
+    return _LINK.sub(replace, text)
 
 
 def enqueue_pending(limit: int = DELIVER_BATCH_LIMIT) -> int:
@@ -29,6 +54,18 @@ def enqueue_pending(limit: int = DELIVER_BATCH_LIMIT) -> int:
 def _skip_all(repo: Any, outbox_id: str) -> None:
     for destination in ("inbox", "slack", "telegram"):
         repo.set_destination(outbox_id, destination, "skipped")
+
+
+def _blocked(repo: Any, outbox_id: str, user_id: str) -> tuple[str, str] | None:
+    reason = live_reason(user_id)
+    if reason in ("paused", "account_inactive"):
+        return "dropped", reason
+    if reason is not None:
+        return "deferred", reason
+    intent = repo.outbox_intent(outbox_id)
+    if intent is None or not deps_still_valid(user_id, intent["deps"]):
+        return "dropped", "access_changed"
+    return None
 
 
 def _inbox_payload(row: dict[str, Any]) -> dict[str, Any]:
@@ -73,9 +110,14 @@ def _external(repo: Any, row: dict[str, Any], destination: str) -> None:
     if not linked:
         repo.set_destination(outbox_id, destination, "skipped")
         return
+    blocked = _blocked(repo, outbox_id, user_id)
+    if blocked is not None:
+        if blocked[0] == "dropped":
+            repo.set_destination(outbox_id, destination, "skipped")
+        return
     if not repo.claim_destination(outbox_id, destination, "pending", "uncertain"):
         return
-    text = str(row["text"]) + (f"\n{row['url']}" if row.get("url") else "")
+    text = neutralize_foreign_links(str(row["text"]), own_hosts()) + (f"\n{row['url']}" if row.get("url") else "")
     try:
         sender = watch_delivery.send_slack if destination == "slack" else watch_delivery.send_telegram
         confirmed = sender(user_id, text)
@@ -94,20 +136,19 @@ def deliver(outbox_id: str) -> dict[str, Any]:
     if row is None or row["inbox_state"] != "pending":
         return {"skipped": "not_pending"}
     user_id = str(row["user_id"])
-    reason = live_reason(user_id)
-    if reason in ("paused", "account_inactive"):
-        _skip_all(repo, outbox_id)
-        return {"dropped": reason}
-    if reason is not None:
-        return {"deferred": reason}
-    intent = repo.outbox_intent(outbox_id)
-    if intent is None or not deps_still_valid(user_id, intent["deps"]):
-        _skip_all(repo, outbox_id)
-        return {"dropped": "access_changed"}
-    if repo.messages_since(user_id, day_start(datetime.now(UTC))) >= int(setting("max_messages_per_day")):
+    blocked = _blocked(repo, outbox_id, user_id)
+    if blocked is not None:
+        verdict, reason = blocked
+        if verdict == "dropped":
+            _skip_all(repo, outbox_id)
+        return {verdict: reason}
+    claimed = repo.claim_inbox_within_limit(
+        outbox_id, user_id, day_start(datetime.now(UTC)), int(setting("max_messages_per_day"))
+    )
+    if claimed == "limit":
         _skip_all(repo, outbox_id)
         return {"dropped": "daily_limit"}
-    if not repo.claim_destination(outbox_id, "inbox", "pending", "uncertain"):
+    if claimed == "taken":
         return {"skipped": "claimed"}
     try:
         fresh = _store_inbox(row)

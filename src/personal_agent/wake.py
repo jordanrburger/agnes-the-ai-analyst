@@ -18,7 +18,7 @@ from src.personal_agent.settings import setting
 log = logging.getLogger(__name__)
 
 TOOL_RESULT_MAX_CHARS = 12000
-MESSAGE_MAX_CHARS = 600
+MESSAGE_MAX_CHARS = 500
 NOTE_MAX_CHARS = 800
 SUMMARY_MAX_CHARS = 300
 NOTES_IN_PROMPT = 20

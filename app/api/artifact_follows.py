@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app.artifacts.access import effective_level, human_id, require_artifacts_enabled
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, require_human_credential
 from app.auth.session_binding import request_chat_session_id
 from src.artifacts import feed, follows
 from src.artifacts.errors import ArtifactError
@@ -250,6 +250,9 @@ class RuleItem(BaseModel):
     text: str
     source_message_id: str | None = None
     created_at: datetime
+    state: str = Field(description="proposed (waiting for you to confirm it) or active.")
+    action: str = Field(default="set", description="set, or remove for a proposed removal of the rule in replaces.")
+    replaces: str | None = Field(default=None, description="The rule this one replaces, or the rule a removal targets.")
 
 
 class RuleCreate(BaseModel):
@@ -297,6 +300,9 @@ def _rule_out(row: dict) -> dict:
         "text": row["text"],
         "source_message_id": row["source_message_id"],
         "created_at": row["created_at"],
+        "state": row["state"],
+        "action": row["action"],
+        "replaces": row["replaces_id"],
     }
 
 
@@ -328,7 +334,7 @@ BATCHES_SHOWN = 10
 def get_personal_agent(user: dict = Depends(_person)) -> dict:
     """Your personal artifact agent: whether it wakes, this month's spend, your standing rules and its latest wakes."""
     from src.personal_agent import spend
-    from src.repositories import personal_agent_batches_repo, personal_agent_rules_repo, personal_agents_repo
+    from src.repositories import personal_agent_batches_repo, personal_agents_repo
 
     user_id = human_id(user)
     binding = personal_agents_repo().get(user_id)
@@ -340,26 +346,35 @@ def get_personal_agent(user: dict = Depends(_person)) -> dict:
         "pause_reason": reason,
         "checkpoint_position": int(binding["checkpoint_position"]) if binding else 0,
         "spend": spend.month_state(user_id),
-        "rules": [_rule_out(row) for row in personal_agent_rules_repo().live(user_id)],
+        "rules": _listed_rules(user_id),
         "batches": [_batch_out(row) for row in personal_agent_batches_repo().recent_for_user(user_id, BATCHES_SHOWN)],
     }
 
 
-@router.get("/api/me/personal-agent/rules", response_model=list[RuleItem])
-def list_rules(user: dict = Depends(_person)) -> list[dict]:
-    """Your standing rules for what your personal agent should tell you about."""
+def _listed_rules(user_id: str) -> list[dict]:
     from src.repositories import personal_agent_rules_repo
 
-    return [_rule_out(row) for row in personal_agent_rules_repo().live(human_id(user))]
+    repo = personal_agent_rules_repo()
+    return [_rule_out(row) for row in [*repo.live(user_id), *repo.proposed(user_id)]]
 
 
-@router.post("/api/me/personal-agent/rules", status_code=201, response_model=RuleItem)
+def _confirming_person(user: dict = Depends(require_human_credential)) -> dict:
+    return _person(user)
+
+
+@router.get("/api/me/personal-agent/rules", response_model=list[RuleItem])
+def list_rules(user: dict = Depends(_person)) -> list[dict]:
+    """Your standing rules for what your personal agent should tell you about, and the changes proposed to them that wait for you to confirm."""
+    return _listed_rules(human_id(user))
+
+
+@router.post("/api/me/personal-agent/rules", status_code=202, response_model=RuleItem)
 def set_rule(body: RuleCreate, request: Request, user: dict = Depends(_person)) -> dict:
-    """Add a standing rule, or replace one. Only from your own turn in a chat with your personal agent, after you approve the rule text."""
+    """Propose a standing rule, or a replacement for one. Only from your own turn in a chat with your personal agent. The rule takes effect only when you confirm it outside the chat."""
     from src.personal_agent import rules
 
     try:
-        row = rules.set_rule(user, request_chat_session_id(request, user), body.text, body.replaces)
+        row = rules.propose_rule(user, request_chat_session_id(request, user), body.text, body.replaces)
     except rules.RuleRefused as exc:
         raise _refuse(exc) from exc
     log_safe(
@@ -371,16 +386,49 @@ def set_rule(body: RuleCreate, request: Request, user: dict = Depends(_person)) 
     return _rule_out(row)
 
 
-@router.delete("/api/me/personal-agent/rules/{rule_id}", status_code=204)
-def remove_rule(rule_id: str, request: Request, user: dict = Depends(_person)) -> None:
-    """Remove a standing rule. Only from your own turn in a chat with your personal agent, after you approve it."""
+@router.delete("/api/me/personal-agent/rules/{rule_id}", status_code=202, response_model=RuleItem)
+def remove_rule(rule_id: str, request: Request, user: dict = Depends(_person)) -> dict:
+    """Propose removing a standing rule. Only from your own turn in a chat with your personal agent. The rule stays in force until you confirm the removal outside the chat."""
     from src.personal_agent import rules
 
     try:
-        rules.remove_rule(user, request_chat_session_id(request, user), rule_id)
+        row = rules.propose_removal(user, request_chat_session_id(request, user), rule_id)
     except rules.RuleRefused as exc:
         raise _refuse(exc) from exc
-    log_safe(user_id=human_id(user), action="personal_agent.rule.remove", resource=rule_id, params={})
+    log_safe(
+        user_id=human_id(user), action="personal_agent.rule.remove", resource=row["id"], params={"target": rule_id}
+    )
+    return _rule_out(row)
+
+
+@router.post("/api/me/personal-agent/rules/{rule_id}/confirm", response_model=RuleItem)
+def confirm_rule(rule_id: str, user: dict = Depends(_confirming_person)) -> dict:
+    """Confirm a proposed rule or removal so it takes effect. Refused to an agent session, an agent token and any credential that carries a chat session."""
+    from src.personal_agent import rules
+
+    try:
+        row = rules.confirm_rule(user, rule_id)
+    except rules.RuleRefused as exc:
+        raise _refuse(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="personal_agent.rule.confirm",
+        resource=row["id"],
+        params={"version": row["version"], "action": row["action"]},
+    )
+    return _rule_out(row)
+
+
+@router.post("/api/me/personal-agent/rules/{rule_id}/reject", status_code=204)
+def reject_rule(rule_id: str, user: dict = Depends(_confirming_person)) -> None:
+    """Reject a proposed rule or removal. Refused to an agent session, an agent token and any credential that carries a chat session."""
+    from src.personal_agent import rules
+
+    try:
+        rules.reject_rule(user, rule_id)
+    except rules.RuleRefused as exc:
+        raise _refuse(exc) from exc
+    log_safe(user_id=human_id(user), action="personal_agent.rule.reject", resource=rule_id, params={})
 
 
 __all__ = ["router"]

@@ -434,6 +434,32 @@ class PersonalAgentBatchesPgRepository:
                 {"id": outbox_id, "state": state},
             )
 
+    def claim_inbox_within_limit(self, outbox_id: str, user_id: str, since: datetime, limit: int) -> str:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext('personal_agent_delivery:' || CAST(:uid AS TEXT)))"),
+                {"uid": user_id},
+            )
+            sent = int(
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(*) FROM personal_agent_outbox WHERE user_id = :uid AND created_at >= :since "
+                        "AND inbox_state IN ('sent', 'uncertain')"
+                    ),
+                    {"uid": user_id, "since": since},
+                ).scalar_one()
+            )
+            if sent >= limit:
+                return "limit"
+            result = conn.execute(
+                sa.text(
+                    "UPDATE personal_agent_outbox SET inbox_state = 'uncertain' "
+                    "WHERE id = :id AND inbox_state = 'pending'"
+                ),
+                {"id": outbox_id},
+            )
+        return "claimed" if result.rowcount else "taken"
+
     def messages_since(self, user_id: str, since: datetime) -> int:
         with self._engine.connect() as conn:
             return int(

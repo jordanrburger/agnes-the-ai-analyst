@@ -80,3 +80,28 @@ def test_budget_reported_exhausted_when_one_reservation_no_longer_fits(person, c
     state = spend.month_state(person, MODEL)
     assert state["remaining_usd"] > 0
     assert state["exhausted"] is True
+
+
+def test_upper_bound_prices_output_at_the_long_prompt_rate():
+    from decimal import Decimal
+
+    from src.llm_pricing import cost_usd
+    from src.personal_agent import spend
+
+    bound = spend.upper_bound_usd("claude-haiku-5-5", 150000, 1000)
+
+    assert bound >= Decimal(str(cost_usd(model="claude-haiku-5-5", input_tokens=150000, output_tokens=1000)))
+    assert bound >= Decimal(str(cost_usd(model="claude-haiku-5-5", cache_creation_tokens=150000, output_tokens=1000)))
+
+
+def test_month_state_prices_with_the_agents_pinned_model(person, cap):
+    from src.personal_agent import spend
+    from src.personal_agent.provisioning import ensure_personal_agent
+    from src.repositories import agents_repo
+
+    binding = ensure_personal_agent(person)
+    assert spend.month_state(person)["exhausted"] is False
+
+    agents_repo().update(binding["agent_id"], model="claude-opus-5")
+
+    assert spend.month_state(person)["exhausted"] is True

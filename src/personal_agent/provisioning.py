@@ -17,6 +17,18 @@ def _agent_id(user_id: str) -> str:
     return str(uuid5(NAMESPACE_URL, f"agnes:personal-agent:{user_id}"))
 
 
+def _free_slug(owner_user_id: str) -> str:
+    from src.repositories import agents_repo
+
+    agents = agents_repo()
+    index = 1
+    while True:
+        slug = AGENT_SLUG if index == 1 else f"{AGENT_SLUG}-{index}"
+        if agents.get_by_slug(owner_user_id, slug, include_deleted=True) is None:
+            return slug
+        index += 1
+
+
 def ensure_personal_agent(user_id: str) -> dict[str, Any]:
     from src.repositories import agents_repo, personal_agents_repo
 
@@ -33,7 +45,7 @@ def ensure_personal_agent(user_id: str) -> dict[str, Any]:
                 id=agent_id,
                 owner_user_id=user_id,
                 name=AGENT_NAME,
-                slug=AGENT_SLUG,
+                slug=_free_slug(user_id),
                 description="Watches the artifacts you follow and tells you when something matters.",
                 model=str(setting("model")),
                 plugins_mode="all",

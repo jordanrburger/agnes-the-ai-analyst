@@ -129,3 +129,39 @@ def test_owner_reads_stop_when_paused(env, pg_engine):
     with pytest.raises(OwnerReadError) as refused:
         reads.get(pub["id"])
     assert refused.value.code == "paused"
+
+
+def test_deps_cover_the_replies_read_and_fail_when_one_is_gone(env, pg_engine):
+    from src.personal_agent.owner_reads import OwnerReads, deps_still_valid
+    from src.repositories import artifact_comments_repo
+
+    pub = _artifact(env)
+    thread = env.create_comment(actor={"id": OTHER}, artifact_id=pub["id"], body="A remark")
+    reply = artifact_comments_repo().add_reply(thread["id"], body="A reply", author_user_id=OTHER)
+    reads = OwnerReads(PERSON, _batch(pg_engine, PERSON))
+    reads.comments(pub["id"])
+
+    assert reads.deps_for(pub["id"])[0]["reply_ids"] == [reply["id"]]
+    assert deps_still_valid(PERSON, reads.deps_for(pub["id"]))
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM artifact_comment_replies WHERE id = :id"), {"id": reply["id"]})
+    assert not deps_still_valid(PERSON, reads.deps_for(pub["id"]))
+
+
+def test_deps_fail_when_a_read_thread_was_withdrawn(env, pg_engine):
+    from src.artifacts.service import WITHDRAWN_NOTE
+    from src.personal_agent.owner_reads import OwnerReads, deps_still_valid
+
+    pub = _artifact(env)
+    thread = env.create_comment(actor={"id": OTHER}, artifact_id=pub["id"], body="A remark")
+    reads = OwnerReads(PERSON, _batch(pg_engine, PERSON))
+    reads.comments(pub["id"])
+    assert deps_still_valid(PERSON, reads.deps_for(pub["id"]))
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_comment_threads SET status = 'dismissed', status_note = :note WHERE id = :id"),
+            {"id": thread["id"], "note": WITHDRAWN_NOTE},
+        )
+    assert not deps_still_valid(PERSON, reads.deps_for(pub["id"]))

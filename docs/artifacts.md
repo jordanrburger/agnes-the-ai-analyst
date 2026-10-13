@@ -2110,9 +2110,12 @@ prompts.
 
 **Delivery.** `personal-agent-deliver` rechecks switch, pause, account and every
 dependency, then publishes to the Agnes inbox. Slack and Telegram are used only
-for `importance: high` and only when linked; each destination is tracked on its
-own and an unconfirmed send is `uncertain`, never resent. At most
-`max_messages_per_day` per UTC day. Existing mention and share notifications stay
+for `importance: high` and only when linked; the gate runs again immediately
+before each of those sends, each destination is tracked on its own and an
+unconfirmed send is `uncertain`, never resent. A link in the message that does
+not point at this instance's own hosts is replaced by `[link removed]` before a
+Slack or Telegram send. At most `max_messages_per_day` per UTC day, counted and
+claimed under a per-person lock so concurrent deliveries cannot exceed it. Existing mention and share notifications stay
 active and are not replaced.
 
 **Money.** `personal_agent_spend` reserves the upper bound of every model call
@@ -2126,14 +2129,23 @@ of the next month and the settings show `pause_reason: budget`.
 **Pause and rules.** A person pauses with `PATCH /api/me/personal-agent/settings
 {"paused": true}`: no further model calls, staged messages are dropped, the batch
 is deferred without a `retry_at` and resumes when they resume. Standing rules are
-set only by chatting with the personal agent: the MCP tools
-`personal_agent_rule_set` and `personal_agent_rule_remove` need interactive
-approval, show the rule text, and the server accepts them only for a chat session
-of the caller's own personal agent, on a web or chat surface, with an open turn of
-that person and no schedule, trigger, delegation or API run behind it. The rule's
-`source_message_id` is the executing turn's human message, taken from the turn
-record, never from the arguments. Rules are versioned (a replacement supersedes
-the old one) and limited to `personal_agent.rules_max_chars` (4000) in total.
+proposed by chatting with the personal agent and applied only by the person: the
+MCP tools `personal_agent_rule_set` and `personal_agent_rule_remove` need
+interactive approval, show the rule text, and the server accepts them only for a
+chat session of the caller's own personal agent, on a web or chat surface, with
+an open turn of that person and no schedule, trigger, delegation or API run
+behind it. Even then they only create a pending change (`state: proposed`, at
+most 20 at a time); the rule or removal takes effect when the person confirms it
+with `POST /api/me/personal-agent/rules/{rule_id}/confirm` (`agnes personal-agent
+rules confirm ID`) or drops it with `.../reject`. Both are refused
+(`require_human_credential`: `403 sandbox_credential_not_allowed`) to an agent
+session and to any credential that carries one, are CLI and REST only, and are never MCP tools, so
+an agent cannot approve its own proposal. A confirm re-checks the target rule and
+the length limit. The rule's `source_message_id` is the executing turn's human
+message, taken from the turn record, never from the arguments. Rules are
+versioned (a replacement supersedes the old one) and limited to
+`personal_agent.rules_max_chars` (4000) in total. Only active rules reach a wake's
+prompt.
 
 Settings (`/admin/server-config`, section `personal_agent`): `model`,
 `autonomous_budget_usd`, `max_wakes_per_day`, `batch_window_minutes`,
@@ -2143,11 +2155,13 @@ Settings (`/admin/server-config`, section `personal_agent`): `model`,
 
 Surfaces: `GET /api/me/personal-agent` (binding, month spend, rules, the latest
 wakes with their disposition counts), `GET|POST /api/me/personal-agent/rules`,
-`DELETE /api/me/personal-agent/rules/{rule_id}`; CLI `agnes personal-agent
-runs|rules` and `agnes artifact follow settings --pause|--resume`; MCP
+`DELETE /api/me/personal-agent/rules/{rule_id}` (both answer `202` with the
+proposal), `POST /api/me/personal-agent/rules/{rule_id}/confirm|reject`; CLI
+`agnes personal-agent runs|rules [confirm|reject ID]` and `agnes artifact follow settings --pause|--resume`; MCP
 `personal_agent_status`, `personal_agent_rules`, `personal_agent_rule_set`,
 `personal_agent_rule_remove`. Audit: `personal_agent.rule.set`,
-`personal_agent.rule.remove`, `personal_agent.settings.update`; the three
+`personal_agent.rule.remove`, `personal_agent.rule.confirm`,
+`personal_agent.rule.reject`, `personal_agent.settings.update`; the three
 `personal-agent-*` job kinds write `job.run`.
 
 ## Comments

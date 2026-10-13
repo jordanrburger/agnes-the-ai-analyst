@@ -278,3 +278,82 @@ def test_deleted_agent_profile_stops_wakes_and_deliveries(world, pg_engine, monk
     binding = personal_agents_repo().get(PERSON)
     assert (binding["state"], binding["paused_reason"]) == ("paused", "agent_deleted")
     assert sweep(datetime.now(UTC)) == 0
+
+
+def _two_messages(world, pg_engine, monkeypatch, importance="normal"):
+    first = make_artifact(world, "First")
+    second = make_artifact(world, "Second")
+    first_event = share_event(pg_engine, first["id"])
+    second_event = share_event(pg_engine, second["id"])
+    batch = claim_batch()
+    install_client(
+        monkeypatch,
+        [
+            reply(
+                tool(
+                    "message_owner",
+                    "t1",
+                    artifact_id=first["id"],
+                    event_ids=[first_event],
+                    text="First shared",
+                    importance=importance,
+                ),
+                tool(
+                    "message_owner",
+                    "t2",
+                    artifact_id=second["id"],
+                    event_ids=[second_event],
+                    text="Second shared",
+                    importance=importance,
+                ),
+            ),
+            reply(text("done")),
+        ],
+    )
+    run(batch)
+    return rows(pg_engine, "SELECT * FROM personal_agent_outbox ORDER BY text")
+
+
+def test_concurrent_deliveries_respect_the_daily_message_cap(world, pg_engine, monkeypatch):
+    from app import notifications
+    from src.personal_agent.delivery import deliver
+
+    monkeypatch.setattr(notifications, "publish_notification", lambda user, payload, **kw: None)
+    setting_overrides(monkeypatch)["max_messages_per_day"] = 1
+    outbox = _two_messages(world, pg_engine, monkeypatch)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda row: deliver(row["id"]), outbox))
+
+    assert sorted(next(iter(r)) for r in results) == ["delivered", "dropped"]
+    assert len(rows(pg_engine, "SELECT * FROM notifications WHERE kind = 'personal_agent_message'")) == 1
+
+
+def test_external_send_rechecks_the_gate_after_the_earlier_send(world, pg_engine, monkeypatch):
+    from app import notifications
+    from app.artifacts import watch_delivery
+    from src.artifacts import watches
+    from src.personal_agent.delivery import deliver
+    from src.repositories import personal_agents_repo
+
+    monkeypatch.setattr(notifications, "publish_notification", lambda user, payload, **kw: None)
+    monkeypatch.setattr(watches, "slack_user_id", lambda user_id: "U1")
+    monkeypatch.setattr(watches, "telegram_chat_id", lambda user_id: "C1")
+    sent = []
+
+    def slack(user_id, text_):
+        sent.append("slack")
+        personal_agents_repo().set_state(PERSON, "paused", "user")
+        return True
+
+    monkeypatch.setattr(watch_delivery, "send_slack", slack)
+    monkeypatch.setattr(watch_delivery, "send_telegram", lambda user_id, text_: sent.append("telegram") or True)
+    outbox = _two_messages(world, pg_engine, monkeypatch, importance="high")[:1]
+
+    deliver(outbox[0]["id"])
+
+    assert sent == ["slack"]
+    state = rows(
+        pg_engine, "SELECT slack_state, telegram_state FROM personal_agent_outbox WHERE id = :i", i=outbox[0]["id"]
+    )
+    assert (state[0]["slack_state"], state[0]["telegram_state"]) == ("sent", "skipped")

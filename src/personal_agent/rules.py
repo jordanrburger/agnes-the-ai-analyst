@@ -8,6 +8,7 @@ from src.personal_agent.settings import feature_enabled, setting
 HUMAN_SURFACES = frozenset({"web", "slack_dm", "slack_thread", "teams_dm"})
 UNATTENDED_RUN_KINDS = ("schedule", "webhook", "delegation", "event", "api")
 MESSAGE_SCAN = 200
+MAX_PENDING_RULES = 20
 
 
 class RuleRefused(Exception):
@@ -67,7 +68,11 @@ def owner_turn(user: dict[str, Any], session_id: str | None) -> dict[str, str]:
     raise RuleRefused("human_turn_required")
 
 
-def set_rule(user: dict[str, Any], session_id: str | None, text: str, replaces: str | None) -> dict[str, Any]:
+def _refusal_status(code: str) -> int:
+    return 404 if code == "rule_not_found" else 400
+
+
+def propose_rule(user: dict[str, Any], session_id: str | None, text: str, replaces: str | None) -> dict[str, Any]:
     from src.repositories import personal_agent_rules_repo
     from src.repositories.personal_agent_rules_pg import RuleRefusal
 
@@ -76,21 +81,52 @@ def set_rule(user: dict[str, Any], session_id: str | None, text: str, replaces: 
     if not cleaned:
         raise RuleRefused("rule_empty", 400)
     try:
-        return personal_agent_rules_repo().add(
+        return personal_agent_rules_repo().propose(
             rule_id=f"par_{uuid4().hex}",
             user_id=str(user["id"]),
             text=cleaned,
             source_message_id=turn["source_message_id"],
             replaces=replaces,
             max_chars=int(setting("rules_max_chars")),
+            max_pending=MAX_PENDING_RULES,
         )
     except RuleRefusal as exc:
-        raise RuleRefused(exc.code, 404 if exc.code == "rule_not_found" else 400) from exc
+        raise RuleRefused(exc.code, _refusal_status(exc.code)) from exc
 
 
-def remove_rule(user: dict[str, Any], session_id: str | None, rule_id: str) -> None:
+def propose_removal(user: dict[str, Any], session_id: str | None, rule_id: str) -> dict[str, Any]:
+    from src.repositories import personal_agent_rules_repo
+    from src.repositories.personal_agent_rules_pg import RuleRefusal
+
+    turn = owner_turn(user, session_id)
+    try:
+        return personal_agent_rules_repo().propose_removal(
+            rule_id=f"par_{uuid4().hex}",
+            user_id=str(user["id"]),
+            target_id=str(rule_id),
+            source_message_id=turn["source_message_id"],
+            max_pending=MAX_PENDING_RULES,
+        )
+    except RuleRefusal as exc:
+        raise RuleRefused(exc.code, _refusal_status(exc.code)) from exc
+
+
+def confirm_rule(user: dict[str, Any], rule_id: str) -> dict[str, Any]:
+    from src.repositories import personal_agent_rules_repo
+    from src.repositories.personal_agent_rules_pg import RuleRefusal
+
+    if not feature_enabled():
+        raise RuleRefused("personal_artifact_agent_disabled", 409)
+    try:
+        return personal_agent_rules_repo().confirm(str(user["id"]), str(rule_id), int(setting("rules_max_chars")))
+    except RuleRefusal as exc:
+        raise RuleRefused(exc.code, _refusal_status(exc.code)) from exc
+
+
+def reject_rule(user: dict[str, Any], rule_id: str) -> None:
     from src.repositories import personal_agent_rules_repo
 
-    owner_turn(user, session_id)
-    if not personal_agent_rules_repo().remove(str(user["id"]), rule_id):
+    if not feature_enabled():
+        raise RuleRefused("personal_artifact_agent_disabled", 409)
+    if not personal_agent_rules_repo().reject(str(user["id"]), str(rule_id)):
         raise RuleRefused("rule_not_found", 404)

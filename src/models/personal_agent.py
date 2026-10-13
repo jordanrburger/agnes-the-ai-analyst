@@ -31,6 +31,8 @@ INTENT_STATES: tuple[str, ...] = ("staged", "final", "dropped")
 DESTINATION_STATES: tuple[str, ...] = ("pending", "sent", "uncertain", "skipped")
 DIGEST_STATES: tuple[str, ...] = ("pending", "claimed", "delivered", "dropped")
 SPEND_STATES: tuple[str, ...] = ("reserved", "settled", "unknown")
+RULE_STATES: tuple[str, ...] = ("proposed", "active", "rejected", "applied")
+RULE_ACTIONS: tuple[str, ...] = ("set", "remove")
 
 _NOW = sql_text("CURRENT_TIMESTAMP")
 _EMPTY_OBJECT = sql_text("'{}'::jsonb")
@@ -180,10 +182,21 @@ class PersonalAgentRule(Base):
     source_message_id: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
     superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    state: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'active'"))
+    action: Mapped[str] = mapped_column(String, nullable=False, server_default=sql_text("'set'"))
+    replaces_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("user_id", "version", name="uq_personal_agent_rules_version"),
-        Index("ix_personal_agent_rules_user_live", "user_id", postgresql_where=sql_text("superseded_at IS NULL")),
+        CheckConstraint(_in("state", RULE_STATES), name="ck_personal_agent_rules_state"),
+        CheckConstraint(_in("action", RULE_ACTIONS), name="ck_personal_agent_rules_action"),
+        Index(
+            "ix_personal_agent_rules_user_live",
+            "user_id",
+            postgresql_where=sql_text("superseded_at IS NULL AND state = 'active'"),
+        ),
+        Index("ix_personal_agent_rules_user_proposed", "user_id", postgresql_where=sql_text("state = 'proposed'")),
     )
 
 

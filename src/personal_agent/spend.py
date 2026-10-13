@@ -18,10 +18,9 @@ def current_period(now: datetime | None = None) -> str:
 
 
 def upper_bound_usd(model: str, max_input: int, max_output: int) -> Decimal:
-    as_input = cost_usd(model=model, input_tokens=max_input)
-    as_cache_write = cost_usd(model=model, cache_creation_tokens=max_input)
-    output = cost_usd(model=model, output_tokens=max_output)
-    return _money(max(as_input, as_cache_write) + output)
+    as_input = cost_usd(model=model, input_tokens=max_input, output_tokens=max_output)
+    as_cache_write = cost_usd(model=model, cache_creation_tokens=max_input, output_tokens=max_output)
+    return _money(max(as_input, as_cache_write))
 
 
 def reserve(user_id: str, batch_id: str | None, model: str, max_input: int, max_output: int) -> str | None:
@@ -79,6 +78,14 @@ def mark_unknown(attempt_id: str) -> None:
     personal_agent_spend_repo().mark_unknown(attempt_id)
 
 
+def pinned_model(user_id: str) -> str:
+    from src.repositories import agents_repo, personal_agents_repo
+
+    binding = personal_agents_repo().get(user_id)
+    agent = agents_repo().get_by_id(str(binding["agent_id"])) if binding is not None else None
+    return str((agent or {}).get("model") or setting("model"))
+
+
 def month_state(user_id: str, model: str | None = None) -> dict[str, Any]:
     from src.repositories import personal_agent_spend_repo
 
@@ -99,7 +106,7 @@ def month_state(user_id: str, model: str | None = None) -> dict[str, Any]:
         "remaining_usd": float(remaining),
         "exhausted": remaining
         < upper_bound_usd(
-            model or str(setting("model")), int(setting("max_input_tokens")), int(setting("max_output_tokens"))
+            model or pinned_model(user_id), int(setting("max_input_tokens")), int(setting("max_output_tokens"))
         ),
     }
 

@@ -174,8 +174,8 @@ How to use them: the `artifact-live-data` skill.
 | `personal_agent_settings` | `agnes artifact follow settings [--auto-follow on\|off] [--digest-time HH:MM] [--timezone TZ] [--pause\|--resume]` | `GET\|PATCH /api/me/personal-agent/settings` |
 | `personal_agent_status` | `agnes personal-agent runs` | `GET /api/me/personal-agent` |
 | `personal_agent_rules` | `agnes personal-agent rules` | `GET /api/me/personal-agent/rules` |
-| `personal_agent_rule_set` | — (only in the person's own chat turn, after approval) | `POST /api/me/personal-agent/rules` |
-| `personal_agent_rule_remove` | — (only in the person's own chat turn, after approval) | `DELETE /api/me/personal-agent/rules/{id}` |
+| `personal_agent_rule_set` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes personal-agent rules confirm ID`) | `POST /api/me/personal-agent/rules` |
+| `personal_agent_rule_remove` | — (proposes only, in the person's own chat turn, after approval; the person applies it with `agnes personal-agent rules confirm ID`) | `DELETE /api/me/personal-agent/rules/{id}` |
 
 Reads and webhooks are for the owner and Editors; watches and channels
 belong to the person who creates them. Details: `notifications.md`.

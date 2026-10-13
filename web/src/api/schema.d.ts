@@ -20381,13 +20381,13 @@ export interface paths {
         };
         /**
          * List Rules
-         * @description Your standing rules for what your personal agent should tell you about.
+         * @description Your standing rules for what your personal agent should tell you about, and the changes proposed to them that wait for you to confirm.
          */
         get: operations["list_rules_api_me_personal_agent_rules_get"];
         put?: never;
         /**
          * Set Rule
-         * @description Add a standing rule, or replace one. Only from your own turn in a chat with your personal agent, after you approve the rule text.
+         * @description Propose a standing rule, or a replacement for one. Only from your own turn in a chat with your personal agent. The rule takes effect only when you confirm it outside the chat.
          */
         post: operations["set_rule_api_me_personal_agent_rules_post"];
         delete?: never;
@@ -20408,9 +20408,49 @@ export interface paths {
         post?: never;
         /**
          * Remove Rule
-         * @description Remove a standing rule. Only from your own turn in a chat with your personal agent, after you approve it.
+         * @description Propose removing a standing rule. Only from your own turn in a chat with your personal agent. The rule stays in force until you confirm the removal outside the chat.
          */
         delete: operations["remove_rule_api_me_personal_agent_rules__rule_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/personal-agent/rules/{rule_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Rule
+         * @description Confirm a proposed rule or removal so it takes effect. Refused to an agent session, an agent token and any credential that carries a chat session.
+         */
+        post: operations["confirm_rule_api_me_personal_agent_rules__rule_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/personal-agent/rules/{rule_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Rule
+         * @description Reject a proposed rule or removal. Refused to an agent session, an agent token and any credential that carries a chat session.
+         */
+        post: operations["reject_rule_api_me_personal_agent_rules__rule_id__reject_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -46624,14 +46664,30 @@ export interface components {
         /** RuleItem */
         RuleItem: {
             /**
+             * Action
+             * @description set, or remove for a proposed removal of the rule in replaces.
+             * @default set
+             */
+            action: string;
+            /**
              * Created At
              * Format: date-time
              */
             created_at: string;
             /** Id */
             id: string;
+            /**
+             * Replaces
+             * @description The rule this one replaces, or the rule a removal targets.
+             */
+            replaces?: string | null;
             /** Source Message Id */
             source_message_id?: string | null;
+            /**
+             * State
+             * @description proposed (waiting for you to confirm it) or active.
+             */
+            state: string;
             /** Text */
             text: string;
             /** Version */
@@ -91921,7 +91977,7 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -91955,6 +92011,100 @@ export interface operations {
         };
     };
     remove_rule_api_me_personal_agent_rules__rule_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleItem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_rule_api_me_personal_agent_rules__rule_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleItem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_rule_api_me_personal_agent_rules__rule_id__reject_post: {
         parameters: {
             query?: never;
             header?: {

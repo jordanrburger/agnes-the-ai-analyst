@@ -56,6 +56,16 @@ def _thread_visible(judged: dict, artifact: dict, level: str, thread: dict) -> b
     return author is not None and str(author) == str(judged["id"])
 
 
+def _thread_still_readable(judged: dict, artifact: dict, level: str, thread: dict | None) -> bool:
+    from src.artifacts.service import WITHDRAWN_NOTE
+
+    if thread is None or str(thread["artifact_id"]) != str(artifact["id"]):
+        return False
+    if thread.get("status") == "dismissed" and thread.get("status_note") == WITHDRAWN_NOTE:
+        return False
+    return _thread_visible(judged, artifact, level, thread)
+
+
 def deps_still_valid(user_id: str, deps: list[dict[str, Any]]) -> bool:
     try:
         judged = _live_owner(user_id)
@@ -68,21 +78,31 @@ def deps_still_valid(user_id: str, deps: list[dict[str, Any]]) -> bool:
             artifact, level = _readable(judged, str(dep["artifact_id"]))
         except OwnerReadError:
             return False
+        comments = artifact_comments_repo()
         for thread_id in dep.get("thread_ids") or []:
-            thread = artifact_comments_repo().get_thread(str(thread_id))
-            if thread is None or str(thread["artifact_id"]) != str(artifact["id"]):
+            if not _thread_still_readable(judged, artifact, level, comments.get_thread(str(thread_id))):
                 return False
-            if not _thread_visible(judged, artifact, level, thread):
+        for reply_id in dep.get("reply_ids") or []:
+            reply = comments.get_reply(str(reply_id))
+            if reply is None:
+                return False
+            if not _thread_still_readable(judged, artifact, level, comments.get_thread(str(reply["thread_id"]))):
                 return False
     return True
 
 
 def merge_deps(*groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    merged: dict[str, set[str]] = {}
+    threads: dict[str, set[str]] = {}
+    replies: dict[str, set[str]] = {}
     for group in groups:
         for dep in group:
-            merged.setdefault(str(dep["artifact_id"]), set()).update(str(t) for t in dep.get("thread_ids") or [])
-    return [{"artifact_id": aid, "thread_ids": sorted(tids)} for aid, tids in sorted(merged.items())]
+            artifact_id = str(dep["artifact_id"])
+            threads.setdefault(artifact_id, set()).update(str(t) for t in dep.get("thread_ids") or [])
+            replies.setdefault(artifact_id, set()).update(str(r) for r in dep.get("reply_ids") or [])
+    return [
+        {"artifact_id": aid, "thread_ids": sorted(threads[aid]), "reply_ids": sorted(replies[aid])}
+        for aid in sorted(threads)
+    ]
 
 
 class OwnerReads:
@@ -90,24 +110,40 @@ class OwnerReads:
         self.user_id = str(user_id)
         self.batch_id = batch_id
         self._seen: dict[str, set[str]] = {}
+        self._seen_replies: dict[str, set[str]] = {}
 
     @property
     def deps(self) -> list[dict[str, Any]]:
-        return [{"artifact_id": aid, "thread_ids": sorted(tids)} for aid, tids in sorted(self._seen.items())]
+        return [
+            {
+                "artifact_id": aid,
+                "thread_ids": sorted(tids),
+                "reply_ids": sorted(self._seen_replies.get(aid, set())),
+            }
+            for aid, tids in sorted(self._seen.items())
+        ]
 
     def deps_for(self, artifact_id: str) -> list[dict[str, Any]]:
         return [dep for dep in self.deps if dep["artifact_id"] == str(artifact_id)]
 
-    def _record(self, artifact_id: str, thread_ids: list[str] | None = None) -> None:
+    def _record(
+        self, artifact_id: str, thread_ids: list[str] | None = None, reply_ids: list[str] | None = None
+    ) -> None:
         known = self._seen.get(artifact_id)
+        known_replies = self._seen_replies.get(artifact_id, set())
         fresh = set(thread_ids or [])
-        if known is not None and fresh <= known:
+        fresh_replies = set(reply_ids or [])
+        if known is not None and fresh <= known and fresh_replies <= known_replies:
             return
         added = sorted(fresh - (known or set()))
+        added_replies = sorted(fresh_replies - known_replies)
         self._seen.setdefault(artifact_id, set()).update(fresh)
+        self._seen_replies.setdefault(artifact_id, set()).update(fresh_replies)
         from src.repositories import personal_agent_batches_repo
 
-        personal_agent_batches_repo().append_read_deps(self.batch_id, {"artifact_id": artifact_id, "thread_ids": added})
+        personal_agent_batches_repo().append_read_deps(
+            self.batch_id, {"artifact_id": artifact_id, "thread_ids": added, "reply_ids": added_replies}
+        )
 
     def _open(self, ref: str) -> tuple[dict, str, dict, Any]:
         from src.artifacts.service import service
@@ -199,7 +235,11 @@ class OwnerReads:
             if _thread_visible(judged, artifact, level, thread)
         ][:MAX_COMMENT_THREADS]
         named = svc._with_author_names(threads)
-        self._record(str(artifact["id"]), [str(thread["id"]) for thread in named])
+        self._record(
+            str(artifact["id"]),
+            [str(thread["id"]) for thread in named],
+            [str(reply["id"]) for thread in named for reply in thread.get("replies") or []],
+        )
         return [
             {
                 "thread_id": thread["id"],

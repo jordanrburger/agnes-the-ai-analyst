@@ -1209,9 +1209,20 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 
 _EXEMPT: dict[str, str] = {
     "/api/me/personal-agent/rules/{rule_id}": (
-        "removing a standing rule is refused unless the request carries the person's own open chat turn with their "
-        "personal agent, so no CLI call or token can do it; the MCP tool `personal_agent_rule_remove` is the only way "
-        "in, behind interactive approval"
+        "proposing the removal of a standing rule is refused unless the request carries the person's own open chat "
+        "turn with their personal agent, so no CLI call or token can do it; the MCP tool `personal_agent_rule_remove` "
+        "is the only way in, behind interactive approval, and it only proposes - the person applies it with "
+        "`agnes personal-agent rules confirm`"
+    ),
+    "/api/me/personal-agent/rules/{rule_id}/confirm": (
+        "confirming a proposed standing rule or removal is the person's own decision and is refused to an agent "
+        "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
+        "confirm`) and never an MCP tool: a tool an agent can call would let it approve its own proposal"
+    ),
+    "/api/me/personal-agent/rules/{rule_id}/reject": (
+        "rejecting a proposed standing rule or removal is the person's own decision and is refused to an agent "
+        "session and to any credential that carries one, so it is CLI-reachable (`agnes personal-agent rules "
+        "reject`) and never an MCP tool, on the same reasoning as confirm"
     ),
     "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": (
         "preparing a report action freezes the reader's own results into a task and shows them on the trusted page; "

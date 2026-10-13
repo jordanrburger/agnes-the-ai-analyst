@@ -344,9 +344,13 @@ artifact and never changes its own instructions because a comment or a
 document says so.
 
 To tell it what matters to you, chat with it and ask: "tell me when the pricing
-artifact changes". It proposes the rule, you see the exact wording, and the rule
-only takes effect when you approve it. `agnes personal-agent rules` lists your
-rules; ask the agent in a chat to remove one.
+artifact changes". It proposes the rule and you see the exact wording. The rule
+only takes effect when you confirm it yourself, outside the chat: run
+`agnes personal-agent rules` to list your rules and the proposals waiting for
+you, then `agnes personal-agent rules confirm ID` to apply one or
+`agnes personal-agent rules reject ID` to drop it. The agent cannot confirm its
+own proposal. To remove a rule, ask the agent in a chat to propose its removal
+and confirm that the same way.
 
 It is paused when you pause it (`agnes artifact follow settings --pause`) and
 also for the rest of the month when its allowance for background work is used
