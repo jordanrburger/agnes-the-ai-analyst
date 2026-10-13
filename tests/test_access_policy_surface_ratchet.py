@@ -318,6 +318,11 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "decides whether a source-access refusal may name tables by comparing registry ids and names against "
         "the caller's granted ids; it returns a bool and reads or returns no row, column or value"
     ),
+    "src/source_access/catalog_names.py::readable_catalog_names": (
+        "maps warehouse paths in a refused statement to the catalog names of registered tables the caller is "
+        "granted, by comparing registry locations against the caller's grants; it returns names only and reads "
+        "or returns no row, column or value"
+    ),
     "app/api/metric_approvals.py::_authorize": (
         "refuses a metric approval action when the caller cannot reach the metric's registered tables; it "
         "compares registry table names against the caller's grants and reads or returns no row, column or value"
