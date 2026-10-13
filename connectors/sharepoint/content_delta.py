@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from connectors.sharepoint import graph_client
@@ -275,12 +275,36 @@ async def _delete_everywhere(run: _Run, item_id: str, *, reconciled: bool) -> No
         run.state.setdefault("failed_items", {}).pop(stable_id, None)
 
 
+def _collections_left(run: _Run, verdicts: list[bool | None]) -> list[str]:
+    kept = {
+        c
+        for route, v in zip(run.routes, verdicts)
+        if v is not False
+        for c in route.ctx.candidate_collection_ids(run.drive_id)
+    }
+    gone = (
+        c
+        for route, v in zip(run.routes, verdicts)
+        if v is False
+        for c in route.ctx.candidate_collection_ids(run.drive_id)
+    )
+    return [c for c in dict.fromkeys(gone) if c not in kept]
+
+
+async def _delete_from(run: _Run, item_id: str, collections: list[str]) -> None:
+    stable_id = _stable_id(item_id)
+    for collection_id in collections:
+        if await _run_blocking(None, run.ingestor.delete, collection_id, stable_id):
+            run.stats.add(deleted=1)
+
+
 async def _route_page(run: _Run, rows: list[dict[str, Any]]) -> None:
     for row in rows:
         run.parents.learn(str(row["id"]), _parent_id(row), is_root=row.get("root") is not None)
     deleted = [row for row in rows if row.get("deleted")]
     assigned: list[list[dict[str, Any]]] = [[] for _ in run.routes]
     outside: list[dict[str, Any]] = []
+    left: list[tuple[str, list[str]]] = []
     for row in rows:
         if row.get("deleted") or "file" not in row:
             continue
@@ -289,6 +313,7 @@ async def _route_page(run: _Run, rows: list[dict[str, Any]]) -> None:
             if verdict is True:
                 assigned[index].append(row)
         if True in verdicts:
+            left.append((str(row["id"]), _collections_left(run, verdicts)))
             continue
         if None in verdicts:
             run.unresolved += 1
@@ -314,6 +339,8 @@ async def _route_page(run: _Run, rows: list[dict[str, Any]]) -> None:
     for route, route_rows in zip(run.routes, assigned):
         if route_rows:
             await _process_for_route(run, route, route_rows)
+    for item_id, collections in left:
+        await _delete_from(run, item_id, collections)
     for row in outside:
         await _delete_everywhere(run, str(row["id"]), reconciled=False)
     run.convert_pool.repair()

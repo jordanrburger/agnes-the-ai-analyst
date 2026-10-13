@@ -64,7 +64,11 @@ class FakeGraph:
                     "name": "folder-a",
                     "parentReference": {"id": "root", "path": f"/drives/{DRIVE}/root:"},
                 },
-                "folder-b": {"id": "folder-b", "name": "folder-b", "parentReference": {"id": "root"}},
+                "folder-b": {
+                    "id": "folder-b",
+                    "name": "folder-b",
+                    "parentReference": {"id": "root", "path": f"/drives/{DRIVE}/root:"},
+                },
                 "folder-x": {
                     "id": "folder-x",
                     "name": "folder-x",
@@ -200,6 +204,27 @@ def test_file_moved_out_of_every_scope_is_deleted(env, pg_env):  # noqa: F811
     assert result["status"] == "done" and result["deleted"] == 1
     assert env.downloads == []
     assert _rows(pg_env, "SELECT id FROM corpus_files") == []
+
+
+def test_file_moved_into_another_scope_leaves_its_old_collection(env, pg_env):  # noqa: F811
+    _seed_collection(collection_id="col_b", created_by="uploader1")
+    source_connections_repo().update(
+        "conn1",
+        config={
+            "scopes": [
+                {"source_scope_id": "folder-a", "drive_id": DRIVE, "collection_id": "col_a"},
+                {"source_scope_id": "folder-b", "drive_id": DRIVE, "collection_id": "col_b"},
+            ]
+        },
+    )
+    _seed_corpus_file(corpus_id="col_a", file_id="f-old-copy", path="folder-a/item-moved.md")
+    _link("f-old-copy", "col_a", "graph:item-moved")
+    env.page = [_file("item-moved", "folder-b")]
+
+    result = content_delta.run_content_delta("conn1", DRIVE)
+
+    assert result["status"] == "done" and result["new"] == 1 and result["deleted"] == 1
+    assert _rows(pg_env, "SELECT corpus_id, id FROM corpus_files ORDER BY corpus_id") == [("col_b", "f-item-moved")]
 
 
 def test_resent_row_with_unchanged_ctag_downloads_nothing(env, pg_env):  # noqa: F811
