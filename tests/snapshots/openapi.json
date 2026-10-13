@@ -63543,8 +63543,16 @@
       "WhatsNewResponse": {
         "properties": {
           "page": {
-            "title": "Page",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The page returned; set only when the request asks for a `page`.",
+            "title": "Page"
           },
           "running_build": {
             "description": "The build stamp of the running version, empty when it carries none.",
@@ -63556,8 +63564,16 @@
             "type": "string"
           },
           "total_pages": {
-            "title": "Total Pages",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many pages the changelog has; set only when the request asks for a `page`.",
+            "title": "Total Pages"
           },
           "versions": {
             "items": {
@@ -63570,8 +63586,6 @@
         "required": [
           "running_version",
           "running_build",
-          "page",
-          "total_pages",
           "versions"
         ],
         "title": "WhatsNewResponse",
