@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.instance_config import get_memory_config
 from src.corporate_memory.check_budget import budget_left
+from src.corporate_memory.check_judge import ClaimJudge, Judge
 from src.corporate_memory.check_runner import (
     _BUDGET,
     _DEADLINE,
@@ -170,6 +171,8 @@ def _expected(check: Mapping) -> str:
     wanted = [str(v) for v in expectations.get("must_contain") or []]
     avoided = [str(v) for v in expectations.get("must_not_contain") or []]
     parts = []
+    if expectations.get("must_state"):
+        parts.append(f"expected claim: {expectations['must_state']}")
     if wanted:
         parts.append("expected: " + ", ".join(wanted))
     if avoided:
@@ -351,7 +354,15 @@ def _open_or_resume(item: Mapping, config: Mapping, owner: str) -> dict | None:
 
 
 def _recheck_item(
-    row: Mapping, config: Mapping, *, executor, deadline: float, owner: str, moment: datetime, stats: dict
+    row: Mapping,
+    config: Mapping,
+    *,
+    executor,
+    judge: Judge | None,
+    deadline: float,
+    owner: str,
+    moment: datetime,
+    stats: dict,
 ) -> str:
     items, checks = memory_items_repo(), memory_checks_repo()
     item = items.get(row["id"])
@@ -383,6 +394,7 @@ def _recheck_item(
             runs,
             None,
             executor=executor,
+            judge=judge,
             gate=lambda: _gate(evaluation, item, config, deadline, owner),
             parallel=_parallel_attempts(config),
         )
@@ -405,7 +417,7 @@ def _recheck_item(
         checks.release_evaluation(evaluation["id"], owner=owner)
 
 
-def _tick(config: Mapping, *, executor, deadline: float, owner: str, moment: datetime) -> dict:
+def _tick(config: Mapping, *, executor, judge: Judge | None, deadline: float, owner: str, moment: datetime) -> dict:
     stats = _new_stats()
     stats["stale"] = _sweep_stale(moment, owner)
     stats["stale_retire_proposals"] = _propose_stale_retirements(config, moment)
@@ -418,7 +430,14 @@ def _tick(config: Mapping, *, executor, deadline: float, owner: str, moment: dat
             break
         try:
             outcome = _recheck_item(
-                row, config, executor=executor, deadline=deadline, owner=owner, moment=moment, stats=stats
+                row,
+                config,
+                executor=executor,
+                judge=judge,
+                deadline=deadline,
+                owner=owner,
+                moment=moment,
+                stats=stats,
             )
         except Exception:
             logger.exception("memory re-checks: re-checking %s failed; it stays due", row["id"])
@@ -433,7 +452,14 @@ def _tick(config: Mapping, *, executor, deadline: float, owner: str, moment: dat
     return stats
 
 
-def run_rechecks(*, executor, deadline: float, owner: str | None = None, now: datetime | None = None) -> dict:
+def run_rechecks(
+    *,
+    executor,
+    deadline: float,
+    extractor=None,
+    owner: str | None = None,
+    now: datetime | None = None,
+) -> dict:
     config = get_memory_config()
     if config is None:
         return {"status": "skipped", "reason": "corporate_memory_v2 disabled"}
@@ -447,6 +473,7 @@ def run_rechecks(*, executor, deadline: float, owner: str | None = None, now: da
         return _tick(
             config,
             executor=executor,
+            judge=ClaimJudge(extractor) if extractor is not None else None,
             deadline=deadline,
             owner=owner or uuid.uuid4().hex,
             moment=now or datetime.now(UTC),

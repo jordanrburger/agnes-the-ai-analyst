@@ -31,6 +31,9 @@ def runner_domain_ids() -> frozenset[str]:
 def check_audience(payload: Mapping, *, domain_ids: frozenset[str]) -> DeliveryAudience | None:
     if str(payload.get("audience") or AUDIENCE_ALL) != AUDIENCE_ALL:
         return None
+    named = {str(d) for d in payload.get("domain_ids") or ()}
+    if named and not named & domain_ids:
+        return None
     return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(domain_ids), scope=_runner_scope())
 
 

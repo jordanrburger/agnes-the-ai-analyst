@@ -33,10 +33,13 @@ def run_corporate_memory_rechecks(payload: dict) -> dict:
         return {"status": "skipped", "reason": "no chat runtime in this process"}
     from app.auth.system_users import ensure_memory_check_runner_user
     from app.chat.check_executor import ChatTurnExecutor
+    from app.worker.kinds_corporate_memory import _build_extractor
     from src.corporate_memory.recheck_runner import run_rechecks
 
     ensure_memory_check_runner_user()
     stats = run_rechecks(
-        executor=ChatTurnExecutor(manager, loop), deadline=time.monotonic() + RECHECK_TICK_BUDGET_SECONDS
+        executor=ChatTurnExecutor(manager, loop),
+        deadline=time.monotonic() + RECHECK_TICK_BUDGET_SECONDS,
+        extractor=_build_extractor(),
     )
     return {"status": "ok", **stats}

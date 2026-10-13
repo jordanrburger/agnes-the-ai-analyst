@@ -117,6 +117,7 @@ def test_the_bench_example_end_to_end(world):
     from app.chat.memory_rules import render_memory_rule_files
     from src.corporate_memory.check_expect import parse_expect
     from src.corporate_memory.check_grading import grade_attempt
+    from src.corporate_memory.check_judge import ClaimJudge
     from src.corporate_memory.review import decide
     from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo
 
@@ -139,7 +140,9 @@ def test_the_bench_example_end_to_end(world):
     assert (evaluation["baseline_rate"], evaluation["candidate_rate"]) == (0.0, 1.0)
     candidates = [a for a in _attempts(evaluation["id"]) if a["arm"] == "candidate"]
     assert candidates and all(a["overlay_fingerprint"] for a in candidates)
-    assert drafting.labels == [("corporate_memory", "memory_check_draft", proposal["id"])]
+    assert drafting.labels == [("corporate_memory", "memory_check_draft", proposal["id"])] + [
+        ("corporate_memory", "memory_check_grade", proposal["id"])
+    ] * 4
     assert executor.calls == 4
 
     decided = decide(proposal["id"], decision="approve", actor_id="admin1")
@@ -160,6 +163,9 @@ def test_the_bench_example_end_to_end(world):
         tool_calls=[],
         tool_results=[],
         delivered_ids=[i["id"] for i in bundle["approved"]],
+        question=check["question"],
+        judge=ClaimJudge(drafting),
+        subject_id=item["id"],
     )
     assert grade.passed and grade.grounded is True
 

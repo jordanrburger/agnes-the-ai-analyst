@@ -15,10 +15,11 @@ from sqlalchemy.exc import IntegrityError
 
 from app.instance_config import get_memory_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
-from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, budget_left
+from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_GRADE_PURPOSE, CHECK_WORKLOAD, budget_left
 from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
 from src.corporate_memory.check_grading import grade_attempt
+from src.corporate_memory.check_judge import ClaimJudge, Judge, JudgeError
 from src.corporate_memory.check_scoring import (
     ARM_BASELINE,
     ARM_CANDIDATE,
@@ -103,7 +104,7 @@ def _drafting_cost(evaluation: Mapping) -> float:
     try:
         return llm_calls_repo().cost_usd_since(
             workload=CHECK_WORKLOAD,
-            purposes=(CHECK_DRAFT_PURPOSE,),
+            purposes=(CHECK_DRAFT_PURPOSE, CHECK_GRADE_PURPOSE),
             since=started_at,
             subject_id=str(evaluation["proposal_id"]),
         )
@@ -397,7 +398,9 @@ def _attempt_problem(outcome, attempt: Mapping) -> str | None:
     return None
 
 
-def _run_attempt(executor, check: Mapping, run: Mapping, ordinal: int, arm: str, proposal_id: str | None) -> str:
+def _run_attempt(
+    executor, check: Mapping, run: Mapping, ordinal: int, arm: str, proposal_id: str | None, judge: Judge | None
+) -> str:
     repo = memory_checks_repo()
     lost: list[str] = []
 
@@ -439,8 +442,11 @@ def _run_attempt(executor, check: Mapping, run: Mapping, ordinal: int, arm: str,
             tool_calls=extract_tool_calls(outcome.messages),
             tool_results=extract_tool_results(outcome.messages),
             delivered_ids=(attempt.get("detail") or {}).get("delivered_ids") or [],
+            question=check["question"],
+            judge=judge,
+            subject_id=proposal_id or check["id"],
         )
-    except (ExpectError, MalformedTranscript) as exc:
+    except (ExpectError, MalformedTranscript, JudgeError) as exc:
         repo.finish_attempt(outcome.session_id, status=_ERROR, detail={"reason": f"ungradable:{exc}"}, cost_usd=cost)
         return _ERROR
     status = "passed" if grade.passed else "failed"
@@ -508,7 +514,14 @@ def _parallel_attempts(config: Mapping) -> int:
 
 
 def _run_position(
-    step: Step, run: Mapping, proposal_id: str | None, *, executor, gate: Gate, stop: threading.Event
+    step: Step,
+    run: Mapping,
+    proposal_id: str | None,
+    *,
+    executor,
+    judge: Judge | None,
+    gate: Gate,
+    stop: threading.Event,
 ) -> str | None:
     check, _, ordinal, arm = step
     repo = memory_checks_repo()
@@ -524,7 +537,7 @@ def _run_position(
             return stopped
         if stop.is_set():
             return None
-        result = _run_attempt(executor, check, run, ordinal, arm, proposal_id)
+        result = _run_attempt(executor, check, run, ordinal, arm, proposal_id, judge)
         if result in (_LOST, _BUDGET):
             return result
         if result == _UNRECORDED:
@@ -538,6 +551,7 @@ def _run_positions(
     proposal_id: str | None,
     *,
     executor,
+    judge: Judge | None,
     gate: Gate,
     parallel: int,
 ) -> set[str]:
@@ -546,7 +560,7 @@ def _run_positions(
     def position(step: Step) -> str | None:
         run = runs[(step[0]["id"], step[3])]
         try:
-            reason = _run_position(step, run, proposal_id, executor=executor, gate=gate, stop=stop)
+            reason = _run_position(step, run, proposal_id, executor=executor, judge=judge, gate=gate, stop=stop)
         except BaseException:
             stop.set()
             raise
@@ -569,6 +583,7 @@ def _execute(
     runs: Mapping[tuple[str, str], dict],
     *,
     executor,
+    judge: Judge | None,
     config: Mapping,
     deadline: float,
     owner: str,
@@ -578,6 +593,7 @@ def _execute(
         runs,
         proposal_id,
         executor=executor,
+        judge=judge,
         gate=lambda: _gate(evaluation, proposal_id, config, deadline, owner),
         parallel=_parallel_attempts(config),
     )
@@ -637,7 +653,15 @@ def evaluate_proposal(
     plan = _plan(checks, _regression_for(proposal, evaluation), int(evaluation["runs_per_arm"]))
     runs = _ensure_runs(evaluation["id"], proposal_id, plan)
     return _execute(
-        evaluation, proposal_id, plan, runs, executor=executor, config=config, deadline=deadline, owner=owner
+        evaluation,
+        proposal_id,
+        plan,
+        runs,
+        executor=executor,
+        judge=ClaimJudge(extractor),
+        config=config,
+        deadline=deadline,
+        owner=owner,
     )
 
 

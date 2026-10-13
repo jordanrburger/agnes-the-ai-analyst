@@ -25,9 +25,12 @@ def _raw(**overrides):
     return {**base, **overrides}
 
 
-def test_the_stored_shape_is_the_benchmark_expect_block():
-    assert set(EXPECT_KEYS) == CBB_EXPECT_KEYS
+def test_the_stored_shape_is_the_benchmark_expect_block_plus_the_judged_claim():
+    assert set(EXPECT_KEYS) == CBB_EXPECT_KEYS | {"must_state"}
     assert set(expect_to_json(parse_expect(_raw()))) == CBB_EXPECT_KEYS
+    claimed = parse_expect(_raw(must_state="Bench is the is_bench flag."))
+    assert expect_to_json(claimed)["must_state"] == "Bench is the is_bench flag."
+    assert set(to_benchmark_expect(claimed)) == CBB_EXPECT_KEYS
 
 
 def test_promotion_into_the_benchmark_renames_only_the_source_key():
@@ -51,6 +54,7 @@ def test_a_check_needs_an_answer_side_expectation():
     with pytest.raises(ExpectError) as exc:
         parse_expect(_raw(must_contain=[], must_not_contain=[]))
     assert exc.value.code == "answer_expectation_required"
+    assert parse_expect(_raw(must_contain=[], must_not_contain=[], must_state="Bench is is_bench.")).must_state
 
 
 @pytest.mark.parametrize(
@@ -62,6 +66,9 @@ def test_a_check_needs_an_answer_side_expectation():
         ({"tables": ["bad table; drop"]}, "invalid_id"),
         ({"expected_source": {"memory_item": "mi_1", "annotation": "x"}}, "invalid_expected_source"),
         ({"surprise": True}, "unknown_key"),
+        ({"must_state": " "}, "empty_state"),
+        ({"must_state": "x" * 301}, "state_too_long"),
+        ({"must_state": ["a claim"]}, "invalid_state"),
     ],
 )
 def test_invalid_shapes_are_refused(overrides, code):

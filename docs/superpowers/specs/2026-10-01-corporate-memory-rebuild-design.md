@@ -434,13 +434,17 @@ agent, drafts at most two checks with its own fixed prompt
 and its failures stay separate from decision failures (row 28). A check is a
 question the next user would plausibly ask (generalised from the evidence
 conversation, PII-free), plus expected properties in the company-brain
-benchmark's `expect` shape (#3932 §4.3): `must_contain`, `must_not_contain`,
+benchmark's `expect` shape (#3932 §4.3) and a judged claim, `must_state`
+(row 36): `must_contain`, `must_not_contain`,
 expected `tables` / `metrics` in tool arguments, and `expected_source`, one
 mapping, `{"memory_item": <id>}` or `{"annotation": <address>}` (row 22).
 A check needs at least one expectation on the answer; a `must_contain`
 phrase that already appears in the question is dropped (row 24). Drafts are
 validated in code (length, PII, literal count, existing table and metric
-ids), and the grader matches literals only, never a model-supplied pattern.
+ids), and the grader matches literals only, never a model-supplied pattern;
+`must_state` is decided by a model judge that reads the question, the claim and
+the answer, while a `must_not_contain` hit still fails the attempt whatever the
+judge says (row 36).
 Semantic proposals get no memory check; their data probe stands in (§5.10).
 
 **Who runs it.** A check runs through the normal agent-response path, a
@@ -1162,3 +1166,4 @@ Settled on 2026-10-02, before planning. Each row records the decision; rows 1–
 | 33 | "Candidate overlay" and "effective document" both touch the word overlay. | Both terms stand; each glossary entry's _Avoid_ list names the other, and "overlay" alone is not used (§4). |
 | 34 | Is the check runner exempt from `chat.daily_anthropic_spend_usd`? | No. The runner is bound by the per-sender chat cap as well as the check budget; raising the check budget above the chat cap has no effect until the chat cap is raised too (§5.4). Decided 2026-10-10. |
 | 35 | What does `corporate_memory_v2` mean once legacy memory is gone? | It stays as the rebuild's on/off switch. Off means the instance has no corporate memory (§12). |
+| 36 | How is a drafted check graded? | By a judged claim, `must_state`, plus literal `must_not_contain` phrases; drafting no longer writes `must_contain`. The literal-only grader verified nothing on the company-brain benchmark's regression tier (2026-10-12, `auto`: 16 `no_lift`, 3 `regression`, 2 `error`), because drafted phrases such as "February 1st" failed correct answers in both arms. A proposal naming only memory domains the runner does not receive ends `audience_not_checkable` before drafting, since its item can never reach the candidate arm (§5.4). Decided 2026-10-13. |

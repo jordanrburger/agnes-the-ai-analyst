@@ -12,6 +12,7 @@ from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import build_record
 from tests.db_pg._memory_check_util import (
     CONFIG,
+    DRAFT,
     DraftingExtractor,
     RecordedTurnExecutor,
     check_world,
@@ -159,9 +160,12 @@ def test_a_proposal_that_changes_the_answer_is_verified(world):
     assert (latest["status"], latest["reason"]) == ("verified", "verified")
     assert (latest["baseline_rate"], latest["candidate_rate"]) == (0.0, 1.0)
     assert executor.calls == PLANNED_ONE_CHECK and extractor.calls == 1
+    assert extractor.judged == PLANNED_ONE_CHECK
+    assert ("corporate_memory", "memory_check_grade", proposal["id"]) in extractor.labels
     assert stats["claimed"] == 1 and stats["finished"] == 1
     [check] = memory_checks_repo().list_checks(proposal_id=proposal["id"])
     assert check["created_by"] == "memory-check-runner"
+    assert check["expectations"]["must_state"] == DRAFT["must_state"]
     assert check["expectations"]["tables"] == [] and check["expectations"]["metrics"] == []
 
 
@@ -957,10 +961,12 @@ def test_resolve_conflict_losers_are_never_regression_checks(world):
     assert _latest(proposal["id"])["regression_check_ids"] == [kept["id"]]
 
 
-def test_a_group_proposal_ends_unverified_without_spending(world):
+@pytest.mark.parametrize("payload", [{"audience": "group:g_finance"}, {"domain_ids": ["md_finance"]}])
+def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(world, payload):
     from src.repositories import memory_checks_repo
 
-    proposal, _ = _update_proposal(world, audience="group:g_finance")
+    world.add_domain("md_finance", "md_finance", "md_finance")
+    proposal, _ = _update_proposal(world, **payload)
     executor = _executor()
     extractor = DraftingExtractor()
     _run(executor, extractor=extractor)
@@ -1072,7 +1078,7 @@ def test_check_runs_record_cost_and_fingerprints(world):
     _run(executor, extractor=BilledDrafting())
     latest = _latest(proposal["id"])
     assert latest["status"] == "verified"
-    assert latest["cost_usd"] == pytest.approx(0.06)
+    assert latest["cost_usd"] == pytest.approx(0.02 + 0.02 * PLANNED_ONE_CHECK + 0.01 * PLANNED_ONE_CHECK)
     attempts = _attempts(latest["id"])
     assert [a["cost_usd"] for a in attempts] == pytest.approx([0.01] * PLANNED_ONE_CHECK)
     assert all(a["rules_fingerprint"] for a in attempts)

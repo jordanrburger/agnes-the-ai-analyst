@@ -14,7 +14,7 @@ PROPOSAL = {
 
 def _payload(**check):
     base = {"title": "Bench", "question": "How many consultants are on bench this month?",
-            "must_contain": ["is_bench"], "must_not_contain": ["zero billable hours"],
+            "must_state": "Bench means the is_bench flag is set.", "must_not_contain": ["zero billable hours"],
             "tables": ["staffing.assignments"], "metrics": ["made/up_metric"]}
     return {"checks": [{**base, **check}]}
 
@@ -34,13 +34,21 @@ def test_a_good_draft_is_kept_with_a_code_set_source():
     assert check.expectations["expected_source"] == {"memory_item": candidate_item_id("prop_1")}
 
 
-def test_a_literal_the_question_already_contains_is_dropped():
-    [check] = _parse(_payload(question="What does the is_bench flag mean?", must_not_contain=["zero billable hours"]))
+def test_a_draft_carries_the_claim_for_the_judge_and_no_literal_to_match():
+    [check] = _parse(_payload())
+    assert check.expectations["must_state"] == "Bench means the is_bench flag is set."
     assert check.expectations["must_contain"] == []
 
 
+def test_a_forbidden_phrase_a_correct_answer_also_says_is_dropped():
+    claim = "Gift card revenue is recognised at redemption, not when it is sold."
+    [check] = _parse(_payload(must_state=claim, must_not_contain=["when it is sold", "on the sale date"]))
+    assert check.expectations["must_not_contain"] == ["on the sale date"]
+
+
 def test_a_draft_left_with_no_answer_expectation_is_dropped():
-    assert _parse(_payload(question="Is is_bench the flag?", must_not_contain=[])) == []
+    assert _parse(_payload(must_state=" ", must_not_contain=[])) == []
+    assert _parse(_payload(must_state=None, must_not_contain=[])) == []
 
 
 def test_contact_details_never_reach_a_question():
