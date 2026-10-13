@@ -76,3 +76,14 @@ class SpOriginPgRepository:
         )
         with self._engine.connect() as conn:
             return [{"id": r[0], "name": r[1]} for r in conn.execute(sql, {"collection_ids": wanted})]
+
+    def sharepoint_file_hashes(self, file_ids: Iterable[str]) -> list[tuple[str, str]]:
+        wanted = sorted(set(file_ids))
+        if not wanted:
+            return []
+        sql = sa.text(
+            "SELECT f.id, f.sha256 FROM corpus_files f "
+            "WHERE f.id = ANY(:file_ids) AND f.sp_origin = 'sharepoint' AND f.sha256 IS NOT NULL"
+        )
+        with self._engine.connect() as conn:
+            return [(r[0], r[1]) for r in conn.execute(sql, {"file_ids": wanted})]

@@ -207,9 +207,9 @@ def _flush(collector: TurnCollector) -> None:
     session_id = str(collector.session_id)
     files = set(collector.files)
     try:
-        from src.sharepoint_access.scope import sharepoint_file_hashes
+        from src.repositories import sp_origin_repo
 
-        files.update(sharepoint_file_hashes(sorted(collector.file_ids)))
+        files.update(sp_origin_repo().sharepoint_file_hashes(collector.file_ids))
         for kind, ids in collector.subjects.items():
             files.update(dependencies.file_rows(kind, sorted(ids)))
         for source in sorted(collector.source_sessions - {session_id}):
