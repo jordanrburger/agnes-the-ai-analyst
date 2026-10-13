@@ -10,13 +10,6 @@
 - Discovery mirrors pytest's defaults for this repo (`pytest.ini` sets neither
   `testpaths` nor `python_files`): `test_*.py` and `*_test.py` under the given
   roots, minus `--ignore`d paths and pytest's default `norecursedirs`.
-- A file heavier than `SPLIT_FRACTION` of one shard's budget is split into
-  chunks that are packed independently, so one slow file cannot make a shard
-  the long pole. A chunk is the list entry `<path>#<k>/<n>`; the root
-  `conftest.py` keeps only the tests `chunk_of` assigns to a listed chunk.
-  Tests the durations know are balanced across the chunks; any other test
-  (new, or renamed since the last refresh) goes to `crc32(nodeid) % n`, so
-  every collected test runs in exactly one chunk whatever the durations say.
 """
 
 from __future__ import annotations
@@ -36,10 +29,6 @@ from pathlib import Path
 NORECURSE = (".*", "*.egg", "build", "dist", "node_modules", "venv")
 PATTERNS = ("test_*.py", "*_test.py")
 
-# A file heavier than this fraction of one shard's average load is split. With
-# 1/4 the biggest unit packed onto a shard is a quarter of its budget, which
-# the largest-first packing can always level out; whole files at 1/2 or more of
-# a shard's budget cannot be levelled.
 SPLIT_FRACTION = 0.25
 CHUNK_SEPARATOR = "#"
 
@@ -81,7 +70,6 @@ def restrict(weights: dict[str, float], only: Iterable[str]) -> dict[str, float]
 
 
 def chunk_count(weight: float, budget: float, fraction: float = SPLIT_FRACTION) -> int:
-    """How many chunks a file of `weight` seconds is cut into (1 = not split)."""
     unit = budget * fraction
     if budget <= 0 or weight <= unit:
         return 1
@@ -94,7 +82,6 @@ def file_node_weights(path: str, durations: dict[str, float]) -> dict[str, float
 
 
 def assign_chunks(node_weights: dict[str, float], chunks: int) -> dict[str, int]:
-    """Balance the measured tests of one file over `chunks` (0-based), heaviest first."""
     loads = [0.0] * chunks
     assignment: dict[str, int] = {}
     for node_id, seconds in sorted(node_weights.items(), key=lambda kv: (-kv[1], kv[0])):
@@ -105,7 +92,6 @@ def assign_chunks(node_weights: dict[str, float], chunks: int) -> dict[str, int]
 
 
 def chunk_of(node_id: str, assignment: dict[str, int], chunks: int) -> int:
-    """The chunk (0-based) a collected test runs in; deterministic across processes."""
     known = assignment.get(node_id)
     if known is not None:
         return known
@@ -117,7 +103,6 @@ def chunk_entry(path: str, chunk: int, chunks: int) -> str:
 
 
 def parse_entry(entry: str) -> tuple[str, int, int] | None:
-    """`(path, chunk 0-based, chunks)` for a chunk entry, `None` for a whole-file entry."""
     path, separator, rest = entry.partition(CHUNK_SEPARATOR)
     if not separator:
         return None
@@ -132,7 +117,6 @@ def parse_entry(entry: str) -> tuple[str, int, int] | None:
 def split_units(
     weights: dict[str, float], durations: dict[str, float], splits: int, fraction: float = SPLIT_FRACTION
 ) -> dict[str, float]:
-    """Pack units: a whole file, or one `<path>#<k>/<n>` entry per chunk of a heavy file."""
     budget = sum(weights.values()) / splits
     units: dict[str, float] = {}
     for path, weight in weights.items():

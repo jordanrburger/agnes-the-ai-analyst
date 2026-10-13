@@ -185,7 +185,7 @@ jobs:
 
       - name: Run tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
         timeout-minutes: 40
-        # `scripts/ci/shard_files.py` packs whole test files (a heavy file as `#k/n` chunks) onto the matrix's
+        # `scripts/ci/shard_files.py` packs whole test files onto the matrix's
         # jobs, balanced by the committed `.test_durations` file, and pytest
         # gets only this shard's paths — so each xdist worker collects its shard's
         # share of the suite instead of all of it; `-n logical` (one worker per
@@ -383,7 +383,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: web

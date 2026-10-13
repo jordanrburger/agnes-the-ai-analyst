@@ -177,18 +177,11 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 _SHARD_FILES: pytest.StashKey[frozenset[Path]] = pytest.StashKey()
-# repo-relative path -> (chunks of it this shard runs, 0-based; how many chunks the file is cut into)
 _SHARD_CHUNKS: pytest.StashKey[dict[str, tuple[frozenset[int], int]]] = pytest.StashKey()
 
 
 def _shard_files(config: pytest.Config) -> frozenset[Path] | None:
-    """The ``--shard-files`` list as resolved paths, or ``None`` without the option.
-
-    A line is a whole file (``tests/test_a.py``) or one chunk of a heavy file
-    (``tests/test_a.py#2/4``, see ``scripts/ci/shard_files.py``); a file listed
-    only by chunks is still collected, and ``_keep_shard_chunks`` then drops
-    the tests that belong to its other chunks.
-    """
+    """The ``--shard-files`` list as resolved paths, or ``None`` without the option."""
     listing = config.getoption("--shard-files")
     if listing is None:
         return None
@@ -218,7 +211,6 @@ def _shard_files(config: pytest.Config) -> frozenset[Path] | None:
 
 
 def _keep_shard_chunks(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Drop the tests of a split file that another shard runs (``--shard-files`` chunk entries)."""
     if _shard_files(config) is None:
         return
     chunked = config.stash[_SHARD_CHUNKS]
