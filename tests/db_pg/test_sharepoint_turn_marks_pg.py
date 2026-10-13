@@ -30,9 +30,28 @@ def world(pg_env, monkeypatch):  # noqa: F811
     with pg_env.begin() as conn:
         conn.execute(sa.text("UPDATE corpus_files SET sp_origin = 'sharepoint' WHERE id = 'f_sp'"))
         sha = conn.execute(sa.text("SELECT sha256 FROM corpus_files WHERE id = 'f_sp'")).scalar_one()
-    open_turns: dict[str, str] = {}
-    monkeypatch.setattr(turn_marks, "open_turn_id", lambda session_id: open_turns.get(session_id))
-    return {"admin": _admin_user(pg_env), "sha": sha, "open_turns": open_turns}
+    return {"admin": _admin_user(pg_env), "sha": sha}
+
+
+def _open_turn(session_id: str, turn_id: str) -> None:
+    from datetime import UTC, datetime
+
+    from app.chat.turn_context import TurnRecord, publish_turn
+
+    publish_turn(
+        session_id,
+        TurnRecord(
+            turn_id=turn_id,
+            trace_id=None,
+            span_id=None,
+            started_at=datetime.now(UTC).isoformat(),
+            user_id=None,
+            agent_id=None,
+            surface="api",
+            workload="agent_api",
+        ),
+    )
+    turn_marks.open_record(turn_id)
 
 
 def _session(user_email: str = "admin@test.com"):
@@ -61,8 +80,7 @@ def _kinds(turn_id: str) -> list[str]:
 
 def test_a_returned_sharepoint_file_is_recorded_on_the_open_turn(world):
     session = _session()
-    world["open_turns"][session.id] = "t1"
-    turn_marks.open_record("t1")
+    _open_turn(session.id, "t1")
 
     _flush(session.id, ["f_sp", "f_up"])
 
@@ -72,8 +90,7 @@ def test_a_returned_sharepoint_file_is_recorded_on_the_open_turn(world):
 
 def test_a_failed_mark_leaves_the_turn_unknown_even_after_a_later_success(world, monkeypatch):
     session = _session()
-    world["open_turns"][session.id] = "t1"
-    turn_marks.open_record("t1")
+    _open_turn(session.id, "t1")
     real_add = dependencies.add
 
     def broken_add(*_args, **_kwargs):
@@ -93,8 +110,7 @@ def test_a_failed_mark_leaves_the_turn_unknown_even_after_a_later_success(world,
 
 def test_a_deleted_record_is_not_recreated_by_a_later_mark(world, monkeypatch):
     session = _session()
-    world["open_turns"][session.id] = "t1"
-    turn_marks.open_record("t1")
+    _open_turn(session.id, "t1")
     monkeypatch.setattr(dependencies, "mark_unknown", lambda *_a: (_ for _ in ()).throw(RuntimeError("x")))
     real_add = dependencies.add
     monkeypatch.setattr(dependencies, "add", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("x")))

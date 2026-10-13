@@ -55,6 +55,17 @@ class SharePointTurnMarksMiddleware:
                         )
                         await send({"type": "http.response.body", "body": _UNAVAILABLE_BODY})
                         return
+                if message["type"] == "http.response.body" and not collector.empty:
+                    try:
+                        await anyio.to_thread.run_sync(flush, collector)
+                    except TurnMarksUnavailable:
+                        replaced = True
+                        collector.clear()
+                        logger.error(
+                            "sharepoint turn marks: a streamed response was cut off because its turn could not be recorded"
+                        )
+                        await send({"type": "http.response.body", "body": b"", "more_body": False})
+                        return
                 await send(message)
 
             await self.app(scope, receive, send_marked)
@@ -62,4 +73,6 @@ class SharePointTurnMarksMiddleware:
                 try:
                     await anyio.to_thread.run_sync(flush, collector)
                 except TurnMarksUnavailable:
-                    logger.error("sharepoint turn marks: content streamed before its turn could be recorded")
+                    logger.error(
+                        "sharepoint turn marks: marks noted after the last response chunk could not be recorded"
+                    )
