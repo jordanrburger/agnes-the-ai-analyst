@@ -6,6 +6,12 @@ import { scopeDesignTokensPostcss } from './src/build-plugins/scope-design-token
 
 // `base` matches SPA_PUBLIC_BASE in app/web/spa.py. It applies in dev too, so the
 // dev-server URLs the shell emits are `<dev>/static/spa/@vite/client` etc.
+const domTestsInTs = [
+  'src/artifact-review-helper.test.ts',
+  'src/features/notifications/railBadges.test.ts',
+  'src/features/wallet/overview/spend.test.ts',
+]
+
 export default defineConfig({
   plugins: [
     tanstackRouter({
@@ -35,8 +41,25 @@ export default defineConfig({
   },
   server: { port: 5173, strictPort: true, origin: 'http://localhost:5173' },
   test: {
-    environment: 'jsdom',
-    setupFiles: ['./src/test-setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}', 'gates/lib/*.test.ts'],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'node',
+          environment: 'node',
+          include: ['src/**/*.test.ts', 'gates/lib/*.test.ts'],
+          exclude: domTestsInTs,
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'jsdom',
+          environment: 'jsdom',
+          setupFiles: ['./src/test-setup.ts'],
+          include: ['src/**/*.test.tsx', ...domTestsInTs],
+        },
+      },
+    ],
   },
 })
