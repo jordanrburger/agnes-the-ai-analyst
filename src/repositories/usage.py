@@ -799,7 +799,7 @@ class UsageRepository:
         rows = self.conn.execute(
             f"""SELECT {",".join(self._SESSION_COLS)}, ({self._CALLS_SUM}) AS tool_calls_total
                FROM usage_session_summary WHERE {where_sql}
-               ORDER BY {col} {direction}
+               ORDER BY {col} {direction} NULLS LAST, session_file
                LIMIT ? OFFSET ?""",
             params + [limit, offset],
         ).fetchall()

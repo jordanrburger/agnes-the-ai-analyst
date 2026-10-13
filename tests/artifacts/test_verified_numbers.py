@@ -148,12 +148,15 @@ def metrics(pg_engine, repos, catalog, sync_states, monkeypatch):
     monkeypatch.setattr("src.semantic.metric_approval.metric_owners_repo", lambda: Owners())
     monkeypatch.setattr("src.semantic.metric_approval.users_repo", lambda: Emails())
 
-    def approve(max_age_s: int = 3600) -> dict:
+    def approve(max_age_s: int = 3600, time_column_cast: str | None = None) -> dict:
+        approved = (
+            normalize_contract({**contract, "time_column_cast": time_column_cast}) if time_column_cast else contract
+        )
         return approvals.create(
             metric_id=METRIC_ID,
-            definition_hash=definition_hash(metric, contract),
-            definition=definition_snapshot(metric, contract),
-            contract=contract,
+            definition_hash=definition_hash(metric, approved),
+            definition=definition_snapshot(metric, approved),
+            contract=approved,
             owner_user_id=None,
             approved_by="u1",
             admin_override=False,
@@ -410,6 +413,22 @@ def test_a_truncated_result_is_unverified(svc, repos, metrics, live, runner):
     assert (verification["status"], verification["reason"]) == ("unverified", "truncated")
 
 
+def test_invalid_time_values_make_a_cast_metric_unverified(svc, repos, metrics, live, runner):
+    from src.semantic.metric_compiler import compile_invalid_time_check
+
+    approval = metrics["approve"](time_column_cast="DATE")
+    check = compile_invalid_time_check(approval["contract"], relation="subs")
+    pub = _published(svc, repos)
+
+    live.refresh_shared(pub, actor_user_id="u1")
+    verification = live.snapshot(pub, "mrr_by_country")["verification"]
+    assert (verification["status"], verification["reason"]) == ("unverified", "invalid_time_values")
+
+    runner.results[check] = FakeResult(columns=["value"], rows=[[0]])
+    live.refresh_shared(pub, actor_user_id="u1", only=["mrr_by_country"])
+    assert live.snapshot(pub, "mrr_by_country")["verification"]["status"] == "verified"
+
+
 def test_a_revoke_committed_during_the_run_prevents_a_verified_commit(svc, repos, metrics, live, runner):
     metrics["approve"]()
     pub = _published(svc, repos)
@@ -439,6 +458,27 @@ def test_a_remote_table_is_never_verified(svc, repos, metrics, live, catalog):
 
     verification = live.snapshot(pub, "mrr_by_country")["verification"]
     assert (verification["status"], verification["reason"]) == ("unverified", "remote_table")
+
+
+def test_a_failing_invalid_time_count_keeps_the_result_and_remote_tables_skip_it(
+    svc, repos, metrics, live, runner, catalog
+):
+    from src.semantic.metric_compiler import compile_invalid_time_check
+
+    approval = metrics["approve"](time_column_cast="DATE")
+    pub = _published(svc, repos)
+    runner.results[compile_invalid_time_check(approval["contract"], relation="subs")] = RuntimeError("scan cap")
+
+    live.refresh_shared(pub, actor_user_id="u1")
+    snapshot = live.snapshot(pub, "mrr_by_country")
+    assert snapshot["verification"]["reason"] == "invalid_time_check_failed"
+    assert snapshot["row_count"] == 1
+
+    catalog.rows[0]["query_mode"] = "remote"
+    repos["pub"].set_data_settings(pub["id"], remote_allowed=True)
+    runner.calls.clear()
+    live.refresh_shared(repos["pub"].get(pub["id"]), actor_user_id="u1", only=["mrr_by_country"])
+    assert not any("TRY_CAST" in call["sql"] and "COUNT(*)" in call["sql"] for call in runner.calls)
 
 
 def test_auto_refresh_runs_only_due_metric_entries_the_owner_allows(svc, repos, metrics, live):
@@ -503,3 +543,58 @@ def test_the_inspection_page_needs_a_session_and_ignores_a_data_token(reader_cli
     )
     refused = reader_client.get("/p/sharE1/numbers", headers={**navigation, "authorization": f"Bearer {token}"})
     assert refused.status_code == 403
+
+
+def test_the_inspection_page_wears_the_instance_brand_and_offers_certification_only_where_it_helps():
+    from html.parser import HTMLParser
+    from urllib.parse import parse_qs, urlparse
+
+    from app.artifacts import pages
+
+    class Links(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.hrefs = []
+
+        def handle_starttag(self, tag, attrs):
+            if (
+                tag == "a"
+                and dict(attrs).get("class") == "primary"
+                and "requests/new" in (dict(attrs).get("href") or "")
+            ):
+                self.hrefs.append(dict(attrs)["href"])
+
+    def links(page):
+        parser = Links()
+        parser.feed(page)
+        return [(urlparse(h), parse_qs(urlparse(h).query)) for h in parser.hrefs]
+
+    def item(name, status, reason, result_id=None):
+        verification = {"status": status, "reason": reason, "kind": "sql", "result_id": result_id}
+        return {"name": name, "columns": [], "rows": [], "total_rows": 0, "verification": verification}
+
+    request = {"origin": "https://main.example.com", "artifact_id": "a1", "version": 3}
+    page = pages.numbers_page(
+        "sharE1",
+        "Report",
+        [
+            item("author_sql", "unverified", "sql_entry"),
+            item("old_data", "lapsed", "data_too_old", "res1"),
+            item("broken_check", "lapsed", "check_mismatch", "res3"),
+            item("good", "verified", None, "res2"),
+        ],
+        brand="<b>Acme</b>",
+        request=request,
+    )
+    assert "<b>Acme</b>" not in page and "Agnes" not in page
+    found = links(page)
+    assert len(found) == 1
+    url, query = found[0]
+    assert url.netloc == "main.example.com" and url.path == "/metric-catalog/requests/new"
+    assert query == {"artifact": ["a1"], "query": ["author_sql"], "version": ["3"]}
+
+    lapsed = item("withdrawn", "lapsed", "approval_revoked")
+    lapsed["error"] = "withdrawn"
+    lapsed["result_id"] = "res9"
+    ((_, query),) = links(pages.numbers_page("sharE1", "Report", [lapsed], request=request))
+    assert query["result"] == ["res9"] and query["query"] == ["withdrawn"]

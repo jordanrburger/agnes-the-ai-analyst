@@ -1,4 +1,5 @@
 import { RowActions, type Column, type RowAction } from '../../patterns'
+import { nextRunState } from './nextRunState'
 import { StatusBadge, runStatusTone } from './StatusBadge'
 import type { ScheduleRow } from './types'
 
@@ -57,11 +58,18 @@ function ConnectionNote({ issues }: { issues: ScheduleRow['connection_issues'] }
   )
 }
 
+function nextRunWords(iso: string): string {
+  const state = nextRunState(iso)
+  if (state === 'late') return `Late · ${formatTime(iso)}`
+  if (state === 'due') return 'Due now'
+  return formatTime(iso)
+}
+
 function NextRun({ s }: { s: ScheduleRow }) {
   if (s.next_run_at) {
     return (
       <>
-        <time dateTime={s.next_run_at}>{formatTime(s.next_run_at)}</time>
+        <time dateTime={s.next_run_at}>{nextRunWords(s.next_run_at)}</time>
         <ConnectionNote issues={s.connection_issues} />
       </>
     )
