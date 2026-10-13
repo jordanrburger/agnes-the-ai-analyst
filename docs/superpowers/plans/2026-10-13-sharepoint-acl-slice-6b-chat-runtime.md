@@ -12,9 +12,24 @@ delegation folds the delegate's record into the delegating turn. An agent owner 
 which SharePoint collections an agent's scope reaches. Reads themselves do not change: they already run as the human
 caller (slices 1 and 3).
 
-**Alembic revision:** none. `sp_content_dependencies` (0279) already has `chat_turn` in its kind check and two partial
-unique indexes (one `none`/`legacy` row per subject, one row per subject and file), which is all an append needs.
-`0294_sharepoint_chat_marks` stays unused.
+**Alembic revision:** `0294_sharepoint_chat_marks` (down revision `0287_sharepoint_walk_staging`): widens
+`ck_sp_content_dependencies_record_kind` with `unknown`. Everything else rides on 0279's partial unique indexes (one
+`none`/`legacy`/`unknown` row per subject, one row per subject and file).
+
+## Decisions from sp-acl-impl-lead (2026-10-13), applied in the build
+
+- (a) Document-mode refusal approved. A failed mark write, in any mode, makes the turn UNKNOWN for 6a: an explicit,
+  sticky `unknown` row (no file id) that later successful writes never undo; if even that write fails, the turn's
+  rows are deleted and later file writes for it are skipped (they require the turn's own `none`/`unknown` row). A
+  request is refused (`503`) only when the turn cannot be made unknown either, and only in `document` mode.
+- (b) The Boundaries panel gets one warning note listing policied tables and, in `document` mode, SharePoint
+  collections. On the customer instance this restores a lost warning (a "change" row).
+- (c) Graph evidence is read with the same `ReadScope` instance as the graph query; no `graph_pg.py` growth was
+  needed.
+- (d) Slack evidence by driving `_handle_mention` in-process against the local server, two personas, bound and
+  unbound channel; no real Slack app.
+- (e) S24 with a manual membership refresh (slice 5 not merged).
+- (f) Stale "bound channel answers with the owner's access" text corrected for tables and SharePoint.
 
 ## The interface agreed with slice 6a (via sp-acl-impl-lead, 2026-10-13)
 
