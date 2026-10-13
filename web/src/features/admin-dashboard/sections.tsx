@@ -29,7 +29,7 @@ function signalTile(signal: DashboardSignal, verb: string): KpiTile {
   return {
     label: signal.title,
     value: signal.href ? (
-      <AppLink href={signal.href} aria-label={`${verb}: ${signal.title}`}>
+      <AppLink href={signal.href} aria-label={`${verb}: ${signal.title} (${signal.count})`}>
         {signal.count}
       </AppLink>
     ) : (
@@ -110,6 +110,12 @@ function SetupBody({ setup }: { setup: SetupChain }) {
           action={{ label: `${current.cta} →`, href: current.href }}
         >
           {current.why}
+          {current.aside && (
+            <>
+              {' '}
+              <AppLink href={current.aside.href}>{current.aside.label} →</AppLink>
+            </>
+          )}
         </Note>
       )}
       {gaps.map((step) => (
@@ -140,8 +146,18 @@ export function overviewSections(overview: DashboardOverview, api: ApiClient): D
       id: 'admin-setup',
       title: setup.complete ? 'Setup complete' : 'Set up this instance',
       meta: `${setup.done_count} of ${setup.total} done`,
-      collapsible: setup.complete ? 'closed' : 'open',
+      collapsible: setup.complete ? 'closed' : undefined,
       body: <SetupBody setup={setup} />,
+    })
+  } else {
+    sections.push({
+      id: 'admin-setup',
+      title: 'Set up this instance',
+      body: (
+        <Note tone="warn" heading="Setup could not be checked">
+          See the server log.
+        </Note>
+      ),
     })
   }
   sections.push(
