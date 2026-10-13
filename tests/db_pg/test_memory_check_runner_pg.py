@@ -507,7 +507,7 @@ def test_a_check_job_while_a_run_holds_the_lock_is_skipped(world, monkeypatch):
     monkeypatch.setattr(job, "get_memory_config", lambda: world.config)
     monkeypatch.setattr(job, "_chat_runtime", lambda: (object(), object()))
     monkeypatch.setattr(job, "_catalog", lambda: None)
-    monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda model: DraftingExtractor())
+    monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda: DraftingExtractor())
     proposal = _create_proposal("BENCH-NEW waiting.")
     with memory_checks_repo().exclusive(CHECK_RUN_LOCK) as held:
         assert held is True

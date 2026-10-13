@@ -2826,6 +2826,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "How long a download link to a file an agent made stays valid. Between 60 and 86,400.",
     },
+    "corporate_memory_v2.model": {
+        "label": "Memory model",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The AI model that turns conversations into memory proposals and drafts their checks. "
+        "Blank uses Claude Haiku 5.5, or the analysis model when Haiku 5.5 isn't available.",
+        "control": "model",
+    },
     "corporate_memory_v2.approval_policy": {
         "label": "Who applies memory proposals",
         "area": "knowledge",
