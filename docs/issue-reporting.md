@@ -117,8 +117,8 @@ that is not resolved**, which includes one the support tracker has moved to
 `awaiting_customer`: that one badges as **Waiting for you** (**Waiting on
 reporter** in the admin queue) and means support has answered and is waiting
 on you. It is deliberately not a fourth tab, because a filter is the wrong
-place to learn that the ball is yours. When the support tracker changes a report, the reporter
-also gets a [notification](../app/user_docs/notifications.md) (kind
+place to learn that the ball is yours. When the support tracker changes a
+report, the reporter also gets a [notification](../app/user_docs/notifications.md) (kind
 `issue_support_reply`, the item titled with the report's title) that opens
 the report. Its second line is the news and the report's tracker key (or
 `#number`):
