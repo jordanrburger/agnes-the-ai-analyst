@@ -47,12 +47,11 @@ def enqueue_acl_refresh(
     connection_id: str, drive_id: str, *, all_sets: bool = False, retry_at: datetime | None = None
 ) -> dict[str, Any] | None:
     key = drive_key(ACL_REFRESH_KIND, connection_id, drive_id)
-    return _enqueue(
-        ACL_REFRESH_KIND,
-        {**_drive_payload(connection_id, drive_id), "all": all_sets},
-        f"{key}:retry" if retry_at is not None else key,
-        retry_at,
-    )
+    payload = {**_drive_payload(connection_id, drive_id), "all": all_sets}
+    job = _enqueue(ACL_REFRESH_KIND, payload, f"{key}:retry" if retry_at is not None else key, retry_at)
+    if retry_at is None and all_sets and job is not None and job.get("deduped") and job.get("status") == "running":
+        return _enqueue(ACL_REFRESH_KIND, payload, f"{key}:again")
+    return job
 
 
 def enqueue_reconcile(connection_id: str, drive_id: str) -> dict[str, Any] | None:
