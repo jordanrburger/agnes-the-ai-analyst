@@ -24,17 +24,13 @@ def _escape_property(value: str) -> str:
     return _escape_data(value).replace(":", "%3A").replace(",", "%2C")
 
 
-def _file_of(case: ET.Element) -> str:
-    file = case.get("file")
-    if file:
-        return file
-    classname = case.get("classname", "")
-    parts = classname.split(".")
+def _locate(case: ET.Element) -> tuple[str, list[str]]:
+    parts = case.get("classname", "").split(".")
     for end in range(len(parts), 0, -1):
         candidate = "/".join(parts[:end]) + ".py"
         if Path(candidate).is_file():
-            return candidate
-    return ""
+            return case.get("file") or candidate, parts[end:]
+    return case.get("file") or "", []
 
 
 def read_failures(junit: Path) -> list[Failure]:
@@ -46,9 +42,9 @@ def read_failures(junit: Path) -> list[Failure]:
             problem = case.find("error")
         if problem is None:
             continue
-        file = _file_of(case)
+        file, classes = _locate(case)
         name = case.get("name", "")
-        test_id = f"{file}::{name}" if file else f"{case.get('classname', '')}::{name}"
+        test_id = "::".join([file, *classes, name]) if file else f"{case.get('classname', '')}::{name}"
         message = (problem.get("message") or problem.text or "").strip().splitlines()
         failures.append(Failure(test_id, file, message[0][:300] if message else ""))
     return failures
