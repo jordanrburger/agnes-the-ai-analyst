@@ -543,7 +543,17 @@ about a million items whose 330,000 served documents sit in 66,000 folders
 gets a change on an already known permission root within the notification time
 plus about 2 minutes, and a folder that newly stops inheriting within the
 re-walk, about 45 minutes. This is the limit of read-only consent to
-SharePoint. A change of the content
+SharePoint.
+
+When the app also has read access to the site through the SharePoint API,
+{{ brand }} first reads SharePoint's own change log for that moment and
+re-reads only the folders and documents it names, so such a change usually
+arrives within a minute whatever the size of the library. It falls back to the
+re-read and the re-walk described above for a change on the whole library or
+site, for more than 120 changed items, or when the log cannot be read. Group
+membership on the site is not in that log and keeps arriving through the
+membership refresh. Every library is also re-walked once a day, which takes
+about 45 minutes per million items in the background. A change of the content
 itself (an edit, a new document, a document moved out of every scoped folder)
 waits until `extraction.webhook_min_interval_s` (default 300 seconds) has
 passed since the previous content read, so it arrives within that interval

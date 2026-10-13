@@ -34,6 +34,7 @@ def _row(**over):
         "acl_gap_since": None,
         "reconciled_at": NOW - timedelta(hours=1),
         "walk_running": False,
+        "walk_finished_at": NOW - timedelta(hours=2),
     }
     return {**row, **over}
 
@@ -44,6 +45,15 @@ def _kinds(intents):
 
 def test_plan_idle_drive_only_keeps_the_membership_chain():
     assert _kinds(plan_dispatch([_row()], NOW, access_settings())) == [("sp-membership-refresh", None)]
+
+
+def test_plan_walks_a_drive_daily_and_after_an_open_gap():
+    daily = plan_dispatch([_row(walk_finished_at=NOW - timedelta(hours=25))], NOW, access_settings())
+    gap = plan_dispatch([_row(acl_gap_since=NOW)], NOW, access_settings())
+    running = plan_dispatch([_row(acl_gap_since=NOW, walk_running=True)], NOW, access_settings())
+    assert [i.trigger for i in daily if i.kind == "sp-acl-walk"] == ["daily"]
+    assert [i.trigger for i in gap if i.kind == "sp-acl-walk"] == ["gap"]
+    assert not [i for i in running if i.kind == "sp-acl-walk"]
 
 
 def test_plan_drive_behind_and_stale_backstop_and_due_reconcile():

@@ -127,12 +127,22 @@ def run_sp_delta(payload: dict) -> dict | Deferred:
     if summary.get("continue"):
         return Deferred(run_after=datetime.now(UTC))
     if summary.get("follow_ups"):
+        gap_opened = bool(summary.pop("gap_opened", False))
         summary["changelog"] = _changelog_inline(connection_id, drive_id, summary.pop("gone_cursor", None))
+        enqueue_membership_refresh(connection_id, once=True)
         if summary["changelog"].get("status") == "fallback":
             summary["path_phase"] = _path_phase_inline(connection_id, drive_id)
-        enqueue_membership_refresh(connection_id, once=True)
-        jobs.enqueue_walk(connection_id, drive_id)
+            summary["walk_trigger"] = f"changelog_{summary['changelog'].get('reason')}"
+            jobs.enqueue_walk(connection_id, drive_id, trigger=summary["walk_trigger"])
+        elif gap_opened:
+            _close_gap(connection_id, drive_id)
     return summary
+
+
+def _close_gap(connection_id: str, drive_id: str) -> None:
+    from src.repositories import sharepoint_drive_sync_repo
+
+    sharepoint_drive_sync_repo().close_acl_gap(connection_id, drive_id)
 
 
 def _changelog_inline(connection_id: str, drive_id: str, cursor: str | None) -> dict:

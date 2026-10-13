@@ -76,6 +76,7 @@ async def run_sp_delta(connection_id: str, drive_id: str) -> dict[str, Any]:
                         **stats,
                         "gone": True,
                         "gone_cursor": sync.get("acl_cursor"),
+                        "gap_opened": sync.get("acl_gap_since") is None,
                         "follow_ups": list(GONE_FOLLOW_UPS),
                     }
                 sync_repo.commit_stream_round(

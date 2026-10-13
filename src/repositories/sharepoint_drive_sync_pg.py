@@ -176,6 +176,15 @@ class SharePointDriveSyncPgRepository:
         with self._engine.begin() as conn:
             write_stream_cursor(conn, d, connection_id, drive_id, stream, epoch, new_cursor, extra=extra)
 
+    def close_acl_gap(self, connection_id: str, drive_id: str) -> None:
+        d = self._drives
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.update(d)
+                .where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
+                .values(acl_gap_since=None)
+            )
+
     def mark_reconciled(self, connection_id: str, drive_id: str) -> None:
         d = self._drives
         with self._engine.begin() as conn:

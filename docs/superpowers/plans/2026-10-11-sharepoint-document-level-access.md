@@ -533,7 +533,18 @@ alias that only one deleted file carried disappears while its entity stays throu
    2026-10-08: one drive, ~970k items, 329k served files in 66k path folders (median depth 8-9, max 16), 388 roots.
    Reading the ancestor folders would take ~66k × 5 / 1,000 ≈ 5.5 h, longer than the walk's listing, so the refresh
    leaves them to the walk (`ancestors_left_to_walk`) and a newly broken folder is applied by the walk (~45 min); a
-   change on one of the 388 known roots is applied within detection + ~2 min. Every refresh and continuation runs at
+   change on one of the 388 known roots is applied within detection + ~2 min.
+   **Change-log fast path** (approved 2026-10-13 after the parity test with Graph + SharePoint `Sites.Selected` read):
+   on a `410`, `sp-delta` reads `POST _api/site/getchanges` from the last good cursor's ticks (permission flags only),
+   maps the changed list items to drive items and re-reads `/permissions` only for them, inline on LIGHT (≤ 120
+   items, ≤ 50 s per run, continuation with the token). Measured on mirror-a: a folder grant applied 34 s after the
+   change with 5 log rows and 1 permission read. It falls back to the path phase, and queues the walk, on a
+   library- or web-level row, more than 120 items, an HTTP error, an unmappable item, an unrecognised row or a
+   failed read (`walk_trigger = changelog_<reason>`). SP group membership is not in the app-only log and stays on
+   the membership chain. When the log succeeds no walk is queued; instead the dispatcher queues a walk for any
+   drive with no completed walk in 24 h (`walk_trigger = daily`), which catches what the log does not show. Daily
+   walk cost: listing pages (1,000 items each) + one `/permissions` read per root; mirror-a 1.16M items: 1,189
+   requests, 4,704 RU, 47 min; the production library above (~973k items, 467 roots): ~4,100 RU and ~40 min a day. Every refresh and continuation runs at
    most ~1 min and continues in a new run of the same priority (path phase priority 10). The status shows `path_sets`
    of the last full refresh, so an admin sees which side of the crossover a drive is on. The content stream keeps
    today's `extraction.webhook_min_interval_s` guard, so a content-only change (an edit, a new file, a move out of

@@ -116,10 +116,11 @@ def enqueue_reconcile(connection_id: str, drive_id: str) -> dict[str, Any] | Non
     )
 
 
-def enqueue_walk(connection_id: str, drive_id: str) -> dict[str, Any] | None:
+def enqueue_walk(connection_id: str, drive_id: str, *, trigger: str | None = None) -> dict[str, Any] | None:
     from app.worker.kinds_sharepoint_access import WALK_KIND, walk_idempotency_key
 
-    return _enqueue(WALK_KIND, _drive_payload(connection_id, drive_id), walk_idempotency_key(connection_id, drive_id))
+    payload = {**_drive_payload(connection_id, drive_id), **({"trigger": trigger} if trigger else {})}
+    return _enqueue(WALK_KIND, payload, walk_idempotency_key(connection_id, drive_id))
 
 
 def enqueue_dispatch() -> dict[str, Any] | None:

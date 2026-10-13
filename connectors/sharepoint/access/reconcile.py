@@ -19,6 +19,7 @@ from src.sharepoint_access.store_types import UnverifiedBinding
 logger = logging.getLogger(__name__)
 
 ACL_BACKSTOP = timedelta(minutes=5)
+DAILY_WALK = timedelta(hours=24)
 ORPHAN_PROBE_UNITS = 1
 MAX_ORPHAN_PROBES = 200
 
@@ -29,6 +30,7 @@ class EnqueueIntent:
     connection_id: str
     drive_id: str | None = None
     request_delta: bool = False
+    trigger: str | None = None
 
 
 def plan_dispatch(rows: list[dict[str, Any]], now: datetime, settings: AccessSettings) -> list[EnqueueIntent]:
@@ -51,8 +53,11 @@ def plan_dispatch(rows: list[dict[str, Any]], now: datetime, settings: AccessSet
         )
         if row["content_managed"] and content_due:
             intents.append(EnqueueIntent(jobs.CONTENT_DELTA_KIND, cid, did))
-        if row["acl_gap_since"] is not None and not row.get("walk_running"):
-            intents.append(EnqueueIntent(WALK_KIND, cid, did))
+        if not row.get("walk_running"):
+            if row["acl_gap_since"] is not None:
+                intents.append(EnqueueIntent(WALK_KIND, cid, did, trigger="gap"))
+            elif row.get("walk_finished_at") is None or now - row["walk_finished_at"] > DAILY_WALK:
+                intents.append(EnqueueIntent(WALK_KIND, cid, did, trigger="daily"))
         if row["reconciled_at"] is None or now - row["reconciled_at"] >= reconcile_every:
             intents.append(EnqueueIntent(jobs.RECONCILE_KIND, cid, did))
     intents.extend(EnqueueIntent(MEMBERSHIP_KIND, cid) for cid in connections)
@@ -71,7 +76,7 @@ def _apply(intent: EnqueueIntent) -> None:
     elif intent.kind == jobs.CONTENT_DELTA_KIND:
         jobs.enqueue_content_delta(cid, did)
     elif intent.kind == WALK_KIND:
-        jobs.enqueue_walk(cid, did)
+        jobs.enqueue_walk(cid, did, trigger=intent.trigger)
     elif intent.kind == jobs.RECONCILE_KIND:
         jobs.enqueue_reconcile(cid, did)
     elif intent.kind == MEMBERSHIP_KIND:
@@ -104,7 +109,8 @@ def run_dispatch() -> dict[str, Any]:
                 intent.drive_id,
             )
     sync_webhook_plumbing(sorted({str(row["connection_id"]) for row in rows}), document_mode=document_mode)
-    return {"drives": len(rows), "intents": len(intents), "failed": failed}
+    walk_triggers = [i.trigger for i in intents if i.trigger]
+    return {"drives": len(rows), "intents": len(intents), "failed": failed, "walk_triggers": walk_triggers}
 
 
 async def _bind_orphans(connection_id: str, drive_id: str) -> int:
