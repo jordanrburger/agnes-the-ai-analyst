@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import uuid4
 
 ACL_DELTA_KIND = "sp-delta"
 CONTENT_DELTA_KIND = "sp-content-delta"
@@ -9,6 +11,9 @@ ACL_REFRESH_KIND = "sp-acl-refresh"
 RECONCILE_KIND = "sp-reconcile"
 DISPATCH_KIND = "sp-freshness-dispatch"
 MAX_QUEUED_AGAIN = 4
+LONG_WORK_SLOT = "sp-access-long-work"
+LONG_WORK_SLOT_TTL_S = 120
+LONG_WORK_RETRY = timedelta(seconds=5)
 
 
 def drive_key(kind: str, connection_id: str, drive_id: str) -> str:
@@ -150,3 +155,17 @@ def last_full_refresh(connection_id: str, drive_id: str) -> dict[str, Any] | Non
         "permission_reads": int(result.get("permission_reads") or 0),
         "ancestor_folders": int(result.get("ancestor_folders") or 0),
     }
+
+
+def run_one_at_a_time(handler: Callable[[dict], Any], payload: dict) -> Any:
+    from app.coordination import coordination
+    from app.worker.registry import Deferred
+
+    holder = uuid4().hex
+    backend = coordination()
+    if not backend.lease_acquire(LONG_WORK_SLOT, holder, ttl_s=LONG_WORK_SLOT_TTL_S):
+        return Deferred(run_after=datetime.now(UTC) + LONG_WORK_RETRY)
+    try:
+        return handler(payload)
+    finally:
+        backend.lease_release(LONG_WORK_SLOT, holder)

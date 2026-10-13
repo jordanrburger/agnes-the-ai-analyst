@@ -2215,14 +2215,16 @@ def _run_sharepoint_origin_classify(payload: dict):
 
 def _run_sp_acl_walk(payload: dict):
     from app.worker.kinds_sharepoint_access import run_sp_acl_walk
+    from connectors.sharepoint.access.jobs import run_one_at_a_time
 
-    return run_sp_acl_walk(payload)
+    return run_one_at_a_time(run_sp_acl_walk, payload)
 
 
-def _run_sp_membership_refresh(payload: dict) -> dict:
+def _run_sp_membership_refresh(payload: dict):
     from app.worker.kinds_sharepoint_access import run_sp_membership_refresh
+    from connectors.sharepoint.access.jobs import run_one_at_a_time
 
-    return run_sp_membership_refresh(payload)
+    return run_one_at_a_time(run_sp_membership_refresh, payload)
 
 
 def _run_sp_delta(payload: dict):
@@ -2239,8 +2241,9 @@ def _run_sp_content_delta(payload: dict):
 
 def _run_sp_acl_refresh(payload: dict):
     from app.worker.kinds_sharepoint_access import run_sp_acl_refresh
+    from connectors.sharepoint.access.jobs import run_one_at_a_time
 
-    return run_sp_acl_refresh(payload)
+    return run_one_at_a_time(run_sp_acl_refresh, payload)
 
 
 def _run_sp_reconcile(payload: dict):
@@ -2255,10 +2258,11 @@ def _run_sp_freshness_dispatch(payload: dict):
     return run_sp_freshness_dispatch(payload)
 
 
-def _run_sp_membership_part(payload: dict) -> dict:
+def _run_sp_membership_part(payload: dict):
     from app.worker.kinds_sharepoint_access import run_sp_membership_part
+    from connectors.sharepoint.access.jobs import run_one_at_a_time
 
-    return run_sp_membership_part(payload)
+    return run_one_at_a_time(run_sp_membership_part, payload)
 
 
 def _run_certified_queries_check(payload: dict) -> dict:

@@ -173,6 +173,22 @@ def test_a_full_refresh_asked_while_one_runs_is_queued_again(pg_env):  # noqa: F
     assert fourth["id"] not in (first["id"], again["id"]) and fourth["deduped"] is False
 
 
+def test_only_one_long_sharepoint_job_runs_at_a_time(pg_env):  # noqa: F811
+    from app.coordination import coordination
+    from app.worker.registry import Deferred
+
+    ran: list[str] = []
+    backend = coordination()
+    assert backend.lease_acquire(jobs.LONG_WORK_SLOT, "other", ttl_s=60)
+    try:
+        blocked = jobs.run_one_at_a_time(lambda p: ran.append("blocked"), {})
+    finally:
+        backend.lease_release(jobs.LONG_WORK_SLOT, "other")
+    done = jobs.run_one_at_a_time(lambda p: ran.append("ran") or "ok", {})
+
+    assert isinstance(blocked, Deferred) and done == "ok" and ran == ["ran"]
+
+
 def test_job_keys_are_per_drive(pg_env):  # noqa: F811
     first = jobs.enqueue_acl_delta("c1", "d1")
     second = jobs.enqueue_acl_delta("c1", "d2")
