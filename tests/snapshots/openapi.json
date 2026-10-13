@@ -20767,6 +20767,112 @@
         "title": "CurrentFigures",
         "type": "object"
       },
+      "DashboardOverviewResponse": {
+        "properties": {
+          "needs_you": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardSignal"
+            },
+            "title": "Needs You",
+            "type": "array"
+          },
+          "setup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetupChain"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "needs_you"
+        ],
+        "title": "DashboardOverviewResponse",
+        "type": "object"
+      },
+      "DashboardSignal": {
+        "properties": {
+          "blurb": {
+            "title": "Blurb",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "boolean"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "action",
+              "warn",
+              "error"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "zone": {
+            "title": "Zone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "zone",
+          "severity",
+          "failed",
+          "count",
+          "blurb"
+        ],
+        "title": "DashboardSignal",
+        "type": "object"
+      },
+      "DashboardSignalsResponse": {
+        "properties": {
+          "signals": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardSignal"
+            },
+            "title": "Signals",
+            "type": "array"
+          },
+          "zone": {
+            "title": "Zone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zone",
+          "signals"
+        ],
+        "title": "DashboardSignalsResponse",
+        "type": "object"
+      },
       "DataAppDeployOut": {
         "description": "Body of `POST /api/data-apps/{slug}/deploy`.",
         "properties": {
@@ -24427,6 +24533,25 @@
         "title": "DisplayNameRequest",
         "type": "object"
       },
+      "DisplayNameResponse": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "name"
+        ],
+        "title": "DisplayNameResponse",
+        "type": "object"
+      },
       "DocEntry": {
         "description": "One doc file shipped alongside a Store entity. URL points at the\nserving endpoint (``/api/store/entities/<id>/docs/<filename>``).",
         "properties": {
@@ -24952,6 +25077,25 @@
           "paused"
         ],
         "title": "ElevationRequest",
+        "type": "object"
+      },
+      "ElevationResponse": {
+        "properties": {
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "paused"
+        ],
+        "title": "ElevationResponse",
         "type": "object"
       },
       "EmbedCodesBody": {
@@ -39580,6 +39724,287 @@
         "title": "NewsBody",
         "type": "object"
       },
+      "NewsNotPublished": {
+        "properties": {
+          "published": {
+            "const": false,
+            "title": "Published",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "published"
+        ],
+        "title": "NewsNotPublished",
+        "type": "object"
+      },
+      "NewsPreview": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "intro": {
+            "title": "Intro",
+            "type": "string"
+          }
+        },
+        "required": [
+          "intro",
+          "content"
+        ],
+        "title": "NewsPreview",
+        "type": "object"
+      },
+      "NewsVersion": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "intro": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intro"
+          },
+          "published": {
+            "title": "Published",
+            "type": "boolean"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "intro",
+          "content",
+          "published",
+          "created_at",
+          "updated_at",
+          "created_by",
+          "published_at",
+          "published_by"
+        ],
+        "title": "NewsVersion",
+        "type": "object"
+      },
+      "NewsVersionList": {
+        "properties": {
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/NewsVersionSummary"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "title": "NewsVersionList",
+        "type": "object"
+      },
+      "NewsVersionSummary": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "content_preview": {
+            "title": "Content Preview",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "intro": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intro"
+          },
+          "intro_preview": {
+            "title": "Intro Preview",
+            "type": "string"
+          },
+          "published": {
+            "title": "Published",
+            "type": "boolean"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "published"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "intro",
+          "content",
+          "published",
+          "created_at",
+          "updated_at",
+          "created_by",
+          "published_at",
+          "published_by",
+          "status",
+          "intro_preview",
+          "content_preview"
+        ],
+        "title": "NewsVersionSummary",
+        "type": "object"
+      },
       "NextActionAcceptBody": {
         "properties": {
           "edited": {
@@ -43771,6 +44196,394 @@
           "is_everyone"
         ],
         "title": "PreviewWho",
+        "type": "object"
+      },
+      "ProfileAccount": {
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id",
+          "email"
+        ],
+        "title": "ProfileAccount",
+        "type": "object"
+      },
+      "ProfileExternalIdentity": {
+        "properties": {
+          "linked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked At"
+          },
+          "provider_type": {
+            "title": "Provider Type",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          }
+        },
+        "required": [
+          "provider_type",
+          "subject"
+        ],
+        "title": "ProfileExternalIdentity",
+        "type": "object"
+      },
+      "ProfileGroupSync": {
+        "properties": {
+          "google_sync_count": {
+            "default": 0,
+            "title": "Google Sync Count",
+            "type": "integer"
+          },
+          "last_added_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Added At"
+          }
+        },
+        "title": "ProfileGroupSync",
+        "type": "object"
+      },
+      "ProfileMembership": {
+        "properties": {
+          "added_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added At"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_system": {
+            "default": false,
+            "title": "Is System",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "display_name",
+          "origin"
+        ],
+        "title": "ProfileMembership",
+        "type": "object"
+      },
+      "ProfileResponse": {
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ProfileAccount"
+          },
+          "debug_auth_enabled": {
+            "title": "Debug Auth Enabled",
+            "type": "boolean"
+          },
+          "elevation_paused": {
+            "title": "Elevation Paused",
+            "type": "boolean"
+          },
+          "external_identity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileExternalIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "google_group_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Google Group Prefix"
+          },
+          "group_sync": {
+            "$ref": "#/components/schemas/ProfileGroupSync"
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "memberships": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileMembership"
+            },
+            "title": "Memberships",
+            "type": "array"
+          },
+          "preferred_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Language"
+          },
+          "session_claims": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileSessionClaims"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "telegram": {
+            "$ref": "#/components/schemas/ProfileTelegram"
+          },
+          "token_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Fingerprint"
+          },
+          "voice_enabled": {
+            "title": "Voice Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "account",
+          "memberships",
+          "is_admin",
+          "elevation_paused",
+          "voice_enabled",
+          "telegram",
+          "debug_auth_enabled",
+          "group_sync"
+        ],
+        "title": "ProfileResponse",
+        "type": "object"
+      },
+      "ProfileSessionClaims": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "exp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exp"
+          },
+          "iat": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iat"
+          },
+          "jti": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jti"
+          },
+          "sub": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sub"
+          },
+          "typ": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typ"
+          }
+        },
+        "title": "ProfileSessionClaims",
+        "type": "object"
+      },
+      "ProfileTelegram": {
+        "properties": {
+          "bot_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bot Username"
+          },
+          "linked": {
+            "title": "Linked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "linked"
+        ],
+        "title": "ProfileTelegram",
         "type": "object"
       },
       "ProjectionMapRequest": {
@@ -50676,7 +51489,7 @@
           },
           "setup": {
             "items": {
-              "$ref": "#/components/schemas/SetupStep"
+              "$ref": "#/components/schemas/app__api__server_config_overview__SetupStep"
             },
             "title": "Setup",
             "type": "array"
@@ -52014,6 +52827,42 @@
         "title": "SetupAdvancedGuide",
         "type": "object"
       },
+      "SetupChain": {
+        "properties": {
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "done_count": {
+            "title": "Done Count",
+            "type": "integer"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/app__api__admin_dashboard__SetupStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "steps",
+          "complete",
+          "done_count",
+          "total",
+          "summary"
+        ],
+        "title": "SetupChain",
+        "type": "object"
+      },
       "SetupCodeResponse": {
         "properties": {
           "code": {
@@ -52037,37 +52886,73 @@
         "title": "SetupCodeResponse",
         "type": "object"
       },
-      "SetupStep": {
+      "SetupStepFact": {
         "properties": {
-          "area": {
-            "title": "Area",
+          "label": {
+            "title": "Label",
             "type": "string"
           },
-          "done": {
-            "title": "Done",
-            "type": "boolean"
+          "n": {
+            "title": "N",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "n",
+          "label"
+        ],
+        "title": "SetupStepFact",
+        "type": "object"
+      },
+      "SetupStepHealth": {
+        "properties": {
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
           },
-          "id": {
-            "title": "Id",
+          "level": {
+            "enum": [
+              "ok",
+              "warn"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "text"
+        ],
+        "title": "SetupStepHealth",
+        "type": "object"
+      },
+      "SetupStepLink": {
+        "properties": {
+          "href": {
+            "title": "Href",
             "type": "string"
           },
           "label": {
             "title": "Label",
             "type": "string"
-          },
-          "target": {
-            "title": "Target",
-            "type": "string"
           }
         },
         "required": [
-          "id",
-          "label",
-          "done",
-          "area",
-          "target"
+          "href",
+          "label"
         ],
-        "title": "SetupStep",
+        "title": "SetupStepLink",
         "type": "object"
       },
       "SetupTokenItem": {
@@ -56749,6 +57634,84 @@
           }
         },
         "title": "TagsUpdate",
+        "type": "object"
+      },
+      "TelegramStatusResponse": {
+        "properties": {
+          "chat_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Id"
+          },
+          "linked": {
+            "title": "Linked",
+            "type": "boolean"
+          },
+          "linked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked At"
+          }
+        },
+        "required": [
+          "linked"
+        ],
+        "title": "TelegramStatusResponse",
+        "type": "object"
+      },
+      "TelegramUnlinkResponse": {
+        "properties": {
+          "status": {
+            "const": "unlinked",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "TelegramUnlinkResponse",
+        "type": "object"
+      },
+      "TelegramVerifyResponse": {
+        "properties": {
+          "chat_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Chat Id"
+          },
+          "status": {
+            "const": "linked",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "chat_id"
+        ],
+        "title": "TelegramVerifyResponse",
         "type": "object"
       },
       "TelemetryHeadersBody": {
@@ -64880,6 +65843,112 @@
         "title": "_TokenResponse",
         "type": "object"
       },
+      "app__api__admin_dashboard__SetupStep": {
+        "properties": {
+          "aside": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetupStepLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cta": {
+            "title": "Cta",
+            "type": "string"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "done": {
+            "title": "Done",
+            "type": "boolean"
+          },
+          "done_cta": {
+            "title": "Done Cta",
+            "type": "string"
+          },
+          "done_href": {
+            "title": "Done Href",
+            "type": "string"
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/SetupStepFact"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "boolean"
+          },
+          "health": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetupStepHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "done",
+              "current",
+              "later"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "n",
+          "title",
+          "state",
+          "done",
+          "failed",
+          "current",
+          "detail",
+          "why",
+          "facts",
+          "href",
+          "cta",
+          "done_cta",
+          "done_href"
+        ],
+        "title": "SetupStep",
+        "type": "object"
+      },
       "app__api__admin_mcp__SecretBody": {
         "properties": {
           "value": {
@@ -65188,6 +66257,39 @@
           "content"
         ],
         "title": "PreviewResponse",
+        "type": "object"
+      },
+      "app__api__server_config_overview__SetupStep": {
+        "properties": {
+          "area": {
+            "title": "Area",
+            "type": "string"
+          },
+          "done": {
+            "title": "Done",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "done",
+          "area",
+          "target"
+        ],
+        "title": "SetupStep",
         "type": "object"
       },
       "app__api__store__PreviewResponse": {
@@ -72540,6 +73642,62 @@
         ]
       }
     },
+    "/api/admin/dashboard/overview": {
+      "get": {
+        "description": "The setup chain and the \"Needs you\" approval queues of `/admin`.\n\nBoth are cheap repo counts, resolved on every call. ``setup`` is null only\nwhen the whole chain failed to build; a step whose area could not be read\ncomes back with ``failed: true``.",
+        "operationId": "dashboard_overview_api_admin_dashboard_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardOverviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dashboard Overview",
+        "tags": [
+          "admin-dashboard"
+        ]
+      }
+    },
     "/api/admin/dashboard/signals": {
       "get": {
         "description": "Signals in the \"Needs fixing\" zone that currently have something to say.\n\nClear signals are omitted entirely rather than returned with ``count: 0``\n\u2014 an empty ``signals`` list IS the healthy state, and the page renders it\nas such. A signal whose resolver raised is returned with ``failed: true``\nso the page can say \"couldn't check\" instead of implying all-clear.",
@@ -72567,9 +73725,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Dashboard Signals Api Admin Dashboard Signals Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/DashboardSignalsResponse"
                 }
               }
             },
@@ -81042,7 +82198,17 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/NewsVersion"
+                    },
+                    {
+                      "$ref": "#/components/schemas/NewsNotPublished"
+                    }
+                  ],
+                  "title": "Response Get Current Api Admin News Current Get"
+                }
               }
             },
             "description": "Successful Response"
@@ -81096,7 +82262,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/NewsVersion"
+                }
               }
             },
             "description": "Successful Response"
@@ -81174,7 +82342,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/NewsVersion"
+                }
               }
             },
             "description": "Successful Response"
@@ -81238,7 +82408,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/NewsPreview"
+                }
               }
             },
             "description": "Successful Response"
@@ -81308,7 +82480,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/NewsVersion"
+                }
               }
             },
             "description": "Successful Response"
@@ -81370,7 +82544,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/NewsVersion"
+                }
               }
             },
             "description": "Successful Response"
@@ -81443,7 +82619,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/NewsVersionList"
+                }
               }
             },
             "description": "Successful Response"
@@ -81505,7 +82683,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/NewsVersion"
+                }
               }
             },
             "description": "Successful Response"
@@ -92794,7 +93974,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/facts-graph-counts": {
       "get": {
-        "description": "Node/edge counts across this connection's OWN confirmed scopes (spec\n\u00a713.2's \"Facts \u2192 graph\" pipeline-strip cell) \u2014 a LAZY sibling of\n``GET .../scopes``, fetched by the source card after it paints rather\nthan computed as part of ``/admin/data-sources`` itself (perf\nfollow-up, 2026-09-03 live finding).\n\nProduction incident, same day, immediately after the fix above shipped:\n``graph_repo().count_visible_nodes_for_collections``/``count_visible_\nedges_for_collections`` are correct and deliberately per-collection \u2014\neach is one query PER corpus_id, because the caller's own readable set\nis resolved once but the count itself is a genuinely separate,\nsecurity-scoped read every time (see their own docstrings). Scoping the\ncall to one connection (this endpoint's whole reason to exist) was not\nenough on an instance with ~390 collections: a `pg_stat_activity`\nsample during the outage showed ONE of these CTEs running 250-316s \u2014\nlong enough to starve the shared Postgres connection pool for minutes,\nwhich is what actually took the whole app down (every other request\nneeding a connection queued behind it), not an event-loop-blocking bug\nin this handler's own dispatch (proved by\n`tests/test_admin_sharepoint.py::TestFactsGraphCountsDoesNotBlockThe\nEventLoop`, which keeps a slow repo call from delaying a concurrent\n`/healthz` \u2014 that dispatch was always correct; the query cost itself\nwas not survivable). Replaced with ``graph_repo().approximate_counts_\nfor_collections`` \u2014 one flat, indexed `GROUP BY` over `claims`, no\nper-caller visibility resolution, capped at a 5s `statement_timeout` so\na pathological corpus_id list fails fast instead of repeating the\nincident (see that method's own docstring for exactly what it does not\naccount for). ``graph_counts_kind: \"approximate\"`` names the tradeoff\nin the response rather than silently passing off a cheaper number as\nthe old row-visibility-filtered one.\n\nPlain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O\n(Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) \u2014 a\nDuckDB-backed instance gets the typed ``501`` from ``graph_repo()`` via\nthe app-wide handler in ``app/main.py``, same as every other route that\nreaches an A3-ratchet PG-only repo.",
+        "description": "Node/edge counts across this connection's OWN confirmed scopes (spec\n\u00a713.2's \"Facts \u2192 graph\" pipeline-strip cell) \u2014 a LAZY sibling of\n``GET .../scopes``, fetched by the source card after it paints rather\nthan computed as part of ``/admin/data-sources`` itself (perf\nfollow-up, 2026-09-03 live finding).\n\n``graph_repo().count_visible_nodes_for_collections``/``count_visible_\nedges_for_collections`` are one query PER corpus_id; on an instance with\n~390 collections one of them ran 250-316s and starved the shared\nPostgres pool (production incident, 2026-09-03). An unrestricted caller\ntherefore reads ``graph_repo().approximate_counts_for_collections`` \u2014 one\nflat, indexed `GROUP BY` over `claims`, capped at a 5s\n`statement_timeout` (see that method's own docstring for what it does\nnot account for). A caller the read scope restricts (``document`` read\nmode, no full-access credential) gets null counts and\n``graph_counts_kind: \"unavailable\"``: the exact count is the incident.\n\nPlain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O\n(Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) \u2014 a\nDuckDB-backed instance gets the typed ``501`` from ``graph_repo()`` via\nthe app-wide handler in ``app/main.py``, same as every other route that\nreaches an A3-ratchet PG-only repo.",
         "operationId": "facts_graph_counts_api_admin_sharepoint_connections__connection_id__facts_graph_counts_get",
         "parameters": [
           {
@@ -121589,7 +122769,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DisplayNameResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -121709,7 +122891,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ElevationResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -122850,6 +124034,62 @@
         "summary": "Set Preferred Language",
         "tags": [
           "me-preferences"
+        ]
+      }
+    },
+    "/api/me/profile": {
+      "get": {
+        "description": "The calling user's own profile: account, group memberships, admin mode,\nnotification links, voice language and session diagnostics.\n\nSelf-scoped read backing the `/me/profile` page. The session diagnostics\n(decoded claims, token fingerprint) describe the browser session cookie,\nso a PAT caller gets `null` for both.",
+        "operationId": "get_profile_api_me_profile_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Profile",
+        "tags": [
+          "me"
         ]
       }
     },
@@ -132993,7 +134233,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramStatusResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -133047,7 +134289,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramUnlinkResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -133111,7 +134355,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramVerifyResponse"
+                }
               }
             },
             "description": "Successful Response"

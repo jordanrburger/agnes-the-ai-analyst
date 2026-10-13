@@ -31,7 +31,7 @@ therefore evidences the relationship AND, implicitly, the existence of its
 two endpoints: a FACT subject's existence check runs over its OWN claims
 UNION the claims of every edge incident to it that is not itself withheld
 (`wrong`/`restricted`) — same corpus-readability predicate, same any/all
-`_visibility_mode()` semantics. This applies ONLY to existence — the attrs
+`ReadScope.all_evidence` semantics. This applies ONLY to existence — the attrs
 projection (`search()`, `collection_graph_summary()`) and the claims listing
 (`claims()`) stay OWN-claims-only, so an endpoint-only fact (no own claims
 at all) is visible with `attrs: {}` and an empty `claims` list rather than a
@@ -59,6 +59,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from src import url_safety
 from src.ingest.member_identity import is_reserved_member_stable_id
+from src.sharepoint_access.scope import ReadScope, Sql, merge_params
 
 logger = logging.getLogger(__name__)
 
@@ -496,13 +497,6 @@ def _decode_jsonb(value: Any) -> Any:
     return json.loads(value)
 
 
-def _visibility_mode() -> str:
-    from app.switches import switch_value
-
-    mode = switch_value("graph_visibility_mode")
-    return mode if mode == "all_evidence" else "any_evidence"
-
-
 _COLLECTION_STATS_WARNED = False
 
 
@@ -524,62 +518,6 @@ def _warn_collection_stats_unavailable_once() -> None:
             "fall back to the original claims scan until "
             "`agnes admin graph stats rebuild` runs on a fully-migrated database"
         )
-
-
-def _readable_ids(caller) -> Optional[frozenset]:
-    """The caller's readable-collection set. ``None`` = admin (no filter).
-
-    Delegates entirely to :func:`app.auth.access.accessible_collection_ids`
-    — the ONE sanctioned primitive (spec §5); never
-    ``can_access_collection``.
-    """
-    from app.auth.access import accessible_collection_ids
-
-    ids = accessible_collection_ids(caller)
-    if ids is None:
-        return None
-    return frozenset(ids)
-
-
-def _audience_context(caller, readable: Optional[frozenset]) -> Tuple[List[str], List[str]]:
-    """The two audience-selector bind lists every non-admin read threads
-    alongside ``:readable`` into :meth:`GraphPgRepository._visibility_predicate`
-    (2026-08-30 sharepoint-acl-mirroring plan, Task 10; spec §4.2-§4.4):
-
-    - ``tiered_hidden`` — collection ids to hide an UNTAGGED claim from
-      entirely, i.e. every audience-tiered collection (
-      :func:`src.audience_classes.tiered_collection_ids`), but ONLY under
-      the ``must_not`` guarantee mode (design Q7 fork, the SAME
-      ``acl_guarantee_mode`` switch ``connectors/sharepoint/acl_sync.py``
-      reads) — enabling tiers on a scope is a gated re-index precisely so no
-      untagged full-detail claim survives it (spec §4.4); ``should_not``
-      leaves untagged claims unrestricted within their collection, matching
-      today's pre-audience behavior. Empty under ``should_not`` or for an
-      admin (the caller of this function skips it entirely then).
-
-    ``readable=None`` (admin, per :func:`_readable_ids`) short-circuits to
-    ``([], [])`` — the caller of this function must never call it for an
-    admin in the first place (:meth:`_visibility_predicate` returns ``TRUE``
-    unconditionally then, referencing neither bind), but returning empty
-    lists rather than raising keeps this a plain, total function."""
-    if readable is None:
-        return [], []
-
-    from app.switches import switch_value
-    from src.audience_classes import audience_class_map, audience_classes_readable_by_caller, tiered_collection_ids
-
-    tiered_hidden = list(tiered_collection_ids()) if switch_value("acl_guarantee_mode") == "must_not" else []
-    per_collection = audience_classes_readable_by_caller(caller, readable)
-    class_map = audience_class_map()
-    audience_pairs = [f"{corpus_id}:{cls}" for corpus_id, classes in per_collection.items() for cls in classes]
-    for corpus_id, classes in per_collection.items():
-        ordered = [name for name, _group_ids in class_map.get(corpus_id, [])]
-        for rank, name in enumerate(ordered):
-            if name not in classes:
-                continue
-            audience_pairs.extend(f"{corpus_id}:{name}>{better}" for better in ordered[:rank] if better in classes)
-        audience_pairs.extend(f"{corpus_id}:>{name}" for name in ordered if name in classes)
-    return tiered_hidden, audience_pairs
 
 
 def _class_rank_map() -> Dict[str, Dict[str, int]]:
@@ -1891,97 +1829,17 @@ class GraphPgRepository:
             for r in rows
         ]
 
-    # ------------------------------------------------------------------
-    # shared visibility primitives (spec §5) — every read method below
-    # goes through these, and only these.
-    # ------------------------------------------------------------------
+    @staticmethod
+    def _revealed_with_evidence(revealed_expr: str, scope: ReadScope, claim_filter: str) -> str:
+        sp_part = scope.revealed_claim_visible("rv")
+        if sp_part.text == "TRUE":
+            return revealed_expr
+        return f"({revealed_expr} AND EXISTS (SELECT 1 FROM claims rv WHERE {claim_filter} AND {sp_part}))"
 
     @staticmethod
-    def _visibility_predicate(column: str, is_admin: bool) -> str:
-        """SQL fragment for "this claim is visible to the caller" — ``TRUE``
-        for admin (no filter, per ``accessible_collection_ids``), else the
-        outer reachability gate AND-ed with the audience selector (2026-08-30
-        sharepoint-acl-mirroring plan, Task 10; spec §4.2-§4.4):
-
-            outer gate (reachability):  corpus_id ∈ caller's readable set
-            inner selector (variant):   audience ∈ caller's classes, or
-                                         untagged outside a tiered-hidden
-                                         collection
-
-        The collection grant always wins on reachability — no audience tag
-        makes a claim in an unreadable collection readable, the audience
-        column only narrows WITHIN the readable set (never widens it). An
-        untagged claim (``audience IS NULL``) stays unrestricted-within-
-        collection, today's pre-audience behavior, UNLESS its collection is
-        in ``:tiered_hidden`` (populated only under the ``must_not``
-        guarantee mode, by :func:`_audience_context`) — enabling tiers on a
-        scope is a gated re-index precisely so no untagged claim survives it
-        there (spec §4.4). A tagged claim is visible iff its
-        ``corpus_id || ':' || audience`` pair is in ``:audience_pairs``.
-
-        ``column`` is always a literal we control (``c.corpus_id``), never
-        caller input; the audience column referenced is threaded off the
-        SAME alias (``column.rsplit(".", 1)[0]``) — every CTE/subquery this
-        is used against must therefore select an ``audience`` column
-        alongside whichever ``corpus_id`` it already selects. Every caller
-        binding ``:readable`` when ``is_admin`` is False must now ALSO bind
-        ``:tiered_hidden`` and ``:audience_pairs`` (see :func:`_audience_context`
-        — empty lists are fine, but the params must be present or the bound
-        SQL text fails to execute)."""
-        if is_admin:
-            return "TRUE"
-        alias = column.rsplit(".", 1)[0]
-        audience_column = f"{alias}.audience"
-        return (
-            f"({column} = ANY(:readable) AND ("
-            f"({audience_column} IS NULL AND NOT ({column} = ANY(:tiered_hidden)))"
-            f" OR (({column} || ':' || {audience_column}) = ANY(:audience_pairs))"
-            "))"
-        )
-
-    @staticmethod
-    def _best_variant_predicate(alias: str, audience_pairs: Optional[List[str]]) -> str:
-        if not any(">" in pair for pair in audience_pairs or []):
-            return "TRUE"
-        return (
-            "NOT EXISTS (SELECT 1 FROM claims o"
-            f" WHERE o.corpus_file_id = {alias}.corpus_file_id"
-            f" AND COALESCE(o.fact_id, o.edge_id) = COALESCE({alias}.fact_id, {alias}.edge_id)"
-            " AND o.audience IS NOT NULL"
-            f" AND ({alias}.corpus_id || ':' || COALESCE({alias}.audience, '') || '>' || o.audience)"
-            " = ANY(:audience_pairs))"
-        )
-
-    @staticmethod
-    def _alias_readable_sql(*, revealed_expr: str, is_admin: bool) -> str:
-        """SQL fragment for "this ``node_aliases fa`` row is showable to
-        this caller" (security hardening — module docstring's alias-
-        visibility rule): unconditional ``TRUE`` for admin, matching
-        :meth:`_visibility_predicate`'s own god-mode short-circuit — an
-        admin sees every alias whether or not ``node_alias_sources`` has
-        been backfilled for it, never gated on that table happening to
-        have a row. For everyone else: ``revealed_expr`` (bypasses grants
-        entirely, spec §4) OR at least one ``node_alias_sources`` row for
-        this EXACT ``(fa.type, fa.natural_key)`` whose ``corpus_id`` the
-        caller can read. Every caller must alias ``node_aliases`` as
-        ``fa`` and bind ``:readable`` when ``is_admin`` is False.
-
-        Deliberately audience-agnostic (Task 10, spec §4.4): a name's
-        provenance is corpus-level (``node_alias_sources.corpus_id`` — which
-        COLLECTION's evidence minted this alias string), never claim-level,
-        so there is no ``audience`` column to select here and nothing for
-        :meth:`_visibility_predicate`'s inner selector to narrow. An alias
-        stays visible whenever its provenance corpus is readable, exactly as
-        before this task — same reasoning as ``_projection_cte_sql``'s
-        alias-visibility rule, one layer up."""
-        if is_admin:
-            return "TRUE"
-        return (
-            f"({revealed_expr} OR EXISTS ("
-            "SELECT 1 FROM node_alias_sources s "
-            "WHERE s.type = fa.type AND s.natural_key = fa.natural_key AND s.corpus_id = ANY(:readable)"
-            "))"
-        )
+    def _revealed_or(revealed_expr: str, scope: ReadScope, alias: str) -> str:
+        sp_part = scope.revealed_claim_visible(alias)
+        return revealed_expr if sp_part.text == "TRUE" else f"({revealed_expr} AND {sp_part})"
 
     def _subject_status(
         self,
@@ -1989,11 +1847,7 @@ class GraphPgRepository:
         *,
         subject_kind: str,
         subject_id: str,
-        is_admin: bool,
-        all_evidence: bool,
-        readable: Optional[frozenset] = None,
-        tiered_hidden: Optional[List[str]] = None,
-        audience_pairs: Optional[List[str]] = None,
+        scope: ReadScope,
     ) -> Dict[str, bool]:
         """One query, reused by every single-subject visibility check
         (``neighbors`` node expansion, ``claims``) — same shape and cost
@@ -2009,18 +1863,16 @@ class GraphPgRepository:
         the edge's own claims only (spec S3 — edge visibility is never
         inferred from its endpoints).
 
-        ``tiered_hidden``/``audience_pairs`` (Task 10, from
-        :func:`_audience_context`) thread the audience selector into the
-        SAME ``vis`` fragment below — ``relevant_claims`` therefore selects
-        ``audience`` alongside ``corpus_id`` so :meth:`_visibility_predicate`
-        has a column to read off the ``rc`` alias."""
-        vis = self._visibility_predicate("rc.corpus_id", is_admin)
+        ``relevant_claims`` selects ``audience`` and ``corpus_file_id``
+        alongside ``corpus_id`` so ``scope.claim_visible`` has the columns it
+        reads off the ``rc`` alias."""
+        vis = scope.claim_visible("rc")
         if subject_kind == "fact":
             relevant_claims_cte = """
                 relevant_claims AS (
-                    SELECT corpus_id, audience FROM claims WHERE fact_id = :subject_id
+                    SELECT corpus_id, audience, corpus_file_id FROM claims WHERE fact_id = :subject_id
                     UNION ALL
-                    SELECT c.corpus_id, c.audience
+                    SELECT c.corpus_id, c.audience, c.corpus_file_id
                     FROM claims c
                     JOIN edges e ON e.id = c.edge_id
                     WHERE (e.src = :subject_id OR e.dst = :subject_id)
@@ -2032,10 +1884,8 @@ class GraphPgRepository:
                 )
             """
         else:
-            relevant_claims_cte = (
-                "relevant_claims AS (SELECT corpus_id, audience FROM claims WHERE edge_id = :subject_id)"
-            )
-        if all_evidence:
+            relevant_claims_cte = "relevant_claims AS (SELECT corpus_id, audience, corpus_file_id FROM claims WHERE edge_id = :subject_id)"
+        if scope.all_evidence:
             has_claim_visibility = (
                 "EXISTS (SELECT 1 FROM relevant_claims) "
                 f"AND NOT EXISTS (SELECT 1 FROM relevant_claims rc WHERE NOT ({vis}))"
@@ -2047,15 +1897,16 @@ class GraphPgRepository:
             "SELECT "
             "EXISTS (SELECT 1 FROM corrections co WHERE co.subject_kind = :kind AND co.subject_id = :subject_id "
             "        AND co.verdict IN ('wrong', 'restricted')) AS withheld, "
-            "EXISTS (SELECT 1 FROM corrections co WHERE co.subject_kind = :kind AND co.subject_id = :subject_id "
-            "        AND co.verdict = 'revealed') AS revealed, "
+            + self._revealed_with_evidence(
+                "EXISTS (SELECT 1 FROM corrections co WHERE co.subject_kind = :kind AND co.subject_id = :subject_id "
+                "        AND co.verdict = 'revealed')",
+                scope,
+                f"rv.{'fact_id' if subject_kind == 'fact' else 'edge_id'} = :subject_id",
+            )
+            + " AS revealed, "
             f"({has_claim_visibility}) AS has_claim_visibility"
         )
-        params: Dict[str, Any] = {"kind": subject_kind, "subject_id": subject_id}
-        if not is_admin:
-            params["readable"] = list(readable) if readable else []
-            params["tiered_hidden"] = tiered_hidden or []
-            params["audience_pairs"] = audience_pairs or []
+        params: Dict[str, Any] = {"kind": subject_kind, "subject_id": subject_id, **vis.params}
         row = conn.execute(sql, params).mappings().first()
         assert row is not None
         return dict(row)
@@ -2065,7 +1916,7 @@ class GraphPgRepository:
             return False
         return bool(status["revealed"] or status["has_claim_visibility"])
 
-    def _node_visible_sql(self, expr: str, *, is_admin: bool, all_evidence: bool) -> str:
+    def _node_visible_sql(self, expr: str, *, scope: ReadScope) -> Sql:
         """SQL predicate for "the fact named by ``expr`` is visible to the
         caller" — the rule :meth:`_subject_status` + :meth:`_is_visible`
         apply one subject at a time (withheld -> never; otherwise
@@ -2076,29 +1927,29 @@ class GraphPgRepository:
         filter here would reopen the S6 shortfall oracle, and rule 3 — a
         listed edge must never reveal that it continues into a subject the
         caller may not see). ``expr`` is always a column reference we control
-        (``e.src`` / ``e.dst``), never caller input. Callers bind
-        ``:readable``, ``:tiered_hidden`` and ``:audience_pairs`` when
-        ``is_admin`` is False."""
-        vis = self._visibility_predicate("rc.corpus_id", is_admin)
+        (``e.src`` / ``e.dst``), never caller input. The returned ``Sql``
+        carries the scope's bind parameters."""
+        vis = scope.claim_visible("rc")
         relevant = (
-            "(SELECT rc0.corpus_id, rc0.audience FROM claims rc0 WHERE rc0.fact_id = {expr} "
+            "(SELECT rc0.corpus_id, rc0.audience, rc0.corpus_file_id FROM claims rc0 WHERE rc0.fact_id = {expr} "
             "UNION ALL "
-            "SELECT rc1.corpus_id, rc1.audience FROM claims rc1 JOIN edges e1 ON e1.id = rc1.edge_id "
+            "SELECT rc1.corpus_id, rc1.audience, rc1.corpus_file_id FROM claims rc1 JOIN edges e1 ON e1.id = rc1.edge_id "
             "WHERE (e1.src = {expr} OR e1.dst = {expr}) AND NOT EXISTS ("
             "SELECT 1 FROM corrections co1 WHERE co1.subject_kind = 'edge' AND co1.subject_id = e1.id "
             "AND co1.verdict IN ('wrong', 'restricted')))"
         ).format(expr=expr)
-        if all_evidence:
+        if scope.all_evidence:
             has_vis = (
                 f"(EXISTS (SELECT 1 FROM {relevant} rc) AND NOT EXISTS (SELECT 1 FROM {relevant} rc WHERE NOT ({vis})))"
             )
         else:
             has_vis = f"EXISTS (SELECT 1 FROM {relevant} rc WHERE {vis})"
-        return (
+        return Sql(
             "(NOT EXISTS (SELECT 1 FROM corrections cw WHERE cw.subject_kind = 'fact' "
             f"AND cw.subject_id = {expr} AND cw.verdict IN ('wrong', 'restricted')) "
             "AND (EXISTS (SELECT 1 FROM corrections cr WHERE cr.subject_kind = 'fact' "
-            f"AND cr.subject_id = {expr} AND cr.verdict = 'revealed') OR {has_vis}))"
+            f"AND cr.subject_id = {expr} AND cr.verdict = 'revealed') OR {has_vis}))",
+            dict(vis.params),
         )
 
     def _subject_statuses(
@@ -2107,11 +1958,7 @@ class GraphPgRepository:
         *,
         subject_kind: str,
         ids: List[str],
-        is_admin: bool,
-        all_evidence: bool,
-        readable: Optional[frozenset] = None,
-        tiered_hidden: Optional[List[str]] = None,
-        audience_pairs: Optional[List[str]] = None,
+        scope: ReadScope,
     ) -> Dict[str, Dict[str, bool]]:
         """Batched :meth:`_subject_status` — ONE query for a whole hop's
         worth of endpoints (TCRD-295: ``neighbors()`` used to run the single-
@@ -2121,14 +1968,14 @@ class GraphPgRepository:
         id yields a row via the ``ids`` CTE) reads as invisible."""
         if not ids:
             return {}
-        vis = self._visibility_predicate("rc.corpus_id", is_admin)
+        vis = scope.claim_visible("rc")
         if subject_kind == "fact":
             relevant_claims_cte = """
                 relevant_claims AS (
-                    SELECT c.fact_id AS subject_id, c.corpus_id, c.audience
+                    SELECT c.fact_id AS subject_id, c.corpus_id, c.audience, c.corpus_file_id
                     FROM claims c JOIN ids i ON i.subject_id = c.fact_id
                     UNION ALL
-                    SELECT i.subject_id, c.corpus_id, c.audience
+                    SELECT i.subject_id, c.corpus_id, c.audience, c.corpus_file_id
                     FROM ids i
                     JOIN edges e ON (e.src = i.subject_id OR e.dst = i.subject_id)
                     JOIN claims c ON c.edge_id = e.id
@@ -2141,10 +1988,10 @@ class GraphPgRepository:
             """
         else:
             relevant_claims_cte = (
-                "relevant_claims AS (SELECT c.edge_id AS subject_id, c.corpus_id, c.audience "
+                "relevant_claims AS (SELECT c.edge_id AS subject_id, c.corpus_id, c.audience, c.corpus_file_id "
                 "FROM claims c JOIN ids i ON i.subject_id = c.edge_id)"
             )
-        if all_evidence:
+        if scope.all_evidence:
             has_claim_visibility = (
                 "EXISTS (SELECT 1 FROM relevant_claims rc WHERE rc.subject_id = i.subject_id) "
                 "AND NOT EXISTS (SELECT 1 FROM relevant_claims rc "
@@ -2160,21 +2007,22 @@ class GraphPgRepository:
             "SELECT i.subject_id, "
             "EXISTS (SELECT 1 FROM corrections co WHERE co.subject_kind = :kind AND co.subject_id = i.subject_id "
             "        AND co.verdict IN ('wrong', 'restricted')) AS withheld, "
-            "EXISTS (SELECT 1 FROM corrections co WHERE co.subject_kind = :kind AND co.subject_id = i.subject_id "
-            "        AND co.verdict = 'revealed') AS revealed, "
+            + self._revealed_with_evidence(
+                "EXISTS (SELECT 1 FROM corrections co WHERE co.subject_kind = :kind AND co.subject_id = i.subject_id "
+                "        AND co.verdict = 'revealed')",
+                scope,
+                f"rv.{'fact_id' if subject_kind == 'fact' else 'edge_id'} = i.subject_id",
+            )
+            + " AS revealed, "
             f"({has_claim_visibility}) AS has_claim_visibility "
             "FROM ids i"
         )
-        params: Dict[str, Any] = {"kind": subject_kind, "ids": list(ids)}
-        if not is_admin:
-            params["readable"] = list(readable) if readable else []
-            params["tiered_hidden"] = tiered_hidden or []
-            params["audience_pairs"] = audience_pairs or []
+        params: Dict[str, Any] = {"kind": subject_kind, "ids": list(ids), **vis.params}
         rows = conn.execute(sql, params).mappings().all()
         return {r["subject_id"]: dict(r) for r in rows}
 
     @staticmethod
-    def _projection_cte_sql(*, with_aliases: bool, is_admin: bool) -> str:
+    def _projection_cte_sql(*, with_aliases: bool, alias_readable: Sql) -> str:
         """The per-key latest-document_date-wins attrs projection (spec
         §12), factored out of ``search()`` so ``neighbors()`` can serve
         the SAME projected shape on its nodes/edges without duplicating
@@ -2204,7 +2052,6 @@ class GraphPgRepository:
         whose ``corpus_id`` the caller can read — same bypass as attrs: a
         ``revealed`` subject (``target_ids.revealed``) serves every alias
         it carries regardless of grants (spec §4)."""
-        alias_readable = GraphPgRepository._alias_readable_sql(revealed_expr="t.revealed", is_admin=is_admin)
         parts = [
             """attr_kv AS (
                 SELECT cc.subject_id, kv.key, kv.value, cc.document_date
@@ -2273,11 +2120,8 @@ class GraphPgRepository:
         *,
         kind: str,
         ids_with_revealed: List[tuple],
-        is_admin: bool,
-        readable: Optional[frozenset],
+        scope: ReadScope,
         with_aliases: bool,
-        tiered_hidden: Optional[List[str]] = None,
-        audience_pairs: Optional[List[str]] = None,
     ) -> Dict[str, Dict[str, Any]]:
         """Own-claims-only attrs/aliases/claim_count projection for an
         EXACT, already-determined set of subject ids — never a visibility
@@ -2296,8 +2140,10 @@ class GraphPgRepository:
         ids = [i for i, _r in ids_with_revealed]
         revealed_flags = [bool(r) for _i, r in ids_with_revealed]
         kind_column = "fact_id" if kind == "fact" else "edge_id"
-        vis = self._visibility_predicate("c.corpus_id", is_admin)
-        best_variant = self._best_variant_predicate("c", audience_pairs)
+        vis = scope.claim_visible("c")
+        best_variant = scope.best_variant("c")
+        revealed_or = self._revealed_or("t.revealed", scope, "c")
+        alias_readable = scope.alias_visible("fa", "t.revealed")
         alias_select = ", COALESCE(al.aliases, '[]'::jsonb) AS aliases" if with_aliases else ""
         alias_join = "LEFT JOIN aliases al ON al.subject_id = t.subject_id" if with_aliases else ""
         sql = sa.text(
@@ -2309,9 +2155,9 @@ class GraphPgRepository:
                 SELECT c.id AS claim_id, c.{kind_column} AS subject_id, c.attrs, c.document_date
                 FROM claims c
                 JOIN target_ids t ON t.subject_id = c.{kind_column}
-                WHERE t.revealed OR (({vis}) AND {best_variant})
+                WHERE {revealed_or} OR (({vis}) AND {best_variant})
             ),
-            {self._projection_cte_sql(with_aliases=with_aliases, is_admin=is_admin)}
+            {self._projection_cte_sql(with_aliases=with_aliases, alias_readable=alias_readable)}
             SELECT t.subject_id,
                    COALESCE(cnt.claim_count, 0) AS claim_count{alias_select},
                    COALESCE(satt.attrs, '{{}}'::jsonb) AS attrs
@@ -2321,11 +2167,11 @@ class GraphPgRepository:
             LEFT JOIN subject_attrs satt ON satt.subject_id = t.subject_id
             """
         )
-        params: Dict[str, Any] = {"ids": ids, "revealed": revealed_flags}
-        if not is_admin:
-            params["readable"] = list(readable) if readable else []
-            params["tiered_hidden"] = tiered_hidden or []
-            params["audience_pairs"] = audience_pairs or []
+        params: Dict[str, Any] = {
+            "ids": ids,
+            "revealed": revealed_flags,
+            **merge_params(vis, best_variant, alias_readable),
+        }
         rows = conn.execute(sql, params).mappings().all()
         out: Dict[str, Dict[str, Any]] = {}
         for r in rows:
@@ -2342,7 +2188,7 @@ class GraphPgRepository:
 
     def search(
         self,
-        caller,
+        scope: ReadScope,
         *,
         type: Optional[str] = None,
         filters: Optional[Dict[str, Any]] = None,
@@ -2439,20 +2285,20 @@ class GraphPgRepository:
         limit = max(1, min(limit, MAX_SEARCH_LIMIT))
         include_claims = max(0, min(include_claims, MAX_INLINE_CLAIMS_K))
 
-        readable = _readable_ids(caller)
-        is_admin = readable is None
-        all_evidence = _visibility_mode() == "all_evidence"
-        tiered_hidden, audience_pairs = _audience_context(caller, readable)
-        vis = self._visibility_predicate("c.corpus_id", is_admin)
-        best_variant = self._best_variant_predicate("c", audience_pairs)
-        vis_ec = self._visibility_predicate("ec.corpus_id", is_admin)
+        all_evidence = scope.all_evidence
+        vis = scope.claim_visible("c")
+        best_variant = scope.best_variant("c")
+        vis_ec = scope.claim_visible("ec")
+        vis_c3 = scope.claim_visible("c3")
+        is_revealed_sql = "cand.subject_id IN (SELECT subject_id FROM revealed_ids)"
+        revealed_or = self._revealed_or(is_revealed_sql, scope, "c")
+        revealed_visible = self._revealed_with_evidence(is_revealed_sql, scope, "rv.fact_id = cand.subject_id")
+        projection_alias_readable = scope.alias_visible("fa", "t.revealed")
         # `q` matching itself must never become an oracle for a restricted
         # name's existence (security hardening): only an alias the caller
         # can see (or a revealed subject, which bypasses grants entirely per
         # spec §4) counts as a match — AND as a candidate toward the cap.
-        alias_readable = self._alias_readable_sql(
-            revealed_expr="fa.fact_id IN (SELECT subject_id FROM revealed_ids)", is_admin=is_admin
-        )
+        alias_readable = scope.alias_visible("fa", "fa.fact_id IN (SELECT subject_id FROM revealed_ids)")
 
         q_clean = (q or "").strip()
         if q_clean and len(q_clean) < MIN_SEARCH_Q_LENGTH:
@@ -2460,11 +2306,11 @@ class GraphPgRepository:
         q_norm = q_clean.casefold().replace(" ", "-") if q_clean else None
 
         filter_clauses = []
-        params: Dict[str, Any] = {"type": type, "limit_plus_one": limit + 1}
-        if not is_admin:
-            params["readable"] = list(readable)
-            params["tiered_hidden"] = tiered_hidden
-            params["audience_pairs"] = audience_pairs
+        params: Dict[str, Any] = {
+            "type": type,
+            "limit_plus_one": limit + 1,
+            **merge_params(vis, best_variant, alias_readable, projection_alias_readable),
+        }
         for i, (fkey, fval) in enumerate(filters.items()):
             params[f"fkey{i}"] = str(fkey)
             params[f"fval{i}"] = json.dumps(fval)
@@ -2547,7 +2393,7 @@ class GraphPgRepository:
                 SELECT c.id AS claim_id, c.fact_id AS subject_id, c.attrs, c.document_date
                 FROM claims c
                 JOIN candidates cand ON cand.subject_id = c.fact_id
-                WHERE cand.subject_id IN (SELECT subject_id FROM revealed_ids) OR (({vis}) AND {best_variant})
+                WHERE {revealed_or} OR (({vis}) AND {best_variant})
             ),
             endpoint_claims AS (
                 -- Existence-only: claims of edges incident to a candidate,
@@ -2558,7 +2404,8 @@ class GraphPgRepository:
                 -- selector) has a column to read off this alias too — an
                 -- endpoint claim that fails the audience gate doesn't count
                 -- toward existence either.
-                SELECT DISTINCT cand.subject_id AS subject_id, c.corpus_id AS corpus_id, c.audience AS audience
+                SELECT DISTINCT cand.subject_id AS subject_id, c.corpus_id AS corpus_id, c.audience AS audience,
+                       c.corpus_file_id AS corpus_file_id
                 FROM candidates cand
                 JOIN edges e ON (e.src = cand.subject_id OR e.dst = cand.subject_id)
                 JOIN claims c ON c.edge_id = e.id
@@ -2572,7 +2419,7 @@ class GraphPgRepository:
                 SELECT cand.subject_id, cand.subject_type, cand.match_tier, cand.alias_len,
                        (cand.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed
                 FROM candidates cand
-                WHERE cand.subject_id IN (SELECT subject_id FROM revealed_ids)
+                WHERE {revealed_visible}
                    OR (
                         NOT {str(all_evidence).upper()}
                         AND (
@@ -2588,7 +2435,7 @@ class GraphPgRepository:
                         )
                         AND NOT EXISTS (
                             SELECT 1 FROM claims c3
-                            WHERE c3.fact_id = cand.subject_id AND NOT ({self._visibility_predicate("c3.corpus_id", is_admin)})
+                            WHERE c3.fact_id = cand.subject_id AND NOT ({vis_c3})
                         )
                         AND NOT EXISTS (
                             SELECT 1 FROM endpoint_claims ec WHERE ec.subject_id = cand.subject_id AND NOT ({vis_ec})
@@ -2598,7 +2445,7 @@ class GraphPgRepository:
             target_ids AS (
                 SELECT subject_id, is_revealed AS revealed FROM visible
             ),
-            {self._projection_cte_sql(with_aliases=True, is_admin=is_admin)},
+            {self._projection_cte_sql(with_aliases=True, alias_readable=projection_alias_readable)},
             results AS (
                 SELECT v.subject_id, v.subject_type, v.is_revealed, v.match_tier, v.alias_len,
                        COALESCE(cnt.claim_count, 0) AS claim_count,
@@ -2646,10 +2493,7 @@ class GraphPgRepository:
                         kind="fact",
                         ids_with_revealed=[(r["subject_id"], bool(r["is_revealed"])) for r in rows],
                         k=include_claims,
-                        is_admin=is_admin,
-                        readable=readable,
-                        tiered_hidden=tiered_hidden,
-                        audience_pairs=audience_pairs,
+                        scope=scope,
                     )
         except sa.exc.DBAPIError as exc:
             if _is_statement_timeout(exc):
@@ -2688,7 +2532,7 @@ class GraphPgRepository:
 
     def neighbors(
         self,
-        caller,
+        scope: ReadScope,
         subject_id: str,
         *,
         edge_types: Optional[List[str]] = None,
@@ -2717,11 +2561,6 @@ class GraphPgRepository:
         limit = max(1, min(limit, MAX_NEIGHBORS_RESULT))
         include_claims = max(0, min(include_claims, MAX_INLINE_CLAIMS_K))
 
-        readable = _readable_ids(caller)
-        is_admin = readable is None
-        all_evidence = _visibility_mode() == "all_evidence"
-        tiered_hidden, audience_pairs = _audience_context(caller, readable)
-
         budget = _ReadBudget(
             _STATEMENT_TIMEOUT_MS,
             reason="facts_neighbors_timeout",
@@ -2734,11 +2573,7 @@ class GraphPgRepository:
                 conn,
                 subject_kind="fact",
                 subject_id=subject_id,
-                is_admin=is_admin,
-                all_evidence=all_evidence,
-                readable=readable,
-                tiered_hidden=tiered_hidden,
-                audience_pairs=audience_pairs,
+                scope=scope,
             )
             if not self._is_visible(root_status):
                 raise SubjectNotFound(subject_id)
@@ -2763,15 +2598,18 @@ class GraphPgRepository:
             frontier = {subject_id}
             truncated: Dict[str, bool] = {"depth": False, "fanout": False, "result": False}
 
-            vis = self._visibility_predicate("c.corpus_id", is_admin)
+            vis = scope.claim_visible("c")
+            edge_revealed = self._revealed_with_evidence(
+                "EXISTS (SELECT 1 FROM corrections co WHERE co.subject_kind = 'edge' AND co.subject_id = e.id "
+                "AND co.verdict = 'revealed')",
+                scope,
+                "rv.edge_id = e.id",
+            )
             edge_types_clause = "AND e.type = ANY(:edge_types)" if edge_types else ""
             edge_sql = sa.text(
                 f"""
                 SELECT e.id, e.src, e.dst, e.type,
-                       EXISTS (
-                         SELECT 1 FROM corrections co2 WHERE co2.subject_kind = 'edge'
-                           AND co2.subject_id = e.id AND co2.verdict = 'revealed'
-                       ) AS revealed
+                       {edge_revealed} AS revealed
                 FROM edges e
                 WHERE (e.src = :node_id OR e.dst = :node_id)
                   {edge_types_clause}
@@ -2780,10 +2618,7 @@ class GraphPgRepository:
                       AND co.verdict IN ('wrong', 'restricted')
                   )
                   AND (
-                    EXISTS (
-                      SELECT 1 FROM corrections co WHERE co.subject_kind = 'edge' AND co.subject_id = e.id
-                        AND co.verdict = 'revealed'
-                    )
+                    {edge_revealed}
                     OR EXISTS (SELECT 1 FROM claims c WHERE c.edge_id = e.id AND {vis})
                   )
                 ORDER BY e.id
@@ -2802,11 +2637,7 @@ class GraphPgRepository:
                 # (fanout is per node, so the query stays per node).
                 hop_rows: List[Tuple[str, List[Any]]] = []
                 for node_id in sorted(frontier):
-                    params: Dict[str, Any] = {"node_id": node_id, "fanout_plus_one": fanout + 1}
-                    if not is_admin:
-                        params["readable"] = list(readable)
-                        params["tiered_hidden"] = tiered_hidden
-                        params["audience_pairs"] = audience_pairs
+                    params: Dict[str, Any] = {"node_id": node_id, "fanout_plus_one": fanout + 1, **vis.params}
                     if edge_types:
                         params["edge_types"] = list(edge_types)
                     budget.arm(conn)
@@ -2828,11 +2659,7 @@ class GraphPgRepository:
                     conn,
                     subject_kind="fact",
                     ids=candidate_ids,
-                    is_admin=is_admin,
-                    all_evidence=all_evidence,
-                    readable=readable,
-                    tiered_hidden=tiered_hidden,
-                    audience_pairs=audience_pairs,
+                    scope=scope,
                 )
                 types: Dict[str, str] = {}
                 if candidate_ids:
@@ -2903,22 +2730,15 @@ class GraphPgRepository:
                               AND co.verdict IN ('wrong', 'restricted')
                           )
                           AND (
-                            EXISTS (
-                              SELECT 1 FROM corrections co WHERE co.subject_kind = 'edge' AND co.subject_id = e.id
-                                AND co.verdict = 'revealed'
-                            )
+                            {edge_revealed}
                             OR EXISTS (SELECT 1 FROM claims c WHERE c.edge_id = e.id AND {vis})
                           )
                         LIMIT 1
                         """
                     )
-                    check_params: Dict[str, Any] = {"ids": list(frontier)}
+                    check_params: Dict[str, Any] = {"ids": list(frontier), **vis.params}
                     if edges_seen:
                         check_params["seen"] = list(edges_seen)
-                    if not is_admin:
-                        check_params["readable"] = list(readable)
-                        check_params["tiered_hidden"] = tiered_hidden
-                        check_params["audience_pairs"] = audience_pairs
                     budget.arm(conn)
                     more = conn.execute(check_sql, check_params).first()
                     truncated["depth"] = more is not None
@@ -2933,22 +2753,16 @@ class GraphPgRepository:
                 conn,
                 kind="fact",
                 ids_with_revealed=[(n["id"], n["revealed"]) for n in nodes.values()],
-                is_admin=is_admin,
-                readable=readable,
+                scope=scope,
                 with_aliases=True,
-                tiered_hidden=tiered_hidden,
-                audience_pairs=audience_pairs,
             )
             edges_with_revealed = [(eid, edges_revealed.get(eid, False)) for eid in edges_seen]
             edge_proj = self._project_subjects(
                 conn,
                 kind="edge",
                 ids_with_revealed=edges_with_revealed,
-                is_admin=is_admin,
-                readable=readable,
+                scope=scope,
                 with_aliases=False,
-                tiered_hidden=tiered_hidden,
-                audience_pairs=audience_pairs,
             )
             inline: Dict[str, List[Dict[str, Any]]] = {}
             if include_claims > 0:
@@ -2957,10 +2771,7 @@ class GraphPgRepository:
                     kind="edge",
                     ids_with_revealed=[(e["id"], edges_revealed.get(e["id"], False)) for e in edges_out],
                     k=include_claims,
-                    is_admin=is_admin,
-                    readable=readable,
-                    tiered_hidden=tiered_hidden,
-                    audience_pairs=audience_pairs,
+                    scope=scope,
                 )
 
         nodes_out = []
@@ -2993,7 +2804,7 @@ class GraphPgRepository:
     # claims
     # ------------------------------------------------------------------
 
-    def claims(self, caller, subject_id: str, *, limit: int = MAX_CLAIMS_LIMIT) -> Dict[str, Any]:
+    def claims(self, scope: ReadScope, subject_id: str, *, limit: int = MAX_CLAIMS_LIMIT) -> Dict[str, Any]:
         """List a subject's OWN claims, newest first, capped at ``limit``
         (``MAX_CLAIMS_LIMIT`` ceiling). The visibility GATE (below, via
         `_subject_status`) uses the endpoint-evidence union for a fact
@@ -3027,10 +2838,6 @@ class GraphPgRepository:
         an uncapped hub subject returned 18.5k tokens that every later step
         of a chat turn re-read."""
         limit = max(1, min(limit, MAX_CLAIMS_LIMIT))
-        readable = _readable_ids(caller)
-        is_admin = readable is None
-        all_evidence = _visibility_mode() == "all_evidence"
-        tiered_hidden, audience_pairs = _audience_context(caller, readable)
 
         # `.begin()` (not `.connect()`) so `SET LOCAL` applies to the
         # queries that follow in the same transaction.
@@ -3044,24 +2851,19 @@ class GraphPgRepository:
                 conn,
                 subject_kind=kind,
                 subject_id=subject_id,
-                is_admin=is_admin,
-                all_evidence=all_evidence,
-                readable=readable,
-                tiered_hidden=tiered_hidden,
-                audience_pairs=audience_pairs,
+                scope=scope,
             )
             if not self._is_visible(status):
                 raise SubjectNotFound(subject_id)
 
             is_revealed = bool(status["revealed"])
             kind_column = "fact_id" if kind == "fact" else "edge_id"
-            vis = self._visibility_predicate("c.corpus_id", is_admin)
-            clause = "TRUE" if is_revealed else vis
+            clause = scope.revealed_claim_visible("c") if is_revealed else scope.claim_visible("c")
             sql = sa.text(
                 f"""
                 SELECT c.id, c.fact_id, c.edge_id, c.corpus_id, c.corpus_file_id, c.audience,
                        c.quote, c.attrs, c.document_date,
-                       cf.filename, cf.path, cfs.source_url
+                       cf.filename, cf.path, cf.sp_origin, cfs.source_url
                 FROM claims c
                 JOIN corpus_files cf ON cf.id = c.corpus_file_id
                 LEFT JOIN corpus_file_sources cfs ON cfs.corpus_file_id = c.corpus_file_id
@@ -3070,11 +2872,7 @@ class GraphPgRepository:
                 LIMIT :fetch_cap
                 """
             )
-            params: Dict[str, Any] = {"subject_id": subject_id, "fetch_cap": _CLAIMS_FETCH_CAP}
-            if not is_admin and not is_revealed:
-                params["readable"] = list(readable)
-                params["tiered_hidden"] = tiered_hidden
-                params["audience_pairs"] = audience_pairs
+            params: Dict[str, Any] = {"subject_id": subject_id, "fetch_cap": _CLAIMS_FETCH_CAP, **clause.params}
             rows = conn.execute(sql, params).mappings().all()
 
         fetch_capped = len(rows) >= _CLAIMS_FETCH_CAP
@@ -3082,20 +2880,19 @@ class GraphPgRepository:
         # and a `revealed` correction both outrank the audience selector by
         # design (spec §4.3's conflict table — "sees everything, both
         # layers") and must keep every variant, never collapse them.
-        if not is_admin and not is_revealed:
+        if not scope.unrestricted and not is_revealed:
             rows = _pick_most_privileged(rows, _class_rank_map())
 
         limit_applied = fetch_capped or len(rows) > limit
         rows = rows[:limit]
-        out = [self._shape_claim(r, is_admin=is_admin, readable=readable, is_revealed=is_revealed) for r in rows]
+        out = [self._shape_claim(r, scope=scope, is_revealed=is_revealed) for r in rows]
         return {"claims": out, "revealed": is_revealed, "limit_applied": limit_applied}
 
     @staticmethod
     def _shape_claim(
         r: Any,
         *,
-        is_admin: bool,
-        readable: Optional[frozenset],
+        scope: ReadScope,
         is_revealed: bool,
         quote_max: Optional[int] = None,
     ) -> Dict[str, Any]:
@@ -3107,7 +2904,9 @@ class GraphPgRepository:
         (name/path/URL) is withheld — opaque ids only — and every quote is
         suppressed. ``quote_max`` (inline path only) caps the quote's length
         and marks the cut with ``quote_truncated``."""
-        claim_readable = is_admin or r["corpus_id"] in readable
+        claim_readable = scope.can_read_corpus(r["corpus_id"]) and (
+            not scope.sp_active or r["sp_origin"] == "non_sharepoint"
+        )
         document: Optional[Dict[str, Any]]
         if claim_readable or not is_revealed:
             document = {"name": r["filename"], "path": r["path"]}
@@ -3137,10 +2936,7 @@ class GraphPgRepository:
         kind: str,
         ids_with_revealed: List[Tuple[str, bool]],
         k: int,
-        is_admin: bool,
-        readable: Optional[frozenset],
-        tiered_hidden: List[str],
-        audience_pairs: List[str],
+        scope: ReadScope,
     ) -> Tuple[Dict[str, List[Dict[str, Any]]], bool]:
         """Bounded inline evidence (TCRD-295): for an EXACT, already-visible
         set of subjects (the caller has decided who is listed — this is never
@@ -3167,7 +2963,8 @@ class GraphPgRepository:
         if not ids_with_revealed or k <= 0:
             return {}, False
         kind_column = "fact_id" if kind == "fact" else "edge_id"
-        vis = self._visibility_predicate("c.corpus_id", is_admin)
+        vis = scope.claim_visible("c")
+        revealed_or = self._revealed_or("t.revealed", scope, "c")
         sql = sa.text(
             f"""
             WITH target_ids AS (
@@ -3177,7 +2974,7 @@ class GraphPgRepository:
                 SELECT t.subject_id, t.revealed,
                        c.id, c.fact_id, c.edge_id, c.corpus_id, c.corpus_file_id, c.audience,
                        c.quote, c.attrs, c.document_date,
-                       cf.filename, cf.path, cfs.source_url,
+                       cf.filename, cf.path, cf.sp_origin, cfs.source_url,
                        ROW_NUMBER() OVER (
                            PARTITION BY t.subject_id ORDER BY c.document_date DESC NULLS LAST, c.id
                        ) AS rn
@@ -3185,7 +2982,7 @@ class GraphPgRepository:
                 JOIN claims c ON c.{kind_column} = t.subject_id
                 JOIN corpus_files cf ON cf.id = c.corpus_file_id
                 LEFT JOIN corpus_file_sources cfs ON cfs.corpus_file_id = c.corpus_file_id
-                WHERE t.revealed OR ({vis})
+                WHERE {revealed_or} OR ({vis})
             )
             SELECT * FROM ranked WHERE rn <= :window ORDER BY subject_id, rn
             """
@@ -3194,24 +2991,21 @@ class GraphPgRepository:
             "ids": [i for i, _r in ids_with_revealed],
             "revealed": [bool(r) for _i, r in ids_with_revealed],
             "window": _INLINE_CLAIMS_WINDOW,
+            **vis.params,
         }
-        if not is_admin:
-            params["readable"] = list(readable) if readable else []
-            params["tiered_hidden"] = tiered_hidden or []
-            params["audience_pairs"] = audience_pairs or []
         rows = conn.execute(sql, params).mappings().all()
 
         by_subject: Dict[str, List[Any]] = {}
         for r in rows:
             by_subject.setdefault(r["subject_id"], []).append(r)
-        class_rank = _class_rank_map() if not is_admin else {}
+        class_rank = _class_rank_map() if not scope.unrestricted else {}
 
         out: Dict[str, List[Dict[str, Any]]] = {}
         total = 0
         truncated = False
         for subject_id, revealed in ids_with_revealed:
             subject_rows = by_subject.get(subject_id, [])
-            if subject_rows and not is_admin and not revealed:
+            if subject_rows and not scope.unrestricted and not revealed:
                 subject_rows = _pick_most_privileged(subject_rows, class_rank)
             subject_rows = subject_rows[:k]
             if not subject_rows:
@@ -3222,9 +3016,7 @@ class GraphPgRepository:
                 break
             total += len(subject_rows)
             out[subject_id] = [
-                self._shape_claim(
-                    r, is_admin=is_admin, readable=readable, is_revealed=revealed, quote_max=INLINE_QUOTE_MAX_CHARS
-                )
+                self._shape_claim(r, scope=scope, is_revealed=revealed, quote_max=INLINE_QUOTE_MAX_CHARS)
                 for r in subject_rows
             ]
         return out, truncated
@@ -3235,7 +3027,7 @@ class GraphPgRepository:
 
     def edges(
         self,
-        caller,
+        scope: ReadScope,
         *,
         edge_type: str,
         src_type: Optional[str] = None,
@@ -3291,17 +3083,6 @@ class GraphPgRepository:
         limit = max(1, min(limit, MAX_EDGES_LIMIT))
         include_claims = max(0, min(include_claims, MAX_INLINE_CLAIMS_K))
 
-        readable = _readable_ids(caller)
-        is_admin = readable is None
-        all_evidence = _visibility_mode() == "all_evidence"
-        tiered_hidden, audience_pairs = _audience_context(caller, readable)
-        gate = dict(
-            is_admin=is_admin,
-            all_evidence=all_evidence,
-            readable=readable,
-            tiered_hidden=tiered_hidden,
-            audience_pairs=audience_pairs,
-        )
         truncated = {"result": False, "extension": False, "claims": False}
 
         with self._engine.begin() as conn:
@@ -3314,14 +3095,14 @@ class GraphPgRepository:
                 src_ids=[src_id] if src_id else None,
                 dst_ids=[dst_id] if dst_id else None,
                 limit=limit,
-                **gate,
+                scope=scope,
             )
             rows = list(rows)
             if extend_edge_type and rows:
                 anchors = sorted({r[extend_from] for r in rows})
                 seen = {r["id"] for r in rows}
                 ext_rows, truncated["extension"] = self._edge_rows(
-                    conn, edge_type=extend_edge_type, anchor_ids=anchors, limit=limit, **gate
+                    conn, edge_type=extend_edge_type, anchor_ids=anchors, limit=limit, scope=scope
                 )
                 rows.extend(r for r in ext_rows if r["id"] not in seen)
 
@@ -3345,24 +3126,21 @@ class GraphPgRepository:
                     .scalars()
                     .all()
                 )
-            proj_gate = dict(
-                is_admin=is_admin, readable=readable, tiered_hidden=tiered_hidden, audience_pairs=audience_pairs
-            )
             node_proj = self._project_subjects(
                 conn,
                 kind="fact",
                 ids_with_revealed=[(nid, nid in revealed_nodes) for nid in node_ids],
                 with_aliases=True,
-                **proj_gate,
+                scope=scope,
             )
             edges_with_revealed = [(r["id"], bool(r["revealed"])) for r in rows]
             edge_proj = self._project_subjects(
-                conn, kind="edge", ids_with_revealed=edges_with_revealed, with_aliases=False, **proj_gate
+                conn, kind="edge", ids_with_revealed=edges_with_revealed, with_aliases=False, scope=scope
             )
             inline: Dict[str, List[Dict[str, Any]]] = {}
             if include_claims > 0:
                 inline, truncated["claims"] = self._inline_claims(
-                    conn, kind="edge", ids_with_revealed=edges_with_revealed, k=include_claims, **proj_gate
+                    conn, kind="edge", ids_with_revealed=edges_with_revealed, k=include_claims, scope=scope
                 )
 
         nodes_out = []
@@ -3400,11 +3178,7 @@ class GraphPgRepository:
         *,
         edge_type: str,
         limit: int,
-        is_admin: bool,
-        all_evidence: bool,
-        readable: Optional[frozenset],
-        tiered_hidden: List[str],
-        audience_pairs: List[str],
+        scope: ReadScope,
         src_type: Optional[str] = None,
         dst_type: Optional[str] = None,
         src_ids: Optional[List[str]] = None,
@@ -3416,11 +3190,15 @@ class GraphPgRepository:
         hop follows a relationship in whichever direction it is stored.
         Returns ``(rows, truncated)`` with ``limit + 1`` fetched so the
         truncation flag is the caller's own shortfall (S6)."""
-        cte = self._visible_edges_for_corpus_cte(is_admin, all_collections=True)
-        src_ok = self._node_visible_sql("e.src", is_admin=is_admin, all_evidence=all_evidence)
-        dst_ok = self._node_visible_sql("e.dst", is_admin=is_admin, all_evidence=all_evidence)
+        cte = self._visible_edges_for_corpus_cte(scope, all_collections=True)
+        src_ok = self._node_visible_sql("e.src", scope=scope)
+        dst_ok = self._node_visible_sql("e.dst", scope=scope)
         clauses = ["e.type = :edge_type"]
-        params: Dict[str, Any] = {"edge_type": edge_type, "limit_plus_one": limit + 1}
+        params: Dict[str, Any] = {
+            "edge_type": edge_type,
+            "limit_plus_one": limit + 1,
+            **merge_params(cte, src_ok, dst_ok),
+        }
         if src_type:
             clauses.append("fs.type = :src_type")
             params["src_type"] = src_type
@@ -3436,10 +3214,6 @@ class GraphPgRepository:
         if anchor_ids:
             clauses.append("(e.src = ANY(:anchor_ids) OR e.dst = ANY(:anchor_ids))")
             params["anchor_ids"] = list(anchor_ids)
-        if not is_admin:
-            params["readable"] = list(readable) if readable else []
-            params["tiered_hidden"] = tiered_hidden or []
-            params["audience_pairs"] = audience_pairs or []
         sql = sa.text(
             f"""
             WITH {cte}
@@ -3480,8 +3254,8 @@ class GraphPgRepository:
     # ------------------------------------------------------------------
 
     def _visible_nodes_for_corpus_cte(
-        self, is_admin: bool, all_evidence: bool, *, all_collections: bool = False, file_scoped: bool = False
-    ) -> str:
+        self, scope: ReadScope, *, all_collections: bool = False, file_scoped: bool = False
+    ) -> Sql:
         """SQL for a ``visible(subject_id, is_revealed)`` CTE: facts with at
         least one OWN claim evidenced by ``:corpus_id`` (bound by the
         caller — candidacy is deliberately still OWN-claims-only: "evidenced
@@ -3495,10 +3269,8 @@ class GraphPgRepository:
         candidate whose only OWN claim here is itself unreadable can still
         be revealed by a readable incident-edge claim. Returned as a
         fragment (no leading ``WITH``) so callers can embed it beside their
-        own CTEs; every caller must bind ``:corpus_id`` and, when
-        ``is_admin`` is False, ``:readable``, ``:tiered_hidden`` and
-        ``:audience_pairs`` (:func:`_audience_context` — Task 10's audience
-        selector rides the same ``vis``/``vis3``/``vis_ec`` fragments below).
+        own CTEs; every caller must bind ``:corpus_id`` and merge the
+        returned ``Sql.params``.
 
         With ``all_collections=True`` the ONLY change is candidacy: every
         non-withheld fact instead of the ones evidenced by a bound
@@ -3517,8 +3289,7 @@ class GraphPgRepository:
         WHERE candidacy is read from, never WHAT counts as a candidate: the
         same "any claim in scope" universe, just a smaller, indexed table to
         scan it in. The visibility GATE below (`vis`/`vis3`/`vis_ec`, via
-        `_visibility_predicate`/`_audience_context`) is completely
-        unchanged. Falls back to the original `claims` scan, unconditionally,
+        ``scope.claim_visible``) is completely unchanged. Falls back to the original `claims` scan, unconditionally,
         whenever `graph_collection_stats` is still empty (nothing has been
         rebuilt since the migration that created these tables) — see
         `rebuild_collection_stats`'s docstring.
@@ -3533,7 +3304,7 @@ class GraphPgRepository:
         Everything below the candidate set is unchanged, for the same
         drift reason as ``all_collections``.
 
-        **Admin fast path (TCRD-296 gap #70).** When `is_admin` is True and
+        **Admin fast path (TCRD-296 gap #70).** When `scope.unrestricted` is True and
         `all_evidence` is False, `visible` collapses to `candidates` verbatim
         (plus the `is_revealed` flag) instead of re-verifying every candidate
         against `vis`/`vis_ec` via `EXISTS` — the per-candidate probe over
@@ -3562,10 +3333,13 @@ class GraphPgRepository:
         unchanged below, out of caution, even though the same admin
         short-circuit makes them vacuous too. The non-fast-path SQL text
         below (non-admin, or `all_evidence=True`) is unchanged."""
-        vis = self._visibility_predicate("c2.corpus_id", is_admin)
-        vis3 = self._visibility_predicate("c3.corpus_id", is_admin)
-        vis_ec = self._visibility_predicate("ec.corpus_id", is_admin)
-        all_ev_sql = "TRUE" if all_evidence else "FALSE"
+        vis = scope.claim_visible("c2")
+        vis3 = scope.claim_visible("c3")
+        vis_ec = scope.claim_visible("ec")
+        revealed_visible = self._revealed_with_evidence(
+            "cand.subject_id IN (SELECT subject_id FROM revealed_ids)", scope, "rv.fact_id = cand.subject_id"
+        )
+        all_ev_sql = "TRUE" if scope.all_evidence else "FALSE"
         candidate_where = (
             "c.fact_id IS NOT NULL" if all_collections else "c.corpus_id = :corpus_id AND c.fact_id IS NOT NULL"
         )
@@ -3611,8 +3385,8 @@ class GraphPgRepository:
                 SELECT subject_id FROM corrections WHERE subject_kind = 'fact' AND verdict = 'revealed'
             )"""
         )
-        if is_admin and not all_evidence:
-            return (
+        if scope.unrestricted and not scope.all_evidence:
+            return Sql(
                 candidates_sql
                 + """,
             visible AS (
@@ -3622,14 +3396,15 @@ class GraphPgRepository:
             )
             """
             )
-        return (
+        return Sql(
             candidates_sql
             + f""",
             endpoint_claims AS (
                 -- `audience` selected alongside `corpus_id` so `vis_ec`
                 -- (Task 10's audience selector) has a column to read off
                 -- this alias — same reasoning as `search()`'s own copy.
-                SELECT DISTINCT cand.subject_id AS subject_id, c.corpus_id AS corpus_id, c.audience AS audience
+                SELECT DISTINCT cand.subject_id AS subject_id, c.corpus_id AS corpus_id, c.audience AS audience,
+                       c.corpus_file_id AS corpus_file_id
                 FROM candidates cand
                 JOIN edges e ON (e.src = cand.subject_id OR e.dst = cand.subject_id)
                 JOIN claims c ON c.edge_id = e.id
@@ -3643,7 +3418,7 @@ class GraphPgRepository:
                 SELECT cand.subject_id,
                        (cand.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed
                 FROM candidates cand
-                WHERE cand.subject_id IN (SELECT subject_id FROM revealed_ids)
+                WHERE {revealed_visible}
                    OR (
                         NOT {all_ev_sql}
                         AND (
@@ -3666,10 +3441,11 @@ class GraphPgRepository:
                         )
                    )
             )
-            """
+            """,
+            merge_params(vis, vis3, vis_ec),
         )
 
-    def count_visible_nodes_by_type(self, caller) -> Dict[str, int]:
+    def count_visible_nodes_by_type(self, scope: ReadScope) -> Dict[str, int]:
         """Caller-scoped ``{type: count}`` over every visible fact — the
         Library type map's live counts (spec §13.2 "Library"), where each
         type is a way in to the graph.
@@ -3686,26 +3462,17 @@ class GraphPgRepository:
         "none you can see", which is the same non-disclosure
         ``search()`` makes.
         """
-        readable = _readable_ids(caller)
-        is_admin = readable is None
-        all_evidence = _visibility_mode() == "all_evidence"
-        tiered_hidden, audience_pairs = _audience_context(caller, readable)
-        cte = self._visible_nodes_for_corpus_cte(is_admin, all_evidence, all_collections=True)
-        params: Dict[str, Any] = (
-            {}
-            if is_admin
-            else {"readable": list(readable), "tiered_hidden": tiered_hidden, "audience_pairs": audience_pairs}
-        )
+        cte = self._visible_nodes_for_corpus_cte(scope, all_collections=True)
         sql = sa.text(
             f"WITH {cte} "
             "SELECT f.type, COUNT(*) AS n FROM visible v JOIN nodes f ON f.id = v.subject_id "
             "GROUP BY f.type ORDER BY f.type"
         )
         with self._engine.connect() as conn:
-            rows = conn.execute(sql, params).mappings().all()
+            rows = conn.execute(sql, cte.params).mappings().all()
         return {r["type"]: int(r["n"]) for r in rows}
 
-    def count_visible_edges_by_type(self, caller) -> Dict[str, int]:
+    def count_visible_edges_by_type(self, scope: ReadScope) -> Dict[str, int]:
         """Caller-scoped ``{type: count}`` over every visible EDGE — the
         edge-type discovery row `graph_type_map` grew alongside its existing
         node-type counts (spec §12), so an agent can learn a valid
@@ -3721,15 +3488,7 @@ class GraphPgRepository:
         ``all_collections=True`` — never a naive
         ``SELECT type, COUNT(*) FROM edges GROUP BY type``, which would be
         the S2 existence oracle for edges."""
-        readable = _readable_ids(caller)
-        is_admin = readable is None
-        tiered_hidden, audience_pairs = _audience_context(caller, readable)
-        cte = self._visible_edges_for_corpus_cte(is_admin, all_collections=True)
-        params: Dict[str, Any] = (
-            {}
-            if is_admin
-            else {"readable": list(readable), "tiered_hidden": tiered_hidden, "audience_pairs": audience_pairs}
-        )
+        cte = self._visible_edges_for_corpus_cte(scope, all_collections=True)
         # An edge's own evidence is not the whole of what makes it reachable:
         # `neighbors` resolves the OTHER endpoint per hop and skips the edge
         # when that fact is withheld, so an edge into a `wrong`/`restricted`
@@ -3761,10 +3520,12 @@ class GraphPgRepository:
             "GROUP BY e.type ORDER BY e.type"
         )
         with self._engine.connect() as conn:
-            rows = conn.execute(sql, params).mappings().all()
+            rows = conn.execute(sql, cte.params).mappings().all()
         return {r["type"]: int(r["n"]) for r in rows}
 
-    def facet_values(self, caller, *, types: List[str], limit_per_type: int = 50) -> Dict[str, List[Dict[str, Any]]]:
+    def facet_values(
+        self, scope: ReadScope, *, types: List[str], limit_per_type: int = 50
+    ) -> Dict[str, List[Dict[str, Any]]]:
         """Filterable entity values per type, with how many DOCUMENTS each
         one is evidenced by — the Library's entity facets (spec §13.2
         "Library", TCRD-250 piece 4).
@@ -3795,20 +3556,10 @@ class GraphPgRepository:
         """
         if not types:
             return {}
-        readable = _readable_ids(caller)
-        is_admin = readable is None
-        all_evidence = _visibility_mode() == "all_evidence"
-        tiered_hidden, audience_pairs = _audience_context(caller, readable)
-        cte = self._visible_nodes_for_corpus_cte(is_admin, all_evidence, all_collections=True)
-        vis_claims = self._visibility_predicate("c.corpus_id", is_admin)
-        alias_readable = self._alias_readable_sql(
-            revealed_expr="fa.fact_id IN (SELECT subject_id FROM revealed_ids)", is_admin=is_admin
-        )
-        params: Dict[str, Any] = {"types": list(types)}
-        if not is_admin:
-            params["readable"] = list(readable)
-            params["tiered_hidden"] = tiered_hidden
-            params["audience_pairs"] = audience_pairs
+        cte = self._visible_nodes_for_corpus_cte(scope, all_collections=True)
+        vis_claims = scope.claim_visible("c")
+        alias_readable = scope.alias_visible("fa", "fa.fact_id IN (SELECT subject_id FROM revealed_ids)")
+        params: Dict[str, Any] = {"types": list(types), **merge_params(cte, vis_claims, alias_readable)}
         sql = sa.text(
             f"""
             WITH {cte},
@@ -3853,7 +3604,7 @@ class GraphPgRepository:
         return out
 
     def facet_values_for_collections(
-        self, caller, corpus_ids: List[str], *, types: List[str]
+        self, scope: ReadScope, corpus_ids: List[str], *, types: List[str]
     ) -> Dict[str, Dict[str, List[str]]]:
         """``{corpus_id: {type: [label, ...]}}`` — what each collection is
         ABOUT, for the Library's entity facets (spec §13.2 "Library",
@@ -3882,24 +3633,14 @@ class GraphPgRepository:
         """
         if not corpus_ids or not types:
             return {}
-        readable = _readable_ids(caller)
-        is_admin = readable is None
-        all_evidence = _visibility_mode() == "all_evidence"
-        tiered_hidden, audience_pairs = _audience_context(caller, readable)
-        cte = self._visible_nodes_for_corpus_cte(is_admin, all_evidence, all_collections=True)
-        vis_claims = self._visibility_predicate("c.corpus_id", is_admin)
-        alias_readable = self._alias_readable_sql(
-            revealed_expr="fa.fact_id IN (SELECT subject_id FROM revealed_ids)", is_admin=is_admin
-        )
-        params: Dict[str, Any] = {"types": list(types), "corpus_ids": list(corpus_ids)}
-        # `readable is not None` rather than `not is_admin`: the two are the
-        # same condition by construction (``is_admin = readable is None``
-        # above), and spelling it this way lets a type checker see that the
-        # bind below is over a real set.
-        if readable is not None:
-            params["readable"] = list(readable)
-            params["tiered_hidden"] = tiered_hidden
-            params["audience_pairs"] = audience_pairs
+        cte = self._visible_nodes_for_corpus_cte(scope, all_collections=True)
+        vis_claims = scope.claim_visible("c")
+        alias_readable = scope.alias_visible("fa", "fa.fact_id IN (SELECT subject_id FROM revealed_ids)")
+        params: Dict[str, Any] = {
+            "types": list(types),
+            "corpus_ids": list(corpus_ids),
+            **merge_params(cte, vis_claims, alias_readable),
+        }
         sql = sa.text(
             f"""
             WITH {cte},
@@ -4010,6 +3751,7 @@ class GraphPgRepository:
 
     def facet_top_values_for_collections(
         self,
+        scope: ReadScope,
         corpus_ids: Optional[List[str]],
         *,
         types: List[str],
@@ -4079,7 +3821,11 @@ class GraphPgRepository:
         """
         if not types:
             return {}
-        params: Dict[str, Any] = {"types": list(types), "limit_per_type": limit_per_type}
+        shortcuts = scope.membership_shortcuts_valid
+        claim_vis = Sql("TRUE") if shortcuts else scope.claim_visible("c")
+        params: Dict[str, Any] = {"types": list(types), "limit_per_type": limit_per_type, **claim_vis.params}
+        membership_on = "EXISTS (SELECT 1 FROM graph_collection_stats)" if shortcuts else "FALSE"
+        claims_on = "NOT EXISTS (SELECT 1 FROM graph_collection_stats)" if shortcuts else str(claim_vis)
         corpus_filter = ""
         membership_filter = ""
         if corpus_ids is not None:
@@ -4096,13 +3842,13 @@ class GraphPgRepository:
             WITH counted_from_membership AS (
                 SELECT fact_id, SUM(documents_count) AS n
                 FROM node_collection_membership
-                WHERE {membership_filter}EXISTS (SELECT 1 FROM graph_collection_stats)
+                WHERE {membership_filter}{membership_on}
                 GROUP BY fact_id
             ),
             scoped_claims AS (
                 SELECT DISTINCT c.fact_id, c.corpus_file_id
                 FROM claims c
-                WHERE {corpus_filter}c.fact_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM graph_collection_stats)
+                WHERE {corpus_filter}c.fact_id IS NOT NULL AND {claims_on}
             ),
             counted_from_claims AS (
                 SELECT fact_id, COUNT(DISTINCT corpus_file_id) AS n
@@ -4132,7 +3878,7 @@ class GraphPgRepository:
         return out
 
     def facet_membership_for_collections(
-        self, corpus_ids: List[str], fact_ids: List[str]
+        self, scope: ReadScope, corpus_ids: List[str], fact_ids: List[str]
     ) -> Dict[str, Dict[str, List[str]]]:
         """``{corpus_id: {type: [label, ...]}}`` restricted to the given
         ``fact_ids`` — the per-ROW counterpart to
@@ -4146,8 +3892,9 @@ class GraphPgRepository:
         """
         if not corpus_ids or not fact_ids:
             return {}
+        claim_vis = Sql("TRUE") if scope.membership_shortcuts_valid else scope.claim_visible("c")
         sql = sa.text(
-            """
+            f"""
             SELECT DISTINCT c.corpus_id AS corpus_id, f.type AS type,
                    COALESCE(a.label, f.id) AS label
             FROM claims c
@@ -4158,16 +3905,17 @@ class GraphPgRepository:
                 WHERE fact_id = ANY(:fact_ids)
                 GROUP BY fact_id
             ) a ON a.fact_id = f.id
-            WHERE c.corpus_id = ANY(:corpus_ids) AND c.fact_id = ANY(:fact_ids)
+            WHERE c.corpus_id = ANY(:corpus_ids) AND c.fact_id = ANY(:fact_ids) AND {claim_vis}
             """
         )
+        params = {"corpus_ids": list(corpus_ids), "fact_ids": list(fact_ids), **claim_vis.params}
         out: Dict[str, Dict[str, List[str]]] = {}
         with self._engine.connect() as conn:
-            for r in conn.execute(sql, {"corpus_ids": list(corpus_ids), "fact_ids": list(fact_ids)}).mappings():
+            for r in conn.execute(sql, params).mappings():
                 out.setdefault(r["corpus_id"], {}).setdefault(r["type"], []).append(r["label"])
         return out
 
-    def count_visible_nodes_for_collection(self, caller, corpus_id: str) -> int:
+    def count_visible_nodes_for_collection(self, scope: ReadScope, corpus_id: str) -> int:
         """Caller-scoped count of facts evidenced by ``corpus_id`` — the
         Library collection card's "M facts" number (spec §13.2 "Library").
         Cheap: one indexed-`corpus_id` query, no traversal. Two callers with
@@ -4178,14 +3926,14 @@ class GraphPgRepository:
         access to `corpus_id` at all (not gated here — the caller of this
         method is expected to have already confirmed collection access)
         would still see only `revealed` subjects, if any."""
-        return self.count_visible_nodes_for_collections(caller, [corpus_id]).get(corpus_id, 0)
+        return self.count_visible_nodes_for_collections(scope, [corpus_id]).get(corpus_id, 0)
 
-    def count_visible_nodes_for_collections(self, caller, corpus_ids: List[str]) -> Dict[str, int]:
+    def count_visible_nodes_for_collections(self, scope: ReadScope, corpus_ids: List[str]) -> Dict[str, int]:
         """Batch form of :meth:`count_visible_nodes_for_collection` — same
         per-collection numbers, but the caller's readable set is resolved
         **once** for the whole batch.
 
-        That resolution is the expensive half. ``_readable_ids`` delegates to
+        That resolution is the expensive half. ``ReadScope`` delegates to
         ``accessible_collection_ids``, which for a non-admin runs a grants
         query plus a full owned-collections scan; calling the singular method
         in a loop (the Library page renders one card per collection) repeated
@@ -4198,16 +3946,9 @@ class GraphPgRepository:
         a precomputed readable set, so no route can widen what it sees
         (spec §5).
         """
-        readable = _readable_ids(caller)
-        is_admin = readable is None
-        all_evidence = _visibility_mode() == "all_evidence"
-        tiered_hidden, audience_pairs = _audience_context(caller, readable)
-        base: Dict[str, Any] = (
-            {}
-            if is_admin
-            else {"readable": list(readable), "tiered_hidden": tiered_hidden, "audience_pairs": audience_pairs}
-        )
-        sql = sa.text(f"WITH {self._visible_nodes_for_corpus_cte(is_admin, all_evidence)} SELECT COUNT(*) FROM visible")
+        cte = self._visible_nodes_for_corpus_cte(scope)
+        base = cte.params
+        sql = sa.text(f"WITH {cte} SELECT COUNT(*) FROM visible")
 
         out: Dict[str, int] = {}
         if not corpus_ids:
@@ -4218,7 +3959,7 @@ class GraphPgRepository:
                 out[corpus_id] = int(row[0]) if row else 0
         return out
 
-    def _visible_edges_for_corpus_cte(self, is_admin: bool, *, all_collections: bool = False) -> str:
+    def _visible_edges_for_corpus_cte(self, scope: ReadScope, *, all_collections: bool = False) -> Sql:
         """SQL for an ``edge_visible(subject_id)`` CTE over EDGES evidenced
         by ``:corpus_id`` — the edge analogue of
         :meth:`_visible_nodes_for_corpus_cte`, used by
@@ -4233,11 +3974,8 @@ class GraphPgRepository:
         readable claim, never inferred from its endpoints), withheld
         (``wrong``/``restricted``) edges excluded, ``revealed`` ones
         included unconditionally. Returned as a fragment (no leading
-        ``WITH``); every caller must bind, when ``is_admin`` is False,
-        ``:readable``, ``:tiered_hidden`` and ``:audience_pairs``
-        (:func:`_audience_context`, same as
-        :meth:`_visible_nodes_for_corpus_cte`) — and, when
-        ``all_collections`` is False, ``:corpus_id``.
+        ``WITH``); every caller must merge the returned ``Sql.params`` and,
+        when ``all_collections`` is False, bind ``:corpus_id``.
 
         With ``all_collections=True`` the ONLY change is candidacy: every
         non-withheld edge with at least one claim instead of the ones
@@ -4250,10 +3988,10 @@ class GraphPgRepository:
         contract as :meth:`_visible_nodes_for_corpus_cte`'s own docstring:
         `edge_collection_membership` instead of scanning `claims`, falling
         back unconditionally when `graph_collection_stats` is still empty.
-        The visibility gate (`vis`, via `_visibility_predicate`) is
+        The visibility gate (`vis`, via ``scope.claim_visible``) is
         unchanged.
 
-        **Admin fast path (TCRD-296 gap #70).** When `is_admin` is True,
+        **Admin fast path (TCRD-296 gap #70).** When `scope.unrestricted` is True,
         `edge_visible` collapses to `edge_candidates` verbatim instead of
         re-verifying every candidate against `vis` via `EXISTS` — the same
         specialisation :meth:`_visible_nodes_for_corpus_cte` documents in
@@ -4268,7 +4006,10 @@ class GraphPgRepository:
         edges are already excluded upstream in `edge_candidates`, and ORing
         `edge_revealed_ids` back in adds nothing an admin could not already
         see. The non-admin SQL text below is unchanged."""
-        vis = self._visibility_predicate("c2.corpus_id", is_admin)
+        vis = scope.claim_visible("c2")
+        revealed_visible = self._revealed_with_evidence(
+            "cand.subject_id IN (SELECT subject_id FROM edge_revealed_ids)", scope, "rv.edge_id = cand.subject_id"
+        )
         candidate_where = (
             "c.edge_id IS NOT NULL" if all_collections else "c.corpus_id = :corpus_id AND c.edge_id IS NOT NULL"
         )
@@ -4299,8 +4040,8 @@ class GraphPgRepository:
         # SELECT (a "revealed" display flag) alongside this fragment's
         # `edge_visible`, admin or not, so only the EXISTS(vis) re-check
         # inside `edge_visible` itself is fast-pathed below.
-        if is_admin:
-            return (
+        if scope.unrestricted:
+            return Sql(
                 candidates_sql
                 + """,
             edge_visible AS (
@@ -4309,33 +4050,28 @@ class GraphPgRepository:
             )
             """
             )
-        return (
+        return Sql(
             candidates_sql
             + f""",
             edge_visible AS (
                 SELECT cand.subject_id
                 FROM edge_candidates cand
-                WHERE cand.subject_id IN (SELECT subject_id FROM edge_revealed_ids)
+                WHERE {revealed_visible}
                    OR EXISTS (SELECT 1 FROM claims c2 WHERE c2.edge_id = cand.subject_id AND {vis})
             )
-            """
+            """,
+            dict(vis.params),
         )
 
-    def count_visible_edges_for_collections(self, caller, corpus_ids: List[str]) -> Dict[str, int]:
+    def count_visible_edges_for_collections(self, scope: ReadScope, corpus_ids: List[str]) -> Dict[str, int]:
         """Caller-scoped edge count per collection — added alongside
         :meth:`count_visible_nodes_for_collections` for the source card's
         pipeline-strip "edges" number (spec §13.2); there was no edge
         equivalent of that fact counter yet. Same batch-resolves-readable-
         once shape."""
-        readable = _readable_ids(caller)
-        is_admin = readable is None
-        tiered_hidden, audience_pairs = _audience_context(caller, readable)
-        base: Dict[str, Any] = (
-            {}
-            if is_admin
-            else {"readable": list(readable), "tiered_hidden": tiered_hidden, "audience_pairs": audience_pairs}
-        )
-        sql = sa.text(f"WITH {self._visible_edges_for_corpus_cte(is_admin)} SELECT COUNT(*) FROM edge_visible")
+        cte = self._visible_edges_for_corpus_cte(scope)
+        base = cte.params
+        sql = sa.text(f"WITH {cte} SELECT COUNT(*) FROM edge_visible")
 
         out: Dict[str, int] = {}
         if not corpus_ids:
@@ -4375,7 +4111,7 @@ class GraphPgRepository:
         correction (which withholds a fact/edge for EVERY caller, admin
         included) — a small, typically-empty set relative to the corpus,
         so the caller (`facts_graph_counts`, admin-only — every caller of
-        THIS repo method already sees `_readable_ids(caller) is None`, i.e.
+        THIS repo method already sees `scope.unrestricted`, i.e.
         no RBAC narrowing applies to begin with) must label the result
         `graph_counts_kind: "approximate"` rather than present it as the
         row-visibility-filtered number the other two methods return.
@@ -4452,7 +4188,7 @@ class GraphPgRepository:
 
     def file_graph_summary(
         self,
-        caller,
+        scope: ReadScope,
         file_id: str,
         *,
         corpus_id: str,
@@ -4477,7 +4213,7 @@ class GraphPgRepository:
 
         Visibility is the shared gate, unchanged: the node set comes from
         :meth:`_visible_nodes_for_corpus_cte` in its ``file_scoped`` mode,
-        every claim passes :meth:`_visibility_predicate` (audience tiers
+        every claim passes ``scope.claim_visible`` (audience tiers
         included) and is collapsed with :func:`_pick_most_privileged`, a
         ``wrong``/``restricted`` subject never appears, and a ``revealed``
         one shows with its quotes blanked, as in :meth:`claims`.
@@ -4494,16 +4230,11 @@ class GraphPgRepository:
         exception is a node's SOLE alias, which is necessarily the name this
         file itself used for it (see the display-name block below).
         """
-        readable = _readable_ids(caller)
-        is_admin = readable is None
-        all_evidence = _visibility_mode() == "all_evidence"
-        scoped_readable = readable
-        if not is_admin and via_file_grant and readable is not None and corpus_id not in readable:
-            scoped_readable = readable | {corpus_id}
-        tiered_hidden, audience_pairs = _audience_context(caller, scoped_readable)
-
-        cte = self._visible_nodes_for_corpus_cte(is_admin, all_evidence, file_scoped=True)
-        vis_fc = self._visibility_predicate("fc.corpus_id", is_admin)
+        wide = scope.widened_by_file_grant(corpus_id) if via_file_grant else scope
+        cte = self._visible_nodes_for_corpus_cte(wide, file_scoped=True)
+        vis_fc = wide.claim_visible("fc")
+        revealed_node = self._revealed_or("v.is_revealed", wide, "fc")
+        revealed_edge = self._revealed_or("e.id IN (SELECT subject_id FROM revealed_edges)", wide, "fc")
         sql = sa.text(
             f"""
             WITH {cte},
@@ -4525,7 +4256,7 @@ class GraphPgRepository:
             FROM file_claims fc
             JOIN visible v ON v.subject_id = fc.fact_id
             JOIN nodes f ON f.id = fc.fact_id
-            WHERE v.is_revealed OR ({vis_fc})
+            WHERE {revealed_node} OR ({vis_fc})
             ORDER BY f.type, fc.document_date DESC NULLS LAST, fc.id
             LIMIT :fetch_cap)
             UNION ALL
@@ -4542,7 +4273,7 @@ class GraphPgRepository:
                   WHERE co.subject_kind = 'edge' AND co.subject_id = e.id
                     AND co.verdict IN ('wrong', 'restricted')
               )
-              AND (e.id IN (SELECT subject_id FROM revealed_edges) OR ({vis_fc}))
+              AND ({revealed_edge} OR ({vis_fc}))
             ORDER BY e.type, fc.document_date DESC NULLS LAST, fc.id
             LIMIT :fetch_cap)
             -- The branches' own ORDER BYs only choose what survives each cap;
@@ -4552,12 +4283,11 @@ class GraphPgRepository:
             ORDER BY kind, subject_type, document_date DESC NULLS LAST, id
             """
         )
-        params: Dict[str, Any] = {"file_id": file_id, "fetch_cap": _CLAIMS_FETCH_CAP}
-        if not is_admin:
-            assert scoped_readable is not None
-            params["readable"] = list(scoped_readable)
-            params["tiered_hidden"] = tiered_hidden
-            params["audience_pairs"] = audience_pairs
+        params: Dict[str, Any] = {
+            "file_id": file_id,
+            "fetch_cap": _CLAIMS_FETCH_CAP,
+            **merge_params(cte, vis_fc),
+        }
 
         budget = _ReadBudget(
             _STATEMENT_TIMEOUT_MS,
@@ -4575,7 +4305,7 @@ class GraphPgRepository:
             # Audience variants: keep only the best-privileged variant of
             # each claim, never for an admin or a revealed subject — the same
             # split `claims()` makes.
-            if not is_admin:
+            if not wide.unrestricted:
                 plain = [r for r in rows if not r["is_revealed"]]
                 kept = {id(r) for r in _pick_most_privileged(plain, _class_rank_map())}
                 rows = [r for r in rows if r["is_revealed"] or id(r) in kept]
@@ -4687,12 +4417,12 @@ class GraphPgRepository:
             display_name: Dict[str, str] = {}
             node_type: Dict[str, str] = {n["id"]: n["type"] for n in node_list}
             if named_ids:
-                alias_readable = self._alias_readable_sql(
-                    revealed_expr="fa.fact_id = ANY(:revealed_ids)", is_admin=is_admin
-                )
-                alias_params: Dict[str, Any] = {"ids": list(named_ids), "revealed_ids": revealed_ids}
-                if not is_admin:
-                    alias_params["readable"] = list(readable or ())
+                alias_readable = scope.alias_visible("fa", "fa.fact_id = ANY(:revealed_ids)")
+                alias_params: Dict[str, Any] = {
+                    "ids": list(named_ids),
+                    "revealed_ids": revealed_ids,
+                    **alias_readable.params,
+                }
                 budget.arm(conn)
                 for a in conn.execute(
                     sa.text(
@@ -4735,13 +4465,8 @@ class GraphPgRepository:
             other_values: Dict[str, Dict[str, Dict[str, Dict[str, Any]]]] = {}
             listed_ids = [n["id"] for n in node_list if n["_attrs"]]
             if listed_ids:
-                vis_o = self._visibility_predicate("c.corpus_id", is_admin)
-                other_params: Dict[str, Any] = {"ids": listed_ids, "file_id": file_id}
-                if not is_admin:
-                    o_hidden, o_pairs = _audience_context(caller, readable)
-                    other_params["readable"] = list(readable or ())
-                    other_params["tiered_hidden"] = o_hidden
-                    other_params["audience_pairs"] = o_pairs
+                vis_o = scope.claim_visible("c")
+                other_params: Dict[str, Any] = {"ids": listed_ids, "file_id": file_id, **vis_o.params}
                 budget.arm(conn)
                 other_rows = [
                     dict(o)
@@ -4762,7 +4487,7 @@ class GraphPgRepository:
                         {**other_params, "fetch_cap": _CLAIMS_FETCH_CAP},
                     ).mappings()
                 ]
-                if not is_admin:
+                if not scope.unrestricted:
                     other_rows = _pick_most_privileged(other_rows, _class_rank_map())
                 for o in other_rows:
                     document = {
@@ -4883,7 +4608,9 @@ class GraphPgRepository:
         )
         return {r["type"]: int(r["count"]) for r in rows}
 
-    def collection_graph_summary(self, caller, corpus_id: str, *, limit: int = 20, offset: int = 0) -> Dict[str, Any]:
+    def collection_graph_summary(
+        self, scope: ReadScope, corpus_id: str, *, limit: int = 20, offset: int = 0
+    ) -> Dict[str, Any]:
         """Caller-scoped facts section for one collection's detail page
         (spec §13.2 "Collection detail"): fact count by type, a paged list of
         facts evidenced by ``corpus_id`` (display name from the first
@@ -4958,16 +4685,8 @@ class GraphPgRepository:
         """
         limit = max(1, min(limit, 100))
         offset = max(0, offset)
-        readable = _readable_ids(caller)
-        is_admin = readable is None
-        all_evidence = _visibility_mode() == "all_evidence"
-        tiered_hidden, audience_pairs = _audience_context(caller, readable)
-        vis_params: Dict[str, Any] = {"corpus_id": corpus_id}
-        if not is_admin:
-            vis_params["readable"] = list(readable)
-            vis_params["tiered_hidden"] = tiered_hidden
-            vis_params["audience_pairs"] = audience_pairs
-        cte = self._visible_nodes_for_corpus_cte(is_admin, all_evidence)
+        cte = self._visible_nodes_for_corpus_cte(scope)
+        vis_params: Dict[str, Any] = {"corpus_id": corpus_id, **cte.params}
         sv_types = list(_single_valued_edge_types())
 
         budget = _ReadBudget(
@@ -4981,7 +4700,9 @@ class GraphPgRepository:
             # Gap #79: resolved INSIDE this same transaction so the maintained
             # table's own bootstrap-populated check and the combined query
             # below see a consistent snapshot.
-            maintained_type_counts = self._maintained_type_counts_for_collection(conn, corpus_id) if is_admin else None
+            maintained_type_counts = (
+                self._maintained_type_counts_for_collection(conn, corpus_id) if scope.unrestricted else None
+            )
             if maintained_type_counts is not None:
                 # The facts JOIN is skipped entirely — `type_counts` is
                 # filled in from `maintained_type_counts` below instead of
@@ -5094,9 +4815,7 @@ class GraphPgRepository:
                 # provenance corpus the caller can read (or a revealed
                 # subject, bypassing grants per spec §4) may become its
                 # display name. Falls back to the opaque fact id below.
-                alias_readable = self._alias_readable_sql(
-                    revealed_expr="fa.fact_id = ANY(:revealed_page_ids)", is_admin=is_admin
-                )
+                alias_readable = scope.alias_visible("fa", "fa.fact_id = ANY(:revealed_page_ids)")
                 alias_sql = sa.text(
                     f"""
                     SELECT fa.fact_id, fa.natural_key
@@ -5109,9 +4828,8 @@ class GraphPgRepository:
                 alias_params: Dict[str, Any] = {
                     "ids": page_ids,
                     "revealed_page_ids": [fid for fid, rev in revealed_by_id.items() if rev],
+                    **alias_readable.params,
                 }
-                if not is_admin:
-                    alias_params["readable"] = list(readable)
                 budget.arm(conn)
                 alias_rows = conn.execute(alias_sql, alias_params).mappings().all()
                 display_name: Dict[str, str] = {}
@@ -5122,22 +4840,23 @@ class GraphPgRepository:
                 # search()'s counted_claims applies: a revealed subject counts
                 # every claim regardless of grants (quotes suppressed instead,
                 # not the count), everyone else counts only grant-visible ones.
-                claim_vis = self._visibility_predicate("c.corpus_id", is_admin)
-                claim_best_variant = self._best_variant_predicate("c", audience_pairs)
+                claim_vis = scope.claim_visible("c")
+                claim_best_variant = scope.best_variant("c")
+                claim_revealed = self._revealed_or("c.fact_id = ANY(:revealed_ids)", scope, "c")
                 revealed_ids = [fid for fid, rev in revealed_by_id.items() if rev]
                 claims_sql = sa.text(
                     f"""
                     SELECT c.fact_id, c.attrs, c.document_date, cf.filename
                     FROM claims c
                     JOIN corpus_files cf ON cf.id = c.corpus_file_id
-                    WHERE c.fact_id = ANY(:ids) AND (c.fact_id = ANY(:revealed_ids) OR (({claim_vis}) AND {claim_best_variant}))
+                    WHERE c.fact_id = ANY(:ids) AND ({claim_revealed} OR (({claim_vis}) AND {claim_best_variant}))
                     """
                 )
-                claims_params: Dict[str, Any] = {"ids": page_ids, "revealed_ids": revealed_ids}
-                if not is_admin:
-                    claims_params["readable"] = list(readable)
-                    claims_params["tiered_hidden"] = tiered_hidden
-                    claims_params["audience_pairs"] = audience_pairs
+                claims_params: Dict[str, Any] = {
+                    "ids": page_ids,
+                    "revealed_ids": revealed_ids,
+                    **merge_params(claim_vis, claim_best_variant),
+                }
                 budget.arm(conn)
                 claim_rows = conn.execute(claims_sql, claims_params).mappings().all()
 
@@ -5185,25 +4904,17 @@ class GraphPgRepository:
                 review_items = self._review_items_for_corpus(
                     conn,
                     edge_rows=dup_edge_rows,
-                    is_admin=is_admin,
-                    all_evidence=all_evidence,
-                    readable=readable,
-                    tiered_hidden=tiered_hidden,
-                    audience_pairs=audience_pairs,
+                    scope=scope,
                 )
                 sv_candidate_rows = _decode_jsonb(combined_row["sv_candidates"]) or []
                 review_items += self._single_valued_review_items_for_corpus(
                     conn,
                     candidates=sv_candidate_rows,
-                    is_admin=is_admin,
-                    all_evidence=all_evidence,
-                    readable=readable,
-                    tiered_hidden=tiered_hidden,
-                    audience_pairs=audience_pairs,
+                    scope=scope,
                 )
 
         total = sum(type_counts.values())
-        if is_admin and maintained_type_counts is None:
+        if scope.unrestricted and maintained_type_counts is None:
             # Gap #78's other half: on a corpus large enough for the exact
             # breakdown above to matter, the O(1) `graph_collection_stats`
             # lookup the Library index already trusts for "how big is this"
@@ -5233,11 +4944,7 @@ class GraphPgRepository:
         conn,
         *,
         edge_rows: List[Mapping[str, Any]],
-        is_admin: bool,
-        all_evidence: bool,
-        readable: Optional[frozenset],
-        tiered_hidden: Optional[List[str]] = None,
-        audience_pairs: Optional[List[str]] = None,
+        scope: ReadScope,
     ) -> List[Dict[str, Any]]:
         """`possible_duplicate_of` edges touching a fact evidenced by the
         caller's collection — spec §7.2's entity-resolution review items,
@@ -5261,11 +4968,7 @@ class GraphPgRepository:
                 conn,
                 subject_kind="edge",
                 subject_id=eid,
-                is_admin=is_admin,
-                all_evidence=all_evidence,
-                readable=readable,
-                tiered_hidden=tiered_hidden,
-                audience_pairs=audience_pairs,
+                scope=scope,
             )
             if not self._is_visible(edge_status):
                 continue
@@ -5273,21 +4976,13 @@ class GraphPgRepository:
                 conn,
                 subject_kind="fact",
                 subject_id=src,
-                is_admin=is_admin,
-                all_evidence=all_evidence,
-                readable=readable,
-                tiered_hidden=tiered_hidden,
-                audience_pairs=audience_pairs,
+                scope=scope,
             )
             b_status = self._subject_status(
                 conn,
                 subject_kind="fact",
                 subject_id=dst,
-                is_admin=is_admin,
-                all_evidence=all_evidence,
-                readable=readable,
-                tiered_hidden=tiered_hidden,
-                audience_pairs=audience_pairs,
+                scope=scope,
             )
             if not (self._is_visible(a_status) and self._is_visible(b_status)):
                 continue
@@ -5295,12 +4990,8 @@ class GraphPgRepository:
                 {
                     "kind": "possible_duplicate_of",
                     "edge_id": eid,
-                    "a": self._subject_label(
-                        conn, src, is_admin=is_admin, readable=readable, revealed=bool(a_status["revealed"])
-                    ),
-                    "b": self._subject_label(
-                        conn, dst, is_admin=is_admin, readable=readable, revealed=bool(b_status["revealed"])
-                    ),
+                    "a": self._subject_label(conn, src, scope=scope, revealed=bool(a_status["revealed"])),
+                    "b": self._subject_label(conn, dst, scope=scope, revealed=bool(b_status["revealed"])),
                 }
             )
         return out
@@ -5310,11 +5001,7 @@ class GraphPgRepository:
         conn,
         *,
         candidates: List[Mapping[str, Any]],
-        is_admin: bool,
-        all_evidence: bool,
-        readable: Optional[frozenset],
-        tiered_hidden: Optional[List[str]] = None,
-        audience_pairs: Optional[List[str]] = None,
+        scope: ReadScope,
     ) -> List[Dict[str, Any]]:
         """Functionally single-valued edges (spec §7.3) whose src fact is
         evidenced by the caller's collection: >1 distinct dst, each carrying
@@ -5345,11 +5032,7 @@ class GraphPgRepository:
                 conn,
                 subject_kind="fact",
                 subject_id=src,
-                is_admin=is_admin,
-                all_evidence=all_evidence,
-                readable=readable,
-                tiered_hidden=tiered_hidden,
-                audience_pairs=audience_pairs,
+                scope=scope,
             )
             edge_rows = (
                 conn.execute(
@@ -5366,11 +5049,7 @@ class GraphPgRepository:
                     conn,
                     subject_kind="edge",
                     subject_id=eid,
-                    is_admin=is_admin,
-                    all_evidence=all_evidence,
-                    readable=readable,
-                    tiered_hidden=tiered_hidden,
-                    audience_pairs=audience_pairs,
+                    scope=scope,
                 )
                 if not self._is_visible(edge_status):
                     continue
@@ -5378,11 +5057,7 @@ class GraphPgRepository:
                     conn,
                     subject_kind="fact",
                     subject_id=dst,
-                    is_admin=is_admin,
-                    all_evidence=all_evidence,
-                    readable=readable,
-                    tiered_hidden=tiered_hidden,
-                    audience_pairs=audience_pairs,
+                    scope=scope,
                 )
                 if not self._is_visible(dst_status):
                     continue
@@ -5393,20 +5068,16 @@ class GraphPgRepository:
                 {
                     "kind": "single_valued_conflict",
                     "type": etype,
-                    "src": self._subject_label(
-                        conn, src, is_admin=is_admin, readable=readable, revealed=bool(src_status["revealed"])
-                    ),
+                    "src": self._subject_label(conn, src, scope=scope, revealed=bool(src_status["revealed"])),
                     "dsts": [
-                        self._subject_label(conn, dst, is_admin=is_admin, readable=readable, revealed=rev)
+                        self._subject_label(conn, dst, scope=scope, revealed=rev)
                         for dst, rev in sorted(visible_dsts.items())
                     ],
                 }
             )
         return out
 
-    def _subject_label(
-        self, conn, fact_id: str, *, is_admin: bool, readable: Optional[frozenset], revealed: bool = False
-    ) -> Dict[str, Any]:
+    def _subject_label(self, conn, fact_id: str, *, scope: ReadScope, revealed: bool = False) -> Dict[str, Any]:
         """Same alias-visibility rule as ``search()``/``neighbors()``
         (security hardening): a subject already confirmed visible to this
         caller still only shows an alias whose OWN provenance corpus the
@@ -5414,10 +5085,8 @@ class GraphPgRepository:
         Falls back to the opaque ``fact_id`` when no alias qualifies, same
         as an admin-only-visible alias everywhere else in this module."""
         row = conn.execute(sa.text("SELECT id, type FROM nodes WHERE id = :id"), {"id": fact_id}).mappings().first()
-        alias_readable = self._alias_readable_sql(revealed_expr=":revealed", is_admin=is_admin)
-        alias_params: Dict[str, Any] = {"id": fact_id, "revealed": revealed}
-        if not is_admin:
-            alias_params["readable"] = list(readable) if readable else []
+        alias_readable = scope.alias_visible("fa", ":revealed")
+        alias_params: Dict[str, Any] = {"id": fact_id, "revealed": revealed, **alias_readable.params}
         alias_row = (
             conn.execute(
                 sa.text(

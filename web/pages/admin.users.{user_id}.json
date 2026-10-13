@@ -8,7 +8,7 @@
     "title": "Person",
     "chrome": "admin",
     "admin": true,
-    "entity": "admin_user"
+    "entity": "user"
   },
   "staged": {
     "heads": {

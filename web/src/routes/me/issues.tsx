@@ -56,7 +56,7 @@ function MyIssuesRoute() {
   const navigate = Route.useNavigate()
 
   const openReport = (id: string | null) => {
-    void navigate({ search: id ? { report: id } : {}, replace: true })
+    void navigate({ resetScroll: false, search: id ? { report: id } : {}, replace: true })
   }
 
   const issues = useQuery({

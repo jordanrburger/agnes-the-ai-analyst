@@ -1,0 +1,2 @@
+### Internal
+- Merge-queue CI now fails fast: pytest stops at the first failing test on queue entries, a `queue-guards` job rejects a second alembic head or a repo-wide guard conflict before any shard starts, the Web job is split into `web-static` plus three parallel `web-unit` vitest shards and runs only when web inputs changed, the frontend-gates workflow is path-scoped, and the formal-models workflow no longer runs on queue entries.

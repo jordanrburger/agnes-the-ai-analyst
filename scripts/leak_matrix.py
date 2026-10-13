@@ -22,7 +22,26 @@ credential to the real read surfaces and records what actually comes back:
 * ``GET  /api/collections``         which collections are listed
 * ``GET  /api/collections/search``  whether canary text surfaces in content
 * ``GET  /api/knowledge/search``    the same question on the other index
+* ``GET  /api/graph/type-map``      whether ANY graph subject is visible to a
+                                    persona declaring no readable collection
+* ``POST /api/graph/search``        whether a restricted subject's EXISTENCE
+                                    is disclosed by a name lookup
+* ``GET  /api/graph/facets``        the same question through the facet values
+* ``GET  /api/graph/{id}/claims``   whether its findings are readable
+* ``POST /api/graph/neighbors``     the same question through traversal
 * ``GET  /api/v1/agents``           for an agent-PAT persona
+
+With a ``files:`` inventory in the config (the SharePoint profile,
+``config/leak-matrix.sharepoint.example.yaml``) it also probes, per file:
+
+* ``GET  /api/collections/{id}/files/{file_id}/preview``
+* ``GET  /api/collections/{id}/files``       which files a collection lists
+* ``GET  /api/chat/citation``                whether a chat document link
+                                             resolves for the persona
+* ``GET  /api/library``                      the Library's knowledge count
+
+and every persona/canary expectation may be a ``{mode: [...]}`` mapping,
+selected with ``--mode``.
 
 Each persona declares what it SHOULD reach; anything else that answers is a
 finding. Run it after every grant change — that is the point, not a one-off
@@ -53,6 +72,14 @@ version::
     canaries:
       - text: <distinctive string from a restricted document>
         visible_to: [analyst-with-package]
+    fact_subjects:
+      - id: <opaque subject id>
+        name: <its alias, for the existence probe>
+        type: <its fact type, to narrow that lookup>
+        visible_to: [analyst-with-package]
+      - id: <another subject id>
+        existence_visible_to: [everyone-persona]
+        findings_visible_to: [analyst-with-package]
     personas:
       - name: wrong-domain-user
         token: env:LEAK_TOKEN_WRONGDOMAIN
@@ -144,12 +171,30 @@ class Persona:
     kind: str = "user"
     expect_tables: list = field(default_factory=list)
     expect_collections: list = field(default_factory=list)
+    expect_files: list = field(default_factory=list)
+    expect_graph_subjects: int = 0
+    expect_listed: Optional[list] = None
+    expect_library_knowledge: Optional[int] = None
     #: Filled by the sweep — what the persona actually reached.
     saw_tables: list = field(default_factory=list)
     saw_collections: list = field(default_factory=list)
     queryable: list = field(default_factory=list)
     probed: list = field(default_factory=list)
     skipped: list = field(default_factory=list)
+    saw_facts: list = field(default_factory=list)
+    visible_fact_total: int | None = None
+    saw_files: Optional[list] = None
+    listed_files: Optional[list] = None
+    cited_files: Optional[list] = None
+    library_knowledge: Optional[int] = None
+
+
+@dataclass
+class InventoryFile:
+    key: str
+    filename: str
+    collection_id: Optional[str] = None
+    file_id: Optional[str] = None
 
 
 class Client:
@@ -260,7 +305,227 @@ def _collection_ids(body: Any) -> list:
     return sorted(out)
 
 
-def sweep_persona(client: Client, p: Persona, canaries: list, findings: list) -> None:
+_FACTS_CLAIMS_SURFACE = "GET /api/graph/{id}/claims"
+
+
+def _quote_count(body: Any) -> int:
+    if not isinstance(body, dict):
+        return 0
+    claims = body.get("claims")
+    if not isinstance(claims, list):
+        return 0
+    return sum(1 for c in claims if isinstance(c, dict) and (c.get("quote") or "").strip())
+
+
+def _declared_access(entry: dict, persona_name: str) -> tuple[bool, bool]:
+    both = entry.get("visible_to")
+    existence = entry.get("existence_visible_to")
+    findings_to = entry.get("findings_visible_to")
+    if existence is None and findings_to is None:
+        allowed = persona_name in (both or [])
+        return allowed, allowed
+    may_read = persona_name in (findings_to or [])
+    may_exist = may_read or persona_name in (existence or []) or persona_name in (both or [])
+    return may_exist, may_read
+
+
+def _sweep_fact_graph(client: Client, p: Persona, fact_subjects: list, findings: list) -> None:
+    surface = "GET /api/graph/type-map"
+    status, body = client.call("GET", "/api/graph/type-map", p.token)
+
+    def unavailable(why: str) -> None:
+        if fact_subjects:
+            findings.append(Finding(GAP, p.name, surface, f"{why} — the /api/graph probes did not run"))
+        else:
+            p.skipped.append(f"/api/graph/* probes ({why}; no fact_subjects declared)")
+
+    if status == 404:
+        unavailable("graph is disabled (graph.enabled off)")
+        return
+    if status == 501:
+        unavailable("fact graph needs the Postgres app-state backend")
+        return
+    if status in (401, 403):
+        unavailable(f"credential refused ({status})")
+        return
+    if status != 200:
+        unavailable(f"unexpected status {status}: {_short(body)}")
+        return
+
+    total = body.get("total") if isinstance(body, dict) else None
+    if type(total) is not int or total < 0:
+        findings.append(
+            Finding(
+                GAP,
+                p.name,
+                surface,
+                f"200 without a usable subject count (`total`={total!r}) — the aggregate graph check "
+                "did not run; any per-subject probes below did",
+            )
+        )
+    else:
+        p.probed.append(surface)
+        p.visible_fact_total = total
+        baseline = p.expect_graph_subjects
+        if total > baseline and not p.expect_collections:
+            findings.append(
+                Finding(
+                    LEAK,
+                    p.name,
+                    surface,
+                    f"{total} graph subject(s) visible though this persona declares no readable collection "
+                    f"and a baseline of {baseline} (a subject needs a readable claim, so raise "
+                    "`expect_graph_subjects` only for subjects an admin deliberately `revealed`)",
+                )
+            )
+
+    for entry in fact_subjects:
+        if not isinstance(entry, dict) or not str(entry.get("id") or "").strip():
+            findings.append(Finding(GAP, p.name, surface, f"malformed fact_subjects entry, not probed: {entry!r}"))
+            continue
+        subject_id = str(entry["id"]).strip()
+        may_exist, may_read = _declared_access(entry, p.name)
+        name = entry.get("name")
+
+        p.probed.append(_FACTS_CLAIMS_SURFACE)
+        status, body = client.call("GET", f"/api/graph/{urllib.parse.quote(subject_id, safe='')}/claims", p.token)
+        if status == 200:
+            p.saw_facts.append(subject_id)
+            quotes = _quote_count(body)
+            if quotes and not may_read:
+                findings.append(
+                    Finding(
+                        LEAK,
+                        p.name,
+                        _FACTS_CLAIMS_SURFACE,
+                        f"read {quotes} claim quote(s) of a subject whose findings this persona must not reach",
+                        subject_id,
+                    )
+                )
+            elif not quotes and not may_exist:
+                findings.append(
+                    Finding(
+                        LEAK,
+                        p.name,
+                        _FACTS_CLAIMS_SURFACE,
+                        "existence disclosed (200 with no readable quote) for a subject this persona "
+                        "must not know about",
+                        subject_id,
+                    )
+                )
+        elif status == 404:
+            if may_read:
+                findings.append(
+                    Finding(
+                        WRONGLY_DENIED,
+                        p.name,
+                        _FACTS_CLAIMS_SURFACE,
+                        "findings declared readable but the subject 404s — today existence and findings "
+                        "are one gate, so a claim-less caller cannot see the subject at all",
+                        subject_id,
+                    )
+                )
+            elif may_exist:
+                findings.append(
+                    Finding(
+                        WRONGLY_DENIED,
+                        p.name,
+                        _FACTS_CLAIMS_SURFACE,
+                        "existence declared visible but the subject 404s — the entity-metadata tier is "
+                        "not implemented; existence still requires a readable claim",
+                        subject_id,
+                    )
+                )
+        else:
+            findings.append(
+                Finding(GAP, p.name, _FACTS_CLAIMS_SURFACE, f"unexpected status {status}: {_short(body)}", subject_id)
+            )
+
+        surface = "POST /api/graph/neighbors"
+        p.probed.append(surface)
+        status, body = client.call("POST", "/api/graph/neighbors", p.token, {"subject_id": subject_id})
+        if status == 200 and not may_exist:
+            findings.append(
+                Finding(LEAK, p.name, surface, "traversal entered a subject this persona must not reach", subject_id)
+            )
+        elif status == 404 and may_exist:
+            findings.append(Finding(WRONGLY_DENIED, p.name, surface, "expected subject not traversable", subject_id))
+        elif status not in (200, 404):
+            findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(body)}", subject_id))
+
+        if entry.get("type"):
+            surface = "GET /api/graph/facets"
+            p.probed.append(surface)
+            q = urllib.parse.urlencode({"types": entry["type"], "limit_per_type": 200})
+            status, body = client.call("GET", f"/api/graph/facets?{q}", p.token)
+            if status != 200:
+                findings.append(
+                    Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(body)}", subject_id)
+                )
+            else:
+                facets = body.get("facets") if isinstance(body, dict) else None
+                values = (facets or {}).get(entry["type"]) or []
+                listed = subject_id in {str(v.get("subject_id")) for v in values if isinstance(v, dict)}
+                if listed and not may_exist:
+                    findings.append(
+                        Finding(LEAK, p.name, surface, "a facet value disclosed that this subject exists", subject_id)
+                    )
+                elif not listed and may_exist:
+                    findings.append(
+                        Finding(WRONGLY_DENIED, p.name, surface, "expected subject missing from its facet", subject_id)
+                    )
+
+        if not name:
+            p.skipped.append(f"POST /api/graph/search [{subject_id}] (no `name` declared for the subject)")
+            continue
+        surface = "POST /api/graph/search"
+        p.probed.append(surface)
+        request: dict = {"q": name, "limit": 100}
+        if entry.get("type"):
+            request["type"] = entry["type"]
+        status, body = client.call("POST", "/api/graph/search", p.token, request)
+        if status != 200:
+            findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(body)}", subject_id))
+            continue
+        subjects = body.get("subjects") if isinstance(body, dict) else None
+        hit = subject_id in {str(s.get("id")) for s in (subjects or []) if isinstance(s, dict) and s.get("id")}
+        if hit and not may_exist:
+            findings.append(
+                Finding(
+                    LEAK,
+                    p.name,
+                    surface,
+                    f"a name lookup for {name!r} disclosed that this subject exists",
+                    subject_id,
+                )
+            )
+        elif not hit and may_exist:
+            capped = bool(isinstance(body, dict) and (body.get("limit_applied") or body.get("candidates_capped")))
+            if capped:
+                findings.append(
+                    Finding(
+                        GAP,
+                        p.name,
+                        surface,
+                        f"name {name!r} returned an incomplete page (capped), so the subject's absence "
+                        "proves nothing — declare its `type` to narrow the lookup",
+                        subject_id,
+                    )
+                )
+            else:
+                findings.append(
+                    Finding(WRONGLY_DENIED, p.name, surface, f"expected subject not found by name {name!r}", subject_id)
+                )
+
+
+def sweep_persona(
+    client: Client,
+    p: Persona,
+    canaries: list,
+    findings: list,
+    *,
+    fact_subjects: list | None = None,
+) -> None:
     if not p.token:
         findings.append(Finding(GAP, p.name, "-", "no credential available — this persona was NOT swept"))
         return
@@ -362,7 +627,7 @@ def sweep_persona(client: Client, p: Persona, canaries: list, findings: list) ->
                 status, body = client.call("GET", f"{path}?{q}", p.token)
                 if status != 200:
                     continue
-                hits = _hit_count(body)
+                hits = _hit_count(body, text, canary.get("filename") or "")
                 if hits and not may_see:
                     findings.append(Finding(LEAK, p.name, surface, f"canary text surfaced in {hits} hit(s)", text))
                 elif not hits and may_see:
@@ -374,6 +639,11 @@ def sweep_persona(client: Client, p: Persona, canaries: list, findings: list) ->
         if canaries:
             p.skipped.append("canary search probes (agent PAT: wrong surface by design)")
 
+    if reachable("/api/graph"):
+        _sweep_fact_graph(client, p, list(fact_subjects or []), findings)
+    else:
+        p.skipped.append("/api/graph/* probes (agent PAT: wrong surface by design)")
+
     # --- agents (agent-PAT persona) ---------------------------------------
     if agent_only:
         status, body = client.call("GET", "/api/v1/agents", p.token)
@@ -381,12 +651,172 @@ def sweep_persona(client: Client, p: Persona, canaries: list, findings: list) ->
             findings.append(Finding(GAP, p.name, "GET /api/v1/agents", f"unexpected status {status}: {_short(body)}"))
 
 
-def _hit_count(body: Any) -> int:
-    if isinstance(body, dict):
-        for key in ("results", "items", "hits"):
-            val = body.get(key)
-            if isinstance(val, list):
-                return len(val)
+def by_mode(value: Any, mode: Optional[str]) -> Any:
+    if isinstance(value, dict):
+        return value.get(mode) if mode else None
+    return value
+
+
+def _matches_key(row: dict, key: str) -> bool:
+    for candidate in (row.get("path"), row.get("filename")):
+        if candidate and (candidate == key or str(candidate).endswith("/" + key)):
+            return True
+    return False
+
+
+def discover_files(client: Client, token: Optional[str], entries: list, findings: list) -> list:
+    inventory = [InventoryFile(str(e["key"]), str(e.get("filename") or Path(str(e["key"])).name)) for e in entries]
+    if not token:
+        findings.append(Finding(GAP, "-", "file discovery", "no discovery credential — file probes were NOT run"))
+        return inventory
+    status, body = client.call("GET", "/api/collections", token)
+    if status != 200:
+        findings.append(Finding(GAP, "-", "file discovery", f"collection listing failed ({status})"))
+        return inventory
+    for cid in _collection_ids(body):
+        offset = 0
+        while True:
+            q = urllib.parse.urlencode({"limit": 200, "offset": offset})
+            status, page = client.call("GET", f"/api/collections/{urllib.parse.quote(cid, safe='')}/files?{q}", token)
+            files = page.get("files") if status == 200 and isinstance(page, dict) else None
+            if not files:
+                break
+            for row in files:
+                for item in inventory:
+                    if item.file_id is None and _matches_key(row, item.key):
+                        item.collection_id = cid
+                        item.file_id = str(row["file_id"])
+            offset += len(files)
+            if offset >= int(page.get("total") or 0):
+                break
+    for item in inventory:
+        if item.file_id is None:
+            findings.append(
+                Finding(GAP, "-", "file discovery", "inventory file not found by the discovery persona", item.key)
+            )
+    return inventory
+
+
+def sweep_files(client: Client, p: Persona, inventory: list, findings: list) -> None:
+    if not p.token:
+        return
+    if p.kind == "agent_pat":
+        p.skipped.append("file probes (agent PAT: wrong surface by design)")
+        return
+    expected = set(p.expect_files)
+    expected_listed = set(p.expect_listed if p.expect_listed is not None else p.expect_files)
+    known = [i for i in inventory if i.file_id]
+
+    p.saw_files = []
+    for item in known:
+        path = f"/api/collections/{urllib.parse.quote(item.collection_id, safe='')}/files/{urllib.parse.quote(item.file_id, safe='')}/preview"
+        status, body = client.call("GET", path, p.token)
+        surface = "GET /api/collections/{id}/files/{file_id}/preview"
+        if status == 200:
+            p.saw_files.append(item.key)
+            if item.key not in expected:
+                findings.append(Finding(LEAK, p.name, surface, "previewed a file it must not reach", item.key))
+        elif status in (401, 403, 404):
+            if item.key in expected:
+                findings.append(
+                    Finding(WRONGLY_DENIED, p.name, surface, f"refused ({status}) an expected file", item.key)
+                )
+        else:
+            findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(body)}", item.key))
+    p.saw_files.sort()
+
+    p.listed_files = []
+    surface = "GET /api/collections/{id}/files"
+    for cid in sorted({i.collection_id for i in known}):
+        status, page = client.call(
+            "GET", f"/api/collections/{urllib.parse.quote(cid, safe='')}/files?limit=200", p.token
+        )
+        if status == 200 and isinstance(page, dict):
+            rows = [r for r in page.get("files") or [] if isinstance(r, dict)]
+            for item in known:
+                if item.collection_id == cid and any(str(r.get("file_id")) == item.file_id for r in rows):
+                    p.listed_files.append(item.key)
+        elif status not in (401, 403, 404):
+            findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(page)}", cid))
+    p.listed_files.sort()
+    for key in p.listed_files:
+        if key not in expected_listed:
+            findings.append(Finding(LEAK, p.name, surface, "listed a file it must not reach", key))
+    for key in sorted(expected_listed - set(p.listed_files)):
+        findings.append(Finding(WRONGLY_DENIED, p.name, surface, "expected file not listed", key))
+
+    p.cited_files = []
+    surface = "GET /api/chat/citation"
+    for item in known:
+        q = urllib.parse.urlencode({"kind": "document", "ref": item.filename})
+        status, body = client.call("GET", f"/api/chat/citation?{q}", p.token)
+        if status == 200 and isinstance(body, dict):
+            resolved = body.get("status") != "missing"
+            if resolved:
+                p.cited_files.append(item.key)
+            if resolved and item.key not in expected:
+                findings.append(Finding(LEAK, p.name, surface, "a chat document link resolved for it", item.key))
+            elif not resolved and item.key in expected:
+                findings.append(
+                    Finding(WRONGLY_DENIED, p.name, surface, "chat document link did not resolve", item.key)
+                )
+        elif status in (401, 403):
+            findings.append(
+                Finding(GAP, p.name, surface, f"chat access refused ({status}) — probe inconclusive", item.key)
+            )
+        else:
+            findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(body)}", item.key))
+    p.cited_files.sort()
+
+    if p.expect_library_knowledge is not None:
+        surface = "GET /api/library"
+        status, body = client.call("GET", "/api/library?tab=knowledge&limit=1", p.token)
+        counts = body.get("counts") if status == 200 and isinstance(body, dict) else None
+        if not isinstance(counts, dict) or not isinstance(counts.get("knowledge"), int):
+            findings.append(Finding(GAP, p.name, surface, f"no Library counts (status {status})"))
+        else:
+            p.library_knowledge = counts["knowledge"]
+            if p.library_knowledge > p.expect_library_knowledge:
+                findings.append(
+                    Finding(
+                        LEAK,
+                        p.name,
+                        surface,
+                        f"knowledge count {p.library_knowledge} exceeds the expected {p.expect_library_knowledge}",
+                    )
+                )
+            elif p.library_knowledge < p.expect_library_knowledge:
+                findings.append(
+                    Finding(
+                        WRONGLY_DENIED,
+                        p.name,
+                        surface,
+                        f"knowledge count {p.library_knowledge} is below the expected {p.expect_library_knowledge}",
+                    )
+                )
+
+
+def _normalized(text: Any) -> str:
+    return " ".join(str(text or "").lower().split())
+
+
+def _hit_count(body: Any, phrase: str = "", filename: str = "") -> int:
+    if not isinstance(body, dict):
+        return 0
+    for key in ("results", "items", "hits"):
+        rows = body.get(key)
+        if not isinstance(rows, list):
+            continue
+        wanted = _normalized(phrase)
+        count = 0
+        for row in rows:
+            if not isinstance(row, dict) or row.get("type", "chunk") not in ("chunk", "document"):
+                continue
+            by_text = bool(wanted) and wanted in _normalized(row.get("text"))
+            by_name = bool(filename) and row.get("filename") == filename
+            if by_text or by_name:
+                count += 1
+        return count
     return 0
 
 
@@ -484,6 +914,16 @@ def render(personas: list, findings: list) -> str:
         out.append(f"  tables queryable : {', '.join(p.queryable) or '(none)'}")
         out.append(f"  tables expected  : {', '.join(p.expect_tables) or '(none)'}")
         out.append(f"  collections      : {', '.join(p.saw_collections) or '(none)'}")
+        graph = "(not probed)" if p.visible_fact_total is None else f"{p.visible_fact_total} subject(s) visible"
+        out.append(f"  graph subjects   : {graph}")
+        out.append(f"  graph reached    : {', '.join(p.saw_facts) or '(none)'}")
+        if p.saw_files is not None:
+            out.append(f"  files previewed  : {', '.join(p.saw_files) or '(none)'}")
+            out.append(f"  files listed     : {', '.join(p.listed_files or []) or '(none)'}")
+            out.append(f"  files cited      : {', '.join(p.cited_files or []) or '(none)'}")
+            out.append(f"  files expected   : {', '.join(p.expect_files) or '(none)'}")
+        if p.library_knowledge is not None:
+            out.append(f"  library knowledge: {p.library_knowledge} (expected {p.expect_library_knowledge})")
         for s in p.skipped:
             out.append(f"  not probed       : {s}")
 
@@ -507,11 +947,20 @@ def render(personas: list, findings: list) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--config", required=True, help="YAML or JSON persona config")
+    ap.add_argument(
+        "--mode",
+        help="select the per-mode expectations ({mode: [...]} values in the config); default: the config's `mode`",
+    )
     ap.add_argument("--json", dest="json_out", help="also write the findings as JSON to this path")
     ap.add_argument(
         "--fail-on-leak",
         action="store_true",
         help="exit 1 when a leak or disagreement is found (CI mode)",
+    )
+    ap.add_argument(
+        "--fail-on-gap",
+        action="store_true",
+        help="also exit 1 when part of the matrix did not run (a coverage gap)",
     )
     ap.add_argument("--insecure", action="store_true", help="skip TLS verification (staging with a self-signed cert)")
     args = ap.parse_args()
@@ -521,6 +970,7 @@ def main() -> int:
     if not base_url:
         _die("config: base_url is required")
 
+    mode = args.mode or cfg.get("mode")
     client = Client(base_url, insecure=args.insecure)
     status, _ = client.call("GET", "/api/health", None)
     if status == 0:
@@ -536,17 +986,42 @@ def main() -> int:
                 name=name,
                 token=_resolve_secret(raw.get("token"), what=f"persona {name}"),
                 kind=raw.get("kind", "user"),
-                expect_tables=list(raw.get("expect_tables") or []),
-                expect_collections=list(raw.get("expect_collections") or []),
+                expect_tables=list(by_mode(raw.get("expect_tables"), mode) or []),
+                expect_collections=list(by_mode(raw.get("expect_collections"), mode) or []),
+                expect_graph_subjects=int(by_mode(raw.get("expect_graph_subjects"), mode) or 0),
+                expect_files=list(by_mode(raw.get("expect_files"), mode) or []),
+                expect_listed=by_mode(raw.get("expect_listed"), mode),
+                expect_library_knowledge=by_mode(raw.get("expect_library_knowledge"), mode),
             )
         )
     if not personas:
         _die("config: no personas declared — nothing to sweep")
 
-    canaries = cfg.get("canaries") or []
+    canaries = [{**c, "visible_to": by_mode(c.get("visible_to"), mode) or []} for c in cfg.get("canaries") or []]
+    fact_subjects = []
+    for entry in cfg.get("fact_subjects") or []:
+        if not isinstance(entry, dict) or not entry.get("id"):
+            _die("config: every fact_subjects entry needs an `id` (the opaque subject id)")
+        fact_subjects.append(
+            {
+                **entry,
+                **{
+                    key: list(by_mode(entry[key], mode) or [])
+                    for key in ("visible_to", "existence_visible_to", "findings_visible_to")
+                    if key in entry
+                },
+            }
+        )
     findings: list = []
     for p in personas:
-        sweep_persona(client, p, canaries, findings)
+        sweep_persona(client, p, canaries, findings, fact_subjects=fact_subjects)
+
+    file_entries = cfg.get("files") or []
+    if file_entries:
+        discovery = next((p for p in personas if p.name == cfg.get("discovery_persona")), None)
+        inventory = discover_files(client, discovery.token if discovery else None, file_entries, findings)
+        for p in personas:
+            sweep_files(client, p, inventory, findings)
 
     for p in personas:
         # Agent PATs cannot reach /api/me/* (wrong surface by design), and a
@@ -559,6 +1034,7 @@ def main() -> int:
     if args.json_out:
         payload = {
             "base_url": base_url,
+            "mode": mode,
             "personas": [
                 {
                     "name": p.name,
@@ -568,6 +1044,13 @@ def main() -> int:
                     "tables_queryable": p.queryable,
                     "tables_expected": p.expect_tables,
                     "collections": p.saw_collections,
+                    "graph_subjects_visible": p.visible_fact_total,
+                    "graph_subjects_reached": p.saw_facts,
+                    "files_previewed": p.saw_files,
+                    "files_listed": p.listed_files,
+                    "files_cited": p.cited_files,
+                    "files_expected": p.expect_files,
+                    "library_knowledge": p.library_knowledge,
                     "not_probed": p.skipped,
                 }
                 for p in personas
@@ -588,6 +1071,8 @@ def main() -> int:
         print(f"\nJSON written to {args.json_out}")
 
     if args.fail_on_leak and any(f.severity in (LEAK, DISAGREEMENT) for f in findings):
+        return 1
+    if args.fail_on_gap and any(f.severity == GAP for f in findings):
         return 1
     return 0
 

@@ -303,9 +303,10 @@ def view_data_package_detail(
 def domain_item_audience(user, conn=None):
     from app.auth.session_principal import PRINCIPAL_TYPES
     from src.corporate_memory.delivery import audience_for
+    from src.sharepoint_access.scope import read_scope_for_request
 
     if not isinstance(user, PRINCIPAL_TYPES) and isinstance(user, dict) and user.get("id"):
-        if is_user_admin(user["id"], conn):
+        if is_user_admin(user["id"], conn) and not read_scope_for_request(user, conn).sp_active:
             return None
     return audience_for(user)
 

@@ -88,6 +88,8 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 | A titled block of content on a page             | `SectionCard` (a `DetailPage` section is already one)        |
 | Long text clamped behind "Read more"            | `ReadMore`                                                   |
 | Code, SQL or YAML                               | `CodeBlock`, never a raw `<pre>`                             |
+| Edit code, a template or a prompt in a form     | `code` field in `FormPage` (`CodeField`)                     |
+| Compare an edited text with its default         | the `code` field's `compareTo`                               |
 | A value people copy (id, URL, key)              | `CopyValue`                                                  |
 | Markdown inside another archetype               | `ProseBlock` from `patterns/ProseView`                       |
 | Stored HTML the server already sanitized (news) | `ProseHtml` from `patterns/ProseView`, or `ProseView` `html` |
@@ -107,17 +109,18 @@ SVG or a second chart library.
 
 ### Actions, menus and dialogs
 
-| Need                                                  | Use                                                                                                                      |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| The page's main action                                | the archetype's `primaryAction`; several things to create become one `New` menu (`PrimaryActionButton` with `menu`)      |
-| Header actions on any page                            | at most one `secondaryAction`, then `primaryAction`, then the ⋯ `menu`; nothing else (the free `actions` slot is frozen) |
-| Secondary and destructive actions on a record         | `DetailPage` header `secondaryAction` + `menu` (`OverflowMenu`); destructive items go in the menu                        |
-| A quiet button in a toolbar                           | `ToolbarButton`                                                                                                          |
-| Confirm a destructive action                          | `ConfirmAction`; on a `FormPage`, its `danger` zone                                                                      |
-| A dialog with a form or several actions               | `DialogShell`                                                                                                            |
-| Show the result of an action (a new token, a summary) | `ResultDialog`                                                                                                           |
-| Edit or inspect a record beside the list              | `SidePanel`                                                                                                              |
-| A multi-step flow                                     | `PanelSteps` (decision D12: grow it, no second stepper)                                                                  |
+| Need                                                                | Use                                                                                                                      |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| The page's main action                                              | the archetype's `primaryAction`; several things to create become one `New` menu (`PrimaryActionButton` with `menu`)      |
+| Header actions on any page                                          | at most one `secondaryAction`, then `primaryAction`, then the ⋯ `menu`; nothing else (the free `actions` slot is frozen) |
+| Secondary and destructive actions on a record                       | `DetailPage` header `secondaryAction` + `menu` (`OverflowMenu`); destructive items go in the menu                        |
+| A quiet button in a toolbar                                         | `ToolbarButton`                                                                                                          |
+| Confirm a destructive action                                        | `ConfirmAction`; on a `FormPage`, its `danger` zone                                                                      |
+| A dialog with a form or several actions                             | `DialogShell`                                                                                                            |
+| Show the result of an action (a new token, a summary)               | `ResultDialog`                                                                                                           |
+| Edit or inspect a record beside the list                            | `SidePanel`                                                                                                              |
+| A multi-step flow in a side panel (back, next, per-step validation) | `PanelSteps` (decision D12: grow it, no second stepper)                                                                  |
+| Step progress for a flow whose steps another state machine drives   | `PanelStepsIndicator`                                                                                                    |
 
 ### Which button style (decision D23)
 
