@@ -1158,6 +1158,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/users/{user_id}/effective-access": "exempt:ui_support",
     "GET /api/admin/users/{user_id}/library-preview": "exempt:ui_support",
     "GET /api/admin/users/{user_id}/memberships": "exempt:ui_support",
+    "GET /api/admin/users/{user_id}/shares": "exempt:ui_support",
     "GET /api/me/effective-access": "exempt:self",
     # -- app.api.activity --
     "GET /api/admin/activity": "activity.read",
@@ -2059,6 +2060,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/store/submissions": "exempt:ui_support",
     "GET /_legacy/admin/mcp-sources/{source_id}": "exempt:ui_support",
     "GET /_legacy/admin/users": "exempt:ui_support",
+    "GET /_legacy/admin/users/{user_id}": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /admin/studio": "exempt:ui_support",
     "GET /admin/studio/suggestions": "exempt:ui_support",

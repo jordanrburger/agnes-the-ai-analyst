@@ -1,0 +1,29 @@
+{
+  "path": "/admin/users/{user_id}",
+  "status": {
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Person",
+    "chrome": "admin",
+    "admin": true,
+    "entity": "admin_user"
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_user_detail.html",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/css/filter_toolbar.css",
+        "app/web/static/css/section_card.css",
+        "app/web/static/css/table_policy.css"
+      ],
+      "react": [
+        "web/src/routes/admin/users_.$user_id.tsx",
+        "web/src/features/admin-user-detail/"
+      ]
+    },
+    "shared": []
+  }
+}

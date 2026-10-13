@@ -1,0 +1,294 @@
+import { createFileRoute } from '@tanstack/react-router'
+import { useEffect, useMemo, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useAppToast } from '../../components/Toaster'
+import { ConfirmAction, DetailPage, type OverflowMenuItem } from '../../patterns'
+import { StateView } from '../../patterns/StateView'
+import { adminUsersApi } from '../../features/admin-users/api'
+import { LinkDialog } from '../../features/admin-users/dialogs'
+import type { AdminUser, LinkResult } from '../../features/admin-users/types'
+import { adminUserDetailApi } from '../../features/admin-user-detail/api'
+import { HeaderAction } from '../../features/admin-user-detail/HeaderAction'
+import { RenameDialog } from '../../features/admin-user-detail/RenameDialog'
+import {
+  UserNotes,
+  displayName,
+  headerFacts,
+  userSections,
+} from '../../features/admin-user-detail/sections'
+import type { Membership, UserToken } from '../../features/admin-user-detail/types'
+
+export const Route = createFileRoute('/admin/users_/$user_id')({
+  remountDeps: ({ params }) => params.user_id,
+  component: AdminUserDetailRoute,
+})
+
+type Confirm =
+  | { kind: 'deactivate' }
+  | { kind: 'delete' }
+  | { kind: 'remove-group'; membership: Membership }
+  | { kind: 'revoke'; token: UserToken }
+
+function AdminUserDetailRoute() {
+  const { user_id } = Route.useParams()
+  const navigate = Route.useNavigate()
+  const { api, bootstrap } = Route.useRouteContext()
+  const client = useMemo(() => adminUserDetailApi(api), [api])
+  const users = useMemo(() => adminUsersApi(api), [api])
+  const queryClient = useQueryClient()
+  const toast = useAppToast()
+  const brand = bootstrap.instance.name
+  const now = Date.now()
+
+  const [confirm, setConfirm] = useState<Confirm | null>(null)
+  const [renaming, setRenaming] = useState(false)
+  const [link, setLink] = useState<LinkResult | null>(null)
+  const [sessionsOffset, setSessionsOffset] = useState(0)
+  const [activityOffset, setActivityOffset] = useState(0)
+
+  const key = ['admin-user', user_id] as const
+  const query = useQuery({ queryKey: key, queryFn: () => client.get(user_id) })
+  const memberships = useQuery({
+    queryKey: [...key, 'memberships'],
+    queryFn: () => client.memberships(user_id),
+  })
+  const groups = useQuery({ queryKey: ['admin-groups'], queryFn: () => users.groups() })
+  const shares = useQuery({ queryKey: [...key, 'shares'], queryFn: () => client.shares(user_id) })
+  const access = useQuery({
+    queryKey: [...key, 'effective-access'],
+    queryFn: () => client.effectiveAccess(user_id),
+  })
+  const tokens = useQuery({ queryKey: [...key, 'tokens'], queryFn: () => client.tokens(user_id) })
+  const sessions = useQuery({
+    queryKey: [...key, 'sessions', sessionsOffset],
+    queryFn: () => client.sessions(user_id, sessionsOffset),
+    placeholderData: (previous) => previous,
+  })
+  const activity = useQuery({
+    queryKey: [...key, 'activity', activityOffset],
+    queryFn: () => client.activity(user_id, activityOffset),
+    placeholderData: (previous) => previous,
+  })
+
+  useEffect(() => {
+    if (query.data) document.title = `${displayName(query.data)} — Person — ${brand}`
+  }, [query.data, brand])
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: key })
+  const failed = (e: Error) => toast('Failed: ' + e.message, 'error')
+
+  const setActive = useMutation({
+    mutationFn: (active: boolean) => users.setActive(user_id, active),
+    onSuccess: (_, active) => {
+      toast(active ? 'Account reactivated' : 'Account deactivated', 'success')
+      setConfirm(null)
+      return refresh()
+    },
+    onError: failed,
+  })
+
+  const resetPassword = useMutation({
+    mutationFn: () => users.resetPassword(user_id),
+    onSuccess: (result) => {
+      if (!query.data) return
+      setLink({
+        title: 'Password reset link',
+        email: query.data.email,
+        url: result.reset_url,
+        emailSent: result.email_sent,
+        kind: 'reset',
+      })
+    },
+    onError: failed,
+  })
+
+  const remove = useMutation({
+    mutationFn: () => users.remove(user_id),
+    onSuccess: () => {
+      toast('Person deleted', 'success')
+      setConfirm(null)
+      void queryClient.invalidateQueries({ queryKey: ['admin-users'] })
+      return navigate({ to: '/admin/users' })
+    },
+    onError: failed,
+  })
+
+  const rename = useMutation({
+    mutationFn: (name: string) => client.rename(user_id, name),
+    onSuccess: () => {
+      toast('Name saved', 'success')
+      setRenaming(false)
+      return refresh()
+    },
+    onError: failed,
+  })
+
+  const addGroup = useMutation({
+    mutationFn: (groupId: string) => client.addMembership(user_id, groupId),
+    onSuccess: () => {
+      toast('Added to group', 'success')
+      return refresh()
+    },
+    onError: failed,
+  })
+
+  const removeGroup = useMutation({
+    mutationFn: (membership: Membership) => client.removeMembership(user_id, membership.group_id),
+    onSuccess: () => {
+      toast('Removed from group', 'success')
+      setConfirm(null)
+      return refresh()
+    },
+    onError: failed,
+  })
+
+  const revoke = useMutation({
+    mutationFn: (token: UserToken) => client.revokeToken(token.id),
+    onSuccess: () => {
+      toast('Token revoked', 'success')
+      setConfirm(null)
+      return refresh()
+    },
+    onError: failed,
+  })
+
+  const confirmBusy =
+    setActive.isPending || remove.isPending || removeGroup.isPending || revoke.isPending
+
+  const menuFor = (user: AdminUser): OverflowMenuItem[] => [
+    { label: 'Rename', onSelect: () => setRenaming(true) },
+    ...(user.active
+      ? [{ label: 'Deactivate', danger: true, onSelect: () => setConfirm({ kind: 'deactivate' }) }]
+      : []),
+    ...(user.is_sso_user
+      ? []
+      : [{ label: 'Delete person', danger: true, onSelect: () => setConfirm({ kind: 'delete' }) }]),
+  ]
+
+  const secondaryFor = (user: AdminUser) => {
+    if (!user.active)
+      return (
+        <HeaderAction
+          label="Reactivate"
+          busyLabel="Reactivating…"
+          busy={setActive.isPending}
+          onClick={() => setActive.mutate(true)}
+        />
+      )
+    if (user.is_sso_user) return undefined
+    return (
+      <HeaderAction
+        label="Reset password"
+        busyLabel="Creating link…"
+        busy={resetPassword.isPending}
+        onClick={() => resetPassword.mutate()}
+      />
+    )
+  }
+
+  const name = query.data ? displayName(query.data) : user_id
+
+  return (
+    <DetailPage
+      query={query}
+      header={(user) => ({
+        eyebrow: 'People',
+        title: displayName(user),
+        subtitle: user.name ? user.email : undefined,
+        back: { href: '/admin/users', label: 'People' },
+        media: { name: displayName(user), seed: user.email, shape: 'avatar' },
+        status: user.active
+          ? user.is_sso_user
+            ? { label: 'Google Workspace', color: 'blue' }
+            : { label: 'Active', color: 'green' }
+          : { label: 'Deactivated', color: 'gray' },
+        facts: headerFacts(user, now),
+        secondaryAction: secondaryFor(user),
+        menu: menuFor(user),
+        menuLabel: `More actions for ${displayName(user)}`,
+      })}
+      notes={(user) => <UserNotes user={user} brand={brand} />}
+      sections={(user) =>
+        userSections({
+          user,
+          brand,
+          groups: {
+            memberships,
+            groups,
+            busy: addGroup.isPending || removeGroup.isPending,
+            onAdd: (groupId) => addGroup.mutate(groupId),
+            onRemove: (membership) => setConfirm({ kind: 'remove-group', membership }),
+          },
+          shares,
+          access,
+          tokens: {
+            tokens,
+            now,
+            busy: revoke.isPending,
+            onRevoke: (token) => setConfirm({ kind: 'revoke', token }),
+          },
+          sessions: { page: sessions, offset: sessionsOffset, onOffset: setSessionsOffset },
+          activity: { page: activity, offset: activityOffset, onOffset: setActivityOffset },
+        })
+      }
+      loading="Loading person…"
+      failed={<StateView state="failed" message="Failed to load this person." />}
+      notFound={<StateView state="not_found" message="This person no longer exists." />}
+    >
+      {query.data && (
+        <RenameDialog
+          user={query.data}
+          open={renaming}
+          busy={rename.isPending}
+          onCancel={() => setRenaming(false)}
+          onSubmit={(value) => rename.mutate(value)}
+        />
+      )}
+      <LinkDialog result={link} onClose={() => setLink(null)} />
+      <ConfirmAction
+        open={confirm !== null}
+        title={
+          confirm?.kind === 'deactivate'
+            ? `Deactivate ${name}?`
+            : confirm?.kind === 'delete'
+              ? `Delete ${name}?`
+              : confirm?.kind === 'remove-group'
+                ? `Remove from ${confirm.membership.group_name}?`
+                : confirm?.kind === 'revoke'
+                  ? `Revoke ${confirm.token.name}?`
+                  : ''
+        }
+        body={
+          confirm?.kind === 'deactivate'
+            ? 'They will not be able to sign in until reactivated. Groups and tokens stay as they are.'
+            : confirm?.kind === 'delete'
+              ? 'The account is removed for good, together with its group memberships. This cannot be undone.'
+              : confirm?.kind === 'remove-group'
+                ? `${name} loses everything that ${confirm.membership.group_name} grants.`
+                : confirm?.kind === 'revoke'
+                  ? 'Anything signing in with this token stops working right away.'
+                  : ''
+        }
+        confirmLabel={
+          confirm?.kind === 'deactivate'
+            ? 'Deactivate'
+            : confirm?.kind === 'delete'
+              ? 'Delete person'
+              : confirm?.kind === 'remove-group'
+                ? 'Remove'
+                : 'Revoke'
+        }
+        busyLabel="Working…"
+        busy={confirmBusy}
+        tone="danger"
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => {
+          if (confirm?.kind === 'deactivate') setActive.mutate(false)
+          else if (confirm?.kind === 'delete') remove.mutate()
+          else if (confirm?.kind === 'remove-group') removeGroup.mutate(confirm.membership)
+          else if (confirm?.kind === 'revoke') revoke.mutate(confirm.token)
+        }}
+      />
+    </DetailPage>
+  )
+}

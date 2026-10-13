@@ -12463,6 +12463,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/users/{user_id}/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * User Shares
+         * @description What this person owns that is shared, and with which groups.
+         */
+        get: operations["user_shares_api_admin_users__user_id__shares_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/validate-gws-credentials": {
         parameters: {
             query?: never;
@@ -50400,6 +50420,43 @@ export interface components {
             /** Rows */
             rows: components["schemas"]["UserSessionRow"][];
         };
+        /** UserShareGrant */
+        UserShareGrant: {
+            /** By */
+            by: string;
+            /** By Owner */
+            by_owner: boolean;
+            /** Group */
+            group?: string | null;
+            /** Group Id */
+            group_id?: string | null;
+            /** Requirement */
+            requirement: string;
+        };
+        /** UserShareItem */
+        UserShareItem: {
+            /** Grants */
+            grants: components["schemas"]["UserShareGrant"][];
+            /** Href */
+            href?: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+        };
+        /** UserSharesResponse */
+        UserSharesResponse: {
+            /** Kinds Covered */
+            kinds_covered: string[];
+            /** Kinds Missing */
+            kinds_missing: string[];
+            /** Owned */
+            owned: components["schemas"]["UserShareItem"][];
+            /** Shared */
+            shared: number;
+        };
         /** UsersSummaryResponse */
         UsersSummaryResponse: {
             /** Allowed Domains */
@@ -74610,6 +74667,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    user_shares_api_admin_users__user_id__shares_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSharesResponse"];
                 };
             };
             /** @description Not authenticated */

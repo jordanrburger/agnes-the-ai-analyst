@@ -1,0 +1,661 @@
+import { useState, type ReactNode } from 'react'
+import { Badge, Button, Select } from '@keboola/design'
+import {
+  IndexBody,
+  Note,
+  RowActions,
+  type Column,
+  type DetailSection,
+  type StripFact,
+} from '../../patterns'
+import type { ViewState } from '../../patterns/StateView'
+import { formatDate, formatDateTime, formatRelative, plural } from '../admin-users/format'
+import type { AdminGroup, AdminUser } from '../admin-users/types'
+import { LOG_PAGE_SIZE } from './api'
+import type {
+  EffectiveAccess,
+  EffectiveAccessItem,
+  Membership,
+  UserActivity,
+  UserActivityRow,
+  UserSessionRow,
+  UserSessions,
+  UserShareItem,
+  UserShares,
+  UserToken,
+  ViaGroup,
+} from './types'
+
+export interface Loaded<T> {
+  data: T | undefined
+  isPending: boolean
+  isError: boolean
+}
+
+function stateOf<T>(query: Loaded<T>, empty: boolean): ViewState | 'ready' {
+  if (query.isPending) return 'loading'
+  if (query.isError) return 'failed'
+  return empty ? 'empty' : 'ready'
+}
+
+function emptyMessage(title: string, body: ReactNode): ReactNode {
+  return (
+    <>
+      <strong>{title}</strong> — {body}
+    </>
+  )
+}
+
+export function displayName(user: AdminUser): string {
+  return user.name || user.email
+}
+
+export function headerFacts(user: AdminUser, now: number): StripFact[] {
+  const facts: StripFact[] = [
+    {
+      label: 'Member since',
+      value: user.created_at ? formatDate(user.created_at) : 'Join date unknown',
+    },
+    {
+      label: 'Last pulled data',
+      value: user.last_pull_at ? formatRelative(user.last_pull_at, now) : 'Never pulled data',
+    },
+  ]
+  if (!user.active && user.deactivated_at)
+    facts.push({ label: 'Deactivated', value: formatRelative(user.deactivated_at, now) })
+  return facts
+}
+
+export function UserNotes({ user, brand }: { user: AdminUser; brand: string }) {
+  return (
+    <>
+      {!user.active && (
+        <Note tone="warn">
+          <strong>This account is deactivated</strong> — they cannot sign in. Group memberships and
+          access tokens are untouched, so reactivating restores everything below as it stands.
+        </Note>
+      )}
+      {user.is_sso_user && (
+        <Note tone="neutral">
+          This account signs in through <strong>Google Workspace</strong> — the password and the
+          account itself are managed at <code>admin.google.com</code>, so {brand} offers neither a
+          password reset nor a delete. Deactivating here still blocks access to this instance.
+        </Note>
+      )}
+    </>
+  )
+}
+
+const SOURCE_LABELS: Record<string, string> = {
+  admin: 'Added by an admin',
+  google_sync: 'Synced from Google Workspace',
+  system_seed: 'System-managed',
+  auto: 'Auto-joined — everyone here is a member',
+}
+
+function accessHref(groupId: string): string {
+  return `/admin/access?group=${encodeURIComponent(groupId)}`
+}
+
+const membershipColumns: Column<Membership>[] = [
+  {
+    id: 'group',
+    header: 'Group',
+    cell: (m) => <a href={accessHref(m.group_id)}>{m.group_name}</a>,
+  },
+  {
+    id: 'how',
+    header: 'How they got it',
+    cell: (m) => (
+      <>
+        <em>{SOURCE_LABELS[m.source] ?? `Added via ${m.source}`}</em>
+        {m.added_at ? ` · ${formatDate(m.added_at)}` : ''}
+      </>
+    ),
+  },
+]
+
+export interface GroupsProps {
+  memberships: Loaded<Membership[]>
+  groups: Loaded<AdminGroup[]>
+  busy: boolean
+  onAdd: (groupId: string) => void
+  onRemove: (membership: Membership) => void
+}
+
+function AddToGroup({ memberships, groups, busy, onAdd }: GroupsProps) {
+  const [picked, setPicked] = useState('')
+  const memberOf = new Set((memberships.data ?? []).map((m) => m.group_id))
+  const all = groups.data ?? []
+  const assignable = all.filter((g) => !memberOf.has(g.id) && !g.is_google_managed)
+  const skipped = all.filter((g) => !memberOf.has(g.id) && g.is_google_managed).length
+  if (groups.isPending) return null
+  if (!assignable.length) {
+    if (!all.length) return <Note tone="neutral">No groups exist on this server yet.</Note>
+    if (skipped)
+      return (
+        <Note tone="neutral" action={{ label: 'Open Access', href: '/admin/access' }}>
+          Every remaining group is managed by Google Workspace — membership flows from{' '}
+          <code>admin.google.com</code>. To grant access from here, create a custom group in Access.
+        </Note>
+      )
+    return <Note tone="neutral">This person is already in every group.</Note>
+  }
+  return (
+    <div className="pattern-inline-form">
+      <Select
+        id="add-group-select"
+        sizing="small"
+        aria-label="Group to add"
+        placeholder="— Pick a group —"
+        value={picked}
+        onValueChange={setPicked}
+        items={assignable.map((g) => ({
+          value: g.id,
+          label: g.name + (g.is_system ? ' (system)' : ''),
+        }))}
+      />
+      <Button
+        variant="primary"
+        size="small"
+        disabled={!picked || busy}
+        onClick={() => {
+          onAdd(picked)
+          setPicked('')
+        }}
+      >
+        {busy ? 'Adding…' : 'Add to group'}
+      </Button>
+    </div>
+  )
+}
+
+function GroupsBody(props: GroupsProps) {
+  const rows = props.memberships.data
+  return (
+    <>
+      <p>
+        The groups this person belongs to. Adding them to <strong>Admin</strong> grants everything
+        on the instance.
+      </p>
+      <IndexBody
+        columns={membershipColumns}
+        rows={rows}
+        rowKey={(m) => m.group_id}
+        state={stateOf(props.memberships, !rows?.length)}
+        tableClassName="ds-table"
+        messages={{
+          loading: 'Loading groups',
+          empty: emptyMessage(
+            'Not in any group',
+            'They still get everything shared with everyone — see the effective-access read-out below. A group is what adds more on top of that. Add them to one below.',
+          ),
+          failed: 'Could not load group memberships.',
+        }}
+        rowActions={(m) =>
+          m.source === 'admin' ? (
+            <RowActions
+              actions={[
+                {
+                  label: 'Remove',
+                  tone: 'danger',
+                  disabled: props.busy,
+                  ariaLabel: `Remove from ${m.group_name}`,
+                  onClick: () => props.onRemove(m),
+                },
+              ]}
+            />
+          ) : null
+        }
+      />
+      <AddToGroup {...props} />
+    </>
+  )
+}
+
+function grantText(item: UserShareItem): ReactNode {
+  if (!item.grants.length) return <em>nobody — not shared</em>
+  return item.grants.map((grant, index) => (
+    <span key={`${grant.group_id ?? grant.group ?? index}`}>
+      {index > 0 && ', '}
+      {grant.group ?? 'a group'} · {grant.by_owner ? 'shared by them' : `granted by ${grant.by}`}
+    </span>
+  ))
+}
+
+const shareColumns: Column<UserShareItem>[] = [
+  {
+    id: 'what',
+    header: 'What',
+    cell: (item) => (
+      <>
+        <Badge variant="pill" color="gray-inverse">
+          {item.kind}
+        </Badge>{' '}
+        {item.href ? <a href={item.href}>{item.name}</a> : item.name}
+      </>
+    ),
+  },
+  { id: 'with', header: 'Shared with', cell: grantText },
+  {
+    id: 'manage',
+    header: 'Manage',
+    cell: (item) =>
+      item.grants
+        .filter((grant) => grant.group_id)
+        .map((grant) => (
+          <div key={grant.group_id}>
+            <a
+              href={accessHref(grant.group_id as string)}
+            >{`${grant.group ?? 'Group'} on Access →`}</a>
+          </div>
+        )),
+  },
+]
+
+function sharesSummary(shares: UserShares | undefined): string | undefined {
+  if (!shares) return undefined
+  if (!shares.owned.length) return 'nothing owned'
+  const shared = shares.owned.filter((item) => item.grants.length).length
+  return `${shared} of ${shares.owned.length} shared`
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+function SharesBody({ shares }: { shares: Loaded<UserShares> }) {
+  const data = shares.data
+  return (
+    <>
+      <p>
+        What this person owns, and which groups can use it. Change a share on{' '}
+        <a href="/admin/access">Access</a>.
+      </p>
+      <IndexBody
+        columns={shareColumns}
+        rows={data?.owned}
+        rowKey={(item) => `${item.kind}:${item.id}`}
+        state={stateOf(shares, !data?.owned.length)}
+        tableClassName="ds-table"
+        messages={{
+          loading: 'Loading shares',
+          empty: emptyMessage(
+            'Owns nothing that can be shared',
+            'No agents or collections belong to this account.',
+          ),
+          failed: 'Could not load what this person owns.',
+        }}
+      />
+      {data && data.kinds_covered.length > 0 && (
+        <p>
+          {`Covers ${data.kinds_covered.join(' and ')}.`}
+          {data.kinds_missing.length > 0 &&
+            ` ${capitalize(data.kinds_missing.join(', '))} are not listed yet.`}
+        </p>
+      )}
+    </>
+  )
+}
+
+function viaGroups(item: EffectiveAccessItem): ViaGroup[] {
+  return item.via_groups.flatMap((via) =>
+    typeof via.group_id === 'string' && typeof via.group_name === 'string'
+      ? [{ group_id: via.group_id, group_name: via.group_name }]
+      : [],
+  )
+}
+
+const accessColumns: Column<EffectiveAccessItem>[] = [
+  {
+    id: 'type',
+    header: 'Type',
+    cell: (item) => (
+      <Badge variant="pill" color="gray-inverse">
+        {item.resource_type}
+      </Badge>
+    ),
+  },
+  {
+    id: 'resource',
+    header: 'Resource',
+    cell: (item) => {
+      const label = item.name || item.resource_id
+      if (item.unresolved) return <em>{`${label} (no longer exists)`}</em>
+      return item.href ? <a href={item.href}>{label}</a> : label
+    },
+  },
+  {
+    id: 'via',
+    header: 'Via',
+    cell: (item) =>
+      viaGroups(item).map((via, index) => (
+        <span key={via.group_id}>
+          {index > 0 && ', '}
+          <a href={accessHref(via.group_id)}>{via.group_name}</a>
+        </span>
+      )),
+  },
+]
+
+function EffectiveAccessBody({ access }: { access: Loaded<EffectiveAccess> }) {
+  const data = access.data
+  return (
+    <>
+      <p>Every resource those groups actually carry, and which group brings each one.</p>
+      {data?.is_admin && (
+        <Note tone="neutral">
+          This person is in <strong>Admin</strong>, so they can reach everything on the instance,
+          whatever is listed below.
+        </Note>
+      )}
+      <IndexBody
+        columns={accessColumns}
+        rows={data?.items}
+        rowKey={(item) => `${item.resource_type}:${item.resource_id}`}
+        state={stateOf(access, !data?.items.length)}
+        tableClassName="ds-table"
+        messages={{
+          loading: 'Loading effective access',
+          empty: emptyMessage('Nothing granted', 'None of their groups carries a resource.'),
+          failed: 'Could not load effective access.',
+        }}
+      />
+    </>
+  )
+}
+
+type TokenTone = 'success' | 'danger' | 'neutral'
+
+const TONE_COLOR = { success: 'green', danger: 'red', neutral: 'gray-inverse' } as const
+
+function tokenStatus(token: UserToken, now: number): { label: string; tone: TokenTone } {
+  if (token.revoked_at) return { label: 'Revoked', tone: 'danger' }
+  if (token.expires_at && new Date(token.expires_at).getTime() < now)
+    return { label: 'Expired', tone: 'neutral' }
+  return { label: 'Active', tone: 'success' }
+}
+
+export interface TokensProps {
+  tokens: Loaded<UserToken[]>
+  now: number
+  busy: boolean
+  onRevoke: (token: UserToken) => void
+}
+
+function TokensBody({ tokens, now, busy, onRevoke }: TokensProps) {
+  const columns: Column<UserToken>[] = [
+    {
+      id: 'name',
+      header: 'Name',
+      cell: (t) => (
+        <>
+          {t.name} <code>{t.prefix}…</code>
+        </>
+      ),
+    },
+    { id: 'created', header: 'Created', cell: (t) => formatDate(t.created_at) },
+    {
+      id: 'used',
+      header: 'Last used',
+      cell: (t) => (t.last_used_at ? formatRelative(t.last_used_at, now) : 'Never'),
+    },
+    {
+      id: 'expires',
+      header: 'Expires',
+      cell: (t) => (t.expires_at ? formatDate(t.expires_at) : 'Never'),
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: (t) => {
+        const status = tokenStatus(t, now)
+        return (
+          <Badge variant="pill" color={TONE_COLOR[status.tone]}>
+            {status.label}
+          </Badge>
+        )
+      },
+    },
+  ]
+  return (
+    <>
+      <p>
+        Personal access tokens issued to this account — every <code>agnes</code> CLI and API caller
+        signing in as them.
+      </p>
+      <IndexBody
+        columns={columns}
+        rows={tokens.data}
+        rowKey={(t) => t.id}
+        state={stateOf(tokens, !tokens.data?.length)}
+        tableClassName="ds-table"
+        messages={{
+          loading: 'Loading access tokens',
+          empty: emptyMessage(
+            'No access tokens',
+            'This account has never issued one, so nothing is authenticating as them outside the browser.',
+          ),
+          failed: 'Could not load access tokens.',
+        }}
+        rowActions={(t) =>
+          t.revoked_at ? null : (
+            <RowActions
+              actions={[
+                {
+                  label: 'Revoke',
+                  tone: 'danger',
+                  disabled: busy,
+                  ariaLabel: `Revoke ${t.name}`,
+                  onClick: () => onRevoke(t),
+                },
+              ]}
+            />
+          )
+        }
+      />
+    </>
+  )
+}
+
+function Pager({
+  offset,
+  total,
+  onOffset,
+}: {
+  offset: number
+  total: number
+  onOffset: (offset: number) => void
+}) {
+  if (total <= LOG_PAGE_SIZE) return null
+  const end = Math.min(offset + LOG_PAGE_SIZE, total)
+  return (
+    <div className="pattern-inline-form">
+      <span>{`${offset + 1}–${end} of ${total}`}</span>
+      <Button
+        variant="secondary"
+        size="small"
+        disabled={offset === 0}
+        onClick={() => onOffset(Math.max(0, offset - LOG_PAGE_SIZE))}
+      >
+        Previous
+      </Button>
+      <Button
+        variant="secondary"
+        size="small"
+        disabled={end >= total}
+        onClick={() => onOffset(offset + LOG_PAGE_SIZE)}
+      >
+        Next
+      </Button>
+    </div>
+  )
+}
+
+function duration(seconds: number | null | undefined): string {
+  if (seconds == null) return '—'
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${minutes} min`
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+}
+
+export interface PagedProps<T> {
+  page: Loaded<T>
+  offset: number
+  onOffset: (offset: number) => void
+}
+
+function SessionsBody({
+  userId,
+  brand,
+  page,
+  offset,
+  onOffset,
+}: PagedProps<UserSessions> & { userId: string; brand: string }) {
+  const columns: Column<UserSessionRow>[] = [
+    { id: 'started', header: 'Started', cell: (s) => formatDateTime(s.started_at) || '—' },
+    { id: 'active', header: 'Active duration', cell: (s) => duration(s.active_seconds) },
+    { id: 'tools', header: 'Tool calls', cell: (s) => s.tool_calls ?? '—' },
+    { id: 'errors', header: 'Errors', cell: (s) => s.tool_errors ?? '—' },
+    { id: 'model', header: 'Model', cell: (s) => s.primary_model ?? '—' },
+  ]
+  const data = page.data
+  return (
+    <>
+      <p>Claude Code sessions this account has uploaded, newest first.</p>
+      <IndexBody
+        columns={columns}
+        rows={data?.rows}
+        rowKey={(s) => s.session_file}
+        state={stateOf(page, !data?.rows.length)}
+        tableClassName="ds-table"
+        messages={{
+          loading: 'Loading sessions',
+          empty: emptyMessage(
+            'No sessions collected',
+            <>
+              Sessions arrive when this person runs Claude Code in an {brand} workspace — the{' '}
+              <code>SessionEnd</code> hook uploads them.
+            </>,
+          ),
+          failed: 'Could not load sessions.',
+        }}
+        rowActions={(s) => (
+          <RowActions
+            actions={[
+              {
+                label: 'Download',
+                href: `/api/admin/users/${encodeURIComponent(userId)}/sessions/${encodeURIComponent(s.session_file)}/download`,
+              },
+            ]}
+          />
+        )}
+        footer={
+          data ? <Pager offset={offset} total={data.pagination.total} onOffset={onOffset} /> : null
+        }
+      />
+    </>
+  )
+}
+
+function ActivityBody({ page, offset, onOffset }: PagedProps<UserActivity>) {
+  const columns: Column<UserActivityRow>[] = [
+    { id: 'time', header: 'Time', cell: (a) => formatDateTime(a.timestamp) || '—' },
+    { id: 'action', header: 'Action', cell: (a) => <code>{a.action}</code> },
+    { id: 'resource', header: 'Resource', cell: (a) => a.resource ?? '—' },
+    { id: 'result', header: 'Result', cell: (a) => a.result ?? '—' },
+    { id: 'client', header: 'Client', cell: (a) => a.client_kind ?? '—' },
+    {
+      id: 'duration',
+      header: 'Duration',
+      cell: (a) => (a.duration_ms == null ? '—' : `${a.duration_ms} ms`),
+    },
+  ]
+  const data = page.data
+  return (
+    <>
+      <p>Every server action recorded against this account, from the audit log.</p>
+      <IndexBody
+        columns={columns}
+        rows={data?.rows}
+        rowKey={(a) => String(a.id)}
+        state={stateOf(page, !data?.rows.length)}
+        tableClassName="ds-table"
+        messages={{
+          loading: 'Loading activity',
+          empty: emptyMessage(
+            'No recorded activity',
+            'Nothing has been logged against this account yet.',
+          ),
+          failed: 'Could not load activity.',
+        }}
+        footer={
+          data ? <Pager offset={offset} total={data.pagination.total} onOffset={onOffset} /> : null
+        }
+      />
+    </>
+  )
+}
+
+export interface SectionInputs {
+  user: AdminUser
+  brand: string
+  groups: GroupsProps
+  shares: Loaded<UserShares>
+  access: Loaded<EffectiveAccess>
+  tokens: TokensProps
+  sessions: PagedProps<UserSessions>
+  activity: PagedProps<UserActivity>
+}
+
+export function userSections(inputs: SectionInputs): DetailSection[] {
+  const { user, brand } = inputs
+  const memberships = inputs.groups.memberships.data
+  const tokenCount = inputs.tokens.tokens.data?.filter((t) => !t.revoked_at).length
+  return [
+    {
+      id: 'groups',
+      title: 'Groups',
+      meta: memberships ? plural(memberships.length, 'group', 'groups') : undefined,
+      body: <GroupsBody {...inputs.groups} />,
+    },
+    {
+      id: 'shares',
+      title: 'Shares',
+      meta: sharesSummary(inputs.shares.data),
+      collapsible: 'closed',
+      body: <SharesBody shares={inputs.shares} />,
+    },
+    {
+      id: 'effective-access',
+      title: 'Effective access',
+      collapsible: 'closed',
+      body: <EffectiveAccessBody access={inputs.access} />,
+    },
+    {
+      id: 'tokens',
+      title: 'Access tokens',
+      meta: tokenCount == null ? undefined : plural(tokenCount, 'active token', 'active tokens'),
+      body: <TokensBody {...inputs.tokens} />,
+    },
+    {
+      id: 'sessions',
+      title: 'Sessions',
+      collapsible: 'closed',
+      actions: (
+        <Button variant="secondary" size="small" asChild>
+          <a href={`/api/admin/users/${encodeURIComponent(user.id)}/sessions/download-all`}>
+            Download all (.zip)
+          </a>
+        </Button>
+      ),
+      body: <SessionsBody userId={user.id} brand={brand} {...inputs.sessions} />,
+    },
+    {
+      id: 'activity',
+      title: 'Activity',
+      collapsible: 'closed',
+      body: <ActivityBody {...inputs.activity} />,
+    },
+  ]
+}

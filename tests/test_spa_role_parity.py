@@ -97,6 +97,8 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), _mk_recipe())
     if route.entity == "data_app":
         return route.path.replace(match.group(0), _mk_data_app())
+    if route.entity == "admin_user":
+        return route.path.replace(match.group(0), "analyst1")
     pytest.fail(f"no seed factory for {route.entity!r} — add one")
 
 

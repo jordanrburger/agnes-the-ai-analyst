@@ -391,6 +391,12 @@ def _server_config_area_exists(area_id: str, user: dict[str, Any]) -> bool:
     return any(area["id"] == area_id for area in AREAS)
 
 
+def _admin_user_exists(user_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import users_repo
+
+    return users_repo().get_by_id(user_id) is not None
+
+
 def _wallet_person_exists(user_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, wallet_repo
 
@@ -519,6 +525,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_readable, not_found="data_package_not_found"),
     "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
     "wallet_purchase": EntityLookup(exists=_wallet_purchase_exists, not_found="purchase_not_found"),
+    "admin_user": EntityLookup(exists=_admin_user_exists, not_found="User not found"),
     "wallet_person": EntityLookup(exists=_wallet_person_exists, not_found="user_not_found"),
     "wallet_merchant": EntityLookup(exists=_wallet_merchant_exists, not_found="merchant_not_found"),
     "wallet_mandate": EntityLookup(exists=_wallet_mandate_exists, not_found="mandate_not_found"),
