@@ -270,7 +270,7 @@ def refresh_memberships_now(connection_id: str, user: dict = Depends(require_adm
 @router.post(
     "/connections/{connection_id}/access/acl-refresh", status_code=202, response_model=PermissionRefreshStarted
 )
-async def refresh_permissions_now(connection_id: str, user: dict = Depends(require_admin)) -> dict[str, Any]:
+def refresh_permissions_now(connection_id: str, user: dict = Depends(require_admin)) -> dict[str, Any]:
     """Re-read the permissions of every ACL Set of every managed drive of the connection now (one
     `sp-acl-refresh` job per drive, all sets, not only the ones due). A drive already queued is reported
     as deduped."""
@@ -295,7 +295,7 @@ async def refresh_permissions_now(connection_id: str, user: dict = Depends(requi
 
 
 @router.get("/connections/{connection_id}/webhook/secret", response_model=WebhookSecretStatus)
-async def webhook_secret_status(connection_id: str, _user: dict = Depends(require_admin)) -> dict[str, Any]:
+def webhook_secret_status(connection_id: str, _user: dict = Depends(require_admin)) -> dict[str, Any]:
     """Whether a Graph change-notification secret is set for the connection and whether it lives in the
     vault. The value is never returned."""
     from connectors.sharepoint.webhook_secret import secret_status
@@ -305,7 +305,7 @@ async def webhook_secret_status(connection_id: str, _user: dict = Depends(requir
 
 
 @router.delete("/connections/{connection_id}/webhook/secret", status_code=204)
-async def remove_webhook_secret(connection_id: str, user: dict = Depends(require_admin)) -> Response:
+def remove_webhook_secret(connection_id: str, user: dict = Depends(require_admin)) -> Response:
     """Delete the connection's Graph change-notification secret (vault row and any legacy config copy).
     Notifications are dropped until a new secret is rotated in and the subscriptions are ensured again."""
     from connectors.sharepoint.webhook_secret import delete_webhook_secret
