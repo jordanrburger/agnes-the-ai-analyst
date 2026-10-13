@@ -110,6 +110,8 @@ wkSpFreshness -> sharepoint "Drive delta, item permissions and change subscripti
 wkSpFreshness -> wkSpPermissions "Permission reads, mapper and the fenced commit of ACL Sets and ACL Bindings" "in-process"
 wkSpFreshness -> wkCrawler "Corpus ingest and purge of changed content, Graph transport" "in-process"
 wkSpFreshness -> appState "Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and corpus_files; the webhook secret in the vault" "SQL"
+wkSpPermissions -> coordination "Publishes sp-readability-invalidate after a walk or membership refresh" "Redis"
+wkSpFreshness -> coordination "Publishes sp-readability-invalidate after a permission delta, refresh or reconcile" "Redis"
 wkCrawler -> entra "App-only token with certificate credentials" "HTTPS"
 wkCrawler -> wkConvert "Converts each file to markdown" "in-process"
 wkCrawler -> wkAnonymize "Anonymizes markdown before ingest" "in-process"

@@ -95,6 +95,12 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 | Stored HTML the server already sanitized (news) | `ProseHtml` from `patterns/ProseView`, or `ProseView` `html` |
 | Example prompts that open chat                  | `PromptList`                                                 |
 
+### Conversations
+
+| Need                                                                          | Use                                                                                               |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| A recorded conversation: prompt turns, messages, tool calls and their results | `TranscriptView` (events from a session transcript; chat and agent runs map onto the same events) |
+
 ### Numbers and charts
 
 Decision D13: charts come from `@keboola/design/charts`, never a hand-drawn
@@ -150,14 +156,15 @@ Patterns above already pick the style; these rules are for a `Button` you place 
 
 ### Navigation and identity
 
-| Need                                            | Use                                                        |
-| ----------------------------------------------- | ---------------------------------------------------------- |
-| Tabs between sibling pages of one section       | `SectionTabs` (`IndexPage` `tabs`; detail pages have none) |
-| Switching views of one list                     | `ExclusiveFacetFilter`, not tabs                           |
-| An in-app link                                  | `AppLink`                                                  |
-| The kind of a resource (table, skill, agent...) | `KindTile` (tile) or `KindGlyph` (icon)                    |
-| A logo with an initials fallback                | `LogoOrMonogram`                                           |
-| A connection to another service                 | `ConnectionCard`                                           |
+| Need                                            | Use                                                         |
+| ----------------------------------------------- | ----------------------------------------------------------- |
+| Tabs between sibling pages of one section       | `SectionTabs` (`IndexPage` `tabs`; detail pages have none)  |
+| Tabs inside one page, chosen by the URL         | `UrlTabs` (`?tab=` or `#hash`); on a `FormPage`, its `tabs` |
+| Switching views of one list                     | `ExclusiveFacetFilter`, not tabs                            |
+| An in-app link                                  | `AppLink`                                                   |
+| The kind of a resource (table, skill, agent...) | `KindTile` (tile) or `KindGlyph` (icon)                     |
+| A logo with an initials fallback                | `LogoOrMonogram`                                            |
+| A connection to another service                 | `ConnectionCard`                                            |
 
 ## Inside other patterns, or not for pages yet
 

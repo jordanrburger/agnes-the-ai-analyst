@@ -364,7 +364,11 @@ Postgres tuning and container memory ceilings from `/proc/meminfo` and `nproc`.
 On a self-provisioned host it does not: the `AGNES_PG_*` variables fall back to
 laptop-sized literals ([`DEPLOYMENT.md`](DEPLOYMENT.md):344-352). Set them
 explicitly for your hardware, or you are running a production database tuned
-for a laptop.
+for a laptop. One setting is raised for you: in the `document` SharePoint read
+model, knowledge search raises `work_mem` to 16 MB for its own statements
+(`SET LOCAL`) when the server's value is lower, because the per-document
+permission check needs it to stay fast; nothing else is affected, and the
+`collection` read model sends no such statement.
 
 ---
 

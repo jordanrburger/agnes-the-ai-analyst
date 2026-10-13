@@ -285,7 +285,15 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   its stored schema stay as they are. The change is audited with the names of
   the fields that changed.
 - [Prompts](/admin/prompts): the managed prompts, and the template
-  repository every chat and analyst workspace starts from.
+  repository every chat and analyst workspace starts from. Its
+  **Repository** tab links a Git repository (HTTPS URL, optional branch,
+  auto-sync schedule and access token), and then shows **Sync now**,
+  **Download zip**, **Edit** and **Delete**. A sync reports the commit and
+  file count and checks that the template renders; when that check fails,
+  the result lists the errors, and analysts may get a broken workspace until
+  you fix the repository and sync again. The same tab binds an agent's system
+  prompt to a file in the repository, so the prompt follows that file on
+  every sync.
 
 ## 8. Server configuration
 
@@ -416,18 +424,51 @@ person's right to read a SharePoint document is based on. It has two values.
 - **`collection`** (the default): a SharePoint document is readable by
   everyone who can read the collection it sits in, as before. Nothing
   changes until you switch.
-- **`document`**: the right to read is decided per document instead of per
-  collection. In this release the per-document check is not built yet, so
-  `document` is a safe holding mode: SharePoint documents are hidden from
-  everyone in search, file lists, previews, the knowledge graph, chat
-  document links, and the digests and memory built from them. The
-  SharePoint collections themselves, with their names and file counts, are
-  still listed in this release.
-  The exception is an admin signed in through the browser, or using a
-  credential with full access; an admin's credential limited to the data
-  stack does not see them. Documents that did not come from SharePoint, such
-  as uploads, stay visible to their usual readers. Later releases let the
-  right people see each SharePoint document again.
+- **`document`**: the right to read is decided per document, by who may
+  open it in SharePoint. A person sees a SharePoint document in knowledge
+  search, collection search, file lists, previews, raw files and chat
+  document links only when all of these hold:
+  - they signed in with their Microsoft account through the SSO sign-in,
+    and their Membership Snapshot is complete and younger than
+    `sharepoint.access.max_age_hours`;
+  - the document's ACL Binding is verified, and its ACL Set, read by a
+    completed Permission Walk within the same limit, names them or a group
+    they belong to;
+  - they may read the collection it sits in. A SharePoint collection
+    granted to *Everyone* means "SharePoint decides"; granting it only to a
+    narrower group restricts it further, on top of SharePoint.
+
+  A collection in which a person can read no document is not listed for
+  them at all, and every file count they see counts only documents they can
+  read. Documents of a library with no completed walk, or whose permission
+  data is older than the limit, are hidden from everyone; the connection's
+  *Document permissions* panel shows such a library as *not ready*. Search
+  snippets of a collection with audience classes follow the same rule as its
+  previews. Knowledge-graph entity names, Library facets, and the digests
+  and memory built from SharePoint documents are still hidden in this
+  release. The exception is an admin signed in through the browser, or using
+  a credential with full access, who reads everything; an admin's credential
+  limited to the data stack is checked like anyone else's. Documents that did
+  not come from SharePoint, such as uploads, stay visible to their usual
+  readers. In this release permissions are re-read only when an admin starts
+  a walk, so the data turns stale after `max_age_hours`; keep `collection`
+  until the release that refreshes permissions continuously.
+
+**Restricted site access and restricted content discovery are not
+enforced.** SharePoint Advanced Management can limit a whole site to some
+groups or hide it from search. {{ brand }} cannot read either setting with
+read-only consent, so it treats a site as unrestricted: a file there is
+readable in {{ brand }} by everyone its own permissions name, even when the
+site policy would stop them in SharePoint. Before you switch to `document`,
+confirm with your tenant's IT that neither policy is used on the connected
+sites.
+
+**Custom permission levels without "Open Items" are not hidden.** A site
+can define its own permission level. SharePoint may report a level without
+"Open Items" as read, and {{ brand }} may then let the people who hold it
+read the content. The document-permissions panel of the connection lists
+every site that defines such a level; before you switch to `document`,
+discuss with your tenant's IT how that level is used.
 
 Before the switch to `document`, {{ brand }} has to know which existing
 documents came from SharePoint. A background job works this out for every
@@ -467,8 +508,9 @@ are not downloaded again. The webhook secret stays in the vault, and rotating it
 This applies only when you have connected SharePoint. To decide per document
 who may read it, {{ brand }} reads the permissions of every SharePoint
 document it holds and the group memberships of everyone who signs in with
-Microsoft. In this release it only reads and shows them: nobody's access
-changes, in either read model.
+Microsoft. In the `collection` read model it only reads and shows them;
+in the `document` read model search and collection reads use them (see
+above).
 
 **What the app needs from Microsoft.** The SharePoint connection's app
 registration needs read-only consent: Microsoft Graph `Sites.Selected` and
@@ -532,10 +574,17 @@ It also counts:
   as readers, but its search does not show them the document, and neither
   does {{ brand }}. To give them access in {{ brand }}, share the document
   with them directly in SharePoint.
-- **Custom permission levels without "Open Items"**, per site.
+- **Custom permission levels without "Open Items"**, per site. Such a site
+  is not hidden; see the warning above.
 - **SharePoint documents with no binding**, among them documents that have
   no SharePoint source id, which a walk cannot find. They stay hidden once
   the `document` read model is on.
+- **Readiness**: each library is *ready* once a walk has completed within
+  `max_age_hours`, and *not ready* otherwise; a scope that was never walked
+  is listed as *not ready* too. The panel counts the documents hidden in the
+  `document` read model because no ready library covers them. A library of
+  a site scope that was never walked is not listed by name, but its
+  documents are counted there.
 
 **How changes arrive.** Once a library's first walk has completed,
 {{ brand }} keeps its permissions current without another walk: every 5

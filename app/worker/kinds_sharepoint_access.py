@@ -9,6 +9,7 @@ from typing import Any
 
 from app.worker.registry import Deferred
 from connectors.sharepoint.access import jobs
+from src.sharepoint_access.readability_cache import publish_invalidation
 from src.sharepoint_access.store_types import LeaseLost
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,7 @@ def run_sp_acl_walk(payload: dict) -> dict | Deferred:
     if not outcome.done:
         return Deferred(run_after=datetime.now(UTC) + NEXT_SLICE)
     backend.lease_release(WALK_SLOT, holder)
+    publish_invalidation()
     enqueue_membership_refresh(connection_id)
     return {"status": "ok", **outcome.summary}
 
@@ -149,6 +151,8 @@ def run_sp_membership_part(payload: dict) -> dict:
         summary, follow = asyncio.run(refresh_part(connection_id, part))
     except LookupError as exc:
         return {"status": "stopped", "detail": str(exc)}
+    finally:
+        publish_invalidation()
     if follow is not None:
         enqueue_membership_part(connection_id, follow)
     logger.info("sharepoint membership part for connection %s: %s continues=%s", connection_id, summary, bool(follow))
@@ -185,10 +189,15 @@ def enqueue_membership_refresh(connection_id: str, *, once: bool = False) -> dic
 
 
 def run_sp_delta(payload: dict) -> dict | Deferred:
+    try:
+        return _run_sp_delta(str(payload["connection_id"]), str(payload["drive_id"]))
+    finally:
+        publish_invalidation()
+
+
+def _run_sp_delta(connection_id: str, drive_id: str) -> dict | Deferred:
     from connectors.sharepoint.access.delta_job import run_sp_delta as run
 
-    connection_id = str(payload["connection_id"])
-    drive_id = str(payload["drive_id"])
     summary = asyncio.run(run(connection_id, drive_id))
     if summary.get("continue"):
         return Deferred(run_after=datetime.now(UTC))
@@ -261,23 +270,29 @@ def run_sp_content_delta(payload: dict) -> dict | Deferred:
 def run_sp_acl_refresh(payload: dict) -> dict:
     from connectors.sharepoint.access.acl_refresh import run_acl_refresh
 
-    return asyncio.run(
-        run_acl_refresh(
-            str(payload["connection_id"]),
-            str(payload["drive_id"]),
-            all_sets=bool(payload.get("all")),
-            phase=str(payload.get("phase") or "both"),
-            stage=payload.get("stage"),
-            after=payload.get("after"),
-            priority=int(payload.get("priority") or 0),
+    try:
+        return asyncio.run(
+            run_acl_refresh(
+                str(payload["connection_id"]),
+                str(payload["drive_id"]),
+                all_sets=bool(payload.get("all")),
+                phase=str(payload.get("phase") or "both"),
+                stage=payload.get("stage"),
+                after=payload.get("after"),
+                priority=int(payload.get("priority") or 0),
+            )
         )
-    )
+    finally:
+        publish_invalidation()
 
 
 def run_sp_reconcile(payload: dict) -> dict:
     from connectors.sharepoint.access.reconcile import run_reconcile
 
-    return asyncio.run(run_reconcile(str(payload["connection_id"]), str(payload["drive_id"])))
+    try:
+        return asyncio.run(run_reconcile(str(payload["connection_id"]), str(payload["drive_id"])))
+    finally:
+        publish_invalidation()
 
 
 def run_sp_freshness_dispatch(payload: dict) -> dict:

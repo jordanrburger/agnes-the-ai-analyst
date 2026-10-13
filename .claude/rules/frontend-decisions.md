@@ -259,3 +259,16 @@ form values. Never a `Textarea` for code and never a second editor.
 **Why:** D14 picked the design system's editor; one field kind keeps every
 prompt, template and YAML editor alike.
 **Source:** `web/src/patterns/CodeField.tsx`, keboola/agnes-the-ai-analyst#3131 (item 4)
+
+### D26: How does one page split into tabs?
+
+**Answer:** With `UrlTabs`: the chosen tab lives in the URL (a `?tab=` query
+parameter, or the `#hash` for a page whose tabs are reading modes), so a link
+or a reload opens the same tab and Back returns to the previous one. On a
+`FormPage` the `tabs` prop does it: the form is the first tab, other tabs come
+from the loaded record, and `keepMounted` keeps every panel mounted so unsaved
+edits survive a tab switch and the leave warning still sees them. Tabs between
+sibling pages stay `SectionTabs`.
+**Why:** a tab held only in component state is lost on reload and cannot be
+linked; one pattern keeps every in-page tab strip alike.
+**Source:** `web/src/patterns/UrlTabs.tsx`, keboola/agnes-the-ai-analyst#3131 (in-page tabs), #3853

@@ -1305,7 +1305,7 @@ function _spAccessPanelHtml(row) {
   </div>
   <div class="ds-sp-scopes-drawer" id="ds-sp-acl-drawer-${row.id}" hidden></div>${docPerms ? `
   <div class="ds-src__fact">
-    <span class="ds-src__fact-k" title="Per-document permissions read from SharePoint (ACL Sets, file bindings, membership snapshots). Reads do not use them yet.">Document permissions</span>
+    <span class="ds-src__fact-k" title="Per-document permissions read from SharePoint (ACL Sets, file bindings, membership snapshots). In the document read model a SharePoint file is shown only when its drive is ready and its ACL Set grants the reader.">Document permissions</span>
     <span class="ds-src__fact-v" style="color:var(--ds-text-muted)">Permission walks, ignored entries, membership snapshots and readiness.</span>
     <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="toggleSpDocPermissionsDrawer('${row.id}')">View</button></span>
   </div>
@@ -1397,22 +1397,26 @@ function _spDocPermissionsHtml(body) {
       const fresh = d.managed
         ? `<br>generation requested ${_num(d.requested_gen)}, permissions ${_num(d.completed_gen)}, content ${_num(d.content_completed_gen)} · permissions read ${_esc(String(d.acl_read_at ?? "never"))}, content synced ${_esc(String(d.content_synced_at ?? "never"))}, content read ${_esc(String(d.content_read_at ?? "never"))} · permission gap since ${_esc(String(d.acl_gap_since ?? "none"))}, reconciled ${_esc(String(d.reconciled_at ?? "never"))}${d.last_full_refresh ? `<br>last full permission refresh ${_esc(String(d.last_full_refresh.finished_at))}: ${_num(d.last_full_refresh.path_sets)} sets on the path of served files read in ${_num(d.last_full_refresh.path_seconds)} s, ${_num(d.last_full_refresh.permission_reads)} reads in total` : ""}`
         : "";
-      return `<li><b>${_esc(d.drive_id)}</b>: walk ${_esc(d.walk_state)}${d.delta_synced_at ? `, last ${_esc(String(d.delta_synced_at))}` : ""}${d.fresh ? "" : " (not fresh)"} · ACL Sets ok ${_num(sets.ok)}, partial ${_num(sets.partial)}, last read failed ${_num(sets.last_read_failed)} · files bound ${_num(b.verified)}, unverified ${_num(b.unverified)}${stats.seconds ? ` · ${_num(stats.seconds)} s` : ""}${fresh}${err}</li>`;
+      return `<li><b>${_esc(d.drive_id)}</b>: walk ${_esc(d.walk_state)}${d.delta_synced_at ? `, last ${_esc(String(d.delta_synced_at))}` : ""}${d.fresh ? " · ready" : " · <b>not ready</b> (no completed walk within the staleness limit)"} · ACL Sets ok ${_num(sets.ok)}, partial ${_num(sets.partial)}, last read failed ${_num(sets.last_read_failed)} · files bound ${_num(b.verified)}, unverified ${_num(b.unverified)}${stats.seconds ? ` · ${_num(stats.seconds)} s` : ""}${fresh}${err}</li>`;
     })
     .join("");
   const e = body.entries || {};
   const r = body.readiness || {};
   const files = body.unbound_sharepoint_files || {};
   const levels = (body.sites || []).filter((s) => (s.levels_without_open_items || []).length);
+  const notWalked = (body.not_walked_scopes || [])
+    .map((s) => `<li><b>${_esc(s.id)}</b> (${_esc(s.kind)}): <b>not ready</b> — never walked</li>`)
+    .join("");
   return `<ul class="ds-sp-scopes">
-    ${drives || "<li>No permission walk yet — use “Read permissions now”.</li>"}
+    ${drives || (notWalked ? "" : "<li>No permission walk yet — use “Read permissions now”.</li>")}
+    ${notWalked}
     <li><b>Ignored permission entries</b>: ${_num(e.ignored_total)} (hidden-membership groups ${_num(e.hidden_membership_entries)}; other kinds: ${_spCountsText(e.ignored_entries)})</li>
     <li><b>Redeemed organization links</b>: ${_num(e.redeemed_link_items)} item(s) in SharePoint, ${_num(e.redeemed_link_files)} document(s) in Agnes, ${_num(e.redeemed_link_redeemers)} redeemer(s) — they grant nothing in Agnes</li>
     <li><b>Site groups</b>: ${_spCountsText(body.site_groups)}</li>
-    <li><b>Custom levels without “Open Items”</b>: ${levels.length ? levels.map((s) => `${_esc(s.web_url)}: ${_esc((s.levels_without_open_items || []).join(", "))}`).join("; ") : "none"}</li>
+    <li><b>Custom levels without “Open Items”</b>: ${levels.length ? levels.map((s) => `${_esc(s.web_url)}: ${_esc((s.levels_without_open_items || []).join(", "))}`).join("; ") + " — not hidden: SharePoint may report such a level as read, and Agnes may then let its holders read the content. Discuss how the level is used with the tenant's IT before switching to the document read model." : "none"}</li>
     <li><b>Membership snapshots</b>: ${_spCountsText(body.membership_snapshots)}</li>
     <li><b>SharePoint files with no binding</b>: ${_num(files.unbound)} (without a source anchor: ${_num(files.unanchored)})</li>
-    <li><b>Ready for the document read model</b>: classification pending ${_num(r.origin_classification_pending)} · every drive walked ${r.drives_walked ? "yes" : "no"} · every drive fresh ${r.drives_fresh ? "yes" : "no"}</li>
+    <li><b>Ready for the document read model</b>: classification pending ${_num(r.origin_classification_pending)} · every drive walked ${r.drives_walked ? "yes" : "no"} · every drive fresh ${r.drives_fresh ? "yes" : "no"} · files hidden until their drive is ready ${_num(r.files_not_ready)}</li>
   </ul>`;
 }
 
