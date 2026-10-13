@@ -10,9 +10,7 @@ THREAD_KINDS = frozenset({"comment", "mention"})
 
 
 def _judged(user: dict) -> dict:
-    from app.auth.access import is_user_admin
-
-    return {**user, "is_admin": is_user_admin(str(user["id"]))}
+    return {**user, "is_admin": False}
 
 
 def artifact_url(artifact: dict) -> str | None:

@@ -22,7 +22,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.artifacts.access import effective_level, human_id, require_artifacts_enabled
-from app.auth.access import is_user_admin
 from app.auth.dependencies import get_current_user
 from src.artifacts import feed, follows
 from src.artifacts.errors import ArtifactError
@@ -127,7 +126,7 @@ def _resolve_artifact(user: dict, reference: str) -> dict:
 
     repo = artifacts_repo()
     artifact = repo.get(reference) or repo.get_by_share_id(reference)
-    judged = {**user, "is_admin": is_user_admin(human_id(user))}
+    judged = {**user, "is_admin": False}
     if artifact is None or effective_level(judged, artifact) is None:
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     return artifact
@@ -161,7 +160,11 @@ def add_follow(body: FollowCreate, user: dict = Depends(_person)) -> dict:
 @router.delete("/api/me/artifact-follows/{artifact_id}", status_code=204)
 def remove_follow(artifact_id: str, user: dict = Depends(_person)) -> None:
     """Unfollow an artifact. Events not yet delivered for it are cancelled and automatic following stays off for it."""
-    changed = follows.unfollow(human_id(user), artifact_id)
+    from src.repositories import artifacts_repo
+
+    found = artifacts_repo().get(artifact_id)
+    readable = found is not None and effective_level({**user, "is_admin": False}, found) is not None
+    changed = follows.unfollow(human_id(user), artifact_id, create=readable)
     log_safe(user_id=human_id(user), action="artifact.follow.remove", resource=artifact_id, params={"changed": changed})
 
 

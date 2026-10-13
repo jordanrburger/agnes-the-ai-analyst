@@ -231,15 +231,27 @@ def follow_manual(user_id: str, artifact_id: str, *, now: datetime | None = None
         )
 
 
-def unfollow(user_id: str, artifact_id: str, *, now: datetime | None = None) -> bool:
+def unfollow(user_id: str, artifact_id: str, *, create: bool = False, now: datetime | None = None) -> bool:
     from src.repositories import artifact_follows_repo
 
     follows = artifact_follows_repo()
     with follows.engine.begin() as conn:
         follows.user_locks(conn, [user_id])
-        return follows.set_state(
-            conn, user_id=user_id, artifact_id=artifact_id, state="suppressed", now=now or datetime.now(UTC)
-        )
+        moment = now or datetime.now(UTC)
+        if follows.get(conn, user_id, artifact_id) is None:
+            if not create:
+                return False
+            follows.upsert(
+                conn,
+                user_id=user_id,
+                artifact_id=artifact_id,
+                source="manual",
+                expires_at=None,
+                now=moment,
+                state="suppressed",
+            )
+            return True
+        return follows.set_state(conn, user_id=user_id, artifact_id=artifact_id, state="suppressed", now=moment)
 
 
 BACKFILL_STALE_AFTER = timedelta(hours=1)
