@@ -2043,6 +2043,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/news": "exempt:ui_support",
     "GET /admin/ontology": "exempt:ui_support",
     "GET /admin/prompts": "exempt:ui_support",
+    "GET /_legacy/admin/prompts": "exempt:ui_support",
     "GET /admin/scheduler-runs": "exempt:ui_support",
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",

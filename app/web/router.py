@@ -9518,6 +9518,7 @@ async def admin_scheduler_runs_redirect(_user: dict = Depends(require_admin)):
     return RedirectResponse(url="/admin/activity?source=scheduler", status_code=308)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/prompts", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/prompts", response_class=HTMLResponse)
 async def admin_prompts_page(
     request: Request,
