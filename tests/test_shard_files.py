@@ -186,6 +186,13 @@ def _heavy_weights(durations: dict[str, float]) -> dict[str, float]:
 
 
 class TestSplitting:
+    def test_a_chunk_line_round_trips_and_a_malformed_one_is_refused(self):
+        assert parse_entry("tests/test_a.py#2/4") == ("tests/test_a.py", 1, 4)
+        assert parse_entry("tests/test_a.py") is None
+        for bad in ("tests/test_a.py#5/4", "tests/test_a.py#0/4"):
+            with pytest.raises(ValueError):
+                parse_entry(bad)
+
     def test_every_collected_test_runs_in_exactly_one_shard_even_when_durations_miss_it(self):
         durations = _heavy_durations()
         collected = [f"tests/test_heavy.py::t{i}" for i in range(20)]
