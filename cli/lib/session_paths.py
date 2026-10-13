@@ -18,15 +18,24 @@ unreliable. We anchor on the workspace root recorded in the Agnes config
 working directory, so the scan is stable regardless of where ``agnes push``
 is invoked from.
 
-Only the workspace-root folder is scanned. Sessions started in nested
-subfolders of the workspace are intentionally **not** uploaded.
+Scanned folders: the workspace-root folder, plus the folder of every git
+worktree of the workspace's repository (``git worktree list``). Tools that run
+each session in its own worktree, Claude Code's own
+``<workspace>/.claude/worktrees/<name>`` included, keep their transcripts under
+the worktree's path, never under the workspace's. Sessions started in plain
+nested subfolders of the workspace (not worktrees) are intentionally **not**
+uploaded.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import subprocess
 from pathlib import Path
+
+_GIT_TIMEOUT_SECONDS = 5
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def projects_root() -> Path:
@@ -81,14 +90,67 @@ def session_dir(workspace_root: str | Path) -> Path:
     return projects_root() / encode_workspace(workspace_root)
 
 
-def list_session_files(workspace_root: str | Path) -> list[Path]:
-    """Return the ``*.jsonl`` transcripts in the workspace's session folder.
+def _worktree_list_output(workspace: Path) -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-c", "core.quotePath=false", "-C", str(workspace), "worktree", "list", "--porcelain"],
+            capture_output=True,
+            timeout=_GIT_TIMEOUT_SECONDS,
+            creationflags=_NO_WINDOW,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.decode("utf-8", errors="replace")
 
-    Sorted by filename for deterministic upload order. Returns an empty list
-    when the folder doesn't exist. Each file's stem is the Claude Code
-    ``session_id`` (Claude Code names transcripts ``<session-id>.jsonl``).
+
+def git_worktree_paths(workspace_root: str | Path) -> list[Path]:
+    """Paths of the git worktrees of *workspace_root*'s repository, itself excluded.
+
+    Empty when git is missing or slower than the timeout, or when the
+    workspace is not inside a repository. A bare repository is not a worktree
+    and a path git had to quote (control characters) is skipped.
     """
-    d = session_dir(workspace_root)
-    if not d.is_dir():
+    workspace = Path(workspace_root)
+    if not workspace.is_dir():
         return []
-    return sorted(d.glob("*.jsonl"), key=lambda p: p.name)
+    output = _worktree_list_output(workspace)
+    if output is None:
+        return []
+    own_folder = encode_workspace(workspace)
+    own_real_path = workspace.resolve()
+    found: list[Path] = []
+    for block in output.split("\n\n"):
+        lines = block.splitlines()
+        path = next((line[len("worktree ") :] for line in lines if line.startswith("worktree ")), None)
+        if path is None or "bare" in lines or path.startswith('"'):
+            continue
+        if encode_workspace(path) == own_folder or Path(path).resolve() == own_real_path:
+            continue
+        found.append(Path(path))
+    return found
+
+
+def list_session_files(workspace_root: str | Path) -> list[Path]:
+    """Return the ``*.jsonl`` transcripts of the workspace and of its git worktrees.
+
+    The workspace's own folder comes first, then one folder per worktree in
+    ``git worktree list`` order; each folder is sorted by filename for a
+    deterministic upload order. A session id found in more than one folder is
+    returned once, from the first. Returns an empty list when no folder
+    exists. Each file's stem is the Claude Code ``session_id`` (Claude Code
+    names transcripts ``<session-id>.jsonl``).
+    """
+    folders = [session_dir(workspace_root), *(session_dir(p) for p in git_worktree_paths(workspace_root))]
+    seen: set[str] = set()
+    files: list[Path] = []
+    for folder in folders:
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob("*.jsonl"), key=lambda p: p.name):
+            if path.stem not in seen:
+                seen.add(path.stem)
+                files.append(path)
+    return files

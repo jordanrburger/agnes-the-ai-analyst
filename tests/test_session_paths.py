@@ -8,14 +8,17 @@ collapse-runs variant produced ``C-`` and pointed at a non-existent folder.
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 from cli.lib.session_paths import (
     encode_workspace,
+    git_worktree_paths,
     list_session_files,
     projects_root,
     session_dir,
 )
+from tests._git_worktree import make_repo_with_worktrees
 
 
 def test_encode_windows_path_no_collapse():
@@ -75,3 +78,58 @@ def test_list_session_files_reads_encoded_folder(monkeypatch, tmp_path):
 def test_list_session_files_missing_folder_returns_empty(monkeypatch, tmp_path):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
     assert list_session_files(tmp_path / "ws") == []
+
+
+def _write_session(folder: Path, name: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_text("{}\n")
+    return path
+
+
+def test_list_session_files_includes_git_worktree_folders(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    workspace = tmp_path / "ws"
+    sibling = tmp_path / "ws-side"
+    nested = workspace / ".claude" / "worktrees" / "nested"
+    make_repo_with_worktrees(workspace, sibling, nested)
+    own = _write_session(session_dir(workspace), "a.jsonl")
+    in_sibling = _write_session(session_dir(sibling), "b.jsonl")
+    in_nested = _write_session(session_dir(nested), "c.jsonl")
+    _write_session(session_dir(sibling), "a.jsonl")
+    _write_session(session_dir(tmp_path / "unrelated"), "d.jsonl")
+
+    assert list_session_files(workspace) == [own, in_sibling, in_nested]
+
+
+def test_list_session_files_ignores_worktrees_when_git_is_unusable(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    workspace = tmp_path / "ws"
+    sibling = tmp_path / "ws-side"
+    make_repo_with_worktrees(workspace, sibling)
+    own = _write_session(session_dir(workspace), "a.jsonl")
+    _write_session(session_dir(sibling), "b.jsonl")
+
+    for failure in (subprocess.TimeoutExpired("git", 5), FileNotFoundError("git")):
+
+        def _fail(*args, _failure=failure, **kwargs):
+            raise _failure
+
+        monkeypatch.setattr("cli.lib.session_paths.subprocess.run", _fail)
+        assert list_session_files(workspace) == [own]
+
+
+def test_git_worktree_paths_parses_porcelain_output(monkeypatch, tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    porcelain = (
+        f"worktree {workspace}\nHEAD 1111\nbranch refs/heads/main\n\n"
+        f"worktree {tmp_path / 'side'}\nHEAD 2222\ndetached\n\n"
+        f"worktree {tmp_path / 'repo.git'}\nbare\n\n"
+        'worktree "/odd/\\nname"\nHEAD 3333\ndetached\n'
+    )
+    monkeypatch.setattr(
+        "cli.lib.session_paths.subprocess.run",
+        lambda *a, **kw: subprocess.CompletedProcess(a, 0, stdout=porcelain.encode(), stderr=b""),
+    )
+    assert git_worktree_paths(workspace) == [tmp_path / "side"]
