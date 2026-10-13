@@ -510,7 +510,7 @@ def _provenance(d: dict, turns: dict[str, dict], owners: dict[str, dict]) -> dic
     session_id = d.get("session_id")
     facts = turns.get(session_file)
     if session_id is not None and session_file.rsplit("/", 1)[-1] == f"chat-{session_id}.jsonl":
-        return {"source": "chat", "client": "chat", "identity": "verified", "subagent_tokens": None}
+        return {"source": "chat", "client": "chat", "identity": "verified", "subagent_tokens": None, "os_type": None}
     if d.get("origin"):
         owner = owners.get(session_file) or {}
         return {
@@ -518,9 +518,10 @@ def _provenance(d: dict, turns: dict[str, dict], owners: dict[str, dict]) -> dic
             "client": owner.get("client"),
             "identity": identity_of(owner.get("owner_source"), owner.get("owner_user_id")),
             "subagent_tokens": (facts or {}).get("subagent_tokens", 0),
+            "os_type": owner.get("os_type"),
         }
     client = None if facts is None else ("codex" if facts["codex"] else "claude_code")
-    return {"source": "upload", "client": client, "identity": "verified", "subagent_tokens": None}
+    return {"source": "upload", "client": client, "identity": "verified", "subagent_tokens": None, "os_type": None}
 
 
 def _decorate_rows(rows: list[dict], repo: Any) -> list[dict]:

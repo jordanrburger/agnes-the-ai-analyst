@@ -57,7 +57,10 @@ each person run `agnes telemetry enable`.
   ```
 
   Assigning moves the identity's existing sessions to that account.
-- Only `agnes.user` and `user.email` are read. There is no device attribute.
+- Only `agnes.user` and `user.email` are read for attribution. The one other
+  resource attribute read is `os.type`, kept on the session as `os_type`
+  (`darwin`, `linux`, `windows`) so a rollout that misbehaves on one platform
+  can be checked from the session overviews. There is no device attribute.
 - **Claude desktop app, Code tab.** The desktop app starts its bundled Claude
   Code with its own `OTEL_SERVICE_NAME=claude-code-desktop` and
   `OTEL_RESOURCE_ATTRIBUTES`, and settings cannot override either (measured on

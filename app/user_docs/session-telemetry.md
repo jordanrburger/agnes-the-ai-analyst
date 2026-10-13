@@ -48,8 +48,8 @@ valid on the old server until someone revokes it there).
 
 ## What is sent
 
-Your prompts, the agent's answers, the tools it called with their content, and
-token counts. Whatever appeared in a session is part of it, so never paste
+Your prompts, the agent's answers, the tools it called with their content,
+token counts, and which operating system the client runs on. Whatever appeared in a session is part of it, so never paste
 passwords or keys into one.
 
 ## Who can read it

@@ -1606,7 +1606,9 @@ exhaustive one. `q` needs two characters. See
 about*.
 
 `source` accepts `chat|cli|upload|telemetry` on `/list`, `/search` and `/kpis`. A row's `source` may also be `telemetry+upload` (one session that arrived as telemetry and as an uploaded file); `source=telemetry` matches it, `source=upload` does not. `/list` and `/search` rows carry `origin`, `source`, `client`,
-`identity` and `subagent_tokens`. `transcript`, `download` and `search` read
+`identity`, `subagent_tokens` and `os_type` (the client's `os.type` resource
+attribute, `darwin`, `linux` or `windows`; `null` unless the session arrived as
+telemetry and the client sent it). `transcript`, `download` and `search` read
 a telemetry session from the session store when no file exists. The
 `client-session-projection` job builds these rows from the received events.
 An unassigned session is listed and counted by the sessions browser but is

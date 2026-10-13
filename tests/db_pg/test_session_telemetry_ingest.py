@@ -183,3 +183,23 @@ def test_an_identity_assigned_to_a_since_deactivated_account_leaves_new_sessions
         received_at=T0,
     )
     assert _owner(repo, "new-1")[:2] == (None, None)
+
+
+def test_the_client_s_operating_system_is_kept_from_the_first_batch_that_names_it(repo, sessions_repo_bound):
+    from tests.session_telemetry_fixtures import claude_prompt_batch
+
+    unnamed = claude_prompt_batch("os-1", "hello", attrs={"user.id": "install-9"})
+    ingest("logs", unnamed, token_user=PERSON, token_id="tok-1", received_at=T0)
+    assert repo.find("claude_code", "os-1")["os_type"] is None
+
+    named = claude_prompt_batch(
+        "os-1", "again", attrs={"user.id": "install-9", "prompt.id": "os-1-p2"}, resource={"os.type": "Windows"}
+    )
+    ingest("logs", named, token_user=PERSON, token_id="tok-1", received_at=T0)
+    assert repo.find("claude_code", "os-1")["os_type"] == "windows"
+
+    renamed = claude_prompt_batch(
+        "os-1", "more", attrs={"user.id": "install-9", "prompt.id": "os-1-p3"}, resource={"os.type": "linux"}
+    )
+    ingest("logs", renamed, token_user=PERSON, token_id="tok-1", received_at=T0)
+    assert repo.find("claude_code", "os-1")["os_type"] == "windows"

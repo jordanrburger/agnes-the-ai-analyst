@@ -92,7 +92,9 @@ def ingest(
             owner = Owner(resolved.user_id, resolved.source, identity_id) if resolved.user_id or identity_id else None
             savepoint = conn.begin_nested()
             try:
-                [result] = repo.append_in(conn, group, source="telemetry", owner=owner, received_at=at)
+                [result] = repo.append_in(
+                    conn, group, source="telemetry", owner=owner, received_at=at, os_type=claim.os_type
+                )
             except SessionOwnerConflict:
                 savepoint.rollback()
                 conflicts += 1

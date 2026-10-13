@@ -607,6 +607,10 @@ _Avoid_: anonymous session, orphan session
 A session that reached the instance both as telemetry and as an uploaded transcript and is listed once. The transcript wins for what it contains; telemetry adds what it lacks.
 _Avoid_: duplicate session, combined session
 
+**Client OS**:
+The operating system a coding-agent client reports with its telemetry (`os.type`: `darwin`, `linux` or `windows`), kept on the session so sessions from one kind of machine can be told apart.
+_Avoid_: platform, device
+
 ## Notifications
 
 What Agnes tells a person about events that concern them.
