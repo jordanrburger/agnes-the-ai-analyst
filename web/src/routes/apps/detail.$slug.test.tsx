@@ -97,7 +97,10 @@ describe('DataAppDetailPage', () => {
     mount()
     await screen.findByText('My App')
     expect(screen.getByText('Data app')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /All data apps/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /All apps/ })).toHaveAttribute(
+      'href',
+      '/library?section=data_app',
+    )
     expect(screen.getByText('a hosted app')).toBeInTheDocument()
     expect(screen.getByText('Running')).toBeInTheDocument()
     const band = screen.getByLabelText('At a glance')
@@ -112,7 +115,6 @@ describe('DataAppDetailPage', () => {
     expect(screen.getByText('abcdef012345')).toBeInTheDocument()
     expect(screen.getByText('my-app')).toBeInTheDocument()
     expect(screen.queryByText('Actions')).not.toBeInTheDocument()
-    expect(screen.queryByText('Open in your local AI')).not.toBeInTheDocument()
   })
 
   it('omits the subtitle when the app has no description', async () => {
@@ -376,7 +378,7 @@ describe('DataAppDetailPage', () => {
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
     mount()
     await screen.findByText('My App')
-    await user.click(screen.getByRole('button', { name: 'Copy local AI command' }))
+    await user.click(screen.getByRole('button', { name: 'Open in your local AI' }))
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining(SLUG))
   })
 
@@ -386,7 +388,6 @@ describe('DataAppDetailPage', () => {
     mount()
     await screen.findByText('My App')
     expect(screen.getByRole('button', { name: 'Deploy' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'More actions for My App' })).toBeNull()
     expect(screen.queryByRole('menuitem', { name: 'Stop app' })).toBeNull()
   })
 
@@ -404,7 +405,7 @@ describe('DataAppDetailPage', () => {
     expect(
       screen.queryByRole('button', { name: 'More actions for My App' }),
     ).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Copy local AI command' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open in your local AI' })).toBeInTheDocument()
     expect(screen.queryByLabelText('Data identity')).not.toBeInTheDocument()
   })
 

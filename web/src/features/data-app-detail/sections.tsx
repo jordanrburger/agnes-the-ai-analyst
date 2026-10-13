@@ -199,6 +199,7 @@ function LogsSection({ api, slug }: { api: ApiClient; slug: string }) {
   const logs = useQuery({
     queryKey: LOGS_QUERY_KEY(slug),
     queryFn: () => client.logs(slug, 200),
+    retry: false,
   })
   if (logs.isPending) return <StateView state="loading" message="Loading logs…" />
   let text: string
