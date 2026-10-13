@@ -733,9 +733,20 @@ callback and never reaches a person. The runner therefore re-runs
 the workspace hook from an SDK in-process PreToolUse hook
 (`ApprovalGate` in `app/chat/runner.py`): an `ask` verdict suspends the
 tool call, emits an `approval_request` frame (web chat renders an
-Allow once / Allow for session / Deny card; co-drive participants may
+card that asks the request as a question, with an outcome-named allow
+button and a decline button (no session-wide approval); co-drive participants may
 answer too), and resolves to allow or deny from the user's
-`approval_decision`. No answer within `chat.approval_timeout_seconds`
+`approval_decision`. Two artifact writes are answered `allow` by the manager
+without drawing a card (`app/chat/approval_policy.py`): `artifact_create`
+when the artifact stays instance-only, and `artifact_update` on an
+instance-only artifact the session's own user owns and has not shared with
+anyone (no `everyone` audience, no group or person grants). The chat then shows the
+result inline with Open and Undo. Before each user message reaches the
+runner, the manager checks the artifacts this conversation created or
+updated (`app/chat/artifact_state_notes.py`) and prepends a one-time note
+when one was moved to the trash or restored since the agent was last told;
+the note is not persisted and not shown in the transcript. Artifact conversations, agent-API runs and
+narrowed identities keep every card. No answer within `chat.approval_timeout_seconds`
 (default 300), a Stop, or the operator kill-switch (`chat.approvals_enabled:
 false`, which the manager passes to the sandbox as `AGNES_APPROVALS=off`) all
 resolve to deny. Set it in `instance.yaml`, not in the server's own

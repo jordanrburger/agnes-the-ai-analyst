@@ -406,6 +406,9 @@ async def create_user(
             "ensure_everyone_membership failed for new user %s",
             email,
         )
+    from app.auth.provisioning import ensure_default_agent
+
+    ensure_default_agent(user_id)
     _audit(conn, user["id"], "user.create", user_id, {"email": email})
 
     invite_url: str | None = None

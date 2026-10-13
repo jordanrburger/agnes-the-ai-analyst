@@ -497,6 +497,8 @@ _COHORT: dict[str, tuple[str, str]] = {
         "artifact access-requests approve",
         "artifact_access_request_decide",
     ),
+    "/api/artifacts/{artifact_id}/actions": ("artifact actions", "artifact_actions"),
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}": ("artifact actions", "artifact_actions"),
     "/api/artifacts/{artifact_id}/decisions": ("artifact decision list", "artifact_decisions"),
     "/api/artifacts/{artifact_id}/decisions/{decision_id}": ("artifact decision update", "artifact_decision_update"),
     "/api/artifacts/{artifact_id}/versions/{number}/decision-suggestions": (
@@ -1200,6 +1202,16 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": (
+        "preparing a report action freezes the reader's own results into a task and shows them on the trusted page; "
+        "it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has no CLI command "
+        "or MCP tool by design - the declarations and run status are `agnes artifact actions` and `artifact_actions`"
+    ),
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": (
+        "confirming a prepared action starts an agent that may act on an external system on the reader's behalf; "
+        "that must stay a human click on the trusted page and never something a token, CLI call or an agent's own "
+        "tool call can do, so it has no CLI command or MCP tool by design"
+    ),
     "/api/me/memory/notes/{memory_id}": (
         "taking a note out of use is the person's own curation, reached by `agnes memory notes remove`; no MCP "
         "tool lists, edits or removes memory, as the memory rebuild ruled (an agent never curates its own memory), "

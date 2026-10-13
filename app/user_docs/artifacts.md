@@ -499,6 +499,38 @@ that shows one row — or call `Agnes.bind(element, name, key)` from the
 document's script. A Chart.js or ECharts chart names the clicked bar by
 itself; a hand-drawn SVG needs the key on each bar's group.
 
+### Actions in a report
+
+When your administrator has turned report actions on, an author can publish
+**actions** with a version: each one pins an agent you are allowed to run
+(for example one that files a task in your tracker) and a task written in
+the author's words with `{alias}` placeholders for numbers from the report's
+queries. Save them in an `actions.json` list of `id`, `label`, `agent_id`,
+`task` and `inputs` (which maps each alias to a query name of the same
+version) and publish with `agnes artifact update <id> --actions actions.json`
+or the `actions` field of the API and the `artifact_update` tool. A doubled brace writes a literal
+brace.
+
+A reader **prepares** an action first. {{ brand }} takes the numbers from
+that reader's own results on the server, never from the page, and shows the
+exact task, how many rows each input has, whether it was cut short and when it
+was computed. Nothing runs and nothing is recomputed between the preview and
+the confirmation. **Confirming** (only from a signed-in browser session, never
+with a token or from an agent) starts the pinned agent with that task. One run
+exists per action and reader for per-reader data, or per set of numbers for
+shared data, so a second click returns the same run. Its status is `running`,
+`succeeded`, `failed`, `unknown` (the outcome could not be confirmed, and
+{{ brand }} never retries it on its own), `cancelled` or `expired`; read it with
+`agnes artifact actions <id> --run <run id>`.
+
+Publishing a new version without `actions` keeps the previous version's
+declarations, also while an administrator has report actions turned off, so
+nothing is lost while the feature is dark.
+
+If the agent's instructions or tools change after a version was published, its
+actions stop working until the author republishes them with `--actions`, which
+accepts the new agent.
+
 ## The Artifacts page
 
 ### Views
@@ -937,6 +969,8 @@ agnes artifact share <id> --group <group-id> --level commenter
 agnes artifact share <id> --user someone@example.com --level reader
 agnes artifact comments <id> --status open
 agnes artifact comment-status <id> <thread_id> --addressed-in 4
+agnes artifact actions <id>          # the report actions a version declares
+agnes artifact update <id> --markdown report.md --base-version 3 --actions actions.json
 agnes artifact decision list <id>
 agnes artifact decision add <id> "Economy under 6 hours" --outcome accepted --decided-by CEO
 agnes artifact decision suggest <id> --version 4   # drafts only, saves nothing
