@@ -8,6 +8,8 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, 
 from tests.db_pg._stateful import STATEFUL_SETTINGS
 from tests.db_pg.test_artifacts_api_pg import _auth, _skip_unless_pg
 
+pytestmark = pytest.mark.pg_only
+
 OUTCOMES = ("accepted", "accepted", "accepted", "rejected", "deferred")
 
 

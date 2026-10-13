@@ -13,6 +13,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+pytestmark = pytest.mark.pg_only
+
 
 @pytest.fixture
 def pg_env(seeded_app_both):

@@ -31,7 +31,7 @@ def test_beside_the_continue_button_the_sentence_does_not_ask_them_to_type():
 
 
 def test_a_paused_turn_is_a_wait_not_a_fault():
-    assert _tone([["turn_paused", TURN_PAUSED_MESSAGE]]) == ["warn"]
+    assert _tone([["turn_paused", TURN_PAUSED_MESSAGE]]) == ["info"]
 
 
 def test_the_chat_offers_continue_for_a_paused_turn():
@@ -44,7 +44,7 @@ def test_the_chat_offers_continue_for_a_paused_turn():
 def test_a_reloaded_paused_turn_keeps_its_own_notice_under_the_answer():
     js = CHAT_JS.read_text()
     start = js.index('if (m.role === "assistant" && _isInterruptedRow(m)) {')
-    body = js[start : js.index("nodes.push(note);", start)]
+    body = js[start : js.index("nodes.push(_historyNoteNode(text));", start)]
     assert '_interruptedReason(m) === "turn_paused"' in body
     assert 'chatErrorCopy("", "turn_paused")' in body
 

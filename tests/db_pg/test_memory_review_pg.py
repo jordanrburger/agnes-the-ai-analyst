@@ -318,6 +318,7 @@ def test_an_unknown_policy_decision_is_refused(store):
     [
         ({"statement": "   "}, "empty_statement"),
         ({"audience": "everyone"}, "invalid_audience"),
+        ({"audience": "group:Finance"}, "invalid_audience"),
         ({"domain_ids": ["md_missing"]}, "unknown_domain"),
     ],
 )

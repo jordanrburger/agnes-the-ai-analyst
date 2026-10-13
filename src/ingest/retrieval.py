@@ -7,8 +7,9 @@ cosine similarity, fuse the two, and return the top-k with citations.
 Brute-force keeps the door open for an indexed strategy (DuckDB
 ``vss``/HNSW) later behind this same ``search`` interface.
 
-RBAC is the caller's responsibility: pass only ``corpus_ids`` the caller may
-access. Empty ``corpus_ids`` → empty result (fail-closed) — never "search all".
+RBAC is carried by the ``ReadScope`` the caller passes: collections and the
+SharePoint rule are applied inside every candidate query. A scope reaching no
+collection → empty result (fail-closed) — never "search all".
 
 Scale bounds (P0 OOM fix 2026-09 × #2151)
 ------------------------------------------
@@ -82,10 +83,13 @@ import math
 import re
 from collections import Counter
 from contextvars import ContextVar
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.ingest.embeddings import embed_query, embedding_capability
 from src.repositories import corpus_chunks_repo, corpus_files_repo
+
+if TYPE_CHECKING:
+    from src.sharepoint_access.scope import ReadScope
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
@@ -742,8 +746,13 @@ def _lexical_shortlist_ids(chunks: list[dict[str, Any]], query: str, *, limit: i
     return {chunks[i].get("id") for i in ranked[:limit]}
 
 
+def reaches_collections(scope: ReadScope) -> bool:
+    readable = scope.accessible_collection_ids
+    return readable is None or bool(readable)
+
+
 def _search_with_meta(
-    corpus_ids: list[str],
+    scope: ReadScope,
     query: str,
     *,
     k: int = 10,
@@ -754,7 +763,8 @@ def _search_with_meta(
 
     Returns ``{"results": [...], "truncated": bool, "cap": int | None,
     "truncated_source": "body" | "filename" | "both" | None}``.
-    Fail-closed: empty ``corpus_ids`` or blank query → empty result.
+    Fail-closed: a blank query → empty result; a scope reaching no collection
+    finds no candidate.
 
     ``path_prefix`` narrows candidate selection to files under one folder —
     BOTH the body and the filename path, since a scoped search that let a
@@ -813,7 +823,7 @@ def _search_with_meta(
     file's NAME rather than its body, so "what is in quarterly-report.md?"
     still finds a file whose body shares no words with the question.
     """
-    if not corpus_ids or not (query or "").strip():
+    if not reaches_collections(scope) or not (query or "").strip():
         return {"results": [], "truncated": False, "cap": None, "truncated_source": None}
 
     chunks_repo = corpus_chunks_repo()
@@ -824,7 +834,7 @@ def _search_with_meta(
     # second ceiling on the same candidate set, so the SQL LIMIT is the
     # smaller of the two. With the defaults the second never binds.
     cap = min(_max_candidate_chunks(), _search_max_chunks())
-    body_chunks = chunks_repo.search_candidates(corpus_ids, query, limit=cap, path_prefix=path_prefix)
+    body_chunks = chunks_repo.search_candidates(scope, query, limit=cap, path_prefix=path_prefix)
     body_capped = len(body_chunks) >= cap
 
     # Filename-match candidates, kept SEPARATE from `body_chunks` (see the
@@ -834,7 +844,7 @@ def _search_with_meta(
     # cannot possibly trigger the fallback (bare stopwords/extensions)
     # doesn't pay for the extra bounded query.
     terms = list(_content_terms(query))[:_MAX_FILENAME_TERMS]
-    name_chunks = chunks_repo.search_by_filename(corpus_ids, terms, limit=cap, path_prefix=path_prefix) if terms else []
+    name_chunks = chunks_repo.search_by_filename(scope, terms, limit=cap, path_prefix=path_prefix) if terms else []
     name_capped = len(name_chunks) >= cap
     truncated = body_capped or name_capped
     # WHICH path filled the cap, because the two mean opposite things to a
@@ -860,7 +870,7 @@ def _search_with_meta(
         # ordinary search — see this class's docstring.
         return SearchQueryTooBroad(
             cap=cap,
-            chunk_count=chunks_repo.count_for_corpora(corpus_ids),
+            chunk_count=chunks_repo.count_for_corpora(scope),
             reason=reason,
         )
 
@@ -882,7 +892,7 @@ def _search_with_meta(
     q_vec = embed_query(query)  # None when the extra is absent or the encode failed
     if q_vec is not None and body_chunks:
         shortlist_ids = _lexical_shortlist_ids(body_chunks, query, limit=_VECTOR_SHORTLIST_SIZE)
-        embeddings = chunks_repo.list_embeddings_for_ids(list(shortlist_ids))
+        embeddings = chunks_repo.list_embeddings_for_ids(scope, list(shortlist_ids))
         body_chunks = [
             dict(ch, embedding=embeddings.get(ch.get("id"))) for ch in body_chunks if ch.get("id") in shortlist_ids
         ]
@@ -976,7 +986,7 @@ def _search_with_meta(
 
 
 def search_with_meta(
-    corpus_ids: list[str],
+    scope: ReadScope,
     query: str,
     *,
     k: int = 10,
@@ -984,21 +994,21 @@ def search_with_meta(
 ) -> dict[str, Any]:
     reset = _TOKEN_MEMO.set({})
     try:
-        return _search_with_meta(corpus_ids, query, k=k, path_prefix=path_prefix)
+        return _search_with_meta(scope, query, k=k, path_prefix=path_prefix)
     finally:
         _TOKEN_MEMO.reset(reset)
 
 
 def search(
-    corpus_ids: list[str],
+    scope: ReadScope,
     query: str,
     *,
     k: int = 10,
     path_prefix: str | None = None,
 ) -> SearchResults:
-    """Return up to ``k`` ranked chunks from the given corpora, with citations.
+    """Return up to ``k`` ranked chunks the scope can read, with citations.
 
-    Fail-closed: empty ``corpus_ids`` or blank query → ``[]``. Thin wrapper
+    Fail-closed: a blank query → ``[]``. Thin wrapper
     over :func:`search_with_meta` — kept for the many existing callers
     (``src.search.unified``, the offline ``src.search.local`` reader's
     sibling, ``scripts/bench_retrieval.py``, and most of this module's own
@@ -1010,5 +1020,5 @@ def search(
     calls :func:`search_with_meta` directly. Propagates
     :class:`SearchQueryTooBroad` exactly like ``search_with_meta``.
     """
-    meta = search_with_meta(corpus_ids, query, k=k, path_prefix=path_prefix)
+    meta = search_with_meta(scope, query, k=k, path_prefix=path_prefix)
     return SearchResults(meta["results"], capped=bool(meta["truncated"]))

@@ -1,2 +1,0 @@
-### Fixed
-- **A tool call the engine resolved on its own no longer shows as "denied by you".** On the embedded engine provider, when a tool that was waiting for approval ended with an engine-side error — its own approval window expired, or the server restarted mid-turn and the call failed — the approval card was retired with a `deny` decision, so the tool row read "denied by you" on reload although nobody had answered. The resolution now carries `cancelled` with the reason, the same way an unanswered question is retired, and the tool row keeps only the recorded error.

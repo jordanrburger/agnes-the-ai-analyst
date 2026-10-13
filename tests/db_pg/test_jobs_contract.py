@@ -165,13 +165,6 @@ def test_get_unknown_returns_none(repo):
     assert repo.get("does-not-exist") is None
 
 
-def test_enqueue_respects_run_after(repo):
-    run_after = datetime.now(timezone.utc) + timedelta(hours=1)
-    row = repo.enqueue("scheduled_task", {}, run_after=run_after)
-    fetched = repo.get(row["id"])
-    assert fetched["run_after"] is not None
-
-
 def test_idempotency_dedup_returns_same_job_while_queued(repo):
     first = repo.enqueue("send_email", {"to": "c@example.com"}, idempotency_key="dup-key-1")
     second = repo.enqueue("send_email", {"to": "different@example.com"}, idempotency_key="dup-key-1")

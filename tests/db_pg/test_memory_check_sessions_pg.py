@@ -272,7 +272,7 @@ def test_only_an_everyone_audience_is_checkable():
     from src.corporate_memory.check_sessions import check_audience
 
     granted = frozenset({"md_company"})
-    assert check_audience({"audience": "group:Finance"}, domain_ids=granted) is None
+    assert check_audience({"audience": "group:g_finance"}, domain_ids=granted) is None
     everyone = check_audience({"audience": "all"}, domain_ids=granted)
     assert everyone.groups == frozenset() and everyone.domain_ids == granted and not everyone.restricted
 

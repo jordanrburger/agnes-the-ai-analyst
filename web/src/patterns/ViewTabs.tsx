@@ -187,12 +187,12 @@ function ViewTabsBody({
   )
   const open = (view: ViewTab) => {
     if (onSelect) onSelect(view.id, 'view')
-    else if (router) router.history.push(view.href)
+    else if (router) void router.navigate({ href: view.href, resetScroll: false })
     else window.location.assign(view.href)
   }
   const openPlace = (place: ViewPlace) => {
     if (onSelect) onSelect(place.id, 'place')
-    else if (router) router.history.push(place.href)
+    else if (router) void router.navigate({ href: place.href, resetScroll: false })
     else window.location.assign(place.href)
   }
   const tabOpener = (view: ViewTab) => (onSelect ? () => onSelect(view.id, 'view') : undefined)

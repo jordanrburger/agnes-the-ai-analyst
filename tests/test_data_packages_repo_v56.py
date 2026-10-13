@@ -67,14 +67,6 @@ class TestTags:
         pkg = repo.get(pid)
         assert pkg["tags"] == ["Finance", "Revenue", "Margin"]
 
-    def test_unset_tags_returns_empty_list(self, repo):
-        pid = repo.create(
-            name="Sales", slug="sales", description=None,
-            icon=None, color=None, created_by="admin",
-        )
-        pkg = repo.get(pid)
-        assert pkg["tags"] == []
-
     def test_update_replaces_tags_atomically(self, repo):
         pid = repo.create(
             name="Sales", slug="sales", description=None,

@@ -55,7 +55,7 @@ from src.access_policy import (
 )
 from src.access_policy_udf import POLICY_UDF_NAMES
 from src.audit_helpers import client_kind_from_user, log_safe
-from src.db import discard_local_views_snapshot, get_analytics_db_readonly, local_view_names
+from src.db import attach_remote_catalogs, discard_local_views_snapshot, get_analytics_db_readonly, local_view_names
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
 from src.orchestrator_security import escape_sql_string_literal
@@ -69,6 +69,7 @@ from src.remote_engines import (
     mask_backticks,
     name_reference_re,
     qualified_path_re,
+    referenced_remote_rows,
     rewrite_bare_names,
 )
 from src.remote_query import _strip_leading_sql_comments
@@ -194,6 +195,7 @@ _BQ_REWRITE_PARSE_ERROR_PATTERNS = (
     "Syntax error: ",
     "syntax error: ",
 )
+_REMOTE_ALIAS_RE = re.compile(r"(?<![\w.])(bq|sf|dbx|kbc)\s*\.")
 
 
 def _looks_like_bq_rewrite_parse_error(exc: BaseException) -> bool:
@@ -2114,7 +2116,7 @@ def run_catalog_query(
     _t0 = time.monotonic()
     allowed = get_accessible_tables(user, conn)
     try:
-        analytics = get_analytics_db_readonly()
+        analytics = get_analytics_db_readonly(attach_remote=False)
     except Exception:
         if not find_internal_refs(sql):
             raise
@@ -2428,99 +2430,53 @@ def run_catalog_query(
                     columns, rows, truncated = _arrow_table_to_rows(table, request.limit)
                     _executed_engine = "bigquery"
                 else:
+                    table = None
                     if did_rewrite:
                         _assert_service_bigquery_statement(user, _inner_sql)
-                        # Memory-safety: ``bigquery_query()`` materialises the entire
-                        # BQ result into DuckDB before fetchmany sees it (vs the
-                        # ATTACH-catalog Storage Read API path, which streams rows
-                        # lazily). Wrap the rewritten SQL in an outer ``LIMIT N+1``
-                        # so a `SELECT *` against a billion-row remote table doesn't
-                        # buffer the full table into the worker process — the cap
-                        # is pushed into the BQ job itself. Aliased subquery so the
-                        # outer LIMIT applies to the final rewritten result.
-                        execution_sql = f"SELECT * FROM ({terminate_subquery_body(execution_sql)}) AS _bqq_outer LIMIT {int(request.limit) + 1}"
-                        # BigQuery composes and runs the inner statement here
-                        # (DuckDB only relays it), so this is BQ dialect —
-                        # unless the fallback below undoes it.
                         _executed_engine = "bigquery"
-                        logger.info(
-                            "query_rewrite_to_bigquery_query: user_id=%s — wrapped "
-                            "SQL in bigquery_query() with outer LIMIT for BQ "
-                            "predicate pushdown",
-                            user_id,
-                        )
+                        try:
+                            table, _bq_job_info = _run_service_pushdown(
+                                _inner_sql,
+                                user,
+                                dry_run_set=dry_run_set,
+                                outer_limit=request.limit + 1,
+                                timeout_s=_remaining_deadline(timeout_s, _t0),
+                            )
+                        except BqAccessError as exc:
+                            local_gate.enforce()
+                            logger.warning(
+                                "query_rewrite_fallback: user_id=%s — BigQuery rejected the "
+                                "pushed-down statement (%s); retrying via ATTACH-catalog path",
+                                user_id,
+                                exc.kind,
+                            )
+                            _executed_engine = "duckdb"
                     else:
                         local_gate.enforce()
                         _assert_service_bigquery_rows(user, _bigquery_rows_in(_bq_referenced))
-                        # Non-push-down (plain ATTACH-catalog) path: run the
-                        # access-policy-rewritten SQL instead of the raw analyst SQL.
-                        # Byte-identical to request.sql — so this branch is a no-op
-                        # change — unless a table this query touches is policied
-                        # (rewrite_sql's inert-until-attached guarantee).
-                        execution_sql = policy_rewritten_sql
                         logger.debug(
                             "query_rewrite_skipped: user_id=%s — running original SQL via ATTACH-catalog path",
                             user_id,
                         )
-
-                    # Open in read-only mode for extra safety. If the rewritten
-                    # path errors (e.g. user SQL contained DuckDB-only syntax —
-                    # ``::INT`` casts, ``STRPTIME``, COALESCE arity differences —
-                    # that survives identifier rewrite but BQ refuses), fall back
-                    # to the original SQL via the legacy ATTACH-catalog path so
-                    # the request still succeeds (slower, but correct). Same
-                    # safety contract as the dry-run fallback in
-                    # ``_bq_quota_and_cap_guard``. Bind ``policy_params`` (DuckDB
-                    # named params) whenever the executed SQL carries a policy's
-                    # ``$name`` markers — never string-interpolated (§6.2). This
-                    # branch is reachable ONLY when NOT (did_rewrite and
-                    # policied_table_ids) — i.e. either no table this query
-                    # touches is policied, or the policied one isn't BQ-remote —
-                    # so a retry on ``policy_rewritten_sql`` below never
-                    # re-exposes the unfiltered original (§7.4).
-                    if policied_table_ids:
-                        # Read-path guard (§17): fail closed if a policy's output
-                        # has duplicate column names (a masking policy that
-                        # re-derives a column `*` still emits leaks the plaintext
-                        # copy). Checks the policy body itself — the outer SELECT
-                        # here would dedup the names and hide it.
-                        assert_policied_reads_unique(analytics, policied_table_ids, user)
-                    try:
+                    if table is not None:
+                        columns, rows, truncated = _arrow_table_to_rows(table, request.limit)
+                    else:
+                        if policied_table_ids:
+                            assert_policied_reads_unique(analytics, policied_table_ids, user)
+                        if (
+                            dry_run_set
+                            or _REMOTE_ALIAS_RE.search(sql_lower)
+                            or referenced_remote_rows(request.sql, sql_lower)
+                            or _names_attach_only_remote_row(sql_lower)
+                        ):
+                            attach_remote_catalogs(analytics)
                         if policy_params:
-                            result = analytics.execute(execution_sql, policy_params).fetchmany(request.limit + 1)
+                            result = analytics.execute(policy_rewritten_sql, policy_params).fetchmany(request.limit + 1)
                         else:
-                            result = analytics.execute(execution_sql).fetchmany(request.limit + 1)
-                    except Exception as exc:
-                        if did_rewrite and _looks_like_bq_rewrite_parse_error(exc):
-                            local_gate.enforce()
-                            logger.warning(
-                                "query_rewrite_fallback: user_id=%s — bigquery_query() "
-                                "rewrite rejected by BQ (%s); retrying via "
-                                "ATTACH-catalog path",
-                                user_id,
-                                type(exc).__name__,
-                            )
-                            # Retry on the policy-rewritten SQL, not the raw
-                            # request.sql — this fallback re-enters the ATTACH-catalog
-                            # path (same as the did_rewrite=False branch above), so
-                            # it must stay policy-filtered too.
-                            #
-                            # DuckDB, not BigQuery, ran what the caller gets
-                            # back: undo the push-down's engine label so a
-                            # downstream dialect verdict describes the rows
-                            # actually returned.
-                            _executed_engine = "duckdb"
-                            if policy_params:
-                                result = analytics.execute(policy_rewritten_sql, policy_params).fetchmany(
-                                    request.limit + 1
-                                )
-                            else:
-                                result = analytics.execute(policy_rewritten_sql).fetchmany(request.limit + 1)
-                        else:
-                            raise
-                    columns = [desc[0] for desc in analytics.description] if analytics.description else []
-                    truncated = len(result) > request.limit
-                    rows = result[: request.limit]
+                            result = analytics.execute(policy_rewritten_sql).fetchmany(request.limit + 1)
+                        columns = [desc[0] for desc in analytics.description] if analytics.description else []
+                        truncated = len(result) > request.limit
+                        rows = result[: request.limit]
 
             # Post-flight: bill the dry-run estimate against the user's daily
             # quota. Do this AFTER execute so a downstream failure (e.g. BQ
@@ -2529,7 +2485,9 @@ def run_catalog_query(
             # release happens after record_bytes completes.
             if dry_run_set:
                 total_bq_bytes = (
-                    _bq_job_info.get("bytes_scanned") if _passthrough is not None else sum(b for _, _, b in dry_run_set)
+                    _bq_job_info.get("bytes_scanned")
+                    if _passthrough is not None or _bq_job_info
+                    else sum(b for _, _, b in dry_run_set)
                 )
                 if total_bq_bytes is None:
                     logger.info(
@@ -2563,10 +2521,12 @@ def run_catalog_query(
         # (an analyst asking "how much did that move?" is better served by the
         # honest available number than by `null`), and the field's per-engine
         # meaning is spelled out in docs/DATA_SOURCES.md.
-        if _passthrough is not None:
+        if _passthrough is not None or _bq_job_info:
             _bytes_scanned = _bq_job_info.get("bytes_scanned")
+            _bytes_scanned_basis = "job"
         else:
             _bytes_scanned = sum(b for _, _, b in _dry_run_set) if _dry_run_set else _dbx_bytes
+            _bytes_scanned_basis = "dry_run" if _bytes_scanned is not None else None
         # Task 11 (§10): policied_table_ids (from the rewrite_sql call above)
         # discloses here as response.row_scope -- None unless this query
         # actually touched a policied table (empty list otherwise, or the
@@ -2577,9 +2537,7 @@ def run_catalog_query(
             row_count=len(serializable_rows),
             truncated=truncated,
             bytes_scanned=_bytes_scanned,
-            bytes_scanned_basis=(
-                "job" if _passthrough is not None else ("dry_run" if _bytes_scanned is not None else None)
-            ),
+            bytes_scanned_basis=_bytes_scanned_basis,
             row_scope=row_scope_payload(policied_table_ids),
         )
         # Soft-enforce semantic check (consumption loop): the statement ran
@@ -2627,6 +2585,7 @@ def run_catalog_query(
         }
         if _passthrough is not None:
             _audit_params["credential"] = "delegated"
+        if _bq_job_info:
             _audit_params["bq_job_id"] = _bq_job_info.get("bq_job_id")
             _audit_params["bytes_billed"] = _bq_job_info.get("bytes_billed")
         try:
@@ -5393,6 +5352,78 @@ def _passthrough_bq_failure(exc: BaseException, bq, dry_run_set: list, max_bytes
     return None
 
 
+def _scan_cap_suggestion(view_targets: list[str]) -> str:
+    if view_targets:
+        return (
+            f"Target(s) {', '.join(view_targets)} are VIEW or "
+            "MATERIALIZED VIEW. BigQuery does not push `LIMIT` "
+            "into the view body — `SELECT * FROM <view> LIMIT 1` "
+            "still runs the full underlying scan. Use "
+            "`agnes snapshot create <id> --select <cols> --where "
+            "<predicate>` to bound the scan, then query the "
+            "snapshot locally."
+        )
+    return (
+        "Use `agnes snapshot create <id> --select <cols> "
+        "--where <predicate> --estimate` to materialize a "
+        "filtered subset, then query the snapshot locally."
+    )
+
+
+def _names_attach_only_remote_row(sql_lower: str) -> bool:
+    for row in table_registry_repo().list_all():
+        if row.get("query_mode") != "remote" or row.get("source_type") in ("bigquery", "databricks"):
+            continue
+        name = str(row.get("name") or "").lower()
+        if name and name_reference_re(name).search(sql_lower):
+            return True
+    return False
+
+
+def _run_service_pushdown(
+    inner_sql: str,
+    user,
+    *,
+    dry_run_set: list,
+    outer_limit: int,
+    timeout_s: float | None,
+):
+    from connectors.bigquery import delegated as _sa_bq
+
+    bq = get_bq_access()
+    cap_bytes = _default_remote_query_cap_bytes()
+    bq_sql = f"SELECT * FROM ({terminate_subquery_body(inner_sql)}) AS _bqq_outer LIMIT {int(outer_limit)}"
+    try:
+        return run_bq_query_to_arrow(
+            bq,
+            bq_sql,
+            labels=job_labels_for(user, "query"),
+            timeout_s=timeout_s,
+            max_bytes_billed=cap_bytes if cap_bytes > 0 else None,
+        )
+    except BqQueryTimeout:
+        raise
+    except BqAccessError as exc:
+        if _sa_bq.is_bytes_billed_limit_exceeded(exc):
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "reason": "remote_scan_too_large",
+                    "scan_bytes": sum(b for _, _, b in dry_run_set) or None,
+                    "limit_bytes": cap_bytes,
+                    "tables": [f"{b}.{t}" for b, t, _ in dry_run_set],
+                    "view_targets": _view_targets_in(dry_run_set),
+                    "suggestion": _scan_cap_suggestion(_view_targets_in(dry_run_set)),
+                },
+            ) from exc
+        if exc.kind == "bq_bad_request" and _looks_like_bq_rewrite_parse_error(exc):
+            raise
+        raise HTTPException(
+            status_code=400 if exc.kind == "bq_bad_request" else 502,
+            detail={"kind": exc.kind, "message": exc.message, **(exc.details or {})},
+        ) from exc
+
+
 def _run_passthrough_select(
     passthrough: _Passthrough,
     sql: str,
@@ -5663,22 +5694,7 @@ def _bq_quota_and_cap_guard(
             if cap_bytes > 0 and total_bytes > cap_bytes:
                 tables = [f"{b}.{t}" for b, t, _ in dry_run_set]
                 view_targets = _view_targets_in(dry_run_set)
-                if view_targets:
-                    suggestion = (
-                        f"Target(s) {', '.join(view_targets)} are VIEW or "
-                        "MATERIALIZED VIEW. BigQuery does not push `LIMIT` "
-                        "into the view body — `SELECT * FROM <view> LIMIT 1` "
-                        "still runs the full underlying scan. Use "
-                        "`agnes snapshot create <id> --select <cols> --where "
-                        "<predicate>` to bound the scan, then query the "
-                        "snapshot locally."
-                    )
-                else:
-                    suggestion = (
-                        "Use `agnes snapshot create <id> --select <cols> "
-                        "--where <predicate> --estimate` to materialize a "
-                        "filtered subset, then query the snapshot locally."
-                    )
+                suggestion = _scan_cap_suggestion(view_targets)
                 raise HTTPException(
                     status_code=400,
                     detail={

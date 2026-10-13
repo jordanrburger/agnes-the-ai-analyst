@@ -300,7 +300,12 @@ class DisplayNameRequest(BaseModel):
     )
 
 
-@router.patch("/display-name", status_code=status.HTTP_200_OK)
+class DisplayNameResponse(BaseModel):
+    status: Literal["ok"]
+    name: str
+
+
+@router.patch("/display-name", status_code=status.HTTP_200_OK, response_model=DisplayNameResponse)
 async def patch_display_name(
     body: DisplayNameRequest,
     user: dict = Depends(get_current_user),
@@ -337,7 +342,12 @@ class ElevationRequest(BaseModel):
     paused: bool
 
 
-@router.post("/elevation")
+class ElevationResponse(BaseModel):
+    status: Literal["ok"]
+    paused: bool
+
+
+@router.post("/elevation", response_model=ElevationResponse)
 async def post_elevation(
     body: ElevationRequest,
     response: Response,
@@ -572,4 +582,184 @@ async def get_my_connections(
         sources=[MyConnectionSource.model_validate(s) for s in sources],
         source_credentials=[MySourceCredential.model_validate(c) for c in source_cards],
         banner=MyConnectBanner(**banner),
+    )
+
+
+class ProfileMembership(BaseModel):
+    id: str
+    name: str
+    display_name: str
+    origin: str
+    source: str | None = None
+    added_at: datetime | str | None = None
+    is_system: bool = False
+    description: str | None = None
+
+
+class ProfileAccount(BaseModel):
+    id: str
+    email: str
+    name: str | None = None
+    active: bool | None = None
+    created_at: datetime | str | None = None
+
+
+class ProfileSessionClaims(BaseModel):
+    sub: str | None = None
+    email: str | None = None
+    typ: str | None = None
+    iat: int | None = None
+    exp: int | None = None
+    jti: str | None = None
+
+
+class ProfileGroupSync(BaseModel):
+    google_sync_count: int = 0
+    last_added_at: str | None = None
+
+
+class ProfileTelegram(BaseModel):
+    linked: bool
+    bot_username: str | None = None
+
+
+class ProfileExternalIdentity(BaseModel):
+    provider_type: str
+    tenant_id: str | None = None
+    subject: str
+    linked_at: datetime | str | None = None
+
+
+class ProfileResponse(BaseModel):
+    account: ProfileAccount
+    memberships: list[ProfileMembership]
+    is_admin: bool
+    elevation_paused: bool
+    voice_enabled: bool
+    preferred_language: str | None = None
+    telegram: ProfileTelegram
+    external_identity: ProfileExternalIdentity | None = None
+    google_group_prefix: str | None = None
+    debug_auth_enabled: bool
+    session_claims: ProfileSessionClaims | None = None
+    token_fingerprint: str | None = None
+    group_sync: ProfileGroupSync
+
+
+def _profile_external_identity(user_id: str) -> ProfileExternalIdentity | None:
+    try:
+        from src.repositories import user_external_identities_repo
+
+        row = user_external_identities_repo().get_by_user_id(user_id)
+    except Exception:
+        return None
+    if row is None:
+        return None
+    return ProfileExternalIdentity(
+        provider_type=row["provider_type"],
+        tenant_id=row.get("tenant_id"),
+        subject=row["subject"],
+        linked_at=row.get("linked_at"),
+    )
+
+
+def _profile_language(user_id: str) -> tuple[bool, str | None]:
+    try:
+        from src.voice.config import voice_config
+
+        enabled = voice_config().enabled
+    except Exception:
+        return False, None
+    if not enabled:
+        return False, None
+    try:
+        from src.repositories import user_preferences_repo
+
+        return True, user_preferences_repo().get_language(str(user_id))
+    except Exception:
+        return True, None
+
+
+def _profile_telegram_linked(user_id: str) -> bool:
+    from src.repositories import notifications_telegram_repo
+
+    try:
+        return bool(notifications_telegram_repo().get_link(user_id))
+    except Exception:
+        return False
+
+
+def _bearer_authenticated(request: Request) -> bool:
+    scheme, _, credentials = request.headers.get("authorization", "").partition(" ")
+    return scheme.lower() == "bearer" and bool(credentials.strip())
+
+
+@router.get("/profile", response_model=ProfileResponse)
+def get_profile(
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The calling user's own profile: account, group memberships, admin mode,
+    notification links, voice language and session diagnostics.
+
+    Self-scoped read backing the `/me/profile` page. The session diagnostics
+    (decoded claims, token fingerprint) describe the browser session cookie,
+    so a PAT caller gets `null` for both.
+    """
+    import os
+
+    from app.api.access import _derive_origin, google_group_display_name
+    from app.api.me_debug import (
+        _decoded_claims,
+        _last_sync_summary,
+        _read_session_token,
+        _token_fingerprint,
+        is_debug_auth_enabled,
+    )
+    from app.auth.access import is_user_admin
+    from app.auth.elevation import elevation_paused
+    from src.repositories import user_group_members_repo
+
+    memberships = []
+    for m in user_group_members_repo().list_groups_with_meta_for_user(user["id"]):
+        origin = _derive_origin(m)
+        memberships.append(
+            ProfileMembership(
+                id=m["id"],
+                name=m["name"],
+                display_name=google_group_display_name(m["name"], origin),
+                origin=origin,
+                source=m.get("source"),
+                added_at=m.get("added_at"),
+                is_system=bool(m.get("is_system")),
+                description=m.get("description"),
+            )
+        )
+    raw_token = None if _bearer_authenticated(request) else _read_session_token(request)
+    claims = _decoded_claims(raw_token)
+    voice_enabled, preferred_language = _profile_language(user["id"])
+    return ProfileResponse(
+        account=ProfileAccount(
+            id=user["id"],
+            email=user["email"],
+            name=user.get("name"),
+            active=user.get("active"),
+            created_at=user.get("created_at"),
+        ),
+        memberships=memberships,
+        is_admin=is_user_admin(user["id"], conn),
+        elevation_paused=elevation_paused(user["id"]),
+        voice_enabled=voice_enabled,
+        preferred_language=preferred_language,
+        telegram=ProfileTelegram(
+            linked=_profile_telegram_linked(user["id"]),
+            bot_username=os.environ.get("TELEGRAM_BOT_USERNAME", "").strip() or None,
+        ),
+        external_identity=_profile_external_identity(user["id"]),
+        google_group_prefix=os.environ.get("AGNES_GOOGLE_GROUP_PREFIX", "").strip() or None,
+        debug_auth_enabled=is_debug_auth_enabled(),
+        session_claims=ProfileSessionClaims.model_validate(claims) if claims else None,
+        token_fingerprint=_token_fingerprint(raw_token),
+        group_sync=ProfileGroupSync(**_last_sync_summary(user["id"])),
     )
