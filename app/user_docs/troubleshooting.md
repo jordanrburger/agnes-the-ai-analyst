@@ -208,9 +208,11 @@ no sign-in, so anyone who has it can download the file in that time. An
 instance with no public https address set takes files up to 3.5 MB only.
 When support replies, you also get a notification in your [Inbox](/inbox) that
 opens the report.
-You also get one when support resolves your report, waits for your answer or
-closes it to replies. A reply that comes with one of those changes is one
-notification, named after the change, and reopening a report sends none.
+If your instance sends reports to a support team, you also get one when that
+team resolves your report, waits for your answer or closes it to replies. A
+reply that comes with one of those changes is one notification, named after
+the change, and reopening a report sends none. A report an admin of
+{{ brand }} resolves without a support team sends no notification.
 Once support closes a report for good, the report is marked **Replies
 closed** and takes no more comments: report a new problem instead, with
 **Report a new problem** on that report or the **Report a problem** button.
