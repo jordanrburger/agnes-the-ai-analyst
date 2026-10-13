@@ -13058,6 +13058,87 @@ export interface paths {
         patch: operations["update_artifact_settings_api_artifacts__artifact_id__patch"];
         trace?: never;
     };
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Action Run Status
+         * @description One action run: its status, external link and, for the reader who confirmed it, the frozen task.
+         */
+        get: operations["action_run_status_api_artifacts__artifact_id__action_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Action
+         * @description Confirm a prepared action: reserves the run once and starts the pinned agent's session. A repeated confirm
+         *     returns the same run.
+         */
+        post: operations["confirm_action_api_artifacts__artifact_id__action_runs__run_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Actions
+         * @description The actions the artifact's head version declares: id, label and the input aliases each needs.
+         */
+        get: operations["list_actions_api_artifacts__artifact_id__actions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare Action
+         * @description Resolve the action's inputs from your own server-held results and show the exact task; nothing runs yet.
+         */
+        post: operations["prepare_action_api_artifacts__artifact_id__actions__action_id__prepare_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}/code-review": {
         parameters: {
             query?: never;
@@ -30367,6 +30448,69 @@ export interface components {
                 [key: string]: string[];
             };
         };
+        /** ActionDeclaration */
+        ActionDeclaration: {
+            /** Id */
+            id: string;
+            /** Inputs */
+            inputs: {
+                [key: string]: string;
+            };
+            /** Label */
+            label: string;
+        };
+        /** ActionRun */
+        ActionRun: {
+            /** Action Id */
+            action_id: string;
+            /** Agent */
+            agent?: {
+                [key: string]: unknown;
+            } | null;
+            /** Artifact Id */
+            artifact_id: string;
+            /** Confirmed At */
+            confirmed_at?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** External Link */
+            external_link?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Inputs */
+            inputs?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Mine */
+            mine: boolean;
+            /** Payload Hash */
+            payload_hash?: string | null;
+            /** Payload Withheld */
+            payload_withheld?: boolean | null;
+            /** Prepared Expires At */
+            prepared_expires_at?: string | null;
+            /** Scope */
+            scope: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** Status */
+            status: string;
+            /** Task */
+            task?: string | null;
+            /** Version */
+            version: number;
+        };
+        /** ActionsList */
+        ActionsList: {
+            /** Actions */
+            actions: components["schemas"]["ActionDeclaration"][];
+            /** Version */
+            version?: number | null;
+        };
         /** ActivityCount */
         ActivityCount: {
             /** Count */
@@ -32114,6 +32258,13 @@ export interface components {
         };
         /** ArtifactCreate */
         ArtifactCreate: {
+            /**
+             * Actions
+             * @description Report actions for this first version: a list of {id, label, agent_id, task, inputs} (needs the report_actions switch).
+             */
+            actions?: {
+                [key: string]: unknown;
+            }[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -33227,6 +33378,12 @@ export interface components {
          * @description One ``artifact_versions`` row.
          */
         ArtifactVersion: {
+            /** Actions */
+            actions?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Actions Hash */
+            actions_hash?: string | null;
             /** Artifact Id */
             artifact_id?: string | null;
             /** Author Agent Id */
@@ -33305,6 +33462,12 @@ export interface components {
          * @description ``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs.
          */
         ArtifactVersionPublished: {
+            /** Actions */
+            actions?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Actions Hash */
+            actions_hash?: string | null;
             /** Artifact Id */
             artifact_id?: string | null;
             /** Author Agent Id */
@@ -34302,6 +34465,8 @@ export interface components {
             columns: components["schemas"]["CatalogTableColumn"][];
             /** Description */
             description?: string | null;
+            /** Display Name */
+            display_name?: string | null;
             /**
              * Gotchas
              * @default []
@@ -35316,6 +35481,23 @@ export interface components {
             /** Keboola Url */
             keboola_url?: string | null;
         };
+        /** ConfirmBody */
+        ConfirmBody: {
+            /**
+             * Payload Hash
+             * @description The payload_hash the preview returned, exactly.
+             */
+            payload_hash: string;
+        };
+        /** ConfirmOut */
+        ConfirmOut: {
+            run: components["schemas"]["ActionRun"];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "started" | "already_started";
+        };
         /** ConfirmScopeBody */
         ConfirmScopeBody: {
             /**
@@ -35796,6 +35978,12 @@ export interface components {
         };
         /** CreateAgentRequest */
         CreateAgentRequest: {
+            /** Action Policy */
+            action_policy?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            } | null;
             /** Connections */
             connections?: string[] | null;
             /** Description */
@@ -44328,6 +44516,25 @@ export interface components {
             /** Label */
             label: string;
         };
+        /** PrepareBody */
+        PrepareBody: {
+            /**
+             * Results
+             * @description Input alias to the id of a result you are looking at in the report; omitted aliases use the report's current numbers for that query.
+             */
+            results?: {
+                [key: string]: string;
+            };
+        };
+        /** PrepareOut */
+        PrepareOut: {
+            run: components["schemas"]["ActionRun"];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "prepared" | "already_started";
+        };
         /**
          * PreviewAgentRequest
          * @description The draft template to try out. Body only — a template carries no data
@@ -49598,6 +49805,12 @@ export interface components {
         };
         /** UpdateAgentRequest */
         UpdateAgentRequest: {
+            /** Action Policy */
+            action_policy?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            } | null;
             /** Connections */
             connections?: string[] | null;
             /** Connections Mode */
@@ -50236,6 +50449,13 @@ export interface components {
         };
         /** VersionSubmit */
         VersionSubmit: {
+            /**
+             * Actions
+             * @description Report actions for this version: a list of {id, label, agent_id, task, inputs}, where task holds {alias} placeholders and inputs maps each alias to a query name of this version (needs the report_actions switch). Omitted or null keeps the base version's actions; [] removes them.
+             */
+            actions?: {
+                [key: string]: unknown;
+            }[] | null;
             /** Base Version */
             base_version: number;
             /**
@@ -76024,6 +76244,200 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    action_run_status_api_artifacts__artifact_id__action_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionRun"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_action_api_artifacts__artifact_id__action_runs__run_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfirmOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_actions_api_artifacts__artifact_id__actions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionsList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prepare_action_api_artifacts__artifact_id__actions__action_id__prepare_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrepareBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrepareOut"];
                 };
             };
             /** @description Not authenticated */

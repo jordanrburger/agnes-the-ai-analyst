@@ -781,7 +781,7 @@
     "tests/test_chat_artifact_dock_template.py": 1,
     "tests/test_chat_artifact_dock_wiring_js.py": 13,
     "tests/test_chat_artifact_harvest.py": 1,
-    "tests/test_chat_artifact_no_allow_for_session.py": 3,
+    "tests/test_chat_artifact_no_allow_for_session.py": 2,
     "tests/test_chat_artifact_picker_js.py": 5,
     "tests/test_chat_artifact_subject_line.py": 10,
     "tests/test_chat_cache_token_accounting.py": 1,

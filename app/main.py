@@ -670,6 +670,7 @@ from app.api.query_hybrid import router as query_hybrid_router
 from app.api.artifacts import router as artifacts_router
 from app.api.artifacts_access_requests import router as artifacts_access_requests_router
 from app.api.artifact_comments import router as artifact_comments_router
+from app.api.artifact_actions import router as artifact_actions_router
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifact_starters import router as artifact_starters_router
@@ -1772,6 +1773,9 @@ async def lifespan(app):
                         # restart. The seeded password must still be changed.
                         repo.update(id=user_id, password_hash=password_hash, must_change_password=True)
                         logger.info("Set password on existing seed admin: %s", seed_email)
+                from app.auth.provisioning import ensure_default_agent
+
+                ensure_default_agent(user_id)
                 # Make sure the seed admin is actually in the Admin group — this
                 # is what gives them admin access in v12. Idempotent. Look the
                 # group up through the factory so we get the ACTIVE backend's id
@@ -3537,6 +3541,7 @@ def create_app() -> FastAPI:
     app.include_router(artifacts_router)
     app.include_router(artifact_comments_router)
     app.include_router(artifact_decisions_router)
+    app.include_router(artifact_actions_router)
     app.include_router(artifact_watches_router)
     app.include_router(artifact_starters_router)
     app.include_router(design_systems_router)

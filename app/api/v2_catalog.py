@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, Request
 from app.api.v2_cache import TTLCache
 from app.auth.dependencies import _get_db, get_current_user
 from src.audit_helpers import client_kind_from_user, identity_for_audit
+from src.registry_view_name import display_name_for_registry_row
 from src.rbac import get_accessible_tables
 from src.repositories import (
     audit_repo,
@@ -466,6 +467,7 @@ def build_catalog(conn: duckdb.DuckDBPyConnection, user: dict, surface: str = "c
             {
                 "id": r["id"],
                 "name": r.get("name") or r["id"],
+                "display_name": display_name_for_registry_row(r),
                 "description": r.get("description") or "",
                 "source_type": r.get("source_type") or "",
                 "query_mode": r.get("query_mode") or "local",

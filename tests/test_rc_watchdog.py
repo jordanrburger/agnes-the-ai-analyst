@@ -169,11 +169,12 @@ def test_a_freeze_that_never_started_the_cut_is_described():
 
 
 class FakeGitHub:
-    def __init__(self, runs_by_workflow, jobs_by_run, errors=None, annotations=None):
+    def __init__(self, runs_by_workflow, jobs_by_run, errors=None, annotations=None, logs=None):
         self.runs_by_workflow = runs_by_workflow
         self.jobs_by_run = jobs_by_run
         self.errors = errors or {}
         self.annotations = annotations or {}
+        self.logs = logs or {}
 
     def workflow_runs(self, repo, workflow, since):
         if workflow in self.errors:
@@ -185,6 +186,12 @@ class FakeGitHub:
 
     def job_annotations(self, repo, job_id):
         answer = self.annotations.get(job_id, [])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def job_log(self, repo, job_id):
+        answer = self.logs.get(job_id, "")
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -446,7 +453,7 @@ def _gate_skip_jobs():
     ]
 
 
-def _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs, annotations=None, error_chars="500"):
+def _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs, annotations=None, error_chars="500", logs=None):
     agnes = FakeGitHub(
         {
             "rc-baseline.yml": [_run(1, "2026-10-05T20:07:00Z", event="schedule")],
@@ -460,6 +467,7 @@ def _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs, annotations=None, er
             **freeze_jobs,
         },
         annotations=annotations,
+        logs=logs,
     )
     monkeypatch.setenv("AGNES_TOKEN", "a")
     monkeypatch.setenv("FLEET_TOKEN", "f")
@@ -510,15 +518,36 @@ def test_last_nights_five_refused_dispatches_are_named_with_their_cause_not_the_
     assert f"{AGNES_RUNS}/37391375469" in blob
 
 
-def test_an_unreadable_annotation_says_why_the_error_text_is_missing(tmp_path, monkeypatch):
+def test_annotations_a_token_may_not_read_give_way_to_the_job_log(tmp_path, monkeypatch):
     refused = runs.GitHubError(403, "/check-runs")
     annotations = {_job_id(run_id): refused for run_id, _ in FAILED_FREEZES}
-    text, _ = _watch(tmp_path, monkeypatch, *_last_night(annotations))
-    assert (
-        f"- rc-freeze: no candidate reached fleet: failed {FREEZE_AT}: "
-        "(the error text could not be read: GitHub answered 403 for /check-runs) "
-        f"(5 runs in the window, latest: {AGNES_RUNS}/37391375469)\n"
-    ) in text
+    log = (
+        '\ufeff2026-10-12T22:45:01.8609886Z [36;1m  echo "::error::not this script line"[0m\n'
+        f"2026-10-12T22:45:02.2611123Z ##[error]{REFUSED}\n"
+        "2026-10-12T22:45:02.2619487Z ##[error]Process completed with exit code 1.\n"
+    )
+    logs = {_job_id(run_id): log for run_id, _ in FAILED_FREEZES}
+    text, _ = _watch(tmp_path, monkeypatch, *_last_night(annotations), logs=logs)
+    freeze_line = next(line for line in text.splitlines() if line.startswith("- rc-freeze"))
+    assert REFUSED in freeze_line
+    assert "not this script line" not in text
+    assert "could not be read" not in text
+
+
+@pytest.mark.parametrize(
+    ("log", "reason"),
+    [
+        (runs.GitHubError(410, "/logs"), "GitHub answered 410 for /logs"),
+        ("2026-10-12T22:45:02Z only output\n", "holds no ##[error] line"),
+    ],
+)
+def test_an_unreadable_error_text_says_why_it_is_missing(tmp_path, monkeypatch, log, reason):
+    annotations = {_job_id(run_id): runs.GitHubError(403, "/check-runs") for run_id, _ in FAILED_FREEZES}
+    logs = {_job_id(run_id): log for run_id, _ in FAILED_FREEZES}
+    text, _ = _watch(tmp_path, monkeypatch, *_last_night(annotations), logs=logs)
+    freeze_line = next(line for line in text.splitlines() if line.startswith("- rc-freeze"))
+    assert "could not be read" in freeze_line
+    assert reason in freeze_line
 
 
 def test_the_quoted_error_is_cut_to_the_configured_length(tmp_path, monkeypatch):

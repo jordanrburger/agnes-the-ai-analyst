@@ -47,6 +47,7 @@ from src.object_store import object_store
 from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
+    agent_action_policy_repo,
     agent_artifacts_repo,
     agent_connection_sign_ins_repo,
     agent_credentials_repo,
@@ -158,6 +159,7 @@ class CreateAgentRequest(BaseModel):
     #: `app.api.agents_builder_shared._template_prefill`).
     template_entity_id: str | None = None
     sign_in_modes: dict[str, str] | None = None
+    action_policy: dict[str, dict[str, Any]] | None = None
 
 
 class UpdateAgentRequest(BaseModel):
@@ -175,6 +177,7 @@ class UpdateAgentRequest(BaseModel):
     memory_mode: str | None = None
     memory_write_mode: str | None = None
     sign_in_modes: dict[str, str] | None = None
+    action_policy: dict[str, dict[str, Any]] | None = None
     # --- Builder-shape projections (Task C1.1), see CreateAgentRequest.
     instructions: str | None = None
     role: str | None = None
@@ -389,6 +392,7 @@ def _serialize(
     auth: AuthContext | None = None,
     schedule_counts: dict[str, int] | None = None,
     sign_in_modes: dict[str, dict[str, str]] | None = None,
+    action_policies: dict[str, dict[str, dict[str, Any]]] | None = None,
     shared_via: dict[str, dict[str, Any]] | None = None,
     voice_enabled_ids: set[str] | None = None,
     with_toolset: bool = True,
@@ -430,6 +434,8 @@ def _serialize(
         out["voice_enabled"] = _voice_enabled(str(out.get("id") or ""))
     modes_by_agent = sign_in_modes if sign_in_modes is not None else _sign_in_modes_by_agent([out["id"]])
     out["sign_in_modes"] = modes_by_agent.get(out["id"], {})
+    policies_by_agent = action_policies if action_policies is not None else _action_policies_by_agent([out["id"]])
+    out["action_policy"] = policies_by_agent.get(out["id"], {})
     # The card's "· N schedules". The list endpoint hands in one batched
     # count for the whole page (`schedule_counts`); a single-row read counts
     # its one agent, so a card re-rendered from `GET /agents/{id}` after a
@@ -556,6 +562,7 @@ def _serialize(
         out["plugins"] = []
         out["connections"] = []
         out["attachments_withheld"] = True
+        out["action_policy"] = {}
         # Sign-in modes say whose login a connection uses — the one thing a
         # recipient must not be misled about — so keep the modes for the
         # connections they can see and drop only the ones they can't.
@@ -640,6 +647,60 @@ def _sign_in_modes_by_agent(agent_ids: list[str]) -> dict[str, dict[str, str]]:
         return agent_connection_sign_ins_repo().modes_for_agents(agent_ids)
     except RequiresPostgresBackend:
         return {}
+
+
+def _action_policies_by_agent(agent_ids: list[str]) -> dict[str, dict[str, dict[str, Any]]]:
+    try:
+        return agent_action_policy_repo().policies_for_agents(agent_ids)
+    except RequiresPostgresBackend:
+        return {}
+
+
+def _validated_action_policy(
+    requested: dict[str, Any] | None, *, is_default: bool = False, warnings: list[str] | None = None
+) -> dict[str, Any] | None:
+    if requested is None:
+        return None
+    from src.agent_action_policy import InvalidActionPolicy, validate_policy
+
+    try:
+        policy = validate_policy(requested)
+    except InvalidActionPolicy as exc:
+        raise _err(400, "invalid_action_policy", str(exc)) from exc
+    if not policy:
+        return {}
+    if not use_pg():
+        raise RequiresPostgresBackend("agent action policies")
+    if is_default:
+        raise _err(400, "action_policy_on_default_agent", "the default agent cannot have an action policy")
+    from src.repositories import tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    unknown = []
+    tools = {}
+    for tool_id in policy:
+        tool = tool_registry_repo().get(tool_id)
+        if tool is None or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
+            unknown.append(tool_id)
+        else:
+            tools[tool_id] = tool
+    if unknown:
+        raise _err(400, "unknown_action_tool", f"not an enabled passthrough tool: {sorted(unknown)}")
+    for tool_id, constraints in policy.items():
+        schema = tools[tool_id].get("input_schema")
+        properties = schema.get("properties") if isinstance(schema, dict) else None
+        if not isinstance(properties, dict):
+            if constraints and warnings is not None:
+                warnings.append(f"{tool_id}: the tool publishes no argument schema, so its constraints were not checked")
+            continue
+        bad = sorted(set(constraints) - set(properties))
+        if bad:
+            raise _err(
+                422,
+                "unknown_action_argument",
+                f"{tool_id} has no argument(s) {bad}; valid arguments: {sorted(properties)}",
+            )
+    return policy
 
 
 def _validated_sign_in_modes(requested: dict[str, str] | None) -> dict[str, str] | None:
@@ -781,6 +842,7 @@ async def create_agent(
 
     _validated_connections(payload.connections, user["id"])
     sign_in_modes = _validated_sign_in_modes(payload.sign_in_modes)
+    action_policy = _validated_action_policy(payload.action_policy)
 
     agent_id = str(uuid.uuid4())
     try:
@@ -832,13 +894,15 @@ async def create_agent(
 
     if sign_in_modes:
         agent_connection_sign_ins_repo().replace(agent_id, sign_in_modes, user["id"])
+    if action_policy:
+        agent_action_policy_repo().replace(agent_id, action_policy, user["id"])
 
     row = repo.get_by_id(agent_id)
     _audit(
         user["id"],
         "agent.create",
         agent_id,
-        {"slug": slug, "sign_in_modes": sign_in_modes or {}},
+        {"slug": slug, "sign_in_modes": sign_in_modes or {}, "action_tools": sorted(action_policy or {})},
     )
     # Same "Create your first agent" onboarding step the retired /agents
     # builder router marked (Task C1.2) — v1 create had never marked it, so
@@ -913,6 +977,7 @@ async def list_agents(
     # manage an agent from here.
     auth = build_auth_context(user)
     modes_by_agent = _sign_in_modes_by_agent([r["id"] for r in rows])
+    policies_by_agent = _action_policies_by_agent([r["id"] for r in rows])
     # ONE grant resolution for every shared card's "via <group>" line.
     shared_via = shared_via_by_agent(uid) if any(r.get("owner_user_id") != uid for r in rows) else {}
     data = [
@@ -926,6 +991,7 @@ async def list_agents(
             auth=auth,
             schedule_counts=schedules_by_agent,
             sign_in_modes=modes_by_agent,
+            action_policies=policies_by_agent,
             shared_via=shared_via,
             voice_enabled_ids=voice_enabled_ids,
             with_toolset=False,
@@ -1094,6 +1160,10 @@ async def update_agent(
     # request model without a matching _UPDATABLE_FIELDS entry fails loudly
     # instead of silently reaching `agents_repo().update()`.
     sign_in_modes = _validated_sign_in_modes(updates.pop("sign_in_modes", None))
+    action_policy_warnings: list[str] = []
+    action_policy = _validated_action_policy(
+        updates.pop("action_policy", None), is_default=bool(before.get("is_default")), warnings=action_policy_warnings
+    )
     bad = set(updates) - _UPDATABLE_FIELDS
     if bad:
         raise _err(400, "invalid_field", f"cannot update field(s): {sorted(bad)}")
@@ -1159,6 +1229,15 @@ async def update_agent(
         agent_connection_sign_ins_repo().replace(agent_id, sign_in_modes, user["id"])
         _audit(user["id"], "agent.update", agent_id, {"fields": ["sign_in_modes"], "sign_in_modes": sign_in_modes})
 
+    if action_policy is not None and action_policy != _action_policies_by_agent([agent_id]).get(agent_id, {}):
+        agent_action_policy_repo().replace(agent_id, action_policy, user["id"])
+        _audit(
+            user["id"],
+            "agent.update",
+            agent_id,
+            {"fields": ["action_policy"], "action_tools": sorted(action_policy)},
+        )
+
     if updates:
         agents_repo().update(agent_id, **updates)
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(updates)})
@@ -1209,6 +1288,8 @@ async def update_agent(
 
     auth = build_auth_context(user, conn=conn)
     out = _serialize(agents_repo().get_by_id(agent_id), uid=user["id"], auth=auth)  # type: ignore[arg-type]
+    if action_policy_warnings:
+        out["action_policy_warnings"] = action_policy_warnings
     _attach_sharing(out, user, auth)
     return out
 
@@ -1422,6 +1503,11 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
 
     try:
         agent_connection_sign_ins_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
+
+    try:
+        agent_action_policy_repo().delete_for_agent(agent_id)
     except RequiresPostgresBackend:
         pass
 
