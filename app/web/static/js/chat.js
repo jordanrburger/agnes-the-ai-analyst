@@ -5672,7 +5672,6 @@ function _setComposerPlaceholder(ta, text) {
 }
 
 function _markConversationStarted() {
-  if (currentChatId) _startedThisTab.add(currentChatId);
   _settleMemoryChoice();
   _sessionHasTurns = true;
   _sessionEmptyConfirmed = false;
@@ -7230,7 +7229,6 @@ async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null,
   _journeyTag("chat_new", "opening");
   if (dockVersion) _pendingDockVersion = { chatId: created.id, version: dockVersion };
   _unsentChats.add(created.id);
-  _createdThisTab.add(created.id);
   openSession(created.id, created.ws_url);
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;
@@ -7412,8 +7410,6 @@ async function reconcileHistory(chatId) {
 }
 
 const HISTORY_RETRY_WAIT = "Earlier messages will load when this answer finishes.";
-const _startedThisTab = new Set();
-const _createdThisTab = new Set();
 let _historyFailureNote = null;
 let _historyRetryFor = null;
 
@@ -7563,7 +7559,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     const authHandled = handleExpiredSession(err);
     const transient = !(err && err.status) || err.status >= 500;
     const meta = _sessionsCache.find((s) => s.id === chatId);
-    const knownEmpty = _createdThisTab.has(chatId) && !_startedThisTab.has(chatId) && !(meta && meta.message_count > 0);
+    const knownEmpty = _unsentChats.has(chatId) && !(meta && meta.message_count > 0);
     const offerRetry = switching && !authHandled && transient && !knownEmpty;
     if (switching) {
       _clearHistoryLoading();
