@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0285_sharepoint_freshness"
-down_revision: str | Sequence[str] | None = "0280_sharepoint_permission_store"
+down_revision: str | Sequence[str] | None = "0281_sharepoint_walk_staging"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

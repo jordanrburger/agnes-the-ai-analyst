@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
-from connectors.sharepoint.access.principals import map_permissions, map_site_group_members
+from connectors.sharepoint.access.principals import map_permissions, map_site_group_members, mask_login
 from connectors.sharepoint.sp_rest import Forbidden, SpRest, levels_without_open_items
 from src.sharepoint_access.store_types import Exclusion, Principal
 
@@ -233,3 +233,9 @@ class _FakeHttp:
 def test_group_members_forbidden_is_a_value_not_an_error():
     rest = SpRest(_FakeHttp(403), "https://example.sharepoint.com/sites/a")  # type: ignore[arg-type]
     assert isinstance(asyncio.run(rest.group_members(3)), Forbidden)
+
+
+def test_log_masking_hides_the_local_part_of_a_login():
+    assert mask_login("i:0#.f|membership|jane.doe@example.com") == "i:0#.f|membership|j***@example.com"
+    assert mask_login("jane.doe@example.com") == "j***@example.com"
+    assert mask_login(EVERYONE) == EVERYONE

@@ -16,6 +16,8 @@ from src.models.sharepoint_access import (
     SpDriveFolder,
     SpFileBinding,
     SpSiteGroupSnapshot,
+    SpWalkItem,
+    SpWalkRead,
 )
 from src.repositories.sharepoint_fence_pg import lock_fenced, write_stream_cursor
 from src.sharepoint_access.store_types import (
@@ -135,6 +137,8 @@ class SharePointAclPgRepository:
         self._bindings = cast(sa.Table, SpFileBinding.__table__)
         self._groups = cast(sa.Table, SpSiteGroupSnapshot.__table__)
         self._folders = cast(sa.Table, SpDriveFolder.__table__)
+        self._walk_items = cast(sa.Table, SpWalkItem.__table__)
+        self._walk_reads = cast(sa.Table, SpWalkRead.__table__)
 
     def ensure_drive(self, connection_id: str, drive_id: str, site_id: str, web_url: str) -> None:
         stmt = pg_insert(self._drives).values(
@@ -151,14 +155,158 @@ class SharePointAclPgRepository:
         stmt = (
             sa.update(d)
             .where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
-            .values(walk_epoch=d.c.walk_epoch + 1, walk_started_at=_now(), walk_error=None)
+            .values(walk_epoch=d.c.walk_epoch + 1, walk_started_at=_now(), walk_error=None, walk_checkpoint=sa.null())
             .returning(d.c.walk_epoch)
         )
         with self._engine.begin() as conn:
             epoch = conn.execute(stmt).scalar_one_or_none()
+            if epoch is not None:
+                self._clear_staging(conn, connection_id, drive_id)
         if epoch is None:
             raise LookupError(f"drive {drive_id} of connection {connection_id} is not registered")
         return int(epoch)
+
+    def _clear_staging(self, conn: Connection, connection_id: str, drive_id: str) -> None:
+        for table in (self._walk_items, self._walk_reads):
+            conn.execute(sa.delete(table).where(table.c.connection_id == connection_id, table.c.drive_id == drive_id))
+
+    def walk_checkpoint(self, connection_id: str, drive_id: str) -> tuple[int, dict[str, Any] | None] | None:
+        d = self._drives
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.select(d.c.walk_epoch, d.c.walk_checkpoint).where(
+                    d.c.connection_id == connection_id, d.c.drive_id == drive_id
+                )
+            ).one_or_none()
+        if row is None:
+            return None
+        return int(row[0]), row[1]
+
+    def _set_checkpoint(
+        self, conn: Connection, connection_id: str, drive_id: str, checkpoint: dict[str, Any] | None
+    ) -> None:
+        d = self._drives
+        conn.execute(
+            sa.update(d)
+            .where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
+            .values(walk_checkpoint=sa.null() if checkpoint is None else checkpoint)
+        )
+
+    def save_walk_checkpoint(self, connection_id: str, drive_id: str, epoch: int, checkpoint: dict[str, Any]) -> None:
+        with self._engine.begin() as conn:
+            lock_fenced(conn, self._drives, connection_id, drive_id, epoch, "walk_epoch")
+            self._set_checkpoint(conn, connection_id, drive_id, checkpoint)
+
+    def stage_walk_items(
+        self,
+        connection_id: str,
+        drive_id: str,
+        epoch: int,
+        items: Iterable[tuple[str, str | None, str, bool]],
+        checkpoint: dict[str, Any],
+    ) -> None:
+        merged: dict[str, tuple[str | None, str, bool]] = {}
+        for item_id, parent_id, kind, shared in items:
+            previous = merged.get(item_id)
+            merged[item_id] = (parent_id, kind, shared or bool(previous and previous[2]))
+        w = self._walk_items
+        with self._engine.begin() as conn:
+            lock_fenced(conn, self._drives, connection_id, drive_id, epoch, "walk_epoch")
+            if merged:
+                stmt = pg_insert(w).values(
+                    [
+                        {
+                            "connection_id": connection_id,
+                            "drive_id": drive_id,
+                            "epoch": epoch,
+                            "item_id": item_id,
+                            "parent_id": parent_id,
+                            "kind": kind,
+                            "shared": shared,
+                        }
+                        for item_id, (parent_id, kind, shared) in merged.items()
+                    ]
+                )
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=["connection_id", "drive_id", "epoch", "item_id"],
+                    set_={
+                        "parent_id": stmt.excluded.parent_id,
+                        "kind": stmt.excluded.kind,
+                        "shared": sa.or_(w.c.shared, stmt.excluded.shared),
+                    },
+                )
+                conn.execute(stmt)
+            self._set_checkpoint(conn, connection_id, drive_id, checkpoint)
+
+    def stage_walk_reads(
+        self,
+        connection_id: str,
+        drive_id: str,
+        epoch: int,
+        reads: Iterable[dict[str, Any]],
+        checkpoint: dict[str, Any],
+    ) -> None:
+        rows = [{"connection_id": connection_id, "drive_id": drive_id, "epoch": epoch, **r} for r in reads]
+        r = self._walk_reads
+        with self._engine.begin() as conn:
+            lock_fenced(conn, self._drives, connection_id, drive_id, epoch, "walk_epoch")
+            if rows:
+                stmt = pg_insert(r).values(rows)
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=["connection_id", "drive_id", "epoch", "item_id"],
+                    set_={
+                        c: stmt.excluded[c]
+                        for c in ("status", "principals", "exclusions", "site_group_entries", "error")
+                    },
+                )
+                conn.execute(stmt)
+            self._set_checkpoint(conn, connection_id, drive_id, checkpoint)
+
+    def reset_walk_items(self, connection_id: str, drive_id: str, epoch: int) -> None:
+        w = self._walk_items
+        with self._engine.begin() as conn:
+            lock_fenced(conn, self._drives, connection_id, drive_id, epoch, "walk_epoch")
+            conn.execute(
+                sa.delete(w).where(w.c.connection_id == connection_id, w.c.drive_id == drive_id, w.c.epoch == epoch)
+            )
+
+    def unread_walk_candidates(self, connection_id: str, drive_id: str, epoch: int) -> list[str]:
+        w, r = self._walk_items, self._walk_reads
+        stmt = (
+            sa.select(w.c.item_id)
+            .where(w.c.connection_id == connection_id, w.c.drive_id == drive_id, w.c.epoch == epoch, w.c.shared)
+            .where(
+                ~sa.exists().where(
+                    r.c.connection_id == w.c.connection_id,
+                    r.c.drive_id == w.c.drive_id,
+                    r.c.epoch == w.c.epoch,
+                    r.c.item_id == w.c.item_id,
+                )
+            )
+            .order_by(w.c.item_id)
+        )
+        with self._engine.connect() as conn:
+            return [str(row[0]) for row in conn.execute(stmt)]
+
+    def staged_walk_items(
+        self, connection_id: str, drive_id: str, epoch: int
+    ) -> list[tuple[str, str | None, str, bool]]:
+        w = self._walk_items
+        stmt = sa.select(w.c.item_id, w.c.parent_id, w.c.kind, w.c.shared).where(
+            w.c.connection_id == connection_id, w.c.drive_id == drive_id, w.c.epoch == epoch
+        )
+        with self._engine.connect() as conn:
+            return [(str(a), b, str(c), bool(d)) for a, b, c, d in conn.execute(stmt)]
+
+    def staged_walk_reads(self, connection_id: str, drive_id: str, epoch: int) -> list[dict[str, Any]]:
+        r = self._walk_reads
+        stmt = (
+            sa.select(r.c.item_id, r.c.status, r.c.principals, r.c.exclusions, r.c.site_group_entries, r.c.error)
+            .where(r.c.connection_id == connection_id, r.c.drive_id == drive_id, r.c.epoch == epoch)
+            .order_by(r.c.item_id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(row) for row in conn.execute(stmt).mappings()]
 
     def fail_walk(self, connection_id: str, drive_id: str, epoch: int, error: str) -> bool:
         d = self._drives
@@ -170,8 +318,9 @@ class SharePointAclPgRepository:
             conn.execute(
                 sa.update(d)
                 .where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
-                .values(walk_error=error[:2000], walk_finished_at=_now())
+                .values(walk_error=error[:2000], walk_finished_at=_now(), walk_checkpoint=sa.null())
             )
+            self._clear_staging(conn, connection_id, drive_id)
         return True
 
     def commit_walk(self, connection_id: str, drive_id: str, epoch: int, result: WalkResult) -> CommitReport:
@@ -204,8 +353,10 @@ class SharePointAclPgRepository:
                     lease_epoch=d.c.lease_epoch + 1,
                     requested_gen=d.c.requested_gen + 1,
                     walk_stats=result.stats,
+                    walk_checkpoint=sa.null(),
                 )
             )
+            self._clear_staging(conn, connection_id, drive_id)
         return CommitReport(
             changed=tuple(changed),
             sets_total=len(written),
@@ -841,6 +992,19 @@ class SharePointAclPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(sql, {"collections": wanted}).mappings().one()
         return {"unbound": int(row["unbound"] or 0), "unanchored": int(row["unanchored"] or 0)}
+
+    def connections_with_walk(self, connection_ids: Iterable[str]) -> set[str]:
+        wanted = sorted(set(connection_ids))
+        if not wanted:
+            return set()
+        d = self._drives
+        stmt = (
+            sa.select(d.c.connection_id)
+            .where(d.c.connection_id.in_(wanted), d.c.walk_started_at.is_not(None))
+            .distinct()
+        )
+        with self._engine.connect() as conn:
+            return {str(r[0]) for r in conn.execute(stmt)}
 
     def drive_status(self, connection_id: str) -> list[dict[str, Any]]:
         d = self._drives

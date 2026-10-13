@@ -17,6 +17,7 @@ from tests.db_pg.test_sharepoint_walk_pg import (  # noqa: F401
     SETTINGS,
     _perm,
     _rows,
+    _run_walk,
     graph,
     walk,
 )
@@ -44,7 +45,7 @@ def feed(graph, pg_env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(delta_job, "load_connection", lambda _cid: {"id": "conn1", "config": CONFIG})
     monkeypatch.setattr(delta_job, "resolve_sharepoint_settings", lambda _c: SETTINGS)
     monkeypatch.setattr(delta_job, "access_http", lambda s: AccessHttp(s, transport=httpx.MockTransport(graph.handler)))
-    asyncio.run(walk.run_walk("conn1", DRIVE))
+    _run_walk("conn1", DRIVE)
     with pg_env.begin() as conn:
         conn.execute(
             sa.text("UPDATE sp_drives SET acl_cursor = :c, delta_synced_at = now() - interval '1 hour'"),

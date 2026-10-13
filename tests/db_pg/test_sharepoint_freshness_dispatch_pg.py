@@ -16,7 +16,7 @@ from src.repositories import sharepoint_acl_repo
 from src.sharepoint_access.settings import access_settings
 from src.sharepoint_access.store_types import AclSetRead
 from tests.db_pg.test_graph_audience import pg_env  # noqa: F401
-from tests.db_pg.test_sharepoint_walk_pg import CONFIG, DRIVE, SETTINGS, graph, walk  # noqa: F401
+from tests.db_pg.test_sharepoint_walk_pg import CONFIG, DRIVE, SETTINGS, _run_walk, graph, walk  # noqa: F401
 
 NOW = datetime(2026, 10, 12, 12, 0, tzinfo=UTC)
 
@@ -168,7 +168,7 @@ def test_job_keys_are_per_drive(pg_env):  # noqa: F811
 
 @pytest.fixture
 def refreshed(graph, pg_env, monkeypatch):  # noqa: F811
-    asyncio.run(walk.run_walk("conn1", DRIVE))
+    _run_walk("conn1", DRIVE)
     monkeypatch.setattr(acl_refresh, "load_connection", lambda _cid: {"id": "conn1", "config": CONFIG})
     monkeypatch.setattr(acl_refresh, "resolve_sharepoint_settings", lambda _c: SETTINGS)
     monkeypatch.setattr(
@@ -444,16 +444,17 @@ def test_a_walk_commit_keeps_a_root_a_refresh_found_after_the_walk_read(refreshe
     from connectors.sharepoint.access import walk as walk_module
     from tests.db_pg.test_sharepoint_walk_pg import _perm
 
-    real = walk_module.read_acl_sets
+    real = walk_module._read_chunk
 
     async def read_then_refresh(*args, **kwargs):
         result = await real(*args, **kwargs)
+        monkeypatch.setattr(walk_module, "_read_chunk", real)
         refreshed.permissions["folder-a"] = [_perm("p-only", {"user": {"id": "only-oid"}})]
         await acl_refresh.run_acl_refresh("conn1", DRIVE, all_sets=True)
         return result
 
-    monkeypatch.setattr(walk_module, "read_acl_sets", read_then_refresh)
-    asyncio.run(walk_module.run_walk("conn1", DRIVE))
+    monkeypatch.setattr(walk_module, "_read_chunk", read_then_refresh)
+    _run_walk("conn1", DRIVE)
 
     assert _bound_root(pg_env, "f_plain") == ("folder-a", "verified")
 

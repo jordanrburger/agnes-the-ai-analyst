@@ -91,6 +91,8 @@ BINDING_STATES = ("verified", "unverified")
 SITE_POLICY_STATUSES = ("ok", "unknown", "error")
 SITE_GROUP_STATUSES = ("ok", "forbidden", "error")
 POLICY_LISTS = ("access_allowed", "root_granted")
+WALK_ITEM_KINDS = ("root", "folder", "file", "other")
+WALK_READ_STATUSES = ("set", "not_root", "failed")
 
 
 def _ts(nullable: bool = True) -> Mapped[datetime | None]:
@@ -124,6 +126,7 @@ class SpDrive(Base):
     acl_read_at: Mapped[datetime | None] = _ts()
     acl_gap_since: Mapped[datetime | None] = _ts()
     reconciled_at: Mapped[datetime | None] = _ts()
+    walk_checkpoint: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     __table_args__ = (_enum_check("delta_status", DELTA_STATUSES, "ck_sp_drives_delta_status"),)
 
@@ -360,4 +363,50 @@ class SpSiteGroupSnapshotMember(Base):
             name="fk_sp_site_group_snapshot_members_group",
         ),
         _enum_check("principal_kind", PrincipalKind, "ck_sp_site_group_snapshot_members_kind"),
+    )
+
+
+class SpWalkItem(Base):
+    __tablename__ = "sp_walk_items"
+
+    connection_id: Mapped[str] = mapped_column(String, primary_key=True)
+    drive_id: Mapped[str] = mapped_column(String, primary_key=True)
+    epoch: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    item_id: Mapped[str] = mapped_column(String, primary_key=True)
+    parent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    shared: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["connection_id", "drive_id"],
+            ["sp_drives.connection_id", "sp_drives.drive_id"],
+            ondelete="CASCADE",
+            name="fk_sp_walk_items_drive",
+        ),
+        _enum_check("kind", WALK_ITEM_KINDS, "ck_sp_walk_items_kind"),
+    )
+
+
+class SpWalkRead(Base):
+    __tablename__ = "sp_walk_reads"
+
+    connection_id: Mapped[str] = mapped_column(String, primary_key=True)
+    drive_id: Mapped[str] = mapped_column(String, primary_key=True)
+    epoch: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    item_id: Mapped[str] = mapped_column(String, primary_key=True)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    principals: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    exclusions: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    site_group_entries: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["connection_id", "drive_id"],
+            ["sp_drives.connection_id", "sp_drives.drive_id"],
+            ondelete="CASCADE",
+            name="fk_sp_walk_reads_drive",
+        ),
+        _enum_check("status", WALK_READ_STATUSES, "ck_sp_walk_reads_status"),
     )
