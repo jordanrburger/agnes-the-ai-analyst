@@ -153,14 +153,18 @@ export function TranscriptView({
 }: TranscriptViewProps) {
   const turns = useMemo(() => buildTurns(events), [events])
   const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(() => new Map())
+  const [allOpen, setAllOpen] = useState<boolean | null>(null)
   const [showTools, setShowTools] = useState(true)
 
   if (turns.length === 0) return <StateView state="empty" message={emptyText} />
 
   const lastKey = turns[turns.length - 1]?.key
-  const isOpen = (key: string) => chosen.get(key) ?? key === lastKey
+  const isOpen = (key: string) => chosen.get(key) ?? allOpen ?? key === lastKey
   const toggle = (key: string, next: boolean) => setChosen((prev) => new Map(prev).set(key, next))
-  const setAll = (next: boolean) => setChosen(new Map(turns.map((t) => [t.key, next])))
+  const setAll = (next: boolean) => {
+    setChosen(new Map())
+    setAllOpen(next)
+  }
 
   return (
     <div className="transcript">

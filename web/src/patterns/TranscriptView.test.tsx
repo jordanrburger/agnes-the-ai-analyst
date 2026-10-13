@@ -44,29 +44,38 @@ describe('buildTurns', () => {
 
 describe('TranscriptView', () => {
   const openTurns = () => screen.queryAllByRole('button', { expanded: true })
+  const turnCount = buildTurns(TRANSCRIPT_EVENTS).length
+  const firstTool = TRANSCRIPT_EVENTS.find((ev) => ev.kind === 'tool_use')!.tool_name!
+  const earlier = TRANSCRIPT_EVENTS.slice(
+    0,
+    TRANSCRIPT_EVENTS.findIndex((ev) => ev.kind === 'text' && ev.uuid === 'u2'),
+  )
 
   it('opens the last turn, expands all and hides tool calls on request', () => {
     render(<TranscriptView events={TRANSCRIPT_EVENTS} turnCosts={TRANSCRIPT_TURN_COSTS} />)
     expect(openTurns()).toHaveLength(1)
     expect(screen.queryByText('I will look up the orders table first.')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Expand all' }))
-    expect(openTurns()).toHaveLength(3)
+    expect(openTurns()).toHaveLength(turnCount)
     expect(screen.getByText('I will look up the orders table first.')).toBeInTheDocument()
-    expect(screen.queryAllByText(/Bash/)).not.toHaveLength(0)
+    expect(screen.queryAllByText(new RegExp(firstTool))).not.toHaveLength(0)
     fireEvent.click(screen.getByRole('switch', { name: 'Show tool calls' }))
-    expect(screen.queryAllByText(/Bash/)).toHaveLength(0)
+    expect(screen.queryAllByText(new RegExp(firstTool))).toHaveLength(0)
   })
 
   it('opens a turn that arrives on a later render', () => {
-    const earlier = TRANSCRIPT_EVENTS.slice(
-      0,
-      TRANSCRIPT_EVENTS.findIndex((ev) => ev.kind === 'text' && ev.uuid === 'u2'),
-    )
     const { rerender } = render(<TranscriptView events={earlier} />)
     expect(openTurns()[0]).not.toHaveTextContent('Thanks, and the week before?')
     rerender(<TranscriptView events={TRANSCRIPT_EVENTS} />)
     expect(openTurns()).toHaveLength(1)
     expect(openTurns()[0]).toHaveTextContent('Thanks, and the week before?')
+  })
+
+  it('keeps a turn that arrives after Collapse all closed', () => {
+    const { rerender } = render(<TranscriptView events={earlier} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }))
+    rerender(<TranscriptView events={TRANSCRIPT_EVENTS} />)
+    expect(openTurns()).toHaveLength(0)
   })
 
   it('shows the empty state for a transcript with no events', () => {
