@@ -14408,6 +14408,29 @@
         "title": "BuilderMessage",
         "type": "object"
       },
+      "BuilderSlotOut": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "known": {
+            "title": "Known",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "known"
+        ],
+        "title": "BuilderSlotOut",
+        "type": "object"
+      },
       "BuilderTurnRequest": {
         "properties": {
           "apply": {
@@ -50790,6 +50813,57 @@
         "title": "SemanticModelApply",
         "type": "object"
       },
+      "SemanticModelApplyResult": {
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "outcome": {
+            "enum": [
+              "applied",
+              "submitted_for_review"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "suggestion_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion Id"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "SemanticModelApplyResult",
+        "type": "object"
+      },
       "SemanticModelCreate": {
         "properties": {
           "description": {
@@ -51057,6 +51131,62 @@
         "title": "SemanticModelPackageLink",
         "type": "object"
       },
+      "SemanticModelPatch": {
+        "properties": {
+          "datasets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DatasetDraft"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasets"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MetricDraft"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metrics"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "SemanticModelPatch",
+        "type": "object"
+      },
       "SemanticModelTurnRequest": {
         "properties": {
           "draft": {
@@ -51086,6 +51216,44 @@
           "message"
         ],
         "title": "SemanticModelTurnRequest",
+        "type": "object"
+      },
+      "SemanticModelTurnResponse": {
+        "properties": {
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "patch": {
+            "$ref": "#/components/schemas/SemanticModelPatch"
+          },
+          "reply": {
+            "title": "Reply",
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/BuilderSlotOut"
+            },
+            "title": "Slots",
+            "type": "array"
+          },
+          "suggestions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reply",
+          "patch",
+          "suggestions",
+          "engine",
+          "slots"
+        ],
+        "title": "SemanticModelTurnResponse",
         "type": "object"
       },
       "SemanticModelUpdate": {
@@ -129936,7 +130104,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticModelApplyResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -130000,7 +130170,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticModelTurnResponse"
+                }
               }
             },
             "description": "Successful Response"

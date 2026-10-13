@@ -2206,6 +2206,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /profile/sessions/{filename}": "session_download",
     "GET /semantic-layer": "exempt:ui_support",
     "GET /_legacy/semantic-layer": "exempt:ui_support",
+    "GET /_legacy/semantic-layer/new": "exempt:ui_support",
     # The builder page renders a blank draft and reads nothing about the
     # caller; the WRITE it leads to is POST /api/semantic-models/apply,
     # which carries its own audit action.
