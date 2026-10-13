@@ -88,6 +88,8 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 | A titled block of content on a page             | `SectionCard` (a `DetailPage` section is already one)        |
 | Long text clamped behind "Read more"            | `ReadMore`                                                   |
 | Code, SQL or YAML                               | `CodeBlock`, never a raw `<pre>`                             |
+| Edit code, a template or a prompt in a form     | `code` field in `FormPage` (`CodeField`)                     |
+| Compare an edited text with its default         | the `code` field's `compareTo`                               |
 | A value people copy (id, URL, key)              | `CopyValue`                                                  |
 | Markdown inside another archetype               | `ProseBlock` from `patterns/ProseView`                       |
 | Stored HTML the server already sanitized (news) | `ProseHtml` from `patterns/ProseView`, or `ProseView` `html` |
@@ -148,14 +150,15 @@ Patterns above already pick the style; these rules are for a `Button` you place 
 
 ### Navigation and identity
 
-| Need                                            | Use                                                        |
-| ----------------------------------------------- | ---------------------------------------------------------- |
-| Tabs between sibling pages of one section       | `SectionTabs` (`IndexPage` `tabs`; detail pages have none) |
-| Switching views of one list                     | `ExclusiveFacetFilter`, not tabs                           |
-| An in-app link                                  | `AppLink`                                                  |
-| The kind of a resource (table, skill, agent...) | `KindTile` (tile) or `KindGlyph` (icon)                    |
-| A logo with an initials fallback                | `LogoOrMonogram`                                           |
-| A connection to another service                 | `ConnectionCard`                                           |
+| Need                                            | Use                                                         |
+| ----------------------------------------------- | ----------------------------------------------------------- |
+| Tabs between sibling pages of one section       | `SectionTabs` (`IndexPage` `tabs`; detail pages have none)  |
+| Tabs inside one page, chosen by the URL         | `UrlTabs` (`?tab=` or `#hash`); on a `FormPage`, its `tabs` |
+| Switching views of one list                     | `ExclusiveFacetFilter`, not tabs                            |
+| An in-app link                                  | `AppLink`                                                   |
+| The kind of a resource (table, skill, agent...) | `KindTile` (tile) or `KindGlyph` (icon)                     |
+| A logo with an initials fallback                | `LogoOrMonogram`                                            |
+| A connection to another service                 | `ConnectionCard`                                            |
 
 ## Inside other patterns, or not for pages yet
 

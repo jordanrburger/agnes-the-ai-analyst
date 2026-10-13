@@ -226,8 +226,8 @@ def test_query_passthrough_works_with_backstop_active(passthrough, monkeypatch, 
     _write_bq_extract(Path(os.environ["DATA_DIR"]))
     opened: list = []
 
-    def _real_readonly():
-        conn = db.get_analytics_db_readonly()
+    def _real_readonly(*a, **k):
+        conn = db.get_analytics_db_readonly(*a, **k)
         opened.append(_secret_names(conn))
         return conn
 

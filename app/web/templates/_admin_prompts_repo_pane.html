@@ -637,6 +637,11 @@ async function iwSync() {
   const btn = document.getElementById("iw-sync-btn");
   btn.disabled = true;
   btn.textContent = "Syncing…";
+  function renderCheck(check) {
+    if (!check || check.ok) return `<div class="diff-row"><strong>Template check:</strong> Passed</div>`;
+    const items = (check.errors || []).map((e) => `<li>${escHtml(e)}</li>`).join("");
+    return `<div class="diff-row" style="color: var(--ds-accent-danger-ink);"><strong>Template check failed:</strong><ul>${items}</ul></div>`;
+  }
   try {
     const r = await fetch(IW_API + "/sync", {
       method: "POST", credentials: "include",
@@ -657,7 +662,8 @@ async function iwSync() {
       `<div class="diff-row"><strong>Action:</strong> ${escHtml(data.action)}</div>
        <div class="diff-row"><strong>Commit:</strong> <code>${escHtml(data.commit_sha)}</code></div>
        <div class="diff-row"><strong>Files:</strong> ${data.file_count}</div>
-       <div class="diff-row"><strong>Path:</strong> <code>${escHtml(data.path)}</code></div>`;
+       <div class="diff-row"><strong>Path:</strong> <code>${escHtml(data.path)}</code></div>
+       ${renderCheck(data.render_dry_run)}`;
     openModal("iw-sync-modal");
   } catch (e) {
     document.getElementById("iw-sync-body").innerHTML =

@@ -29,7 +29,7 @@ const SEARCH_DELAY_MS = 250
 const PEOPLE = { one: 'person', other: 'people' }
 const SKILLS = { one: 'skill', other: 'skills' }
 const TOP_SKILLS = 10
-const dayLabel = new Intl.DateTimeFormat('en-US', {
+export const dayLabel = new Intl.DateTimeFormat('en-US', {
   month: 'short',
   day: 'numeric',
   timeZone: 'UTC',
@@ -229,7 +229,7 @@ function UsersTable({
   )
 }
 
-const WINDOW_OPTIONS: TimeRangeOption<AdoptionWindow>[] = ADOPTION_WINDOWS.map((choice) => ({
+export const WINDOW_OPTIONS: TimeRangeOption<AdoptionWindow>[] = ADOPTION_WINDOWS.map((choice) => ({
   value: choice,
   label: choice,
   title: { '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days' }[choice],

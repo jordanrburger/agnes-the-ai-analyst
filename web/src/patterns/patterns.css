@@ -761,6 +761,12 @@ tr.is-expired,
   gap: 16px;
 }
 
+.url-tabs__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 .form-page__intro {
   margin-bottom: 16px;
 }
@@ -1364,6 +1370,10 @@ tr.is-expired,
     grid-column: 2;
     grid-row: 1;
   }
+}
+
+.side-panel__body--end {
+  padding-bottom: 16px;
 }
 
 /* SidePanel with a `lead` mark: the mark, then title + subtitle, then Close,
