@@ -193,6 +193,19 @@ def test_leftover_ddl_is_detected_and_the_schema_rebuilt(at_head, ddl):
     assert _schema_replay.reset_to_head(engine) is True
 
 
+def test_a_reset_forgets_the_enforcement_snapshot_cached_under_the_epoch_it_restores(at_head):
+    from src.source_access import modes
+
+    engine, _ = at_head
+    with engine.begin() as conn:
+        conn.execute(sa.text("UPDATE bigquery_enforcement_epoch SET epoch = epoch + 1"))
+    modes._CACHED[0] = object()
+
+    assert _schema_replay.reset_to_head(engine) is True
+
+    assert modes._CACHED[0] is None
+
+
 def test_a_reset_schema_is_the_migrated_one(at_head):
     engine, _ = at_head
     migrated = _normalized(_schema_only(engine))

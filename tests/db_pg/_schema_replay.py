@@ -264,6 +264,12 @@ def _head_config(engine: sa.Engine):
     return cfg
 
 
+def _forget_snapshots_keyed_on_database_state() -> None:
+    from src.source_access.modes import reset_enforcement_cache
+
+    reset_enforcement_cache()
+
+
 def is_at_head(engine: sa.Engine) -> bool:
     if _baseline is None:
         return False
@@ -277,6 +283,7 @@ def reset_to_head(engine: sa.Engine) -> bool:
         with engine.begin() as conn:
             if _fingerprint(conn) == _baseline["fingerprint"]:
                 _restore_data(conn, _baseline)
+                _forget_snapshots_keyed_on_database_state()
                 return True
     drop_public(engine)
     migrate_to_head(_head_config(engine))
