@@ -2153,16 +2153,56 @@ Settings (`/admin/server-config`, section `personal_agent`): `model`,
 `wake_deadline_seconds`, `instance_concurrency`, `max_messages_per_day`,
 `rules_max_chars`.
 
+**Daily digest.** Once per local date (`personal_agent_settings.digest_local_time`
+in `timezone`, `08:00` UTC until set) the sweep enqueues a `personal-agent-digest`
+job per person whose agent is active and not paused. The job claims, in one
+transaction under a per-person lock, the digest items in state `pending` and the
+rows of the append-only `personal_agent_dispositions` log not yet claimed, writes
+the `personal_agent_digests` row (unique `(user_id, local_date)`, with its
+`timezone` and `cutoff_at`) and stages one outbox row. Nothing to report writes a
+row in state `empty` and sends nothing. A nonexistent local time (spring forward)
+is due at the first valid time after it, the repeated hour (fall back) produces
+no second digest, and after downtime only today's digest is made. Pausing stops
+digests; a digest staged before the pause is released back to `pending` and the
+next one covers it. The digest takes no model call and no budget, ignores
+`max_messages_per_day`, and is turned off with the `personal_agent_digest`
+switch. Items become `delivered` only after the inbox insert, which is idempotent
+on the outbox event key, so a retry after a crash reuses the row and sends one
+notification. An inbox destination left `uncertain` by a crash is reconciled by
+that key on the next delivery and each destination resumes on its own.
+
+**Reading a digest.** The page `/me/personal-agent` and `GET
+/api/me/personal-agent/digests[/{digest_id}]` recheck every item's dependencies
+(artifact and comment threads) as the person, admin flag removed, on every read;
+an item that fails is shown only as "N items no longer available". Changes the
+agent judged unimportant are listed with a "Report a missed change" action: `POST
+/api/me/personal-agent/missed {event_id}` accepts only an event in the caller's
+own dispositions (`404 event_not_found` otherwise), one report per event, counted
+as `missed_reports` in `GET /api/me/personal-agent`.
+
+**Suggested chat.** `message_owner` may carry `suggest_chat` (plain text, clipped
+to 500 characters). Delivery builds the link `/chat?agent=<slug>&q=<text>` from the
+agent binding, labels the draft "Suggested by your artifact agent" and sets it as
+the inbox item's link. It carries no artifact or session parameter; opening it
+prefills the composer and runs nothing until the person sends it, under the usual
+interactive authorization and approval policy (ADR 0013 §8).
+
 Surfaces: `GET /api/me/personal-agent` (binding, month spend, rules, the latest
-wakes with their disposition counts), `GET|POST /api/me/personal-agent/rules`,
-`DELETE /api/me/personal-agent/rules/{rule_id}` (both answer `202` with the
-proposal), `POST /api/me/personal-agent/rules/{rule_id}/confirm|reject`; CLI
-`agnes personal-agent runs|rules [confirm|reject ID]` and `agnes artifact follow settings --pause|--resume`; MCP
-`personal_agent_status`, `personal_agent_rules`, `personal_agent_rule_set`,
-`personal_agent_rule_remove`. Audit: `personal_agent.rule.set`,
-`personal_agent.rule.remove`, `personal_agent.rule.confirm`,
-`personal_agent.rule.reject`, `personal_agent.settings.update`; the three
-`personal-agent-*` job kinds write `job.run`.
+wakes with their disposition counts, parked items waiting and missed reports),
+`GET|POST /api/me/personal-agent/rules`, `DELETE
+/api/me/personal-agent/rules/{rule_id}` (both answer `202` with the proposal),
+`POST /api/me/personal-agent/rules/{rule_id}/confirm|reject`, `GET
+/api/me/personal-agent/digests` and `/digests/{digest_id}`, `POST
+/api/me/personal-agent/missed`; the page `/me/personal-agent`; CLI `agnes
+personal-agent runs|rules [confirm|reject ID]|digests|missed` and `agnes artifact
+follow settings --pause|--resume`; MCP `personal_agent_status`,
+`personal_agent_rules`, `personal_agent_digests`, `personal_agent_report_missed`,
+`personal_agent_rule_set`, `personal_agent_rule_remove`. Audit:
+`personal_agent.rule.set`, `personal_agent.rule.remove`,
+`personal_agent.rule.confirm`, `personal_agent.rule.reject`,
+`personal_agent.missed.report`, `personal_agent.settings.update`; the four
+`personal-agent-*` job kinds that run unattended (`provision`, `wake`, `sweep`,
+`deliver`) and `personal-agent-digest` write `job.run`.
 
 ## Comments
 

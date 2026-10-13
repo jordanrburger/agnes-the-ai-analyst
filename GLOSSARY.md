@@ -395,6 +395,10 @@ _Avoid_: Assistant, bot, notifier
 One autonomous run of a Personal agent over a batch of the person's Artifact events, in a worker job with no session. It ends in a recorded disposition for every event, never in a chat transcript. Not a chat turn or a scheduled run.
 _Avoid_: Poll, tick, scan
 
+**Digest**:
+The one Notification a Personal agent sends each local day: what it parked for the person and a count of the changes it judged not worth a message. It is composed without a model call, delivered at the person's own digest time, and its entries are checked against what the person can read each time it is opened. Not a Notification about a single event, and not an Admin queue notification.
+_Avoid_: Summary, report, newsletter, roundup
+
 **Instruction Artifact**:
 An Artifact an agent follows as its instructions, in chat and in Voice Calls, always at its latest version; a call keeps the version it started with. Its Editors can therefore change how the agent behaves, and a person may use the agent only if they can read the Artifact themselves. When the agent can no longer read it, the agent refuses to work rather than fall back to older instructions.
 _Avoid_: Prompt artifact, bound document, system prompt (as the name of the Artifact)
