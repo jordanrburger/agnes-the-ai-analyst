@@ -1770,6 +1770,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.me --
     "GET /api/me": "exempt:self",
     "GET /api/me/external-identity": "exempt:self",
+    "GET /api/me/profile": "exempt:self",
     "GET /api/me/connections": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
     "GET /api/me/onboarding-status": "exempt:self",

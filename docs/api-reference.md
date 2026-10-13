@@ -7327,6 +7327,15 @@ has no chat state to count from). Backs `agnes whoami --json`
 tool — the desktop's one bootstrap read to learn who it is signed in as and
 which instance it is talking to.
 
+`GET /api/me/profile` → the caller's own profile page in one read: `account`
+(`id`, `email`, `name`, `active`, `created_at`), `memberships` (each group with
+its `origin` and shortened `display_name`), `is_admin`, `elevation_paused`,
+`voice_enabled` + `preferred_language`, `telegram` (`linked`, `bot_username`),
+`external_identity` (`null` when none or on a DuckDB-backed instance),
+`google_group_prefix`, `debug_auth_enabled`, and the browser-session diagnostics
+`session_claims` + `token_fingerprint` (`null` for a personal access token) and
+`group_sync` (`google_sync_count`, `last_added_at`).
+
 - /api/me
 - /api/me/connections
 - /api/me/display-name
@@ -7336,6 +7345,7 @@ which instance it is talking to.
 - /api/me/home-stats
 - /api/me/onboarding-status
 - /api/me/onboarded
+- /api/me/profile
 - /api/me/setup-code
 - /api/me/stats/queries
 - /api/me/stats/sessions

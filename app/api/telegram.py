@@ -1,11 +1,12 @@
 """Telegram integration endpoints — verify, unlink, status."""
 
+from typing import Literal
+
+import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-import duckdb
 
-from app.auth.dependencies import get_current_user, _get_db
-
+from app.auth.dependencies import _get_db, get_current_user
 from src.audit_helpers import log_safe
 from src.repositories import (
     notifications_pending_code_repo,
@@ -19,7 +20,22 @@ class VerifyRequest(BaseModel):
     code: str
 
 
-@router.post("/verify")
+class TelegramVerifyResponse(BaseModel):
+    status: Literal["linked"]
+    chat_id: int | str
+
+
+class TelegramUnlinkResponse(BaseModel):
+    status: Literal["unlinked"]
+
+
+class TelegramStatusResponse(BaseModel):
+    linked: bool
+    chat_id: int | str | None = None
+    linked_at: str | None = None
+
+
+@router.post("/verify", response_model=TelegramVerifyResponse)
 async def telegram_verify(
     request: VerifyRequest,
     user: dict = Depends(get_current_user),
@@ -37,7 +53,7 @@ async def telegram_verify(
     return {"status": "linked", "chat_id": code_data["chat_id"]}
 
 
-@router.post("/unlink")
+@router.post("/unlink", response_model=TelegramUnlinkResponse)
 async def telegram_unlink(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -48,7 +64,7 @@ async def telegram_unlink(
     return {"status": "unlinked"}
 
 
-@router.get("/status")
+@router.get("/status", response_model=TelegramStatusResponse)
 async def telegram_status(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
