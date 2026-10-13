@@ -5,7 +5,7 @@ real test Postgres. No torch, no sklearn model download — ``clustering_on``
 and ``fake_embedder`` patch every extra-gated call the brief's tests exercise.
 
 Lives under ``tests/db_pg/`` rather than ``tests/`` because it needs the
-``pg_engine_at_head`` fixture, which is scoped to this directory
+``pg_engine`` fixture, which is scoped to this directory
 (``tests/db_pg/conftest.py`` — there is no such fixture at ``tests/
 conftest.py``). ``pg_app`` below follows the same local-fixture pattern Task 5
 used in the sibling ``test_session_topics_repo.py``: a per-test Postgres

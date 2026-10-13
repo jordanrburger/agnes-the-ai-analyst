@@ -3,7 +3,7 @@
 PG-side by necessity: every table here is Postgres-only (A3 PG-first
 ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"). Pattern follows
 ``tests/db_pg/test_artifacts_pg.py``: a local fixture runs the Alembic
-ladder to head against ``pg_engine_at_head`` and hands back the repository instance
+ladder to head against ``pg_engine`` and hands back the repository instance
 directly.
 """
 

@@ -7,7 +7,7 @@ committed and fails the rest with users.email UNIQUE violation.
 Replacing the target with bare ON CONFLICT DO NOTHING makes the copy
 idempotent regardless of which UNIQUE constraint triggers.
 
-Placed in tests/db_pg/ so the pg_engine_at_head fixture from conftest.py is
+Placed in tests/db_pg/ so the pg_engine fixture from conftest.py is
 inherited natively (no fragile re-wrapping). The local pg_with_schema
 fixture follows the same pattern as test_data_migration.py:pg_with_schema.
 """

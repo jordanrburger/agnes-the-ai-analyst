@@ -4,7 +4,7 @@ PG-side by necessity, not by preference: every ``artifacts*`` table is
 Postgres-only (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend
 discipline"), so Postgres is the only backend on which any of this can run
 at all. Pattern follows ``tests/db_pg/test_issue_reports_pg.py``: a local
-fixture runs the Alembic ladder to head against ``pg_engine_at_head`` and hands back
+fixture runs the Alembic ladder to head against ``pg_engine`` and hands back
 the repository instance directly.
 """
 

@@ -93,7 +93,7 @@ def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine_at
     ``tests/db_pg/test_agent_share_approval_pg.py``'s ``_pg_client`` (itself
     delegating to ``tests/db_pg/_parity_sweep_util.py::build_seeded_client``):
     the app can only be built AFTER ``AGNES_DB_URL`` is set for this test's
-    ``pg_engine_at_head``, so it must be a private instance — but
+    ``pg_engine``, so it must be a private instance — but
     ``tests/test_shared_app_contract.py``'s ratchet only scans *fixtures* for
     a ``create_app()`` call, not helpers a test calls directly. Called once
     per test from the test function body, taking the same fixtures as

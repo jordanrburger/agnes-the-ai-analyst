@@ -6,10 +6,10 @@ piecewise from Python code during the dual-write window.
 
 Contract:
   - A ``MigrationTask`` describes how to copy one table.
-  - ``run_task(task, duckdb_conn, pg_engine_at_head, dry_run=False)`` performs
+  - ``run_task(task, duckdb_conn, pg_engine, dry_run=False)`` performs
     the copy. Idempotent (re-runs are safe; ON CONFLICT DO NOTHING on
     the PK).
-  - ``validate_task(task, duckdb_conn, pg_engine_at_head)`` returns a dict with
+  - ``validate_task(task, duckdb_conn, pg_engine)`` returns a dict with
     ``duckdb_rows``, ``pg_rows``, ``missing_count``, and
     ``checksum_match: bool``. ``checksum_match`` is subset containment
     (source ⊆ target), not exact equality: a target superset (PG grown

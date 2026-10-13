@@ -13,7 +13,7 @@ PG-only, no DuckDB half to parametrize against (A3 ratchet) — see
   search end-to-end path, and the collections-delete sweep hook, proving
   the endpoint wiring itself. ``tests/test_api_graph_ingest.py`` covers the
   DuckDB-backend auth/flag/validation-shape half of the same routes (no
-  ``pg_engine_at_head`` fixture reachable outside ``tests/db_pg/``).
+  ``pg_engine`` fixture reachable outside ``tests/db_pg/``).
 
 Every id below is the literal acceptance test named in the spec
 (§15.2 C-tests, §15.3 EQ-tests); docstrings restate the failure mode.
