@@ -88,9 +88,9 @@ def test_setup_migrates_through_migrate_to_head():
       test and keeps alembic.
     - ``test_alembic_*.py`` and ``_REAL_ALEMBIC_FILES`` are migration tests throughout.
     """
-    tests_dir = Path(__file__).parent
+    tests_dirs = [Path(__file__).parent, Path(__file__).parents[1] / "artifacts"]
     offenders = []
-    for path in sorted(tests_dir.glob("test_*.py")):
+    for path in sorted(p for d in tests_dirs for p in d.glob("test_*.py")):
         if (
             path.name == Path(__file__).name
             or path.name.startswith("test_alembic_")
