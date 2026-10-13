@@ -2781,14 +2781,16 @@ def _digest_entries(user) -> list:
     """
     from app.api.knowledge_search import _caller_can_read_digest
     from src.repositories import knowledge_digests_repo
+    from src.sharepoint_access.manifest import readable_digests
 
+    granted = [
+        d
+        for d in knowledge_digests_repo().list()
+        if (d.get("output_md") or "").strip() and _caller_can_read_digest(user, d["id"])
+    ]
     out = []
-    for d in knowledge_digests_repo().list():
+    for d in readable_digests(user, granted):
         output_md = d.get("output_md") or ""
-        if not output_md.strip():
-            continue
-        if not _caller_can_read_digest(user, d["id"]):
-            continue
         status = d.get("status") or "pending"
         status_reason = d.get("status_reason")
         generated_at = d.get("generated_at")

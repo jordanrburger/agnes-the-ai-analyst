@@ -99,7 +99,7 @@ function DataPackagesIndexRoute() {
   const search = Route.useSearch()
   const { group, order } = search
   const setDisplay = (next: DataPackagesSearch) =>
-    void navigate({ search: (prev) => ({ ...prev, ...next }), replace: true })
+    void navigate({ resetScroll: false, search: (prev) => ({ ...prev, ...next }), replace: true })
   const term = search.q ?? ''
   const setTerm = (q: string) => setDisplay({ q: q === '' ? undefined : q })
   const selection = useMemo(() => selectionOf(search), [search])

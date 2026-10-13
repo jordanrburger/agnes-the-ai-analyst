@@ -108,6 +108,7 @@ from src.repositories import (
     user_journey_repo,
 )
 from src.session_purge import PurgeReport, purge_chat_sessions
+from src.sharepoint_access.scope import read_scope_for_request
 from src.source_access import session_audience
 from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import mark_driven_by_foreign_principal, origin_for_request
@@ -2702,7 +2703,7 @@ def _message_sources(
         chat_id=getattr(m, "session_id", None),
     ).to_dict()
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
-        attach_document_urls(sources, user)
+        attach_document_urls(sources, user, read_scope_for_request(user))
     # The artifacts this answer was built from (#2983) — from the row's own
     # tool record, resolved for THIS reader under the agent read rule; a
     # no-op (no lookup) for a turn that read no artifact. `artifact_cache`

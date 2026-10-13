@@ -87,6 +87,7 @@ def test_the_overview_projection_omits_tables_but_keeps_table_grants(monkeypatch
     that is what keeps the existing ones cleanable.
     """
     import app.api.access as access_mod
+    from src.sharepoint_access.scope import read_scope_for_user
 
     fake_grants = [
         {
@@ -144,7 +145,12 @@ def test_the_overview_projection_omits_tables_but_keeps_table_grants(monkeypatch
     payload = (
         asyncio.get_event_loop_policy()
         .new_event_loop()
-        .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
+        .run_until_complete(
+            access_mod.access_overview(
+                user={"id": "admin1", "email": "admin@x"},
+                scope=read_scope_for_user({"id": "admin1", "email": "admin@x"}),
+            )
+        )
     )
 
     type_keys = {r["type_key"] for r in payload["resources"]}
@@ -242,6 +248,7 @@ def test_the_overview_payload_carries_a_section_per_grant(monkeypatch):
     import asyncio
 
     import app.api.access as access_mod
+    from src.sharepoint_access.scope import read_scope_for_user
 
     rows = [
         {
@@ -306,7 +313,12 @@ def test_the_overview_payload_carries_a_section_per_grant(monkeypatch):
     payload = (
         asyncio.get_event_loop_policy()
         .new_event_loop()
-        .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
+        .run_until_complete(
+            access_mod.access_overview(
+                user={"id": "admin1", "email": "admin@x"},
+                scope=read_scope_for_user({"id": "admin1", "email": "admin@x"}),
+            )
+        )
     )
     by_id = {g["id"]: g for g in payload["grants"]}
     assert by_id["g-own"]["section"] == "change_here"
@@ -326,6 +338,7 @@ def _overview(monkeypatch, rows, groups, carrier_id=None):
     import asyncio
 
     import app.api.access as access_mod
+    from src.sharepoint_access.scope import read_scope_for_user
 
     class _Grants:
         def list_all(self, *a, **k):
@@ -364,7 +377,12 @@ def _overview(monkeypatch, rows, groups, carrier_id=None):
     return (
         asyncio.get_event_loop_policy()
         .new_event_loop()
-        .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
+        .run_until_complete(
+            access_mod.access_overview(
+                user={"id": "admin1", "email": "admin@x"},
+                scope=read_scope_for_user({"id": "admin1", "email": "admin@x"}),
+            )
+        )
     )
 
 

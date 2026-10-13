@@ -2090,6 +2090,12 @@ _EXEMPT: dict[str, str] = {
     # It used to be in both places — an inline prose entry here and the
     # constant there — and a dict keeps the LAST value, so this one was dead
     # text that read like the live justification.
+    "/api/me/profile": (
+        "web-page-only read backing the /me/profile SPA migration — every "
+        "field is already CLI-reachable on its own (`agnes whoami` for the "
+        "account, memberships and linked identity, `agnes auth` for the "
+        "session); the page needs them in one round trip"
+    ),
     "/api/me/setup-code": (
         "browser-session mint behind the /home universal setup prompt — a signed-in "
         "person's page asks for a single-use code that the CLI then consumes via "

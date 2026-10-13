@@ -8,6 +8,7 @@ same split every other facts surface in this repo uses.
 """
 
 from __future__ import annotations
+from src.sharepoint_access.scope import read_scope_for_user as _scope
 
 from pathlib import Path
 
@@ -254,7 +255,7 @@ def test_facts_graph_counts_endpoint_excludes_a_withheld_correction(tmp_path, mo
 
     from app.api.admin_sharepoint import facts_graph_counts
 
-    exact = facts_repo_.count_visible_nodes_for_collections(_admin_user(), [CORPUS_A, CORPUS_B])
+    exact = facts_repo_.count_visible_nodes_for_collections(_scope(_admin_user()), [CORPUS_A, CORPUS_B])
     approx = facts_graph_counts(conn_id, _user=_admin_user())
     assert sum(exact.values()) == 0  # withheld -> zero, for every caller including admin
     assert approx["facts"] == 1  # the approximate count still sees the withheld claim

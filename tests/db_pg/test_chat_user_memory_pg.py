@@ -8,6 +8,8 @@ import sqlalchemy as sa
 
 from tests.db_pg._schema_replay import migrate_to_head
 
+pytestmark = pytest.mark.pg_only
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 

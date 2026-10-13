@@ -9,7 +9,7 @@ from src.semantic.addresses import parse_address, read_text, text_hash
 from tests.db_pg.test_semantic_annotations_pg import _repo
 from tests.test_semantic_addresses import DOC, MODEL_ID
 
-pytestmark = pytest.mark.pg
+pytestmark = [pytest.mark.pg, pytest.mark.pg_only]
 
 
 def _create(repo, path, *, op="replace_text", text="x", base_hash="h0", model_id=MODEL_ID):

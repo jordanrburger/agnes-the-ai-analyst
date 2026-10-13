@@ -5,7 +5,7 @@ import uuid
 
 import pytest
 
-pytestmark = pytest.mark.pg
+pytestmark = [pytest.mark.pg, pytest.mark.pg_only]
 
 ADMIN = {"id": "admin1", "email": "admin@test.com"}
 

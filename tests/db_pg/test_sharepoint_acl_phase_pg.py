@@ -32,6 +32,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from src.sharepoint_access.scope import read_scope_for_user as _scope
 
 from connectors.sharepoint import acl_sync, graph_client
 from tests.db_pg._schema_replay import migrate_to_head
@@ -183,7 +184,7 @@ def test_sharepoint_only_sharing_set_makes_a_seeded_claim_answerable(pg_env, fac
         attrs={"status": "active"},
     )
 
-    result_before = facts.search(alice, type="engagement")
+    result_before = facts.search(_scope(alice), type="engagement")
     assert fact_id not in {s["id"] for s in result_before["subjects"]}, "no Agnes-side grant exists yet"
 
     monkeypatch.setattr(graph_client, "get_app_token", _fake_get_app_token)
@@ -201,10 +202,10 @@ def test_sharepoint_only_sharing_set_makes_a_seeded_claim_answerable(pg_env, fac
     result = acl_sync.run_acl_sync({"connection_id": conn_id})
     assert result["matched"] == 1
 
-    result_after = facts.search(alice, type="engagement")
+    result_after = facts.search(_scope(alice), type="engagement")
     assert fact_id in {s["id"] for s in result_after["subjects"]}, "sync must mirror the sharing set into a real read"
 
-    claims = facts.claims(alice, fact_id)
+    claims = facts.claims(_scope(alice), fact_id)
     assert claims["claims"][0]["quote"] == "Sharing set exists in SharePoint only."
 
 
