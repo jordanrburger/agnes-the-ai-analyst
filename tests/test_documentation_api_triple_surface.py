@@ -35,6 +35,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/documentation": ("docs list", "documentation_search"),
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
+    "/api/me/memory/notes": ("memory notes add", "remember"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
     # CLI have always been able to read a canonical metric definition, but no
     # agent surface could, so a chat sandbox without the `agnes` binary had to
@@ -496,6 +497,8 @@ _COHORT: dict[str, tuple[str, str]] = {
         "artifact access-requests approve",
         "artifact_access_request_decide",
     ),
+    "/api/artifacts/{artifact_id}/actions": ("artifact actions", "artifact_actions"),
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}": ("artifact actions", "artifact_actions"),
     "/api/artifacts/{artifact_id}/decisions": ("artifact decision list", "artifact_decisions"),
     "/api/artifacts/{artifact_id}/decisions/{decision_id}": ("artifact decision update", "artifact_decision_update"),
     "/api/artifacts/{artifact_id}/versions/{number}/decision-suggestions": (
@@ -1199,6 +1202,21 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": (
+        "preparing a report action freezes the reader's own results into a task and shows them on the trusted page; "
+        "it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has no CLI command "
+        "or MCP tool by design - the declarations and run status are `agnes artifact actions` and `artifact_actions`"
+    ),
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": (
+        "confirming a prepared action starts an agent that may act on an external system on the reader's behalf; "
+        "that must stay a human click on the trusted page and never something a token, CLI call or an agent's own "
+        "tool call can do, so it has no CLI command or MCP tool by design"
+    ),
+    "/api/me/memory/notes/{memory_id}": (
+        "taking a note out of use is the person's own curation, reached by `agnes memory notes remove`; no MCP "
+        "tool lists, edits or removes memory, as the memory rebuild ruled (an agent never curates its own memory), "
+        "which is also why `GET /api/me/memory/notes` has only `agnes memory notes list` while `remember` covers the POST"
+    ),
     "/api/certification-requests/{request_id}/vote": (
         "voting is a person's signal of demand, reached by `agnes certification-request vote`; an agent that "
         "files the same ask is counted as a vote by `certification_request_file`, so there is no separate MCP tool"
@@ -1547,6 +1565,13 @@ _EXEMPT: dict[str, str] = {
         "app.resource_types._corpus_file_blocks). Granting per-file access "
         "is an admin-console action; there is no analyst/agent workflow "
         "that browses individual file grant candidates by name"
+    ),
+    "/api/certification-requests/prefill": (
+        "browser-only support for the certification request form opened from a "
+        "report's trusted numbers page: it resolves the link's artifact, "
+        "version, query and result hints against the signed-in reader. Agents "
+        "and the CLI file a request directly with the target they already know "
+        "(`agnes certification-request file`, `certification_request_file`)"
     ),
     "/api/chat/citation": (
         "one browser-shaped read behind the chat's citation panel (#2258) — "

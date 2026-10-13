@@ -474,7 +474,8 @@ class JobsPgRepository:
                    lease_token = :lease_token,
                    started_at = COALESCE(started_at, :now),
                    attempts = attempts + 1,
-                   lease_expires_at = :lease_expires_at
+                   lease_expires_at = :lease_expires_at,
+                   error = NULL
                FROM candidate
                WHERE jobs.id = candidate.id
                RETURNING jobs.*"""
@@ -557,7 +558,7 @@ class JobsPgRepository:
                     sa.text(
                         """UPDATE jobs
                            SET status = 'done', finished_at = :now, lease_expires_at = NULL,
-                               payload_json = :payload_json
+                               error = NULL, payload_json = :payload_json
                            WHERE id = :id AND lease_token = :lease_token AND status = 'running'
                            RETURNING id"""
                     ),
@@ -572,7 +573,8 @@ class JobsPgRepository:
                 mutated = conn.execute(
                     sa.text(
                         """UPDATE jobs
-                           SET status = 'done', finished_at = :now, lease_expires_at = NULL
+                           SET status = 'done', finished_at = :now, lease_expires_at = NULL,
+                               error = NULL
                            WHERE id = :id AND lease_token = :lease_token AND status = 'running'
                            RETURNING id"""
                     ),

@@ -1057,6 +1057,18 @@ def _validate_retention_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+def _validate_certified_queries_section(sections: dict[str, dict[str, Any]]) -> None:
+    section = sections.get("certified_queries")
+    if not isinstance(section, dict) or section.get("check_time") is None:
+        return
+    from src.semantic.certified_query_checks import normalize_check_time
+
+    try:
+        normalize_check_time(section["check_time"])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
 def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> None:
     """Reject a cadence the resolver would not be able to read.
 
@@ -2692,6 +2704,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # instance.yaml/env-only, unrendered here, same as before this section
     # existed — declaring one field does not require declaring its siblings.
     "retention",
+    "certified_queries",
     # `artifacts` is editable for `code_review.model` and `status_bars.*` —
     # see `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked
     # switch stays locked.
@@ -2947,6 +2960,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "upload": "live",
     "agent_runtime": "live",
     "knowledge": "live",
+    "certified_queries": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
     "semantic_layer": "live",
@@ -3825,6 +3839,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "(POST /api/v1/sessions/{session_id}/files/link and the agent_session_file_download "
                 "MCP tool). Clamped to 60-86400; default 600. Read on every mint, so a save applies "
                 "to the next link without a restart."
+            ),
+        },
+    },
+    "certified_queries": {
+        "check_time": {
+            "kind": "string",
+            "default": "02:30",
+            "hint": (
+                "Time of day (HH:MM, UTC) when the daily sweep re-runs every certified query that an "
+                "artifact uses. Only a daily time is accepted. A check counts as overdue after 26 hours, "
+                "so moving the time later can leave a check overdue until the sweep next runs. Read on "
+                "every scheduler reconcile (about a minute), no restart."
             ),
         },
     },
@@ -4997,6 +5023,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "permissions, and Admins can request a stop of an agent run from the API, the CLI "
                 "and MCP. OFF answers 409 feature_disabled. Turn on only once every gateway, API "
                 "process and worker runs a release with the cancellation core."
+            ),
+        },
+        "report_actions_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "report_actions_enabled", False),
+            "hint": (
+                "Report actions: published reports can declare actions that start a pinned agent with the "
+                "reader's own frozen results after the reader confirms them. OFF answers 409 feature_disabled "
+                "on every action route and refuses declarations. Turn on only once every gateway, API process "
+                "and worker runs a release that carries it."
             ),
         },
         "stack_auto_membership": {
@@ -7610,6 +7646,7 @@ def update_server_config(
     _validate_upload_section(request.sections)
 
     _validate_retention_section(request.sections)
+    _validate_certified_queries_section(request.sections)
 
     # session_analysis.interval: a duration the resolver can actually read.
     # The resolver falls back silently by design, so this is the only place a

@@ -1426,6 +1426,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="report_actions",
+        config_keys=("features", "report_actions_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Report actions: a published report version can declare actions, each pinning an agent "
+            "profile and a task built from the reader's own frozen results. A reader prepares an action "
+            "(sees the exact task and numbers), confirms it on a trusted page, and one durable action run "
+            "records what became of it. Off: declaring actions and every action route answer "
+            "`409 feature_disabled`. Postgres only. Needs the restricted action mode for the pinned agent "
+            "before it is useful; turn on only once every gateway, API process and worker runs this release."
+        ),
+    ),
+    Switch(
         name="mcp_fast_start_windows",
         config_keys=("features", "mcp_fast_start_windows"),
         env_var="AGNES_MCP_FAST_START_WINDOWS",

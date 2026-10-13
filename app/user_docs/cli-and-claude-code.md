@@ -104,6 +104,8 @@ never lands in your shell history.
 | `agnes auth status` | Shows who you're signed in as and when your token expires |
 | `agnes docs list [TERM]` | Lists these documentation pages, or searches them |
 | `agnes docs show <slug>` | Reads one documentation page in the terminal |
+| `agnes memory notes list` | Shows what {{ brand }} remembers about you |
+| `agnes memory notes add "<note>"` | Saves a note about you that you confirmed; `remove <id>` takes it back, `suggest` offers a fact to everyone |
 
 Add `--json` to most commands to get output that scripts and agents can read.
 
@@ -313,7 +315,9 @@ automatically when a Claude Code session starts or ends in that folder:
   something needs attention, such as a failed step or a token that's about
   to expire, Claude tells you. Otherwise it stays quiet.
 - **When a session ends,** `agnes push` uploads that session's conversation
-  and your personal notes file (`.claude/CLAUDE.local.md`) to {{ brand }}.
+  and your personal notes file (`.claude/CLAUDE.local.md`) to {{ brand }}. A
+  session in which nothing was said yet is not uploaded; it is sent once it
+  holds its first message.
 
 The hooks only run in your {{ brand }} workspace folder, not in your other
 projects. To keep a particular session from being uploaded, type

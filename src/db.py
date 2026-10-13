@@ -5,12 +5,15 @@ and get_analytics_db() for the analytics database with parquet views.
 """
 
 import contextlib
+import itertools
 import logging
 import math
 import os
 import re
+import secrets
 import shutil
 import time
+import weakref
 from pathlib import Path
 
 import duckdb
@@ -2564,12 +2567,29 @@ def _apply_memory_caps(conn: duckdb.DuckDBPyConnection, memory_limit: str, *, la
     # Disk spill: a query that exceeds its memory budget spills to disk
     # (or raises a clean DuckDB error) instead of OOM-killing the process.
     try:
-        tmp = _get_state_dir() / "duckdb-tmp"
-        tmp.mkdir(parents=True, exist_ok=True)
+        tmp = _instance_temp_dir(label)
         conn.execute(f"SET temp_directory='{tmp}'")
         conn.execute(f"SET max_temp_directory_size='{_DUCKDB_MAX_TEMP_DIR_SIZE}'")
+        weakref.finalize(conn, _remove_temp_dir_if_empty, tmp)
     except Exception as e:
         logger.debug("%s: temp_directory spill setup failed (%s)", label, e)
+
+
+_TEMP_DIR_SEQUENCE = itertools.count(1)
+_TEMP_DIR_PROCESS_TOKEN = secrets.token_hex(4)
+
+
+def _instance_temp_dir(label: str) -> Path:
+    parent = _get_state_dir() / "duckdb-tmp"
+    parent.mkdir(parents=True, exist_ok=True)
+    return parent / f"{label}-{os.getpid()}-{_TEMP_DIR_PROCESS_TOKEN}-{next(_TEMP_DIR_SEQUENCE)}"
+
+
+def _remove_temp_dir_if_empty(tmp: Path) -> None:
+    try:
+        tmp.rmdir()
+    except OSError:
+        pass
 
 
 def cleanup_orphaned_temp_files(temp_dir=None, *, min_age_s: float = 300.0) -> tuple[int, int]:
@@ -2595,7 +2615,7 @@ def cleanup_orphaned_temp_files(temp_dir=None, *, min_age_s: float = 300.0) -> t
     if not d.is_dir():
         return (0, 0)
     cutoff = time.time() - max(min_age_s, 0)
-    for f in d.glob("duckdb_temp_storage_*"):
+    for f in itertools.chain(d.glob("duckdb_temp_storage_*"), d.glob("*/duckdb_temp_storage_*")):
         try:
             st = f.stat()
             if st.st_mtime > cutoff:
@@ -2606,6 +2626,12 @@ def cleanup_orphaned_temp_files(temp_dir=None, *, min_age_s: float = 300.0) -> t
             continue
         removed += 1
         freed += size
+    for sub in d.iterdir():
+        try:
+            if sub.is_dir() and sub.stat().st_mtime <= cutoff:
+                sub.rmdir()
+        except OSError:
+            continue
     if removed:
         logger.info(
             "cleaned %d orphaned DuckDB spill file(s), %d bytes freed, from %s",
@@ -3474,6 +3500,23 @@ def discard_local_views_snapshot(conn) -> None:
         logger.warning("Could not drop the local view inventory snapshot from this connection", exc_info=True)
 
 
+def _open_private_reader(db_path: Path) -> duckdb.DuckDBPyConnection:
+    from src.orchestrator_security import escape_sql_string_literal
+
+    catalog = db_path.stem
+    if not _SAFE_IDENTIFIER.match(catalog):
+        raise ValueError(f"analytics database name {catalog!r} is not a safe catalog identifier")
+    conn = _open_duckdb(":memory:")
+    try:
+        conn.execute(f"ATTACH '{escape_sql_string_literal(str(db_path))}' AS {catalog} (READ_ONLY)")
+        conn.execute(f"USE {catalog}")
+        conn.execute("DETACH memory")
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
 def get_analytics_db_readonly() -> duckdb.DuckDBPyConnection:
     """Read-only connection to analytics DB. Blocks writes and external access.
 
@@ -3554,7 +3597,7 @@ def get_analytics_db_readonly() -> duckdb.DuckDBPyConnection:
                 _open_duckdb(str(db_path), read_only=False).close()
             except Exception:
                 logger.exception("Failed to initialize empty analytics DB at %s", db_path)
-        conn = _open_duckdb(str(db_path), read_only=True)
+        conn = _open_private_reader(db_path)
     # Memory cap (see get_analytics_db rationale). Read-only conns can
     # still buffer significant memory for analyst queries that hit
     # ``CREATE TEMP TABLE`` over read_parquet — capping keeps a single

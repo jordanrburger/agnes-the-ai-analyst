@@ -245,6 +245,16 @@ def _semantic_layer_models(conn: duckdb.DuckDBPyConnection | None, *, user: dict
         return []
 
 
+def _user_memory_enabled() -> bool:
+    try:
+        from app.chat.user_memory import chat_user_memory_available
+
+        return chat_user_memory_available()
+    except Exception:
+        logger.exception("CLAUDE.md render: user memory availability could not be resolved; leaving it out")
+        return False
+
+
 def _graph_enabled() -> bool:
     """True iff this instance has the `graph` feature switched on.
 
@@ -473,6 +483,7 @@ def build_claude_md_context(
         "is_sandbox": is_sandbox,
         "has_cli": has_cli,
         "data_overview": {"shipped": bool(data_overview)},
+        "user_memory": {"enabled": _user_memory_enabled()},
         # The inline icon vocabulary the chat UI renders (#1503) — the
         # template's "Icons — never emoji" rule lists exactly these names, so
         # the model is only ever told about icons that actually render.

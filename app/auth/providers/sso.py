@@ -390,6 +390,9 @@ def bind_external_identity(
                 user["id"],
             )
         ids_repo.touch_last_login(user["id"])
+        from app.auth.provisioning import ensure_default_agent
+
+        ensure_default_agent(user["id"])
         return user, None
 
     from app.auth.provisioning import UserDeactivatedError, ensure_user

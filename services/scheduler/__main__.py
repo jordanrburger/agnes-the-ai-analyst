@@ -584,12 +584,13 @@ def _corporate_memory_check_schedule() -> "str | None":
 
 def _corporate_memory_recheck_schedule() -> "str | None":
     try:
+        from app.instance_config import get_memory_config
         from src.repositories import use_pg
 
-        if not use_pg():
+        if not use_pg() or get_memory_config() is None:
             return None
     except Exception:
-        logger.exception("scheduler: could not tell the app-state backend; no corporate-memory-recheck row")
+        logger.exception("scheduler: could not read corporate memory config; no corporate-memory-recheck row")
         return None
     return _seconds_to_schedule(3600)
 
@@ -619,7 +620,9 @@ def _certified_queries_check_schedule() -> "str | None":
     except Exception:
         logger.exception("scheduler: could not tell the app-state backend; no certified-queries-check row")
         return None
-    return "daily 02:30"
+    from src.semantic.certified_query_checks import check_schedule
+
+    return check_schedule()
 
 
 def _wallet_reconcile_schedule() -> "str | None":

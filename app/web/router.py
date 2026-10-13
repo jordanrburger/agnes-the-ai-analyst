@@ -1979,6 +1979,7 @@ async def me_mcp_redirect(request: Request):
     return RedirectResponse("/me/ai-connector", status_code=302)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/me/activity", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/me/activity", response_class=HTMLResponse)
 async def me_activity_page(
     request: Request,
@@ -5226,19 +5227,10 @@ def _simulate_preview_ctx(request: Request) -> dict | None:
     return resolve_simulate_preview_ctx(request.query_params.get("user") or "")
 
 
-@router.get("/admin/corporate-memory", response_class=HTMLResponse)
-async def corporate_memory_admin(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Memory domains admin — admin-only: create, edit, share and delete the
-    domains corporate memory items are grouped in."""
-    ctx = _build_context(
-        request,
-        user=user,
-        preview_ctx=_simulate_preview_ctx(request),
-    )
-    return templates.TemplateResponse(request, "admin_corporate_memory.html", ctx)
+@router.get("/admin/corporate-memory")
+async def corporate_memory_admin(request: Request):
+    query = request.url.query
+    return RedirectResponse(url="/admin/improvement/items" + (f"?{query}" if query else ""), status_code=308)
 
 
 @router.get("/activity-center")
@@ -8787,6 +8779,7 @@ async def admin_session_analysis_page(
     return templates.TemplateResponse(request, "admin_session_analysis.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/adoption", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/adoption", response_class=HTMLResponse)
 async def admin_adoption_page(
     request: Request,
@@ -12198,6 +12191,15 @@ def _artifact_backing_accounts() -> list[dict]:
     return accounts
 
 
+def _mark_unreadable_tables(accounts: list[dict], svc: Any, pub: dict) -> None:
+    for account in accounts:
+        try:
+            account["unreadable_tables"] = svc.tables_unreadable_by(pub, account["id"])
+        except Exception:
+            account["unreadable_tables"] = None
+            logger.warning("artifact data panel: could not check what %s may read", account["id"], exc_info=True)
+
+
 def _artifact_unoffered_service_accounts(offered: int) -> int:
     """How many ACTIVE service accounts the Data panel does NOT offer (no
     Artifact audience yet) — told to an admin so the picker can say why it
@@ -12495,6 +12497,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         except Exception:
             data_settings = None
         backing_accounts = _artifact_backing_accounts()
+        _mark_unreadable_tables(backing_accounts, svc, pub)
         remote_tables_available = _any_remote_table_registered()
     page_admin = is_user_admin(human_id(user))
     # "Each reader sees their own" is limited to approved authors (the
