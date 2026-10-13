@@ -1,7 +1,27 @@
 {
   "path": "/me/profile",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Profile",
+    "chrome": "app",
+    "admin": false
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/profile.html",
+        "app/web/templates/_profile_tokens.html",
+        "app/web/templates/_profile_troubleshooting.html"
+      ],
+      "react": [
+        "web/src/routes/me/profile.tsx",
+        "web/src/features/me-profile/"
+      ]
+    },
+    "shared": []
   },
   "gate": {
     "maxDiffRatio": 0.001,

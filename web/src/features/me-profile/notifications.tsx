@@ -1,0 +1,191 @@
+import { Button, FormGroup, Label, TextInput } from '@keboola/design'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { ConfirmAction, FactList, Note, type Fact } from '../../patterns'
+import { toast } from '../../patterns/toast'
+import { profileKeys, type MeProfileApi, type Profile } from './api'
+
+const BROWSER_KEY = 'agnes.notify.browser'
+
+function readBrowserPref(): boolean {
+  try {
+    return window.localStorage.getItem(BROWSER_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function writeBrowserPref(on: boolean) {
+  try {
+    if (on) window.localStorage.setItem(BROWSER_KEY, '1')
+    else window.localStorage.removeItem(BROWSER_KEY)
+  } catch {
+    return
+  }
+}
+
+const hasNotificationApi = () => typeof window !== 'undefined' && 'Notification' in window
+
+function BrowserControl() {
+  const [on, setOn] = useState(readBrowserPref)
+  const [permission, setPermission] = useState(() =>
+    hasNotificationApi() ? Notification.permission : 'default',
+  )
+  const blocked = permission === 'denied'
+  const enabled = on && permission === 'granted'
+  const toggle = async () => {
+    if (enabled) {
+      writeBrowserPref(false)
+      setOn(false)
+      return
+    }
+    const result =
+      Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission()
+    setPermission(result)
+    const next = result === 'granted'
+    writeBrowserPref(next)
+    setOn(next)
+  }
+  return (
+    <span className="tw:flex tw:items-center tw:gap-3">
+      <span>{blocked ? 'Blocked in browser settings' : enabled ? 'Enabled' : 'Off'}</span>
+      {blocked ? null : (
+        <Button variant="secondary" size="small" onClick={() => void toggle()}>
+          {enabled ? 'Disable' : 'Enable'}
+        </Button>
+      )}
+    </span>
+  )
+}
+
+function TelegramControl({ profile, api }: { profile: Profile; api: MeProfileApi }) {
+  const queryClient = useQueryClient()
+  const [linking, setLinking] = useState(false)
+  const [code, setCode] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [confirmUnlink, setConfirmUnlink] = useState(false)
+  const refresh = () => queryClient.invalidateQueries({ queryKey: profileKeys.profile })
+  const verify = useMutation({
+    mutationFn: (value: string) => api.verifyTelegram(value),
+    onSuccess: async () => {
+      setLinking(false)
+      setCode('')
+      setError(null)
+      toast.success('Telegram connected')
+      await refresh()
+    },
+    onError: (e) => setError(e instanceof Error && e.message ? e.message : 'Verification failed.'),
+  })
+  const unlink = useMutation({
+    mutationFn: () => api.unlinkTelegram(),
+    onSuccess: async () => {
+      setConfirmUnlink(false)
+      toast.success('Telegram unlinked')
+      await refresh()
+    },
+    onError: () => toast.error('Unlinking Telegram failed.'),
+  })
+  const submit = () => {
+    const value = code.trim()
+    if (!/^[0-9]{6}$/.test(value)) {
+      setError('Please enter a 6-digit code.')
+      return
+    }
+    setError(null)
+    verify.mutate(value)
+  }
+  if (profile.telegram.linked)
+    return (
+      <span className="tw:flex tw:items-center tw:gap-3">
+        <span>Connected</span>
+        <Button variant="secondary" size="small" onClick={() => setConfirmUnlink(true)}>
+          Unlink
+        </Button>
+        <ConfirmAction
+          open={confirmUnlink}
+          title="Unlink Telegram?"
+          body="You will stop receiving notifications."
+          confirmLabel="Unlink"
+          busyLabel="Unlinking…"
+          busy={unlink.isPending}
+          tone="danger"
+          onCancel={() => setConfirmUnlink(false)}
+          onConfirm={() => unlink.mutate()}
+        />
+      </span>
+    )
+  if (!linking)
+    return (
+      <span className="tw:flex tw:items-center tw:gap-3">
+        <span>Not linked</span>
+        <Button variant="secondary" size="small" onClick={() => setLinking(true)}>
+          Link
+        </Button>
+      </span>
+    )
+  return (
+    <div>
+      <ol>
+        <li>
+          Message <code>/start</code> to <strong>@{profile.telegram.bot_username}</strong> on
+          Telegram
+        </li>
+        <li>Enter the 6-digit verification code it replies with</li>
+      </ol>
+      <FormGroup>
+        <Label htmlFor="telegram-code">Verification code</Label>
+        <TextInput
+          id="telegram-code"
+          inputMode="numeric"
+          maxLength={6}
+          autoComplete="one-time-code"
+          value={code}
+          onChange={(value) => setCode(String(value))}
+        />
+      </FormGroup>
+      {error ? <Note tone="warn">{error}</Note> : null}
+      <span className="tw:flex tw:gap-2">
+        <Button variant="primary" onClick={submit} disabled={verify.isPending}>
+          {verify.isPending ? 'Verifying…' : 'Verify'}
+        </Button>
+        <Button variant="invisible" onClick={() => setLinking(false)}>
+          Cancel
+        </Button>
+      </span>
+    </div>
+  )
+}
+
+export const notificationsMeta = (profile: Profile) =>
+  profile.telegram.linked ? 'Connected' : 'Not set up'
+
+export function NotificationsBody({
+  profile,
+  api,
+  brand,
+}: {
+  profile: Profile
+  api: MeProfileApi
+  brand: string
+}) {
+  const facts: Fact[] = []
+  if (profile.telegram.bot_username || profile.telegram.linked)
+    facts.push({
+      key: 'telegram',
+      label: 'Telegram',
+      value: <TelegramControl profile={profile} api={api} />,
+    })
+  if (hasNotificationApi())
+    facts.push({ key: 'browser', label: 'Browser', value: <BrowserControl /> })
+  facts.push({ key: 'macos', label: 'macOS app (private beta)', value: 'Not linked' })
+  return (
+    <div>
+      {profile.telegram.bot_username || profile.telegram.linked ? null : (
+        <Note tone="neutral">
+          {`Telegram isn't configured on this instance yet — ask your admin to enable it if you'd like ${brand} to reach you there.`}
+        </Note>
+      )}
+      <FactList facts={facts} layout="rows" />
+    </div>
+  )
+}
