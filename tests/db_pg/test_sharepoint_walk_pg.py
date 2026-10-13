@@ -388,7 +388,7 @@ def test_a_slice_whose_walk_slot_moves_away_is_cancelled(monkeypatch):
 
     async def slow_slice():
         try:
-            await asyncio.sleep(5)
+            await asyncio.Event().wait()
         except asyncio.CancelledError:
             cancelled.append(True)
             raise
