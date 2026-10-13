@@ -143,6 +143,7 @@ export {
   type SideNavProps,
 } from './SideNavPage'
 export { StateView, type StateViewProps, type ViewState } from './StateView'
+export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRange'
 export { TitleCell, type TitleCellProps } from './TitleCell'
 export { useNarrow } from './useNarrow'
 export { sharedSection, type SharedSection } from './sharedToolbar'

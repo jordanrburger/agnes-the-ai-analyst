@@ -1,4 +1,4 @@
-import { Avatar, Select } from '@keboola/design'
+import { Avatar } from '@keboola/design'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -11,6 +11,8 @@ import {
   type Column,
   type DetailSection,
   type KpiTile,
+  TimeRange,
+  type TimeRangeOption,
 } from '../../patterns'
 import { formatRelative } from '../admin-users/format'
 import {
@@ -227,31 +229,11 @@ function UsersTable({
   )
 }
 
-const WINDOW_LABELS: Record<AdoptionWindow, string> = {
-  '24h': 'Last 24h',
-  '7d': 'Last 7d',
-  '30d': 'Last 30d',
-}
-
-function WindowSelect({
-  window,
-  onChange,
-}: {
-  window: AdoptionWindow
-  onChange: (window: AdoptionWindow) => void
-}) {
-  return (
-    <div className="tw:w-40">
-      <Select
-        aria-label="Time range"
-        sizing="medium"
-        items={ADOPTION_WINDOWS.map((choice) => ({ value: choice, label: WINDOW_LABELS[choice] }))}
-        value={window}
-        onValueChange={(value) => onChange(value as AdoptionWindow)}
-      />
-    </div>
-  )
-}
+const WINDOW_OPTIONS: TimeRangeOption<AdoptionWindow>[] = ADOPTION_WINDOWS.map((choice) => ({
+  value: choice,
+  label: choice,
+  title: { '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days' }[choice],
+}))
 
 export interface AdoptionContext {
   api: ApiClient
@@ -270,7 +252,7 @@ export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): 
       id: 'overview',
       title: 'This window',
       frame: false,
-      actions: <WindowSelect window={window} onChange={onWindowChange} />,
+      actions: <TimeRange value={window} options={WINDOW_OPTIONS} onChange={onWindowChange} />,
       body: <KpiTiles label="Adoption in the selected window" tiles={kpiTiles(kpis)} columns={4} />,
     },
     {
