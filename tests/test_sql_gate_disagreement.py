@@ -83,7 +83,7 @@ def pushdown_analyst(seeded_app, monkeypatch):
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: GateCatalog(_Analytics(), views=["ue", "payroll_bq"]),
+        lambda *a, **k: GateCatalog(_Analytics(), views=["ue", "payroll_bq"]),
     )
     return seeded_app, executed
 
