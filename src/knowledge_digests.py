@@ -258,7 +258,7 @@ def run_digest_pass() -> Dict[str, Any]:
     """
     from app.instance_config import get_value
 
-    from src.sharepoint_access.dependencies import files_for, record
+    from src.sharepoint_access.dependencies import files_for, forget, record
     from src.sharepoint_access.manifest import digest_subject_id
 
     pass_start = time.monotonic()
@@ -359,13 +359,12 @@ def run_digest_pass() -> Dict[str, Any]:
                 continue
 
             model = getattr(extractor, "_model", None)
+            version = digest_subject_id({"id": d["id"], "source_fingerprint": fp})
             if not files.unknown:
-                record(
-                    SubjectKind.DIGEST_VERSION,
-                    digest_subject_id({"id": d["id"], "source_fingerprint": fp}),
-                    files.files,
-                )
+                record(SubjectKind.DIGEST_VERSION, version, files.files)
             repo.set_generated(d["id"], output_md=markdown, source_fingerprint=fp, model=model)
+            if digest_subject_id(d) != version:
+                forget(SubjectKind.DIGEST_VERSION, digest_subject_id(d))
             summary["generated"].append(slug)
         except Exception as exc:
             reason = f"{type(exc).__name__}: {exc}"[:500]

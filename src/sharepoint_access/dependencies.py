@@ -43,6 +43,12 @@ def record(subject_kind: SubjectKind, subject_id: str, files: Iterable[tuple[str
     store.record(str(subject_kind), subject_id, sorted(set(files)), conn=conn)
 
 
+def forget(subject_kind: SubjectKind, subject_id: str) -> None:
+    store = _store()
+    if store is not None:
+        store.forget(str(subject_kind), subject_id)
+
+
 def states_for(subject_kind: SubjectKind, ids: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
     store = _store()
     return {} if store is None else store.states_for(str(subject_kind), ids)

@@ -49,6 +49,11 @@ class SpContentDependenciesPgRepository:
                 rows = [{"subject_kind": subject_kind, "subject_id": subject_id, "record_kind": RECORD_NONE}]
             conn.execute(sa.insert(t), rows)
 
+    def forget(self, subject_kind: str, subject_id: str) -> None:
+        t = self._table
+        with self._engine.begin() as conn:
+            conn.execute(sa.delete(t).where(t.c.subject_kind == subject_kind, t.c.subject_id == subject_id))
+
     def states_for(self, subject_kind: str, ids: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
         wanted = list(dict.fromkeys(ids))
         if not wanted:
