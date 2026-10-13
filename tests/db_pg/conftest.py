@@ -404,16 +404,6 @@ def pg_engine_with_schema(_pg_engine_session) -> Engine:
 
 @pytest.fixture(autouse=True)
 def _truncate_pg_user_tables(request) -> Iterator[None]:
-    """Auto-applied per-test cleanup for tests that use
-    ``pg_engine_with_schema``.
-
-    Yields immediately (no setup cost) and on teardown TRUNCATEs the
-    ``public`` tables that hold rows (never ``alembic_version``), leaving the schema intact
-    so the module-scoped alembic fixture can be reused by the next test.
-
-    Tests that do NOT use ``pg_engine_with_schema`` are unaffected — the
-    early-return guard skips the teardown entirely.
-    """
     yield
     if "pg_engine_with_schema" not in request.fixturenames:
         return
