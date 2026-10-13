@@ -593,8 +593,8 @@ ACL Sets and ACL Bindings, and re-reads the permissions of every ACL Set
 older than `sharepoint.access.refresh_interval_hours`, which catches what no
 change list reports. Membership snapshots are renewed on the same interval,
 which catches a change in a Microsoft 365 or Entra group's members. A read
-that failed is tried again after 15 minutes, so content hidden during a
-Microsoft outage returns within about 20 minutes of the outage ending. Every
+that failed is tried again after 10 minutes, so content hidden during a
+Microsoft outage returns within about 15 minutes of the outage ending. Every
 `sharepoint.access.reconcile_interval_hours` each library is also
 reconciled: missed content changes and failed files are read again, and
 files without a binding are looked up. This runs in either read model. Document content keeps arriving

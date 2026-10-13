@@ -1,7 +1,7 @@
 ### Added
 - **SharePoint permission changes are applied within minutes for a library whose permissions have been read.** Every 5
   minutes the library's permission changes are read and applied and permissions older than
-  `sharepoint.access.refresh_interval_hours` are re-read (a failed read is retried after 15 minutes), and a reconcile of
+  `sharepoint.access.refresh_interval_hours` are re-read (a failed read is retried after 10 minutes), and a reconcile of
   missed content and unbound files runs every `sharepoint.access.reconcile_interval_hours` (default 3, new key in
   `/admin/server-config`). When Microsoft drops the
   library's change position (`410`), the known permissions are re-read at once and a permission re-walk runs in the

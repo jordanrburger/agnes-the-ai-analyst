@@ -525,7 +525,8 @@ alias that only one deleted file carried disappears while its entity stays throu
 7. **Recovery dispatcher** (scheduler row every 5 min) and **reconcile** (every 3 h: content catch-up, failed-item
    replay, orphan probes). The dispatcher also queues the ACL set refresh of a drive when one indexed query finds a
    set past `fetched_at + refresh_interval_hours` (the refresh then reads every set due with jitter); a set whose last
-   attempt failed is retried after a 15-min backoff, and so is a membership user. Changed in slice 5's e2e
+   attempt failed is retried after a 10-min backoff, and so is a membership user (both retry on the next run after
+   the failure: ACL ≤ 15 min, membership ≤ 15 min). Changed in slice 5's e2e
    (2026-10-13, F02): with the refresh only on the reconcile, sets went stale when refresh × 1.2 + reconcile ≥ max
    age, and content stayed hidden for up to a reconcile interval after a Graph outage ended.
 8. **Staleness**: the `sharepoint.access` section read by `settings.py`: `max_age_hours` (24, clamped 1–72),
