@@ -2090,7 +2090,7 @@ async def news_page(
 
 @router.get(f"{LEGACY_MIRROR_PREFIX}/whats-new", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/whats-new", response_class=HTMLResponse)
-async def whats_new_page(
+def whats_new_page(
     request: Request,
     page: int = 1,
     user: dict = Depends(get_current_user),
@@ -2118,6 +2118,7 @@ async def whats_new_page(
         running_build=running.partition("+")[2],
         has_build=bool(versions) and versions[0].is_build,
         preview=whats_new.PREVIEW_ENTRIES,
+        pager_path=request.url.path,
     )
     return templates.TemplateResponse(request, "whats_new.html", ctx)
 
