@@ -284,7 +284,15 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   its stored schema stay as they are. The change is audited with the names of
   the fields that changed.
 - [Prompts](/admin/prompts): the managed prompts, and the template
-  repository every chat and analyst workspace starts from.
+  repository every chat and analyst workspace starts from. Its
+  **Repository** tab links a Git repository (HTTPS URL, optional branch,
+  auto-sync schedule and access token), and then shows **Sync now**,
+  **Download zip**, **Edit** and **Delete**. A sync reports the commit and
+  file count and checks that the template renders; when that check fails,
+  the result lists the errors, and analysts may get a broken workspace until
+  you fix the repository and sync again. The same tab binds an agent's system
+  prompt to a file in the repository, so the prompt follows that file on
+  every sync.
 
 ## 8. Server configuration
 

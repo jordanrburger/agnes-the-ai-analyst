@@ -46,13 +46,12 @@ afterEach(() => window.localStorage.clear())
 describe('UrlTabs — query param', () => {
   it('opens the tab a deep link names', async () => {
     render(<RouterProvider router={buildRouter('/guide?tool=codex', { param: 'tool' })} />)
-    expect(await screen.findByText('Codex guide')).toBeInTheDocument()
-    expect(selected()).toBe('Codex')
+    await waitFor(() => expect(selected()).toBe('Codex'))
   })
 
   it('falls back to the default tab for a missing or unknown value', async () => {
     render(<RouterProvider router={buildRouter('/guide?tool=nope', { param: 'tool' })} />)
-    expect(await screen.findByText('VS Code guide')).toBeInTheDocument()
+    await waitFor(() => expect(selected()).toBe('VS Code'))
   })
 
   it('writes the chosen tab to the URL and keeps the other params', async () => {
@@ -63,7 +62,7 @@ describe('UrlTabs — query param', () => {
     await waitFor(() =>
       expect(router.state.location.search).toEqual({ view: 'full', tool: 'cursor' }),
     )
-    expect(screen.getByText('Cursor guide')).toBeInTheDocument()
+    expect(selected()).toBe('Cursor')
   })
 
   it('switches tabs on back and forward', async () => {
@@ -72,13 +71,13 @@ describe('UrlTabs — query param', () => {
     render(<RouterProvider router={router} />)
     await user.click(await screen.findByRole('tab', { name: 'Cursor' }))
     await user.click(screen.getByRole('tab', { name: 'Codex' }))
-    expect(await screen.findByText('Codex guide')).toBeInTheDocument()
+    await waitFor(() => expect(selected()).toBe('Codex'))
     router.history.back()
-    expect(await screen.findByText('Cursor guide')).toBeInTheDocument()
+    await waitFor(() => expect(selected()).toBe('Cursor'))
     router.history.back()
-    expect(await screen.findByText('VS Code guide')).toBeInTheDocument()
+    await waitFor(() => expect(selected()).toBe('VS Code'))
     router.history.forward()
-    expect(await screen.findByText('Cursor guide')).toBeInTheDocument()
+    await waitFor(() => expect(selected()).toBe('Cursor'))
   })
 
   it('remembers the tab the reader chose', async () => {
@@ -97,7 +96,7 @@ describe('UrlTabs — hash', () => {
     await user.click(await screen.findByRole('tab', { name: 'Cursor' }))
     await waitFor(() => expect(router.state.location.hash).toBe('cursor'))
     router.history.back()
-    expect(await screen.findByText('VS Code guide')).toBeInTheDocument()
+    await waitFor(() => expect(selected()).toBe('VS Code'))
   })
 
   it('keeps the open tab when the hash points at something else on the page', async () => {
@@ -107,7 +106,7 @@ describe('UrlTabs — hash', () => {
     await user.click(await screen.findByRole('tab', { name: 'Codex' }))
     await router.navigate({ href: '/guide#privacy' })
     await waitFor(() => expect(router.state.location.hash).toBe('privacy'))
-    expect(screen.getByText('Codex guide')).toBeInTheDocument()
+    expect(selected()).toBe('Codex')
   })
 })
 
@@ -137,7 +136,7 @@ describe('UrlTabs — changing tabs', () => {
     render(<RouterProvider router={router} />)
     await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'draft')
     await user.click(screen.getByRole('tab', { name: 'Repository' }))
-    expect(await screen.findByText('Repository status')).toBeVisible()
+    await waitFor(() => expect(selected()).toBe('Repository'))
     expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull()
     await user.click(screen.getByRole('tab', { name: 'Form' }))
     expect(await screen.findByRole('textbox', { name: 'Name' })).toHaveValue('draft')

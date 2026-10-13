@@ -360,7 +360,14 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
         </FormGroup>
       </DialogShell>
       {synced && (
-        <ResultDialog title="Template repository synced" onClose={() => setSynced(null)}>
+        <ResultDialog
+          title={
+            synced.render_dry_run.ok
+              ? 'Template repository synced'
+              : 'Template repository synced with errors'
+          }
+          onClose={() => setSynced(null)}
+        >
           <FactList
             facts={[
               { label: 'Result', value: synced.action },
@@ -370,6 +377,18 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
               },
               { label: 'Files', value: String(synced.file_count) },
               { label: 'Synced at', value: when(synced.synced_at) },
+              {
+                label: 'Template check',
+                value: synced.render_dry_run.ok ? (
+                  'Passed'
+                ) : (
+                  <ul>
+                    {synced.render_dry_run.errors.map((error) => (
+                      <li key={error}>{error}</li>
+                    ))}
+                  </ul>
+                ),
+              },
             ]}
           />
         </ResultDialog>

@@ -1,5 +1,5 @@
 import { Button, FormGroup, Label, PasswordInput, Select, TextInput } from '@keboola/design'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
 import type { Repository, RepositoryBody } from './api'
 
@@ -45,8 +45,11 @@ export function RepositoryDialog({ open, current, busy, onCancel, onSave }: Repo
   const [branch, setBranch] = useState('')
   const [schedule, setSchedule] = useState<Schedule>(parseSchedule(''))
   const [token, setToken] = useState('')
+  const wasOpen = useRef(false)
   useEffect(() => {
-    if (!open) return
+    const opened = open && !wasOpen.current
+    wasOpen.current = open
+    if (!opened) return
     setUrl(editing ? (current?.url ?? '') : '')
     setBranch(editing ? (current?.branch ?? '') : '')
     setSchedule(parseSchedule(original))
