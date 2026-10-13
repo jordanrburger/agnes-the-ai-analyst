@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": false,
-    "title": "Adoption \u00b7 user",
+    "title": "Adoption · user",
     "chrome": "admin",
     "admin": true,
     "entity": "user"
