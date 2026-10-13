@@ -72,6 +72,8 @@ class FakeGraph:
             "off-oid": {"accountEnabled": False, "userType": "Member", "groups": ["group-oid"], "owned": []},
         }
         self.site_groups = {"5": [{"PrincipalType": 1, "AadObjectId": {"NameId": "FULL-OID"}}], "9": None}
+        self.changes: list[dict] = []
+        self.list_items = {7: {"id": "folder-a", "parentReference": {"id": "root"}, "folder": {}}}
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = urlsplit(str(request.url))
@@ -80,6 +82,10 @@ class FakeGraph:
             responses = []
             for sub in json.loads(request.content)["requests"]:
                 item = sub["url"].split("/items/")[1].split("/")[0]
+                if "/list/items/" in sub["url"]:
+                    body = self.list_items.get(int(item))
+                    responses.append({"id": sub["id"], "status": 200 if body else 404, "body": body or {}})
+                    continue
                 responses.append({"id": sub["id"], "status": 200, "body": {"value": self.permissions.get(item, [])}})
             return httpx.Response(200, json={"responses": responses})
         if path == f"/v1.0/drives/{DRIVE}":
@@ -93,6 +99,10 @@ class FakeGraph:
             if not self.root_shared:
                 rows[0].pop("shared")
             return httpx.Response(200, json={"value": rows})
+        if path == f"/v1.0/drives/{DRIVE}/list":
+            return httpx.Response(200, json={"id": "list-guid"})
+        if url.hostname == "contoso.sharepoint.com" and path.endswith("/_api/site/getchanges"):
+            return httpx.Response(200, json={"d": {"results": self.changes}})
         if url.hostname == "contoso.sharepoint.com":
             if path.endswith("/roledefinitions"):
                 return httpx.Response(200, json={"value": []})

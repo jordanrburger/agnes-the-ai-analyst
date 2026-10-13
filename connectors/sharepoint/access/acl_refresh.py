@@ -106,6 +106,11 @@ async def run_acl_refresh(
     sync = sharepoint_drive_sync_repo().drive_sync(connection_id, drive_id)
     if sync is None or sync["delta_synced_at"] is None:
         return {"skipped": "drive_not_managed"}
+    if phase == "changelog":
+        result = await run_changelog(connection_id, drive_id, token=after)
+        if result["status"] == "fallback":
+            enqueue_path_job(connection_id, drive_id)
+        return result
     repo = sharepoint_acl_repo()
     cutoff = None
     if not all_sets:
@@ -205,6 +210,115 @@ async def run_acl_refresh(
     return stats
 
 
+async def run_changelog(
+    connection_id: str, drive_id: str, *, cursor: str | None = None, token: str | None = None
+) -> dict[str, Any]:
+    from connectors.sharepoint.access.changelog import drive_items, drive_list, read_changes, start_token
+    from src.repositories import sharepoint_acl_repo
+
+    repo = sharepoint_acl_repo()
+    started = time.monotonic()
+    stats: dict[str, Any] = {
+        "status": "fallback",
+        "reason": None,
+        "rows": 0,
+        "items": 0,
+        "changed": 0,
+        "failed": 0,
+        "skipped_changed_meanwhile": 0,
+        "inherited": 0,
+        "new_roots": 0,
+        "moved": 0,
+        "permission_reads": 0,
+    }
+    settings = resolve_sharepoint_settings(load_connection(connection_id))
+    entries: list[tuple[str, str, str]] = []
+    async with access_http(settings) as http:
+        site = await drive_site(http, drive_id)
+        ids = site.site_id.split(",")
+        token = token or (start_token(cursor, ids[1]) if len(ids) == 3 else None)
+        if token is None:
+            stats["reason"] = "no_token"
+            return stats
+        list_id = await drive_list(http, drive_id)
+        changes = await read_changes(http, site.site_url, token, list_id, ids[2], started + RUN_BUDGET_S)
+        stats["rows"] = changes.rows
+        if changes.status == "fallback":
+            stats["reason"] = changes.reason
+            return stats
+        mapped = await drive_items(http, drive_id, changes.assigned | changes.renamed)
+        assigned = {str(mapped[i]["id"]) for i in changes.assigned if i in mapped}
+        renamed = {
+            str(mapped[i]["id"]): ((mapped[i].get("parentReference") or {}).get("id") or None)
+            for i in changes.renamed
+            if i in mapped
+        }
+        stats["items"] = len(assigned) + len(renamed)
+        scan = await _bound_ancestors(http, repo, connection_id, drive_id, INLINE_ANCESTOR_LOOKUPS)
+        scan.parents.update(renamed)
+        reads: dict[str, AclSetRead] = {}
+        if assigned:
+            reads, batch_stats, entries = await read_acl_sets(
+                http, drive_id, sorted(assigned), scan.drive_root or "", settings.tenant_id, site.site_id
+            )
+            stats["permission_reads"] = batch_stats.sub_requests
+    known = set(repo.acl_roots(connection_id, drive_id))
+    targets = [t for t in repo.sets_due_refresh(connection_id, drive_id, None) if str(t["root_item_id"]) in assigned]
+    changed = _apply_reads(connection_id, drive_id, targets, reads, stats)
+    candidates = [r for r in sorted(assigned - known) if r in reads]
+    if any(reads[r].failed for r in candidates):
+        stats["reason"] = "read_failed"
+        _finish(connection_id, drive_id, site.site_id, changed, entries, stats)
+        return stats
+    stats["new_roots"] = _add_new_roots(connection_id, drive_id, scan, {r: reads[r] for r in candidates})
+    stats["moved"] = _apply_renames(connection_id, drive_id, scan, renamed)
+    stats["status"] = changes.status
+    if changes.status == "continue":
+        _continue_changelog(connection_id, drive_id, changes.next_token)
+    _finish(connection_id, drive_id, site.site_id, changed, entries, stats)
+    return stats
+
+
+def _continue_changelog(connection_id: str, drive_id: str, token: str | None) -> None:
+    from connectors.sharepoint.access.jobs import enqueue_changelog_continuation
+
+    if enqueue_changelog_continuation(connection_id, drive_id, token=token, priority=PATH_PRIORITY) is None:
+        raise RuntimeError(f"sharepoint change-log read of drive {drive_id} could not queue its continuation")
+
+
+def _apply_renames(connection_id: str, drive_id: str, scan: _AncestorScan, renamed: dict[str, str | None]) -> int:
+    from src.repositories import sharepoint_acl_repo, sharepoint_drive_sync_repo
+
+    if not renamed:
+        return 0
+    roots = set(sharepoint_acl_repo().acl_roots(connection_id, drive_id))
+    moves = tuple(
+        FileMove(item, parent, nearest_acl_root(item, scan.parents, roots))
+        for item, parent in sorted(renamed.items())
+        if item in scan.items
+    )
+    folders = tuple(FolderParent(item, parent) for item, parent in sorted(renamed.items()) if item not in scan.items)
+    sync_repo = sharepoint_drive_sync_repo()
+    epoch = sync_repo.acquire_stream(connection_id, drive_id, Stream.ACL)
+    sync = sync_repo.drive_sync(connection_id, drive_id) or {}
+    effects = AclPageEffects(
+        folder_upserts=folders,
+        file_moves=moves,
+        subtree_rebinds=tuple(f.item_id for f in folders),
+        bindings_read_version=scan.bindings_version,
+    )
+    try:
+        report = sharepoint_acl_repo().commit_acl_page(connection_id, drive_id, epoch, effects, sync.get("acl_cursor"))
+    except LeaseLost:
+        schedule_ancestor_retry(connection_id, drive_id)
+        return 0
+    finally:
+        sync_repo.request_delta(connection_id, drive_id)
+    if report.bound < len(moves):
+        schedule_ancestor_retry(connection_id, drive_id)
+    return len(moves) + len(folders)
+
+
 def _chunk_size() -> int:
     return max(10, _rate() // PERMISSIONS_UNITS // 4)
 
@@ -275,6 +389,12 @@ def _apply_reads(
             changed.append(change)
     stats["inherited"] += _remove_inherited_roots(connection_id, drive_id, inherited)
     return changed
+
+
+def enqueue_path_job(connection_id: str, drive_id: str) -> None:
+    from connectors.sharepoint.access.jobs import enqueue_acl_refresh
+
+    enqueue_acl_refresh(connection_id, drive_id, all_sets=True, priority=PATH_PRIORITY)
 
 
 def schedule_ancestor_retry(connection_id: str, drive_id: str) -> bool:

@@ -369,6 +369,31 @@ def test_a_due_refresh_continues_as_a_due_refresh(refreshed, pg_env, monkeypatch
     assert json.loads(payload)["all"] is False
 
 
+def _change(kind: str, change_type: int, **ids) -> dict:
+    return {"__metadata": {"type": kind}, "ChangeType": change_type, "ChangeToken": {"StringValue": "t-next"}, **ids}
+
+
+def test_the_change_log_applies_a_folder_that_broke_inheritance(refreshed, pg_env):  # noqa: F811
+    from tests.db_pg.test_sharepoint_walk_pg import _perm
+
+    refreshed.permissions["folder-a"] = [_perm("p-only", {"user": {"id": "only-oid"}})]
+    refreshed.changes = [_change("SP.ChangeItem", 17, ListId="LIST-GUID", ItemId=7)]
+
+    stats = asyncio.run(acl_refresh.run_changelog("conn1", DRIVE, token="1;1;site-guid;1;-1"))
+
+    assert (stats["status"], stats["new_roots"], stats["permission_reads"]) == ("ok", 1, 1)
+    assert _bound_root(pg_env, "f_plain") == ("folder-a", "verified")
+
+
+def test_a_library_level_change_falls_back_to_the_refresh(refreshed, pg_env):  # noqa: F811
+    refreshed.changes = [_change("SP.ChangeList", 17, ListId="list-guid")]
+
+    stats = asyncio.run(acl_refresh.run_changelog("conn1", DRIVE, token="1;1;site-guid;1;-1"))
+
+    assert (stats["status"], stats["reason"]) == ("fallback", "list_level")
+    assert _bound_root(pg_env, "f_plain") == ("root", "verified")
+
+
 def test_a_binding_moved_after_the_refresh_read_is_not_overwritten(refreshed, pg_env, monkeypatch):  # noqa: F811
     from tests.db_pg.test_sharepoint_walk_pg import _perm
 

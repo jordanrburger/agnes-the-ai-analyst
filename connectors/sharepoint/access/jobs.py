@@ -96,6 +96,20 @@ def enqueue_refresh_continuation(
     return _enqueue(ACL_REFRESH_KIND, payload, key, priority=priority)
 
 
+def enqueue_changelog_continuation(
+    connection_id: str, drive_id: str, *, token: str | None, priority: int
+) -> dict[str, Any] | None:
+    payload = {
+        **_drive_payload(connection_id, drive_id),
+        "all": True,
+        "phase": "changelog",
+        "after": token,
+        "priority": priority,
+    }
+    key = f"{drive_key(ACL_REFRESH_KIND, connection_id, drive_id)}:changelog:{token or ''}"
+    return _enqueue(ACL_REFRESH_KIND, payload, key, priority=priority)
+
+
 def enqueue_reconcile(connection_id: str, drive_id: str) -> dict[str, Any] | None:
     return _enqueue(
         RECONCILE_KIND, _drive_payload(connection_id, drive_id), drive_key(RECONCILE_KIND, connection_id, drive_id)

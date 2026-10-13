@@ -72,7 +72,12 @@ async def run_sp_delta(connection_id: str, drive_id: str) -> dict[str, Any]:
                     cursor = await latest_cursor(http, drive_id, acl=True)
                     sync_repo.on_gone(connection_id, drive_id, Stream.ACL, epoch, cursor)
                     sync_repo.commit_stream_round(connection_id, drive_id, Stream.ACL, epoch, target)
-                    return {**stats, "gone": True, "follow_ups": list(GONE_FOLLOW_UPS)}
+                    return {
+                        **stats,
+                        "gone": True,
+                        "gone_cursor": sync.get("acl_cursor"),
+                        "follow_ups": list(GONE_FOLLOW_UPS),
+                    }
                 sync_repo.commit_stream_round(
                     connection_id,
                     drive_id,

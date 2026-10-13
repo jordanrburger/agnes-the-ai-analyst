@@ -76,3 +76,22 @@ class SpRest:
         return await self._list(
             f"{self._web}/_api/web/roledefinitions?$select=Name,BasePermissions,RoleTypeKind,Hidden"
         )
+
+    async def changes(self, start_token: str, flags: tuple[str, ...], fetch_limit: int) -> list[dict[str, Any]]:
+        query = {
+            "__metadata": {"type": "SP.ChangeQuery"},
+            **{flag: True for flag in flags},
+            "ChangeTokenStart": {"__metadata": {"type": "SP.ChangeToken"}, "StringValue": start_token},
+            "FetchLimit": str(fetch_limit),
+        }
+        resp = await self._http.request(
+            "POST",
+            f"{self._web}/_api/site/getchanges",
+            headers={"Accept": "application/json;odata=verbose", "Content-Type": "application/json;odata=verbose"},
+            json={"query": query},
+        )
+        if resp.status_code != 200:
+            raise SharePointGraphError(
+                f"SharePoint REST getchanges failed: HTTP {resp.status_code}", status_code=resp.status_code
+            )
+        return list(((resp.json().get("d") or {}).get("results")) or [])

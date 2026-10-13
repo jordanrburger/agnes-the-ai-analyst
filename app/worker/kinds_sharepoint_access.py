@@ -127,10 +127,22 @@ def run_sp_delta(payload: dict) -> dict | Deferred:
     if summary.get("continue"):
         return Deferred(run_after=datetime.now(UTC))
     if summary.get("follow_ups"):
-        summary["path_phase"] = _path_phase_inline(connection_id, drive_id)
+        summary["changelog"] = _changelog_inline(connection_id, drive_id, summary.pop("gone_cursor", None))
+        if summary["changelog"].get("status") == "fallback":
+            summary["path_phase"] = _path_phase_inline(connection_id, drive_id)
         enqueue_membership_refresh(connection_id, once=True)
         jobs.enqueue_walk(connection_id, drive_id)
     return summary
+
+
+def _changelog_inline(connection_id: str, drive_id: str, cursor: str | None) -> dict:
+    from connectors.sharepoint.access.acl_refresh import run_changelog
+
+    try:
+        return asyncio.run(run_changelog(connection_id, drive_id, cursor=cursor))
+    except Exception as exc:
+        logger.exception("sharepoint change-log read of drive %s failed; falling back", drive_id)
+        return {"status": "fallback", "reason": f"error_{type(exc).__name__}"}
 
 
 def _path_phase_inline(connection_id: str, drive_id: str) -> dict:
