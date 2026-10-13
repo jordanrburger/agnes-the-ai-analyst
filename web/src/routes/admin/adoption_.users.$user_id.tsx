@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { ADOPTION_WINDOWS, type AdoptionWindow } from '../../features/admin-adoption/api'
@@ -30,7 +30,8 @@ function AdminAdoptionUserRoute() {
   const query = useQuery({
     queryKey: ['admin-adoption-user', user_id, 'detail', window],
     queryFn: () => adoptionUserApi(api, user_id).detail(window),
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === user_id ? previous : undefined,
   })
 
   const name = query.data ? displayName(query.data) : null
