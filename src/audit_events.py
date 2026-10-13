@@ -840,6 +840,11 @@ CATALOG: dict[str, AuditEvent] = {
     "mcp.passthrough_call": AuditEvent(
         "mcp.passthrough_call", "read", "A passthrough MCP tool call was forwarded to its upstream source."
     ),
+    "broker_action_mode_path_rejected": AuditEvent(
+        "broker_action_mode_path_rejected",
+        "system",
+        "A sandbox in action mode asked the broker for a path outside the MCP passthrough tools and was refused.",
+    ),
     "mcp.passthrough_denied": AuditEvent(
         "mcp.passthrough_denied", "system", "A passthrough MCP tool call was denied by grant/mutating/rate-limit gate."
     ),
@@ -2430,6 +2435,13 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin manually triggered a SharePoint subtree sweep for one connection (POST .../subtree-sweep).",
     ),
+    "sharepoint_acl.sweep_refused": AuditEvent(
+        "sharepoint_acl.sweep_refused",
+        "mutation",
+        "An admin asked for a SharePoint subtree sweep (POST .../subtree-sweep). The sweep is retired, so every "
+        "request is refused: 409 subtree_sweep_retired, or earlier 404 for an unknown connection or 409 "
+        "feature_disabled when SharePoint is off. No sweep runs in any case.",
+    ),
     # Standalone fact-graph trigger — build the graph over an already-indexed
     # corpus, no crawl required. Mirrors sweep_triggered's own "handler
     # writes nothing itself; fallback middleware emits this" posture
@@ -2797,6 +2809,23 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An Editor asked the server-side model to draft decisions for a version (returned to them, not saved; "
         "the model call itself is in the llm_calls ledger).",
+    ),
+    "artifact.action.prepare": AuditEvent(
+        "artifact.action.prepare",
+        "mutation",
+        "A reader prepared a report action: its inputs were frozen from their own results and the exact task "
+        "shown; nothing was started.",
+    ),
+    "artifact.action.read": AuditEvent(
+        "artifact.action.read",
+        "read",
+        "A reader opened an action run: its status and, for the reader who confirmed it, the frozen task and numbers.",
+    ),
+    "artifact.action.confirm": AuditEvent(
+        "artifact.action.confirm",
+        "mutation",
+        "A reader confirmed a prepared report action: the run was reserved once and the pinned agent's session "
+        "started (or the existing run answered).",
     ),
     "artifact.access_request.create": AuditEvent(
         "artifact.access_request.create",

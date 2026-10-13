@@ -13,8 +13,7 @@ import {
 import type { ImprovementApi } from './api'
 import { ChecksList } from './checks'
 import { EvidenceTable } from './evidence'
-import { formatDay } from './format'
-import { audienceLabel, domainNames } from './item-columns'
+import { formatDay, ITEM_VERIFICATION_LABELS, label, SharedWithCell } from './format'
 import { ITEMS_PATH, proposalPath } from './paths'
 import type { Domain, ItemDetail, Revision, Usage, UsageResponse } from './types'
 
@@ -24,14 +23,14 @@ export function itemHeader(item: ItemDetail, onRetire: () => void): DetailHeader
   return {
     eyebrow: 'Memory item',
     title: item.title,
-    back: { href: ITEMS_PATH, label: 'Memory items' },
+    back: { href: ITEMS_PATH, label: 'Corporate memory' },
     status: {
       label: item.status === 'active' ? 'Active' : 'Retired',
       color: item.status === 'active' ? 'green-inverse' : 'gray-inverse',
     },
     facts: [
       { label: 'Revision', value: String(item.revision) },
-      { label: 'Verification', value: item.verification },
+      { label: 'Verification', value: label(ITEM_VERIFICATION_LABELS, item.verification) },
       { label: 'Updated', value: formatDay(item.updated_at) },
     ],
     menu: menu.length ? menu : undefined,
@@ -145,8 +144,17 @@ export function itemAside(item: ItemDetail, domains: Domain[]): DetailSection[] 
       body: (
         <FactList
           facts={[
-            { label: 'Audience', value: audienceLabel(item.audience) },
-            { label: 'Domains', value: domainNames(domains, item.domain_ids) || 'None' },
+            {
+              label: 'Shared with',
+              value: (
+                <SharedWithCell
+                  shared={item.shared_with}
+                  domainIds={item.domain_ids}
+                  domains={domains}
+                  retired={item.status !== 'active'}
+                />
+              ),
+            },
             { label: 'Provenance', value: item.provenance },
             ...(item.entities.length
               ? [{ label: 'Entities', value: item.entities.join(', ') }]

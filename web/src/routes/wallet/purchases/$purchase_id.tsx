@@ -56,7 +56,6 @@ function WalletPurchaseRoute() {
       failed={<StateView state="failed" message="Failed to load this purchase." />}
       notFound={<StateView state="not_found" message="This purchase does not exist" />}
     >
-      {shell.toasts}
       {controls.dialogs}
     </DetailPage>
   )

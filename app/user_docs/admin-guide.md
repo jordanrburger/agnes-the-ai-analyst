@@ -49,7 +49,7 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
@@ -194,7 +194,8 @@ agnes admin metrics revoke revenue/mrr --reason "definition under review"
 Only admins assign owners. The owner or an admin can preview, approve and revoke.
 `approval-preview` prints a contract prefilled from the metric (its table, its
 aggregate expression, its filters as required predicates, its time column and
-dimensions) and the hash to pass as `--expected-hash`. The prefilled predicates
+dimensions) and the hash to pass as `--expected-hash` (the metric-only hash,
+`metric_definition_hash` in JSON, which stays valid after you edit the contract). The prefilled predicates
 come from the metric's filters, which can omit conditions that the metric's
 canonical SQL applies, so compare them with the SQL it prints before approving.
 The contract is a JSON file with `table`, `aggregate`, `required_predicates`,
@@ -237,6 +238,14 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   tools and gives them to those groups; tools that change data stay off until
   you allow them per tool on the source page. If the client cannot be
   registered automatically, you land on the source page to enter it by hand.
+  Google's own MCP servers (Google Calendar, Drive, Docs and Sheets) cannot
+  register a client automatically, so when Google sign-in is configured
+  Agnes signs people in with the instance's Google sign-in app instead and
+  requests the scopes the server publishes. Before anyone connects, add the
+  redirect URL shown on **Sign-in ready** to that app's authorized redirect
+  URIs in Google Cloud, and enable the service's MCP API in the same project.
+  Without Google sign-in you enter a client from your own Google Cloud
+  project by hand, with the scopes filled in.
   To let groups use a server without choosing its tools first, give it
   **Member Access** with `agnes admin mcp source member-access set <source>
   --group <group id>`: people in those groups see it under My connections
@@ -493,13 +502,17 @@ and `/api/admin/telemetry/identities`.
   transcripts, with cost and outcome, to review how people actually use
   {{ brand }}.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
-- [Corporate memory](/admin/corporate-memory): create the memory domains
-  that group corporate memory, and share each one with the groups that
-  should receive it. Proposals for new knowledge are reviewed on
-  [Improvement](/admin/improvement), which also lists the memory items with
-  the conversations that used them, conflicts between items, gaps in the
-  semantic layer and open knowledge questions you can answer; the same
-  review is in the CLI as `agnes admin memory proposals`. See
+- [Improvement](/admin/improvement): what {{ brand }} learned from
+  conversations and proposes to change. Its Review tab lists each proposal
+  with the proposed statement, where the evidence came from, who the
+  knowledge is shared with, the check result and the next step; its
+  [Corporate memory](/admin/improvement/items) tab is the approved knowledge
+  itself, with the conversations that used each item. The other tabs are
+  conflicts between items, gaps in the semantic layer and open knowledge
+  questions you can answer; the same review is in the CLI as `agnes admin
+  memory proposals`. Memory domains are shared with groups on
+  [Access](/admin/access) and created, renamed, deleted and restored with
+  `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
 
 ## Best practices

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -20,6 +21,47 @@ HEALTHY = "healthy"
 MISSING = "missing"
 LAPSED = "lapsed"
 NOTIFICATION_KIND = "certified_query_check"
+DEFAULT_CHECK_TIME = "02:30"
+_CHECK_TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def normalize_check_time(value: Any) -> str:
+    if not isinstance(value, str) or not _CHECK_TIME.match(value.strip()):
+        raise ValueError("certified_queries.check_time must be a daily time as HH:MM (00:00 to 23:59)")
+    return value.strip()
+
+
+def check_schedule() -> str:
+    from app.instance_config import get_value
+
+    raw = get_value("certified_queries", "check_time", default=DEFAULT_CHECK_TIME)
+    try:
+        return f"daily {normalize_check_time(raw)}"
+    except ValueError:
+        logger.warning("certified_queries.check_time %r is not HH:MM; using %s", raw, DEFAULT_CHECK_TIME)
+        return f"daily {DEFAULT_CHECK_TIME}"
+
+
+def _scheduler_last_run() -> str | None:
+    import json
+    import os
+    from pathlib import Path
+
+    marker = Path(os.environ.get("DATA_DIR", "/data")) / "state" / "scheduler_last_run.json"
+    try:
+        value = json.loads(marker.read_text()).get(JOB_KIND)
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, str) and value else None
+
+
+def next_scheduled_sweep(query_id: str, now: datetime) -> datetime | None:
+    from src.repositories import certified_queries_repo
+    from src.scheduler import next_due_at
+
+    if query_id not in certified_queries_repo().in_use_query_ids():
+        return None
+    return next_due_at(check_schedule(), _scheduler_last_run(), now=_aware(now))
 
 
 @dataclass(frozen=True)

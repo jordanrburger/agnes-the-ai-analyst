@@ -508,6 +508,7 @@ def resolve_token_to_user(
             # but names a session/agent/owner that no longer resolves must
             # never fall through to the owner-identity path below.
             from app.auth.session_principal import AgentPrincipal
+            from src.agent_action_policy import is_action_mode_session
             from src.agent_scope_intersection import resolve_caller_authority
             from src.repositories import agents_repo, users_repo
 
@@ -552,6 +553,7 @@ def resolve_token_to_user(
                 intersection=resolve_caller_authority(agent_id, caller["id"]),
                 caller_user_id=caller["id"],
                 caller_email=caller["email"],
+                action_mode=is_action_mode_session(session),
             )
             _stash_payload(request, payload)
             return agent_principal, None

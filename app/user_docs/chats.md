@@ -62,12 +62,15 @@ there is usually another route.
 
 ### When {{ brand }} asks for permission
 
-Some actions pause and ask you first. The request appears in the
-conversation with buttons such as **Allow once**, **Allow for session** and
-**Deny** (or **Approve plan** / **Deny** for a proposed plan). Read what it
-wants to do before approving. Denying is always safe: {{ brand }} stops that
-action and tells you. In a conversation about an artifact, every write asks
-for approval; there is no **Allow for session**.
+Some actions pause and ask you first, such as publishing or sharing
+something, deleting, or running a command. The request appears as a
+question, with buttons named for what happens: **Share** /
+**Don't share**, **Run** / **Don't run**, or **Approve plan** / **Keep
+planning** for a proposed plan. Read what it wants to do before approving.
+Saying no is always safe: {{ brand }} stops that action and tells you.
+Creating something only you can see, or a new version of your own private
+artifact, doesn't ask: the result appears in the conversation with **Open**
+and **Undo**. In a conversation about an artifact, every write asks.
 
 When {{ brand }} uses its built-in artifact tools to write to an
 [artifact](/documentation/artifacts) — posting a comment, replying to one,
@@ -128,11 +131,15 @@ at all, its artifacts come back to the box even when you had staged others
 meanwhile — nothing is dropped; the strip then says, for example, "6 of 5 —
 remove one to send", and Send waits until you are back under five. When you send into a
 conversation that is still reconnecting, your text stays in the message box,
-dimmed, until the connection is back; if it does not come back, or you open
-another conversation meanwhile, the text is still there to send again. What you
-are typing is also kept if you reload the page in the same browser tab, until
-the message has actually gone out; opening a link that starts the chat with a
-question puts that question in the box instead.
+dimmed, until the connection is back; if it does not come back, the text is
+still there to send again, and if you open another conversation meanwhile it
+waits in the conversation you wrote it for. Each conversation keeps its own
+unsent text: switching conversations shows the text you left in that one, and
+what you typed in a new chat you did not send is waiting in the message box the
+next time you start a new chat. Only the text is kept this way, not files you
+attached. Unsent text is also kept if you reload the page in the same browser tab,
+until the message has actually gone out; opening a link that starts the chat
+with a question puts that question in the box instead.
 
 ### If you reload while an answer is being written
 

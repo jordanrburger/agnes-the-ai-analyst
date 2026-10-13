@@ -36,8 +36,6 @@ function WalletMerchantsRoute() {
           onSearch={onSearch}
         />
       }
-    >
-      {shell.toasts}
-    </IndexPage>
+    ></IndexPage>
   )
 }

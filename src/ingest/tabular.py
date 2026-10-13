@@ -219,12 +219,12 @@ def ingest_tabular(
 
     table_registry_repo().register(
         id=table_id,
-        name=base,
+        name=table_id,
         source_type="collection",
         bucket=corpus_id,
         source_table=table_id,
         query_mode="local",
-        description=f"Uploaded file in collection {corpus_id}",
+        description=f"Uploaded file {base} in collection {corpus_id}",
         registered_by=registered_by,
     )
 

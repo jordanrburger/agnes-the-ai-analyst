@@ -75,10 +75,17 @@ libraries / folders). Per scope, two decisions that matter later:
   honors WHO has access, never WHAT they may do with it: Agnes is a
   read-only consumer of SharePoint content, so a Graph role (`read`/`write`/
   `owner`) is never read — every honored principal simply gets read access.
-  Flip `access_mode` on many already-confirmed scopes at once with
-  `agnes admin sharepoint scope set-mode <id> --all|--scope <source_scope_id>
-  --mode manual|mirrored` — the fast path for turning mirroring on across a
-  large site split into hundreds of bulk-added scopes.
+  **Mirrored mode is retired for new scopes** (#4176): switching a scope to
+  it removed every file of the scope (the unique-permission probe answered
+  "unknown" for every item, #3633), and switching back did not restore them.
+  Asking for `mirrored` on a scope that is not already mirrored answers
+  `409 mirrored_mode_retired`; a scope already mirrored keeps working and can
+  be switched to `manual` with `agnes admin sharepoint scope set-mode <id>
+  --all|--scope <source_scope_id> --mode manual`. The broken-inheritance
+  subtree sweep no longer runs (no schedule, `POST …/subtree-sweep` answers
+  `409 subtree_sweep_retired`, a queued job is a no-op); exclusions it
+  already recorded stay on their scopes. SharePoint document-level
+  access (#3787) replaces mirroring.
 - **site groups** (Owners/Members/Visitors, or a custom one) are not
   enumerable through the app-only Graph surface the connector uses, so a
   mirrored scope granting one honors nobody by default — map it to one or
