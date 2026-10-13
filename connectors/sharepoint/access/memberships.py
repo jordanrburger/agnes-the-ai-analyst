@@ -190,6 +190,30 @@ async def refresh_part(connection_id: str, part: dict[str, Any]) -> tuple[dict[s
     tenant_id = settings.tenant_id.lower()
     repo = sharepoint_memberships_repo()
     deadline = time.monotonic() + PART_DEADLINE_S
+    try:
+        return await _refresh_part(connection_id, part, settings, tenant_id, repo, deadline)
+    except Exception as exc:
+        _record_part_failed(connection_id, part, repo, tenant_id, f"{type(exc).__name__}: {exc}")
+        raise
+
+
+def _record_part_failed(connection_id: str, part: dict[str, Any], repo: Any, tenant_id: str, error: str) -> None:
+    if part["kind"] == "site":
+        repo.record_site_attempt_failed(connection_id, str(part["site_id"]), error)
+        return
+    older = datetime.now(UTC) - timedelta(hours=access_settings().refresh_interval_hours)
+    after_user = part.get("after_user")
+    due = [
+        str(u["user_id"])
+        for u in repo.users_due(tenant_id, older, provider_type=entra_provider_type())
+        if after_user is None or str(u["user_id"]) > after_user
+    ]
+    repo.record_users_attempt_failed(due, error)
+
+
+async def _refresh_part(
+    connection_id: str, part: dict[str, Any], settings: Any, tenant_id: str, repo: Any, deadline: float
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
     async with access_http(settings) as http:
         if part["kind"] == "site":
             site_id = str(part["site_id"])

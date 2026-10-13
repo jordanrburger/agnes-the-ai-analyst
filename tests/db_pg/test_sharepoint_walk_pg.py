@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -315,6 +316,53 @@ def test_failed_membership_refresh_keeps_the_last_complete_snapshot(graph, pg_en
     assert summary["users_failed"] == 1
     assert after["generation"] == before["generation"] and after["members"] == before["members"]
     assert after["last_attempt_status"] == "failed"
+
+
+def test_unreachable_graph_records_the_failed_attempt_on_the_part(graph, pg_env, monkeypatch):  # noqa: F811
+    _run_walk("conn1", DRIVE)
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("INSERT INTO users (id, email, name) VALUES ('u_full', 'u_full@x', 'u_full')"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO user_external_identities (user_id, provider_type, subject, tenant_id, email_at_link) "
+                "VALUES ('u_full', :pt, 'full-oid', :t, 'u_full@x')"
+            ),
+            {"pt": memberships.entra_provider_type(), "t": TENANT},
+        )
+    _refresh_memberships("conn1")
+    repo = sharepoint_memberships_repo()
+    before = repo.user_snapshot("u_full")
+    with pg_env.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE sp_membership_snapshots SET completed_at = completed_at - interval '1 day', last_attempt_at = last_attempt_at - interval '1 day'"
+            )
+        )
+
+    def unreachable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("All connection attempts failed", request=request)
+
+    async def no_wait(_s: float) -> None:
+        return None
+
+    async def unreachable_token(*_a, **_k):
+        raise httpx.ConnectError("All connection attempts failed")
+
+    graph.handler = unreachable
+    monkeypatch.setattr(
+        memberships,
+        "access_http",
+        lambda s: AccessHttp(s, transport=httpx.MockTransport(unreachable), sleep=no_wait),
+    )
+    with pytest.raises(graph_client.SharePointGraphError):
+        asyncio.run(memberships.refresh_part("conn1", {"kind": "site", "site_id": SITE_ID}))
+    monkeypatch.setattr(graph_client, "get_app_token", unreachable_token)
+    with pytest.raises(httpx.ConnectError):
+        asyncio.run(memberships.refresh_part("conn1", {"kind": "users"}))
+    after = repo.user_snapshot("u_full")
+    assert after["members"] == before["members"] and after["last_attempt_status"] == "failed"
+    assert repo.site_group_status("conn1") == {"ok": 1, "forbidden": 1, "last_attempt_failed": 2}
+    assert repo.snapshot_counts(TENANT, datetime.now(UTC))["last_attempt_failed"] == 1
 
 
 def test_walk_logs_each_entry_of_a_hidden_membership_group(graph, pg_env, caplog):  # noqa: F811

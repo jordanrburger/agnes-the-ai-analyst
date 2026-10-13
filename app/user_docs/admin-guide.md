@@ -499,8 +499,10 @@ Microsoft account through the SSO sign-in: their Entra groups, the Microsoft
 365 groups they own, whether their account is enabled, and the members of
 each SharePoint site group. A new person gets a snapshot within about 15
 minutes of their first sign-in, and each snapshot is renewed every
-`sharepoint.access.refresh_interval_hours`. If a refresh fails, the last
-complete snapshot is kept and the failure is shown.
+`sharepoint.access.refresh_interval_hours`. If a refresh fails, even when
+Microsoft cannot be reached at all, the last complete snapshot is kept and the
+failure is shown as `last_attempt_failed` under site groups and membership
+snapshots.
 
 **When the panel appears.** The *Document permissions* panel and its two
 buttons are on a SharePoint connection's card in

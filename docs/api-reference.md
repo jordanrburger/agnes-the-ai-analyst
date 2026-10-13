@@ -2439,7 +2439,8 @@ last permission walk (`delta_status`, `delta_synced_at`, `walk_stats`,
 `walk_error`, `fresh` against `sharepoint.access.max_age_hours`), ACL Sets by
 status, file bindings `verified`/`unverified`; `entries` (ignored permission
 entries by reason and kind, hidden-membership site groups, files with redeemed
-organization links and their distinct redeemers); site-group snapshot statuses;
+organization links and their distinct redeemers); site-group snapshot statuses
+and how many site groups had their last refresh fail (`last_attempt_failed`);
 per-site role-definition flags; membership snapshot counts; and `readiness`
 (origin classification pending, every drive walked and fresh, SharePoint files
 with no binding). `POST …/access/walk` enqueues one `sp-acl-walk` job per drive

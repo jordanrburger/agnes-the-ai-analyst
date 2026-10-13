@@ -106,6 +106,19 @@ class SharePointMembershipsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(stmt)
 
+    def record_users_attempt_failed(self, user_ids: Iterable[str], error: str) -> int:
+        ids = sorted(set(user_ids))
+        if not ids:
+            return 0
+        s = self._snapshots
+        stmt = (
+            sa.update(s)
+            .where(s.c.user_id.in_(ids))
+            .values(last_attempt_at=_now(), last_attempt_status="failed", last_error=error[:2000])
+        )
+        with self._engine.begin() as conn:
+            return int(conn.execute(stmt).rowcount or 0)
+
     def drop_user_snapshot(self, user_id: str) -> bool:
         s = self._snapshots
         with self._engine.begin() as conn:
@@ -240,6 +253,16 @@ class SharePointMembershipsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(stmt)
 
+    def record_site_attempt_failed(self, connection_id: str, site_id: str, error: str) -> int:
+        g = self._groups
+        stmt = (
+            sa.update(g)
+            .where(g.c.connection_id == connection_id, g.c.site_id == site_id)
+            .values(last_attempt_at=_now(), last_attempt_status="failed", last_error=error[:2000])
+        )
+        with self._engine.begin() as conn:
+            return int(conn.execute(stmt).rowcount or 0)
+
     def site_group_members(self, connection_id: str, site_id: str, group_id: str) -> list[Principal]:
         g, m = self._groups, self._group_members
         stmt = (
@@ -269,8 +292,13 @@ class SharePointMembershipsPgRepository:
     def site_group_status(self, connection_id: str) -> dict[str, int]:
         g = self._groups
         stmt = sa.select(g.c.status, sa.func.count()).where(g.c.connection_id == connection_id).group_by(g.c.status)
+        failed = sa.select(sa.func.count()).where(
+            g.c.connection_id == connection_id, g.c.last_attempt_status == "failed"
+        )
         with self._engine.connect() as conn:
-            return {status: int(n) for status, n in conn.execute(stmt)}
+            counts = {status: int(n) for status, n in conn.execute(stmt)}
+            counts["last_attempt_failed"] = int(conn.execute(failed).scalar_one())
+        return counts
 
     def upsert_site_policy(
         self,

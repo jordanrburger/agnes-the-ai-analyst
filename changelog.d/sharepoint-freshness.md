@@ -18,3 +18,8 @@
   secret.
 - **The refresh and staleness check is stricter.** `sharepoint.access.refresh_interval_hours` plus 20 % jitter must be less
   than `sharepoint.access.max_age_hours`.
+
+### Fixed
+- **A SharePoint membership refresh that cannot reach Microsoft now shows as failed.** The site groups and membership
+  snapshots it was to read keep their last complete state and count under `last_attempt_failed` in the access status
+  and the *Document permissions* panel.
