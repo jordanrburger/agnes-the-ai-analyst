@@ -110,9 +110,10 @@ async def run_acl_refresh(
         result = await run_changelog(connection_id, drive_id, token=after)
         if result["status"] == "fallback":
             enqueue_path_job(connection_id, drive_id)
-            if result.get("reason") not in ("list_level", "web_level"):
-                result["walk_trigger"] = f"changelog_{result.get('reason')}"
-                _ensure_walk(connection_id, drive_id, trigger=result["walk_trigger"])
+            result["walk_trigger"] = f"changelog_{result.get('reason')}"
+            _ensure_walk(connection_id, drive_id, trigger=result["walk_trigger"])
+        elif result.get("known_refresh"):
+            enqueue_path_job(connection_id, drive_id)
         return result
     repo = sharepoint_acl_repo()
     cutoff = None
@@ -252,6 +253,7 @@ async def run_changelog(
         list_id = await drive_list(http, drive_id)
         changes = await read_changes(http, site.site_url, token, list_id, ids[2], started + RUN_BUDGET_S)
         stats["rows"] = changes.rows
+        stats["known_refresh"] = changes.known_refresh
         if changes.status == "fallback":
             stats["reason"] = changes.reason
             return stats

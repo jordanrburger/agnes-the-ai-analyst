@@ -30,7 +30,8 @@ def test_classify_keeps_this_librarys_item_changes_and_flags_library_and_web_one
     assert (scan.status, scan.assigned, scan.renamed) == ("ok", {7}, {8})
 
     classify([{"__metadata": {"type": "SP.ChangeWeb"}, "ChangeType": 11, "WebId": "W"}], "l", "w", scan)
-    assert (scan.status, scan.reason) == ("fallback", "web_level")
+    classify([{"__metadata": {"type": "SP.ChangeItem"}, "ChangeType": 17, "ListId": "L", "ItemId": 11}], "l", "w", scan)
+    assert (scan.status, scan.known_refresh, scan.assigned) == ("ok", "web_level", {7, 11})
 
 
 def test_classify_falls_back_on_an_assignment_row_it_cannot_place():

@@ -53,6 +53,7 @@ class ChangeScan:
     renamed: set[int] = field(default_factory=set)
     rows: int = 0
     pages: int = 0
+    known_refresh: str | None = None
     next_token: str | None = None
 
 
@@ -72,10 +73,10 @@ def classify(rows: list[dict[str, Any]], list_id: str, web_id: str, scan: Change
                 scan.renamed.add(item)
         elif kind == "SP.ChangeList" and str(row.get("ListId") or "").lower() == list_id.lower():
             if change in ASSIGNMENT_TYPES:
-                scan.status, scan.reason = "fallback", "list_level"
+                scan.known_refresh = scan.known_refresh or "list_level"
         elif kind == "SP.ChangeWeb" and str(row.get("WebId") or "").lower() == web_id.lower():
             if change in ASSIGNMENT_TYPES:
-                scan.status, scan.reason = "fallback", "web_level"
+                scan.known_refresh = scan.known_refresh or "web_level"
         elif kind not in KNOWN_KINDS and change in ASSIGNMENT_TYPES:
             scan.status, scan.reason = "fallback", "unrecognized_row"
 

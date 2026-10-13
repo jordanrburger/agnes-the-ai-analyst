@@ -18,7 +18,6 @@ WALK_SLOT_TTL_S = 10 * 60
 NEXT_SLICE = timedelta(seconds=5)
 WAIT_FOR_SLOT = timedelta(seconds=60)
 CHAIN_INTERVAL = timedelta(minutes=15)
-NO_NEW_ROOT_REASONS = frozenset({"list_level", "web_level"})
 
 
 def walk_idempotency_key(connection_id: str, drive_id: str) -> str:
@@ -173,16 +172,13 @@ def run_sp_delta(payload: dict) -> dict | Deferred:
         gap_opened = bool(summary.pop("gap_opened", False))
         summary["changelog"] = _changelog_inline(connection_id, drive_id, summary.pop("gone_cursor", None))
         enqueue_membership_refresh(connection_id, once=True)
-        if summary["changelog"].get("status") == "fallback":
+        status = summary["changelog"].get("status")
+        if status == "fallback" or summary["changelog"].get("known_refresh"):
             summary["path_phase"] = _path_phase_inline(connection_id, drive_id)
-            reason = summary["changelog"].get("reason")
-            if reason in NO_NEW_ROOT_REASONS:
-                if gap_opened:
-                    _close_gap(connection_id, drive_id)
-            else:
-                summary["walk_trigger"] = f"changelog_{reason}"
-                jobs.enqueue_walk(connection_id, drive_id, trigger=summary["walk_trigger"])
-        elif gap_opened and summary["changelog"].get("status") == "ok":
+        if status == "fallback":
+            summary["walk_trigger"] = f"changelog_{summary['changelog'].get('reason')}"
+            jobs.enqueue_walk(connection_id, drive_id, trigger=summary["walk_trigger"])
+        elif gap_opened and status == "ok":
             _close_gap(connection_id, drive_id)
     return summary
 

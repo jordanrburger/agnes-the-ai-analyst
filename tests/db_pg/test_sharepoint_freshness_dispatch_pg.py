@@ -395,13 +395,19 @@ def test_the_change_log_applies_a_folder_that_broke_inheritance(refreshed, pg_en
     assert _bound_root(pg_env, "f_plain") == ("folder-a", "verified")
 
 
-def test_a_library_level_change_falls_back_to_the_refresh(refreshed, pg_env):  # noqa: F811
-    refreshed.changes = [_change("SP.ChangeList", 17, ListId="list-guid")]
+def test_a_library_level_change_still_applies_item_rows_and_asks_for_the_known_set_refresh(refreshed, pg_env):  # noqa: F811
+    from tests.db_pg.test_sharepoint_walk_pg import _perm
+
+    refreshed.permissions["folder-a"] = [_perm("p-only", {"user": {"id": "only-oid"}})]
+    refreshed.changes = [
+        _change("SP.ChangeList", 17, ListId="list-guid"),
+        _change("SP.ChangeItem", 17, ListId="list-guid", ItemId=7),
+    ]
 
     stats = asyncio.run(acl_refresh.run_changelog("conn1", DRIVE, token="1;1;site-guid;1;-1"))
 
-    assert (stats["status"], stats["reason"]) == ("fallback", "list_level")
-    assert _bound_root(pg_env, "f_plain") == ("root", "verified")
+    assert (stats["status"], stats["known_refresh"], stats["new_roots"]) == ("ok", "list_level", 1)
+    assert _bound_root(pg_env, "f_plain") == ("folder-a", "verified")
 
 
 def test_a_binding_moved_after_the_refresh_read_is_not_overwritten(refreshed, pg_env, monkeypatch):  # noqa: F811
