@@ -15,6 +15,7 @@ from tests.db_pg.conftest import (  # noqa: F401
     _pg_engine_session,
     _pg_url,
     pg_backend,
+    pg_engine,
     pg_engine_at_head,
 )
 
