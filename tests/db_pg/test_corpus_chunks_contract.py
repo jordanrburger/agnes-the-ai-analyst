@@ -13,6 +13,7 @@ import pytest
 import sqlalchemy as sa
 
 from tests.db_pg._schema_replay import migrate_to_head
+from tests.helpers.read_scope import collection_scope
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -303,10 +304,10 @@ def test_wrong_dim_embedding_rejected(repo):
 def test_list_for_corpora_spans_multiple(repo):
     repo.add_many([{"corpus_id": "col_a", "file_id": "cf_a", "ordinal": 0, "text": "aa"}])
     repo.add_many([{"corpus_id": "col_b", "file_id": "cf_b", "ordinal": 0, "text": "bb"}])
-    rows = repo.list_for_corpora(["col_a", "col_b"])
+    rows = repo.list_for_corpora(collection_scope(["col_a", "col_b"]))
     corpora = {r["corpus_id"] for r in rows}
     assert {"col_a", "col_b"} <= corpora
-    assert repo.list_for_corpora([]) == []
+    assert repo.list_for_corpora(collection_scope([])) == []
 
 
 # ---------------------------------------------------------------------------
@@ -332,29 +333,29 @@ def test_search_candidates_matches_lexically_and_is_bounded_by_limit(repo):
         repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": f"shared keyword apple {i}"}])
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 99, "text": "no overlap at all"}])
 
-    all_matches = repo.search_candidates([CORPUS_ID], "apple", limit=100)
+    all_matches = repo.search_candidates(collection_scope([CORPUS_ID]), "apple", limit=100)
     assert len(all_matches) == 5
     assert all("apple" in r["text"] for r in all_matches)
 
-    capped = repo.search_candidates([CORPUS_ID], "apple", limit=2)
+    capped = repo.search_candidates(collection_scope([CORPUS_ID]), "apple", limit=2)
     assert len(capped) == 2
 
 
 def test_search_candidates_empty_when_no_lexical_match(repo):
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "alpha bravo"}])
-    assert repo.search_candidates([CORPUS_ID], "nosuchwordanywhere", limit=10) == []
+    assert repo.search_candidates(collection_scope([CORPUS_ID]), "nosuchwordanywhere", limit=10) == []
 
 
 def test_search_candidates_empty_corpus_ids_or_query(repo):
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "alpha bravo"}])
-    assert repo.search_candidates([], "alpha", limit=10) == []
-    assert repo.search_candidates([CORPUS_ID], "   ", limit=10) == []
+    assert repo.search_candidates(collection_scope([]), "alpha", limit=10) == []
+    assert repo.search_candidates(collection_scope([CORPUS_ID]), "   ", limit=10) == []
 
 
 def test_search_candidates_scoped_to_given_corpora(repo):
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "shared apple"}])
     repo.add_many([{"corpus_id": "col_other", "file_id": "cf_other", "ordinal": 0, "text": "shared apple"}])
-    rows = repo.search_candidates([CORPUS_ID], "apple", limit=10)
+    rows = repo.search_candidates(collection_scope([CORPUS_ID]), "apple", limit=10)
     assert rows
     assert all(r["corpus_id"] == CORPUS_ID for r in rows)
 
@@ -372,10 +373,10 @@ def test_search_by_filename_matches_files_and_is_bounded_by_limit(repo):
         )
         repo.add_many([{"corpus_id": CORPUS_ID, "file_id": fid, "ordinal": 0, "text": "unrelated body text"}])
 
-    all_matches = repo.search_by_filename([CORPUS_ID], ["quarterly", "report"], limit=100)
+    all_matches = repo.search_by_filename(collection_scope([CORPUS_ID]), ["quarterly", "report"], limit=100)
     assert len(all_matches) == 5
 
-    capped = repo.search_by_filename([CORPUS_ID], ["quarterly", "report"], limit=2)
+    capped = repo.search_by_filename(collection_scope([CORPUS_ID]), ["quarterly", "report"], limit=2)
     assert len(capped) == 2
 
 
@@ -385,7 +386,7 @@ def test_search_by_filename_ignores_non_matching_names(repo):
         corpus_id=CORPUS_ID, filename="notes.md", sha256="s", file_type="md", size_bytes=1, storage_path="/x"
     )
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": fid, "ordinal": 0, "text": "alpha bravo"}])
-    assert repo.search_by_filename([CORPUS_ID], ["quarterly", "report"], limit=10) == []
+    assert repo.search_by_filename(collection_scope([CORPUS_ID]), ["quarterly", "report"], limit=10) == []
 
 
 def test_search_by_filename_requires_the_file_row_itself_to_be_in_scope(repo):
@@ -404,14 +405,14 @@ def test_search_by_filename_requires_the_file_row_itself_to_be_in_scope(repo):
         storage_path="/x",
     )
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": fid, "ordinal": 0, "text": "alpha"}])
-    assert repo.search_by_filename([CORPUS_ID], ["quarterly"], limit=10)
+    assert repo.search_by_filename(collection_scope([CORPUS_ID]), ["quarterly"], limit=10)
 
     assert files_repo.move_to_corpus(fid, "col_elsewhere")
 
-    assert repo.search_by_filename([CORPUS_ID], ["quarterly"], limit=10) == []
-    assert repo.search_by_filename(["col_elsewhere"], ["quarterly"], limit=10) == []
+    assert repo.search_by_filename(collection_scope([CORPUS_ID]), ["quarterly"], limit=10) == []
+    assert repo.search_by_filename(collection_scope(["col_elsewhere"]), ["quarterly"], limit=10) == []
     # Back in scope once BOTH the file's collection and the chunks' are granted.
-    hits = repo.search_by_filename([CORPUS_ID, "col_elsewhere"], ["quarterly"], limit=10)
+    hits = repo.search_by_filename(collection_scope([CORPUS_ID, "col_elsewhere"]), ["quarterly"], limit=10)
     assert [h["file_id"] for h in hits] == [fid]
 
 
@@ -420,7 +421,7 @@ def test_search_candidates_row_shape_is_the_column_pruned_set_on_both_backends(r
     stored ``tsv`` column (migration ``0114_corpus_chunks_tsv``) is a
     ranking input, never part of the returned dict."""
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "apple pie"}])
-    (row,) = repo.search_candidates([CORPUS_ID], "apple", limit=10)
+    (row,) = repo.search_candidates(collection_scope([CORPUS_ID]), "apple", limit=10)
     assert set(row) == {
         "id",
         "corpus_id",
@@ -447,8 +448,8 @@ def test_search_by_filename_empty_terms_or_corpus_ids(repo):
         storage_path="/x",
     )
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": fid, "ordinal": 0, "text": "alpha"}])
-    assert repo.search_by_filename([], ["quarterly"], limit=10) == []
-    assert repo.search_by_filename([CORPUS_ID], [], limit=10) == []
+    assert repo.search_by_filename(collection_scope([]), ["quarterly"], limit=10) == []
+    assert repo.search_by_filename(collection_scope([CORPUS_ID]), [], limit=10) == []
 
 
 # #2151 hardening: column-pruned fetch, cheap COUNT, shortlist embeddings,
@@ -463,7 +464,7 @@ def test_list_for_corpora_never_returns_a_stored_embedding(repo):
     only path that fetches vectors, and only for a caller-chosen id set."""
     vec = [0.01 * i for i in range(384)]
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "v", "embedding": vec}])
-    rows = repo.list_for_corpora([CORPUS_ID])
+    rows = repo.list_for_corpora(collection_scope([CORPUS_ID]))
     assert len(rows) == 1
     assert rows[0]["embedding"] is None
     # The other columns are unaffected by column pruning.
@@ -478,15 +479,15 @@ def test_count_for_corpora_matches_row_count(repo):
             {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "b"},
         ]
     )
-    assert repo.count_for_corpora([CORPUS_ID]) == 2
+    assert repo.count_for_corpora(collection_scope([CORPUS_ID])) == 2
 
 
 def test_count_for_corpora_spans_multiple_and_empty_is_zero(repo):
     repo.add_many([{"corpus_id": "col_a", "file_id": "cf_a", "ordinal": 0, "text": "aa"}])
     repo.add_many([{"corpus_id": "col_b", "file_id": "cf_b", "ordinal": 0, "text": "bb"}])
-    assert repo.count_for_corpora(["col_a", "col_b"]) == 2
-    assert repo.count_for_corpora([]) == 0
-    assert repo.count_for_corpora(["col_nonexistent"]) == 0
+    assert repo.count_for_corpora(collection_scope(["col_a", "col_b"])) == 2
+    assert repo.count_for_corpora(collection_scope([])) == 0
+    assert repo.count_for_corpora(collection_scope(["col_nonexistent"])) == 0
 
 
 def test_list_embeddings_for_ids_returns_only_requested_ids_with_vectors(repo):
@@ -497,18 +498,18 @@ def test_list_embeddings_for_ids_returns_only_requested_ids_with_vectors(repo):
             {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "no vector"},
         ]
     )
-    rows = repo.list_for_corpora([CORPUS_ID])
+    rows = repo.list_for_corpora(collection_scope([CORPUS_ID]))
     by_text = {r["text"]: r["id"] for r in rows}
     embedded_id, bare_id = by_text["has vector"], by_text["no vector"]
 
-    out = repo.list_embeddings_for_ids([embedded_id, bare_id, "ck_doesnotexist"])
+    out = repo.list_embeddings_for_ids(collection_scope(None), [embedded_id, bare_id, "ck_doesnotexist"])
     assert set(out.keys()) == {embedded_id}
     assert len(out[embedded_id]) == 384
     assert abs(out[embedded_id][1] - 0.02) < 1e-6
 
 
 def test_list_embeddings_for_ids_empty_input_returns_empty_dict(repo):
-    assert repo.list_embeddings_for_ids([]) == {}
+    assert repo.list_embeddings_for_ids(collection_scope(None), []) == {}
 
 
 def test_list_for_corpora_query_terms_prefilter_is_any_term_ilike(repo):
@@ -523,18 +524,18 @@ def test_list_for_corpora_query_terms_prefilter_is_any_term_ilike(repo):
             {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 2, "text": "another unrelated row"},
         ]
     )
-    rows = repo.list_for_corpora([CORPUS_ID], query_terms=["kubernetes"])
+    rows = repo.list_for_corpora(collection_scope([CORPUS_ID]), query_terms=["kubernetes"])
     assert len(rows) == 1
     assert rows[0]["text"] == "kubernetes cluster"
 
     # Case-insensitive, and ANY (not ALL) listed term matches.
-    rows_ci = repo.list_for_corpora([CORPUS_ID], query_terms=["KUBERNETES", "weather"])
+    rows_ci = repo.list_for_corpora(collection_scope([CORPUS_ID]), query_terms=["KUBERNETES", "weather"])
     assert {r["text"] for r in rows_ci} == {"kubernetes cluster", "unrelated weather report"}
 
 
 def test_list_for_corpora_limit_caps_row_count(repo):
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": f"row {i}"} for i in range(5)])
-    rows = repo.list_for_corpora([CORPUS_ID], limit=2)
+    rows = repo.list_for_corpora(collection_scope([CORPUS_ID]), limit=2)
     assert len(rows) == 2
 
 
@@ -542,7 +543,7 @@ def test_list_for_corpora_no_query_terms_or_limit_is_unfiltered(repo):
     """No prefilter, no cap — behavior identical to the pre-#2151
     unfiltered fetch, minus embeddings."""
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": f"row {i}"} for i in range(5)])
-    rows = repo.list_for_corpora([CORPUS_ID])
+    rows = repo.list_for_corpora(collection_scope([CORPUS_ID]))
     assert len(rows) == 5
 
 
@@ -559,14 +560,14 @@ def test_search_candidates_and_search_by_filename_never_return_a_stored_embeddin
     vec = [0.03 * i for i in range(384)]
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": fid, "ordinal": 0, "text": "apple pie", "embedding": vec}])
 
-    body = repo.search_candidates([CORPUS_ID], "apple", limit=10)
+    body = repo.search_candidates(collection_scope([CORPUS_ID]), "apple", limit=10)
     assert len(body) == 1 and body[0]["embedding"] is None and body[0]["text"] == "apple pie"
 
-    by_name = repo.search_by_filename([CORPUS_ID], ["quarterly"], limit=10)
+    by_name = repo.search_by_filename(collection_scope([CORPUS_ID]), ["quarterly"], limit=10)
     assert len(by_name) == 1 and by_name[0]["embedding"] is None and by_name[0]["file_id"] == fid
 
     # The pruned row's id still resolves to its stored vector in phase 2.
-    assert len(repo.list_embeddings_for_ids([body[0]["id"]])[body[0]["id"]]) == 384
+    assert len(repo.list_embeddings_for_ids(collection_scope(None), [body[0]["id"]])[body[0]["id"]]) == 384
 
 
 # ---------------------------------------------------------------------------
@@ -583,7 +584,7 @@ def test_search_candidates_ranks_by_relevance_when_matches_are_under_the_cap(pg_
     pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 1, "text": "contract contract contract"}])
     pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 2, "text": "a contract mentioned once"}])
 
-    rows = pg_repo.search_candidates([CORPUS_ID], "contract", limit=10)
+    rows = pg_repo.search_candidates(collection_scope([CORPUS_ID]), "contract", limit=10)
     assert len(rows) == 3
     assert rows[0]["text"] == "contract contract contract"
 
@@ -601,7 +602,7 @@ def test_search_candidates_returns_exactly_limit_rows_when_matches_exceed_the_ra
     for i in range(20):
         pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": f"contract text {i}"}])
 
-    rows = pg_repo.search_candidates([CORPUS_ID], "contract", limit=3)
+    rows = pg_repo.search_candidates(collection_scope([CORPUS_ID]), "contract", limit=3)
     assert len(rows) == 3
     assert all("contract" in r["text"] for r in rows)
 
@@ -631,8 +632,10 @@ def test_reassign_file_corpus_rehomes_only_that_files_chunks(repo):
     assert [r["file_id"] for r in repo.list_for_corpus(CORPUS_ID)] == ["cf_stays"]
     # Body search follows the move: nothing of the file under the source,
     # all of it under the target.
-    assert {r["file_id"] for r in repo.search_candidates([CORPUS_ID], "relocated", limit=10)} == set()
-    assert {r["file_id"] for r in repo.search_candidates(["col_target"], "relocated", limit=10)} == {FILE_ID}
+    assert {r["file_id"] for r in repo.search_candidates(collection_scope([CORPUS_ID]), "relocated", limit=10)} == set()
+    assert {r["file_id"] for r in repo.search_candidates(collection_scope(["col_target"]), "relocated", limit=10)} == {
+        FILE_ID
+    }
 
 
 def test_reassign_file_corpus_unknown_file_is_zero(repo):
@@ -714,15 +717,15 @@ def test_search_candidates_ranking_is_identical_with_and_without_the_stored_tsve
         [{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": t} for i, t in enumerate(texts)]
     )
 
-    stored = pg_repo.search_candidates([CORPUS_ID], "contract", limit=10)
+    stored = pg_repo.search_candidates(collection_scope([CORPUS_ID]), "contract", limit=10)
     assert len(stored) == 4
     assert stored[0]["text"] == "contract contract contract"
     assert "tsv" not in stored[0]
 
     _null_out_tsv(pg_repo, where="ordinal % 2 = 0")  # partially backfilled
-    partial = pg_repo.search_candidates([CORPUS_ID], "contract", limit=10)
+    partial = pg_repo.search_candidates(collection_scope([CORPUS_ID]), "contract", limit=10)
     _null_out_tsv(pg_repo)  # nothing backfilled
-    fallback = pg_repo.search_candidates([CORPUS_ID], "contract", limit=10)
+    fallback = pg_repo.search_candidates(collection_scope([CORPUS_ID]), "contract", limit=10)
 
     assert stored == partial == fallback
 
@@ -733,7 +736,7 @@ def test_search_candidates_still_matches_rows_without_a_stored_tsvector(pg_repo)
     (``tsv @@ query`` would have silently dropped it)."""
     pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "shared keyword apple"}])
     _null_out_tsv(pg_repo)
-    rows = pg_repo.search_candidates([CORPUS_ID], "apple", limit=10)
+    rows = pg_repo.search_candidates(collection_scope([CORPUS_ID]), "apple", limit=10)
     assert len(rows) == 1 and rows[0]["text"] == "shared keyword apple"
 
 
@@ -806,7 +809,9 @@ def test_search_candidates_finds_a_chunk_matching_only_some_query_terms(repo):
         ]
     )
 
-    rows = repo.search_candidates([CORPUS_ID], "Riveron AI Execution workstreams scope pods sprint", limit=10)
+    rows = repo.search_candidates(
+        collection_scope([CORPUS_ID]), "Riveron AI Execution workstreams scope pods sprint", limit=10
+    )
 
     assert [r["ordinal"] for r in rows] == [0], (
         "a chunk matching most of a multi-word question must be a candidate; AND-only selection returned nothing here"
@@ -838,7 +843,7 @@ def test_search_candidates_multi_term_does_not_drop_the_rare_term(repo):
         ]
     )
 
-    rows = repo.search_candidates([CORPUS_ID], "riveron scope", limit=2)
+    rows = repo.search_candidates(collection_scope([CORPUS_ID]), "riveron scope", limit=2)
 
     assert 3 in [r["ordinal"] for r in rows], "the chunk carrying the rare term was crowded out"
 
@@ -848,7 +853,7 @@ def test_search_candidates_multi_term_never_returns_duplicate_chunks(repo):
     term — the any-term pass fans out per term and must de-duplicate."""
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "riveron scope sprint pods"}])
 
-    rows = repo.search_candidates([CORPUS_ID], "riveron scope sprint pods", limit=10)
+    rows = repo.search_candidates(collection_scope([CORPUS_ID]), "riveron scope sprint pods", limit=10)
 
     ids = [r["id"] for r in rows]
     assert len(ids) == len(set(ids)), f"duplicate candidates: {ids}"
@@ -863,7 +868,7 @@ def test_search_candidates_multi_term_respects_the_limit(repo):
         ]
     )
 
-    rows = repo.search_candidates([CORPUS_ID], "riveron scope", limit=4)
+    rows = repo.search_candidates(collection_scope([CORPUS_ID]), "riveron scope", limit=4)
 
     assert len(rows) == 4
 
@@ -873,7 +878,7 @@ def test_search_candidates_multi_term_still_scoped_to_given_corpora(repo):
     too, not just on the all-terms pass."""
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "riveron scope pods"}])
 
-    assert repo.search_candidates(["col_other"], "riveron scope pods", limit=10) == []
+    assert repo.search_candidates(collection_scope(["col_other"]), "riveron scope pods", limit=10) == []
 
 
 def test_search_candidates_path_prefix_narrows_to_one_folder(repo_and_files):
@@ -889,7 +894,9 @@ def test_search_candidates_path_prefix_narrows_to_one_folder(repo_and_files):
         ]
     )
 
-    rows = repo.search_candidates([CORPUS_ID], "statement of work scope", limit=10, path_prefix="00_Customers/Riveron/")
+    rows = repo.search_candidates(
+        collection_scope([CORPUS_ID]), "statement of work scope", limit=10, path_prefix="00_Customers/Riveron/"
+    )
 
     assert [r["file_id"] for r in rows] == ["cf_riv"]
 
@@ -911,7 +918,9 @@ def test_search_candidates_path_prefix_matches_literally(repo_and_files):
         ]
     )
 
-    rows = repo.search_candidates([CORPUS_ID], "statement of work", limit=10, path_prefix="00_Customers/")
+    rows = repo.search_candidates(
+        collection_scope([CORPUS_ID]), "statement of work", limit=10, path_prefix="00_Customers/"
+    )
 
     assert [r["file_id"] for r in rows] == ["cf_a"], "the `_` in the prefix acted as a wildcard"
 
@@ -929,7 +938,9 @@ def test_search_by_filename_path_prefix_narrows_to_one_folder(repo_and_files):
         ]
     )
 
-    rows = repo.search_by_filename([CORPUS_ID], ["riveron"], limit=10, path_prefix="00_Customers/Riveron/")
+    rows = repo.search_by_filename(
+        collection_scope([CORPUS_ID]), ["riveron"], limit=10, path_prefix="00_Customers/Riveron/"
+    )
 
     assert [r["file_id"] for r in rows] == ["cf_in"]
 
@@ -945,7 +956,7 @@ def test_search_candidates_all_terms_pass_still_ranks_first_on_pg(pg_repo):
         ]
     )
 
-    rows = pg_repo.search_candidates([CORPUS_ID], "riveron execution scope pods", limit=10)
+    rows = pg_repo.search_candidates(collection_scope([CORPUS_ID]), "riveron execution scope pods", limit=10)
 
     assert rows[0]["ordinal"] == 1
 
@@ -955,7 +966,7 @@ def test_search_candidates_top_up_does_not_re_run_for_a_single_term(pg_repo):
     would just duplicate rows."""
     pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": "riveron"} for i in range(3)])
 
-    rows = pg_repo.search_candidates([CORPUS_ID], "riveron", limit=10)
+    rows = pg_repo.search_candidates(collection_scope([CORPUS_ID]), "riveron", limit=10)
 
     ids = [r["id"] for r in rows]
     assert len(ids) == 3 == len(set(ids))
@@ -976,12 +987,19 @@ def test_search_candidates_path_prefix_cannot_cross_a_corpus_boundary(repo_and_f
     repo.add_many([{"corpus_id": CORPUS_ID, "file_id": "cf_granted", "ordinal": 0, "text": "statement of work"}])
 
     # A prefix naming a folder outside the granted corpus finds nothing...
-    assert repo.search_candidates([CORPUS_ID], "statement of work", limit=10, path_prefix="99_SomeOtherCorpus/") == []
+    assert (
+        repo.search_candidates(
+            collection_scope([CORPUS_ID]), "statement of work", limit=10, path_prefix="99_SomeOtherCorpus/"
+        )
+        == []
+    )
     # ...and an EMPTY corpus list stays fail-closed with a prefix set, the
     # same as without one.
-    assert repo.search_candidates([], "statement of work", limit=10, path_prefix="00_Granted/") == []
+    assert repo.search_candidates(collection_scope([]), "statement of work", limit=10, path_prefix="00_Granted/") == []
     # The control: the same query IS answered when the scope matches.
-    rows = repo.search_candidates([CORPUS_ID], "statement of work", limit=10, path_prefix="00_Granted/")
+    rows = repo.search_candidates(
+        collection_scope([CORPUS_ID]), "statement of work", limit=10, path_prefix="00_Granted/"
+    )
     assert [r["file_id"] for r in rows] == ["cf_granted"]
 
 
@@ -1012,7 +1030,9 @@ def test_search_candidates_fills_its_window_when_only_one_term_matches(repo, mon
     )
 
     # Eight terms; only `alpha` matches anything at all.
-    rows = repo.search_candidates([CORPUS_ID], "alpha zulu yankee xray whiskey victor uniform tango", limit=6)
+    rows = repo.search_candidates(
+        collection_scope([CORPUS_ID]), "alpha zulu yankee xray whiskey victor uniform tango", limit=6
+    )
 
     assert len(rows) == 6, (
         f"under-filled: {len(rows)} of 6 while 30 chunks match — the caller would "
@@ -1041,15 +1061,13 @@ def test_search_candidates_fills_the_window_when_the_all_terms_pass_already_retu
 
     # One chunk carries BOTH terms, so the all-terms (AND) pass returns it
     # and it becomes an excluded id for the top-up...
-    pg_repo.add_many(
-        [{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "alpha bravo together"}]
-    )
+    pg_repo.add_many([{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "alpha bravo together"}])
     # ...and plenty of single-term chunks remain to fill the rest.
     pg_repo.add_many(
         [{"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": i, "text": f"alpha only {i}"} for i in range(1, 20)]
     )
 
-    rows = pg_repo.search_candidates([CORPUS_ID], "alpha bravo", limit=6)
+    rows = pg_repo.search_candidates(collection_scope([CORPUS_ID]), "alpha bravo", limit=6)
 
     ids = [r["id"] for r in rows]
     assert len(ids) == 6, (
@@ -1057,3 +1075,72 @@ def test_search_candidates_fills_the_window_when_the_all_terms_pass_already_retu
         "hit consumed part of the top-up's window"
     )
     assert len(set(ids)) == 6, f"the all-terms hit came back twice: {ids}"
+
+
+def test_document_mode_scope_hides_sharepoint_origin_files_from_every_chunk_and_file_read(pg_repo, pg_engine):
+    from src import db_pg
+    from src.repositories.corpus_files_pg import CorpusFilesPgRepository
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("INSERT INTO file_corpora (id, slug, name, created_by) VALUES ('col_up', 'up', 'UP', 'u')")
+        )
+        for file_id, corpus_id, origin in (
+            ("cf_sp", CORPUS_ID, "sharepoint"),
+            ("cf_up", "col_up", "non_sharepoint"),
+        ):
+            conn.execute(
+                sa.text(
+                    "INSERT INTO corpus_files (id, corpus_id, filename, sha256, file_type, path, sp_origin) "
+                    "VALUES (:id, :cid, :fn, 'x', 'txt', :path, :origin)"
+                ),
+                {
+                    "id": file_id,
+                    "cid": corpus_id,
+                    "fn": f"{file_id}-doc.txt",
+                    "path": f"dir/{file_id}.txt",
+                    "origin": origin,
+                },
+            )
+    pg_repo.add_many(
+        [
+            {"corpus_id": CORPUS_ID, "file_id": FILE_ID, "ordinal": 0, "text": "apple pie", "embedding": [0.1] * 384},
+            {
+                "corpus_id": CORPUS_ID,
+                "file_id": "cf_sp",
+                "ordinal": 0,
+                "text": "apple secret",
+                "embedding": [0.1] * 384,
+            },
+            {"corpus_id": "col_up", "file_id": "cf_up", "ordinal": 0, "text": "apple upload"},
+        ]
+    )
+    scope = collection_scope([CORPUS_ID, "col_up"], sp_enforced=True)
+    everything = collection_scope([CORPUS_ID, "col_up"])
+
+    def texts(rows):
+        return sorted(r["text"] for r in rows)
+
+    assert texts(pg_repo.search_candidates(everything, "apple", limit=10)) == [
+        "apple pie",
+        "apple secret",
+        "apple upload",
+    ]
+    assert texts(pg_repo.search_candidates(scope, "apple", limit=10)) == ["apple pie", "apple upload"]
+    assert texts(pg_repo.search_candidates(scope, "apple pie", limit=10, path_prefix="dir/")) == ["apple upload"]
+    assert texts(pg_repo.search_by_filename(scope, ["doc"], limit=10)) == ["apple pie", "apple upload"]
+    assert texts(pg_repo.list_for_corpora(scope)) == ["apple pie", "apple upload"]
+    assert pg_repo.count_for_corpora(scope) == 2
+    all_ids = [r["id"] for r in pg_repo.list_for_corpora(everything)]
+    visible_ids = {r["id"] for r in pg_repo.list_for_corpora(scope)}
+    assert set(pg_repo.list_embeddings_for_ids(scope, all_ids)) <= visible_ids
+
+    files = CorpusFilesPgRepository(db_pg.get_engine())
+    assert {r["id"] for r in files.list_for_corpus(CORPUS_ID, scope=scope)} == {FILE_ID}
+    assert files.count_for_corpus(CORPUS_ID, scope=scope) == 1
+    assert files.count_by_corpus(scope) == {CORPUS_ID: 1, "col_up": 1}
+    assert files.count_under_folder(CORPUS_ID, "dir", cap=10, scope=scope) == 0
+    assert files.count_under_folder("col_up", "dir", cap=10, scope=scope) == 1
+    only_col_a = collection_scope([CORPUS_ID], sp_enforced=True)
+    names = {r["id"] for r in files.match_filenames(only_col_a, ["doc"], extra_file_ids=["cf_sp", "cf_up"], limit=10)}
+    assert names == {FILE_ID, "cf_up"}

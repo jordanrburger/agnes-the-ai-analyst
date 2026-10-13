@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react'
 import { ArtifactsFiltersPage } from '../../features/artifacts-filters/ArtifactsFiltersPage'
 import {
   nextSearch,
-  onlySelectionChanged,
   type FiltersSearch,
   validateSearch,
 } from '../../features/artifacts-filters/state'
@@ -34,7 +33,8 @@ function ArtifactsFiltersRoute() {
   }, [wantsNew])
   const rewrite = legacy ? JSON.stringify(nextSearch(search)) : null
   useEffect(() => {
-    if (rewrite) navigate({ search: JSON.parse(rewrite) as FiltersSearch, replace: true })
+    if (rewrite)
+      navigate({ resetScroll: false, search: JSON.parse(rewrite) as FiltersSearch, replace: true })
   }, [rewrite, navigate])
   return (
     <ArtifactsFiltersPage
@@ -49,7 +49,7 @@ function ArtifactsFiltersRoute() {
         navigate({
           search: nextSearch(next),
           replace: options?.replace ?? false,
-          resetScroll: !onlySelectionChanged(search, next),
+          resetScroll: false,
         })
       }
     />

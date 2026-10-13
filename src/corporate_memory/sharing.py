@@ -38,9 +38,10 @@ def _audience_group(audience: str) -> str | None:
 
 
 class DomainSharing:
-    def __init__(self, grants: Iterable[Mapping[str, Any]]) -> None:
+    def __init__(self, grants: Iterable[Mapping[str, Any]], group_names: Mapping[str, str] | None = None) -> None:
         self._groups: dict[str, set[str]] = {}
         self._everyone: set[str] = set()
+        self._names: dict[str, str] = dict(group_names or {})
         for grant in grants:
             if grant.get("resource_type") != MEMORY_DOMAIN_RESOURCE_TYPE:
                 continue
@@ -48,15 +49,23 @@ class DomainSharing:
             if grant.get("scope") == EVERYONE:
                 self._everyone.add(domain_id)
             else:
-                group = str(grant.get("group_name") or grant.get("group_id") or "")
+                group = str(grant.get("group_id") or "")
                 if group:
                     self._groups.setdefault(domain_id, set()).add(group)
+                    if grant.get("group_name"):
+                        self._names.setdefault(group, str(grant["group_name"]))
 
     @classmethod
     def load(cls) -> DomainSharing:
-        from src.repositories import resource_grants_repo
+        from src.repositories import resource_grants_repo, user_groups_repo
 
-        return cls(resource_grants_repo().list_all(resource_type=MEMORY_DOMAIN_RESOURCE_TYPE))
+        return cls(
+            resource_grants_repo().list_all(resource_type=MEMORY_DOMAIN_RESOURCE_TYPE),
+            {g["id"]: g["name"] for g in user_groups_repo().list_all()},
+        )
+
+    def _named(self, group_ids: Iterable[str]) -> tuple[str, ...]:
+        return tuple(sorted(self._names.get(g, g) for g in group_ids))
 
     def describe(self, audience: str, domain_ids: Sequence[str] | None) -> SharedWith:
         group = _audience_group(str(audience or AUDIENCE_ALL))
@@ -64,7 +73,7 @@ class DomainSharing:
             return SharedWith(SHARED_WITH_ADMINS_ONLY)
         domains = [str(d) for d in domain_ids or []]
         if not domains:
-            return SharedWith(SHARED_WITH_GROUPS, (group,)) if group else SharedWith(SHARED_WITH_EVERYONE)
+            return SharedWith(SHARED_WITH_GROUPS, self._named([group])) if group else SharedWith(SHARED_WITH_EVERYONE)
         everyone = any(d in self._everyone for d in domains)
         granted: set[str] = set()
         for d in domains:
@@ -75,9 +84,9 @@ class DomainSharing:
                 return SharedWith(SHARED_WITH_EVERYONE, unshared_domains=unshared)
             if not granted:
                 return SharedWith(SHARED_WITH_ADMINS_ONLY, unshared_domains=unshared)
-            return SharedWith(SHARED_WITH_GROUPS, tuple(sorted(granted)), unshared)
+            return SharedWith(SHARED_WITH_GROUPS, self._named(granted), unshared)
         if everyone or group in granted:
-            return SharedWith(SHARED_WITH_GROUPS, (group,), unshared)
+            return SharedWith(SHARED_WITH_GROUPS, self._named([group]), unshared)
         if not granted:
             return SharedWith(SHARED_WITH_ADMINS_ONLY, unshared_domains=unshared)
-        return SharedWith(SHARED_WITH_GROUPS, (group,), unshared, tuple(domains))
+        return SharedWith(SHARED_WITH_GROUPS, self._named([group]), unshared, tuple(domains))

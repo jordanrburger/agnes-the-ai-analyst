@@ -21,6 +21,7 @@ import pytest
 import sqlalchemy as sa
 
 from tests.db_pg._schema_replay import migrate_to_head
+from tests.helpers.read_scope import collection_scope
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -92,16 +93,16 @@ def test_small_corpus_results_are_identical_with_and_without_the_stored_tsvector
     )
     assert _stored_count(pg_app_state) == 5, "add_many stores the vector on every insert"
 
-    stored = retrieval.search_with_meta([cid], "contract renewal")
+    stored = retrieval.search_with_meta(collection_scope([cid]), "contract renewal")
     assert stored["results"], "sanity: the query matches"
     assert stored["truncated"] is False and stored["cap"] is None
     assert stored["results"][0]["text"] == "contract renewal terms and the renewal window"
 
     _null_out_tsv(pg_app_state, where="ordinal = 0")  # partially backfilled table
-    partial = retrieval.search_with_meta([cid], "contract renewal")
+    partial = retrieval.search_with_meta(collection_scope([cid]), "contract renewal")
     _null_out_tsv(pg_app_state)  # nothing backfilled at all
     assert _stored_count(pg_app_state) == 0
-    fallback = retrieval.search_with_meta([cid], "contract renewal")
+    fallback = retrieval.search_with_meta(collection_scope([cid]), "contract renewal")
 
     assert stored == partial == fallback
 
@@ -115,16 +116,16 @@ def test_cap_disclosure_fires_the_same_on_both_ranking_paths(pg_app_state, monke
         [(f"f{i}.txt", [f"shared keyword contract number {i}"]) for i in range(5)],
     )
 
-    stored = retrieval.search_with_meta([cid], "contract")
+    stored = retrieval.search_with_meta(collection_scope([cid]), "contract")
     assert (stored["truncated"], stored["cap"]) == (True, 2)
     assert 0 < len(stored["results"]) <= 2
-    assert retrieval.search([cid], "contract").capped is True
+    assert retrieval.search(collection_scope([cid]), "contract").capped is True
 
     _null_out_tsv(pg_app_state)
-    fallback = retrieval.search_with_meta([cid], "contract")
+    fallback = retrieval.search_with_meta(collection_scope([cid]), "contract")
     assert (fallback["truncated"], fallback["cap"]) == (True, 2)
-    assert retrieval.search([cid], "contract").capped is True
+    assert retrieval.search(collection_scope([cid]), "contract").capped is True
 
     # And a corpus under the cap is not reported as capped on either path.
     monkeypatch.setattr(retrieval, "_max_candidate_chunks", lambda: 100)
-    assert retrieval.search_with_meta([cid], "contract")["truncated"] is False
+    assert retrieval.search_with_meta(collection_scope([cid]), "contract")["truncated"] is False

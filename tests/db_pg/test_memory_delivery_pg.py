@@ -63,18 +63,40 @@ def _ids(items):
     return [i["id"] for i in items]
 
 
+def _gid(name):
+    from src.repositories import user_groups_repo
+
+    return user_groups_repo().get_by_name(name)["id"]
+
+
+def _group(name):
+    return f"group:{_gid(name)}"
+
+
 def test_a_user_receives_items_in_their_granted_domains_and_groups(world):
     from src.corporate_memory.delivery import audience_for, select_items
 
     finance_item = world("Payroll closes on day three.", domains=["md_finance"])
     sales_item = world("Discounts above eighteen percent need approval.", domains=["md_sales"])
-    sales_group_item = world("Sales targets are set quarterly.", domains=["md_finance"], audience="group:Sales")
+    sales_group_item = world("Sales targets are set quarterly.", domains=["md_finance"], audience=_group("Sales"))
     fin1 = audience_for({"id": "fin1", "email": "fin1@example.com"})
     both1 = audience_for({"id": "both1", "email": "both1@example.com"})
-    assert "Finance" in fin1.groups and "Sales" not in fin1.groups
+    assert _gid("Finance") in fin1.groups and _gid("Sales") not in fin1.groups
     assert _ids(select_items(fin1)) == [finance_item]
     assert set(_ids(select_items(both1))) == {finance_item, sales_item, sales_group_item}
     assert _ids(select_items(both1, domain_id="md_sales")) == [sales_item]
+
+
+def test_an_item_approved_for_a_group_id_reaches_its_members_after_a_rename(world):
+    from src.corporate_memory.delivery import audience_for, select_items
+    from src.repositories import user_groups_repo
+
+    item_id = world("Sales targets are set quarterly.", domains=["md_finance"], audience=_group("Sales"))
+    both1 = {"id": "both1", "email": "both1@example.com"}
+    assert _ids(select_items(audience_for(both1))) == [item_id]
+    user_groups_repo().update(_gid("Sales"), name="Revenue")
+    assert _ids(select_items(audience_for(both1))) == [item_id]
+    assert _ids(select_items(audience_for({"id": "fin1", "email": "fin1@example.com"}))) == []
 
 
 def test_an_unknown_caller_receives_nothing(world):
@@ -92,7 +114,7 @@ def test_an_agent_principal_is_narrowed_to_its_scope_and_both_peoples_groups(wor
 
     finance_item = world("Payroll closes on day three.", domains=["md_finance"])
     world("Discounts above eighteen percent need approval.", domains=["md_sales"])
-    world("Finance close calendar is shared.", domains=["md_finance"], audience="group:Sales")
+    world("Finance close calendar is shared.", domains=["md_finance"], audience=_group("Sales"))
     world("Company holidays follow the national calendar.", domains=[])
     agent = AgentPrincipal(
         session_id="s1",
@@ -105,7 +127,7 @@ def test_an_agent_principal_is_narrowed_to_its_scope_and_both_peoples_groups(wor
     )
     audience = audience_for(agent)
     assert audience.restricted is True
-    assert "Finance" in audience.groups and "Sales" not in audience.groups
+    assert _gid("Finance") in audience.groups and _gid("Sales") not in audience.groups
     assert _ids(select_items(audience)) == [finance_item]
 
 
@@ -114,7 +136,7 @@ def test_a_co_session_gets_only_items_every_participant_may_see(world):
     from src.corporate_memory.delivery import audience_for, select_items
 
     finance_item = world("Payroll closes on day three.", domains=["md_finance"])
-    world("Finance close calendar is shared.", domains=["md_finance"], audience="group:Sales")
+    world("Finance close calendar is shared.", domains=["md_finance"], audience=_group("Sales"))
     world("Discounts above eighteen percent need approval.", domains=["md_sales"])
     co_session = SessionPrincipal(
         session_id="co1",
@@ -124,7 +146,7 @@ def test_a_co_session_gets_only_items_every_participant_may_see(world):
     )
     audience = audience_for(co_session)
     assert audience.restricted is True
-    assert "Finance" in audience.groups and "Sales" not in audience.groups
+    assert _gid("Finance") in audience.groups and _gid("Sales") not in audience.groups
     assert _ids(select_items(audience)) == [finance_item]
 
 
@@ -159,7 +181,7 @@ def test_a_shared_agent_carries_its_owners_domain_scope(world):
     sales = user_groups_repo().get_by_name("Sales")
     user_group_members_repo().add_member("sales2", sales["id"], "admin", "test")
     open_item = world("Payroll closes on day three.", domains=["md_finance"])
-    world("Finance close calendar is restricted.", domains=["md_finance"], audience="group:Finance")
+    world("Finance close calendar is restricted.", domains=["md_finance"], audience=_group("Finance"))
     agent = AgentPrincipal(
         session_id="s2",
         agent_id="a2",
@@ -170,7 +192,7 @@ def test_a_shared_agent_carries_its_owners_domain_scope(world):
         caller_email="sales2@example.com",
     )
     audience = audience_for(agent)
-    assert audience.groups == frozenset({"Sales"})
+    assert audience.groups == frozenset({_gid("Sales")})
     assert audience.domain_ids == frozenset({"md_finance"})
     assert _ids(select_items(audience)) == [open_item]
 
@@ -182,7 +204,7 @@ def test_an_admin_gets_every_domain_but_only_their_groups(world):
     admin_group = user_groups_repo().get_by_name("Admin")
     user_group_members_repo().add_member("fin1", admin_group["id"], "admin", "test")
     open_item = world("Discounts above eighteen percent need approval.", domains=["md_sales"])
-    world("Sales targets are set quarterly.", domains=["md_sales"], audience="group:Sales")
+    world("Sales targets are set quarterly.", domains=["md_sales"], audience=_group("Sales"))
     audience = audience_for({"id": "fin1", "email": "fin1@example.com"})
     assert audience.domain_ids is None
     assert _ids(select_items(audience)) == [open_item]
@@ -195,7 +217,7 @@ def test_domain_views_list_and_count_only_what_the_caller_receives(world, monkey
     from src.corporate_memory.domain_items import counts_by_domain
 
     open_item = world("Payroll closes on day three.", domains=["md_finance"])
-    world("Sales targets are set quarterly.", domains=["md_finance"], audience="group:Sales")
+    world("Sales targets are set quarterly.", domains=["md_finance"], audience=_group("Sales"))
     fin1 = {"id": "fin1", "email": "fin1@example.com"}
     assert counts_by_domain() == {}
     assert domain_detail_payload("md_finance", fin1)["items"] == []

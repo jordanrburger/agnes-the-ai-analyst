@@ -2746,6 +2746,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/dashboard/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Dashboard Overview
+         * @description The setup chain and the "Needs you" approval queues of `/admin`.
+         *
+         *     Both are cheap repo counts, resolved on every call. ``setup`` is null only
+         *     when the whole chain failed to build; a step whose area could not be read
+         *     comes back with ``failed: true``.
+         */
+        get: operations["dashboard_overview_api_admin_dashboard_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/dashboard/signals": {
         parameters: {
             query?: never;
@@ -9504,30 +9528,16 @@ export interface paths {
          *     than computed as part of ``/admin/data-sources`` itself (perf
          *     follow-up, 2026-09-03 live finding).
          *
-         *     Production incident, same day, immediately after the fix above shipped:
          *     ``graph_repo().count_visible_nodes_for_collections``/``count_visible_
-         *     edges_for_collections`` are correct and deliberately per-collection —
-         *     each is one query PER corpus_id, because the caller's own readable set
-         *     is resolved once but the count itself is a genuinely separate,
-         *     security-scoped read every time (see their own docstrings). Scoping the
-         *     call to one connection (this endpoint's whole reason to exist) was not
-         *     enough on an instance with ~390 collections: a `pg_stat_activity`
-         *     sample during the outage showed ONE of these CTEs running 250-316s —
-         *     long enough to starve the shared Postgres connection pool for minutes,
-         *     which is what actually took the whole app down (every other request
-         *     needing a connection queued behind it), not an event-loop-blocking bug
-         *     in this handler's own dispatch (proved by
-         *     `tests/test_admin_sharepoint.py::TestFactsGraphCountsDoesNotBlockThe
-         *     EventLoop`, which keeps a slow repo call from delaying a concurrent
-         *     `/healthz` — that dispatch was always correct; the query cost itself
-         *     was not survivable). Replaced with ``graph_repo().approximate_counts_
-         *     for_collections`` — one flat, indexed `GROUP BY` over `claims`, no
-         *     per-caller visibility resolution, capped at a 5s `statement_timeout` so
-         *     a pathological corpus_id list fails fast instead of repeating the
-         *     incident (see that method's own docstring for exactly what it does not
-         *     account for). ``graph_counts_kind: "approximate"`` names the tradeoff
-         *     in the response rather than silently passing off a cheaper number as
-         *     the old row-visibility-filtered one.
+         *     edges_for_collections`` are one query PER corpus_id; on an instance with
+         *     ~390 collections one of them ran 250-316s and starved the shared
+         *     Postgres pool (production incident, 2026-09-03). An unrestricted caller
+         *     therefore reads ``graph_repo().approximate_counts_for_collections`` — one
+         *     flat, indexed `GROUP BY` over `claims`, capped at a 5s
+         *     `statement_timeout` (see that method's own docstring for what it does
+         *     not account for). A caller the read scope restricts (``document`` read
+         *     mode, no full-access credential) gets null counts and
+         *     ``graph_counts_kind: "unavailable"``: the exact count is the incident.
          *
          *     Plain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O
          *     (Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) — a
@@ -20321,6 +20331,31 @@ export interface paths {
          * @description Set or clear the caller's preferred language. Null clears it, so calls fall back to the browser language or the phone number's country.
          */
         put: operations["set_preferred_language_api_me_preferences_language_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Profile
+         * @description The calling user's own profile: account, group memberships, admin mode,
+         *     notification links, voice language and session diagnostics.
+         *
+         *     Self-scoped read backing the `/me/profile` page. The session diagnostics
+         *     (decoded claims, token fingerprint) describe the browser session cookie,
+         *     so a PAT caller gets `null` for both.
+         */
+        get: operations["get_profile_api_me_profile_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -36656,6 +36691,41 @@ export interface components {
             /** Signed Pending Usd */
             signed_pending_usd: string;
         };
+        /** DashboardOverviewResponse */
+        DashboardOverviewResponse: {
+            /** Needs You */
+            needs_you: components["schemas"]["DashboardSignal"][];
+            setup?: components["schemas"]["SetupChain"] | null;
+        };
+        /** DashboardSignal */
+        DashboardSignal: {
+            /** Blurb */
+            blurb: string;
+            /** Count */
+            count: number;
+            /** Failed */
+            failed: boolean;
+            /** Href */
+            href?: string | null;
+            /** Key */
+            key: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "action" | "warn" | "error";
+            /** Title */
+            title: string;
+            /** Zone */
+            zone: string;
+        };
+        /** DashboardSignalsResponse */
+        DashboardSignalsResponse: {
+            /** Signals */
+            signals: components["schemas"]["DashboardSignal"][];
+            /** Zone */
+            zone: string;
+        };
         /**
          * DataAppDeployOut
          * @description Body of `POST /api/data-apps/{slug}/deploy`.
@@ -37829,6 +37899,16 @@ export interface components {
              */
             name: string;
         };
+        /** DisplayNameResponse */
+        DisplayNameResponse: {
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "ok";
+        };
         /**
          * DocEntry
          * @description One doc file shipped alongside a Store entity. URL points at the
@@ -38014,6 +38094,16 @@ export interface components {
         ElevationRequest: {
             /** Paused */
             paused: boolean;
+        };
+        /** ElevationResponse */
+        ElevationResponse: {
+            /** Paused */
+            paused: boolean;
+            /**
+             * Status
+             * @constant
+             */
+            status: "ok";
         };
         /** EmbedCodesBody */
         EmbedCodesBody: {
@@ -43148,6 +43238,81 @@ export interface components {
              */
             intro: string;
         };
+        /** NewsNotPublished */
+        NewsNotPublished: {
+            /**
+             * Published
+             * @constant
+             */
+            published: false;
+        };
+        /** NewsPreview */
+        NewsPreview: {
+            /** Content */
+            content: string;
+            /** Intro */
+            intro: string;
+        };
+        /** NewsVersion */
+        NewsVersion: {
+            /** Content */
+            content: string | null;
+            /** Created At */
+            created_at: string | null;
+            /** Created By */
+            created_by: string | null;
+            /** Id */
+            id: string;
+            /** Intro */
+            intro: string | null;
+            /** Published */
+            published: boolean;
+            /** Published At */
+            published_at: string | null;
+            /** Published By */
+            published_by: string | null;
+            /** Updated At */
+            updated_at: string | null;
+            /** Version */
+            version: number;
+        };
+        /** NewsVersionList */
+        NewsVersionList: {
+            /** Versions */
+            versions: components["schemas"]["NewsVersionSummary"][];
+        };
+        /** NewsVersionSummary */
+        NewsVersionSummary: {
+            /** Content */
+            content: string | null;
+            /** Content Preview */
+            content_preview: string;
+            /** Created At */
+            created_at: string | null;
+            /** Created By */
+            created_by: string | null;
+            /** Id */
+            id: string;
+            /** Intro */
+            intro: string | null;
+            /** Intro Preview */
+            intro_preview: string;
+            /** Published */
+            published: boolean;
+            /** Published At */
+            published_at: string | null;
+            /** Published By */
+            published_by: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "published";
+            /** Updated At */
+            updated_at: string | null;
+            /** Version */
+            version: number;
+        };
         /** NextActionAcceptBody */
         NextActionAcceptBody: {
             /** Edited */
@@ -44721,6 +44886,108 @@ export interface components {
             is_everyone: boolean;
             /** People */
             people?: number | null;
+        };
+        /** ProfileAccount */
+        ProfileAccount: {
+            /** Active */
+            active?: boolean | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Email */
+            email: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+        };
+        /** ProfileExternalIdentity */
+        ProfileExternalIdentity: {
+            /** Linked At */
+            linked_at?: string | null;
+            /** Provider Type */
+            provider_type: string;
+            /** Subject */
+            subject: string;
+            /** Tenant Id */
+            tenant_id?: string | null;
+        };
+        /** ProfileGroupSync */
+        ProfileGroupSync: {
+            /**
+             * Google Sync Count
+             * @default 0
+             */
+            google_sync_count: number;
+            /** Last Added At */
+            last_added_at?: string | null;
+        };
+        /** ProfileMembership */
+        ProfileMembership: {
+            /** Added At */
+            added_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Display Name */
+            display_name: string;
+            /** Id */
+            id: string;
+            /**
+             * Is System
+             * @default false
+             */
+            is_system: boolean;
+            /** Name */
+            name: string;
+            /** Origin */
+            origin: string;
+            /** Source */
+            source?: string | null;
+        };
+        /** ProfileResponse */
+        ProfileResponse: {
+            account: components["schemas"]["ProfileAccount"];
+            /** Debug Auth Enabled */
+            debug_auth_enabled: boolean;
+            /** Elevation Paused */
+            elevation_paused: boolean;
+            external_identity?: components["schemas"]["ProfileExternalIdentity"] | null;
+            /** Google Group Prefix */
+            google_group_prefix?: string | null;
+            group_sync: components["schemas"]["ProfileGroupSync"];
+            /** Is Admin */
+            is_admin: boolean;
+            /** Memberships */
+            memberships: components["schemas"]["ProfileMembership"][];
+            /** Preferred Language */
+            preferred_language?: string | null;
+            session_claims?: components["schemas"]["ProfileSessionClaims"] | null;
+            telegram: components["schemas"]["ProfileTelegram"];
+            /** Token Fingerprint */
+            token_fingerprint?: string | null;
+            /** Voice Enabled */
+            voice_enabled: boolean;
+        };
+        /** ProfileSessionClaims */
+        ProfileSessionClaims: {
+            /** Email */
+            email?: string | null;
+            /** Exp */
+            exp?: number | null;
+            /** Iat */
+            iat?: number | null;
+            /** Jti */
+            jti?: string | null;
+            /** Sub */
+            sub?: string | null;
+            /** Typ */
+            typ?: string | null;
+        };
+        /** ProfileTelegram */
+        ProfileTelegram: {
+            /** Bot Username */
+            bot_username?: string | null;
+            /** Linked */
+            linked: boolean;
         };
         /**
          * ProjectionMapRequest
@@ -47034,7 +47301,7 @@ export interface components {
             chat_model?: components["schemas"]["ChatModel"] | null;
             restart: components["schemas"]["RestartState"];
             /** Setup */
-            setup: components["schemas"]["SetupStep"][];
+            setup: components["schemas"]["app__api__server_config_overview__SetupStep"][];
             /**
              * Signin Methods
              * @default []
@@ -47510,6 +47777,19 @@ export interface components {
             /** Workspace Dir */
             workspace_dir: string;
         };
+        /** SetupChain */
+        SetupChain: {
+            /** Complete */
+            complete: boolean;
+            /** Done Count */
+            done_count: number;
+            /** Steps */
+            steps: components["schemas"]["app__api__admin_dashboard__SetupStep"][];
+            /** Summary */
+            summary: string;
+            /** Total */
+            total: number;
+        };
         /** SetupCodeResponse */
         SetupCodeResponse: {
             /** Code */
@@ -47519,18 +47799,31 @@ export interface components {
             /** Server Url */
             server_url: string;
         };
-        /** SetupStep */
-        SetupStep: {
-            /** Area */
-            area: string;
-            /** Done */
-            done: boolean;
-            /** Id */
-            id: string;
+        /** SetupStepFact */
+        SetupStepFact: {
             /** Label */
             label: string;
-            /** Target */
-            target: string;
+            /** N */
+            n: number;
+        };
+        /** SetupStepHealth */
+        SetupStepHealth: {
+            /** Href */
+            href?: string | null;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "ok" | "warn";
+            /** Text */
+            text: string;
+        };
+        /** SetupStepLink */
+        SetupStepLink: {
+            /** Href */
+            href: string;
+            /** Label */
+            label: string;
         };
         /** SetupTokenItem */
         SetupTokenItem: {
@@ -49097,6 +49390,33 @@ export interface components {
             /** Tags */
             tags?: string[] | null;
         };
+        /** TelegramStatusResponse */
+        TelegramStatusResponse: {
+            /** Chat Id */
+            chat_id?: number | string | null;
+            /** Linked */
+            linked: boolean;
+            /** Linked At */
+            linked_at?: string | null;
+        };
+        /** TelegramUnlinkResponse */
+        TelegramUnlinkResponse: {
+            /**
+             * Status
+             * @constant
+             */
+            status: "unlinked";
+        };
+        /** TelegramVerifyResponse */
+        TelegramVerifyResponse: {
+            /** Chat Id */
+            chat_id: number | string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "linked";
+        };
         /** TelemetryHeadersBody */
         TelemetryHeadersBody: {
             /** Value */
@@ -49516,6 +49836,216 @@ export interface components {
             unattributed: number;
             /** Unattributed Succeeded */
             unattributed_succeeded: number;
+        };
+        /** TranscriptCounts */
+        TranscriptCounts: {
+            /** Mcp Calls */
+            mcp_calls: number;
+            /** Tool Calls */
+            tool_calls: number;
+            /** Tool Errors */
+            tool_errors: number;
+        };
+        /** TranscriptFreshness */
+        TranscriptFreshness: {
+            /** Hint */
+            hint?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Verified */
+            verified: boolean;
+        };
+        /** TranscriptResponse */
+        TranscriptResponse: {
+            counts: components["schemas"]["TranscriptCounts"];
+            /** Events */
+            events: (components["schemas"]["TranscriptTextEvent"] | components["schemas"]["TranscriptToolUseEvent"] | components["schemas"]["TranscriptToolResultEvent"])[];
+            freshness?: components["schemas"]["TranscriptFreshness"] | null;
+            /** Session File */
+            session_file: string;
+            session_meta: components["schemas"]["TranscriptSessionMeta"];
+            summary: components["schemas"]["TranscriptSummary"];
+            tokens: components["schemas"]["TranscriptTokens"] | null;
+            /** Turn Costs */
+            turn_costs: components["schemas"]["TranscriptTurnCost"][];
+            /** Username */
+            username: string;
+        };
+        /** TranscriptSessionMeta */
+        TranscriptSessionMeta: {
+            /** Cli Version */
+            cli_version?: string | null;
+            /** Cwd */
+            cwd?: string | null;
+            /** Git Branch */
+            git_branch?: string | null;
+            /** Models */
+            models?: string[] | null;
+            /** Session Id */
+            session_id?: string | null;
+        };
+        /** TranscriptSummary */
+        TranscriptSummary: {
+            /** Active Seconds */
+            active_seconds?: number | null;
+            /** Assistant Messages */
+            assistant_messages?: number | null;
+            /** Cache Creation Tokens */
+            cache_creation_tokens?: number | null;
+            /** Cache Read Tokens */
+            cache_read_tokens?: number | null;
+            /** Ended At */
+            ended_at?: string | null;
+            /** Input Tokens */
+            input_tokens?: number | null;
+            /** Mcp Calls */
+            mcp_calls?: number | null;
+            /** Output Tokens */
+            output_tokens?: number | null;
+            /** Primary Model */
+            primary_model?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Subagent Dispatches */
+            subagent_dispatches?: number | null;
+            /** Tool Calls */
+            tool_calls?: number | null;
+            /** Tool Errors */
+            tool_errors?: number | null;
+            /** User Id */
+            user_id?: string | null;
+            /** User Messages */
+            user_messages?: number | null;
+            /** Wall Seconds */
+            wall_seconds?: number | null;
+        };
+        /** TranscriptTextEvent */
+        TranscriptTextEvent: {
+            /** Is Meta */
+            is_meta?: boolean | null;
+            /** Is Sidechain */
+            is_sidechain?: boolean | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "text";
+            /** Message Id */
+            message_id?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Parent Uuid */
+            parent_uuid?: string | null;
+            /** Role */
+            role?: string | null;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Text */
+            text: string;
+            /** Ts */
+            ts?: string | null;
+            usage?: components["schemas"]["TranscriptUsage"] | null;
+            /** Uuid */
+            uuid?: string | null;
+        };
+        /** TranscriptTokens */
+        TranscriptTokens: {
+            /** Cache Creation */
+            cache_creation: number;
+            /** Cache Read */
+            cache_read: number;
+            /** Input */
+            input: number;
+            /** Output */
+            output: number;
+            /** Total */
+            total: number;
+        };
+        /** TranscriptToolResultEvent */
+        TranscriptToolResultEvent: {
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Is Error */
+            is_error: boolean;
+            /** Is Meta */
+            is_meta?: boolean | null;
+            /** Is Sidechain */
+            is_sidechain?: boolean | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "tool_result";
+            /** Message Id */
+            message_id?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Parent Uuid */
+            parent_uuid?: string | null;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Text */
+            text: string;
+            /** Tool Name */
+            tool_name?: string | null;
+            /** Tool Use Id */
+            tool_use_id?: string | null;
+            /** Ts */
+            ts?: string | null;
+            usage?: components["schemas"]["TranscriptUsage"] | null;
+            /** Uuid */
+            uuid?: string | null;
+        };
+        /** TranscriptToolUseEvent */
+        TranscriptToolUseEvent: {
+            /** Input */
+            input?: unknown;
+            /** Is Meta */
+            is_meta?: boolean | null;
+            /** Is Sidechain */
+            is_sidechain?: boolean | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "tool_use";
+            /** Message Id */
+            message_id?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Parent Uuid */
+            parent_uuid?: string | null;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Tool Name */
+            tool_name?: string | null;
+            /** Tool Use Id */
+            tool_use_id?: string | null;
+            /** Ts */
+            ts?: string | null;
+            usage?: components["schemas"]["TranscriptUsage"] | null;
+            /** Uuid */
+            uuid?: string | null;
+        };
+        /** TranscriptTurnCost */
+        TranscriptTurnCost: {
+            /** Cost Usd */
+            cost_usd: number | null;
+            /** Turn Key */
+            turn_key: string;
+        };
+        /** TranscriptUsage */
+        TranscriptUsage: {
+            /** Cache Creation */
+            cache_creation: number;
+            /** Cache Read */
+            cache_read: number;
+            /** Input */
+            input: number;
+            /** Output */
+            output: number;
         };
         /** TransferOwnershipBody */
         TransferOwnershipBody: {
@@ -51327,6 +51857,42 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** SetupStep */
+        app__api__admin_dashboard__SetupStep: {
+            aside?: components["schemas"]["SetupStepLink"] | null;
+            /** Cta */
+            cta: string;
+            /** Current */
+            current: boolean;
+            /** Detail */
+            detail: string;
+            /** Done */
+            done: boolean;
+            /** Done Cta */
+            done_cta: string;
+            /** Done Href */
+            done_href: string;
+            /** Facts */
+            facts: components["schemas"]["SetupStepFact"][];
+            /** Failed */
+            failed: boolean;
+            health?: components["schemas"]["SetupStepHealth"] | null;
+            /** Href */
+            href: string;
+            /** Key */
+            key: string;
+            /** N */
+            n: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "done" | "current" | "later";
+            /** Title */
+            title: string;
+            /** Why */
+            why: string;
+        };
         /** SecretBody */
         app__api__admin_mcp__SecretBody: {
             /** Value */
@@ -51446,6 +52012,19 @@ export interface components {
         app__api__prompts__PreviewResponse: {
             /** Content */
             content: string;
+        };
+        /** SetupStep */
+        app__api__server_config_overview__SetupStep: {
+            /** Area */
+            area: string;
+            /** Done */
+            done: boolean;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Target */
+            target: string;
         };
         /** PreviewResponse */
         app__api__store__PreviewResponse: {
@@ -56158,6 +56737,51 @@ export interface operations {
             };
         };
     };
+    dashboard_overview_api_admin_dashboard_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardOverviewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     dashboard_signals_api_admin_dashboard_signals_get: {
         parameters: {
             query?: never;
@@ -56175,9 +56799,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["DashboardSignalsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -62333,7 +62955,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsVersion"] | components["schemas"]["NewsNotPublished"];
                 };
             };
             /** @description Not authenticated */
@@ -62378,7 +63000,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsVersion"];
                 };
             };
             /** @description Not authenticated */
@@ -62429,7 +63051,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsVersion"];
                 };
             };
             /** @description Not authenticated */
@@ -62478,7 +63100,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsPreview"];
                 };
             };
             /** @description Not authenticated */
@@ -62525,7 +63147,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsVersion"];
                 };
             };
             /** @description Not authenticated */
@@ -62572,7 +63194,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsVersion"];
                 };
             };
             /** @description Not authenticated */
@@ -62620,7 +63242,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsVersionList"];
                 };
             };
             /** @description Not authenticated */
@@ -62667,7 +63289,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["NewsVersion"];
                 };
             };
             /** @description Not authenticated */
@@ -69011,7 +69633,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["TranscriptResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -89615,7 +90237,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DisplayNameResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -89709,7 +90331,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ElevationResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -90599,6 +91221,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreferredLanguage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_profile_api_me_profile_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -97498,7 +98165,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["TelegramStatusResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -97543,7 +98210,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["TelegramUnlinkResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -97592,7 +98259,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["TelegramVerifyResponse"];
                 };
             };
             /** @description Not authenticated */

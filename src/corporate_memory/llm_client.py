@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+from connectors.llm.base import StructuredExtractor
+from connectors.llm.exceptions import LLMAuthError, LLMModelNotFoundError, LLMTimeoutError
+from src.session_analysis.llm_model import extractor_model
+
+logger = logging.getLogger(__name__)
+
+MEMORY_DEFAULT_MODEL = "claude-haiku-5-5"
+CLAUDE_PROVIDERS = (None, "anthropic", "vertex")
+PERMISSION_DENIED_STATUS = 403
+
+
+def default_model_unreachable(exc: BaseException) -> bool:
+    if isinstance(exc, LLMModelNotFoundError):
+        return True
+    return isinstance(exc, LLMAuthError) and getattr(exc.__cause__, "status_code", None) == PERMISSION_DENIED_STATUS
+
+
+def configured_memory_model() -> str:
+    from app.instance_config import get_value
+
+    return str(get_value("corporate_memory_v2", "model", default="") or "").strip()
+
+
+def _ai_block() -> dict | None:
+    try:
+        from app.instance_config import get_value
+
+        ai = get_value("ai", default=None)
+    except Exception:
+        logger.warning("corporate memory: could not read the ai: block", exc_info=True)
+        return None
+    return ai if isinstance(ai, dict) and ai else None
+
+
+def _with_model(ai: dict | None, model: str) -> dict | None:
+    return {**ai, "model": model} if ai and model else ai
+
+
+def _provider(ai: dict | None) -> str | None:
+    from connectors.llm.factory import configured_provider
+
+    return configured_provider(ai) if ai else None
+
+
+def _session_analysis_model() -> str:
+    from app.instance_config import get_value
+
+    return str(get_value("session_analysis", "model", default="") or "").strip()
+
+
+def _build(ai: dict | None, model: str | None) -> StructuredExtractor:
+    from connectors.llm import create_extractor_from_env_or_config
+
+    return create_extractor_from_env_or_config(_with_model(ai, model or ""), model=model or None)
+
+
+def build_memory_extractor() -> StructuredExtractor:
+    ai = _ai_block()
+    pinned = configured_memory_model()
+    if pinned:
+        return _build(ai, pinned)
+    previous_model = _session_analysis_model() if ai else ""
+    if _provider(ai) not in CLAUDE_PROVIDERS:
+        return _build(ai, previous_model)
+    primary = _build(ai, MEMORY_DEFAULT_MODEL)
+    return DefaultModelExtractor(primary, lambda: _build(ai, previous_model))
+
+
+class DefaultModelExtractor:
+    def __init__(self, primary: StructuredExtractor, fallback: Callable[[], StructuredExtractor]) -> None:
+        self._active = primary
+        self._fallback = fallback
+        self._fell_back = False
+        self._lock = threading.Lock()
+
+    @property
+    def model(self) -> str:
+        return extractor_model(self._active)
+
+    def _switch(self, failed: StructuredExtractor, exc: Exception) -> StructuredExtractor:
+        with self._lock:
+            if self._active is failed:
+                replacement = self._fallback()
+                if extractor_model(replacement) == extractor_model(failed):
+                    raise exc
+                logger.warning(
+                    "corporate memory: the default model %r is not reachable on this instance (%s); using %r "
+                    "for this run. Enable %s with the provider, or set corporate_memory_v2.model in "
+                    "/admin/server-config.",
+                    extractor_model(failed),
+                    type(exc).__name__,
+                    extractor_model(replacement),
+                    MEMORY_DEFAULT_MODEL,
+                )
+                self._active = replacement
+                self._fell_back = True
+            return self._active
+
+    def extract_json(self, *args: Any, **kwargs: Any) -> dict:
+        current = self._active
+        if self._fell_back:
+            return current.extract_json(*args, **kwargs)
+        started = time.monotonic()
+        try:
+            return current.extract_json(*args, **kwargs)
+        except (LLMModelNotFoundError, LLMAuthError) as exc:
+            if not default_model_unreachable(exc):
+                raise
+            replacement = self._switch(current, exc)
+            return replacement.extract_json(*args, **_remaining_budget(kwargs, time.monotonic() - started))
+
+
+def _remaining_budget(kwargs: dict[str, Any], elapsed: float) -> dict[str, Any]:
+    timeout_s = kwargs.get("timeout_s")
+    if timeout_s is None:
+        return kwargs
+    remaining = timeout_s - elapsed
+    if remaining <= 0:
+        raise LLMTimeoutError("the call budget ran out before the fallback model could be tried")
+    return {**kwargs, "timeout_s": remaining}

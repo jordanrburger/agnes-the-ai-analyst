@@ -31,7 +31,6 @@ beforeEach(() => {
   seen = []
   events = []
   for (const [name, fn] of listeners) document.addEventListener(name, fn)
-  vi.stubGlobal('appToast', () => undefined)
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const { pathname } = new URL(req.url)

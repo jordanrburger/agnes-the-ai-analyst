@@ -349,23 +349,22 @@ def test_a_deadline_pauses_and_the_next_tick_resumes_without_rerunning_attempts(
     from src.corporate_memory import check_runner
     from src.corporate_memory.check_runner import ATTEMPT_MARGIN_S, ATTEMPT_TIMEOUT_S
 
-    real = time.monotonic
-    skew = {"seconds": 0.0}
-    monkeypatch.setattr(check_runner, "time", SimpleNamespace(monotonic=lambda: real() + skew["seconds"]))
+    clock = {"now": 0.0}
+    monkeypatch.setattr(check_runner, "time", SimpleNamespace(monotonic=lambda: clock["now"]))
 
     def advance(call, session_id):
-        skew["seconds"] += 60
+        clock["now"] += 60
 
     proposal, _ = _update_proposal(world)
     executor = _executor(on_call=advance)
-    first = _run(executor, deadline=real() + ATTEMPT_TIMEOUT_S + ATTEMPT_MARGIN_S + 0.5)
+    first = _run(executor, deadline=ATTEMPT_TIMEOUT_S + ATTEMPT_MARGIN_S + 30)
     assert first["paused"] == 1 and first["finished"] == 0
     assert executor.calls == 1
     running = _latest(proposal["id"])
     assert running["status"] == "running" and running["leased_by"] is None
     assert _status(proposal["id"]) == "evaluating"
 
-    second = _run(executor, deadline=real() + skew["seconds"] + 3600)
+    second = _run(executor, deadline=clock["now"] + 3600)
     assert second["resumed"] == 1 and second["finished"] == 1
     assert executor.calls == PLANNED_ONE_CHECK
     attempts = _attempts(running["id"])
@@ -507,7 +506,7 @@ def test_a_check_job_while_a_run_holds_the_lock_is_skipped(world, monkeypatch):
     monkeypatch.setattr(job, "get_memory_config", lambda: world.config)
     monkeypatch.setattr(job, "_chat_runtime", lambda: (object(), object()))
     monkeypatch.setattr(job, "_catalog", lambda: None)
-    monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda model: DraftingExtractor())
+    monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda: DraftingExtractor())
     proposal = _create_proposal("BENCH-NEW waiting.")
     with memory_checks_repo().exclusive(CHECK_RUN_LOCK) as held:
         assert held is True
@@ -961,7 +960,7 @@ def test_resolve_conflict_losers_are_never_regression_checks(world):
 def test_a_group_proposal_ends_unverified_without_spending(world):
     from src.repositories import memory_checks_repo
 
-    proposal, _ = _update_proposal(world, audience="group:Finance")
+    proposal, _ = _update_proposal(world, audience="group:g_finance")
     executor = _executor()
     extractor = DraftingExtractor()
     _run(executor, extractor=extractor)

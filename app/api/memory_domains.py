@@ -23,7 +23,9 @@ from pydantic import BaseModel, field_validator
 from app.api.data_packages import _validate_color
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.auth.read_scope import get_read_scope
 from src.repositories import audit_repo, memory_domains_repo
+from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
 
@@ -177,6 +179,7 @@ async def get_memory_domain(
     domain_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """Detail view including the active memory items in this domain."""
     from src.corporate_memory.domain_items import items_in_domain
@@ -188,7 +191,7 @@ async def get_memory_domain(
     out = _serialize(domain)
     out["items"] = [
         {"id": item["id"], "title": item.get("title"), "status": item.get("status"), "revision": item.get("revision")}
-        for item in items_in_domain(domain_id)
+        for item in items_in_domain(domain_id, scope=scope)
     ]
     return out
 

@@ -68,6 +68,7 @@ function MetricCatalogRoute() {
     if (term === (search.q ?? '')) return
     const timer = window.setTimeout(() => {
       void navigate({
+        resetScroll: false,
         search: (prev) => ({ ...prev, q: term.trim() === '' ? undefined : term.trim() }),
         replace: true,
       })
@@ -82,7 +83,7 @@ function MetricCatalogRoute() {
   })
 
   const change = (patch: CatalogSearch) => {
-    void navigate({ search: (prev) => ({ ...prev, ...patch }) })
+    void navigate({ resetScroll: false, search: (prev) => ({ ...prev, ...patch }) })
   }
 
   const governance = list.data?.governance !== false

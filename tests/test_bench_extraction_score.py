@@ -6,7 +6,7 @@ import pytest
 from scripts.bench_extraction.arms.base import ArmResult, merge
 from scripts.bench_extraction.corpus import load_corpus
 from scripts.bench_extraction.errors import BenchError
-from scripts.bench_extraction.score import Scoreboard, _entities, _trap_merges, score
+from scripts.bench_extraction.score import _entities, _trap_merges, score
 
 _ROOT = Path(__file__).resolve().parents[1] / "tests/fixtures/eval/planted_corpus_small"
 
@@ -212,7 +212,3 @@ def test_score_raises_a_clean_error_on_a_gold_file_missing_a_required_bucket():
     missing_nodes = {"edges": truth["edges"]}
     with pytest.raises(BenchError, match="nodes"):
         score(result, missing_nodes, docs)
-
-
-def test_scoreboard_skipped_field_defaults_false():
-    assert Scoreboard().skipped is False

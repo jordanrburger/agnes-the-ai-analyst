@@ -150,7 +150,11 @@ function DocumentationRoute() {
   const submit = () => {
     const normalized = normalizeQuery(term)
     setSubmitted(normalized)
-    void navigate({ search: normalized ? { q: normalized } : {}, replace: true })
+    void navigate({
+      resetScroll: false,
+      search: normalized ? { q: normalized } : {},
+      replace: true,
+    })
   }
 
   return (

@@ -6,7 +6,7 @@ import uuid
 import pytest
 import sqlalchemy as sa
 
-pytestmark = pytest.mark.pg
+pytestmark = [pytest.mark.pg, pytest.mark.pg_only]
 
 NOTE_TEXT = "Our fiscal year starts in July."
 

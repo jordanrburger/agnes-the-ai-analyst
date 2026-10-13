@@ -79,6 +79,7 @@ def _node(script: str) -> dict:
         "let _sessionEmptyConfirmed = false;\n"
         "const _adoptSessionMemoryChoice = () => {};\n"
         "const _flushUserNoteDismissals = () => {};\n"
+        "const _clearTranscriptItems = () => {};\n"
         "let _agentsLoaded = Promise.resolve();\n"
         "let _agentByIdImpl = () => null;\n"
         "const _agentById = (...args) => _agentByIdImpl(...args);\n"
