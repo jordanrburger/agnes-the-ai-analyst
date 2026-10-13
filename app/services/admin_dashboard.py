@@ -241,9 +241,8 @@ def _refresh_setup_rail() -> None:
 
 def setup_rail_without_waiting() -> dict | None:
     value, at = _setup_rail_value, _setup_rail_at
-    if at == 0.0:
-        return resolve_setup_rail()
-    if time.monotonic() - at >= _SETUP_RAIL_TTL_SECONDS and _setup_rail_refreshing.acquire(blocking=False):
+    stale = at == 0.0 or time.monotonic() - at >= _SETUP_RAIL_TTL_SECONDS
+    if stale and _setup_rail_refreshing.acquire(blocking=False):
         threading.Thread(target=_refresh_setup_rail, name="setup-rail-refresh", daemon=True).start()
     return value
 

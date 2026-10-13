@@ -2133,7 +2133,7 @@ def _table_access_diagnoses(
         rows = repo.list_all()
         unreachable: list[dict] = []
     else:
-        by_id = {row["id"]: row for row in repo.list_all()}
+        by_id = {row["id"]: row for row in repo.list_all()} if accessible or include_unreachable else {}
         rows = [by_id[table_id] for table_id in accessible if table_id in by_id]
         reachable_ids = {row["id"] for row in rows}
         unreachable = [row for row in by_id.values() if row["id"] not in reachable_ids] if include_unreachable else []
