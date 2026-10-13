@@ -601,6 +601,7 @@
     </aside>
 
     <div id="chat-messages" class="cloud-chat-messages" aria-live="polite"></div>
+    <div data-agnes-island="transcript-items" hidden></div>
 
     <form id="chat-form" class="cloud-chat-form">
       {# Slash menu — GET /api/chat/skills backs it (server-normalized,
@@ -1255,4 +1256,5 @@
   {% endif %}
   {{ spa_island_tags('src/islands/deck-preview/main.tsx') }}
   {{ spa_island_tags('src/islands/decision-panel/main.tsx') }}
+  {{ spa_island_tags('src/islands/transcript-items/main.tsx') }}
 {% endblock %}

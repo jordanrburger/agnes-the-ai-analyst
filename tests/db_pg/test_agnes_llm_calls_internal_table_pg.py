@@ -31,6 +31,8 @@ from src.repositories import (
     user_groups_repo,
 )
 
+pytestmark = pytest.mark.pg_only
+
 LLM_CALLS_ID = "agnes_llm_calls"
 ANALYST_ID = "analyst1"
 OTHER_ID = "colleague1"

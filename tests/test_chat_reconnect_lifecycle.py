@@ -1559,8 +1559,10 @@ def _run_error_case(frame_literal: str, *, copy_stub: str | None = None) -> dict
         + "_pendingUndeliveredSubmits.set('this-submit', { chatId: 'c1', text: 'hello there', el: bubble });\n"
         + (
             "function _flushStreamingTail() {}\n"
+            + "const currentAssistantArticle = null;\n"
             + (copy_stub or "function chatErrorCopy(msg, kind) { return `copy:${kind}`; }\n")
             + "function chatErrorTone() { return 'warn'; }\n"
+            + "function chatErrorDetail() { return ''; }\n"
             "const statuses = [];\n"
             "function setStatus(text, tone) { statuses.push({ text, tone }); }\n"
             "function setTurnInFlight() {}\n"
@@ -1700,7 +1702,7 @@ def test_runner_not_ready_naming_the_submit_marks_it_not_sent():
     assert unnamed["pending"] == ["this-submit"]
     assert unnamed["unsent"] == []
     assert unnamed["screen"] == [{"text": "hello there", "unsent": False, "row": False, "id": None}]
-    assert len(unnamed["statuses"]) == 1
+    assert unnamed["statuses"] == []
 
 
 def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not_sent():

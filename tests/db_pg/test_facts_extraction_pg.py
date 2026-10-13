@@ -28,8 +28,6 @@ import pytest
 from src.sharepoint_access.scope import read_scope_for_user as _scope
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORPUS_A = "col_facts_a"
 CONNECTION_ID = "conn-facts-1"
@@ -41,16 +39,10 @@ CONNECTION_ID = "conn-facts-1"
 
 
 @pytest.fixture
-def pg_env(tmp_path, monkeypatch, pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
+def pg_env(tmp_path, monkeypatch, pg_engine_at_head):
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     import src.db_pg as db_pg
 
@@ -59,12 +51,12 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
 
     from tests.db_pg._parity_sweep_util import _seed_pg_system_groups
 
-    _seed_pg_system_groups(pg_engine)
+    _seed_pg_system_groups(pg_engine_at_head)
 
     from src.repositories import user_group_members_repo, users_repo
 
     users_repo().create(id="admin1", email="admin@test.com", name="Admin")
-    with pg_engine.connect() as conn:
+    with pg_engine_at_head.connect() as conn:
         admin_gid = conn.execute(sa.text("SELECT id FROM user_groups WHERE name = 'Admin'")).scalar()
     user_group_members_repo().add_member("admin1", admin_gid, source="system_seed")
 
@@ -74,7 +66,7 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
         "connectors.sharepoint.facts_extraction._ingest_identity",
         lambda: {"id": "admin1", "email": "admin@test.com"},
     )
-    return pg_engine
+    return pg_engine_at_head
 
 
 def _seed_collection(collection_id: str = CORPUS_A) -> None:
