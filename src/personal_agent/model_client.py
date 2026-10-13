@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import json
+import logging
 from typing import Any
 
 from src.llm_client_select import messages_client
 
-__all__ = ["call_messages", "messages_client"]
+__all__ = ["call_messages", "input_bound", "messages_client"]
+
+log = logging.getLogger(__name__)
 
 
 def call_messages(
@@ -46,3 +50,16 @@ def usage_of(response: Any) -> dict[str, int]:
         "cache_read_input_tokens": int(getattr(usage, "cache_read_input_tokens", 0) or 0),
         "cache_creation_input_tokens": int(getattr(usage, "cache_creation_input_tokens", 0) or 0),
     }
+
+
+def input_bound(
+    client: Any, *, model: str, system: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+) -> int:
+    try:
+        counted = client.messages.count_tokens(model=model, system=system, messages=messages, tools=tools)
+        tokens = int(counted.input_tokens)
+        if tokens > 0:
+            return tokens
+    except Exception:
+        log.warning("personal agent: token count unavailable, bounding by characters", exc_info=True)
+    return len(json.dumps({"system": system, "messages": messages, "tools": tools}, default=str))

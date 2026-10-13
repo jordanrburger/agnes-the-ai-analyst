@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from typing import Any
+from uuid import uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
@@ -179,7 +180,8 @@ class PersonalAgentBatchesPgRepository:
                     "INSERT INTO personal_agent_intents (id, batch_id, kind, semantic_key, payload, deps) "
                     "VALUES (:id, :batch, :kind, :key, CAST(:payload AS jsonb), CAST(:deps AS jsonb)) "
                     "ON CONFLICT (batch_id, kind, semantic_key) DO UPDATE "
-                    "SET payload = EXCLUDED.payload, deps = EXCLUDED.deps WHERE personal_agent_intents.state = 'staged'"
+                    "SET payload = EXCLUDED.payload, deps = EXCLUDED.deps, state = 'staged' "
+                    "WHERE personal_agent_intents.state IN ('staged', 'dropped')"
                 ),
                 {
                     "id": intent_id,
@@ -321,12 +323,19 @@ class PersonalAgentBatchesPgRepository:
         with self._engine.begin() as conn:
             self.advance_checkpoint(conn, user_id, position)
 
-    def wakes_since(self, user_id: str, since: datetime) -> int:
+    def record_wake_start(self, user_id: str, batch_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("INSERT INTO personal_agent_wake_starts (id, user_id, batch_id) VALUES (:id, :uid, :batch)"),
+                {"id": f"paw_{uuid4().hex}", "uid": user_id, "batch": batch_id},
+            )
+
+    def wake_starts_since(self, user_id: str, since: datetime) -> int:
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
                     sa.text(
-                        "SELECT COUNT(*) FROM personal_agent_batches WHERE user_id = :uid AND created_at >= :since"
+                        "SELECT COUNT(*) FROM personal_agent_wake_starts WHERE user_id = :uid AND started_at >= :since"
                     ),
                     {"uid": user_id, "since": since},
                 ).scalar_one()

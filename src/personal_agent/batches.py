@@ -215,13 +215,19 @@ def enqueue_wake(batch: dict[str, Any]) -> str | None:
     return job_id
 
 
+def _under_daily_cap(user_id: str, now: datetime) -> bool:
+    from src.repositories import personal_agent_batches_repo
+
+    started = personal_agent_batches_repo().wake_starts_since(user_id, day_start(now))
+    return started < int(setting("max_wakes_per_day"))
+
+
 def _wake_allowed(user_id: str, now: datetime) -> bool:
     from src.repositories import personal_agent_batches_repo
 
-    repo = personal_agent_batches_repo()
-    if repo.in_flight_count() >= int(setting("instance_concurrency")):
+    if personal_agent_batches_repo().in_flight_count() >= int(setting("instance_concurrency")):
         return False
-    return repo.wakes_since(user_id, day_start(now)) < int(setting("max_wakes_per_day"))
+    return _under_daily_cap(user_id, now)
 
 
 def _claim_for(user_id: str, checkpoint: int, now: datetime) -> bool:
@@ -277,6 +283,8 @@ def sweep(now: datetime | None = None) -> int:
     for batch in repo.deferred_ready(moment, SWEEP_BATCH_LIMIT):
         if live_reason(str(batch["user_id"])) is not None:
             continue
+        if not _under_daily_cap(str(batch["user_id"]), moment):
+            continue
         if repo.in_flight_count() >= int(setting("instance_concurrency")):
             break
         if repo.reopen(batch["id"]):
@@ -285,7 +293,7 @@ def sweep(now: datetime | None = None) -> int:
     bindings = personal_agents_repo()
     for user_id in bindings.list_active_user_ids():
         binding = bindings.get(user_id)
-        if binding is None:
+        if binding is None or live_reason(user_id) is not None:
             continue
         try:
             if _claim_for(user_id, int(binding["checkpoint_position"]), moment):

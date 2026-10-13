@@ -205,3 +205,14 @@ class PersonalAgentSpend(Base):
         CheckConstraint(_in("state", SPEND_STATES), name="ck_personal_agent_spend_state"),
         Index("ix_personal_agent_spend_user_period", "user_id", "period"),
     )
+
+
+class PersonalAgentWakeStart(Base):
+    __tablename__ = "personal_agent_wake_starts"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    batch_id: Mapped[str] = mapped_column(String, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=_NOW)
+
+    __table_args__ = (Index("ix_personal_agent_wake_starts_user_started", "user_id", "started_at"),)

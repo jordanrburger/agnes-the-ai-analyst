@@ -18,12 +18,16 @@ class OwnerReadError(Exception):
 
 def _live_owner(user_id: str) -> dict:
     from src.personal_agent.settings import feature_enabled
-    from src.repositories import personal_agents_repo, users_repo
+    from src.repositories import agents_repo, personal_agents_repo, users_repo
 
     if not feature_enabled():
         raise OwnerReadError("feature_off")
     binding = personal_agents_repo().get(user_id)
     if binding is None or binding["state"] != "active":
+        raise OwnerReadError("paused")
+    agent = agents_repo().get_by_id(str(binding["agent_id"]))
+    if agent is None or agent.get("deleted_at") is not None:
+        personal_agents_repo().set_state(user_id, "paused", "agent_deleted")
         raise OwnerReadError("paused")
     row = users_repo().get_by_id(user_id)
     if row is None or row.get("active") is False:
@@ -71,6 +75,14 @@ def deps_still_valid(user_id: str, deps: list[dict[str, Any]]) -> bool:
             if not _thread_visible(judged, artifact, level, thread):
                 return False
     return True
+
+
+def merge_deps(*groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    merged: dict[str, set[str]] = {}
+    for group in groups:
+        for dep in group:
+            merged.setdefault(str(dep["artifact_id"]), set()).update(str(t) for t in dep.get("thread_ids") or [])
+    return [{"artifact_id": aid, "thread_ids": sorted(tids)} for aid, tids in sorted(merged.items())]
 
 
 class OwnerReads:

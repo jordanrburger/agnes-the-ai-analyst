@@ -31,19 +31,33 @@ def _skip_all(repo: Any, outbox_id: str) -> None:
         repo.set_destination(outbox_id, destination, "skipped")
 
 
-def _send_inbox(row: dict[str, Any]) -> None:
+def _inbox_payload(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "personal_agent_message",
+        "title": INBOX_TITLE,
+        "body": row["text"],
+        "event_key": f"personal_agent:{row['id']}",
+        "url": row.get("url"),
+    }
+
+
+def _store_inbox(row: dict[str, Any]) -> bool:
+    from app.notifications import inbox_envelope
+    from src.repositories import notifications_inbox_repo
+
+    envelope = inbox_envelope(_inbox_payload(row))
+    if envelope is None:
+        raise ValueError("inbox envelope rejected")
+    return bool(notifications_inbox_repo().add(user_id=str(row["user_id"]), **envelope))
+
+
+def _announce(row: dict[str, Any]) -> None:
     from app.notifications import publish_notification
 
-    publish_notification(
-        str(row["user_id"]),
-        {
-            "kind": "personal_agent_message",
-            "title": INBOX_TITLE,
-            "body": row["text"],
-            "event_key": f"personal_agent:{row['id']}",
-            "url": row.get("url"),
-        },
-    )
+    try:
+        publish_notification(str(row["user_id"]), _inbox_payload(row), inbox=False)
+    except Exception:
+        log.warning("personal agent: live notification failed", exc_info=True)
 
 
 def _external(repo: Any, row: dict[str, Any], destination: str) -> None:
@@ -95,8 +109,15 @@ def deliver(outbox_id: str) -> dict[str, Any]:
         return {"dropped": "daily_limit"}
     if not repo.claim_destination(outbox_id, "inbox", "pending", "uncertain"):
         return {"skipped": "claimed"}
-    _send_inbox(row)
+    try:
+        fresh = _store_inbox(row)
+    except Exception:
+        log.warning("personal agent: inbox write failed, will retry", exc_info=True)
+        repo.set_destination(outbox_id, "inbox", "pending")
+        return {"deferred": "inbox_unavailable"}
     repo.set_destination(outbox_id, "inbox", "sent")
+    if fresh:
+        _announce(row)
     for destination in ("slack", "telegram"):
         _external(repo, row, destination)
     return {"delivered": outbox_id}

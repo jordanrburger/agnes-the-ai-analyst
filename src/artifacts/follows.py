@@ -237,9 +237,11 @@ def follow_manual(user_id: str, artifact_id: str, *, now: datetime | None = None
                 f"you already follow {max_per_user()} artifacts",
                 hint="unfollow one first",
             )
-        return follows.upsert(
+        followed = follows.upsert(
             conn, user_id=user_id, artifact_id=artifact_id, source="manual", expires_at=None, now=moment
         )
+    _enqueue_provision([user_id])
+    return followed
 
 
 def unfollow(user_id: str, artifact_id: str, *, create: bool = False, now: datetime | None = None) -> bool:

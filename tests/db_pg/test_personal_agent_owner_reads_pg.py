@@ -96,7 +96,7 @@ def test_owner_reads_respect_revoked_access_and_hidden_threads(env, pg_engine):
         conn.execute(sa.text("UPDATE artifacts SET comments_visible = FALSE WHERE id = :id"), {"id": pub["id"]})
     visible = reads.comments(pub["id"])
     assert [row["thread_id"] for row in visible] == [mine["id"]]
-    assert deps_still_valid(PERSON, reads.deps_for(pub["id"]))
+    assert not deps_still_valid(PERSON, reads.deps_for(pub["id"]))
 
     _narrow(pg_engine, pub["id"])
     for call in (reads.get, reads.read, reads.versions, reads.comments):

@@ -11,13 +11,12 @@ from uuid import uuid4
 from src.personal_agent import prompt as wake_prompt
 from src.personal_agent import spend
 from src.personal_agent.batches import Deferral, RunSummary, finalize, live_reason, next_period_start
-from src.personal_agent.model_client import call_messages, messages_client, usage_of
-from src.personal_agent.owner_reads import OwnerReadError, OwnerReads, deps_still_valid
+from src.personal_agent.model_client import call_messages, input_bound, messages_client, usage_of
+from src.personal_agent.owner_reads import OwnerReadError, OwnerReads, deps_still_valid, merge_deps
 from src.personal_agent.settings import setting
 
 log = logging.getLogger(__name__)
 
-CHARS_PER_TOKEN = 3
 TOOL_RESULT_MAX_CHARS = 12000
 MESSAGE_MAX_CHARS = 600
 NOTE_MAX_CHARS = 800
@@ -39,6 +38,7 @@ class _Context:
     token: str
     reads: OwnerReads
     events: dict[str, dict[str, Any]]
+    context_deps: list[dict[str, Any]]
     tool_calls: int = 0
     staged: int = 0
     stop: Deferral | None = None
@@ -74,7 +74,7 @@ def _stage(ctx: _Context, kind: str, key: str, payload: dict[str, Any], artifact
         kind=kind,
         semantic_key=key,
         payload=payload,
-        deps=ctx.reads.deps_for(artifact_id),
+        deps=merge_deps(ctx.reads.deps_for(artifact_id), ctx.context_deps),
     )
     if not staged:
         raise OwnerReadError("claim_lost")
@@ -178,14 +178,20 @@ def _load_events(user_id: str, batch: dict[str, Any]) -> list[dict[str, Any]]:
     return [event for event in feed["events"] if int(event["position"]) in members]
 
 
-def _prompt_notes(user_id: str) -> list[str]:
+def _prompt_notes(user_id: str) -> tuple[list[str], list[dict[str, Any]]]:
     from src.repositories import personal_agent_batches_repo
 
-    kept = []
+    texts: list[str] = []
+    deps: list[dict[str, Any]] = []
     for note in personal_agent_batches_repo().recent_notes(user_id, NOTES_IN_PROMPT):
         if deps_still_valid(user_id, note["deps"]):
-            kept.append(str(note["text"]))
-    return kept
+            texts.append(str(note["text"]))
+            deps = merge_deps(deps, note["deps"])
+    return texts, deps
+
+
+def _event_deps(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return merge_deps([{"artifact_id": str(event["artifact_id"]), "thread_ids": []} for event in events])
 
 
 def _prompt_rules(user_id: str) -> list[str]:
@@ -233,10 +239,6 @@ def _unusable(agent: dict[str, Any] | None, model: str) -> str | None:
     return check_model_value(model, agent, None)
 
 
-def _estimate_tokens(system: str, messages: list[dict[str, Any]]) -> int:
-    return (len(system) + len(json.dumps(messages, default=str))) // CHARS_PER_TOKEN + 1
-
-
 def _model_loop(
     ctx: _Context,
     *,
@@ -265,13 +267,21 @@ def _model_loop(
         if not batches.still_holds(ctx.batch_id, ctx.token):
             return _Stop(Deferral("claim_lost"))
         remaining = deadline - time.monotonic()
-        if remaining <= 1 or _estimate_tokens(system, messages) > max_in:
+        if remaining <= 1:
             return _Stop(None)
-        attempt = spend.reserve(ctx.user_id, ctx.batch_id, model, max_in, max_out)
+        try:
+            client, wire_model = messages_client(model, timeout=remaining)
+            bound = input_bound(client, model=wire_model, system=system, messages=messages, tools=wake_prompt.TOOLS)
+        except Exception:
+            log.warning("personal agent: model client unavailable", exc_info=True)
+            summary.error = "model_error"
+            return _Stop(Deferral("model_error", datetime.now(UTC) + timedelta(minutes=10)))
+        if bound > max_in:
+            return _Stop(None)
+        attempt = spend.reserve(ctx.user_id, ctx.batch_id, model, bound, max_out)
         if attempt is None:
             return _Stop(Deferral("budget", next_period_start(datetime.now(UTC))))
         try:
-            client, wire_model = messages_client(model, timeout=remaining)
             response = call_messages(
                 client,
                 model=wire_model,
@@ -334,6 +344,7 @@ def run_wake(payload: dict, claim: Any) -> dict:
     if batch is None or str(batch["user_id"]) != user_id:
         return {"skipped": "claim_lost"}
     token = claim.lease_token
+    batches.record_wake_start(user_id, batch_id)
     summary = RunSummary()
     binding = personal_agents_repo().get(user_id)
     members = [int(p) for p in batch["event_positions"]]
@@ -369,8 +380,9 @@ def run_wake(payload: dict, claim: Any) -> dict:
     todo = [event for event in feed_events if prior.get(int(event["position"]), "unfinished") == "unfinished"]
 
     system = wake_prompt.system_prompt(_prompt_rules(user_id))
-    notes = _prompt_notes(user_id)
-    budget_chars = int(setting("max_input_tokens")) * CHARS_PER_TOKEN // 2
+    notes, note_deps = _prompt_notes(user_id)
+    overhead = len(system) + len(json.dumps(wake_prompt.TOOLS)) + sum(len(note) + 4 for note in notes) + 500
+    budget_chars = int(setting("max_input_tokens")) - overhead
     fitted, overflow = _fit(todo, budget_chars)
     for event in overflow:
         uncovered[int(event["position"])] = "unfinished"
@@ -381,6 +393,7 @@ def run_wake(payload: dict, claim: Any) -> dict:
         token=token,
         reads=OwnerReads(user_id, batch_id),
         events={str(event["event_id"]): event for event in fitted},
+        context_deps=merge_deps(note_deps, _event_deps(fitted)),
     )
     if fitted:
         deadline = time.monotonic() + int(setting("wake_deadline_seconds"))

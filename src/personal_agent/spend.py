@@ -79,7 +79,7 @@ def mark_unknown(attempt_id: str) -> None:
     personal_agent_spend_repo().mark_unknown(attempt_id)
 
 
-def month_state(user_id: str) -> dict[str, Any]:
+def month_state(user_id: str, model: str | None = None) -> dict[str, Any]:
     from src.repositories import personal_agent_spend_repo
 
     repo = personal_agent_spend_repo()
@@ -97,7 +97,10 @@ def month_state(user_id: str) -> dict[str, Any]:
         "outstanding_usd": float(outstanding),
         "unknown_count": int(totals["unknown_count"]),
         "remaining_usd": float(remaining),
-        "exhausted": remaining <= 0,
+        "exhausted": remaining
+        < upper_bound_usd(
+            model or str(setting("model")), int(setting("max_input_tokens")), int(setting("max_output_tokens"))
+        ),
     }
 
 

@@ -162,3 +162,119 @@ def test_budget_exhausted_defers_to_next_period(world, pg_engine, monkeypatch):
     first_of_next = datetime(now.year + (now.month == 12), now.month % 12 + 1, 1, tzinfo=UTC)
     assert (held["defer_reason"], held["retry_at"]) == ("budget", first_of_next)
     assert _checkpoint(pg_engine) == 0
+
+
+def test_restaging_a_dropped_intent_revives_it_but_final_stays(world, pg_engine):
+    from src.repositories import personal_agent_batches_repo
+
+    pub = make_artifact(world)
+    share_event(pg_engine, pub["id"])
+    batch = claim_batch()
+    repo = personal_agent_batches_repo()
+    taken = repo.take_over(batch["id"], "tok", "job_x")
+    assert taken is not None
+
+    def stage(text_value):
+        return repo.stage_intent(
+            batch["id"],
+            "tok",
+            intent_id=f"pai_{text_value}",
+            kind="note",
+            semantic_key="k",
+            payload={"text": text_value},
+            deps=[],
+        )
+
+    def state():
+        return rows(pg_engine, "SELECT state, payload FROM personal_agent_intents")[0]
+
+    assert stage("first")
+    with pg_engine.begin() as conn:
+        repo.set_intent_state(conn, ["pai_first"], "dropped")
+    assert stage("second")
+    assert (state()["state"], state()["payload"]["text"]) == ("staged", "second")
+
+    with pg_engine.begin() as conn:
+        repo.set_intent_state(conn, ["pai_first"], "final")
+    assert stage("third")
+    assert (state()["state"], state()["payload"]["text"]) == ("final", "second")
+
+
+def test_inbox_write_failure_keeps_delivery_pending_and_retry_is_idempotent(world, pg_engine, monkeypatch):
+    from app import notifications
+    from src.personal_agent import delivery
+    from src.repositories import notifications_inbox_repo
+
+    live = []
+    monkeypatch.setattr(notifications, "publish_notification", lambda user, payload, **kw: live.append(payload))
+    pub = make_artifact(world)
+    event_id = share_event(pg_engine, pub["id"])
+    batch = claim_batch()
+    install_client(
+        monkeypatch,
+        [
+            reply(tool("message_owner", "t1", artifact_id=pub["id"], event_ids=[event_id], text="Shared")),
+            reply(text("ok")),
+        ],
+    )
+    run(batch)
+    outbox = rows(pg_engine, "SELECT * FROM personal_agent_outbox")[0]
+
+    repo_type = type(notifications_inbox_repo())
+    real_add = repo_type.add
+
+    def broken(self, **kwargs):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(repo_type, "add", broken)
+    assert delivery.deliver(outbox["id"]) == {"deferred": "inbox_unavailable"}
+    assert rows(pg_engine, "SELECT inbox_state FROM personal_agent_outbox")[0]["inbox_state"] == "pending"
+    assert live == []
+
+    monkeypatch.setattr(repo_type, "add", real_add)
+    assert delivery.deliver(outbox["id"]) == {"delivered": outbox["id"]}
+    assert len(live) == 1
+    assert len(rows(pg_engine, "SELECT * FROM notifications WHERE kind = 'personal_agent_message'")) == 1
+
+
+def test_deferred_retries_count_against_the_daily_wake_cap(world, pg_engine, monkeypatch):
+    from src.personal_agent.batches import sweep
+
+    settings = setting_overrides(monkeypatch)
+    settings["max_wakes_per_day"] = 1
+    settings["max_model_calls"] = 1
+    pub = make_artifact(world)
+    share_event(pg_engine, pub["id"])
+    batch = claim_batch()
+    install_client(monkeypatch, [reply(tool("artifact_get", "t1", artifact_id=pub["id"]))])
+    assert run(batch)["state"] == "deferred"
+    assert len(rows(pg_engine, "SELECT * FROM personal_agent_wake_starts")) == 1
+
+    assert sweep(datetime.now(UTC) + timedelta(minutes=30)) == 0
+    assert rows(pg_engine, "SELECT state FROM personal_agent_batches")[0]["state"] == "deferred"
+
+
+def test_deleted_agent_profile_stops_wakes_and_deliveries(world, pg_engine, monkeypatch):
+    from src.personal_agent.batches import sweep
+    from src.personal_agent.delivery import deliver
+    from src.repositories import agents_repo, personal_agents_repo
+
+    pub = make_artifact(world)
+    event_id = share_event(pg_engine, pub["id"])
+    batch = claim_batch()
+    install_client(
+        monkeypatch,
+        [
+            reply(tool("message_owner", "t1", artifact_id=pub["id"], event_ids=[event_id], text="Shared")),
+            reply(text("ok")),
+        ],
+    )
+    run(batch)
+    outbox = rows(pg_engine, "SELECT * FROM personal_agent_outbox")[0]
+
+    agents_repo().soft_delete(personal_agents_repo().get(PERSON)["agent_id"])
+
+    assert deliver(outbox["id"]) == {"dropped": "paused"}
+    binding = personal_agents_repo().get(PERSON)
+    assert (binding["state"], binding["paused_reason"]) == ("paused", "agent_deleted")
+    assert sweep(datetime.now(UTC)) == 0

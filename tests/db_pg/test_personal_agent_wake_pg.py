@@ -12,9 +12,11 @@ from tests.db_pg._personal_agent_wake_util import (
     claim_batch,
     install_client,
     make_artifact,
+    narrow,
     reply,
     rows,
     run,
+    setting_overrides,
     share_event,
     text,
     tool,
@@ -110,3 +112,67 @@ def test_retry_after_crash_reuses_semantic_keys(world, pg_engine, monkeypatch):
     assert len(rows(pg_engine, "SELECT * FROM personal_agent_outbox")) == 1
     stale = run(batch, job="job_1", lease="lease_1")
     assert stale == {"skipped": "claim_lost"}
+
+
+def test_intents_carry_deps_of_prompted_notes_and_batch_events(world, pg_engine, monkeypatch):
+    from src.personal_agent.delivery import deliver
+
+    noted = make_artifact(world, "Noted")
+    shared = make_artifact(world, "Shared")
+    share_event(pg_engine, noted["id"])
+    first = claim_batch()
+    install_client(
+        monkeypatch, [reply(tool("note", "t1", artifact_id=noted["id"], text="Watch this")), reply(text("ok"))]
+    )
+    run(first)
+
+    event_id = share_event(pg_engine, shared["id"])
+    second = claim_batch()
+    messages = install_client(
+        monkeypatch,
+        [
+            reply(tool("message_owner", "t1", artifact_id=shared["id"], event_ids=[event_id], text="Shared")),
+            reply(text("ok")),
+        ],
+    )
+    run(second, job="job_2", lease="lease_2")
+
+    assert "Watch this" in messages.calls[0]["messages"][0]["content"]
+    message = rows(pg_engine, "SELECT deps FROM personal_agent_intents WHERE kind = 'message'")[0]
+    assert {dep["artifact_id"] for dep in message["deps"]} == {noted["id"], shared["id"]}
+
+    narrow(pg_engine, noted["id"])
+    outbox = rows(pg_engine, "SELECT id FROM personal_agent_outbox")[0]
+    assert deliver(outbox["id"]) == {"dropped": "access_changed"}
+
+
+def test_oversized_request_is_refused_before_any_reservation(world, pg_engine, monkeypatch):
+    settings = setting_overrides(monkeypatch)
+    settings["max_input_tokens"] = 1000
+    pub = make_artifact(world)
+    share_event(pg_engine, pub["id"])
+    batch = claim_batch()
+    messages = install_client(monkeypatch, [reply(text("unused"))])
+
+    result = run(batch)
+
+    assert messages.calls == []
+    assert rows(pg_engine, "SELECT * FROM personal_agent_spend") == []
+    assert result["state"] == "deferred"
+
+
+def test_counted_tokens_are_what_gets_reserved(world, pg_engine, monkeypatch):
+    from types import SimpleNamespace
+
+    pub = make_artifact(world)
+    share_event(pg_engine, pub["id"])
+    batch = claim_batch()
+    messages = install_client(monkeypatch, [reply(text("nothing matters"))])
+    messages.count_tokens = lambda **kwargs: SimpleNamespace(input_tokens=1234)
+
+    run(batch)
+
+    from src.personal_agent import spend
+
+    reserved = rows(pg_engine, "SELECT reserved_usd, model FROM personal_agent_spend")[0]
+    assert reserved["reserved_usd"] == spend.upper_bound_usd(reserved["model"], 1234, 1000)

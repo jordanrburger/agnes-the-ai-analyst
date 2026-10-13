@@ -67,3 +67,16 @@ def test_concurrent_reservations_never_exceed_cap(person, cap):
     bound = spend.upper_bound_usd(MODEL, 10000, 1000)
     assert len(granted) == 2
     assert bound * len(granted) <= Decimal(str(cap["usd"]))
+
+
+def test_budget_reported_exhausted_when_one_reservation_no_longer_fits(person, cap):
+    from src.personal_agent import spend
+
+    bound = spend.upper_bound_usd(MODEL, 10000, 1000)
+    cap["usd"] = float(bound) * 1.5
+    assert spend.month_state(person, MODEL)["exhausted"] is False
+
+    assert spend.reserve(person, "pab_3", MODEL, 10000, 1000) is not None
+    state = spend.month_state(person, MODEL)
+    assert state["remaining_usd"] > 0
+    assert state["exhausted"] is True

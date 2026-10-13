@@ -424,6 +424,18 @@ def test_manual_follow_of_expired_follow_respects_cap(env, pg_engine, monkeypatc
     assert raised.value.code == "follow_limit_reached"
 
 
+def test_manual_follow_enqueues_provisioning(env, pg_engine):
+    from src.artifacts.follows import follow_manual
+
+    pub = _artifact(env)
+    follow_manual(READER, pub["id"])
+
+    queued = (
+        pg_engine.connect().execute(sa.text("SELECT payload FROM jobs WHERE kind = 'personal-agent-provision'")).all()
+    )
+    assert [row[0]["user_id"] for row in queued] == [READER]
+
+
 def test_unfollow_cancels_earlier_recipient_events_but_not_later_ones(env, pg_engine):
     from app.api.sharing import add_artifact_user_grant
     from src.artifacts.follows import unfollow
