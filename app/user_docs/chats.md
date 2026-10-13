@@ -48,6 +48,16 @@ A few things on the new-chat page are worth knowing:
   skills list. That text is not captured either: click the message box, or
   press **Esc** and then **/**, before you type.
 
+### Following what {{ brand }} is doing
+
+While {{ brand }} works, a single line under its message says what it is
+doing right now, such as "Querying orders", with a timer once a step takes a
+while. When the answer is done, the line folds into a short summary such as
+"4 steps · 1 retried". Open it to see each step by name, the result of a
+query as a table, or what went wrong in plain words. If a step needed a
+connection you don't have yet, a line under the steps says which one and
+links to where you can connect it.
+
 ### Commands {{ brand }} will not run
 
 {{ brand }} runs shell commands in a sandbox with a built-in guard. Some
