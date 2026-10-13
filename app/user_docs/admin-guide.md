@@ -537,7 +537,8 @@ and `/api/admin/telemetry/identities`.
   and AI cost.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
-  {{ brand }}.
+  {{ brand }}. The User, Model and Tag filters have a search box: type
+  part of a name to narrow the list.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal
