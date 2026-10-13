@@ -65,6 +65,8 @@ class SpRest:
         target, site = urlsplit(url), urlsplit(self._web)
         return (
             target.scheme == "https"
+            and not target.username
+            and not target.password
             and (target.hostname or "").lower() == (site.hostname or "").lower()
             and target.port in (None, 443)
             and target.path.lower().startswith(f"{site.path.rstrip('/')}/_api/".lower())

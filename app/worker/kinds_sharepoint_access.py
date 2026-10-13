@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
+from collections.abc import Coroutine
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from app.worker.registry import Deferred
 from src.sharepoint_access.store_types import LeaseLost
@@ -13,7 +16,8 @@ WALK_KIND = "sp-acl-walk"
 MEMBERSHIP_KIND = "sp-membership-refresh"
 MEMBERSHIP_PART_KIND = "sp-membership-part"
 WALK_SLOT = "sp-acl-walk-slot"
-WALK_SLOT_TTL_S = 60 * 60
+WALK_SLOT_TTL_S = 120
+SLOT_HEARTBEAT_S = 30.0
 NEXT_SLICE = timedelta(seconds=5)
 WAIT_FOR_SLOT = timedelta(seconds=60)
 CHAIN_INTERVAL = timedelta(minutes=15)
@@ -25,6 +29,23 @@ def walk_idempotency_key(connection_id: str, drive_id: str) -> str:
 
 def membership_idempotency_key(connection_id: str) -> str:
     return f"{MEMBERSHIP_KIND}:{connection_id}"
+
+
+class SlotLost(RuntimeError):
+    pass
+
+
+async def _hold_slot_while(backend: Any, holder: str, work: Coroutine[Any, Any, Any]) -> Any:
+    task = asyncio.ensure_future(work)
+    while True:
+        done, _ = await asyncio.wait({task}, timeout=SLOT_HEARTBEAT_S)
+        if done:
+            return task.result()
+        if not backend.lease_renew(WALK_SLOT, holder, ttl_s=WALK_SLOT_TTL_S):
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            raise SlotLost(f"walk slot moved away from {holder}")
 
 
 def run_sp_acl_walk(payload: dict) -> dict | Deferred:
@@ -41,7 +62,10 @@ def run_sp_acl_walk(payload: dict) -> dict | Deferred:
     if not held:
         return Deferred(run_after=datetime.now(UTC) + WAIT_FOR_SLOT)
     try:
-        outcome = asyncio.run(run_walk_slice(connection_id, drive_id))
+        outcome = asyncio.run(_hold_slot_while(backend, holder, run_walk_slice(connection_id, drive_id)))
+    except SlotLost:
+        logger.warning("sharepoint walk of drive %s lost the walk slot mid-slice; resuming later", drive_id)
+        return Deferred(run_after=datetime.now(UTC) + WAIT_FOR_SLOT)
     except LeaseLost as exc:
         backend.lease_release(WALK_SLOT, holder)
         return {"status": "lease_lost", "detail": str(exc)}

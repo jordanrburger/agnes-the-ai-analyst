@@ -375,3 +375,25 @@ def test_a_document_moved_to_another_collection_stays_bound(graph, pg_env):  # n
         "SELECT s.root_item_id, b.binding_state FROM sp_file_bindings b JOIN sp_acl_sets s ON s.id = b.acl_set_id "
         "WHERE b.corpus_file_id = 'f_unique'",
     ) == [("item-unique", "verified")]
+
+
+def test_a_slice_whose_walk_slot_moves_away_is_cancelled(monkeypatch):
+    from app.worker import kinds_sharepoint_access as kinds
+
+    class Backend:
+        def lease_renew(self, *_a, **_k) -> bool:
+            return False
+
+    cancelled = []
+
+    async def slow_slice():
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+
+    monkeypatch.setattr(kinds, "SLOT_HEARTBEAT_S", 0.01)
+    with pytest.raises(kinds.SlotLost):
+        asyncio.run(kinds._hold_slot_while(Backend(), "holder", slow_slice()))
+    assert cancelled == [True]
