@@ -194,6 +194,7 @@ class SpFileBinding(Base):
     site_id: Mapped[str] = mapped_column(String, nullable=False)
     drive_id: Mapped[str] = mapped_column(String, nullable=False)
     item_id: Mapped[str] = mapped_column(String, nullable=False)
+    corpus_id: Mapped[str] = mapped_column(String, nullable=False)
     acl_set_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("sp_acl_sets.id", ondelete="SET NULL"), nullable=True
     )
@@ -210,6 +211,13 @@ class SpFileBinding(Base):
             ondelete="CASCADE",
             name="fk_sp_file_bindings_drive",
         ),
+        ForeignKeyConstraint(
+            ["corpus_file_id", "corpus_id"],
+            ["corpus_files.id", "corpus_files.corpus_id"],
+            onupdate="CASCADE",
+            ondelete="CASCADE",
+            name="fk_sp_file_bindings_file_corpus",
+        ),
         _enum_check("binding_state", BINDING_STATES, "ck_sp_file_bindings_state"),
         Index(
             "ix_sp_file_bindings_verified_set",
@@ -218,6 +226,12 @@ class SpFileBinding(Base):
             postgresql_where=text("binding_state = 'verified'"),
         ),
         Index("ix_sp_file_bindings_item", "connection_id", "drive_id", "item_id"),
+        Index(
+            "ix_sp_file_bindings_corpus_set",
+            "corpus_id",
+            "acl_set_id",
+            postgresql_where=text("binding_state = 'verified'"),
+        ),
     )
 
 

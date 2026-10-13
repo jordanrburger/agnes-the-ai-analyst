@@ -445,9 +445,17 @@ class SharePointAclPgRepository:
         binding_version: int,
         now: datetime,
     ) -> int:
+        bound = [b for b in result.bindings if b.root_item_id in ids]
+        corpus_of = dict(
+            conn.execute(
+                sa.text("SELECT id, corpus_id FROM corpus_files WHERE id = ANY(:ids) FOR KEY SHARE"),
+                {"ids": sorted({b.corpus_file_id for b in bound})},
+            ).all()
+        )
         rows = [
             {
                 "corpus_file_id": b.corpus_file_id,
+                "corpus_id": corpus_of.get(b.corpus_file_id),
                 "connection_id": connection_id,
                 "site_id": result.site_id,
                 "drive_id": drive_id,
@@ -457,8 +465,7 @@ class SharePointAclPgRepository:
                 "binding_version": binding_version,
                 "bound_at": now,
             }
-            for b in result.bindings
-            if b.root_item_id in ids
+            for b in bound
         ]
         if not rows:
             return 0
@@ -468,6 +475,7 @@ class SharePointAclPgRepository:
             set_={
                 col: stmt.excluded[col]
                 for col in (
+                    "corpus_id",
                     "connection_id",
                     "site_id",
                     "drive_id",
