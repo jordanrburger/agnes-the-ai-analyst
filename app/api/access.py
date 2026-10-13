@@ -2133,13 +2133,10 @@ def _table_access_diagnoses(
         rows = repo.list_all()
         unreachable: list[dict] = []
     else:
-        rows = []
-        for table_id in accessible:
-            row = repo.get(table_id)
-            if row:
-                rows.append(row)
+        by_id = {row["id"]: row for row in repo.list_all()}
+        rows = [by_id[table_id] for table_id in accessible if table_id in by_id]
         reachable_ids = {row["id"] for row in rows}
-        unreachable = [row for row in repo.list_all() if row["id"] not in reachable_ids] if include_unreachable else []
+        unreachable = [row for row in by_id.values() if row["id"] not in reachable_ids] if include_unreachable else []
 
     out = [
         TableAccessDiagnosis(table_id=row["id"], policy=TablePolicyDiagnosis(**_table_policy_diagnosis(row, principal)))
@@ -2530,7 +2527,7 @@ me_router = APIRouter(prefix="/api/me", tags=["me"])
     "/effective-access",
     response_model=EffectiveAccessResponse,
 )
-async def my_effective_access(
+def my_effective_access(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
     scope: ReadScope = Depends(get_read_scope),
