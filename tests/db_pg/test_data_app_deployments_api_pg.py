@@ -147,6 +147,32 @@ class TestRecording:
         assert detail.status_code == 200, detail.text
         assert detail.json()["log_tail"] == "booting\nlistening on 8000\n"
 
+    def test_a_timed_out_deploy_is_not_recorded_as_succeeded(self, env):
+        _write_data_apps_config(env["data_dir"], deploy_wait_seconds=0)
+        env["runner"].status = lambda slug: {"container": "running", "ready": False}
+        _commit(env["slug"], env["data_dir"], "one")
+        resp = _deploy(env)
+        assert resp.status_code == 202
+        rows = _list(env).json()["deployments"]
+        assert len(rows) == 1
+        assert rows[0]["state"] == "deploying"
+        assert rows[0]["finished_at"] is None
+
+    def test_the_readiness_poll_finalizes_a_deploy_that_catches_up(self, env):
+        _write_data_apps_config(env["data_dir"], deploy_wait_seconds=0)
+        env["runner"].status = lambda slug: {"container": "running", "ready": False}
+        _commit(env["slug"], env["data_dir"], "one")
+        assert _deploy(env).status_code == 202
+
+        env["runner"].status = lambda slug: {"container": "running", "ready": True}
+        r = env["client"].get(f"/api/data-apps/{env['slug']}/readiness", headers=_auth(env["owner_token"]))
+        assert r.json() == {"state": "running", "ready": True}
+
+        rows = _list(env).json()["deployments"]
+        assert len(rows) == 1
+        assert rows[0]["state"] == "succeeded"
+        assert rows[0]["finished_at"] is not None
+
     def test_a_second_deploy_supersedes_the_first_and_lists_newest_first(self, env):
         first, second = _two_deploys(env)
         rows = _list(env).json()["deployments"]
