@@ -44,7 +44,7 @@ class TestItSaysWhoIsResponsible:
             "You only ever see what you're granted",
             "Query results stay local",
             "Session transcripts are collected",
-            "You can go off the record",
+            "You can keep a session private",
         ):
             assert claim in body, f"missing guarantee: {claim!r}"
 

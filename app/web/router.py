@@ -1928,6 +1928,13 @@ def how_it_works_page(
     ]
 
     from app.web.agent_registry import connect_agents
+    from src.repositories import RequiresPostgresBackend, client_sessions_repo
+
+    try:
+        client_sessions_repo()
+        session_telemetry_available = True
+    except RequiresPostgresBackend:
+        session_telemetry_available = False
 
     server_url = str(request.base_url).rstrip("/")
     ctx = _build_context(
@@ -1940,6 +1947,7 @@ def how_it_works_page(
         skills=skills,
         server_url=server_url,
         connect_agents=connect_agents(),
+        session_telemetry_available=session_telemetry_available,
     )
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 

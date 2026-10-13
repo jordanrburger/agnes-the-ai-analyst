@@ -521,6 +521,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 .hiw-priv-row strong { color: var(--ds-text-primary); }
 .hiw-priv-mark { font-weight: 800; color: var(--ds-agnes); }
 .hiw-priv-mark.is-flow { color: var(--ds-accent-warn-ink, var(--ds-text-secondary)); }
+.aic-sub-desc + .hiw-surfaces { margin-top: 12px; }
 
 /* ── Keep going ──────────────────────────────────────────────────── */
 .hiw-next { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -1229,15 +1230,12 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
        hand a connector directory. The two share these four guarantees on
        purpose; edit them here and edit `privacy.html` too. #}
     <section class="hiw-sec" id="privacy">
-      {# Collapsed by default — see `.hiw-fold`. The lede IS the answer for most
-         readers; the four rows are for the one who needs to be precise about
-         what does and doesn't travel. #}
       <details class="hiw-fold">
         <summary>
           <div>
             <p class="aic-eyebrow">Trust</p>
             <h2>Where your data goes</h2>
-            <p class="hiw-lede">The short version: {{ instance_brand }} is self-hosted by your own company. Your rows do not leave your infrastructure to reach a vendor. Open for the four guarantees in full.</p>
+            <p class="hiw-lede">The short version: {{ instance_brand }} is self-hosted by your own company. Your rows do not leave your infrastructure to reach a vendor. Your AI sessions do reach {{ instance_brand_short }} &mdash; open for how they get here, who can read them and how to keep one private.</p>
           </div>
           <span class="aic-chev">{{ ico.icon('chevron', 20) }}</span>
         </summary>
@@ -1249,16 +1247,71 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
         </div>
         <div class="hiw-priv-row">
           <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
-          <div><strong>Query results stay local.</strong> With the CLI, data packages sync to your machine and analysis runs there.</div>
+          <div><strong>Query results stay local.</strong> With the CLI, data packages sync to your machine and analysis runs there. Raw data rows you query locally do not travel.</div>
+        </div>
+      </div>
+
+      <p class="aic-substep">How your AI sessions reach {{ instance_brand_short }}</p>
+      <p class="aic-sub-desc">{% if session_telemetry_available %}A Claude Code or Codex session can arrive in two independent ways. Both can be on at the same time; a session that arrives both ways is merged into one.{% else %}A Claude Code or Codex session you run in your workspace folder is uploaded when it ends.{% endif %} Your team uses the sessions to spot failure patterns and close knowledge gaps.</p>
+      <div class="hiw-surfaces">
+        <div class="hiw-surface">
+          <p class="hiw-surface-ey">Always on &middot; your workspace folder</p>
+          <h3>Upload after the session</h3>
+          <p>When a session in the folder you set up with <span class="aic-code">agnes init</span> ends, its full transcript is uploaded in the background. It does not slow you down, and a failed upload is retried after your next session there. A session you continue later is uploaded again. {{ instance_brand_short }} access tokens are removed first; other passwords and keys are not, so never paste them into a session. Nothing is uploaded this way from other folders.</p>
+        </div>
+        {% if session_telemetry_available %}
+        <div class="hiw-surface">
+          <p class="hiw-surface-ey">Only when turned on &middot; any folder</p>
+          <h3>Live telemetry</h3>
+          <p>Your organization can turn it on for your computer centrally, or you can run <span class="aic-code">agnes telemetry enable</span>. The session is then sent while it runs, from any folder. Turned on with <span class="aic-code">agnes telemetry enable</span>, it carries everything: your prompts, the answers, tool calls with their content, and token counts. Turned on centrally, your organization decides whether it carries content or only usage numbers.</p>
+          <a href="/documentation/session-telemetry">How live telemetry works &rarr;</a>
+        </div>
+        {% endif %}
+      </div>
+      <div class="aic-callout">{{ ico.icon('bulb', 16) }}<span>This covers Claude Code and Codex on your own computer, including the Code tab of the Claude desktop app. Sessions in Claude Code on the web, Codex cloud and Claude Cowork do not reach {{ instance_brand_short }}.</span></div>
+
+      <p class="aic-substep">Who can read them</p>
+      <div class="aic-card">
+        <div class="hiw-priv-row">
+          <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
+          <div><strong>You,</strong> in your <a href="/me/activity">Activity center</a>{% if session_telemetry_available %} &mdash; with live telemetry while the session runs, with upload only after it ends{% endif %}.</div>
         </div>
         <div class="hiw-priv-row">
           <span class="hiw-priv-mark is-flow" aria-hidden="true">&rarr;</span>
-          <div><strong>Session transcripts are collected.</strong> Prompts, tool calls and tool responses flow back to the catalog so your team can spot failure patterns and close knowledge gaps. Raw data rows you query locally do not travel.</div>
+          <div><strong>The administrators of this instance,</strong> in their session overviews.</div>
         </div>
         <div class="hiw-priv-row">
           <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
-          <div><strong>You can go off the record.</strong> Run <span class="aic-code">/agnes-private</span> in Claude Code to disable telemetry for that session &mdash; nothing from it reaches the catalog.</div>
+          <div><strong>How long they are kept</strong> is set by your administrators.{% if session_telemetry_available %} The raw copy of live telemetry, kept as a technical backup, is deleted after 7 days.{% endif %}</div>
         </div>
+      </div>
+
+      <p class="aic-substep">Keeping a session private</p>
+      <div class="aic-card">
+        <div class="hiw-priv-row">
+          <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
+          <div><strong>Mark it inside the session, ideally at the start.</strong> In Claude Code type <span class="aic-code">/agnes-private</span>; in Codex ask it to run <span class="aic-code">agnes mark-private</span>. Work in your workspace folder. The session is then not uploaded, and a copy already uploaded is deleted together with what was derived from it. The mark cannot be undone.</div>
+        </div>
+        {% if session_telemetry_available %}
+        <div class="hiw-priv-row">
+          <span class="hiw-priv-mark is-flow" aria-hidden="true">&rarr;</span>
+          <div><strong>It does not stop live telemetry.</strong> What live telemetry sent, and keeps sending, stays on the server. To keep a session out of {{ instance_brand_short }} completely, turn live telemetry off before you start it.</div>
+        </div>
+        {% endif %}
+      </div>
+
+      <p class="aic-substep">Turning it off</p>
+      <div class="aic-card">
+        <div class="hiw-priv-row">
+          <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
+          <div><strong>Upload after the session:</strong> in your workspace folder, set <span class="aic-code">"session_content_export": false</span> in <span class="aic-code">.claude/agnes/content-export.json</span>.</div>
+        </div>
+        {% if session_telemetry_available %}
+        <div class="hiw-priv-row">
+          <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
+          <div><strong>Live telemetry:</strong> <span class="aic-code">agnes telemetry disable</span>. If your organization turned it on centrally, they decide.</div>
+        </div>
+        {% endif %}
       </div>
         </div>
       </details>
@@ -1304,7 +1357,7 @@ FROM agnes_sessions GROUP BY 1"</pre>
       <div class="aic-card">
         <div class="hiw-priv-row">
           <span class="hiw-priv-mark is-flow" aria-hidden="true">&rarr;</span>
-          <div><strong>Counts, never content.</strong> These tables are filtered to your own rows by construction &mdash; the same query in an admin&rsquo;s hands reports the whole instance &mdash; and they carry token counts and metadata only. Transcripts stay admin-side, and <span class="aic-code">/agnes-private</span> sessions never enter the ledger at all.</div>
+          <div><strong>Counts, never content.</strong> These tables are filtered to your own rows by construction &mdash; the same query in an admin&rsquo;s hands reports the whole instance &mdash; and they carry token counts and metadata only. Transcripts stay admin-side, and a session you mark with <span class="aic-code">/agnes-private</span> before it is uploaded never enters the ledger{% if session_telemetry_available %} unless live telemetry already sent it{% endif %}.</div>
         </div>
       </div>
         </div>
