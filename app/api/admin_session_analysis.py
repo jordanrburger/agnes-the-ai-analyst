@@ -33,9 +33,10 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.instance_config import (
@@ -76,6 +77,265 @@ from src.session_analysis.record import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/admin/session-analysis", tags=["admin-session-analysis"])
+
+
+class DailyTrendRow(BaseModel):
+    day: str | None
+    total: int
+    succeeded: int
+
+
+class CategoryRow(BaseModel):
+    task_category: str | None
+    total: int
+    succeeded: int
+    tokens: int
+    cost: float
+    tool_errors: int
+
+
+class FailureTypeRow(BaseModel):
+    failure_type: str | None
+    total: int
+
+
+class SentimentRow(BaseModel):
+    user_sentiment: str | None
+    total: int
+
+
+class SourceRow(BaseModel):
+    source: str | None
+    total: int
+    succeeded: int
+
+
+class SessionAnalysisSummary(BaseModel):
+    enabled: bool
+    days: int
+    by_day: list[DailyTrendRow]
+    total: int
+    succeeded: int
+    technical_failures: int
+    behavioral_failures: int
+    by_category: list[CategoryRow]
+    by_failure_type: list[FailureTypeRow]
+    by_sentiment: list[SentimentRow]
+    by_source: list[SourceRow]
+
+
+FacetFlag = Literal["low_confidence", "contradiction", "uncategorised", "unlabelled"]
+
+
+class FacetRow(BaseModel):
+    source: str
+    thread_id: str
+    conversation_start: datetime | None = None
+    conversation_end: datetime | None = None
+    extracted_at: datetime | None = None
+    model: str | None = None
+    prompt_version: int | None = None
+    conversation_language: str | None = None
+    contains_code: bool = False
+    tools_used: list[str] | None = None
+    tool_count_by_name: dict[str, int] | None = None
+    knowledge_signals: list[Any] | None = None
+    tool_error_count: int = 0
+    last_message_role: str | None = None
+    assistant_responded_after_last_tool: bool = True
+    final_assistant_message_complete: bool = True
+    is_very_short_conversation: bool = False
+    is_very_long_conversation: bool = False
+    abandonment_risk_score: float = 0.0
+    task_summary: str | None = None
+    task_label: str | None = None
+    task_category: str | None = None
+    outcome_type: str | None = None
+    improvement_suggestion: str | None = None
+    conversation_completed: bool = False
+    user_acknowledgment: bool = False
+    follow_up_question: bool = False
+    task_completed: bool = False
+    estimated_satisfaction: int | None = None
+    user_sentiment: str | None = None
+    task_success_confidence: float | None = None
+    explicit_feedback: str | None = None
+    llm_failure_type: str | None = None
+    llm_failure_detail: str | None = None
+    feedback_seen_at: datetime | None = None
+    task_succeeded: bool = False
+    failure_type: str | None = None
+    failure_detail: str | None = None
+    failure_category: str | None = None
+    is_technical_failure: bool = False
+    success_signal_source: str | None = None
+    turn_count: int | None = None
+    message_count: int | None = None
+    tool_call_count: int | None = None
+    total_tokens: int | None = None
+    total_cost: float | None = None
+    flags: list[FacetFlag] = []
+
+
+class FacetPage(BaseModel):
+    rows: list[FacetRow]
+    total: int
+    limit: int
+    offset: int
+
+
+class SessionAnalysisAudit(BaseModel):
+    enabled: bool
+    days: int
+    total: int
+    low_confidence: int
+    contradictions: int
+    uncategorised: int
+    unlabelled: int
+    verdict_only: int
+    flagged: int
+    low_confidence_below: float
+
+
+class ToolUsageRow(BaseModel):
+    tool: str | None
+    calls: int
+
+
+class ToolUsage(BaseModel):
+    rows: list[ToolUsageRow]
+
+
+class SessionAnalysisStatus(BaseModel):
+    enabled: bool
+    corpora: list[str]
+    interval_minutes: int | None
+    interval_label: str | None
+    max_conversations_per_run: int | None
+    max_concurrent: int | None
+    model: str
+    analyzed_count: int
+    last_analyst_run: str | None
+
+
+class RunCorpusDetail(BaseModel):
+    corpus: str
+    reason: str | None = None
+    stats: dict[str, Any] | None = None
+
+
+class RunResult(BaseModel):
+    started: list[str]
+    detail: list[RunCorpusDetail]
+
+
+class BackfillEstimate(BaseModel):
+    enabled: bool
+    model: str
+    per_conversation_usd: float
+    analyzed_count: int
+    estimated_usd: float | None
+
+
+class PromptDisclosure(BaseModel):
+    prompt_version: int
+    system_prompt: str
+    task_categories: list[str]
+    outcome_types: list[str]
+    failure_types: list[str]
+    sentiments: list[str]
+
+
+class FaithfulExtraction(BaseModel):
+    state: Literal["faithful"]
+    row: FacetRow
+    transcript: str
+    prompt_version: int
+
+
+class StaleExtraction(BaseModel):
+    state: Literal["stale"]
+    row: FacetRow
+    current_prompt_version: int
+
+
+class GoneExtraction(BaseModel):
+    state: Literal["gone"]
+    row: FacetRow
+
+
+ExtractionDisclosure = FaithfulExtraction | StaleExtraction | GoneExtraction
+
+
+class ReextractResult(BaseModel):
+    row: FacetRow | None
+
+
+class TopicRun(BaseModel):
+    id: str
+    created_at: datetime | None = None
+    completed_at: datetime | None = None
+    status: str
+    algorithm: str | None = None
+    k: int | None = None
+    n_conversations: int | None = None
+    random_seed: int | None = None
+    n_init: int | None = None
+    embedding_model: str | None = None
+    embedding_version: int | None = None
+    mean_distance: float | None = None
+    error: str | None = None
+
+
+class Topic(BaseModel):
+    run_id: str
+    topic_id: int
+    size: int
+    mean_distance: float | None = None
+    medoid_source: str | None = None
+    medoid_thread_id: str | None = None
+    provisional_name: str | None = None
+    is_misc: bool = False
+    by_source: dict[str, int] = {}
+
+
+class TopicDrift(BaseModel):
+    total: int
+    incremental: int
+
+
+class TopicsOverview(BaseModel):
+    available: bool
+    reason: str | None
+    refit_available: bool
+    refit_reason: str | None
+    run: TopicRun | None
+    topics: list[Topic]
+    drift: TopicDrift
+    pending_embeddings: int
+
+
+class TopicConversation(BaseModel):
+    source: str
+    thread_id: str
+    distance: float | None = None
+    assigned_by: str | None = None
+    task_label: str | None = None
+    task_summary: str | None = None
+    task_category: str | None = None
+    task_succeeded: bool | None = None
+    conversation_start: datetime | None = None
+
+
+class TopicConversations(BaseModel):
+    topic_id: int
+    conversations: list[TopicConversation]
+    reason: str | None
+
+
+class RefitResult(BaseModel):
+    status: Literal["enqueued", "skipped"]
+    reason: str | None
 
 #: Per-conversation token shape, used only for the backfill estimate: a
 #: bounded transcript plus the context block in, a 16-field JSON object out.
@@ -221,7 +481,7 @@ def _repo() -> Any:
     return session_facets_repo()
 
 
-@router.get("/summary")
+@router.get("/summary", response_model=SessionAnalysisSummary)
 def summary(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
@@ -254,7 +514,7 @@ def summary(
     return {"enabled": cfg is not None, "days": days, "by_day": trend, **data}
 
 
-@router.get("/facets")
+@router.get("/facets", response_model=FacetPage)
 def facets(
     source: str | None = Query(default=None),
     category: str | None = Query(default=None),
@@ -304,7 +564,7 @@ def facets(
     }
 
 
-@router.get("/audit")
+@router.get("/audit", response_model=SessionAnalysisAudit)
 def audit(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
@@ -330,7 +590,7 @@ def audit(
     return result
 
 
-@router.get("/tools")
+@router.get("/tools", response_model=ToolUsage)
 def tools(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
@@ -341,7 +601,7 @@ def tools(
     return {"rows": _repo().tool_usage(since=_since(days), source=source, limit=limit)}
 
 
-@router.get("/status")
+@router.get("/status", response_model=SessionAnalysisStatus)
 def status(_user: dict = Depends(require_admin)) -> dict:
     """What an operator needs to manage the feature, in one call.
 
@@ -378,7 +638,7 @@ def status(_user: dict = Depends(require_admin)) -> dict:
     }
 
 
-@router.post("/run")
+@router.post("/run", response_model=RunResult)
 def run_now(
     corpus: str = Query(
         default="both",
@@ -484,7 +744,7 @@ def run_now(
     return {"started": started, "detail": skipped}
 
 
-@router.post("/backfill/estimate")
+@router.post("/backfill/estimate", response_model=BackfillEstimate)
 def backfill_estimate(
     conversations: int | None = Query(
         default=None,
@@ -521,7 +781,7 @@ def backfill_estimate(
     }
 
 
-@router.get("/prompt-disclosure")
+@router.get("/prompt-disclosure", response_model=PromptDisclosure)
 def prompt_disclosure(_user: dict = Depends(require_admin)) -> dict:
     """What actually produced these numbers: the live system prompt and the
     four closed vocabularies the model chooses from (design TEAG-37).
@@ -682,7 +942,7 @@ def _build_extractor(cfg: dict) -> tuple[Any, str]:
     return extractor, model
 
 
-@router.get("/facets/{source}/{thread_id}/extraction")
+@router.get("/facets/{source}/{thread_id}/extraction", response_model=ExtractionDisclosure)
 def extraction(
     source: str,
     thread_id: str,
@@ -731,7 +991,7 @@ def extraction(
     }
 
 
-@router.post("/facets/{source}/{thread_id}/reextract")
+@router.post("/facets/{source}/{thread_id}/reextract", response_model=ReextractResult)
 def reextract(
     source: str,
     thread_id: str,
@@ -882,7 +1142,7 @@ def _unavailable_topics(reason: str, *, refit_reason: str | None) -> dict:
     }
 
 
-@router.get("/topics")
+@router.get("/topics", response_model=TopicsOverview)
 def get_topics(_user: dict = Depends(require_admin)) -> dict:
     """Active clustering run, its topics, drift, and the pending-embedding backlog.
 
@@ -949,7 +1209,7 @@ def get_topics(_user: dict = Depends(require_admin)) -> dict:
     }
 
 
-@router.get("/topics/{topic_id}")
+@router.get("/topics/{topic_id}", response_model=TopicConversations)
 def get_topic_conversations(
     topic_id: int,
     limit: int = Query(default=50, ge=1, le=200),
@@ -979,7 +1239,7 @@ def get_topic_conversations(
     }
 
 
-@router.post("/topics/refit")
+@router.post("/topics/refit", response_model=RefitResult)
 def refit_topics(_user: dict = Depends(require_admin)) -> dict:
     """Enqueue a fit under the SAME fixed key the assign job uses.
 

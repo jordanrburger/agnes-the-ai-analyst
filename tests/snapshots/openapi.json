@@ -13139,6 +13139,46 @@
         "title": "AuthorizeLoopbackResponse",
         "type": "object"
       },
+      "BackfillEstimate": {
+        "properties": {
+          "analyzed_count": {
+            "title": "Analyzed Count",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "per_conversation_usd": {
+            "title": "Per Conversation Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "enabled",
+          "model",
+          "per_conversation_usd",
+          "analyzed_count",
+          "estimated_usd"
+        ],
+        "title": "BackfillEstimate",
+        "type": "object"
+      },
       "BalanceCheck": {
         "properties": {
           "block": {
@@ -14841,6 +14881,51 @@
           "icon_key"
         ],
         "title": "CategoryEntry",
+        "type": "object"
+      },
+      "CategoryRow": {
+        "properties": {
+          "cost": {
+            "title": "Cost",
+            "type": "number"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "task_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Category"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "tool_errors": {
+            "title": "Tool Errors",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_category",
+          "total",
+          "succeeded",
+          "tokens",
+          "cost",
+          "tool_errors"
+        ],
+        "title": "CategoryRow",
         "type": "object"
       },
       "CertificationRequest": {
@@ -20767,6 +20852,36 @@
         "title": "CurrentFigures",
         "type": "object"
       },
+      "DailyTrendRow": {
+        "properties": {
+          "day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "total",
+          "succeeded"
+        ],
+        "title": "DailyTrendRow",
+        "type": "object"
+      },
       "DashboardOverviewResponse": {
         "properties": {
           "needs_you": {
@@ -26097,6 +26212,486 @@
         "title": "ExtractionRunOptions",
         "type": "object"
       },
+      "FacetPage": {
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/FacetRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "FacetPage",
+        "type": "object"
+      },
+      "FacetRow": {
+        "properties": {
+          "abandonment_risk_score": {
+            "default": 0.0,
+            "title": "Abandonment Risk Score",
+            "type": "number"
+          },
+          "assistant_responded_after_last_tool": {
+            "default": true,
+            "title": "Assistant Responded After Last Tool",
+            "type": "boolean"
+          },
+          "contains_code": {
+            "default": false,
+            "title": "Contains Code",
+            "type": "boolean"
+          },
+          "conversation_completed": {
+            "default": false,
+            "title": "Conversation Completed",
+            "type": "boolean"
+          },
+          "conversation_end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation End"
+          },
+          "conversation_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Language"
+          },
+          "conversation_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Start"
+          },
+          "estimated_satisfaction": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Satisfaction"
+          },
+          "explicit_feedback": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explicit Feedback"
+          },
+          "extracted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extracted At"
+          },
+          "failure_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Category"
+          },
+          "failure_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Detail"
+          },
+          "failure_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Type"
+          },
+          "feedback_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedback Seen At"
+          },
+          "final_assistant_message_complete": {
+            "default": true,
+            "title": "Final Assistant Message Complete",
+            "type": "boolean"
+          },
+          "flags": {
+            "default": [],
+            "items": {
+              "enum": [
+                "low_confidence",
+                "contradiction",
+                "uncategorised",
+                "unlabelled"
+              ],
+              "type": "string"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "follow_up_question": {
+            "default": false,
+            "title": "Follow Up Question",
+            "type": "boolean"
+          },
+          "improvement_suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Improvement Suggestion"
+          },
+          "is_technical_failure": {
+            "default": false,
+            "title": "Is Technical Failure",
+            "type": "boolean"
+          },
+          "is_very_long_conversation": {
+            "default": false,
+            "title": "Is Very Long Conversation",
+            "type": "boolean"
+          },
+          "is_very_short_conversation": {
+            "default": false,
+            "title": "Is Very Short Conversation",
+            "type": "boolean"
+          },
+          "knowledge_signals": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Signals"
+          },
+          "last_message_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message Role"
+          },
+          "llm_failure_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Failure Detail"
+          },
+          "llm_failure_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Failure Type"
+          },
+          "message_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Count"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "outcome_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Type"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "success_signal_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Signal Source"
+          },
+          "task_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Category"
+          },
+          "task_completed": {
+            "default": false,
+            "title": "Task Completed",
+            "type": "boolean"
+          },
+          "task_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Label"
+          },
+          "task_succeeded": {
+            "default": false,
+            "title": "Task Succeeded",
+            "type": "boolean"
+          },
+          "task_success_confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Success Confidence"
+          },
+          "task_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Summary"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "tool_call_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Call Count"
+          },
+          "tool_count_by_name": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Count By Name"
+          },
+          "tool_error_count": {
+            "default": 0,
+            "title": "Tool Error Count",
+            "type": "integer"
+          },
+          "tools_used": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Used"
+          },
+          "total_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Cost"
+          },
+          "total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Tokens"
+          },
+          "turn_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Count"
+          },
+          "user_acknowledgment": {
+            "default": false,
+            "title": "User Acknowledgment",
+            "type": "boolean"
+          },
+          "user_sentiment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Sentiment"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id"
+        ],
+        "title": "FacetRow",
+        "type": "object"
+      },
       "FactsConfigPatch": {
         "properties": {
           "cache_user_turn": {
@@ -26204,6 +26799,59 @@
           }
         },
         "title": "FactsResetNoClaimsRequest",
+        "type": "object"
+      },
+      "FailureTypeRow": {
+        "properties": {
+          "failure_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Type"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "failure_type",
+          "total"
+        ],
+        "title": "FailureTypeRow",
+        "type": "object"
+      },
+      "FaithfulExtraction": {
+        "properties": {
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "integer"
+          },
+          "row": {
+            "$ref": "#/components/schemas/FacetRow"
+          },
+          "state": {
+            "const": "faithful",
+            "title": "State",
+            "type": "string"
+          },
+          "transcript": {
+            "title": "Transcript",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "row",
+          "transcript",
+          "prompt_version"
+        ],
+        "title": "FaithfulExtraction",
         "type": "object"
       },
       "FeedbackBody": {
@@ -27860,6 +28508,24 @@
           "source"
         ],
         "title": "FundingView",
+        "type": "object"
+      },
+      "GoneExtraction": {
+        "properties": {
+          "row": {
+            "$ref": "#/components/schemas/FacetRow"
+          },
+          "state": {
+            "const": "gone",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "row"
+        ],
+        "title": "GoneExtraction",
         "type": "object"
       },
       "GrantResponse": {
@@ -44607,6 +45273,56 @@
         "title": "ProjectionMapRequest",
         "type": "object"
       },
+      "PromptDisclosure": {
+        "properties": {
+          "failure_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failure Types",
+            "type": "array"
+          },
+          "outcome_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Outcome Types",
+            "type": "array"
+          },
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "integer"
+          },
+          "sentiments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sentiments",
+            "type": "array"
+          },
+          "system_prompt": {
+            "title": "System Prompt",
+            "type": "string"
+          },
+          "task_categories": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Task Categories",
+            "type": "array"
+          }
+        },
+        "required": [
+          "prompt_version",
+          "system_prompt",
+          "task_categories",
+          "outcome_types",
+          "failure_types",
+          "sentiments"
+        ],
+        "title": "PromptDisclosure",
+        "type": "object"
+      },
       "PromptGetResponse": {
         "properties": {
           "base_sha": {
@@ -46378,6 +47094,25 @@
         "title": "ReconciliationState",
         "type": "object"
       },
+      "ReextractResult": {
+        "properties": {
+          "row": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FacetRow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "row"
+        ],
+        "title": "ReextractResult",
+        "type": "object"
+      },
       "ReferenceBody": {
         "properties": {
           "certified_query_id": {
@@ -46397,6 +47132,35 @@
           "reference_request"
         ],
         "title": "ReferenceBody",
+        "type": "object"
+      },
+      "RefitResult": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "enqueued",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reason"
+        ],
+        "title": "RefitResult",
         "type": "object"
       },
       "RefreshGroupsResponse": {
@@ -47469,6 +48233,42 @@
         "title": "RotateSecretRequest",
         "type": "object"
       },
+      "RunCorpusDetail": {
+        "properties": {
+          "corpus": {
+            "title": "Corpus",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "stats": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stats"
+          }
+        },
+        "required": [
+          "corpus"
+        ],
+        "title": "RunCorpusDetail",
+        "type": "object"
+      },
       "RunFixOut": {
         "description": "The next step for a failed or waiting run \u2014 see `src.agent_runs.fix_for`.",
         "properties": {
@@ -47900,6 +48700,30 @@
           "turn_id"
         ],
         "title": "RunOutcomeResponse",
+        "type": "object"
+      },
+      "RunResult": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/RunCorpusDetail"
+            },
+            "title": "Detail",
+            "type": "array"
+          },
+          "started": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Started",
+            "type": "array"
+          }
+        },
+        "required": [
+          "started",
+          "detail"
+        ],
+        "title": "RunResult",
         "type": "object"
       },
       "RunScriptRequest": {
@@ -51442,6 +52266,31 @@
         "title": "SendSessionMessageBody",
         "type": "object"
       },
+      "SentimentRow": {
+        "properties": {
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "user_sentiment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Sentiment"
+          }
+        },
+        "required": [
+          "user_sentiment",
+          "total"
+        ],
+        "title": "SentimentRow",
+        "type": "object"
+      },
       "ServerConfigHistoryResponse": {
         "properties": {
           "entries": {
@@ -51753,6 +52602,233 @@
           "supervised"
         ],
         "title": "ServingProcess",
+        "type": "object"
+      },
+      "SessionAnalysisAudit": {
+        "properties": {
+          "contradictions": {
+            "title": "Contradictions",
+            "type": "integer"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "flagged": {
+            "title": "Flagged",
+            "type": "integer"
+          },
+          "low_confidence": {
+            "title": "Low Confidence",
+            "type": "integer"
+          },
+          "low_confidence_below": {
+            "title": "Low Confidence Below",
+            "type": "number"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "uncategorised": {
+            "title": "Uncategorised",
+            "type": "integer"
+          },
+          "unlabelled": {
+            "title": "Unlabelled",
+            "type": "integer"
+          },
+          "verdict_only": {
+            "title": "Verdict Only",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "days",
+          "total",
+          "low_confidence",
+          "contradictions",
+          "uncategorised",
+          "unlabelled",
+          "verdict_only",
+          "flagged",
+          "low_confidence_below"
+        ],
+        "title": "SessionAnalysisAudit",
+        "type": "object"
+      },
+      "SessionAnalysisStatus": {
+        "properties": {
+          "analyzed_count": {
+            "title": "Analyzed Count",
+            "type": "integer"
+          },
+          "corpora": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Corpora",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Label"
+          },
+          "interval_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Minutes"
+          },
+          "last_analyst_run": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Analyst Run"
+          },
+          "max_concurrent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent"
+          },
+          "max_conversations_per_run": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Conversations Per Run"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "corpora",
+          "interval_minutes",
+          "interval_label",
+          "max_conversations_per_run",
+          "max_concurrent",
+          "model",
+          "analyzed_count",
+          "last_analyst_run"
+        ],
+        "title": "SessionAnalysisStatus",
+        "type": "object"
+      },
+      "SessionAnalysisSummary": {
+        "properties": {
+          "behavioral_failures": {
+            "title": "Behavioral Failures",
+            "type": "integer"
+          },
+          "by_category": {
+            "items": {
+              "$ref": "#/components/schemas/CategoryRow"
+            },
+            "title": "By Category",
+            "type": "array"
+          },
+          "by_day": {
+            "items": {
+              "$ref": "#/components/schemas/DailyTrendRow"
+            },
+            "title": "By Day",
+            "type": "array"
+          },
+          "by_failure_type": {
+            "items": {
+              "$ref": "#/components/schemas/FailureTypeRow"
+            },
+            "title": "By Failure Type",
+            "type": "array"
+          },
+          "by_sentiment": {
+            "items": {
+              "$ref": "#/components/schemas/SentimentRow"
+            },
+            "title": "By Sentiment",
+            "type": "array"
+          },
+          "by_source": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRow"
+            },
+            "title": "By Source",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "technical_failures": {
+            "title": "Technical Failures",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "days",
+          "by_day",
+          "total",
+          "succeeded",
+          "technical_failures",
+          "behavioral_failures",
+          "by_category",
+          "by_failure_type",
+          "by_sentiment",
+          "by_source"
+        ],
+        "title": "SessionAnalysisSummary",
         "type": "object"
       },
       "SessionArchivedResponse": {
@@ -53992,6 +55068,36 @@
         "title": "SourceResponse",
         "type": "object"
       },
+      "SourceRow": {
+        "properties": {
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "total",
+          "succeeded"
+        ],
+        "title": "SourceRow",
+        "type": "object"
+      },
       "SourceRowOut": {
         "properties": {
           "code": {
@@ -55006,6 +56112,29 @@
           "summary"
         ],
         "title": "StageRunOut",
+        "type": "object"
+      },
+      "StaleExtraction": {
+        "properties": {
+          "current_prompt_version": {
+            "title": "Current Prompt Version",
+            "type": "integer"
+          },
+          "row": {
+            "$ref": "#/components/schemas/FacetRow"
+          },
+          "state": {
+            "const": "stale",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "row",
+          "current_prompt_version"
+        ],
+        "title": "StaleExtraction",
         "type": "object"
       },
       "StatsRebuildRequest": {
@@ -58603,6 +59732,47 @@
         "title": "ToolRowOut",
         "type": "object"
       },
+      "ToolUsage": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ToolUsageRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows"
+        ],
+        "title": "ToolUsage",
+        "type": "object"
+      },
+      "ToolUsageRow": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          }
+        },
+        "required": [
+          "tool",
+          "calls"
+        ],
+        "title": "ToolUsageRow",
+        "type": "object"
+      },
       "ToolsetOut": {
         "properties": {
           "check": {
@@ -58845,6 +60015,233 @@
         "title": "TopSpendRow",
         "type": "object"
       },
+      "Topic": {
+        "properties": {
+          "by_source": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "By Source",
+            "type": "object"
+          },
+          "is_misc": {
+            "default": false,
+            "title": "Is Misc",
+            "type": "boolean"
+          },
+          "mean_distance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Distance"
+          },
+          "medoid_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Medoid Source"
+          },
+          "medoid_thread_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Medoid Thread Id"
+          },
+          "provisional_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provisional Name"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "topic_id",
+          "size"
+        ],
+        "title": "Topic",
+        "type": "object"
+      },
+      "TopicConversation": {
+        "properties": {
+          "assigned_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned By"
+          },
+          "conversation_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Start"
+          },
+          "distance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "task_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Category"
+          },
+          "task_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Label"
+          },
+          "task_succeeded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Succeeded"
+          },
+          "task_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Summary"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id"
+        ],
+        "title": "TopicConversation",
+        "type": "object"
+      },
+      "TopicConversations": {
+        "properties": {
+          "conversations": {
+            "items": {
+              "$ref": "#/components/schemas/TopicConversation"
+            },
+            "title": "Conversations",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "topic_id",
+          "conversations",
+          "reason"
+        ],
+        "title": "TopicConversations",
+        "type": "object"
+      },
+      "TopicDrift": {
+        "properties": {
+          "incremental": {
+            "title": "Incremental",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "incremental"
+        ],
+        "title": "TopicDrift",
+        "type": "object"
+      },
       "TopicImpactOut": {
         "properties": {
           "attributed": {
@@ -58881,6 +60278,217 @@
           "unattributed_succeeded"
         ],
         "title": "TopicImpactOut",
+        "type": "object"
+      },
+      "TopicRun": {
+        "properties": {
+          "algorithm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Algorithm"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "embedding_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Model"
+          },
+          "embedding_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Version"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "k": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "K"
+          },
+          "mean_distance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Distance"
+          },
+          "n_conversations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Conversations"
+          },
+          "n_init": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Init"
+          },
+          "random_seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Random Seed"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "TopicRun",
+        "type": "object"
+      },
+      "TopicsOverview": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "drift": {
+            "$ref": "#/components/schemas/TopicDrift"
+          },
+          "pending_embeddings": {
+            "title": "Pending Embeddings",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "refit_available": {
+            "title": "Refit Available",
+            "type": "boolean"
+          },
+          "refit_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refit Reason"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TopicRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/Topic"
+            },
+            "title": "Topics",
+            "type": "array"
+          }
+        },
+        "required": [
+          "available",
+          "reason",
+          "refit_available",
+          "refit_reason",
+          "run",
+          "topics",
+          "drift",
+          "pending_embeddings"
+        ],
+        "title": "TopicsOverview",
         "type": "object"
       },
       "TranscriptCounts": {
@@ -89742,9 +91350,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Audit Api Admin Session Analysis Audit Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SessionAnalysisAudit"
                 }
               }
             },
@@ -89819,9 +91425,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Backfill Estimate Api Admin Session Analysis Backfill Estimate Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/BackfillEstimate"
                 }
               }
             },
@@ -90042,9 +91646,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Facets Api Admin Session Analysis Facets Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/FacetPage"
                 }
               }
             },
@@ -90118,9 +91720,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Extraction Api Admin Session Analysis Facets  Source   Thread Id  Extraction Get",
-                  "type": "object"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FaithfulExtraction"
+                    },
+                    {
+                      "$ref": "#/components/schemas/StaleExtraction"
+                    },
+                    {
+                      "$ref": "#/components/schemas/GoneExtraction"
+                    }
+                  ],
+                  "title": "Response Extraction Api Admin Session Analysis Facets  Source   Thread Id  Extraction Get"
                 }
               }
             },
@@ -90194,9 +91805,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Reextract Api Admin Session Analysis Facets  Source   Thread Id  Reextract Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ReextractResult"
                 }
               }
             },
@@ -90252,9 +91861,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Prompt Disclosure Api Admin Session Analysis Prompt Disclosure Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PromptDisclosure"
                 }
               }
             },
@@ -90323,9 +91930,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Run Now Api Admin Session Analysis Run Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/RunResult"
                 }
               }
             },
@@ -90381,9 +91986,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Status Api Admin Session Analysis Status Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SessionAnalysisStatus"
                 }
               }
             },
@@ -90467,9 +92070,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Summary Api Admin Session Analysis Summary Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SessionAnalysisSummary"
                 }
               }
             },
@@ -90565,9 +92166,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Tools Api Admin Session Analysis Tools Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ToolUsage"
                 }
               }
             },
@@ -90623,9 +92222,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Topics Api Admin Session Analysis Topics Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/TopicsOverview"
                 }
               }
             },
@@ -90681,9 +92278,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Refit Topics Api Admin Session Analysis Topics Refit Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/RefitResult"
                 }
               }
             },
@@ -90760,9 +92355,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Topic Conversations Api Admin Session Analysis Topics  Topic Id  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/TopicConversations"
                 }
               }
             },
