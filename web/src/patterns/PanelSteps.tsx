@@ -118,6 +118,11 @@ export function PanelSteps({
         id={formId}
         noValidate
         className="tw:contents"
+        onKeyDown={(event) => {
+          if (last && event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+            event.preventDefault()
+          }
+        }}
         onSubmit={(event) => {
           event.preventDefault()
           advance()

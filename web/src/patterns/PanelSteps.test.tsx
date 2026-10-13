@@ -18,7 +18,15 @@ function Wizard({ onFinish }: { onFinish: () => void }) {
           body: <input aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} />,
           validate: () => (name ? null : 'A name is required.'),
         },
-        { label: 'Confirm', body: <p>Add {name}?</p> },
+        {
+          label: 'Confirm',
+          body: (
+            <>
+              <p>Add {name}?</p>
+              <input aria-label="Note" />
+            </>
+          ),
+        },
       ]}
       finishLabel="Add it"
       onFinish={onFinish}
@@ -43,6 +51,8 @@ describe('PanelSteps', () => {
     expect(screen.getByLabelText('Name')).toHaveProperty('value', 'orders')
 
     await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await user.type(screen.getByLabelText('Note'), 'x{Enter}')
+    expect(onFinish).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Add it' }))
     expect(onFinish).toHaveBeenCalledOnce()
   })
