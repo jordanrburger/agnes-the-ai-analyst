@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg.snapshot import snapshot_schema
+from tests.db_pg.snapshot import _table_snapshot, snapshot_schema
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -150,6 +150,19 @@ def test_pairwise_roundtrip(pg_engine):
     assert sorted(covered) == sorted(pairs.items()), (
         "the linear walk did not cover exactly the pairs the pairing rule defines"
     )
+
+
+def test_bulk_snapshot_equals_per_table_snapshot_at_head(pg_engine):
+    from alembic import command
+
+    command.upgrade(_alembic_config(str(pg_engine.url)), "head")
+
+    inspector = sa.inspect(pg_engine)
+    tables = sorted(t for t in inspector.get_table_names(schema="public") if t != "alembic_version")
+    assert tables
+    reference = {t: _table_snapshot(inspector, t) for t in tables}
+
+    assert snapshot_schema(pg_engine) == reference
 
 
 def test_no_model_migration_drift(pg_engine):
