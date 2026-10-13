@@ -42,6 +42,13 @@ class TurnCollector:
             and not self.failed
         )
 
+    def clear(self) -> None:
+        self.file_ids.clear()
+        self.files.clear()
+        self.subjects.clear()
+        self.source_sessions.clear()
+        self.failed = False
+
     def resolve_session(self) -> str | None:
         if self.session_id is None and self.state is not None:
             self.session_id = session_from_state(self.state)
@@ -186,6 +193,7 @@ def flush(collector: TurnCollector) -> None:
     enforced = sp_enforced_now()
     try:
         _flush(collector)
+        collector.clear()
     except TurnMarksUnavailable:
         if enforced:
             raise

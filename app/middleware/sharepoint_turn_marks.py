@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+import logging
 
 import anyio
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.sharepoint_access.turn_marks import TurnMarksUnavailable, collecting, flush
+
+logger = logging.getLogger(__name__)
 
 _UNAVAILABLE_BODY = json.dumps(
     {
@@ -39,6 +42,7 @@ class SharePointTurnMarksMiddleware:
                         await anyio.to_thread.run_sync(flush, collector)
                     except TurnMarksUnavailable:
                         replaced = True
+                        collector.clear()
                         await send(
                             {
                                 "type": "http.response.start",
@@ -54,3 +58,8 @@ class SharePointTurnMarksMiddleware:
                 await send(message)
 
             await self.app(scope, receive, send_marked)
+            if not collector.empty:
+                try:
+                    await anyio.to_thread.run_sync(flush, collector)
+                except TurnMarksUnavailable:
+                    logger.error("sharepoint turn marks: content streamed before its turn could be recorded")
