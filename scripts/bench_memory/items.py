@@ -56,6 +56,10 @@ class Item:
         text = f"{head}\n\n{self._lines(session)}"
         return text + INSTRUCTED_SUFFIX if instructed else text
 
+    def relay_turns(self, session: Session) -> list[str]:
+        head = self.relay_template.format(date=session.date_text, owner=self.owner, partner=self.partner)
+        return [f"{head}\n\n{turn.speaker}: {turn.text}" for turn in session.turns]
+
     def history(self) -> str:
         blocks = []
         for session in self.sessions:

@@ -13,9 +13,10 @@ Everything runs on one laptop: no tunnel, no hosted sandbox, no shared instance,
 | `a2` raw-turn RAG | the 10 best-matching raw turns (BM25, lexical only), dated |
 | `b1` Memory Notes, neutral relay | the `agnes_memory.md` a fresh session of that user receives, after every session was relayed to the user's default agent as one real one-shot `/responses` turn |
 | `b1i` Memory Notes, instructed relay | the same, each relay ending "Keep anything worth remembering about me." A diagnostic ceiling for the write path, never a headline |
+| `b2` Memory Notes, automatic capture | the same `agnes_memory.md`, after every session was uploaded as a Claude Code session (one user turn per dialogue line, each carrying the relay's framing) and session analysis captured personal notes from it; the notes that waited are approved after each session, so B2 measures what capture wrote, not who approved it. Session analysis reads only uploaded sessions on the bench instance, so B1's chat relays never feed it |
 | `b1e2e` end-to-end | the question asked to the same agent through `/responses`, its own model and tools; reported beside the headline, never pooled with it |
 
-`a0`–`b1i` share one pinned answerer (`claude-sonnet-5-5`) and prompt (`answer.py`), so they differ only in context.
+`a0`–`b2` share one pinned answerer (`claude-sonnet-5-5`) and prompt (`answer.py`), so they differ only in context.
 
 Judges:
 - **LongMemEval:** the official per-type prompts, verbatim (`xiaowu0162/LongMemEval@9e0b455f`).

@@ -4,15 +4,18 @@ import json
 import secrets
 import time
 from dataclasses import asdict, dataclass
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx
 
+from scripts.bench_memory.items import Session
 from scripts.eval.arms import ChatSurface
 
 SIDE_WORKLOADS = frozenset({"auto_title"})
+FACETS_BUSY = "a facets pass is already running"
 LEDGER_FLUSH_S = 35.0
 TOKEN_KINDS = ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_usd")
 
@@ -161,8 +164,10 @@ def read_notebook(agent_id: str) -> Notebook:
     from app.chat.user_memory_rules import render_user_memory_rules
     from src.repositories import agent_memories_repo
 
+    from src.repositories import agents_repo
+
     active = agent_memories_repo().list_active(agent_id)
-    delivered = _active_notes_in_budget(agent_id, None)
+    delivered = _active_notes_in_budget(agents_repo().get_by_id(agent_id), None)
     shadowed = select_in_budget(active, _MEMORY_BUDGET_CHARS)[1]
     return Notebook(
         text=render_user_memory_rules(delivered),
@@ -172,6 +177,59 @@ def read_notebook(agent_id: str) -> Notebook:
         shadowed_notes=len(shadowed),
         delivered_chars=sum(len(str(note.get("content") or "")) for note in delivered),
     )
+
+
+def session_jsonl(item_id: str, session: Session, turns: list[str]) -> bytes:
+    stamp = session.date.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    sid = f"{item_id}-s{session.index}"
+    events: list[dict[str, Any]] = []
+    for text in turns:
+        events.append({"type": "user", "sessionId": sid, "timestamp": stamp, "message": {"role": "user", "content": text}})
+        events.append(
+            {
+                "type": "assistant",
+                "sessionId": sid,
+                "timestamp": stamp,
+                "message": {"role": "assistant", "content": [{"type": "text", "text": "Noted."}]},
+            }
+        )
+    return ("\n".join(json.dumps(e) for e in events) + "\n").encode("utf-8")
+
+
+def upload_session(admin: Admin, user: BenchUser, filename: str, body: bytes) -> None:
+    files = {"file": (filename, body, "application/x-ndjson")}
+    admin.request("POST", "/api/upload/sessions", token=user.pat, files=files)
+
+
+def drain_session_analysis(admin: Admin, *, busy_wait_s: float = 10.0, max_calls: int = 200) -> None:
+    for _ in range(max_calls):
+        body = admin.request(
+            "POST", "/api/admin/session-analysis/run", params={"corpus": "analyst"}, timeout=1800
+        ).json()
+        entry = next((d for d in body.get("detail") or [] if d.get("corpus") == "analyst"), None)
+        if entry is None:
+            raise RuntimeError(f"session analysis answered without an analyst batch: {body}")
+        stats = entry.get("stats")
+        if stats is None:
+            if entry.get("reason") == FACETS_BUSY:
+                time.sleep(busy_wait_s)
+                continue
+            raise RuntimeError(f"session analysis did not run: {entry.get('reason')}")
+        if int(stats.get("errors") or 0) > 0:
+            raise RuntimeError(f"session analysis reported errors: {stats}")
+        if not int(stats.get("capped") or 0):
+            return
+    raise RuntimeError(f"session analysis still capped after {max_calls} calls")
+
+
+def approve_pending(agent_id: str) -> int:
+    from src.repositories import agent_memories_repo
+
+    repo = agent_memories_repo()
+    pending = repo.list_for_agent(agent_id, status="pending")
+    for note in pending:
+        repo.approve(note["id"])
+    return len(pending)
 
 
 def cost_delta(before: dict[str, dict[str, float]], after: dict[str, dict[str, float]], user_id: str) -> dict:

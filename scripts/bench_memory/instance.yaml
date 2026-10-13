@@ -9,6 +9,12 @@ agent_profiles:
   enabled: true
 features:
   chat_user_memory: true
+  personal_memory_capture: true
+corporate_memory_v2:
+  enabled: true
+session_analysis:
+  enabled: true
+  corpora: [analyst]
 kai:
   broker_mcp_enabled: true
 chat:
