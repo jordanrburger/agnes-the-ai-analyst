@@ -460,16 +460,23 @@ Rejected:
 - **Permission rows never go through content processing.** The `acl_cursor` handles bindings only; content comes
   from the `content_cursor`. (v6: permission-only rows carry `cTag` and `eTag` anyway, so #3599's tagless abort is not
   triggered by them; validation §2.1.)
-- **A `410 Gone` on the `acl_cursor`** (v6):
-  1. At once: re-read `/permissions` of every known ACL root and the drive root, and refresh the site's group
-     snapshots. Most `410` causes (web or library grants, site-group membership) change only these. On the
-     production-shaped library this is 471 reads, about 2 minutes at the small-tenant rate limit.
-  2. Re-seed the cursor with `token=latest`, so new changes are tracked again within minutes.
-  3. Re-enumerate the drive with the `Prefer` values in the background (42 min on 1.16 M items) to find roots that
-     appeared or disappeared in the gap. `delta_synced_at` is renewed when it finishes.
-  4. Until then, bindings stay as they are; content is hidden only if the re-enumeration has not finished within the
-     staleness limit since the last successful walk. A root created in the gap is applied when the re-enumeration
-     reaches it; that bounded delay is accepted (it is below the 3 h reconcile).
+- **A `410 Gone` on the `acl_cursor`** (v7, slice 5 e2e 2026-10-13, change log approved after the parity test):
+  1. Re-seed the cursor with `token=latest`, so new changes are tracked again within minutes, and queue a refresh of
+     the site's group snapshots.
+  2. Read the SharePoint change log (`POST _api/site/getchanges`, app-only, SharePoint-API `Sites.Selected` read)
+     from the last good cursor's ticks, permission rows only. Map the changed list items to drive items and re-read
+     `/permissions` only for them: a changed known root is refreshed, a folder or file that now has its own
+     permissions becomes a new root with its subtree re-bound, a root that now inherits is removed. Measured: 34-49 s
+     from the tenant change to the reader, independent of the library's size. Re-applying an overlapping row is
+     idempotent (the step re-reads current state).
+  3. A library- or web-level row cannot create a root below the library (a break below it is an item row), so it
+     falls back to the refresh of known sets only: phase 1 the sets on the path of served files, committed first,
+     then the rest. Other fallbacks (more than 120 items, an HTTP error, no token, an unmappable item, an unrecognised
+     row, a failed read) run the same refresh and also queue a walk. SP group membership is not in the app-only log;
+     the group snapshot refresh of step 1 covers it.
+  4. A walk runs only for the first baseline (admin-started), after one of those fallbacks, and once a day for any
+     drive with no completed walk in 24 h, as the safety net for whatever the log does not show. Until a needed walk
+     finishes, bindings stay as they are; content is hidden only if data passes the staleness limit.
 
 **Ingest:** a file's chunks and its binding are written in one transaction, conditioned on the drive's
 `binding_version`. A mismatch leaves the file `unverified`. A write that hits the per-item database bound

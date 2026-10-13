@@ -110,8 +110,9 @@ async def run_acl_refresh(
         result = await run_changelog(connection_id, drive_id, token=after)
         if result["status"] == "fallback":
             enqueue_path_job(connection_id, drive_id)
-            result["walk_trigger"] = f"changelog_{result.get('reason')}"
-            _ensure_walk(connection_id, drive_id, trigger=result["walk_trigger"])
+            if result.get("reason") not in ("list_level", "web_level"):
+                result["walk_trigger"] = f"changelog_{result.get('reason')}"
+                _ensure_walk(connection_id, drive_id, trigger=result["walk_trigger"])
         return result
     repo = sharepoint_acl_repo()
     cutoff = None

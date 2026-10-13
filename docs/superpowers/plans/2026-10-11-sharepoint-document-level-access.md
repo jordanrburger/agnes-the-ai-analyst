@@ -494,11 +494,12 @@ alias that only one deleted file carried disappears while its entity stays throu
    `shared` and previously a root → its subtree re-binds to the nearest ancestor root with one `UPDATE … WHERE
    acl_set_id = :old` through `parent_acl_set_id`; a moved item or folder → re-bind it and its subtree (enumerated
    by folder delta, roots found by `ancestry.nearest_acl_root()`). Never depends on `sharedChanged` (validation §2.2).
-3. **`410` on the `acl_cursor`**: the four steps of design §3.3: refresh known ACL sets and site groups at once,
-   re-seed with `token=latest`, enqueue `sp-acl-walk` for the background re-enumeration, keep bindings until the
-   staleness limit. The re-seeded `acl_cursor` reports every item changed after the `410`, so a new file is bound at
-   once to its nearest known root. Only a file whose ancestor chain crosses a folder whose root status changed in the
-   gap stays `unverified` until the walk reaches it. `410` on the `content_cursor`: full listing with removal by absence.
+3. **`410` on the `acl_cursor`** (rewritten in slice 5 for the change log, design §3.3 v7): re-seed with
+   `token=latest` and refresh site groups; read the SharePoint change log from the last good cursor and re-read only
+   the changed items; on a library- or web-level row refresh the known sets (path phase first) without a walk; on any
+   other fallback refresh the known sets and queue a walk. A walk runs only for the first baseline, after such a
+   fallback, and daily as a safety net (`walk_trigger` records why). `410` on the `content_cursor`: full listing with
+   removal by absence.
 4. **A 5-minute `acl_cursor` read per drive, as a backstop.** Security webhooks arrived in about 30 s for every
    change measured, site-group membership included (validation §2.2), but PR #3319 saw one revoke without a
    notification. The recovery dispatcher row also bumps `requested_gen` of every drive whose `acl_cursor` has not
