@@ -9585,7 +9585,7 @@ async def admin_workspace_prompt_page(request: Request):
 
 @router.get(f"{LEGACY_MIRROR_PREFIX}/me/profile", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/me/profile", response_class=HTMLResponse)
-async def profile_page(
+def profile_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
