@@ -103,6 +103,7 @@ SVG or a second chart library.
 | Two to four headline numbers (KPI tiles)           | `KpiTiles`                                       |
 | A chart inside a section that already has a title  | `Chart` (bar, line or area, with an empty state) |
 | A chart standing on its own with title and toolbar | `ChartTile`                                      |
+| The time range a dashboard section shows           | `TimeRange` in the section's `actions`           |
 
 ### Actions, menus and dialogs
 
@@ -142,6 +143,7 @@ Patterns above already pick the style; these rules are for a `Button` you place 
 | A page-level warning or note                     | `Note` in `IndexPage` `notice`, or `DetailPage`/`FormPage`/`ProseView` `notes`                                                                                                                                                                                      |
 | A note inside a section                          | `Note`                                                                                                                                                                                                                                                              |
 | A status on a record                             | the `DetailPage` header `status` slot; in a table, a `Badge` from a feature column                                                                                                                                                                                  |
+| A result of an action (saved, failed, deleted)   | `toast` from `patterns/toast` (`toast.success(text)`, `toast.error(text)`, an Undo `action`); the shell mounts the one Toaster, a page never renders one                                                                                                            |
 
 ### Navigation and identity
 

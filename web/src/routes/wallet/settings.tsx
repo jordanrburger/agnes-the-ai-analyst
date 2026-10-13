@@ -62,8 +62,6 @@ function WalletSettingsRoute() {
           <OverviewState overview={shell.overview} />
         )
       }
-    >
-      {shell.toasts}
-    </IndexPage>
+    ></IndexPage>
   )
 }

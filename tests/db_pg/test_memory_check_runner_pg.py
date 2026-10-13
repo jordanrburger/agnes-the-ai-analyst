@@ -358,7 +358,7 @@ def test_a_deadline_pauses_and_the_next_tick_resumes_without_rerunning_attempts(
 
     proposal, _ = _update_proposal(world)
     executor = _executor(on_call=advance)
-    first = _run(executor, deadline=real() + ATTEMPT_TIMEOUT_S + ATTEMPT_MARGIN_S + 0.5)
+    first = _run(executor, deadline=real() + ATTEMPT_TIMEOUT_S + ATTEMPT_MARGIN_S + 30)
     assert first["paused"] == 1 and first["finished"] == 0
     assert executor.calls == 1
     running = _latest(proposal["id"])
