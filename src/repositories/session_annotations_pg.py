@@ -40,10 +40,7 @@ class AnnotationVersionMismatch(Exception):
 #: express the difference would make "set the rating" quietly erase the note.
 UNSET: Any = object()
 
-#: How many distinct tags the filter dropdown may offer. A tag vocabulary
-#: longer than this is not a dropdown any more, and the text filter still
-#: reaches the rest.
-MAX_TAG_FACETS = 50
+MAX_TAG_FACETS = 1000
 
 
 def canonical_tags(tags: Sequence[str] | None) -> list[str]:

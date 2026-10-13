@@ -49,7 +49,7 @@
       const terms = foldText(search.value).split(/\s+/).filter(Boolean);
       let shown = 0;
       items.forEach((i) => {
-        const text = foldText(i.textContent);
+        const text = foldText(i.getAttribute("data-search") ?? i.textContent);
         const match = terms.every((t) => text.includes(t));
         i.hidden = !match;
         if (match) shown += 1;

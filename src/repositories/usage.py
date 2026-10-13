@@ -1065,7 +1065,7 @@ class UsageRepository:
         models = self.conn.execute(
             "SELECT primary_model, COUNT(*) AS n FROM usage_session_summary "
             f"WHERE {anchor_col} >= ? AND primary_model IS NOT NULL "
-            "GROUP BY primary_model ORDER BY n DESC LIMIT 30",
+            "GROUP BY primary_model ORDER BY n DESC LIMIT 1000",
             [since],
         ).fetchall()
         sources = self.conn.execute(
