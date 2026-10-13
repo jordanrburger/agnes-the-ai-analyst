@@ -162,7 +162,10 @@ def test_a_managed_drives_legacy_subscription_is_recreated_once_with_security(wo
 
 
 def test_rotating_for_a_walked_connection_writes_the_vault_and_hides_the_secret(world):
+    from connectors.sharepoint.webhook_secret import delete_webhook_secret
+
     client, token, conn_id = world["client"], world["token"], world["conn_id"]
+    delete_webhook_secret(conn_id)
 
     unwalked = client.post(f"{ADMIN}/{conn_id}/webhook", headers=_auth(token))
     assert unwalked.status_code == 200 and "secret" in unwalked.json()
@@ -233,3 +236,17 @@ def test_switching_to_document_recreates_with_security_and_moves_the_secret_then
     sync_webhook_plumbing([conn_id], document_mode=False)
     assert world["recorder"].create_prefer == ["includesecuritywebhooks", None]
     assert "security" not in {r["drive_id"]: r for r in _config(conn_id)["webhook_subscriptions"]}["drive-managed"]
+
+
+def test_rotating_after_a_rollback_to_collection_stays_in_the_vault(world):
+    from connectors.sharepoint.webhook_secret import has_vault_secret, webhook_secret
+
+    client, token, conn_id = world["client"], world["token"], world["conn_id"]
+    _set_read_model(world, "collection")
+    assert has_vault_secret(conn_id)
+
+    rotated = client.post(f"{ADMIN}/{conn_id}/webhook", headers=_auth(token))
+
+    assert rotated.status_code == 200 and "secret" not in rotated.json()
+    assert webhook_secret(conn_id) not in (None, SECRET)
+    assert not _config(conn_id).get("webhook_secret")

@@ -83,7 +83,7 @@ def _is_walked(connection_id: str) -> bool:
 
 
 def store_rotated_secret(connection_id: str, value: str) -> bool:
-    if not _is_walked(connection_id):
+    if not (has_vault_secret(connection_id) or _is_walked(connection_id)):
         return False
     try:
         set_webhook_secret(connection_id, value)

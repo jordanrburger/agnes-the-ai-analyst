@@ -454,7 +454,7 @@ within about 5 minutes:
 subscriptions are created again without permission changes, and the first
 extraction after the switch may list each library in full once, because its
 place in the change list has expired by then. Documents that did not change
-are not downloaded again. The webhook secret stays in the vault.
+are not downloaded again. The webhook secret stays in the vault, and rotating it afterwards still writes the vault and does not show the new value.
 
 ## SharePoint document permissions
 

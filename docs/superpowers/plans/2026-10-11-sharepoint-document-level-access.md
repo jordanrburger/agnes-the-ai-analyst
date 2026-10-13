@@ -102,8 +102,11 @@ is ready, without adding a wider path:
   2. the `agnes pull` package build and download (packages without SharePoint-origin chunks);
   3. hiding legacy alias rows without a file (slice 4);
   4. the content freshness path (slice 5): `content_managed` (a walked drive **and** `read_model.current() ==
-     "document"`) decides whether a drive's content, its security-notification subscription and its webhook secret
-     move to `sp-content-delta` and the vault; slice 8 makes it "walked" alone.
+     "document"`) decides whether a drive's content and its security-notification subscription move to
+     `sp-content-delta`; it is the one job-side reader of the switch, because a job serves no reader and so has no
+     `ReadScope`; slice 8 makes it "walked" alone. After a rollback to `collection` the content stream and the
+     subscription return to today's path (#3449 handler, subscription without `includesecuritywebhooks`); a webhook
+     secret already moved to the vault stays there and rotates in the vault.
   Slice 8 deletes `sp_enforced`, so the type checker finds every remaining use.
 - **No switch guard.** `collection` mode is today's behaviour, so no state of the instance makes `document` mode
   wider than `collection`: an unclassified SharePoint file in `collection` mode follows today's rule, an old process
@@ -179,7 +182,7 @@ builds a SharePoint-only restriction for it. O2, O3 and O4 were decided on 2026-
 | Decision | Built | Slice |
 |---|---|---|
 | O1 existence | (b), decided 2026-10-10 | 4 |
-| O2 consent | (c), decided 2026-10-12: read-only `Sites.Selected` (site role `read`) on Graph and SharePoint, because the customer will not grant full control; folder, library and web permission changes take the `410` path, and two cursors keep content fresh | 5 |
+| O2 consent | (b), decided 2026-10-13 after the parity test (REPORT §12.6): read-only `Sites.Selected` (site role `read`) on Graph and SharePoint plus the SharePoint change log after a `410`, with (c) as the fallback (known-set refresh, walk); was (c) on 2026-10-12 because the customer will not grant full control; two cursors keep content fresh | 5 |
 | O3 store owner | decided 2026-10-12: this plan ships its own SharePoint tables (slice 2); once the source-native implementation is finished, they move onto it in a later change, not part of this plan | 2 |
 | O4 Folder Reindex | (b), decided 2026-10-12: only a caller who can open the folder in SharePoint (the folder's nearest ACL root readable); counts and names per caller | 7 |
 | N1 redeemed organization links | grant nothing; the connection page counts files with redeemed links and their redeemers; one log line per such entry (site id, drive id, item id, permission id, link scope, redeemers' ids) | 2 |
@@ -311,7 +314,7 @@ predicate. Nothing changes in `collection` mode.
    `_alias_readable_sql` and their hand-bound parameters; the filter is therefore before any `LIMIT`, count or rank.
    An admin with a `surface=all` credential gets "all" for both parts through `access_policy._is_admin_bypass`, made
    public in this PR so the scope calls the table check and does not copy it; a `surface=stack` credential is
-   filtered (N5). `sp_enforced` and the three residual mode checks of §2 are listed in the PR description.
+   filtered (N5). `sp_enforced` and the four residual mode checks of §2 are listed in the PR description.
    Also under the scope (found while planning the slice, 2026-10-12): `revealed` corrections pass only the
    collection part, never the SharePoint part; the admin fast paths that read membership and stats tables run only
    when `scope.unrestricted`; and admin routes that return SharePoint content or names (access picker search,
@@ -460,7 +463,7 @@ slice 2's walk, `document` mode:
 3. `node_alias_sources.corpus_file_id` (migration, PK change, consolidation upsert, the DuckDB migration script):
    alias writes record the file; deletes and replaces remove the file's alias rows in the same transaction as its
    claims and delete aliases left without a source (code map §2.4 lists the five delete paths). Legacy rows without
-   a file are hidden for SharePoint collections when `scope.sp_enforced` (one of the three residual mode checks of
+   a file are hidden for SharePoint collections when `scope.sp_enforced` (one of the four residual mode checks of
    §2) until re-extraction (a backfill job re-runs fact extraction per collection, budgeted).
 4. Library facets and typeahead: labels from aliases with a readable file source; counts from readable claims with
    tiers and `wrong`/`restricted` corrections. The per-collection membership tables cannot express per-file access:
@@ -545,7 +548,9 @@ alias that only one deleted file carried disappears while its entity stays throu
    the membership chain. When the log succeeds no walk is queued; instead the dispatcher queues a walk for any
    drive with no completed walk in 24 h (`walk_trigger = daily`), which catches what the log does not show. Daily
    walk cost: listing pages (1,000 items each) + one `/permissions` read per root; mirror-a 1.16M items: 1,189
-   requests, 4,704 RU, 47 min; the production library above (~973k items, 467 roots): ~4,100 RU and ~40 min a day. Every refresh and continuation runs at
+   requests, 4,704 RU, 47 min (mirror-a walk stats, 2026-10-13); the production library above (production aggregates
+   2026-10-08: ~973k crawled items in its one drive, 388 + 79 = 467 roots across its two connections on that drive):
+   ~4,100 RU and ~40 min a day. Every refresh and continuation runs at
    most ~1 min and continues in a new run of the same priority (path phase priority 10). The status shows `path_sets`
    of the last full refresh, so an admin sees which side of the crossover a drive is on. The content stream keeps
    today's `extraction.webhook_min_interval_s` guard, so a content-only change (an edit, a new file, a move out of
@@ -589,7 +594,7 @@ alias that only one deleted file carried disappears while its entity stays throu
    - agent memory notebooks: from the turn's marks (slice 6b); notes from before the release have a `legacy` record
      and load as today, as N8 does for corporate memory. Built in this final form only: the switch flips after
      slice 7, so no interim rule is needed.
-2. **`agnes pull`**: when `scope.sp_enforced` (one of the three residual mode checks of §2), packages exclude
+2. **`agnes pull`**: when `scope.sp_enforced` (one of the four residual mode checks of §2), packages exclude
    SharePoint-origin chunks and earlier package URLs answer 403. The design's
    `sharepoint.laptop_distribution` setting is not added: only its `false` behaviour is built, and the key comes with
    the `true` path of D7, which this plan does not build.
@@ -654,7 +659,7 @@ hidden until the permission check runs), after slices 5 and 7.
   `AGNES_ACL_GUARANTEE_MODE`, `AGNES_SP_SUBSCRIPTION_DAYS` and `AGNES_SP_SUBSCRIPTION_RENEW_WITHIN_HOURS` are removed
   (their replacements are `sharepoint.access` keys);
 - the `read_model` switch, `read_model.current()`, the classification validator, `ReadScope.sp_enforced` (the type
-  checker then finds the three residual mode checks of §2) and the `collection` branch of `ReadScope`;
+  checker then finds the four residual mode checks of §2) and the `collection` branch of `ReadScope`;
 - on an instance that upgrades while still on `collection` (on-prem, fleet), the release runs the classification and
   the first walk before it drops the mode, or the operator announces D18 for that instance;
 - legacy alias rows without `corpus_file_id`;
