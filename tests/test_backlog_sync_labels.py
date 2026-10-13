@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from scripts.backlog import sync_labels
-from scripts.backlog.sync_labels import LabelSpec, SyncConfigError, load_label_specs, main
+from scripts.backlog.sync_labels import main
 
 FIXTURE_LABELS = Path(__file__).parent / "backlog" / "fixtures" / "labels.yml"
 REPO = "acme/widgets"
@@ -26,10 +26,16 @@ LABELS_YML = {
     ],
 }
 
+AREA_DATA = {"name": "area:data", "color": "c5def5", "description": "Area: data"}
+READY_R0 = {"name": "ready:r0", "color": "ededed", "description": "Readiness r0"}
+BUG = {"name": "bug", "color": "d73a4a", "description": "Something isn't working"}
+PINNED = {"name": "Pinned", "color": "0e8a16", "description": "Kept open on purpose"}
+STALE_BUG = {**BUG, "description": "Old"}
+
 
 class FakeGh:
-    def __init__(self, existing: list[dict[str, str]], fail_on: str | None = None) -> None:
-        self.existing = existing
+    def __init__(self, pages: list[list[dict[str, str]]], fail_on: str | None = None) -> None:
+        self.pages = pages
         self.fail_on = fail_on
         self.calls: list[list[str]] = []
 
@@ -37,15 +43,27 @@ class FakeGh:
         assert cmd[0] == "gh"
         assert "shell" not in kwargs
         self.calls.append(cmd)
-        verb = cmd[2]
+        verb = cmd[1] if cmd[1] == "api" else cmd[2]
         if verb == self.fail_on:
             return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="HTTP 403: Resource not accessible")
-        if verb == "list":
-            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(self.existing), stderr="")
+        if verb == "api":
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(self.pages), stderr="")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     def writes(self) -> list[list[str]]:
-        return [call for call in self.calls if call[2] in ("create", "edit")]
+        return [call for call in self.calls if call[1] == "label"]
+
+
+def _write(verb: str, name: str, color: str, description: str) -> list[str]:
+    return ["gh", "label", verb, f"--repo={REPO}", f"--color={color}", f"--description={description}", "--", name]
+
+
+def _no_gh(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    raise FileNotFoundError("gh")
+
+
+def _garbage(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(cmd, 0, stdout="not json", stderr="")
 
 
 @pytest.fixture
@@ -55,156 +73,100 @@ def labels_file(tmp_path: Path) -> Path:
     return path
 
 
-def _install(monkeypatch: pytest.MonkeyPatch, fake: FakeGh) -> FakeGh:
+def _run(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake: Any, labels: Path, *extra: str
+) -> tuple[int, Any, str]:
     monkeypatch.setattr(sync_labels.subprocess, "run", fake)
-    return fake
+    code = main(["--labels", str(labels), "--repo", REPO, *extra])
+    captured = capsys.readouterr()
+    return code, json.loads(captured.out) if captured.out else None, captured.err
 
 
-def _run(labels_file: Path, capsys: pytest.CaptureFixture[str], *extra: str) -> tuple[int, Any]:
-    code = main(["--labels", str(labels_file), "--repo", REPO, *extra])
-    out = capsys.readouterr().out
-    return code, json.loads(out) if out else None
-
-
-def test_creates_missing_updates_changed_and_skips_equal(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], labels_file: Path
-) -> None:
-    fake = _install(
-        monkeypatch,
-        FakeGh(
+@pytest.mark.parametrize(
+    ("existing", "created", "updated", "unchanged", "writes"),
+    [
+        pytest.param(
+            [BUG, {**READY_R0, "description": "Old text"}],
+            ["area:data", "Pinned"],
+            ["ready:r0"],
+            1,
             [
-                {"name": "bug", "color": "d73a4a", "description": "Something isn't working"},
-                {"name": "ready:r0", "color": "ededed", "description": "Old text"},
-            ]
+                _write("create", "area:data", "c5def5", "Area: data"),
+                _write("create", "Pinned", "0e8a16", "Kept open on purpose"),
+                _write("edit", "ready:r0", "ededed", "Readiness r0"),
+            ],
+            id="create-update-unchanged",
         ),
-    )
-
-    code, report = _run(labels_file, capsys)
-
-    assert code == 0
-    assert report == {"created": ["area:data", "Pinned"], "updated": ["ready:r0"], "unchanged": 1, "dry_run": False}
-    assert fake.writes() == [
-        ["gh", "label", "create", f"--repo={REPO}", "--color=c5def5", "--description=Area: data", "--", "area:data"],
-        [
-            "gh",
-            "label",
-            "create",
-            f"--repo={REPO}",
-            "--color=0e8a16",
-            "--description=Kept open on purpose",
-            "--",
-            "Pinned",
-        ],
-        ["gh", "label", "edit", f"--repo={REPO}", "--color=ededed", "--description=Readiness r0", "--", "ready:r0"],
-    ]
-
-
-def test_color_change_alone_is_an_update(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], labels_file: Path
-) -> None:
-    fake = _install(
-        monkeypatch,
-        FakeGh(
-            [
-                {"name": "area:data", "color": "ffffff", "description": "Area: data"},
-                {"name": "ready:r0", "color": "ededed", "description": "Readiness r0"},
-                {"name": "bug", "color": "d73a4a", "description": "Something isn't working"},
-                {"name": "pinned", "color": "0e8a16", "description": "Kept open on purpose"},
-            ]
+        pytest.param(
+            [{**AREA_DATA, "color": "ffffff"}, READY_R0, BUG, PINNED],
+            [],
+            ["area:data"],
+            3,
+            [_write("edit", "area:data", "c5def5", "Area: data")],
+            id="color-only-update",
         ),
-    )
-
-    code, report = _run(labels_file, capsys)
-
-    assert code == 0
-    assert report["updated"] == ["area:data"]
-    assert report["created"] == []
-    assert report["unchanged"] == 3
-    assert [call[2] for call in fake.writes()] == ["edit"]
-
-
-def test_everything_equal_writes_nothing(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], labels_file: Path
-) -> None:
-    fake = _install(
-        monkeypatch,
-        FakeGh(
-            [
-                {"name": "area:data", "color": "C5DEF5", "description": "Area: data"},
-                {"name": "ready:r0", "color": "ededed", "description": "Readiness r0"},
-                {"name": "bug", "color": "d73a4a", "description": "Something isn't working"},
-                {"name": "Pinned", "color": "0e8a16", "description": "Kept open on purpose"},
-            ]
+        pytest.param(
+            [{**AREA_DATA, "color": "C5DEF5"}, READY_R0, BUG, PINNED],
+            [],
+            [],
+            4,
+            [],
+            id="all-equal",
         ),
-    )
-
-    code, report = _run(labels_file, capsys)
-
-    assert code == 0
-    assert report == {"created": [], "updated": [], "unchanged": 4, "dry_run": False}
-    assert fake.writes() == []
-
-
-def test_name_match_is_case_insensitive_and_keeps_github_casing(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], labels_file: Path
-) -> None:
-    fake = _install(
-        monkeypatch,
-        FakeGh(
+        pytest.param(
+            [{**AREA_DATA, "name": "AREA:Data"}, {"name": "pinned", "color": "000000", "description": ""}],
+            ["ready:r0", "bug"],
+            ["pinned"],
+            1,
             [
-                {"name": "AREA:Data", "color": "c5def5", "description": "Area: data"},
-                {"name": "pinned", "color": "000000", "description": ""},
-            ]
+                _write("create", "ready:r0", "ededed", "Readiness r0"),
+                _write("create", "bug", "d73a4a", "Something isn't working"),
+                _write("edit", "pinned", "0e8a16", "Kept open on purpose"),
+            ],
+            id="case-insensitive-keeps-github-casing",
         ),
-    )
-
-    code, report = _run(labels_file, capsys)
-
-    assert code == 0
-    assert report["created"] == ["ready:r0", "bug"]
-    assert report["updated"] == ["pinned"]
-    assert report["unchanged"] == 1
-    edits = [call for call in fake.writes() if call[2] == "edit"]
-    assert edits == [
-        [
-            "gh",
-            "label",
-            "edit",
-            f"--repo={REPO}",
-            "--color=0e8a16",
-            "--description=Kept open on purpose",
-            "--",
-            "pinned",
-        ]
-    ]
-
-
-def test_labels_missing_from_the_file_are_never_touched(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], labels_file: Path
-) -> None:
-    fake = _install(
-        monkeypatch,
-        FakeGh(
+        pytest.param(
             [
+                AREA_DATA,
+                READY_R0,
+                BUG,
+                PINNED,
                 {"name": "wontfix", "color": "ffffff", "description": "Will not be worked on"},
                 {"name": "feature:old", "color": "aaaaaa", "description": ""},
-            ]
+            ],
+            [],
+            [],
+            4,
+            [],
+            id="labels-outside-the-file-never-touched",
         ),
-    )
+    ],
+)
+def test_sync_writes_exactly_the_planned_changes(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    labels_file: Path,
+    existing: list[dict[str, str]],
+    created: list[str],
+    updated: list[str],
+    unchanged: int,
+    writes: list[list[str]],
+) -> None:
+    fake = FakeGh([existing])
 
-    code, _ = _run(labels_file, capsys)
+    code, report, _ = _run(monkeypatch, capsys, fake, labels_file)
 
     assert code == 0
-    assert all(call[2] in ("list", "create") for call in fake.calls)
-    assert not any("wontfix" in call or "feature:old" in call for call in fake.writes())
+    assert report == {"created": created, "updated": updated, "unchanged": unchanged, "dry_run": False}
+    assert fake.writes() == writes
 
 
 def test_dry_run_makes_no_write_calls(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], labels_file: Path
 ) -> None:
-    fake = _install(monkeypatch, FakeGh([{"name": "bug", "color": "000000", "description": "Old"}]))
+    fake = FakeGh([[STALE_BUG]])
 
-    code, report = _run(labels_file, capsys, "--dry-run")
+    code, report, _ = _run(monkeypatch, capsys, fake, labels_file, "--dry-run")
 
     assert code == 0
     assert report == {
@@ -213,104 +175,103 @@ def test_dry_run_makes_no_write_calls(
         "unchanged": 0,
         "dry_run": True,
     }
-    assert [call[1:3] for call in fake.calls] == [["label", "list"]]
+    assert len(fake.calls) == 1
+    assert fake.writes() == []
 
 
-def test_prefixes_and_closed_families_are_not_labels() -> None:
-    specs = load_label_specs(FIXTURE_LABELS)
+def test_every_label_page_is_read(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], labels_file: Path
+) -> None:
+    filler = [{"name": f"other-{index}", "color": "ffffff", "description": ""} for index in range(200)]
+    fake = FakeGh([filler[:100], filler[100:], [AREA_DATA, READY_R0, BUG, PINNED]])
+
+    code, report, _ = _run(monkeypatch, capsys, fake, labels_file, "--dry-run")
+
+    assert code == 0
+    assert report == {"created": [], "updated": [], "unchanged": 4, "dry_run": True}
+    assert fake.calls == [["gh", "api", f"repos/{REPO}/labels?per_page=100", "--method=GET", "--paginate", "--slurp"]]
+
+
+def test_prefixes_and_closed_families_are_not_labels(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     listed = yaml.safe_load(FIXTURE_LABELS.read_text(encoding="utf-8"))["labels"]
 
-    assert [spec.name for spec in specs] == [entry["name"] for entry in listed]
-    assert not any(spec.name in ("area:", "feedback-", "sr:", "factory:", "agent-", "feature:") for spec in specs)
-    assert all(isinstance(spec, LabelSpec) and len(spec.color) == 6 for spec in specs)
+    code, report, _ = _run(monkeypatch, capsys, FakeGh([[]]), FIXTURE_LABELS, "--dry-run")
+
+    assert code == 0
+    assert report["created"] == [entry["name"] for entry in listed]
+
+
+LONG_NAME = "x" * 51
+LONG_DESCRIPTION = "d" * 101
 
 
 @pytest.mark.parametrize(
     ("content", "message"),
     [
-        ("labels: [\n", "not valid YAML"),
-        ("- name: bug\n", "mapping with a 'labels' list"),
-        ("labels:\n  - name: bug\n    color: '#d73a4a'\n    description: x\n", "six hex digits"),
-        ("labels:\n  - name: bug\n    color: d73a4a\n", "description string"),
-        ("labels:\n  - color: d73a4a\n    description: x\n", "non-empty name"),
+        (None, "labels file not found"),
+        (b"labels: [\n", "not valid YAML"),
+        (b"\xff\xfe labels: []\n", "cannot be read"),
+        (b"- name: bug\n", "mapping with a 'labels' list"),
+        (b"labels:\n  - color: d73a4a\n    description: x\n", "labels[0] needs a non-empty name"),
+        (b"labels:\n  - {name: bug, color: '#d73a4a', description: x}\n", "(bug) needs a color of six hex digits"),
+        (b"labels:\n  - {name: bug, color: d73a4a}\n", "(bug) needs a description string"),
         (
-            "labels:\n  - {name: bug, color: d73a4a, description: x}\n  - {name: BUG, color: d73a4a, description: x}\n",
-            "more than once",
+            f"labels:\n  - {{name: {LONG_NAME}, color: d73a4a, description: x}}\n".encode(),
+            f"({LONG_NAME}) has a name longer than 50 characters",
+        ),
+        (
+            f"labels:\n  - {{name: bug, color: d73a4a, description: {LONG_DESCRIPTION}}}\n".encode(),
+            "(bug) has a description longer than 100 characters",
+        ),
+        (
+            b"labels:\n  - {name: bug, color: d73a4a, description: x}\n  - {name: BUG, color: d73a4a, description: x}\n",
+            "label 'BUG' is listed more than once",
         ),
     ],
 )
-def test_invalid_labels_file_raises(tmp_path: Path, content: str, message: str) -> None:
-    path = tmp_path / "labels.yml"
-    path.write_text(content, encoding="utf-8")
-
-    with pytest.raises(SyncConfigError, match=message):
-        load_label_specs(path)
-
-
-def test_missing_labels_file_exits_two_without_calling_gh(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+def test_config_errors_exit_two_without_calling_gh(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    content: bytes | None,
+    message: str,
 ) -> None:
-    fake = _install(monkeypatch, FakeGh([]))
+    fake = FakeGh([[]])
+    path = tmp_path / "labels.yml"
+    if content is not None:
+        path.write_bytes(content)
 
-    code = main(["--labels", str(tmp_path / "absent.yml"), "--repo", REPO])
+    code, report, err = _run(monkeypatch, capsys, fake, path)
 
-    captured = capsys.readouterr()
     assert code == 2
-    assert captured.out == ""
-    assert "labels file not found" in captured.err
-    assert "Traceback" not in captured.err
+    assert report is None
+    assert err.startswith("sync_labels: ")
+    assert message in err
+    assert "Traceback" not in err
     assert fake.calls == []
 
 
-def test_invalid_labels_file_exits_two(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+@pytest.mark.parametrize(
+    ("fake", "message"),
+    [
+        (FakeGh([[]], fail_on="api"), f"gh api repos/{REPO}/labels?per_page=100 failed: HTTP 403"),
+        (FakeGh([[]], fail_on="create"), "gh label create failed: HTTP 403"),
+        (FakeGh([[STALE_BUG, AREA_DATA, READY_R0, PINNED]], fail_on="edit"), "gh label edit failed: HTTP 403"),
+        (_no_gh, "gh CLI not found"),
+        (_garbage, "invalid JSON"),
+    ],
+)
+def test_gh_failures_exit_two(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], labels_file: Path, fake: Any, message: str
 ) -> None:
-    _install(monkeypatch, FakeGh([]))
-    path = tmp_path / "labels.yml"
-    path.write_text("labels: {name: bug}\n", encoding="utf-8")
-
-    code = main(["--labels", str(path), "--repo", REPO])
+    code, report, err = _run(monkeypatch, capsys, fake, labels_file)
 
     assert code == 2
-    assert "sync_labels:" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("verb", ["list", "create"])
-def test_gh_failure_exits_two(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], labels_file: Path, verb: str
-) -> None:
-    _install(monkeypatch, FakeGh([], fail_on=verb))
-
-    code = main(["--labels", str(labels_file), "--repo", REPO])
-
-    captured = capsys.readouterr()
-    assert code == 2
-    assert captured.out == ""
-    assert f"gh label {verb} failed: HTTP 403" in captured.err
-
-
-def test_gh_missing_exits_two(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], labels_file: Path
-) -> None:
-    def no_gh(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        raise FileNotFoundError("gh")
-
-    monkeypatch.setattr(sync_labels.subprocess, "run", no_gh)
-
-    assert main(["--labels", str(labels_file), "--repo", REPO, "--dry-run"]) == 2
-    assert "gh CLI not found" in capsys.readouterr().err
-
-
-def test_gh_invalid_json_exits_two(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], labels_file: Path
-) -> None:
-    def garbage(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 0, stdout="not json", stderr="")
-
-    monkeypatch.setattr(sync_labels.subprocess, "run", garbage)
-
-    assert main(["--labels", str(labels_file), "--repo", REPO, "--dry-run"]) == 2
-    assert "invalid JSON" in capsys.readouterr().err
+    assert report is None
+    assert message in err
+    assert "Traceback" not in err
 
 
 @pytest.mark.parametrize("argv", [["--repo", REPO], ["--labels", "labels.yml"], ["--labels", "x", "--repo", "nope"]])

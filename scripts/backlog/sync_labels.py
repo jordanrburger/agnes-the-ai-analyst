@@ -15,7 +15,9 @@ import yaml
 EXIT_OK = 0
 EXIT_ERROR = 2
 
-LIST_LIMIT = "1000"
+PAGE_SIZE = 100
+MAX_NAME_LENGTH = 50
+MAX_DESCRIPTION_LENGTH = 100
 REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 COLOR_PATTERN = re.compile(r"^[0-9A-Fa-f]{6}$")
 
@@ -52,7 +54,11 @@ def load_label_specs(path: Path) -> list[LabelSpec]:
     if not path.is_file():
         raise SyncConfigError(f"labels file not found: {path}")
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SyncConfigError(f"labels file {path} cannot be read: {exc}") from exc
+    try:
+        data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise SyncConfigError(f"labels file {path} is not valid YAML: {exc}") from exc
     entries = data.get("labels") if isinstance(data, dict) else None
@@ -76,12 +82,16 @@ def _parse_entry(path: Path, index: int, entry: Any) -> LabelSpec:
     name = entry.get("name")
     if not isinstance(name, str) or not name.strip() or name != name.strip():
         raise SyncConfigError(f"{where} needs a non-empty name without surrounding whitespace")
+    if len(name) > MAX_NAME_LENGTH:
+        raise SyncConfigError(f"{where} ({name}) has a name longer than {MAX_NAME_LENGTH} characters")
     color = entry.get("color")
     if not isinstance(color, str) or not COLOR_PATTERN.match(color):
         raise SyncConfigError(f"{where} ({name}) needs a color of six hex digits without '#'")
     description = entry.get("description")
     if not isinstance(description, str):
         raise SyncConfigError(f"{where} ({name}) needs a description string")
+    if len(description) > MAX_DESCRIPTION_LENGTH:
+        raise SyncConfigError(f"{where} ({name}) has a description longer than {MAX_DESCRIPTION_LENGTH} characters")
     return LabelSpec(name, color.lower(), description)
 
 
@@ -96,17 +106,17 @@ def run_gh(args: Sequence[str]) -> str:
 
 
 def fetch_labels(repo: str) -> list[LabelSpec]:
-    raw = run_gh(["label", "list", "--repo", repo, "--limit", LIST_LIMIT, "--json", "name,color,description"])
+    raw = run_gh(["api", f"repos/{repo}/labels?per_page={PAGE_SIZE}", "--method=GET", "--paginate", "--slurp"])
     try:
-        payload = json.loads(raw)
+        pages = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise GhError(f"gh label list returned invalid JSON: {exc}") from exc
-    if not isinstance(payload, list):
-        raise GhError("gh label list did not return a JSON list")
+        raise GhError(f"gh api labels returned invalid JSON: {exc}") from exc
+    if not isinstance(pages, list) or not all(isinstance(page, list) for page in pages):
+        raise GhError("gh api labels did not return a list of label pages")
     labels: list[LabelSpec] = []
-    for item in payload:
+    for item in (item for page in pages for item in page):
         if not isinstance(item, dict) or not isinstance(item.get("name"), str):
-            raise GhError("gh label list returned an entry without a name")
+            raise GhError("gh api labels returned an entry without a name")
         labels.append(LabelSpec(item["name"], str(item.get("color") or "").lower(), str(item.get("description") or "")))
     return labels
 
