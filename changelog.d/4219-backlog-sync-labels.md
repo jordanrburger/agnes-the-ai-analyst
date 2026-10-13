@@ -1,0 +1,2 @@
+### Internal
+- `scripts/backlog/sync_labels.py` creates or updates the GitHub labels listed under `labels` in a backlog `labels.yml` (color and description, names matched case-insensitively), never deleting or renaming a label the file does not list. It prints a JSON summary of created, updated and unchanged labels, writes nothing with `--dry-run`, and exits 2 on a missing or invalid file or a failing `gh` call. `scripts/backlog/` is now excluded from the Docker image.

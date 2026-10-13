@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+from tests.helpers.read_scope import collection_scope
+
 TABLES = [
     {"id": "t_orders", "name": "orders", "description": "customer orders and revenue", "columns_json": None},
     {"id": "t_web", "name": "web_sessions", "description": "web analytics sessions", "columns_json": None},
@@ -29,8 +31,8 @@ METRICS = [
 ]
 
 
-def _fake_chunks(corpus_ids, query, k=10):
-    if not corpus_ids:
+def _fake_chunks(scope, query, k=10):
+    if not scope.accessible_collection_ids:
         return []
     return [
         {
@@ -81,6 +83,7 @@ _CHUNK_HIT = {
     "confidence": "high",
 }
 
+
 def _no_glossary(query, limit=10):
     """Default glossary mock — empty, so the base tests keep their 3-type shape."""
     return []
@@ -99,7 +102,7 @@ def test_merges_all_five_sources():
     ):
         hits = unified_search(
             "invoices orders revenue",
-            corpus_ids=["c1"],
+            scope=collection_scope(["c1"]),
             tables=TABLES,
             metrics=METRICS,
             knowledge_hits=_KNOWLEDGE_HITS,
@@ -134,7 +137,7 @@ def test_glossary_is_public_independent_of_grants():
         patch("src.search.unified._chunk_search", chunks),
         patch("src.search.unified._glossary_search", _fake_glossary),
     ):
-        hits = unified_search("revenue", corpus_ids=[], tables=[], metrics=[], k=10)
+        hits = unified_search("revenue", scope=collection_scope([]), tables=[], metrics=[], k=10)
     types = {h["type"] for h in hits}
     assert "glossary" in types  # public
     assert "knowledge" not in types
@@ -150,9 +153,9 @@ def test_metrics_absent_when_not_passed():
         patch("src.search.unified._chunk_search", _fake_chunks),
         patch("src.search.unified._glossary_search", _no_glossary),
     ):
-        hits = unified_search("revenue", corpus_ids=[], tables=[], metrics=[], k=10)
+        hits = unified_search("revenue", scope=collection_scope([]), tables=[], metrics=[], k=10)
         # omitted entirely (default None) behaves the same
-        hits2 = unified_search("revenue", corpus_ids=[], tables=[], k=10)
+        hits2 = unified_search("revenue", scope=collection_scope([]), tables=[], k=10)
     assert not any(h["type"] == "metric" for h in hits)
     assert not any(h["type"] == "metric" for h in hits2)
 
@@ -165,9 +168,7 @@ def test_fail_closed_per_source():
         patch("src.search.unified._chunk_search", chunks),
         patch("src.search.unified._glossary_search", _no_glossary),
     ):
-        hits = unified_search(
-            "invoices", corpus_ids=[], tables=[], metrics=[], k=10
-        )
+        hits = unified_search("invoices", scope=collection_scope([]), tables=[], metrics=[], k=10)
     assert hits == []
     assert calls == []
 
@@ -210,7 +211,7 @@ def test_semantic_buckets_capped_so_legacy_types_not_displaced():
     ):
         hits = unified_search(
             "revenue orders",
-            corpus_ids=["c1"],
+            scope=collection_scope(["c1"]),
             tables=TABLES,
             metrics=many_metrics,
             knowledge_hits=_KNOWLEDGE_HITS,
@@ -285,7 +286,7 @@ def test_one_document_yields_one_hit_not_one_per_chunk():
     ):
         hits = unified_search(
             "bi_chargeability",
-            corpus_ids=["c1"],
+            scope=collection_scope(["c1"]),
             tables=CHARGEABILITY_TABLES,
             k=8,
         )
@@ -313,7 +314,7 @@ def test_a_lone_document_keeps_every_passage():
     ):
         hits = unified_search(
             "bi_chargeability",
-            corpus_ids=["c1"],
+            scope=collection_scope(["c1"]),
             tables=[],
             k=8,
         )
@@ -332,7 +333,7 @@ def test_a_matching_table_is_not_crowded_out_by_one_documents_chunks():
     ):
         hits = unified_search(
             "bi_chargeability",
-            corpus_ids=["c1"],
+            scope=collection_scope(["c1"]),
             tables=CHARGEABILITY_TABLES,
             k=8,
         )
@@ -356,9 +357,7 @@ def test_distinct_documents_are_all_kept():
         patch("src.search.unified._chunk_search", _two_files),
         patch("src.search.unified._glossary_search", lambda q, limit=10: []),
     ):
-        hits = unified_search(
-            "bi_chargeability", corpus_ids=["c1"], tables=[], k=8
-        )
+        hits = unified_search("bi_chargeability", scope=collection_scope(["c1"]), tables=[], k=8)
 
     assert {h["file_id"] for h in hits if h["type"] == "chunk"} == {"fa", "fb"}
 
@@ -395,7 +394,7 @@ def test_an_installed_plugin_is_findable_by_name():
     ):
         hits = unified_search(
             "sales_proposal",
-            corpus_ids=[],
+            scope=collection_scope([]),
             tables=[],
             plugins=PLUGINS,
             k=8,
@@ -428,7 +427,7 @@ def test_the_named_plugin_outranks_a_metric_that_merely_mentions_it():
     ):
         hits = unified_search(
             "sales_proposal",
-            corpus_ids=[],
+            scope=collection_scope([]),
             tables=[],
             metrics=metrics,
             plugins=PLUGINS,
@@ -446,9 +445,7 @@ def test_plugins_are_absent_when_the_caller_was_granted_none():
         patch("src.search.unified._chunk_search", lambda *a, **k: []),
         patch("src.search.unified._glossary_search", lambda q, limit=10: []),
     ):
-        hits = unified_search(
-            "sales_proposal", corpus_ids=[], tables=[], plugins=[], k=8
-        )
+        hits = unified_search("sales_proposal", scope=collection_scope([]), tables=[], plugins=[], k=8)
 
     assert not [h for h in hits if h["type"] == "plugin"]
 
@@ -473,7 +470,7 @@ def test_chunk_hits_override_skips_internal_chunk_search():
     ):
         hits = unified_search(
             "invoices",
-            corpus_ids=["c1"],
+            scope=collection_scope(["c1"]),
             tables=[],
             chunk_hits=[
                 {
@@ -507,7 +504,7 @@ def test_chunk_hits_empty_list_means_no_chunk_results_not_default_fetch():
     ):
         hits = unified_search(
             "invoices",
-            corpus_ids=["c1"],
+            scope=collection_scope(["c1"]),
             tables=[],
             chunk_hits=[],
             k=10,

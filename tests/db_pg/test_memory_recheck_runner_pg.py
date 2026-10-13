@@ -138,7 +138,7 @@ def test_an_errored_recheck_opens_nothing_and_stays_due(world):
 def test_a_group_item_is_never_rechecked(world):
     from src.repositories import memory_checks_repo
 
-    item_id = _item(world, audience="group:Finance")
+    item_id = _item(world, audience=f"group:{world.add_group('Finance', [], [])}")
     _request(item_id)
     executor = _executor()
     assert _run(executor)["not_checkable"] == 1

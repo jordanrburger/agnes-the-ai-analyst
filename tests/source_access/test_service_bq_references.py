@@ -4,6 +4,7 @@ import contextlib
 from types import SimpleNamespace
 
 import duckdb
+import pyarrow as pa
 import pytest
 
 from src.db import snapshot_local_views
@@ -17,7 +18,7 @@ from src.source_access.bq_references import (
 from src.source_access.refusals import SourceAccessRefusal
 from tests.helpers.bigquery_mode import set_bigquery_connection_mode
 from tests.helpers.bq_references import fake_service_dry_run
-from tests.source_access.passthrough_fixture import _auth, passthrough  # noqa: F401
+from tests.source_access.passthrough_fixture import DEFAULT_CAP, _auth, allow_service_jobs, passthrough  # noqa: F401
 
 PROJECT = "test-data-prj"
 SVC_REF = (PROJECT, "ops", "svc_src")
@@ -261,14 +262,46 @@ def _register(table_id, *, name, bucket, source_table, connection_id=None, query
         conn.close()
 
 
-def _service_bq():
+class _ServiceJob:
+    job_id = "job_service_1"
+
+    def __init__(self, *, bytes_processed=4096, failure=None):
+        self.total_bytes_processed = bytes_processed
+        self.total_bytes_billed = 10_485_760
+        self._failure = failure
+
+    def result(self, timeout=None):
+        if self._failure is not None:
+            raise self._failure
+        return self
+
+    def to_arrow(self, create_bqstorage_client=True):
+        if self._failure is not None:
+            raise self._failure
+        return pa.table({"c0": ["service-row"]})
+
+
+class _RecordingServiceClient:
+    def __init__(self, *, bytes_processed=4096, failure=None):
+        self.calls: list[dict] = []
+        self._bytes_processed = bytes_processed
+        self._failure = failure
+
+    def query(self, sql, job_config=None, **kwargs):
+        self.calls.append({"sql": sql, "job_config": job_config, **kwargs})
+        return _ServiceJob(bytes_processed=self._bytes_processed, failure=self._failure)
+
+
+class _NoClient:
+    def query(self, *a, **k):
+        raise AssertionError("the service BigQuery client executed a statement")
+
+
+def _service_bq(*, execute=True, bytes_processed=4096, failure=None):
     from connectors.bigquery.access import BqAccess, BqProjects
 
-    class _NoClient:
-        def query(self, *a, **k):
-            raise AssertionError("the service BigQuery client executed a statement")
-
-    return BqAccess(BqProjects(billing=PROJECT, data=PROJECT), client_factory=lambda p: _NoClient())
+    client = _RecordingServiceClient(bytes_processed=bytes_processed, failure=failure) if execute else _NoClient()
+    return BqAccess(BqProjects(billing=PROJECT, data=PROJECT), client_factory=lambda p: client)
 
 
 def _snapshotted_connection():
@@ -285,12 +318,14 @@ def mixed(passthrough, monkeypatch):  # noqa: F811
     service = _service_bq()
     monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
     monkeypatch.setattr("app.api.query._bq_dry_run_bytes", lambda *a, **k: 1024, raising=False)
+    allow_service_jobs(monkeypatch)
     passthrough.service = service
     return passthrough
 
 
 def _no_service_bigquery(pt):
     assert not any("bigquery_query(" in s for s in pt.analytics.fetched), pt.analytics.fetched
+    assert pt.service.client().calls == []
     assert pt.runner.calls == []
 
 
@@ -364,7 +399,62 @@ def test_query_service_path_runs_a_service_view_over_unregistered_bases(with_pas
     )
 
     assert r.status_code == 200, r.text
-    assert any("bigquery_query(" in s for s in with_passthrough_view.analytics.fetched)
+    calls = with_passthrough_view.service.client().calls
+    assert len(calls) == 1 and "LIMIT" in calls[0]["sql"]
+    assert calls[0]["job_config"].maximum_bytes_billed == DEFAULT_CAP
+    assert calls[0]["job_config"].labels
+    assert not any("bigquery_query(" in s for s in with_passthrough_view.analytics.fetched)
+    body = r.json()
+    assert body["bytes_scanned"] == 4096 and body["bytes_scanned_basis"] == "job"
+
+
+def test_query_service_path_maps_bigquerys_bytes_billed_refusal_to_the_scan_cap(with_passthrough_view, monkeypatch):
+    from google.api_core import exceptions as gexc
+
+    fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "raw", "base_a")])
+    failure = gexc.BadRequest(
+        "Query exceeded limit for bytes billed", errors=[{"reason": "bytesBilledLimitExceeded", "message": "x"}]
+    )
+    service = _service_bq(failure=failure)
+    monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
+
+    r = with_passthrough_view.client.post(
+        "/api/query", json={"sql": "SELECT * FROM svc_view"}, headers=_auth(with_passthrough_view.token)
+    )
+
+    assert r.status_code == 400, r.text
+    detail = r.json()["detail"]
+    assert detail["reason"] == "remote_scan_too_large" and detail["limit_bytes"] == DEFAULT_CAP
+    assert not with_passthrough_view.analytics.fetched
+
+
+def test_query_service_path_does_not_charge_a_job_without_byte_statistics(with_passthrough_view, monkeypatch):
+    fake_service_dry_run(monkeypatch, referenced=[(PROJECT, "raw", "base_a")])
+    service = _service_bq(bytes_processed=None)
+    monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
+    charged: list[int] = []
+
+    class _Quota:
+        def check_daily_budget(self, user_id):
+            return None
+
+        def acquire(self, user_id):
+            import contextlib
+
+            return contextlib.nullcontext()
+
+        def record_bytes(self, user_id, n):
+            charged.append(n)
+
+    monkeypatch.setattr("app.api.query._build_quota_tracker", lambda: _Quota(), raising=False)
+
+    r = with_passthrough_view.client.post(
+        "/api/query", json={"sql": "SELECT * FROM svc_view"}, headers=_auth(with_passthrough_view.token)
+    )
+
+    assert r.status_code == 200, r.text
+    assert r.json()["bytes_scanned"] is None and r.json()["bytes_scanned_basis"] == "job"
+    assert charged == []
 
 
 def test_query_service_path_runs_a_service_view_sharing_a_base_with_a_passthrough_view(
@@ -408,7 +498,8 @@ def test_query_service_path_runs_a_statement_bigquery_confirms(mixed, monkeypatc
     r = mixed.client.post("/api/query", json={"sql": "SELECT * FROM svc"}, headers=_auth(mixed.token))
 
     assert r.status_code == 200, r.text
-    assert any("bigquery_query(" in s for s in mixed.analytics.fetched)
+    assert len(mixed.service.client().calls) == 1
+    assert not any("bigquery_query(" in s for s in mixed.analytics.fetched)
 
 
 def test_query_service_path_reuses_the_cost_guard_dry_run(mixed, monkeypatch):
@@ -539,7 +630,7 @@ def test_hybrid_registration_of_a_service_table_reaches_bigquery(mixed, monkeypa
     from src.remote_query import RemoteQueryEngine
 
     fake_service_dry_run(monkeypatch, referenced=[SVC_REF])
-    engine = RemoteQueryEngine(mixed.analytics, bq_access=mixed.service)
+    engine = RemoteQueryEngine(mixed.analytics, bq_access=_service_bq(execute=False))
 
     from src.remote_query import RemoteQueryError
 

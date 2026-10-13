@@ -208,8 +208,9 @@ no sign-in, so anyone who has it can download the file in that time. An
 instance with no public https address set takes files up to 3.5 MB only.
 When support replies, you also get a notification in your [Inbox](/inbox) that
 opens the report.
-Once support closes a report for good, it takes no more comments: report a
-new problem instead, from the link on that report.
+Once support closes a report for good, the report is marked **Replies
+closed** and takes no more comments: report a new problem instead, with
+**Report a new problem** on that report or the **Report a problem** button.
 
 From the CLI:
 

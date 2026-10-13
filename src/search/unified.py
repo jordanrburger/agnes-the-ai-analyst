@@ -11,7 +11,7 @@ Thin fan-out over the EXISTING search surfaces; none is modified here:
    (name/display_name/description/synonyms); caller-prefiltered by table RBAC.
 5. Glossary — ``glossary_repo().search`` (FTS/BM25 or ILIKE fallback).
 
-RBAC is the caller's responsibility: pass only granted ``corpus_ids`` /
+RBAC is the caller's responsibility: pass the caller's ``ReadScope`` /
 pre-filtered ``tables`` / pre-filtered ``metrics`` / audience-filtered
 ``knowledge_hits``. An empty grant set for a source contributes nothing
 (fail-closed), never "search all".
@@ -25,7 +25,10 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+
+if TYPE_CHECKING:
+    from src.sharepoint_access.scope import ReadScope
 
 _TOKEN = re.compile(r"[a-z0-9]+")
 
@@ -34,10 +37,16 @@ def _tokenize(text: str) -> List[str]:
     return _TOKEN.findall((text or "").lower())
 
 
-def _chunk_search(corpus_ids: List[str], query: str, k: int = 10) -> List[Dict[str, Any]]:
+def _chunk_search(scope: ReadScope, query: str, k: int = 10) -> List[Dict[str, Any]]:
     from src.ingest.retrieval import search
 
-    return search(corpus_ids, query, k=k)
+    return search(scope, query, k=k)
+
+
+def _reaches_collections(scope: ReadScope) -> bool:
+    from src.ingest.retrieval import reaches_collections
+
+    return reaches_collections(scope)
 
 
 GLOSSARY_PAGE_SIZE = 200
@@ -69,9 +78,7 @@ def _glossary_search(query: str, limit: int = 10) -> List[Dict[str, Any]]:
     return glossary_repo().search(query, limit=limit)
 
 
-def _glossary_search_visible(
-    query: str, limit: int, visible: Callable[[Dict[str, Any]], bool]
-) -> List[Dict[str, Any]]:
+def _glossary_search_visible(query: str, limit: int, visible: Callable[[Dict[str, Any]], bool]) -> List[Dict[str, Any]]:
     from src.repositories import glossary_repo
 
     repo = glossary_repo()
@@ -250,7 +257,7 @@ def _plugin_scores(query: str, plugins: List[Dict[str, Any]]) -> List[Dict[str, 
 def unified_search(
     query: str,
     *,
-    corpus_ids: List[str],
+    scope: ReadScope,
     tables: List[Dict[str, Any]],
     metrics: Optional[List[Dict[str, Any]]] = None,
     plugins: Optional[List[Dict[str, Any]]] = None,
@@ -284,7 +291,7 @@ def unified_search(
     exception anywhere else in this function would otherwise take the
     WHOLE combined search down with it. ``None`` (the default) preserves
     the original behavior exactly: every existing caller (this module's own
-    tests) fetches chunks here, keyed on ``corpus_ids``. An explicit ``[]``
+    tests) fetches chunks here, keyed on ``scope``. An explicit ``[]``
     (the degraded case) means "no chunk results", not "fetch normally" —
     checked via ``is not None``, not truthiness.
     """
@@ -307,7 +314,7 @@ def unified_search(
     if chunk_hits is not None:
         _raw_chunk_hits: List[Dict[str, Any]] = chunk_hits
     else:
-        _raw_chunk_hits = _chunk_search(corpus_ids, query, k=k) if corpus_ids else []
+        _raw_chunk_hits = _chunk_search(scope, query, k=k) if _reaches_collections(scope) else []
     candidates_capped = bool(getattr(_raw_chunk_hits, "capped", False))
     resolved_chunk_hits = [dict(h, type="chunk") for h in _raw_chunk_hits]
     # Cap the NAME-matched hits inside the bucket, rather than only capping a

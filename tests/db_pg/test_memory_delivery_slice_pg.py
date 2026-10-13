@@ -21,6 +21,11 @@ pytestmark = pytest.mark.pg
 SLICE = yaml.safe_load((Path(__file__).parents[1] / "fixtures" / "memory_delivery" / "regression_slice.yaml").read_text())
 
 
+def _audience(audience, groups):
+    prefix, _, name = audience.partition(":")
+    return f"group:{groups[name]}" if prefix == "group" else audience
+
+
 @pytest.fixture
 def world(pg_engine_with_schema, monkeypatch, tmp_path):
     w = memory_world(pg_engine_with_schema, monkeypatch, tmp_path)
@@ -30,7 +35,7 @@ def world(pg_engine_with_schema, monkeypatch, tmp_path):
         w.add_group(group["name"], group["members"], group["domains"])
     for lesson in SLICE["lessons"]:
         lesson["item_id"] = w.approve(
-            lesson["statement"], domains=lesson["domains"], audience=lesson["audience"], title=lesson["id"]
+            lesson["statement"], domains=lesson["domains"], audience=_audience(lesson["audience"], w.groups), title=lesson["id"]
         )
     for lesson in SLICE["lessons"]:
         for user_id in lesson.get("dismissed_by") or []:
@@ -283,7 +288,7 @@ def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
     proposal = improvement_proposals_repo().create(
         action="create",
         subject="close packs",
-        payload=_candidate_payload(f"{marker} Finance close packs lock at noon.", audience="group:Finance"),
+        payload=_candidate_payload(f"{marker} Finance close packs lock at noon.", audience="group:g_finance"),
     )
     executor = RecordedTurnExecutor(marker=marker, right="lock at noon", wrong="no idea")
     extractor = DraftingExtractor()

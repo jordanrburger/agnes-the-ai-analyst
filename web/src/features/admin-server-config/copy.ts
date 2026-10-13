@@ -202,6 +202,10 @@ export function inUse(key: string, view: SettingsView): string | undefined {
       return `The default AI model (${text(view('ai.model')) || BUILT_IN_MODEL})`
     case 'extraction.facts.model':
       return BUILT_IN_MODEL
+    case 'corporate_memory_v2.model':
+      return text(view('ai.provider')) === 'openai_compat'
+        ? `The analysis model (${text(view('session_analysis.model')) || text(view('ai.model')) || BUILT_IN_MODEL})`
+        : 'claude-haiku-5-5, or the analysis model if the provider lacks it'
     case 'auth.allowed_domain':
       return 'Any domain'
     case 'instance.name':

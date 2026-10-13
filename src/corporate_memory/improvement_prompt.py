@@ -6,6 +6,10 @@ from typing import Any
 from src.corporate_memory.retrieval import Candidate
 
 DECISION_ACTIONS = ("create", "update", "retire", "resolve_conflict", "attach", "no_change")
+STATEMENT_RULE = "rule"
+STATEMENT_FINDING = "finding"
+STATEMENT_KINDS = (STATEMENT_RULE, STATEMENT_FINDING)
+MAX_STATEMENT_WORDS = 40
 
 TRUST_PREAMBLE = """You maintain an organisation's memory: short statements of organisational knowledge that an AI data assistant is given in every conversation. You receive one new memory signal (something a user taught or corrected, or a gap the assistant found in what is written down about the data), the existing memory items and open proposals most similar to it, and the organisation's memory domains. You decide what change, if any, the signal justifies.
 
@@ -19,6 +23,8 @@ DEFAULT_POLICY = """Propose the smallest change, or none.
 - attach: an open proposal already states the same knowledge; target_id is that proposal.
 - no_change: an existing item already says this, or the signal is not organisational knowledge.
 Write general statements about the organisation's data and processes. Name business entities, tables, metrics and systems. Never name a person, an email address, a ticket or a customer contact.
+A statement is what a later assistant must know or do, in one sentence, two at most, under 40 words. It is never the story of what was found.
+A source_gap signal reports what the assistant found wrong or missing in the data or in what is written down about it. The statement is not that finding but the rule a later assistant must follow because of it: which field or table to use, which rows to exclude, where the right figure lives, or what not to infer, with the reason as a short clause. For example, "Count won deals by excluding stages matching Closed Lost%, because is_won is set wrongly for lost renewals", not "is_won has a data quality issue". A rule is lasting knowledge about how the organisation's data or systems work: what a field, figure or period really means, or what to use or do instead, such as a field, a value, a filter, a source or a method. A field or table whose values are wrong or misleading for every query gets a rule: what to use instead. These are findings, not rules, even when they can be phrased as advice: a bug in one specific query, dashboard, app or pipeline that someone should fix, even when the corrected version can be written down; a defect in one record or entity, such as a duplicate, a placeholder name or two notes that disagree; facts missing from the extracted fact graph or document index, when the signal names nowhere else to find them; and caution such as "verify", "check" or "do not assume" that names nothing to use instead. For a finding, choose no_change and set statement_kind to finding.
 Praise or a successful conversation is a reason to keep an item, not to change it.
 Memory domains decide who receives an item: everyone a domain is shared with receives every item in it, so each extra domain sends the knowledge to more people. Choose domain_ids by who will ask the questions the knowledge answers, never by the subjects it mentions; almost every statement names data, so that alone is no reason to choose a domain.
 - Name exactly one domain in almost every case.
@@ -32,6 +38,7 @@ SUPERSEDED_DEFAULT_POLICY_SHA256 = frozenset(
     {
         "f99d77fbfe37c07948ecf2dc3bd387784f3ef94fded3635252a58a5059d60f77",
         "1648d10e6e8ff954d97e9f5d731c4e64277e21779ff3b9e9afc9e92450b8cc46",
+        "291d25342b43c89fdd851a161291a01ccea7e7699a7b48c87fc2d64b0cd6d99f",
     }
 )
 
@@ -39,7 +46,8 @@ OUTPUT_CONTRACT = """action: one of create, update, retire, resolve_conflict, at
 target_id: an id shown in square brackets, or an empty string for create and no_change. For resolve_conflict, the item the signal contradicts.
 conflict_item_ids: for resolve_conflict, ids of shown items other than target_id that make the same contradicted claim; empty when only target_id does, and empty for every other action.
 title: a short noun phrase naming what the knowledge is about.
-statement: the knowledge as one or two standalone sentences, after the change; for resolve_conflict, the signal's version. Empty for retire and no_change.
+statement: the knowledge as one standalone sentence, two at most, under 40 words, after the change; for resolve_conflict, the signal's version. Empty for retire and no_change.
+statement_kind: rule when the statement tells a later assistant what is true or what to do; finding when the signal only reports a defect, a bug or a missing record and gives no rule to follow.
 domain_ids: the bracketed ids from the Memory domains list whose readers should receive the knowledge; usually exactly one.
 reason: one sentence explaining the choice.
 Respond with valid JSON matching the provided schema and nothing else."""
@@ -52,11 +60,21 @@ DECISION_SCHEMA: dict = {
         "target_id": {"type": "string"},
         "conflict_item_ids": {"type": "array", "items": {"type": "string"}},
         "title": {"type": "string"},
-        "statement": {"type": "string"},
+        "statement": {"type": "string", "description": "One sentence, two at most, under 40 words."},
+        "statement_kind": {"type": "string", "enum": list(STATEMENT_KINDS)},
         "domain_ids": {"type": "array", "items": {"type": "string"}},
         "reason": {"type": "string"},
     },
-    "required": ["action", "target_id", "conflict_item_ids", "title", "statement", "domain_ids", "reason"],
+    "required": [
+        "action",
+        "target_id",
+        "conflict_item_ids",
+        "title",
+        "statement",
+        "statement_kind",
+        "domain_ids",
+        "reason",
+    ],
 }
 
 

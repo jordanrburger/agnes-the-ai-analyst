@@ -1,10 +1,32 @@
 {
   "path": "/admin/prompts",
   "status": {
-    "state": "jinja"
+    "state": "staged",
+    "pr": 4139
+  },
+  "route": {
+    "spa": false,
+    "title": "Prompts",
+    "chrome": "admin",
+    "admin": true
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": []
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_prompts.html",
+        "app/web/templates/_admin_prompts_repo_pane.html",
+        "app/web/templates/_admin_prompts_repo_styles.html",
+        "app/web/static/css/ds_dropdown.css"
+      ],
+      "react": [
+        "web/src/routes/admin/prompts.tsx",
+        "web/src/features/admin-prompts/"
+      ]
+    },
+    "shared": []
   }
 }

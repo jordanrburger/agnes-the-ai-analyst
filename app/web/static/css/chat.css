@@ -2771,6 +2771,20 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   max-width: 70%;
   margin-inline: auto;
 }
+.cloud-chat-system-note-detail {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ds-text-muted);
+}
+.cloud-chat-system-note-detail summary { cursor: pointer; }
+.cloud-chat-system-note-detail code {
+  display: block;
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--ds-font-mono);
+}
 
 /* Next-action chips — the model's suggested follow-ups, lifted out of the
    ```next_actions trailer and rendered under the latest answer only.
@@ -7303,3 +7317,9 @@ span.cloud-chat-cite-ref.is-dead {
 }
 .msg-image-link { overflow-wrap: anywhere; }
 .chat-page-body .vc-bar { top: 16px; bottom: auto; }
+
+.cloud-chat-tool-result th.is-number,
+.cloud-chat-tool-result td.is-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

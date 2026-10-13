@@ -32,6 +32,7 @@ from app.api.me_debug import (
 from app.api.semantic_models import readable_semantic_model_rows
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
+from app.auth.read_scope import get_read_scope
 from app.instance_config import (
     FEATURE_FLAGS,
     feature_enabled,
@@ -121,6 +122,7 @@ from src.repositories import (
     users_repo,
 )
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
+from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 from src.store_guardrails import review_marker
 from src.sync_state_key import sync_state_row_for_registry_row
 
@@ -3224,6 +3226,7 @@ def library_facet_search(
     limit: int = 50,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """ "Search facets" typeahead for one entity facet (client / industry /
     offering / document type) — the way to reach a value past the index's
@@ -3251,14 +3254,12 @@ def library_facet_search(
     if fact_type is None:
         raise HTTPException(status_code=404, detail="unknown_facet")
 
-    from app.auth.access import accessible_collection_ids
-
-    readable = accessible_collection_ids(user, conn)
+    readable = scope.accessible_collection_ids
     corpus_ids = list(readable) if readable is not None else None
     limit_norm = max(1, min(limit, _LIBRARY_FACET_SEARCH_MAX))
     try:
         top = facts_repo_.facet_top_values_for_collections(
-            corpus_ids, types=[fact_type], limit_per_type=limit_norm, q=q
+            scope, corpus_ids, types=[fact_type], limit_per_type=limit_norm, q=q
         )
     except Exception as e:
         logger.warning("/library/facets/%s: search failed: %s", facet, e)
@@ -3799,6 +3800,8 @@ def _resolve_library_file(
             file_granted = False
     if not (can_parent or file_granted):
         raise HTTPException(status_code=404, detail="file_not_found")
+    if not read_scope_for_request(user).sp_allows_file(file_id):
+        raise HTTPException(status_code=404, detail="file_not_found")
     return col, row, is_admin, can_parent
 
 
@@ -3881,6 +3884,7 @@ def library_file_graph_section(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """The file page's "Knowledge graph" card (what the graph learned from
     this file), fetched after paint (TEAG-237). The file-scoped twin of
@@ -3904,7 +3908,7 @@ def library_file_graph_section(
     if graph_repo_ is None:
         return HTMLResponse("")
     try:
-        summary = graph_repo_.file_graph_summary(user, file_id, corpus_id=col["id"], via_file_grant=not can_parent)
+        summary = graph_repo_.file_graph_summary(scope, file_id, corpus_id=col["id"], via_file_grant=not can_parent)
     except Exception as e:
         # A read-out on a page that already rendered: a graph that cannot
         # answer costs the reader this card, never the page.
@@ -3962,7 +3966,7 @@ _FACTS_SECTION_PAGE_SIZE = 20
 # genuinely stale entry from a merely old-but-still-correct one.
 _FACTS_SUMMARY_CACHE_TTL_S = 30.0
 _facts_summary_cache_lock = threading.Lock()
-_facts_summary_cache: dict[tuple[str, str, int, int], tuple[float, dict]] = {}
+_facts_summary_cache: dict[tuple, tuple[float, dict]] = {}
 
 # One in-flight computation per key. Devin Review on #2433: moving the section
 # behind a fragment means every open tab issues its OWN request for it, and on
@@ -3971,14 +3975,16 @@ _facts_summary_cache: dict[tuple[str, str, int, int], tuple[float, dict]] = {}
 # Postgres connections where one would do, which is exactly the pile-up this
 # PR set out to remove. The first caller to miss becomes the leader and
 # computes; peers wait on its event and then re-read the cache.
-_facts_summary_inflight: dict[tuple[str, str, int, int], threading.Event] = {}
+_facts_summary_inflight: dict[tuple, threading.Event] = {}
 # A peer never waits forever: if the leader is slower than this (or dies), the
 # peer computes for itself. Slightly above the route's own 20s statement guard,
 # so in practice the leader has either stored a result or failed by then.
 _FACTS_SUMMARY_WAIT_S = 25.0
 
 
-def _cached_collection_facts_summary(facts_repo_, user: dict, corpus_id: str, *, limit: int, offset: int) -> dict:
+def _cached_collection_facts_summary(
+    facts_repo_, user: dict, scope: ReadScope, corpus_id: str, *, limit: int, offset: int
+) -> dict:
     """TTL-cached wrapper around ``facts_repo_.collection_graph_summary`` —
     see the cache's own docstring above for why and the key shape. A cache
     miss (or an expired entry) still calls straight through, so a cold
@@ -3990,6 +3996,8 @@ def _cached_collection_facts_summary(facts_repo_, user: dict, corpus_id: str, *,
     invalidation, which does not matter to what that test asserts."""
     version = getattr(facts_repo_, "corpus_graph_version", lambda _cid: 0)(corpus_id)
     key = (corpus_id, user.get("id") or "", offset, version)
+    if scope.sp_enforced:
+        key = (*key, scope.cache_key)
     deadline = time.monotonic() + _FACTS_SUMMARY_WAIT_S
     ours: threading.Event | None = None
     while True:
@@ -4010,7 +4018,7 @@ def _cached_collection_facts_summary(facts_repo_, user: dict, corpus_id: str, *,
             break
 
     try:
-        summary = facts_repo_.collection_graph_summary(user, corpus_id, limit=limit, offset=offset)
+        summary = facts_repo_.collection_graph_summary(scope, corpus_id, limit=limit, offset=offset)
     finally:
         # Wake peers whether we succeeded or raised — a failure must never be
         # cached, and must never leave peers waiting on a leader that is gone.
@@ -4169,6 +4177,7 @@ def library_folder_peek_rows(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """The first ``_LIBRARY_FOLDER_PEEK`` files of one collection, as Library
     child rows — fetched lazily the first time the Library expands a folder
@@ -4205,7 +4214,7 @@ def library_folder_peek_rows(
     if not is_admin and not can_access_collection(user["id"], col["id"], conn):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
-    files = corpus_files_repo().list_for_corpus(col["id"], limit=_LIBRARY_FOLDER_PEEK)
+    files = corpus_files_repo().list_for_corpus(col["id"], limit=_LIBRARY_FOLDER_PEEK, scope=scope)
     if not files:
         return HTMLResponse("")
     return _library_child_rows_response(request, user, conn, col, files)
@@ -4218,6 +4227,7 @@ async def library_matching_file_rows(
     q: str = "",
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """The file rows of one collection that match ``q`` — as Library child rows.
 
@@ -4254,7 +4264,9 @@ async def library_matching_file_rows(
     if not is_admin and not can_access_collection(user["id"], col["id"], conn):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
-    files = corpus_files_repo().list_for_corpus(col["id"], limit=_LIBRARY_MATCH_LIMIT, q=q_norm, order="newest")
+    files = corpus_files_repo().list_for_corpus(
+        col["id"], limit=_LIBRARY_MATCH_LIMIT, q=q_norm, order="newest", scope=scope
+    )
     if not files:
         return HTMLResponse("")
     return _library_child_rows_response(request, user, conn, col, files)
@@ -4270,6 +4282,7 @@ def library_detail(
     status: str | None = None,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """Collection detail — files + per-file processing status + search box."""
     from app.api.store import _resolve_owner_display
@@ -4305,14 +4318,14 @@ def library_detail(
     # must never make a 26-file collection LOOK like a single file. Only the
     # Files section itself — the count line and its own pager — reacts to the
     # active filter (`files_total` below).
-    files_total_all = cf_repo.count_for_corpus(col["id"])
-    files_indexed_total = cf_repo.count_for_corpus(col["id"], status="indexed") if files_total_all else 0
+    files_total_all = cf_repo.count_for_corpus(col["id"], scope=scope)
+    files_indexed_total = cf_repo.count_for_corpus(col["id"], status="indexed", scope=scope) if files_total_all else 0
     single_file = None
     if files_total_all == 1:
         # Fetch the one true row directly, unfiltered and unpaginated: a
         # `?q=`/`?status=`/`?files_page=` that happens to not match it must
         # not turn a genuine one-file artifact into a blank single-file page.
-        _rows = cf_repo.list_for_corpus(col["id"], limit=1)
+        _rows = cf_repo.list_for_corpus(col["id"], limit=1, scope=scope)
         single_file = _rows[0] if _rows else None
 
     # How many files carry each status, over the WHOLE collection — the
@@ -4322,13 +4335,13 @@ def library_detail(
     # five COUNT queries against nothing is five queries too many.
     status_counts: dict[str, int] = {}
     if files_total_all:
-        status_counts = {s: cf_repo.count_for_corpus(col["id"], status=s) for s in _CORPUS_FILE_STATUSES}
+        status_counts = {s: cf_repo.count_for_corpus(col["id"], status=s, scope=scope) for s in _CORPUS_FILE_STATUSES}
 
     # The Files section's own total: matches `q`/`status`, drives its count
     # line and its pager. Clamped the same way the Facts pager below always
     # should have been — `?files_page=999` lands on the last real page
     # instead of an empty list under a page number nothing links back from.
-    files_total = cf_repo.count_for_corpus(col["id"], q=q_norm, status=status_norm)
+    files_total = cf_repo.count_for_corpus(col["id"], q=q_norm, status=status_norm, scope=scope)
     files_last_page = max(1, -(-files_total // _FILES_SECTION_PAGE_SIZE)) if files_total else 1
     files_page_clamped = max(1, min(files_page, files_last_page))
     # Plain `def`, not `async def`: every call below is blocking
@@ -4347,6 +4360,7 @@ def library_detail(
         q=q_norm,
         status=status_norm,
         order="newest",
+        scope=scope,
     )
 
     # Owner + sharing are rail facts on every resource detail page (see the page
@@ -4442,7 +4456,7 @@ def library_detail(
         conn=conn,
         is_admin=is_admin,
         collection=col,
-        folder_reindex=folder_reindex_panel(col["id"], q_norm, folder_link),
+        folder_reindex=folder_reindex_panel(col["id"], q_norm, folder_link, scope),
         folder_link_refused=folder_link is not None and folder_link.path is None,
         files=files,
         files_total=files_total,
@@ -4490,6 +4504,7 @@ def library_graph_section(
     status: str | None = None,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """The Facts section of one collection's detail page, on its own.
 
@@ -4541,6 +4556,7 @@ def library_graph_section(
         summary = _cached_collection_facts_summary(
             facts_repo_,
             user,
+            scope,
             col["id"],
             limit=_FACTS_SECTION_PAGE_SIZE,
             offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
@@ -4557,6 +4573,7 @@ def library_graph_section(
             summary = _cached_collection_facts_summary(
                 facts_repo_,
                 user,
+                scope,
                 col["id"],
                 limit=_FACTS_SECTION_PAGE_SIZE,
                 offset=(facts_page_clamped - 1) * _FACTS_SECTION_PAGE_SIZE,
@@ -8767,6 +8784,9 @@ async def admin_adoption_page(
     return templates.TemplateResponse(request, "admin_adoption.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/adoption/users/{{user_id}}", response_class=HTMLResponse, include_in_schema=False
+)
 @router.get("/admin/adoption/users/{user_id}", response_class=HTMLResponse)
 async def admin_adoption_user_page(
     user_id: str,
@@ -9518,6 +9538,7 @@ async def admin_scheduler_runs_redirect(_user: dict = Depends(require_admin)):
     return RedirectResponse(url="/admin/activity?source=scheduler", status_code=308)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/prompts", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/prompts", response_class=HTMLResponse)
 async def admin_prompts_page(
     request: Request,

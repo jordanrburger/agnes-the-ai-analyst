@@ -29,6 +29,7 @@ from connectors.llm.exceptions import LLMTimeoutError
 from services.session_pipeline.contract import TICK_DEADLINE, ProcessorResult
 from services.session_pipeline.lib import parse_jsonl
 from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
+from src.corporate_memory.llm_client import build_memory_extractor, configured_memory_model
 from src.session_analysis.extract import extract_facets
 from src.session_analysis.llm_model import extractor_model
 from src.session_analysis.prompt import render_transcript
@@ -281,8 +282,10 @@ class FacetsProcessor:
         repo_factory: Callable[[], Any],
         max_sessions_per_run: int | None = None,
         knowledge_signals: bool = False,
+        memory_extractor: StructuredExtractor | None = None,
     ) -> None:
         self._extractor = extractor
+        self._memory_extractor = memory_extractor or extractor
         self._model = model
         self._repo_factory = repo_factory
         self._knowledge_signals = knowledge_signals
@@ -365,7 +368,11 @@ class FacetsProcessor:
                     _guarded_capture(
                         thread_id,
                         lambda: retry_capture(
-                            record, refs, self._extractor, model=self._model, deadline=_capture_deadline()
+                            record,
+                            refs,
+                            self._memory_extractor,
+                            model=extractor_model(self._memory_extractor) or self._model,
+                            deadline=_capture_deadline(),
                         ),
                     ),
                 )
@@ -396,7 +403,10 @@ class FacetsProcessor:
                 _guarded_capture(
                     record.thread_id,
                     lambda: capture_memory_signals(
-                        facets, self._extractor, model=self._model, deadline=_capture_deadline()
+                        facets,
+                        self._memory_extractor,
+                        model=extractor_model(self._memory_extractor) or self._model,
+                        deadline=_capture_deadline(),
                     ),
                 ),
             )
@@ -431,6 +441,7 @@ def facets_config_fingerprint() -> "tuple | None":
         cfg["max_conversations_per_run"],
         repr(sorted(ai_config.items())) if isinstance(ai_config, dict) else repr(ai_config),
         get_memory_config() is not None,
+        configured_memory_model(),
     )
 
 
@@ -469,6 +480,7 @@ def build_facets_processor() -> FacetsProcessor:
     # `session_facets` row (and the llm_calls provenance beside it) with a
     # model that never ran, which is worse than the pin not applying.
     model = extractor_model(extractor) or cfg["model"] or "unknown"
+    knowledge_signals = get_memory_config() is not None
     if cfg["model"] and model != cfg["model"]:
         logger.warning(
             "session_analysis.model=%r could not be applied: no `ai:` block in "
@@ -482,5 +494,6 @@ def build_facets_processor() -> FacetsProcessor:
         model=model,
         repo_factory=session_facets_repo,
         max_sessions_per_run=cfg["max_conversations_per_run"],
-        knowledge_signals=get_memory_config() is not None,
+        knowledge_signals=knowledge_signals,
+        memory_extractor=build_memory_extractor() if knowledge_signals else None,
     )

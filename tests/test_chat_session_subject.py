@@ -216,9 +216,8 @@ def test_session_list_reports_the_subject_of_a_reopened_discussion(monkeypatch, 
 
 
 def test_session_list_resolves_subjects_off_the_event_loop(monkeypatch, artifacts_host):
-    """The synchronous artifact read + grant check must not run inline on the
-    event loop — the whole per-listing projection goes through one
-    ``asyncio.to_thread`` call, not one thread hop per session."""
+    import asyncio
+
     import app.api.chat as chat_mod
     from app.chat.types import ChatSession, Surface
 
@@ -226,14 +225,18 @@ def test_session_list_resolves_subjects_off_the_event_loop(monkeypatch, artifact
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
 
-    calls: list[tuple] = []
-    real_to_thread = chat_mod.asyncio.to_thread
+    loop_running: list[bool] = []
+    real_resolve = chat_mod._resolve_session_subjects
 
-    async def _spy_to_thread(func, *args, **kwargs):
-        calls.append((func, args, kwargs))
-        return await real_to_thread(func, *args, **kwargs)
+    def _spy_resolve(sessions, user):
+        try:
+            asyncio.get_running_loop()
+            loop_running.append(True)
+        except RuntimeError:
+            loop_running.append(False)
+        return real_resolve(sessions, user)
 
-    monkeypatch.setattr(chat_mod.asyncio, "to_thread", _spy_to_thread)
+    monkeypatch.setattr(chat_mod, "_resolve_session_subjects", _spy_resolve)
     app = _make_app(chat_enabled=True)
 
     def _row(sid, profile=None, subject=None):
@@ -257,9 +260,7 @@ def test_session_list_resolves_subjects_off_the_event_loop(monkeypatch, artifact
     got = {s["id"]: s["subject"] for s in TestClient(app).get("/api/chat/sessions").json()}
 
     assert got["c1"]["title"] == "Q3 revenue"
-    # One thread hop for the whole listing, not one per session.
-    subject_calls = [c for c in calls if c[0] is chat_mod._resolve_session_subjects]
-    assert len(subject_calls) == 1
+    assert loop_running == [False]
 
 
 def test_session_list_caps_subject_resolution_at_fifty_distinct(monkeypatch, artifacts_host):

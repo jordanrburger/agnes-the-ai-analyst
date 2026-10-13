@@ -7,6 +7,8 @@ import pytest
 
 from tests.artifacts.fakes import FakeObjectStore
 
+pytestmark = pytest.mark.pg_only
+
 ENDPOINT = "/api/admin/content-systems/import-examples"
 
 

@@ -35,10 +35,12 @@ from pathlib import Path
 # from this same reload. See ``tests/_backend_pin.py`` for the full docstring
 # and the regression test this mechanism backs.
 from tests._backend_pin import reregister_requires_pg_handler as _reregister_requires_pg_handler
-from tests.db_pg._schema_replay import migrate_to_head
+from tests.db_pg._schema_replay import is_at_head, migrate_to_head
 
 
 def _alembic_upgrade(pg_engine) -> None:
+    if is_at_head(pg_engine):
+        return
     from alembic.config import Config
 
     repo_root = Path(__file__).resolve().parents[2]

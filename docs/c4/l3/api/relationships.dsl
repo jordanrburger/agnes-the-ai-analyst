@@ -484,3 +484,15 @@ apiChatClient -> apiMarketplaceApi "Saves a chat-built skill to the Store" "HTTP
 apiChatClient -> apiOnboarding "Telegram link during onboarding" "HTTPS"
 
 apiWebAssets -> apiInstanceAdmin "Page scripts call the JSON API with the session cookie" "HTTPS"
+
+apiSharepointAccess -> appState "corpus_files origin, content dependencies and the read model's inputs" "SQL"
+apiSharepointAccess -> apiConfig "Reads sharepoint.read_model on every call" "in-process"
+apiSharepointAccess -> apiPatResolver "Takes the human caller and the admin bypass from the authenticated request" "in-process"
+apiCollectionsApi -> apiSharepointAccess "Scopes file lists, previews and search to what the caller may read" "in-process"
+apiKnowledgeSearch -> apiSharepointAccess "Scopes chunk search and digest reads" "in-process"
+apiKnowledgeApi -> apiSharepointAccess "Gates memory and digest delivery on their sources" "in-process"
+apiLibraryModels -> apiSharepointAccess "Scopes Library counts" "in-process"
+apiWeb -> apiSharepointAccess "Scopes page reads of files and the graph" "in-process"
+apiMcp -> apiSharepointAccess "Scopes the graph tools" "in-process"
+gwChatManager -> apiSharepointAccess "Scopes chat document links and agent ingredients to the user" "in-process"
+wkRuntime -> apiSharepointAccess "sharepoint-origin-classify marks SharePoint-origin files" "in-process"

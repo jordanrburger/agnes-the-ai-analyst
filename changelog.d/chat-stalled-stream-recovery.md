@@ -1,2 +1,0 @@
-### Fixed
-- A long chat answer no longer looks frozen after its connection dies silently (a proxy idle timeout, a network change, a laptop waking from sleep). The chat page now checks its connection every 20 seconds while a conversation is open; when the server stops answering, the page reconnects on its own, reloads the conversation and shows the answer as it continues or finishes, without a page refresh.
