@@ -279,6 +279,7 @@ __all__ = [
     "artifact_events_repo",
     "artifact_follows_repo",
     "personal_agent_settings_repo",
+    "personal_agents_repo",
     "artifact_decisions_repo",
     "report_action_runs_repo",
     # Session facets (0122_session_facets) — Postgres-only
@@ -1072,6 +1073,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "personal_agent_settings": {
         PG: ("src.repositories.personal_agent_settings_pg", "PersonalAgentSettingsPgRepository"),
+    },
+    "personal_agents": {
+        PG: ("src.repositories.personal_agents_pg", "PersonalAgentsPgRepository"),
     },
     "report_action_runs": {
         PG: ("src.repositories.report_action_runs_pg", "ReportActionRunsPgRepository"),
@@ -1944,6 +1948,11 @@ def artifact_follows_repo() -> Any:
 def personal_agent_settings_repo() -> Any:
     """A person's personal-agent preferences (PG-only)."""
     return _build("personal_agent_settings")
+
+
+def personal_agents_repo() -> Any:
+    """A person's personal-agent binding and wake checkpoint (PG-only)."""
+    return _build("personal_agents")
 
 
 def artifact_decisions_repo() -> Any:

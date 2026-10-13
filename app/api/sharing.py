@@ -795,6 +795,11 @@ def _validate_and_write_shares(
         return _validate_and_write_artifact_shares(
             resource_id, payload, artifact_levels, artifact_read_groups or [], user, admin
         )
+    if resource_type == "agent" and payload.group_ids:
+        from src.personal_agent.provisioning import is_personal_agent
+
+        if is_personal_agent(resource_id):
+            raise HTTPException(status_code=409, detail="personal_agent_not_shareable")
     try:
         result = set_shares(
             resource_type=resource_type,

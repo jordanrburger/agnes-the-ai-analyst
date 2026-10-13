@@ -1412,6 +1412,11 @@ async def create_grant(
         )
     if not payload.resource_id.strip():
         raise HTTPException(status_code=400, detail="resource_id is required")
+    if rt == ResourceType.AGENT:
+        from src.personal_agent.provisioning import is_personal_agent
+
+        if is_personal_agent(payload.resource_id.strip()):
+            raise HTTPException(status_code=409, detail="personal_agent_not_shareable")
     if rt.value == "mcp_source":
         from app.api.mcp_policy import refuse_purchased_access_source
 

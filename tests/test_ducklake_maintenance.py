@@ -152,6 +152,7 @@ class TestRegistration:
             "artifact-event-sequence",
             "artifact-follow-backfill",
             "artifact-follow-maintenance",
+        "personal-agent-provision",
             "artifacts-expiry-reminders",
             "certified-queries-check",
             "artifacts-usage-telemetry-flush",

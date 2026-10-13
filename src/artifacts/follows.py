@@ -83,6 +83,12 @@ def _enqueue_backfill(user_ids: list[str]) -> None:
         log.warning("artifacts: could not enqueue follow backfill", exc_info=True)
 
 
+def _enqueue_provision(user_ids: list[str]) -> None:
+    from src.personal_agent.provisioning import enqueue_provision
+
+    enqueue_provision(user_ids)
+
+
 def follow_from_interaction(
     conn: Connection,
     *,
@@ -144,6 +150,7 @@ def follow_from_interaction(
         if preferences["backfill_state"] == "pending":
             pending_backfill.append(user_id)
     _enqueue_backfill(pending_backfill)
+    _enqueue_provision([user_id for user_id, outcome in outcomes.items() if outcome in ("followed", "refreshed")])
     return outcomes
 
 

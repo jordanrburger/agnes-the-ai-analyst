@@ -148,6 +148,16 @@ from src.models.notifications import Notification, NotificationInboxSeen
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
+from src.models.personal_agent import (
+    PersonalAgent,
+    PersonalAgentBatch,
+    PersonalAgentDigestItem,
+    PersonalAgentIntent,
+    PersonalAgentNote,
+    PersonalAgentOutbox,
+    PersonalAgentRule,
+    PersonalAgentSpend,
+)
 from src.models.process_restart import ProcessRestartRequest
 from src.models.rbac import (
     ResourceGrant,
@@ -380,6 +390,14 @@ __all__ = [
     "OAuthRefreshToken",
     "OntologyDraft",
     "PendingCode",
+    "PersonalAgent",
+    "PersonalAgentBatch",
+    "PersonalAgentDigestItem",
+    "PersonalAgentIntent",
+    "PersonalAgentNote",
+    "PersonalAgentOutbox",
+    "PersonalAgentRule",
+    "PersonalAgentSpend",
     "PersonalAccessToken",
     "ProcessRestartRequest",
     "Recipe",
