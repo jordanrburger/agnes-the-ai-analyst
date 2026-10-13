@@ -11,4 +11,5 @@
 ### Fixed
 - **`/privacy` no longer claims `/agnes-private` keeps a session entirely off
   the server.** It stops the upload and deletes an uploaded copy; live
-  telemetry is not stopped by it, and the page now says so.
+  telemetry is not stopped by it. The page, the onboarding home page and the
+  "Privacy and your data" guide now say so.

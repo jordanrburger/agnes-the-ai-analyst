@@ -1255,7 +1255,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
       <p class="aic-sub-desc">{% if session_telemetry_available %}A Claude Code or Codex session can arrive in two independent ways. Both can be on at the same time; a session that arrives both ways is merged into one.{% else %}A Claude Code or Codex session you run in your workspace folder is uploaded when it ends.{% endif %} Your team uses the sessions to spot failure patterns and close knowledge gaps.</p>
       <div class="hiw-surfaces">
         <div class="hiw-surface">
-          <p class="hiw-surface-ey">Always on &middot; your workspace folder</p>
+          <p class="hiw-surface-ey">On by default &middot; your workspace folder</p>
           <h3>Upload after the session</h3>
           <p>When a session in the folder you set up with <span class="aic-code">agnes init</span> ends, its full transcript is uploaded in the background. It does not slow you down, and a failed upload is retried after your next session there. A session you continue later is uploaded again. {{ instance_brand_short }} access tokens are removed first; other passwords and keys are not, so never paste them into a session. Nothing is uploaded this way from other folders.</p>
         </div>
@@ -1281,8 +1281,12 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
           <div><strong>The administrators of this instance,</strong> in their session overviews.</div>
         </div>
         <div class="hiw-priv-row">
+          <span class="hiw-priv-mark is-flow" aria-hidden="true">&rarr;</span>
+          <div><strong>Other analysts, as shared knowledge only.</strong> When corporate memory is on, what you teach or correct in a session can become shared knowledge, but only after an administrator or curator approves it. Your conversation itself is not shown to them.</div>
+        </div>
+        <div class="hiw-priv-row">
           <span class="hiw-priv-mark" aria-hidden="true">&check;</span>
-          <div><strong>How long they are kept</strong> is set by your administrators.{% if session_telemetry_available %} The raw copy of live telemetry, kept as a technical backup, is deleted after 7 days.{% endif %}</div>
+          <div><strong>How long they are kept</strong> is set by your administrators; until they set a limit, sessions are kept.{% if session_telemetry_available %} The raw copy of live telemetry, kept as a technical backup, is deleted after 7 days.{% endif %}</div>
         </div>
       </div>
 
