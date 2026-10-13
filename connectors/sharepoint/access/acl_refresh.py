@@ -110,6 +110,8 @@ async def run_acl_refresh(
         result = await run_changelog(connection_id, drive_id, token=after)
         if result["status"] == "fallback":
             enqueue_path_job(connection_id, drive_id)
+            result["walk_trigger"] = f"changelog_{result.get('reason')}"
+            _ensure_walk(connection_id, drive_id, trigger=result["walk_trigger"])
         return result
     repo = sharepoint_acl_repo()
     cutoff = None
@@ -351,10 +353,10 @@ def _continue(
     return {"stage": stage, "after": after}
 
 
-def _ensure_walk(connection_id: str, drive_id: str) -> None:
+def _ensure_walk(connection_id: str, drive_id: str, *, trigger: str = "ancestors_left_to_walk") -> None:
     from connectors.sharepoint.access.jobs import enqueue_walk
 
-    enqueue_walk(connection_id, drive_id)
+    enqueue_walk(connection_id, drive_id, trigger=trigger)
 
 
 def _finish(

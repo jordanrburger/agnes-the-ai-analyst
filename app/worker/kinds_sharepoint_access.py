@@ -134,7 +134,7 @@ def run_sp_delta(payload: dict) -> dict | Deferred:
             summary["path_phase"] = _path_phase_inline(connection_id, drive_id)
             summary["walk_trigger"] = f"changelog_{summary['changelog'].get('reason')}"
             jobs.enqueue_walk(connection_id, drive_id, trigger=summary["walk_trigger"])
-        elif gap_opened:
+        elif gap_opened and summary["changelog"].get("status") == "ok":
             _close_gap(connection_id, drive_id)
     return summary
 
