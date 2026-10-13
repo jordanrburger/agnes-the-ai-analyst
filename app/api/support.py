@@ -94,7 +94,6 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from app import support_config
-from app.services.issue_reply_notify import notify_report_updates, record_report_update
 from src.models.issue_reports import (
     ATTACHMENT_ID_RE,
     ISSUE_STATUSES,
@@ -520,6 +519,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
         code = "unsupported_version" if exc.code == "unsupported_version" else "invalid_payload"
         return _error(400, code, str(exc))
 
+    from app.services.issue_reply_notify import notify_report_updates, record_report_update
     from src.repositories import issue_reports_repo
 
     repo = issue_reports_repo()
@@ -559,7 +559,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             applied += 1
             comments_added += result["comments_added"]
             attachments_added += result["attachments_added"]
-            record_report_update(report_updates, change, result)
+            record_report_update(report_updates, change["issue_id"], result)
         elif result["reason"] == "unknown_issue":
             unknown += 1
         else:

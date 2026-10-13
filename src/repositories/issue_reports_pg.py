@@ -679,6 +679,7 @@ class IssueReportsPgRepository:
             previous = (
                 {"status": prior["status"], "replies_closed": prior["external_replies_closed"]} if prior else None
             )
+            current = {"status": status, "replies_closed": external_replies_closed, "changed_at": external_updated_at}
             applied = conn.execute(
                 sa.text(
                     """
@@ -754,7 +755,11 @@ class IssueReportsPgRepository:
                     "last_new_support_comment_id": None,
                 }
             else:
-                outcome = {**self._apply_snapshot_comments(conn, issue_id, comments), "previous": previous}
+                outcome = {
+                    **self._apply_snapshot_comments(conn, issue_id, comments),
+                    "previous": previous,
+                    "current": current,
+                }
             outcome["attachments_removed"], files = self._apply_removals(
                 conn, issue_id, removed_attachments, external_key, prior_key
             )

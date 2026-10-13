@@ -5,17 +5,18 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.notifications import clip_text, publish_notification
+from src.models.issue_reports import issue_ref
 from src.notification_wording import row_body
 from src.repositories import issue_reports_repo
 
 logger = logging.getLogger(__name__)
 
 _TITLE_MAX = 120
-
+_AWAITING = "Support is waiting for you"
 _TRANSITION_EVENTS = {
     "replies_closed": "Replies closed",
     "resolved": "Resolved",
-    "awaiting_customer": "Support is waiting for you",
+    "awaiting_customer": _AWAITING,
 }
 
 
@@ -23,7 +24,7 @@ def _payload(report: dict, event: str, event_key: str) -> dict:
     return {
         "kind": "issue_support_reply",
         "title": clip_text(report.get("title"), _TITLE_MAX) or "Issue",
-        "body": row_body(event, report.get("external_key") or f"#{report['number']}"),
+        "body": row_body(event, issue_ref(report)),
         "url": f"/me/issues?report={report['id']}",
         "event_key": event_key,
         "target_type": "issue_report",
@@ -32,32 +33,22 @@ def _payload(report: dict, event: str, event_key: str) -> dict:
 
 
 def reply_payload(report: dict, *, external_comment_id: str) -> dict:
-    event = "Support is waiting for you" if report.get("status") == "awaiting_customer" else "Support replied"
+    event = _AWAITING if report.get("status") == "awaiting_customer" else "Support replied"
     return _payload(report, event, f"issue_comment:{report['id']}:{external_comment_id}")
-
-
-def transition_payload(report: dict, *, transition: str, changed_at: str) -> dict:
-    return _payload(
-        report, _TRANSITION_EVENTS[transition], f"issue_transition:{report['id']}:{transition}:{changed_at}"
-    )
 
 
 def report_transition(before: Mapping[str, Any], after: Mapping[str, Any]) -> str | None:
     if after["replies_closed"] and not before["replies_closed"]:
         return "replies_closed"
-    if after["status"] != before["status"] and after["status"] in ("resolved", "awaiting_customer"):
-        return str(after["status"])
+    if after["status"] != before["status"] and after["status"] in _TRANSITION_EVENTS:
+        return after["status"]
     return None
 
 
-def record_report_update(
-    updates: dict[str, dict[str, Any]], change: Mapping[str, Any], result: Mapping[str, Any]
-) -> None:
-    entry = updates.setdefault(change["issue_id"], {"before": result["previous"], "reply": None})
-    entry["after"] = {"status": change["status"], "replies_closed": change["external_replies_closed"]}
-    entry["changed_at"] = change["external_updated_at"].isoformat()
-    if result["last_new_support_comment_id"]:
-        entry["reply"] = result["last_new_support_comment_id"]
+def record_report_update(updates: dict[str, dict[str, Any]], issue_id: str, result: Mapping[str, Any]) -> None:
+    entry = updates.setdefault(issue_id, {"before": result["previous"], "reply": None})
+    entry["after"] = result["current"]
+    entry["reply"] = result["last_new_support_comment_id"] or entry["reply"]
 
 
 def notify_report_updates(updates: Mapping[str, Mapping[str, Any]]) -> None:
@@ -70,7 +61,11 @@ def notify_report_updates(updates: Mapping[str, Mapping[str, Any]]) -> None:
             if not report or not report.get("created_by"):
                 continue
             payload = (
-                transition_payload(report, transition=transition, changed_at=update["changed_at"])
+                _payload(
+                    report,
+                    _TRANSITION_EVENTS[transition],
+                    f"issue_transition:{report['id']}:{transition}:{update['after']['changed_at'].isoformat()}",
+                )
                 if transition
                 else reply_payload(report, external_comment_id=update["reply"])
             )

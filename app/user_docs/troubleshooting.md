@@ -206,9 +206,9 @@ stays put. Each file can be up to 50 MB. A file over 3.5 MB reaches support as a
 download link instead of an attachment: the link works for 30 days and needs
 no sign-in, so anyone who has it can download the file in that time. An
 instance with no public https address set takes files up to 3.5 MB only.
-When support replies, resolves your report, waits for your answer or closes
-the report to replies, you also get a notification in your [Inbox](/inbox)
-that opens the report. A reply that comes with one of those changes is one
+If your instance sends reports to a support team, you also get a notification
+in your [Inbox](/inbox) that opens the report when that team replies,
+resolves your report, waits for your answer or closes the report to replies. A reply that comes with one of those changes is one
 notification, named after the change, and reopening a report sends none.
 Once support closes a report for good, the report is marked **Replies
 closed** and takes no more comments: report a new problem instead, with

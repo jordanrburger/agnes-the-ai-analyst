@@ -11,6 +11,8 @@ from urllib.parse import quote
 
 from starlette.concurrency import run_in_threadpool
 
+from src.models.issue_reports import issue_ref
+
 logger = logging.getLogger(__name__)
 
 ADMIN_QUEUE_KIND = "admin_queue"
@@ -113,7 +115,7 @@ def _studio_card(row: dict) -> dict:
 def _issue_card(row: dict) -> dict:
     return {
         "title": row.get("title") or "Untitled report",
-        "body": _join(row.get("external_key") or f"Report #{row['number']}", _person(row.get("reporter"))),
+        "body": _join(issue_ref(row, prefix="Report #"), _person(row.get("reporter"))),
         "url": f"/admin/issues?report={quote(str(row['id']), safe='')}",
     }
 

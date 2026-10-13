@@ -120,17 +120,10 @@ def test_a_silent_resolution_tells_the_reporter_once_and_a_reopen_tells_nobody(e
 
 
 @PG_ONLY
-def test_closing_replies_with_the_resolution_is_one_replies_closed_item(env):
-    assert _push(env, comments=[], status="resolved", replies_closed=True).status_code == 200
+def test_a_reply_that_resolves_and_closes_the_report_is_one_replies_closed_item(env):
+    assert _push(env, comments=[_comment("100")], status="resolved", replies_closed=True).status_code == 200
 
     assert [i["body"] for i in _inbox(env)] == ["Replies closed · EXT-1"]
-
-
-@PG_ONLY
-def test_a_reply_that_resolves_the_report_is_one_resolved_item(env):
-    assert _push(env, comments=[_comment("100")], status="resolved").status_code == 200
-
-    assert [i["body"] for i in _inbox(env)] == ["Resolved · EXT-1"]
 
 
 @PG_ONLY
