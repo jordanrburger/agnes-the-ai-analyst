@@ -206,11 +206,16 @@ function hashTarget(hash: string): string {
   }
 }
 
-function ScrollToHash({ source }: { source: string }) {
+export function useScrollToHash(ready: unknown) {
   useEffect(() => {
+    if (!ready) return
     const id = hashTarget(window.location.hash)
     if (id) document.getElementById(id)?.scrollIntoView()
-  }, [source])
+  }, [ready])
+}
+
+function ScrollToHash({ source }: { source: string }) {
+  useScrollToHash(source)
   return null
 }
 

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { AppLink } from '../patterns/AppLink'
 import { CollapsibleList } from '../patterns/CollapsibleList'
 import { DetailPage, type DetailSection } from '../patterns'
-import { ProseHtml } from '../patterns/ProseView'
+import { ProseHtml, useScrollToHash } from '../patterns/ProseView'
 import { StateView } from '../patterns/StateView'
 import { newsApi } from '../features/news/api'
 import {
@@ -94,12 +94,14 @@ function WhatsNewRoute() {
   const client = useMemo(() => whatsNewApi(api), [api])
   const news = useMemo(() => newsApi(api), [api])
   const changelog = useQuery({ queryKey: ['whats-new', page], queryFn: () => client.page(page) })
+  const shownNumber = changelog.data?.page ?? page
   const pinned = useQuery({
     queryKey: ['news'],
     queryFn: () => news.published(),
     retry: false,
-    enabled: page === 1,
+    enabled: shownNumber === 1,
   })
+  useScrollToHash(changelog.data)
 
   const shownPage = useRef(page)
   useEffect(() => {
@@ -124,7 +126,7 @@ function WhatsNewRoute() {
       sections={(data) => {
         const hasBuild = data.versions.some((v) => v.is_build)
         const sections: DetailSection[] = []
-        if (page === 1 && pinned.data) {
+        if (shownNumber === 1 && pinned.data) {
           const item = pinned.data
           sections.push({
             id: 'news',
@@ -153,9 +155,7 @@ function WhatsNewRoute() {
       failed={<StateView state="failed" message="Failed to load the release notes." />}
       notFound={<StateView state="empty" message="No release notes are bundled with this build." />}
     >
-      {changelog.data && (
-        <Pager page={changelog.data.page ?? page} total={changelog.data.total_pages ?? 1} />
-      )}
+      {changelog.data && <Pager page={shownNumber} total={changelog.data.total_pages ?? 1} />}
     </DetailPage>
   )
 }
