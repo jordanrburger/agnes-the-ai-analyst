@@ -40,11 +40,6 @@ class AnnotationVersionMismatch(Exception):
 #: express the difference would make "set the rating" quietly erase the note.
 UNSET: Any = object()
 
-#: How many distinct tags the filter dropdown may offer. A tag vocabulary
-#: longer than this is not a dropdown any more, and the text filter still
-#: reaches the rest.
-MAX_TAG_FACETS = 50
-
 
 def canonical_tags(tags: Sequence[str] | None) -> list[str]:
     """Trim, collapse whitespace, lowercase, de-duplicate. No bounds.
@@ -119,7 +114,7 @@ class SessionAnnotationsPgRepository:
             rows = conn.execute(stmt).all()
         return {r.session_file: _row_to_dict(r) for r in rows}
 
-    def known_tags(self, limit: int = MAX_TAG_FACETS) -> list[dict[str, Any]]:
+    def known_tags(self) -> list[dict[str, Any]]:
         """Every tag in use, with how many sessions carry it.
 
         The filter control's options come from the data rather than a fixed
@@ -137,7 +132,6 @@ class SessionAnnotationsPgRepository:
             .where(table.c.tags.isnot(None))
             .group_by(tag.c.value)
             .order_by(sa.desc(sa.func.count()), tag.c.value)
-            .limit(max(1, limit))
         )
         with self._engine.connect() as conn:
             return [{"tag": r.tag, "count": int(r.count)} for r in conn.execute(stmt)]

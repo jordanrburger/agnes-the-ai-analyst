@@ -9,6 +9,8 @@ from app.services import admin_queue_notify as aqn
 from app.services.admin_dashboard import ResolvedSignal
 from app.web.admin_signals import Signal
 
+pytestmark = pytest.mark.pg_only
+
 _FAR_FUTURE = datetime(9999, 1, 1, tzinfo=UTC)
 _HREFS = {
     "store_submissions": "/admin/store/submissions?status=blocked_inline",

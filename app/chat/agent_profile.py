@@ -1152,9 +1152,11 @@ def memory_reader_ids(session: Any) -> list[str]:
 
 def active_memories_for_readers(agent_row: dict, reader_ids: list[str]) -> list[dict]:
     from src.repositories import agent_memories_repo
+    from src.sharepoint_access.manifest import readable_agent_memories
 
     owner = agent_row.get("owner_user_id")
-    return [m for m in agent_memories_repo().list_active(agent_row["id"]) if memory_visible_to(m, owner, reader_ids)]
+    visible = [m for m in agent_memories_repo().list_active(agent_row["id"]) if memory_visible_to(m, owner, reader_ids)]
+    return readable_agent_memories(reader_ids, visible)
 
 
 def _rendered_memories_with_count(agent_row: dict, reader_ids: list[str]) -> tuple[str | None, int]:

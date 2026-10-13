@@ -97,6 +97,7 @@ def _agent_pat_path_allowed(method: str, path: str) -> bool:
         return True
     return any(method == allowed and pattern.fullmatch(path) for allowed, pattern in _AGENT_PAT_ALLOWED_PATTERNS)
 
+
 # JWT `typ` values that live in `personal_access_tokens` and must run the
 # same DB-backed validity chain (revoked/expired/unknown/hash-mismatch +
 # last-used bookkeeping) below.
@@ -621,6 +622,7 @@ def resolve_token_to_user(
         if payload.get("typ") == "session" and session_revoked(user, payload.get("iat")):
             return None, "session_revoked"
 
+        user.setdefault("credential_surface", "all")
         _schedule_group_resync(user)
         _stash_payload(request, payload)
         return user, None

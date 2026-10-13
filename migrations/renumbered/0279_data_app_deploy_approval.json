@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0278_retire_engagement_domain"
+    "0278_retire_engagement_domain",
+    "0279_sharepoint_read_foundation"
   ],
-  "stamp": "0280_data_app_deploy_approval"
+  "stamp": "0281_data_app_deploy_approval"
 }

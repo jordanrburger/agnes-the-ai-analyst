@@ -1101,7 +1101,7 @@ def _mint_service_token(slug: str, owner: dict) -> tuple[str, str]:
     token is minted with `surface="stack"` (not the repository's `"all"`
     default), so an app owned by an Admin is filtered by any policy attached
     to a table it reads instead of skipping it outright (`src.access_policy
-    ._is_admin_bypass` follows the credential surface, not merely group
+    .is_admin_bypass` follows the credential surface, not merely group
     membership — see docs/table-access-policies.md, "The admin bypass").
 
     Mirrors `app/api/tokens.py::create_token`'s minting lines exactly (JWT +

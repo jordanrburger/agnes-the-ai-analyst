@@ -1922,6 +1922,34 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+def _validate_sharepoint_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("sharepoint")
+    if not isinstance(patch, dict) or patch.get("read_model") != "document":
+        return
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    if switch_value("sharepoint_read_model") == "document":
+        return
+    if not use_pg():
+        raise HTTPException(status_code=422, detail="requires_postgres_backend")
+    from src.sharepoint_access.origin import classification_pending
+
+    if classification_pending() > 0:
+        from src.repositories import jobs_repo
+
+        jobs_repo().enqueue(
+            "sharepoint-origin-classify", {"requested": True}, idempotency_key="sharepoint-origin-classify"
+        )
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "sharepoint_origin_classification_pending",
+                "message": ("Classifying SharePoint documents by origin has started. Retry the save in a few minutes."),
+            },
+        )
+
+
 def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("jira")
     if not isinstance(patch, dict):
@@ -2951,7 +2979,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "data_apps": "live",
     "agents": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
-    "sharepoint": "live",  # matches its switch — no other known key under this section
+    "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
     "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()) and chat.enabled (read per call via app/instance_config.py's artifact_chat_enabled()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
@@ -3536,6 +3564,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "source-ACL mirroring including permission zones and the ingest "
                 "gate. One flag; per-scope choices (mirrored access, anonymize) "
                 "stay in the wizard. New feature — off by default."
+            ),
+        },
+        "read_model": {
+            "kind": "select",
+            "options": ["collection", "document"],
+            "default": _switch_default_path(("sharepoint", "read_model"), "collection"),
+            "hint": (
+                "Which access model decides who sees SharePoint content. collection "
+                "(default): a document is visible through the collection it was "
+                "ingested into. document: each document is visible according to its "
+                "own SharePoint permissions. Switching to document is refused until "
+                "every ingested SharePoint item has been classified by origin, and "
+                "needs the Postgres app-state backend."
             ),
         },
     },
@@ -4304,6 +4345,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "prompt version 2), which is how signals are captured from past conversations; "
                 "turning it off again triggers no new analysis. While off, no corporate memory "
                 "is delivered."
+            ),
+        },
+        "model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Model for the memory signal pass, the improvement agent and memory-check drafting. "
+                "Blank: claude-haiku-5-5 when the AI provider is Anthropic or Vertex, falling back to the "
+                "session analysis model for the run when the provider reports Haiku 5.5 unavailable; with an "
+                "OpenAI-compatible provider, the session analysis model. A model set here is used as is, "
+                "with no fallback. Read on every run, no restart."
             ),
         },
         "approval_policy": {
@@ -7694,6 +7746,7 @@ def update_server_config(
     # never typed.
     _validate_support_section(scrubbed_sections)
     _validate_jira_section(scrubbed_sections)
+    _validate_sharepoint_section(scrubbed_sections)
     _validate_group_sources_section(scrubbed_sections)
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)

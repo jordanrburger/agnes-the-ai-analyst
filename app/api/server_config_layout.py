@@ -1141,6 +1141,21 @@ FIELDS: dict[str, _Field] = {
         "help": "When a graph node is visible: if any of its supporting documents is "
         "readable (default), or only if all of them are, which hides more.",
     },
+    "sharepoint.read_model": {
+        "label": "How SharePoint access is decided",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Under the collection model SharePoint content is shown to the readers of the collection it "
+        "sits in. The document model will judge each document by its own SharePoint permissions; until "
+        "those checks ship it hides SharePoint content from everyone except an admin with full access. "
+        "Switching to the document model is refused until every document's origin has been classified.",
+        "control": "radio",
+        "option_labels": {
+            "collection": ["Collection model", "The current behavior. Keep it until the document model is complete"],
+            "document": ["Document model", "Not complete yet: hides SharePoint content from everyone except full-access admins"],
+        },
+    },
     "acl_sync.guarantee_mode": {
         "label": "Document permission safety",
         "area": "privacy",
@@ -2876,6 +2891,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long a download link to a file an agent made stays valid. Between 60 and 86,400.",
+    },
+    "corporate_memory_v2.model": {
+        "label": "Memory model",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The AI model that turns conversations into memory proposals and drafts their checks. "
+        "Blank uses Claude Haiku 5.5, or the analysis model when Haiku 5.5 isn't available.",
+        "control": "model",
     },
     "corporate_memory_v2.approval_policy": {
         "label": "Who applies memory proposals",

@@ -62,8 +62,7 @@ def test_a_tick_seeds_the_runner_and_runs_the_checks_on_the_chat_runtime(job, ch
     seen = {}
     catalog = Catalog(tables=frozenset({"orders"}), metrics=frozenset())
     monkeypatch.setattr("app.auth.system_users.ensure_memory_check_runner_user", lambda: calls.append("seeded"))
-    monkeypatch.setattr(job, "get_session_analysis_config", lambda: {"model": "m1"})
-    monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda model: ("extractor", model))
+    monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda: "extractor")
     monkeypatch.setattr(job, "_catalog", lambda: catalog)
 
     def fake_run_checks(**kwargs):
@@ -78,7 +77,7 @@ def test_a_tick_seeds_the_runner_and_runs_the_checks_on_the_chat_runtime(job, ch
     assert calls == ["seeded", "ran"]
     manager, loop = chat_runtime
     assert (seen["executor"]._manager, seen["executor"]._loop) == (manager, loop)
-    assert seen["extractor"] == ("extractor", "m1")
+    assert seen["extractor"] == "extractor"
     assert seen["catalog"] is catalog
     budget = job.CHECK_TICK_BUDGET_SECONDS
     assert started + budget <= seen["deadline"] <= time.monotonic() + budget
@@ -89,8 +88,7 @@ def test_a_tick_seeds_the_runner_and_runs_the_checks_on_the_chat_runtime(job, ch
 def test_a_requested_job_limits_the_run_to_its_proposals(job, chat_runtime, monkeypatch):
     seen = {}
     monkeypatch.setattr("app.auth.system_users.ensure_memory_check_runner_user", lambda: None)
-    monkeypatch.setattr(job, "get_session_analysis_config", dict)
-    monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda model: object())
+    monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda: object())
     monkeypatch.setattr(job, "_catalog", lambda: object())
     monkeypatch.setattr("src.corporate_memory.check_runner.run_checks", lambda **kwargs: seen.update(kwargs) or {})
     job.run_corporate_memory_checks({"proposal_ids": ["prop_1", "prop_2"]})
