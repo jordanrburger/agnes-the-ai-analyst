@@ -38,6 +38,30 @@
     const items = Array.from(menu.querySelectorAll('[role="menuitemradio"]'));
     const targetId = host.getAttribute("data-ds-dropdown-target");
     const target = targetId ? document.getElementById(targetId) : null;
+    const search = host.hasAttribute("data-ds-dropdown-search") ? buildSearch(host, menu) : null;
+    const empty = search ? menu.querySelector(".ds-dropdown-search-empty") : null;
+
+    function visibleItems() {
+      return items.filter((i) => !i.hidden);
+    }
+
+    function applyFilter() {
+      const terms = foldText(search.value).split(/\s+/).filter(Boolean);
+      let shown = 0;
+      items.forEach((i) => {
+        const text = foldText(i.textContent);
+        const match = terms.every((t) => text.includes(t));
+        i.hidden = !match;
+        if (match) shown += 1;
+      });
+      empty.hidden = shown > 0;
+    }
+
+    function resetFilter() {
+      if (!search || !search.value) return;
+      search.value = "";
+      applyFilter();
+    }
 
     function isOpen() {
       return !menu.hidden;
@@ -46,6 +70,7 @@
     function close(restoreFocus) {
       if (!isOpen()) return;
       menu.hidden = true;
+      resetFilter();
       btn.classList.remove("is-open");
       btn.setAttribute("aria-expanded", "false");
       if (restoreFocus) btn.focus();
@@ -56,6 +81,10 @@
       menu.hidden = false;
       btn.classList.add("is-open");
       btn.setAttribute("aria-expanded", "true");
+      if (search) {
+        search.focus();
+        return;
+      }
       const checked = items.find((i) => i.getAttribute("aria-checked") === "true");
       (checked || items[0] || btn).focus();
     }
@@ -88,17 +117,42 @@
       item.addEventListener("click", () => selectItem(item));
     });
 
+    if (search) {
+      search.addEventListener("input", applyFilter);
+      search.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          e.stopPropagation();
+          const first = visibleItems()[0];
+          if (first) first.focus();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          const first = visibleItems()[0];
+          if (first) selectItem(first);
+        }
+      });
+    }
+
     menu.addEventListener("keydown", (e) => {
-      const idx = items.indexOf(document.activeElement);
+      if (search && e.target === search && e.key !== "Escape") return;
+      const shown = visibleItems();
+      const idx = shown.indexOf(document.activeElement);
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        if (idx < items.length - 1) items[idx + 1].focus();
+        if (idx < shown.length - 1) shown[idx + 1].focus();
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
-        if (idx > 0) items[idx - 1].focus();
+        if (idx > 0) shown[idx - 1].focus();
+        else if (search) search.focus();
+      } else if (search && e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        search.value += e.key;
+        search.focus();
+        applyFilter();
       } else if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        if (items[idx]) selectItem(items[idx]);
+        if (shown[idx]) selectItem(shown[idx]);
       } else if (e.key === "Escape") {
         // Stop here so an enclosing dialog's own Escape handler (bubble-
         // phase, listening on document) doesn't ALSO see this keypress and
@@ -118,6 +172,35 @@
     // makes re-init idempotent for the global handlers: the WeakMap entry is
     // overwritten and the old host becomes collectable.
     _closers.set(host, close);
+  }
+
+  function foldText(text) {
+    return String(text || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+  }
+
+  function buildSearch(host, menu) {
+    const row = document.createElement("li");
+    row.className = "ds-dropdown-search";
+    row.setAttribute("role", "none");
+    const input = document.createElement("input");
+    input.type = "search";
+    input.className = "ds-dropdown-search-input";
+    input.placeholder = host.getAttribute("data-ds-dropdown-search") || "Search…";
+    input.setAttribute("aria-label", input.placeholder);
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    row.appendChild(input);
+    menu.insertBefore(row, menu.firstChild);
+    const empty = document.createElement("li");
+    empty.className = "ds-dropdown-search-empty";
+    empty.setAttribute("role", "none");
+    empty.textContent = "No matches";
+    empty.hidden = true;
+    menu.appendChild(empty);
+    return input;
   }
 
   /** host element -> its `close(restoreFocus)`. Weak so a host removed from

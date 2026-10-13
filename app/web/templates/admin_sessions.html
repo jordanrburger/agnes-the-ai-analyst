@@ -250,13 +250,13 @@ remain in the table above either way.">Failing tools in this window</h3>
          re-init hook (#1473). Same for #sx-model below. #}
       <select id="sx-user" class="obs-select ds-dropdown-native"><option value="">Any</option></select>
       {{ ds.dropdown(id='sx-user-dd', target='sx-user', aria_label='Filter by user',
-                     options=[{'value': '', 'label': 'Any'}]) }}
+                     options=[{'value': '', 'label': 'Any'}], search='Search users…') }}
     </div>
     <div class="obs-filter">
       <label for="sx-model">Model</label>
       <select id="sx-model" class="obs-select ds-dropdown-native"><option value="">Any</option></select>
       {{ ds.dropdown(id='sx-model-dd', target='sx-model', aria_label='Filter by model',
-                     options=[{'value': '', 'label': 'Any'}]) }}
+                     options=[{'value': '', 'label': 'Any'}], search='Search models…') }}
     </div>
     <div class="obs-filter">
       <label for="sx-source">Surface</label>
@@ -307,7 +307,7 @@ remain in the table above either way.">Failing tools in this window</h3>
       <label for="sx-tag">Tag</label>
       <select id="sx-tag" class="obs-select ds-dropdown-native"><option value="">Any</option></select>
       {{ ds.dropdown(id='sx-tag-dd', target='sx-tag', aria_label='Filter by tag',
-                     options=[{'value': '', 'label': 'Any'}]) }}
+                     options=[{'value': '', 'label': 'Any'}], search='Search tags…') }}
     </div>
     <div class="obs-filter" id="sx-rating-cell" hidden>
       <label for="sx-rating">Rating</label>

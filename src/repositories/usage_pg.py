@@ -1317,7 +1317,7 @@ class UsagePgRepository:
                 sa.text(
                     "SELECT username, COUNT(*) AS n FROM usage_session_summary "
                     f"WHERE {anchor_col} >= :since AND username IS NOT NULL "
-                    "GROUP BY username ORDER BY n DESC LIMIT 50"
+                    "GROUP BY username ORDER BY n DESC LIMIT 1000"
                 ),
                 {"since": since},
             ).fetchall()
