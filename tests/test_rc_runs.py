@@ -466,7 +466,7 @@ class _LogResponse(FakeResponse):
 LOG_LOCATION = "https://productionresultssa7.blob.core.windows.net/actions-results/job-logs.txt?sig=signed"
 
 
-def _log_openers(location=LOG_LOCATION, body=b"2026-10-12T22:45:02Z ##[error]boom\n"):
+def _log_openers(location=LOG_LOCATION, body=b"2026-10-12T22:45:02Z ##[error]boom\n", head_status=None):
     seen = []
 
     def redirectless(request, timeout_s):
@@ -478,6 +478,8 @@ def _log_openers(location=LOG_LOCATION, body=b"2026-10-12T22:45:02Z ##[error]boo
             return redirectless(request, timeout_s)
         seen.append((request.full_url, request.get_header("Authorization")))
         if request.get_method() == "HEAD":
+            if head_status:
+                raise urllib.error.HTTPError(request.full_url, head_status, "x", {}, None)
             return _LogResponse(b"", {"Content-Length": str(len(body))})
         ranged = request.get_header("Range")
         if ranged:
@@ -516,6 +518,12 @@ def test_a_job_log_location_github_does_not_serve_logs_from_is_refused(location)
     with pytest.raises(runs.RunsError, match="log location outside"):
         github.job_log("o/r", 77)
     assert len(seen) == 1
+
+
+def test_a_log_location_that_refuses_head_is_still_read():
+    _, redirectless, opener = _log_openers(head_status=403)
+    github = runs.GitHub("https://api.github.com", "t0ken", 1, opener, redirectless)
+    assert github.job_log("o/r", 77) == "2026-10-12T22:45:02Z ##[error]boom\n"
 
 
 def test_only_the_end_of_a_job_log_longer_than_the_cap_is_downloaded(monkeypatch):

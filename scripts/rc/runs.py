@@ -329,8 +329,7 @@ class GitHub:
         if target.scheme != "https" or not (target.hostname or "").endswith(LOG_HOST_SUFFIXES):
             raise RunsError(f"GitHub answered {path} with a log location outside {', '.join(LOG_HOST_SUFFIXES)}")
         try:
-            with self._redirectless(urllib.request.Request(location, method="HEAD"), self._timeout_s) as response:
-                size = _content_length(response)
+            size = self._log_size(location)
             tail = {"Range": f"bytes={size - MAX_LOG_BYTES}-{size - 1}"} if size > MAX_LOG_BYTES else {}
             with self._redirectless(urllib.request.Request(location, headers=tail), self._timeout_s) as response:
                 return _log_text(response)
@@ -338,6 +337,13 @@ class GitHub:
             raise RunsError(f"the log GitHub pointed {path} to answered {exc.code}") from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise RunsError(f"the log GitHub pointed {path} to could not be read ({type(exc).__name__})") from None
+
+    def _log_size(self, location: str) -> int:
+        try:
+            with self._redirectless(urllib.request.Request(location, method="HEAD"), self._timeout_s) as response:
+                return _content_length(response)
+        except urllib.error.HTTPError:
+            return 0
 
     def latest_artifact(self, repo: str, name: str) -> dict[str, Any] | None:
         artifacts = self._pages(f"/repos/{repo}/actions/artifacts", "artifacts", {"name": name})
