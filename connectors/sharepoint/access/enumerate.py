@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import time
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from urllib.parse import quote
@@ -44,40 +43,50 @@ async def latest_cursor(http: AccessHttp, drive_id: str, *, acl: bool) -> str | 
     return str(link) if link else None
 
 
-async def enumerate_drive(http: AccessHttp, drive_id: str, ingested_item_ids: Collection[str]) -> DriveInventory:
-    started = time.monotonic()
+def first_page_url(drive_id: str) -> str:
+    return f"{delta_url(drive_id)}?$select={DELTA_SELECT}&$top={PAGE_SIZE}"
+
+
+@dataclass
+class PageRows:
+    staged: list[tuple[str, str | None, str, bool]] = field(default_factory=list)
+    rows: int = 0
+    root_id: str | None = None
+    root_shared: bool = False
+
+
+def stage_page(page: dict, ingested_item_ids: Collection[str]) -> PageRows:
+    out = PageRows()
+    for row in page.get("value") or []:
+        out.rows += 1
+        item_id = row.get("id")
+        if not item_id or "deleted" in row:
+            continue
+        parent = (row.get("parentReference") or {}).get("id")
+        shared = "shared" in row
+        if "root" in row:
+            out.root_id = item_id
+            out.root_shared = out.root_shared or shared
+            out.staged.append((item_id, None, "root", shared))
+        elif "folder" in row:
+            out.staged.append((item_id, parent, "folder", shared))
+        elif item_id in ingested_item_ids:
+            out.staged.append((item_id, parent, "file", shared))
+        elif shared:
+            out.staged.append((item_id, None, "other", True))
+    return out
+
+
+def inventory_from_staged(drive_id: str, staged: list[tuple[str, str | None, str, bool]]) -> DriveInventory:
     inv = DriveInventory(drive_id=drive_id)
-    seen: set[str] = set()
-    root_shared = False
-    url: str | None = f"{delta_url(drive_id)}?$select={DELTA_SELECT}&$top={PAGE_SIZE}"
-    headers = {"Prefer": ACL_PREFER}
-    while url:
-        page = await http.get_json(url, headers=headers)
-        inv.pages += 1
-        for row in page.get("value") or []:
-            inv.rows += 1
-            item_id = row.get("id")
-            if not item_id or "deleted" in row:
-                continue
-            seen.add(item_id)
-            parent = (row.get("parentReference") or {}).get("id")
-            if "root" in row:
-                inv.root_id = item_id
-                inv.parents[item_id] = None
-                root_shared = root_shared or "shared" in row
-            elif "folder" in row:
-                inv.parents[item_id] = parent
-            elif item_id in ingested_item_ids:
-                inv.parents[item_id] = parent
-                inv.files_seen.add(item_id)
-            if "shared" in row:
-                inv.shared.add(item_id)
-        url = page.get("@odata.nextLink")
-    inv.distinct_items = len(seen)
-    inv.seconds = round(time.monotonic() - started, 1)
-    if inv.root_id is None or not root_shared:
-        raise EnumerationInvalid(
-            f"drive {drive_id}: the enumeration's root row carries no 'shared' facet, so the sharing Prefer "
-            "or $select was not applied"
-        )
+    for item_id, parent_id, kind, shared in staged:
+        if kind == "root":
+            inv.root_id = item_id
+            inv.parents[item_id] = None
+        elif kind in ("folder", "file"):
+            inv.parents[item_id] = parent_id
+        if kind == "file":
+            inv.files_seen.add(item_id)
+        if shared:
+            inv.shared.add(item_id)
     return inv

@@ -476,18 +476,23 @@ registration needs read-only consent: Microsoft Graph `Sites.Selected` and
 SharePoint `Sites.Selected`, both with the site role `read` on every
 connected site (one grant serves both), plus Microsoft Graph
 `User.Read.All`. The connection must use a certificate: SharePoint does not
-accept a client secret for these reads. On the connection's card in
-[Data sources](/admin/data-sources), *Check consent* tests each of these and
-shows which one answers.
+accept a client secret for these reads. `agnes admin sharepoint access
+consent-check <connection-id>` tests each of these and shows which one
+answers; once the panel below is shown, *Check consent* on the connection's
+card does the same.
 
-**Permission walk.** *Read permissions now* on the connection's card starts
-a **Permission Walk** of every SharePoint library the connection's scopes
-cover. It lists the library once, finds every folder and file with its own
+**Permission walk.** `agnes admin sharepoint access walk <connection-id>`
+starts a **Permission Walk** of every SharePoint library the connection's
+scopes cover; once the panel below is shown, *Read permissions now* on the
+connection's card does the same. It lists the library once, finds every folder and file with its own
 permissions, reads who may open each of them (each such list is an **ACL
 Set**) and links every document {{ brand }} holds to the ACL Set that applies
 to it (an **ACL Binding**). A large library takes about as long as listing it
 in Microsoft Graph, for example 45 minutes for a million items. Walks run one
-at a time, and nothing is walked until you start it.
+at a time, and nothing is walked until you start it. A walk works in short
+steps of under a minute and keeps its progress, so other background jobs
+run between the steps, and a walk interrupted by a restart continues where
+it stopped.
 
 **Membership snapshots.** After the first walk, {{ brand }} keeps a
 **Membership Snapshot** of every person who has signed in with their
@@ -497,6 +502,14 @@ each SharePoint site group. A new person gets a snapshot within about 15
 minutes of their first sign-in, and each snapshot is renewed every
 `sharepoint.access.refresh_interval_hours`. If a refresh fails, the last
 complete snapshot is kept and the failure is shown.
+
+**When the panel appears.** The *Document permissions* panel and its two
+buttons are on a SharePoint connection's card in
+[Data sources](/admin/data-sources) only once a walk of the connection has
+started (it is running or has finished) or the `document` read model is on. Until
+then the card looks as before; start the first walk from the CLI as above.
+`agnes admin sharepoint access status <connection-id>` shows the same
+figures as the panel.
 
 **What the panel shows.** *Document permissions* on the connection's card
 lists, per library, the last walk and how long it took, the ACL Sets that
@@ -508,7 +521,9 @@ It also counts:
   whose members only its members may see, an unknown kind of entry, or a
   permission level that does not allow opening the document). The other
   entries of the same document still count. Each one is written to the log
-  with the site, library, item and permission ids.
+  with the site, library, item and permission ids; a person's login is
+  masked there (`i:0#.f|membership|j***@example.com`), and the full value is
+  kept with the entry.
 - **Redeemed organization links**: documents whose organization-wide link
   someone has opened. SharePoint keeps such people as readers, but its
   search does not show them the document, and neither does {{ brand }}. To

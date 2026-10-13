@@ -160,6 +160,15 @@ def _member_principal(user: dict[str, Any], tenant_id: str) -> Principal | None:
     return _claim_principal(login, tenant_id)
 
 
+def mask_login(value: str | None) -> str | None:
+    if not value or "@" not in value:
+        return value
+    prefix, _, address = value.rpartition("|")
+    local, _, domain = address.rpartition("@")
+    masked = f"{local[:1]}***@{domain}" if local else address
+    return f"{prefix}|{masked}" if prefix else masked
+
+
 def map_site_group_members(users: list[dict[str, Any]], tenant_id: str) -> tuple[frozenset[Principal], tuple[str, ...]]:
     principals: set[Principal] = set()
     skipped: list[str] = []

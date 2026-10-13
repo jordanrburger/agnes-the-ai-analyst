@@ -7454,6 +7454,7 @@ def _source_inventory(user: dict | None = None) -> dict:
     group_names_by_id: dict[str, str] = {}
     latest_crawl_by_connection: dict[str, dict] = {}
     latest_facts_run_by_connection: dict[str, dict | None] | None = None
+    document_permissions_connections: set[str] = set()
     if sharepoint_conns:
         try:
             from src.repositories import corpus_files_repo
@@ -7501,6 +7502,12 @@ def _source_inventory(user: dict | None = None) -> dict:
             )
         except Exception as e:
             logger.debug("data-sources pipelines: facts ingest run reports unavailable: %s", e)
+        try:
+            from src.sharepoint_access.panel import document_permissions_connections as _doc_perm_connections
+
+            document_permissions_connections = _doc_perm_connections(str(c["id"]) for c in sharepoint_conns)
+        except Exception as e:
+            logger.debug("data-sources pipelines: document permissions visibility unavailable: %s", e)
 
     now = datetime.now(UTC)
     for conn in [*connections, *derived]:
@@ -7618,6 +7625,7 @@ def _source_inventory(user: dict | None = None) -> dict:
                 latest_crawl_by_connection=latest_crawl_by_connection,
                 latest_facts_run_by_connection=latest_facts_run_by_connection,
             )
+            cells["file_source"]["document_permissions"] = str(cid) in document_permissions_connections
 
         # ── Feeds: packages holding this source's tables → groups granted →
         # people reached. The end of the chain the redesign cares about; a
