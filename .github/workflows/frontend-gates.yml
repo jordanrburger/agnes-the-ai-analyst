@@ -30,12 +30,6 @@ permissions:
 
 jobs:
   decide:
-    # `merge_group` cannot use a `paths:` filter, so the path decision is made
-    # here from the diff between the event's base and head commits. The gates
-    # take ~17 minutes and only look at the web UI, so a diff that touches none
-    # of its inputs skips them. A skipped job counts as passing for a required
-    # check, so skipping cannot stall the queue when this becomes required.
-    # `push` to main and `workflow_dispatch` always run.
     runs-on: ubuntu-latest
     outputs:
       run: ${{ steps.paths.outputs.run }}
@@ -60,17 +54,12 @@ jobs:
             merge_group) base="$MQ_BASE"; head="$MQ_HEAD" ;;
             *) echo "event '$EVENT' always runs the gates"; echo run=true >> "$GITHUB_OUTPUT"; exit 0 ;;
           esac
-          # Three-dot: what the head adds since it left the base, so a base
-          # that moved on does not make unrelated paths look changed.
-          if ! changed=$(git diff --name-only "$base...$head" --); then
+          if ! changed=$(git diff --no-renames --name-only "$base...$head" --); then
             echo "could not diff $base...$head; running the gates"
             echo run=true >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The gates' inputs: the web UI, the
-          # server that renders and serves it, the API snapshot the types come
-          # from, the route manifest, the gate harness and this workflow.
-          if printf '%s\n' "$changed" | grep -Eq '^(web/|app/|static/|tests/snapshots/openapi\.json$|scripts/list_web_routes\.py$|\.github/workflows/frontend-gates\.yml$)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(web/|app/|src/|connectors/|config/|static/|pyproject\.toml$|uv\.lock$|tests/snapshots/openapi\.json$|scripts/list_web_routes\.py$|\.github/workflows/frontend-gates\.yml$)'; then
             echo run=true >> "$GITHUB_OUTPUT"
           else
             echo "no gate input changed"
@@ -79,7 +68,7 @@ jobs:
 
   frontend-gates:
     needs: decide
-    if: needs.decide.outputs.run == 'true'
+    if: always() && (needs.decide.result != 'success' || needs.decide.outputs.run == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:

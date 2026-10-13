@@ -151,23 +151,6 @@ jobs:
           pytest "${tests[@]}" -v --tb=short -n logical
 
   queue-guards:
-    # Merge-queue entries only. Most red entries are two individually green PRs
-    # that conflict once merged: a second alembic head, a registry or mirror
-    # guard that counts something both PRs touched. Those are repo-wide static
-    # checks that answer in about two minutes, but the same failure used to
-    # surface only when a 12-22 shard matrix finished (8-15 minutes in, after
-    # every shard had paid for its own install). The shards `need` this job, so
-    # such an entry is rejected within minutes. This job runs IN PARALLEL with
-    # the shards (they do not wait for it, so a passing entry pays nothing) and
-    # on failure cancels the whole run, like the shards' own Eject step; the
-    # required `test` rollup also fails if this job does.
-    #
-    # The list is curated, not exhaustive: static guards that read the whole
-    # tree (so they can see a conflict neither PR shows alone) and finish
-    # quickly. The same files still run in their normal shard, so nothing a
-    # passing entry proves is dropped. tests/test_backend_split_guard.py is
-    # left to the shards on purpose: it is a minute of AST scanning for a
-    # failure a PR on its own already shows.
     needs: decide
     if: >
       github.event_name == 'merge_group' &&
@@ -200,8 +183,6 @@ jobs:
         run: python3 scripts/verify_syncmap.py
 
       - name: Alembic has exactly one head
-        # Two PRs that each added a revision on top of the same parent are both
-        # green alone and a "Multiple head revisions" error together.
         run: |
           heads=$(alembic heads | grep -c '(head)' || true)
           alembic heads
@@ -311,10 +292,6 @@ jobs:
           fi
           # Directories + --shard-files (root conftest.py), not the file paths
           # themselves: pytest re-collects the package once per file argument.
-          # A merge-queue entry is rejected by its first red test, so stop the
-          # shard there and let the "Eject" step below cancel the run instead of
-          # finishing 8-15 minutes of tests whose verdict no longer matters.
-          # Pull requests and pushes to main keep the full report.
           maxfail=()
           if [ "$EVENT" = merge_group ]; then
             maxfail=(--maxfail=1)
@@ -396,10 +373,6 @@ jobs:
           fi
           python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} "${only[@]}" tests/db_pg > "$shard_list"
           echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
-          # A merge-queue entry is rejected by its first red test, so stop the
-          # shard there and let the "Eject" step below cancel the run instead of
-          # finishing 8-15 minutes of tests whose verdict no longer matters.
-          # Pull requests and pushes to main keep the full report.
           maxfail=()
           if [ "$EVENT" = merge_group ]; then
             maxfail=(--maxfail=1)
@@ -484,10 +457,6 @@ jobs:
         run: uv lock --check
 
   web-static:
-    # The serial `pnpm check` (lint, format, typecheck, vitest, build) took ~11
-    # minutes in one job. Split so vitest, the longest step, runs as parallel
-    # shards in `web-unit` below while everything else runs here beside it.
-    # The `test` rollup requires both exactly as it required the old `web` job.
     name: Web static (types, lint, format, typecheck, build)
     needs: decide
     if: needs.decide.outputs.web == 'true'
@@ -531,8 +500,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
-      # Every shard reports; a red one names its own files. The rollup fails on
-      # any of them, so there is no reason to cancel the others mid-run.
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
@@ -549,8 +516,6 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
       - name: Generate the route tree
-        # src/routeTree.gen.ts is gitignored; `pnpm typecheck` used to create it
-        # before vitest ran inside `pnpm check`.
         run: pnpm gen:routes
       - name: Unit tests
         run: pnpm exec vitest run --shard=${{ matrix.shard }}/3

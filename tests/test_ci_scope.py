@@ -347,7 +347,6 @@ def test_a_c4_view_change_with_its_rendered_figure_stays_targeted(repo: Path, im
 def test_code_change_without_the_impacted_flag_still_runs_the_full_suite(repo: Path, impacted_base: str) -> None:
     head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
     result = _plan(repo, impacted_base, head, impacted=False, main_shards=3, pg_shards=2)
-    # A full-suite diff that touches no web input does not owe the web jobs.
     assert (result.scope, result.main_groups, result.pg_groups, result.web) == (FULL, [1, 2, 3], [1, 2], False)
 
 

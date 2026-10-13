@@ -438,8 +438,6 @@ def touches_web(paths: Iterable[str]) -> bool:
 def plan(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool, main_shards: int, pg_shards: int) -> Plan:
     scope, tests, reason = decide(repo_dir, base_sha, head_sha, impacted=impacted)
     if scope == FULL:
-        # The Python suite is full, but the web jobs only owe a run when a web
-        # input changed. A diff that could not be read keeps them (fail closed).
         try:
             web = touches_web(changed_paths(repo_dir, base_sha, head_sha))
         except (OSError, ValueError, RuntimeError):
