@@ -4,7 +4,6 @@
     "features/wallet/shell/header.tsx",
     "routes/admin/marketplaces.tsx",
     "routes/admin/store/lint.tsx",
-    "routes/admin/store/submissions/index.tsx",
     "routes/mcp-connect.tsx",
     "routes/semantic-layer/$slug/index.tsx"
   ],
