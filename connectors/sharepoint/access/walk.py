@@ -379,18 +379,27 @@ def _commit(
         "slice_seconds": counters.get("slice_seconds", 0),
         "seconds": round(time.time() - float(checkpoint["started_at"]), 1),
     }
+    stats["commit_plan_seconds"] = round(time.monotonic() - started, 1)
     result = WalkResult(
         site_id=checkpoint["site_id"],
         sets=sets,
         bindings=plan.bindings,
         content_cursor=checkpoint.get("content_cursor"),
         acl_cursor=checkpoint.get("acl_cursor"),
-        stats={**stats, "commit_seconds": 0},
+        stats=stats,
     )
-    planned = time.monotonic() - started
+    write_started = time.monotonic()
     report = repo.commit_walk(connection_id, drive_id, epoch, result)
-    stats["commit_seconds"] = round(time.monotonic() - started, 1)
-    stats["commit_plan_seconds"] = round(planned, 1)
+    stats["commit_write_seconds"] = round(time.monotonic() - write_started, 1)
+    logger.info(
+        "sharepoint walk committed: connection=%s drive=%s slices=%d seconds=%s plan_seconds=%s write_seconds=%s",
+        connection_id,
+        drive_id,
+        stats["slices"],
+        stats["seconds"],
+        stats["commit_plan_seconds"],
+        stats["commit_write_seconds"],
+    )
     return report, stats, site_group_entries
 
 

@@ -462,9 +462,10 @@ permissions, reads who may open each of them (each such list is an **ACL
 Set**) and links every document {{ brand }} holds to the ACL Set that applies
 to it (an **ACL Binding**). A large library takes about as long as listing it
 in Microsoft Graph, for example 45 minutes for a million items. Walks run one
-at a time, and nothing is walked until you start it. A walk uses the same
-worker slot as a crawl, so a crawl started during a walk waits until the
-walk ends, and a walk waits behind a running crawl.
+at a time, and nothing is walked until you start it. A walk works in short
+steps of under a minute and keeps its progress, so other background jobs
+run between the steps, and a walk interrupted by a restart continues where
+it stopped.
 
 **Membership snapshots.** After the first walk, {{ brand }} keeps a
 **Membership Snapshot** of every person who has signed in with their
