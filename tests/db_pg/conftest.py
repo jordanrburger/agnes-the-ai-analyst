@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session
 # transitively import ``src.models`` before the first such test runs
 # (`relation "users" does not exist` from a half-populated metadata).
 import src.models  # noqa: F401
-from tests.db_pg._schema_replay import migrate_to_head
+from tests.db_pg._schema_replay import drop_public, migrate_to_head, reset_to_head, truncate_dirty
 
 
 _VALID_BACKENDS = {"container", "embedded", "pgserver"}
@@ -325,18 +325,72 @@ def _pg_engine_session(_pg_url) -> Iterator[Engine]:
 
 def _drop_user_schema(engine: Engine) -> None:
     """Reset ``public`` so the next test sees a clean DB."""
-    with engine.connect() as conn:
-        conn.execute(sa.text("DROP SCHEMA IF EXISTS public CASCADE"))
-        conn.execute(sa.text("CREATE SCHEMA public"))
-        conn.execute(sa.text("GRANT ALL ON SCHEMA public TO public"))
-        conn.commit()
+    drop_public(engine)
+
+
+#: ``True`` while ``pg_engine_at_head`` is set up for the running test. ``pg_engine`` then keeps the
+#: schema at head: a test (or a fixture such as ``state_backend``) that names both gets the head one,
+#: whichever pytest instantiates first.
+_AT_HEAD_ACTIVE = {"active": False}
 
 
 @pytest.fixture
 def pg_engine(_pg_engine_session) -> Iterator[Engine]:
-    """Per-test engine; empty ``public`` schema on entry."""
-    _drop_user_schema(_pg_engine_session)
+    """Per-test engine; empty ``public`` schema on entry.
+
+    A test that wants the schema at alembic head uses ``pg_engine_at_head`` instead; this one stays
+    empty for tests of the migrations and of ``create_all``.
+    """
+    if not _AT_HEAD_ACTIVE["active"]:
+        _drop_user_schema(_pg_engine_session)
     yield _pg_engine_session
+
+
+def _engine_at_head(request) -> Engine:
+    """``public`` at alembic head with only the migrations' seed rows, once per test.
+
+    - Called by ``pg_engine_at_head`` and by ``state_backend``'s ``pg`` parameter; the modules that
+      import ``state_backend`` by name (not through this conftest) need nothing else imported.
+    - A second call in the same test returns the engine as it is: whatever the first fixture's
+      dependents seeded must survive.
+    """
+    engine = request.getfixturevalue("_pg_engine_session")
+    if not _AT_HEAD_ACTIVE["active"]:
+        reset_to_head(engine)
+        _AT_HEAD_ACTIVE["active"] = True
+        request.addfinalizer(lambda: _AT_HEAD_ACTIVE.update(active=False))
+    return engine
+
+
+@pytest.fixture
+def pg_engine_at_head(request) -> Engine:
+    """Per-test engine; ``public`` at alembic head with the migrations' seed rows and nothing else.
+
+    - Replaces ``pg_engine`` + ``migrate_to_head(cfg)``. When the schema left by the previous test is
+      still the one at head, only its data is reset (one ``TRUNCATE``, the seeds re-inserted, sequences
+      put back) instead of dropping ``public`` and replaying the dump.
+    - Never for a test that upgrades to an intermediate revision or downgrades; those keep
+      ``pg_engine`` (``test_schema_replay.py`` enforces it).
+    """
+    return _engine_at_head(request)
+
+
+def pytest_collection_modifyitems(config, items):
+    """Drop the ``duck`` parameter of ``state_backend`` for a module marked ``pg_only``."""
+    kept, dropped = [], []
+    for item in items:
+        callspec = getattr(item, "callspec", None)
+        if (
+            callspec is not None
+            and callspec.params.get("state_backend") == "duckdb"
+            and item.get_closest_marker("pg_only") is not None
+        ):
+            dropped.append(item)
+        else:
+            kept.append(item)
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
 
 
 # ---------------------------------------------------------------------------
@@ -376,8 +430,8 @@ def _truncate_pg_user_tables(request) -> Iterator[None]:
     """Auto-applied per-test cleanup for tests that use
     ``pg_engine_with_schema``.
 
-    Yields immediately (no setup cost) and on teardown TRUNCATEs all
-    ``public`` tables except ``alembic_version``, leaving the schema intact
+    Yields immediately (no setup cost) and on teardown TRUNCATEs, in one
+    statement, the ``public`` tables that hold rows (``alembic_version`` excepted), leaving the schema intact
     so the module-scoped alembic fixture can be reused by the next test.
 
     Tests that do NOT use ``pg_engine_with_schema`` are unaffected — the
@@ -388,11 +442,15 @@ def _truncate_pg_user_tables(request) -> Iterator[None]:
         return
     engine: Engine = request.getfixturevalue("pg_engine_with_schema")
     with engine.begin() as conn:
-        rows = conn.execute(
-            sa.text("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename != 'alembic_version'")
-        ).fetchall()
-        for (table,) in rows:
-            conn.execute(sa.text(f'TRUNCATE TABLE "{table}" CASCADE'))
+        tables = [
+            row[0]
+            for row in conn.execute(
+                sa.text(
+                    "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename != 'alembic_version'"
+                )
+            )
+        ]
+        truncate_dirty(conn, tables)
 
 
 @pytest.fixture
@@ -409,7 +467,7 @@ def pg_session(pg_engine) -> Iterator[Session]:
 
 
 @pytest.fixture(params=["duckdb", "pg"], ids=["duck", "pg"])
-def state_backend(request, monkeypatch, tmp_path, _pg_url, pg_engine):
+def state_backend(request, monkeypatch, tmp_path, _pg_url):
     """Configure the app-state backend.
 
     Tests that consume ``seeded_app_both`` indirectly consume this and
@@ -417,10 +475,17 @@ def state_backend(request, monkeypatch, tmp_path, _pg_url, pg_engine):
     and once with it set to the per-test pgserver instance + alembic
     upgraded to head.
 
-    Tests that should ONLY run against one backend skip the other inside the
-    body (do NOT re-``@parametrize`` ``state_backend`` — re-parametrizing a name
-    already supplied by this parametrized fixture is a duplicate-parametrization
-    collection error under newer pytest)::
+    The Postgres engine is requested only for the ``pg`` parameter, so a
+    ``duck`` item pays for no Postgres setup.
+
+    A module whose every test is Postgres-only marks itself with
+    ``pytestmark = pytest.mark.pg_only``: its ``duck`` items are then not
+    collected at all (``pytest_collection_modifyitems`` below), instead of each
+    building a DuckDB system DB just to ``pytest.skip``. A module that mixes
+    both kinds skips the other backend inside the body (do NOT re-``@parametrize``
+    ``state_backend`` — re-parametrizing a name already supplied by this
+    parametrized fixture is a duplicate-parametrization collection error under
+    newer pytest)::
 
         def test_pg_only_thing(state_backend, seeded_app_both):
             if state_backend != "pg":
@@ -428,16 +493,8 @@ def state_backend(request, monkeypatch, tmp_path, _pg_url, pg_engine):
             ...
     """
     if request.param == "pg":
-        # pg_engine already created the engine and bumped schema cleanly.
-        # Run alembic upgrade head so the chain is materialised.
-        from pathlib import Path
-        from alembic.config import Config
-
-        REPO_ROOT = Path(__file__).resolve().parents[2]
-        cfg = Config(str(REPO_ROOT / "alembic.ini"))
-        cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-        cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-        migrate_to_head(cfg)
+        # public at alembic head, migrations' seed rows only.
+        pg_engine = _engine_at_head(request)
 
         # Seed Admin + Everyone groups (DuckDB does this in _seed_system_groups
         # on every connect; PG needs an explicit seed). Idempotent.

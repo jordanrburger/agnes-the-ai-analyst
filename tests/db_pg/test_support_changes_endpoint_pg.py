@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import pytest
 
+pytestmark = pytest.mark.pg_only
+
 #: Must clear `support_config.MIN_SECRET_LENGTH` (32). A shorter one is
 #: treated as unset, so every test here would see 503 instead of what it
 #: is actually asserting.

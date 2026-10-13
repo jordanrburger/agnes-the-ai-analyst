@@ -35,10 +35,13 @@ from pathlib import Path
 # from this same reload. See ``tests/_backend_pin.py`` for the full docstring
 # and the regression test this mechanism backs.
 from tests._backend_pin import reregister_requires_pg_handler as _reregister_requires_pg_handler
-from tests.db_pg._schema_replay import migrate_to_head
+from tests.db_pg._schema_replay import is_at_head, migrate_to_head
 
 
 def _alembic_upgrade(pg_engine) -> None:
+    """Bring ``pg_engine`` to head; a no-op when it already is (``pg_engine_at_head``, ``pg_engine_with_schema``)."""
+    if is_at_head(pg_engine):
+        return
     from alembic.config import Config
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -71,7 +74,8 @@ def build_seeded_client(backend, tmp_path, monkeypatch, pg_engine):
     return ``(TestClient, admin_token)``.
 
     Mirrors the ``seeded_app_both`` fixture but as a plain callable so a single
-    test can build both backends in sequence.
+    test can build both backends in sequence. Pass ``pg_engine_at_head`` as
+    ``pg_engine`` to skip the schema build; an empty ``pg_engine`` is migrated here.
     """
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
