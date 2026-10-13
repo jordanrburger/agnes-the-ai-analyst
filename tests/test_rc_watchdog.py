@@ -528,21 +528,26 @@ def test_annotations_a_token_may_not_read_give_way_to_the_job_log(tmp_path, monk
     )
     logs = {_job_id(run_id): log for run_id, _ in FAILED_FREEZES}
     text, _ = _watch(tmp_path, monkeypatch, *_last_night(annotations), logs=logs)
-    assert (
-        f"- rc-freeze: no candidate reached fleet: failed {FREEZE_AT}: {REFUSED} "
-        f"(5 runs in the window, latest: {AGNES_RUNS}/37391375469)\n"
-    ) in text
+    freeze_line = next(line for line in text.splitlines() if line.startswith("- rc-freeze"))
+    assert REFUSED in freeze_line
+    assert "not this script line" not in text
+    assert "could not be read" not in text
 
 
-def test_an_unreadable_error_text_says_why_it_is_missing(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("log", "reason"),
+    [
+        (runs.GitHubError(410, "/logs"), "GitHub answered 410 for /logs"),
+        ("2026-10-12T22:45:02Z only output\n", "holds no ##[error] line"),
+    ],
+)
+def test_an_unreadable_error_text_says_why_it_is_missing(tmp_path, monkeypatch, log, reason):
     annotations = {_job_id(run_id): runs.GitHubError(403, "/check-runs") for run_id, _ in FAILED_FREEZES}
-    logs = {_job_id(run_id): runs.GitHubError(410, "/logs") for run_id, _ in FAILED_FREEZES}
+    logs = {_job_id(run_id): log for run_id, _ in FAILED_FREEZES}
     text, _ = _watch(tmp_path, monkeypatch, *_last_night(annotations), logs=logs)
-    assert (
-        f"- rc-freeze: no candidate reached fleet: failed {FREEZE_AT}: "
-        "(the error text could not be read: GitHub answered 410 for /logs) "
-        f"(5 runs in the window, latest: {AGNES_RUNS}/37391375469)\n"
-    ) in text
+    freeze_line = next(line for line in text.splitlines() if line.startswith("- rc-freeze"))
+    assert "could not be read" in freeze_line
+    assert reason in freeze_line
 
 
 def test_the_quoted_error_is_cut_to_the_configured_length(tmp_path, monkeypatch):

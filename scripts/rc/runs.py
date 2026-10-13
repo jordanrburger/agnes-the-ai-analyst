@@ -25,6 +25,8 @@ NIGHT_IN_NAME = re.compile(r"\bnight=(\d{4}-\d{2}-\d{2})\b")
 REPO_KEYS = ("agnes", "fleet")
 PER_PAGE = 100
 MAX_LOG_BYTES = 8 * 1024 * 1024
+LOG_CHUNK_BYTES = 1024 * 1024
+LOG_HOST_SUFFIXES = (".blob.core.windows.net", ".actions.githubusercontent.com")
 REDIRECT_STATUSES = (301, 302, 303, 307, 308)
 FAILED_CONCLUSIONS = ("failure", "cancelled", "timed_out", "startup_failure")
 
@@ -324,10 +326,11 @@ class GitHub:
             location = str(exc.headers.get("Location") or "")
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise RunsError(f"GitHub could not be read for {path} ({type(exc).__name__})") from None
-        if not location.startswith("https://"):
-            raise RunsError(f"GitHub answered {path} with no https:// location for the log")
+        target = urllib.parse.urlsplit(location)
+        if target.scheme != "https" or not (target.hostname or "").endswith(LOG_HOST_SUFFIXES):
+            raise RunsError(f"GitHub answered {path} with a log location outside {', '.join(LOG_HOST_SUFFIXES)}")
         try:
-            with self._open(urllib.request.Request(location), self._timeout_s) as response:
+            with self._redirectless(urllib.request.Request(location), self._timeout_s) as response:
                 return _log_text(response)
         except urllib.error.HTTPError as exc:
             raise RunsError(f"the log GitHub pointed {path} to answered {exc.code}") from None
@@ -342,7 +345,10 @@ class GitHub:
 
 
 def _log_text(response: Any) -> str:
-    return bytes(response.read(MAX_LOG_BYTES)).decode("utf-8", errors="replace")
+    tail = b""
+    while chunk := response.read(LOG_CHUNK_BYTES):
+        tail = (tail + bytes(chunk))[-MAX_LOG_BYTES:]
+    return tail.decode("utf-8", errors="replace")
 
 
 def night_runs(

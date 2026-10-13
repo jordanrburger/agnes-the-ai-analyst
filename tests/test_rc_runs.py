@@ -457,7 +457,7 @@ def test_job_annotations_reads_the_check_run_of_the_job():
     assert seen == ["/repos/o/r/check-runs/77/annotations"]
 
 
-LOG_LOCATION = "https://results-receiver.example.com/job-logs.txt?sig=signed"
+LOG_LOCATION = "https://productionresultssa7.blob.core.windows.net/actions-results/job-logs.txt?sig=signed"
 
 
 def _log_openers(location=LOG_LOCATION, body=b"2026-10-12T22:45:02Z ##[error]boom\n"):
@@ -467,11 +467,16 @@ def _log_openers(location=LOG_LOCATION, body=b"2026-10-12T22:45:02Z ##[error]boo
         seen.append((request.full_url, request.get_header("Authorization")))
         raise urllib.error.HTTPError(request.full_url, 302, "Found", {"Location": location}, None)
 
-    def opener(request, timeout_s):
+    def log_host(request, timeout_s):
+        if request.full_url.startswith("https://api.github.com/"):
+            return redirectless(request, timeout_s)
         seen.append((request.full_url, request.get_header("Authorization")))
         return FakeResponse(body)
 
-    return seen, redirectless, opener
+    def opener(request, timeout_s):
+        raise AssertionError("a log request must not follow redirects")
+
+    return seen, log_host, opener
 
 
 def test_a_job_log_is_fetched_from_where_github_points_without_the_token():
@@ -484,9 +489,26 @@ def test_a_job_log_is_fetched_from_where_github_points_without_the_token():
     ]
 
 
-def test_a_job_log_location_that_is_not_https_is_refused():
-    seen, redirectless, opener = _log_openers(location="http://results-receiver.example.com/log")
+@pytest.mark.parametrize(
+    "location",
+    [
+        "http://productionresultssa7.blob.core.windows.net/log",
+        "https://169.254.169.254/latest/meta-data",
+        "https://blob.core.windows.net.example.com/log",
+    ],
+)
+def test_a_job_log_location_github_does_not_serve_logs_from_is_refused(location):
+    seen, redirectless, opener = _log_openers(location=location)
     github = runs.GitHub("https://api.github.com", "t0ken", 1, opener, redirectless)
-    with pytest.raises(runs.RunsError, match="no https:// location"):
+    with pytest.raises(runs.RunsError, match="log location outside"):
         github.job_log("o/r", 77)
     assert len(seen) == 1
+
+
+def test_the_end_of_a_job_log_longer_than_the_cap_is_kept(monkeypatch):
+    monkeypatch.setattr(runs, "MAX_LOG_BYTES", 64)
+    monkeypatch.setattr(runs, "LOG_CHUNK_BYTES", 16)
+    body = b"x" * 200 + b"\n2026-10-12T22:45:02Z ##[error]late\n"
+    _, redirectless, opener = _log_openers(body=body)
+    github = runs.GitHub("https://api.github.com", "t0ken", 1, opener, redirectless)
+    assert github.job_log("o/r", 77).endswith("##[error]late\n")
