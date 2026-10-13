@@ -13,7 +13,8 @@
     "heads": {
       "jinja": [
         "app/web/templates/admin_hub.html",
-        "app/web/static/js/admin/admin_dashboard.js"
+        "app/web/static/js/admin/admin_dashboard.js",
+        "app/web/static/css/section_card.css"
       ],
       "react": [
         "web/src/routes/admin/index.tsx",
