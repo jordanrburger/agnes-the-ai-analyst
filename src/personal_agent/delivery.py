@@ -15,6 +15,7 @@ log = logging.getLogger(__name__)
 DELIVER_JOB_KIND = "personal-agent-deliver"
 DELIVER_BATCH_LIMIT = 100
 INBOX_TITLE = "Your artifact agent"
+DIGEST_TITLE = "Your artifact agent: daily digest"
 LINK_REMOVED = "[link removed]"
 _LINK = re.compile(r"(?:https?://|www\.)[^\s<>()\[\]{}\"']+", re.IGNORECASE)
 
@@ -54,20 +55,22 @@ def neutralize_foreign_links(text: str, hosts: frozenset[str]) -> str:
     return _LINK.sub(replace, text)
 
 
+def enqueue_outbox(outbox_id: str) -> bool:
+    from src.repositories import jobs_repo
+
+    job = jobs_repo().enqueue(
+        DELIVER_JOB_KIND, {"outbox_id": outbox_id}, idempotency_key=f"{DELIVER_JOB_KIND}:{outbox_id}"
+    )
+    return job is not None
+
+
 def enqueue_pending(limit: int = DELIVER_BATCH_LIMIT) -> int:
-    from src.repositories import jobs_repo, personal_agent_batches_repo
+    from src.repositories import personal_agent_batches_repo
 
     ids = personal_agent_batches_repo().pending_outbox_ids(limit)
     for outbox_id in ids:
-        jobs_repo().enqueue(
-            DELIVER_JOB_KIND, {"outbox_id": outbox_id}, idempotency_key=f"{DELIVER_JOB_KIND}:{outbox_id}"
-        )
+        enqueue_outbox(outbox_id)
     return len(ids)
-
-
-def _skip_all(repo: Any, outbox_id: str) -> None:
-    for destination in ("inbox", "slack", "telegram"):
-        repo.set_destination(outbox_id, destination, "skipped")
 
 
 def _blocked(repo: Any, outbox_id: str, user_id: str) -> tuple[str, str] | None:
@@ -85,7 +88,7 @@ def _blocked(repo: Any, outbox_id: str, user_id: str) -> tuple[str, str] | None:
 def _inbox_payload(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "kind": "personal_agent_message",
-        "title": INBOX_TITLE,
+        "title": DIGEST_TITLE if row.get("digest_id") else INBOX_TITLE,
         "body": row["text"],
         "event_key": f"personal_agent:{row['id']}",
         "url": row.get("url"),
@@ -143,46 +146,97 @@ def _external(repo: Any, row: dict[str, Any], destination: str) -> None:
         repo.set_destination(outbox_id, destination, "sent")
 
 
+def _gate(repo: Any, row: dict[str, Any]) -> dict[str, Any] | None:
+    from src.personal_agent.digest import digest_enabled
+
+    outbox_id = str(row["id"])
+    user_id = str(row["user_id"])
+    reason = live_reason(user_id)
+    if row.get("digest_id"):
+        if reason in ("paused", "account_inactive") or (reason is None and not digest_enabled()):
+            _release_digest(row)
+            return {"released": reason or "digest_off"}
+        if reason is not None:
+            return {"deferred": reason}
+        return None
+    blocked = _blocked(repo, outbox_id, user_id)
+    if blocked is not None:
+        verdict, why = blocked
+        if verdict == "dropped":
+            _skip_unsent(repo, row)
+        return {verdict: why}
+    return None
+
+
+def _claim_inbox(repo: Any, row: dict[str, Any]) -> dict[str, Any] | None:
+    outbox_id = str(row["id"])
+    if row.get("digest_id"):
+        if not repo.claim_destination(outbox_id, "inbox", "pending", "uncertain"):
+            return {"skipped": "claimed"}
+        return None
+    claimed = repo.claim_inbox_within_limit(
+        outbox_id,
+        str(row["user_id"]),
+        day_start(datetime.now(UTC)),
+        int(setting("max_messages_per_day")),
+    )
+    if claimed == "limit":
+        _skip_unsent(repo, row)
+        return {"dropped": "daily_limit"}
+    if claimed == "taken":
+        return {"skipped": "claimed"}
+    return None
+
+
+def _skip_unsent(repo: Any, row: dict[str, Any]) -> None:
+    for destination in ("inbox", "slack", "telegram"):
+        if row[f"{destination}_state"] != "sent":
+            repo.set_destination(str(row["id"]), destination, "skipped")
+
+
+def _release_digest(row: dict[str, Any]) -> None:
+    from src.repositories import personal_agent_digests_repo
+
+    personal_agent_digests_repo().release(str(row["digest_id"]))
+
+
+def _has_external_pending(row: dict[str, Any]) -> bool:
+    return row["slack_state"] == "pending" or row["telegram_state"] == "pending"
+
+
 def deliver(outbox_id: str) -> dict[str, Any]:
-    from src.repositories import personal_agent_batches_repo
+    from src.repositories import personal_agent_batches_repo, personal_agent_digests_repo
 
     repo = personal_agent_batches_repo()
     row = repo.get_outbox(outbox_id)
     if row is None:
         return {"skipped": "not_pending"}
-    if row["inbox_state"] == "sent":
-        for destination in ("slack", "telegram"):
-            if row.get(f"{destination}_state") == "pending":
-                _external(repo, row, destination)
-        return {"resumed": outbox_id}
-    if row["inbox_state"] != "pending":
+    inbox_state = row["inbox_state"]
+    if inbox_state in ("pending", "uncertain"):
+        if inbox_state == "pending":
+            verdict = _gate(repo, row)
+            if verdict is not None:
+                return verdict
+            verdict = _claim_inbox(repo, row)
+            if verdict is not None:
+                return verdict
+        try:
+            fresh = _store_inbox(row)
+        except Exception:
+            log.warning("personal agent: inbox write failed, will retry", exc_info=True)
+            if inbox_state == "pending":
+                repo.set_destination(outbox_id, "inbox", "pending")
+            return {"deferred": "inbox_unavailable"}
+        if row.get("digest_id"):
+            personal_agent_digests_repo().mark_delivered(str(row["digest_id"]), datetime.now(UTC))
+        repo.set_destination(outbox_id, "inbox", "sent")
+        if fresh:
+            _announce(row)
+    elif inbox_state != "sent" or not _has_external_pending(row):
         return {"skipped": "not_pending"}
-    user_id = str(row["user_id"])
-    blocked = _blocked(repo, outbox_id, user_id)
-    if blocked is not None:
-        verdict, reason = blocked
-        if verdict == "dropped":
-            _skip_all(repo, outbox_id)
-        return {verdict: reason}
-    claimed = repo.claim_inbox_within_limit(
-        outbox_id, user_id, day_start(datetime.now(UTC)), int(setting("max_messages_per_day"))
-    )
-    if claimed == "limit":
-        _skip_all(repo, outbox_id)
-        return {"dropped": "daily_limit"}
-    if claimed == "taken":
-        return {"skipped": "claimed"}
-    try:
-        fresh = _store_inbox(row)
-    except Exception:
-        log.warning("personal agent: inbox write failed, will retry", exc_info=True)
-        repo.set_destination(outbox_id, "inbox", "pending")
-        return {"deferred": "inbox_unavailable"}
-    repo.set_destination(outbox_id, "inbox", "sent")
-    if fresh:
-        _announce(row)
     for destination in ("slack", "telegram"):
-        _external(repo, row, destination)
+        if row[f"{destination}_state"] == "pending":
+            _external(repo, row, destination)
     return {"delivered": outbox_id}
 
 

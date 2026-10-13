@@ -155,6 +155,7 @@ class TestRegistration:
             "personal-agent-provision",
             "personal-agent-wake",
             "personal-agent-sweep",
+            "personal-agent-digest",
             "personal-agent-deliver",
             "artifacts-expiry-reminders",
             "certified-queries-check",

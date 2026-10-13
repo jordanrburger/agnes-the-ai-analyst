@@ -1463,6 +1463,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="personal_agent_digest",
+        config_keys=("features", "personal_agent_digest_enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Daily digest of the personal artifact agent: once a day, at the person's local digest time, the "
+            "agent's parked items and the changes it judged unimportant arrive as one Agnes notification that "
+            "links to the personal agent page. Off: no digest is composed or delivered and parked items wait. "
+            "Only has an effect while `personal_artifact_agent` is on."
+        ),
+    ),
+    Switch(
         name="mcp_fast_start_windows",
         config_keys=("features", "mcp_fast_start_windows"),
         env_var="AGNES_MCP_FAST_START_WINDOWS",
