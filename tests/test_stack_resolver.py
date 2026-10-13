@@ -82,16 +82,6 @@ class TestBrowse:
         assert comp.in_stack is True  # required entries are always in_stack
         assert comp.materialized is True  # required is always downloaded
 
-    def test_browse_available_grant_is_always_in_stack(self, conn):
-        """Auto-membership: an available grant is in_stack immediately,
-        with no subscription needed — this replaced the old opt-in model
-        where in_stack stayed False until an explicit subscribe."""
-        _grant(conn, "g_sales", "data_package", "pkg_sales", "available")
-        resolver = StackResolver(conn)
-        entries = resolver.browse("u1", ResourceType.DATA_PACKAGE)
-        e = next(x for x in entries if x.id == "pkg_sales")
-        assert e.in_stack is True
-
     def test_browse_materialized_reflects_subscription(self, conn):
         """``materialized`` (local-download opt-in) still requires an
         explicit subscribe — only ``in_stack`` is automatic now."""

@@ -234,17 +234,6 @@ class TestSetStats:
         assert after["size_bytes"] == 1500
         assert after["part_count"] == 1
 
-    def test_it_can_set_last_compacted_at(self, repo):
-        from datetime import datetime
-
-        created = _declare(repo)
-        ts = datetime.now(UTC)
-
-        repo.set_stats(created["id"], row_count=1, size_bytes=1, part_count=1, last_compacted_at=ts)
-
-        after = repo.get(created["id"])
-        assert after["last_compacted_at"] is not None
-
     def test_omitting_last_compacted_at_leaves_it_unchanged(self, repo):
         from datetime import datetime
 

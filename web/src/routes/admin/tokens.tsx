@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { sectionTabsFor } from '../../bootstrap'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, SectionTabs } from '../../patterns'
 import { adminTokensApi } from '../../features/tokens/api'
 import { TOKEN_COLUMNS, tokenCard, tokenRowActions } from '../../features/tokens/columns'
@@ -32,7 +32,6 @@ function AdminTokensRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminTokensApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const [status, setStatus] = useState<TokenStatusFilter>('all')
   const [sort, setSort] = useState<TokenSort>({ key: 'created_at', dir: 'desc' })
   const { user } = Route.useSearch()
@@ -46,7 +45,7 @@ function AdminTokensRoute() {
 
   useEffect(() => {
     if (tokens.error) toast('Failed to load tokens', 'error')
-  }, [tokens.error, toast])
+  }, [tokens.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
@@ -137,7 +136,6 @@ function AdminTokensRoute() {
         onCancel={closeConfirm}
         onConfirm={() => revoking && revoke.mutate(revoking)}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

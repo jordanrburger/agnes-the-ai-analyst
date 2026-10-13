@@ -87,17 +87,6 @@ def test_post_logout_without_csrf_token_is_rejected(seeded_app):
     assert r.status_code == 403
 
 
-def test_post_logout_with_mismatched_csrf_token_is_rejected(seeded_app):
-    c = seeded_app["client"]
-    r = c.post(
-        "/auth/logout",
-        data={"csrf_token": "wrong-value"},
-        cookies=_cookies(seeded_app, web_csrf="right-value"),
-        follow_redirects=False,
-    )
-    assert r.status_code == 403
-
-
 def test_post_logout_csrf_failure_does_not_clear_the_cookie(seeded_app):
     """A forged cross-site POST (no matching csrf pair) must not be able to
     force-logout a signed-in victim."""

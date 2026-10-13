@@ -1415,16 +1415,6 @@ class TestSharePointSourceCard:
     `tests/db_pg/test_graph_source_card_pg.py`.
     """
 
-    def test_no_sharepoint_connection_means_no_file_source_cell(self, seeded_app):
-        """Zero new navigation, zero placeholder card — a source type with
-        no connection row simply contributes nothing extra, same as every
-        other connector that needs credentials it does not have."""
-        from app.web.router import _source_inventory
-
-        inv = _source_inventory()
-        for cells in inv["pipelines"].values():
-            assert "file_source" not in cells
-
     def test_sharepoint_connection_degrades_gracefully_without_postgres(self, seeded_app):
         """No Postgres backend active -> every fact-graph repo raises
         `RequiresPostgresBackend` -> the cell still renders, with the

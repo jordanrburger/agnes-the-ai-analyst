@@ -144,6 +144,14 @@ def test_list_for_corpus_empty_when_no_files(repo):
     assert repo.list_for_corpus("col_nonexistent") == []
 
 
+def test_list_for_corpora_matches_list_for_corpus_per_id(repo):
+    for name in ("a.txt", "b.txt"):
+        repo.add(corpus_id=CORPUS_ID, filename=name, sha256=name, file_type=None, size_bytes=None, storage_path=None)
+    grouped = repo.list_for_corpora([CORPUS_ID, "col_nonexistent", CORPUS_ID])
+    assert grouped == {CORPUS_ID: repo.list_for_corpus(CORPUS_ID), "col_nonexistent": []}
+    assert repo.list_for_corpora([]) == {}
+
+
 def test_set_status_updates_processing_status(repo):
     file_id = repo.add(
         corpus_id=CORPUS_ID,

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import {
   contributeSkillApi,
   loadContributeSkillPage,
@@ -27,7 +27,6 @@ function ContributeSkillRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const brand = bootstrap.instance.brand || 'Agnes'
   const client = useMemo(() => contributeSkillApi(api), [api])
-  const { toasts, toast } = useToasts()
   const [published, setPublished] = useState<ContributedSkill | null>(null)
   const [baseline, setBaseline] = useState<FormValues | null>(null)
   const page = useQuery({
@@ -152,8 +151,6 @@ function ContributeSkillRoute() {
       danger={() => (published ? [removal(published)] : [])}
       loading="Loading…"
       failed={<StateView state="failed" message="Failed to load groups" />}
-    >
-      <ToastStack toasts={toasts} />
-    </FormPage>
+    ></FormPage>
   )
 }

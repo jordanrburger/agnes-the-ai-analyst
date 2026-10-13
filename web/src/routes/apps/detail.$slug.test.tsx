@@ -7,6 +7,7 @@ import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { DataAppDetailTestProviders } from '../../features/data-app-detail/testProviders'
 import { createAppRouter } from '../../router'
+import { shownToasts } from '../../test-toasts'
 
 const SLUG = 'my-app'
 const PILOT = `/apps/detail/${SLUG}`
@@ -262,10 +263,6 @@ describe('DataAppDetailPage', () => {
 
   it('saves a data identity change and toasts the redeploy result', async () => {
     const user = userEvent.setup()
-    const toasts: { msg: string; kind?: string }[] = []
-    vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-      toasts.push(opts)
-    })
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
     handlers.set(`PATCH /api/data-apps/${SLUG}`, () =>
@@ -275,28 +272,24 @@ describe('DataAppDetailPage', () => {
     await screen.findByText('My App')
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(toasts).toEqual([{ msg: 'Saved — redeploy triggered.', kind: 'success' }]),
+      expect(shownToasts()).toEqual([{ text: 'Saved — redeploy triggered.', kind: 'success' }]),
     )
   })
 
   it('reports a failed deploy through the instance toast', async () => {
     const user = userEvent.setup()
-    const toasts: { msg: string; kind?: string }[] = []
-    vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-      toasts.push(opts)
-    })
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
     handlers.set(`POST /api/data-apps/${SLUG}/deploy`, () =>
       json({ detail: 'runner_unavailable' }, 503),
     )
-    mount()
+    const view = mount()
     await screen.findByText('My App')
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
     await waitFor(() =>
-      expect(toasts).toEqual([{ msg: 'Failed: runner_unavailable', kind: 'error' }]),
+      expect(shownToasts()).toEqual([{ text: 'Failed: runner_unavailable', kind: 'error' }]),
     )
-    expect(screen.queryByText('Failed: runner_unavailable')).not.toBeInTheDocument()
+    expect(within(view.container).queryByText('Failed: runner_unavailable')).not.toBeInTheDocument()
   })
 
   it('resyncs the identity selector when the server value changes', async () => {
@@ -350,10 +343,6 @@ describe('DataAppDetailPage', () => {
       confirmed = true
       return json({ ...HOSTED_APP, redeploy: { triggered: false } })
     })
-    const toasts: { msg: string; kind?: string }[] = []
-    vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-      toasts.push(opts)
-    })
     mount()
     await screen.findByText('My App')
     await user.click(screen.getByRole('button', { name: 'Save' }))
@@ -362,7 +351,7 @@ describe('DataAppDetailPage', () => {
     await waitFor(() => expect(confirmed).toBe(true))
     expect(identities).toEqual(['owner', 'owner'])
     await waitFor(() =>
-      expect(toasts).toEqual([{ msg: 'Saved. No redeploy was needed.', kind: 'success' }]),
+      expect(shownToasts()).toEqual([{ text: 'Saved. No redeploy was needed.', kind: 'success' }]),
     )
   })
 
