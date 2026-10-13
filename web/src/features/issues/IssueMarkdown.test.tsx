@@ -209,7 +209,7 @@ describe('IssueMarkdown links and images', () => {
     const img = container.querySelector('img')
     expect(img?.getAttribute('src')).toBe('/api/issues/i1/attachments/a1')
     expect(img?.getAttribute('alt')).toBe('shot.png')
-    expect(img?.getAttribute('title')).toBe('Q3 numbers')
+    expect(within(container).getByRole('img', { description: 'Q3 numbers' })).toBe(img)
     expect(within(container).getByRole('button', { name: /shot\.png/ })).toBeInTheDocument()
   })
 
