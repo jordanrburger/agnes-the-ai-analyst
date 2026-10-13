@@ -55,11 +55,6 @@ _AGENT_ROW = {
 
 class TestShow:
     def test_show_warns_about_a_policied_table_in_scope(self):
-        """Design doc §12 — a Slack channel bound to this agent, or a
-        scheduled run, answers everyone with the OWNER's slice of a policied
-        table, so `agnes agent show` surfaces the same warning the `/agents`
-        page renders, straight off the management API's
-        `policied_tables_in_scope` / `policied_tables` fields."""
         row = dict(
             _AGENT_ROW,
             policied_tables_in_scope=["tbl_orders"],

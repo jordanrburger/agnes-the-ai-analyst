@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 import sqlalchemy as sa
@@ -62,3 +63,16 @@ class SpOriginPgRepository:
         sql = sa.text(f"UPDATE corpus_files SET sp_origin = 'sharepoint' WHERE id IN ({selection} LIMIT :limit)")
         with self._engine.begin() as conn:
             return int(conn.execute(sql, {**(params or {}), "limit": limit}).rowcount)
+
+    def sharepoint_collections(self, collection_ids: Iterable[str]) -> list[dict[str, str]]:
+        wanted = sorted(set(collection_ids))
+        if not wanted:
+            return []
+        sql = sa.text(
+            "SELECT c.id, COALESCE(c.name, c.slug, c.id) AS name FROM file_corpora c "
+            "WHERE c.id = ANY(:collection_ids) AND EXISTS ("
+            "SELECT 1 FROM corpus_files cf WHERE cf.corpus_id = c.id AND cf.sp_origin = 'sharepoint') "
+            "ORDER BY lower(COALESCE(c.name, c.slug, c.id)), c.id"
+        )
+        with self._engine.connect() as conn:
+            return [{"id": r[0], "name": r[1]} for r in conn.execute(sql, {"collection_ids": wanted})]

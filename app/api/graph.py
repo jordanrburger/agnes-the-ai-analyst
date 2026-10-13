@@ -73,6 +73,7 @@ from src.repositories.graph_pg import (
     IngestReservedStableId,
     IngestUnresolvedDocIds,
 )
+from src.sharepoint_access import turn_marks
 from src.sharepoint_access.admin_surface import filter_corrections, redact_ingest_runs, subject_visible
 from src.sharepoint_access.scope import ReadScope
 
@@ -166,7 +167,9 @@ def facts_facets(
         raise HTTPException(status_code=422, detail="no facet types requested")
     if len(wanted) > 12:
         raise HTTPException(status_code=422, detail="too many facet types (max 12)")
-    return {"facets": graph_repo().facet_values(scope, types=wanted, limit_per_type=limit_per_type)}
+    facets = graph_repo().facet_values(scope, types=wanted, limit_per_type=limit_per_type)
+    turn_marks.note_graph_result(scope, facets)
+    return {"facets": facets}
 
 
 @router.get("/type-map")
@@ -252,6 +255,7 @@ def facts_search(
         action="graph.search",
         params={"type": body.type, "result_count": len(result.get("subjects", [])), "limit": body.limit},
     )
+    turn_marks.note_graph_result(scope, result)
     return result
 
 
@@ -292,6 +296,7 @@ def facts_neighbors(
         resource=f"fact:{body.subject_id}",
         params={"node_count": len(result.get("nodes", [])), "edge_count": len(result.get("edges", []))},
     )
+    turn_marks.note_graph_result(scope, result)
     return result
 
 
@@ -343,6 +348,7 @@ def facts_edges(
             "include_claims": body.include_claims,
         },
     )
+    turn_marks.note_graph_result(scope, result)
     return result
 
 
@@ -389,6 +395,7 @@ def facts_claims(
             "limit_applied": bool(result.get("limit_applied")),
         },
     )
+    turn_marks.note_graph_result(scope, result)
     return result
 
 

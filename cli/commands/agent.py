@@ -281,25 +281,24 @@ def _print_toolset_warning(row: dict, *, err: bool = False) -> None:
 
 
 def _print_policy_disclosure(row: dict) -> None:
-    """Design doc §12 — the same shared-agent warning the `/agents` builder
-    page shows, computed server-side for the OWNER and carried on every
-    `/api/v1/agents` response (`policied_tables_in_scope` /
-    `policied_tables`). A Slack channel bound to this agent, or a scheduled
-    run, answers everyone with the OWNER's slice of a policied table —
-    never the person actually asking — so this prints whenever that list is
-    non-empty, regardless of which subcommand got here.
-    """
     ids = row.get("policied_tables_in_scope") or []
-    if not ids:
+    collections = row.get("sharepoint_collections_in_scope") or []
+    if not ids and not collections:
         return
     typer.echo("")
-    plural = "s" if len(ids) != 1 else ""
-    typer.echo(
-        f"Warning: {len(ids)} table{plural} in this agent's data {'are' if plural else 'is'} filtered by an access policy."
-    )
-    typer.echo("  A Slack channel bound to this agent, or a scheduled run, answers everyone with the")
-    typer.echo("  OWNER's slice of that data — never the person asking. A direct caller (agent-as-API,")
-    typer.echo("  chat, or a delegated turn) sees its own slice instead.")
+    if ids:
+        plural = "s" if len(ids) != 1 else ""
+        typer.echo(
+            f"Warning: {len(ids)} table{plural} in this agent's data {'are' if plural else 'is'} filtered by an access policy."
+        )
+    if collections:
+        plural = "s" if len(collections) != 1 else ""
+        typer.echo(
+            f"Warning: {len(collections)} SharePoint collection{plural} in this agent's scope "
+            f"{'are' if plural else 'is'} filtered per document."
+        )
+    typer.echo('  A schedule, "run now" or an inbound trigger answers with the OWNER\'s access to that')
+    typer.echo("  data. Anyone else who runs the agent, a Slack mention included, gets their own.")
     for t in row.get("policied_tables") or []:
         p = t.get("policy") or {}
         rows_visible = p.get("rows_visible")
@@ -308,6 +307,8 @@ def _print_policy_disclosure(row: dict) -> None:
         else:
             slice_desc = p.get("note") or f"reason: {p.get('reason', 'unknown')}"
         typer.echo(f"    - {t.get('name') or t.get('table_id')}: {slice_desc}")
+    for c in collections:
+        typer.echo(f"    - {c.get('name') or c.get('id')} (SharePoint)")
 
 
 @agent_app.command("list")

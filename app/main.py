@@ -2695,7 +2695,9 @@ def create_app() -> FastAPI:
 
     from app.middleware.enforcement_snapshot import EnforcementSnapshotMiddleware
     from app.middleware.head_as_get import HeadAsGetMiddleware
+    from app.middleware.sharepoint_turn_marks import SharePointTurnMarksMiddleware
 
+    app.add_middleware(SharePointTurnMarksMiddleware)
     app.add_middleware(EnforcementSnapshotMiddleware)
     app.add_middleware(HeadAsGetMiddleware)
 

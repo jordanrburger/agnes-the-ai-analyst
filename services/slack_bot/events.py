@@ -234,6 +234,7 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
         from app.resource_types import ResourceType
         from src.agent_scope_intersection import resolve_agent_authority
         from src.repositories import table_registry_repo
+        from src.sharepoint_access.disclosure import sharepoint_collections_in_reach
 
         # NAMES ONLY, and off the event loop. The sentence names the policied
         # tables; it does not need the per-table row-count diagnosis the
@@ -245,23 +246,33 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
         # `routing.owner_of` does above.
         agent_id = bound_agent.get("id")
 
-        def _policied_in_reach() -> list[str]:
-            reach = resolve_agent_authority(agent_id).get(ResourceType.TABLE.value, frozenset())
-            if not reach:
-                return []
-            return [
-                (r.get("name") or r["id"])
-                for r in table_registry_repo().list_all()
-                if r.get("access_policy_sql") and r["id"] in reach
-            ]
+        def _policied_in_reach() -> tuple[list[str], list[str]]:
+            authority = resolve_agent_authority(agent_id)
+            reach = authority.get(ResourceType.TABLE.value, frozenset())
+            tables = (
+                [
+                    (r.get("name") or r["id"])
+                    for r in table_registry_repo().list_all()
+                    if r.get("access_policy_sql") and r["id"] in reach
+                ]
+                if reach
+                else []
+            )
+            collections = sharepoint_collections_in_reach(authority.get(ResourceType.COLLECTION.value, frozenset()))
+            return tables, [c["name"] for c in collections]
 
-        names = await asyncio.to_thread(_policied_in_reach)
-        if not names:
+        tables, collections = await asyncio.to_thread(_policied_in_reach)
+        if not tables and not collections:
             return
+        parts = []
+        if tables:
+            parts.append(f"an access policy on {', '.join(tables)}")
+        if collections:
+            parts.append(f"SharePoint documents from {', '.join(collections)}, filtered per document")
         await send_thread_reply(
             channel,
             thread_ts,
-            f"Note: this agent's data includes an access policy on {', '.join(names)} — "
+            f"Note: this agent's data includes {' and '.join(parts)} — "
             "each answer uses the data access of the person who asked, and everyone in this channel can read it.",
         )
     except Exception:

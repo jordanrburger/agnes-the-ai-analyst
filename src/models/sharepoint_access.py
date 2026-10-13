@@ -43,7 +43,7 @@ class SpContentDependency(Base):
             name="ck_sp_content_dependencies_subject_kind",
         ),
         CheckConstraint(
-            "record_kind IN ('legacy', 'none', 'file')",
+            "record_kind IN ('legacy', 'none', 'file', 'unknown')",
             name="ck_sp_content_dependencies_record_kind",
         ),
         Index(

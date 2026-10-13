@@ -63,6 +63,7 @@ from src.repositories import (
     use_pg,
     users_repo,
 )
+from src.sharepoint_access.disclosure import agent_sharepoint_collections
 
 logger = logging.getLogger(__name__)
 
@@ -489,6 +490,9 @@ def _serialize(
     policied = _policied_tables_disclosure(knowledge, owner_id_for_disclosure) if disclose else []
     out["policied_tables"] = policied
     out["policied_tables_in_scope"] = [t["table_id"] for t in policied]
+    sharepoint_collections = agent_sharepoint_collections(row["id"]) if disclose else []
+    if sharepoint_collections:
+        out["sharepoint_collections_in_scope"] = sharepoint_collections
     out["instructions_artifact"] = None
     if disclose and uid is not None:
         if artifact_bindings is None:

@@ -12,6 +12,7 @@ from src.sharepoint_access.scope import ReadScope, read_scope_for_request, read_
 RECORD_LEGACY = "legacy"
 RECORD_NONE = "none"
 RECORD_FILE = "file"
+RECORD_UNKNOWN = "unknown"
 
 
 def _readable_file_hashes(scope: ReadScope, file_ids: set[str]) -> dict[str, str]:
@@ -35,6 +36,8 @@ def _states_readable(states: list[dict[str, Any]], hashes: dict[str, str]) -> bo
         return False
     for state in states:
         kind = state["record_kind"]
+        if kind == RECORD_UNKNOWN:
+            return False
         if kind in (RECORD_LEGACY, RECORD_NONE):
             continue
         if hashes.get(state["corpus_file_id"]) != state["sha256"]:

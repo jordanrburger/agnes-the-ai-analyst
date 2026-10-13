@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+import sqlalchemy as sa
+
+from app.chat import turn_record
+from src.sharepoint_access import dependencies, read_model, turn_marks
+from src.sharepoint_access.dependencies import SubjectKind
+from src.sharepoint_access.manifest import manifest_readable
+from src.sharepoint_access.scope import read_scope_for_user
+from tests.db_pg.test_graph_audience import (  # noqa: F401
+    _admin_user,
+    _seed_collection,
+    _seed_corpus_file,
+    _seed_uploader,
+    pg_env,
+)
+
+pytestmark = pytest.mark.pg
+
+
+@pytest.fixture
+def world(pg_env, monkeypatch):  # noqa: F811
+    _seed_uploader("uploader1")
+    _seed_collection(collection_id="col_a", created_by="uploader1")
+    _seed_corpus_file(corpus_id="col_a", file_id="f_sp")
+    _seed_corpus_file(corpus_id="col_a", file_id="f_up")
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE corpus_files SET sp_origin = 'sharepoint' WHERE id = 'f_sp'"))
+        sha = conn.execute(sa.text("SELECT sha256 FROM corpus_files WHERE id = 'f_sp'")).scalar_one()
+    open_turns: dict[str, str] = {}
+    monkeypatch.setattr(turn_marks, "open_turn_id", lambda session_id: open_turns.get(session_id))
+    return {"admin": _admin_user(pg_env), "sha": sha, "open_turns": open_turns}
+
+
+def _session(user_email: str = "admin@test.com"):
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    return chat_session_repo().create_session(user_email=user_email, surface=Surface.API)
+
+
+def _user_turn(session_id: str, turn_id: str) -> None:
+    from src.repositories import chat_message_repo
+
+    chat_message_repo().append_message(session_id=session_id, role="user", content="q", turn_id=turn_id)
+
+
+def _flush(session_id: str, file_ids: list[str]) -> None:
+    with turn_marks.collecting(session_id=session_id) as collector:
+        turn_marks.note_files(file_ids)
+        turn_marks.flush(collector)
+
+
+def _kinds(turn_id: str) -> list[str]:
+    states = dependencies.states_for(SubjectKind.CHAT_TURN, [turn_id]).get(turn_id, [])
+    return sorted(state["record_kind"] for state in states)
+
+
+def test_a_returned_sharepoint_file_is_recorded_on_the_open_turn(world):
+    session = _session()
+    world["open_turns"][session.id] = "t1"
+    turn_marks.open_record("t1")
+
+    _flush(session.id, ["f_sp", "f_up"])
+
+    assert dependencies.file_rows(SubjectKind.CHAT_TURN, ["t1"]) == [("f_sp", world["sha"])]
+    assert turn_marks.turn_record_known("t1")
+
+
+def test_a_failed_mark_leaves_the_turn_unknown_even_after_a_later_success(world, monkeypatch):
+    session = _session()
+    world["open_turns"][session.id] = "t1"
+    turn_marks.open_record("t1")
+    real_add = dependencies.add
+
+    def broken_add(*_args, **_kwargs):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(dependencies, "add", broken_add)
+    _flush(session.id, ["f_sp"])
+    monkeypatch.setattr(dependencies, "add", real_add)
+    _flush(session.id, ["f_sp"])
+
+    assert "unknown" in _kinds("t1")
+    assert not turn_marks.turn_record_known("t1")
+    monkeypatch.setattr(read_model, "current", lambda: "document")
+    scope = read_scope_for_user(world["admin"])
+    assert manifest_readable(scope, SubjectKind.CHAT_TURN, ["t1"]) == set()
+
+
+def test_a_deleted_record_is_not_recreated_by_a_later_mark(world, monkeypatch):
+    session = _session()
+    world["open_turns"][session.id] = "t1"
+    turn_marks.open_record("t1")
+    monkeypatch.setattr(dependencies, "mark_unknown", lambda *_a: (_ for _ in ()).throw(RuntimeError("x")))
+    real_add = dependencies.add
+    monkeypatch.setattr(dependencies, "add", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("x")))
+    _flush(session.id, ["f_sp"])
+    monkeypatch.setattr(dependencies, "add", real_add)
+    _flush(session.id, ["f_sp"])
+
+    assert _kinds("t1") == []
+
+
+def test_unresolvable_turn_marks_recent_turns_or_refuses_in_document_mode(world, monkeypatch):
+    session = _session()
+    _user_turn(session.id, "t_recent")
+    turn_marks.open_record("t_recent")
+
+    _flush(session.id, ["f_sp"])
+    assert "unknown" in _kinds("t_recent")
+
+    lone = _session()
+    monkeypatch.setattr(read_model, "current", lambda: "document")
+    with pytest.raises(turn_marks.TurnMarksUnavailable):
+        _flush(lone.id, ["f_sp"])
+    monkeypatch.setattr(read_model, "current", lambda: "collection")
+    _flush(lone.id, ["f_sp"])
+
+
+def test_delegation_folds_the_child_turns_and_an_unknown_child_poisons_the_parent(world):
+    child = _session()
+    _user_turn(child.id, "c1")
+    turn_marks.open_record("c1", [("f_sp", world["sha"])])
+    turn_marks.open_record("p1")
+
+    asyncio.run(turn_record.fold_child("p1", child.id))
+    assert dependencies.file_rows(SubjectKind.CHAT_TURN, ["p1"]) == [("f_sp", world["sha"])]
+    assert turn_marks.turn_record_known("p1")
+
+    silent = _session()
+    _user_turn(silent.id, "c2")
+    turn_marks.open_record("p2")
+    asyncio.run(turn_record.fold_child("p2", silent.id))
+    assert not turn_marks.turn_record_known("p2")

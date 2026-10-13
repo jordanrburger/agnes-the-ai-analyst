@@ -122,13 +122,28 @@
           (t.spent != null && !t.reached ? ' The amount used is as of when you opened this page.' : '') +
           '</div>'
         : '') +
-      /* "Scoped to each user's permissions" was false, and false in the
-         direction that matters: scope resolves against the GRANTER's access,
-         defaulting to the owner, and the broker deliberately runs a turn under
-         the owner-derived principal "regardless of who mentioned the bot". */
-      '<div class="ag-note">This agent runs on <strong>your</strong> permissions, never anyone else’s — including ' +
-      'when a teammate talks to it. It reaches only what you attached under Data &amp; resources, and it loses that ' +
-      'the moment you do.</div>';
+      '<div class="ag-note">This agent reaches only what you attached under Data &amp; resources, within ' +
+      '<strong>your</strong> permissions, and it loses that the moment you do. When a teammate runs it, a Slack ' +
+      'mention included, it also stays within their own access.</div>' +
+      scopeWarning(a);
+  }
+
+  function scopeWarning(a) {
+    var tables = a.policied_tables || [];
+    var collections = a.sharepoint_collections_in_scope || [];
+    if (!tables.length && !collections.length) return '';
+    var items = tables.map(function (t) {
+      var p = t.policy || {};
+      var slice = p.rows_visible != null
+        ? p.rows_visible + ' row' + (p.rows_visible === 1 ? '' : 's') + ' visible to you'
+        : (p.note || 'filtered by an access policy');
+      return '<li>' + esc(t.name || t.table_id) + ' — ' + esc(slice) + '</li>';
+    }).concat(collections.map(function (c) {
+      return '<li>' + esc(c.name || c.id) + ' — SharePoint, filtered per document</li>';
+    }));
+    return '<div class="ag-note ag-note--warn">A schedule, “run now” or an inbound trigger answers with ' +
+      '<strong>your</strong> access to this data:' +
+      '<ul class="ag-policy-tables">' + items.join('') + '</ul></div>';
   }
 
   window.AgentBoundaries = { note: note, sub: sub, summary: summary, body: body };
