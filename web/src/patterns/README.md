@@ -28,16 +28,16 @@ every pattern has a story in the published Storybook
 
 ## Page types
 
-| The page shows                                          | Use                                                                        | Import from             | Reference page                            |
-| ------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------- | ----------------------------------------- |
-| A searchable, filterable list of records                | `IndexPage` (single list)                                                  | `patterns`              | `patterns/ListToolbar.stories.tsx`        |
-| Several lists of different kinds on one page            | `IndexPage` with `sections` of `IndexSection`                              | `patterns`              | `routes/admin/data-packages/index.tsx`    |
-| One record: header, facts, sections, related records    | `DetailPage` (rules in its `Rules` story)                                  | `patterns`              | `routes/catalog/p/$slug.tsx`              |
-| A settings or edit page that is not a modal over a list | `FormPage`                                                                 | `patterns/FormPage`     | `routes/admin/datasource-credentials.tsx` |
-| One Markdown document (guide, policy, changelog)        | `ProseView`                                                                | `patterns/ProseView`    | `routes/documentation/$slug.tsx`          |
-| An LLM builder: a conversation that fills a live draft  | `BuilderShell` with `useBuilderConversation` (chat pane + `config` pane; the config is numbered `BuilderSection` cards holding fields and `BuilderItem` rows)   | `patterns/BuilderShell` | `patterns/BuilderShell.stories.tsx`       |
-| A large settings surface split into areas               | `SettingsOverview` + `SettingsArea` (they render `SideNavPage` themselves) | their own files         | `routes/admin/server-config/`             |
-| Headline numbers and charts of one subject (dashboard)  | `DetailPage` `wide`, sections of `KpiTiles` and `Chart`                    | `patterns`              | `routes/me/activity.tsx`                  |
+| The page shows                                          | Use                                                                                                                                                           | Import from             | Reference page                            |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ----------------------------------------- |
+| A searchable, filterable list of records                | `IndexPage` (single list)                                                                                                                                     | `patterns`              | `patterns/ListToolbar.stories.tsx`        |
+| Several lists of different kinds on one page            | `IndexPage` with `sections` of `IndexSection`                                                                                                                 | `patterns`              | `routes/admin/data-packages/index.tsx`    |
+| One record: header, facts, sections, related records    | `DetailPage` (rules in its `Rules` story)                                                                                                                     | `patterns`              | `routes/catalog/p/$slug.tsx`              |
+| A settings or edit page that is not a modal over a list | `FormPage`                                                                                                                                                    | `patterns/FormPage`     | `routes/admin/datasource-credentials.tsx` |
+| One Markdown document (guide, policy, changelog)        | `ProseView`                                                                                                                                                   | `patterns/ProseView`    | `routes/documentation/$slug.tsx`          |
+| An LLM builder: a conversation that fills a live draft  | `BuilderShell` with `useBuilderConversation` (chat pane + `config` pane; the config is numbered `BuilderSection` cards holding fields and `BuilderItem` rows) | `patterns/BuilderShell` | `patterns/BuilderShell.stories.tsx`       |
+| A large settings surface split into areas               | `SettingsOverview` + `SettingsArea` (they render `SideNavPage` themselves)                                                                                    | their own files         | `routes/admin/server-config/`             |
+| Headline numbers and charts of one subject (dashboard)  | `DetailPage` `wide`, sections of `KpiTiles` and `Chart`                                                                                                       | `patterns`              | `routes/me/activity.tsx`                  |
 
 A page none of these can produce is bespoke: listed in `bespoke.json` with a
 reason. The list is meant to stay around five entries.
