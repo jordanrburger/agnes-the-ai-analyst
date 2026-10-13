@@ -111,6 +111,8 @@ class TestRegisterAllKinds:
         "artifact-follow-maintenance",
         "personal-agent-provision",
         "personal-agent-wake",
+        "personal-agent-sweep",
+        "personal-agent-deliver",
         "artifacts-expiry-reminders",
         "certified-queries-check",
         "artifacts-usage-telemetry-flush",

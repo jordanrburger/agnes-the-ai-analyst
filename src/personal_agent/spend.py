@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
@@ -99,3 +99,10 @@ def month_state(user_id: str) -> dict[str, Any]:
         "remaining_usd": float(remaining),
         "exhausted": remaining <= 0,
     }
+
+
+def sweep_stale_reservations(now: datetime | None = None) -> int:
+    from src.repositories import personal_agent_spend_repo
+
+    cutoff = (now or datetime.now(UTC)) - timedelta(seconds=int(setting("wake_deadline_seconds")) * 5)
+    return personal_agent_spend_repo().mark_stale_reserved_unknown(cutoff)

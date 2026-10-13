@@ -623,6 +623,18 @@ def _artifact_event_sequence_schedule() -> "str | None":
     return "every 1m"
 
 
+def _personal_agent_sweep_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no personal-agent-sweep row")
+        return None
+    return "every 1m"
+
+
 def _artifact_follow_maintenance_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -1010,6 +1022,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifact-follow-maintenance": {
         "kind": "artifact-follow-maintenance",
         "idempotency_key": "artifact-follow-maintenance",
+    },
+    "personal-agent-sweep": {
+        "kind": "personal-agent-sweep",
+        "idempotency_key": "personal-agent-sweep",
     },
     "certified-queries-check": {
         "kind": "certified-queries-check",
@@ -1578,6 +1594,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifact-follow-maintenance"],
+            )
+        )
+
+    personal_agent_sweep_sched = _personal_agent_sweep_schedule()
+    if personal_agent_sweep_sched is not None:
+        jobs.append(
+            (
+                "personal-agent-sweep",
+                personal_agent_sweep_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["personal-agent-sweep"],
             )
         )
 

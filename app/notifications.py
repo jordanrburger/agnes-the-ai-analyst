@@ -46,6 +46,7 @@ _REASONS: dict[str, str] = {
     "artifact_share": "Someone shared an artifact with you",
     "artifact_mention": "You were mentioned",
     "artifact_watch": "You watch this artifact",
+    "personal_agent_message": "Your artifact agent wrote this",
     "artifact_expiry": "You own or edit this artifact",
     "artifact_code_review": "You own this artifact",
     "agent_schedule_attention": "You own this schedule",

@@ -2619,6 +2619,8 @@ JOB_POSTURE: dict[str, str] = {
     "artifact-follow-maintenance": "job.run",
     "personal-agent-provision": "job.run",
     "personal-agent-wake": "job.run",
+    "personal-agent-sweep": "job.run",
+    "personal-agent-deliver": "job.run",
     # The viewer-data security review: its handler writes the more specific
     # `artifact.code_review.complete` row per verdict (a genuine second row,
     # see "Names a more specific action" above); the model call lands in the

@@ -98,3 +98,13 @@ class PersonalAgentSpendPgRepository:
                 {"id": attempt_id},
             )
         return bool(result.rowcount)
+
+    def mark_stale_reserved_unknown(self, older_than: datetime) -> int:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE personal_agent_spend SET state = 'unknown' WHERE state = 'reserved' AND created_at < :older"
+                ),
+                {"older": older_than},
+            )
+        return int(result.rowcount or 0)
