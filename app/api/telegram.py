@@ -64,7 +64,7 @@ async def telegram_unlink(
     return {"status": "unlinked"}
 
 
-@router.get("/status", response_model=TelegramStatusResponse)
+@router.get("/status", response_model=TelegramStatusResponse, response_model_exclude_unset=True)
 async def telegram_status(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
