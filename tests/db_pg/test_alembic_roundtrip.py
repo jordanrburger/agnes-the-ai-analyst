@@ -79,42 +79,110 @@ def test_full_chain_roundtrip(pg_engine):
     )
 
 
-@pytest.mark.parametrize("revision_id", [r.revision for r in _list_revisions()])
-def test_pairwise_roundtrip(pg_engine, revision_id):
-    """For every revision N: upgrade to N, snapshot, upgrade to N+1,
-    downgrade to N, snapshot — should match.
+def _roundtrip_pairs() -> dict[str, str]:
+    """Map revision N -> N+1 for every revision the pairwise round-trip covers.
+
+    The pairing rule is the one the original per-revision test used, kept
+    verbatim: N+1 is the first revision (newest-first walk) whose
+    ``down_revision`` EQUALS N. Two consequences, both deliberate:
+
+      - a merge revision (``down_revision`` is a tuple) is never an N+1, so a
+        merge is never paired from either parent; and a revision whose only
+        child is a merge has no pair and is skipped;
+      - a revision with two children is paired with just one of them.
+
+    The head (no child) has no pair either.
+    """
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    script = ScriptDirectory.from_config(cfg)
+
+    pairs: dict[str, str] = {}
+    for revision_id in [r.revision for r in _list_revisions()]:
+        for r in script.walk_revisions():
+            if r.down_revision == revision_id:
+                pairs[revision_id] = r.revision
+                break
+    return pairs
+
+
+# One test now carries the whole chain's work (the default 60 s cap was sized
+# for one revision per test); the budget is a ceiling, not an expectation.
+@pytest.mark.timeout(600)
+def test_pairwise_roundtrip(pg_engine):
+    """For every paired revision N: at N, snapshot, upgrade to N+1,
+    downgrade to N, snapshot -- the two snapshots must match.
 
     Catches "single-step" downgrade failures that the full-chain test
     might miss when later upgrades happen to mask earlier botches.
 
-    Skipped for the head revision (no N+1).
+    One linear walk over the chain (oldest first) instead of one
+    empty->N upgrade per revision: the old shape replayed every earlier
+    migration for each of ~300 revisions (quadratic, ~10 minutes); this one
+    applies each migration a constant number of times. Every pair is still
+    checked, and every failing pair is collected and reported together
+    naming its ``N -> N+1`` revisions, so one botched downgrade does not hide
+    the next. ``_roundtrip_pairs`` keeps the old pairing rule, so the set of
+    pairs covered is unchanged (asserted at the end).
+
+    On a branched chain the DB carries sibling branches applied earlier in
+    the walk; the downgrade targets N, which unapplies only N's descendants,
+    so the comparison is still the single-step inverse check.
     """
     from alembic import command
-    from alembic.config import Config
-    from alembic.script import ScriptDirectory
 
-    cfg_for_listing = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg_for_listing.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    script = ScriptDirectory.from_config(cfg_for_listing)
+    pairs = _roundtrip_pairs()
+    assert pairs, "no revision pairs found; the walk would check nothing"
+    cfg = _alembic_config(str(pg_engine.url))
 
-    next_rev = None
-    for r in script.walk_revisions():
-        if r.down_revision == revision_id:
-            next_rev = r.revision
+    covered: list[tuple[str, str]] = []
+    failures: list[str] = []
+    aborted_at: str | None = None
+
+    for revision_id in [r.revision for r in _list_revisions()]:
+        try:
+            command.upgrade(cfg, revision_id)
+        except Exception as exc:  # noqa: BLE001 - reported with its revision
+            failures.append(f"{revision_id}: upgrade failed: {exc!r}")
+            aborted_at = revision_id
             break
 
-    if next_rev is None:
-        pytest.skip(f"{revision_id} is head; no N+1 to pair with")
+        next_rev = pairs.get(revision_id)
+        if next_rev is None:
+            continue  # head, or a revision the pairing rule skips
+        covered.append((revision_id, next_rev))
+        pair = f"{next_rev} -> {revision_id}"
+        try:
+            snap_at_n = snapshot_schema(pg_engine)
+            command.upgrade(cfg, next_rev)
+            command.downgrade(cfg, revision_id)
+            snap_after = snapshot_schema(pg_engine)
+        except Exception as exc:  # noqa: BLE001 - reported with its pair
+            failures.append(f"downgrade {pair}: raised {exc!r}")
+            try:  # best effort back to a known state so the walk can go on
+                command.upgrade(cfg, revision_id)
+            except Exception:  # noqa: BLE001
+                aborted_at = revision_id
+                break
+            continue
+        if snap_at_n != snap_after:
+            failures.append(
+                f"downgrade {pair} did not restore the schema; diff between "
+                f"snapshots indicates a botched downgrade body"
+            )
 
-    cfg = _alembic_config(str(pg_engine.url))
-    command.upgrade(cfg, revision_id)
-    snap_at_n = snapshot_schema(pg_engine)
-    command.upgrade(cfg, next_rev)
-    command.downgrade(cfg, revision_id)
-    snap_after = snapshot_schema(pg_engine)
-    assert snap_at_n == snap_after, (
-        f"downgrade {next_rev} → {revision_id} did not restore the schema; "
-        f"diff between snapshots indicates a botched downgrade body"
+    if aborted_at is not None:
+        failures.append(
+            f"walk aborted at {aborted_at}; later pairs were not checked"
+        )
+    assert not failures, "pairwise round-trip failures:\n" + "\n".join(
+        f"  - {f}" for f in failures
+    )
+    assert sorted(covered) == sorted(pairs.items()), (
+        "the linear walk did not cover exactly the pairs the pairing rule defines"
     )
 
 
