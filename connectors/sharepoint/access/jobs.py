@@ -8,6 +8,7 @@ CONTENT_DELTA_KIND = "sp-content-delta"
 ACL_REFRESH_KIND = "sp-acl-refresh"
 RECONCILE_KIND = "sp-reconcile"
 DISPATCH_KIND = "sp-freshness-dispatch"
+MAX_QUEUED_AGAIN = 4
 
 
 def drive_key(kind: str, connection_id: str, drive_id: str) -> str:
@@ -48,9 +49,14 @@ def enqueue_acl_refresh(
 ) -> dict[str, Any] | None:
     key = drive_key(ACL_REFRESH_KIND, connection_id, drive_id)
     payload = {**_drive_payload(connection_id, drive_id), "all": all_sets}
-    job = _enqueue(ACL_REFRESH_KIND, payload, f"{key}:retry" if retry_at is not None else key, retry_at)
-    if retry_at is None and all_sets and job is not None and job.get("deduped") and job.get("status") == "running":
-        return _enqueue(ACL_REFRESH_KIND, payload, f"{key}:again")
+    if retry_at is not None:
+        return _enqueue(ACL_REFRESH_KIND, payload, f"{key}:retry", retry_at)
+    job = _enqueue(ACL_REFRESH_KIND, payload, key)
+    for _ in range(MAX_QUEUED_AGAIN):
+        if not (all_sets and job is not None and job.get("deduped") and job.get("status") == "running"):
+            return job
+        key = f"{key}:again"
+        job = _enqueue(ACL_REFRESH_KIND, payload, key)
     return job
 
 

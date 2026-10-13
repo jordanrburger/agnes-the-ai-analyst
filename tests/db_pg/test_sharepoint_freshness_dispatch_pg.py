@@ -141,8 +141,12 @@ def test_a_full_refresh_asked_while_one_runs_is_queued_again(pg_env):  # noqa: F
 
     again = jobs.enqueue_acl_refresh("c1", "d1", all_sets=True)
     third = jobs.enqueue_acl_refresh("c1", "d1", all_sets=True)
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE jobs SET status = 'running' WHERE id = :i"), {"i": again["id"]})
+    fourth = jobs.enqueue_acl_refresh("c1", "d1", all_sets=True)
 
     assert again["id"] != first["id"] and third["id"] == again["id"]
+    assert fourth["id"] not in (first["id"], again["id"]) and fourth["deduped"] is False
 
 
 def test_job_keys_are_per_drive(pg_env):  # noqa: F811
