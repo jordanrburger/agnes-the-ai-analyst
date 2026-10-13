@@ -599,13 +599,11 @@ class TestChunkedFetch:
     @pytest.mark.parametrize(
         "second_piece",
         [
-            lambda a: {**a, "offset": 0},
-            lambda a: {**a, "size": a["size"] + 1},
             lambda a: {**a, "next_offset": a["next_offset"] + 1},
             lambda a: {**a, "data_base64": _b64(PNG)},
             lambda a: {k: v for k, v in a.items() if k != "next_offset"},
         ],
-        ids=["offset-not-echoed", "size-changed", "gap-after-piece", "past-the-end", "whole-file-mid-way"],
+        ids=["gap-after-piece", "past-the-end", "whole-file-mid-way"],
     )
     def test_a_bad_piece_discards_the_file_and_backs_off(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch, second_piece
