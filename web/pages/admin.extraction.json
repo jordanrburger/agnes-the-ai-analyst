@@ -1,7 +1,29 @@
 {
   "path": "/admin/extraction",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Extraction",
+    "chrome": "admin",
+    "admin": true
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_extraction.html",
+        "app/web/static/css/filter_toolbar.css",
+        "app/web/static/js/admin/admin_extraction.js",
+        "app/web/static/js/admin/data_sources_extraction_observability.js",
+        "app/web/static/js/admin/extraction_breakdown.js"
+      ],
+      "react": [
+        "web/src/routes/admin/extraction.tsx",
+        "web/src/features/admin-extraction/"
+      ]
+    },
+    "shared": []
   },
   "gate": {
     "maxDiffRatio": 0.001,

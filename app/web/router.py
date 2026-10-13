@@ -6957,6 +6957,7 @@ def _sync_cycle_minutes_for_display(default_seconds: int = 15 * 60) -> int:
     return max(1, seconds // 60)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/extraction", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/extraction", response_class=HTMLResponse)
 async def admin_extraction_fleet_page(
     request: Request,
