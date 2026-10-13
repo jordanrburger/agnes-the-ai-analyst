@@ -5138,6 +5138,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "using them."
             ),
         },
+        "personal_memory_capture": {
+            "kind": "bool",
+            "default": _flag_default("features", "personal_memory_capture", False),
+            "hint": (
+                "Session analysis proposes notes to each person from what they said about "
+                "themselves, their work and the people they work with; each waits for them "
+                "to save it. OFF by default. Requires corporate memory, session analysis "
+                "and chat user memory."
+            ),
+        },
         "chat_pdf_conversion": {
             "kind": "bool",
             "default": _flag_default("features", "chat_pdf_conversion", True),

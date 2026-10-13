@@ -253,6 +253,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     # -- mutation: everything else — writes, admin config, chat lifecycle --
     "agent.memory.write": AuditEvent("agent.memory.write", "mutation", "An agent's memory notebook was written."),
+    "memory.personal_capture": AuditEvent(
+        "memory.personal_capture",
+        "mutation",
+        "Session analysis wrote a note it captured from a person's conversation into their notebook.",
+    ),
     "notification.read": AuditEvent(
         "notification.read", "mutation", "A user marked one of their own inbox notifications as read."
     ),

@@ -265,6 +265,23 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="personal_memory_capture",
+        config_keys=("features", "personal_memory_capture"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Session analysis proposes notes to each person from what they said about themselves, their work "
+            "and the people they work with, from chats and uploaded sessions alike; each note waits for the "
+            "person on their notes page until they save or dismiss it. Requires corporate memory, session "
+            "analysis and chat user memory to be on, and a Postgres-backed instance. Off: no personal note is "
+            "proposed; notes already saved stay."
+        ),
+    ),
+    Switch(
         name="chat_durable_turns",
         config_keys=("features", "chat_durable_turns"),
         env_var="",

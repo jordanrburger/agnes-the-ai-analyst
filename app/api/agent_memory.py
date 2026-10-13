@@ -244,6 +244,7 @@ def write_memory(
     replaces: str | None = None,
     scope: str | None = None,
     confirm_line: bool = False,
+    always_pending: bool = False,
 ) -> dict[str, Any]:
     def refuse(
         status_code: int, code: str, *, hint: str | None = None, extra: dict[str, Any] | None = None
@@ -321,7 +322,7 @@ def write_memory(
     if repo.count_pending(agent["id"]) >= cfg.agent_memory_max_pending:
         raise refuse(429, "memory_pending_full")
 
-    status = "pending" if scope == ORGANIZATION_SCOPE or mode != "auto" else "active"
+    status = "pending" if always_pending or scope == ORGANIZATION_SCOPE or mode != "auto" else "active"
     memory_id = str(uuid4())
     write_started_at = datetime.now(UTC)
     turn = read_turn(session_id)
