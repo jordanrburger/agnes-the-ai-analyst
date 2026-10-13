@@ -266,8 +266,11 @@ def _collect_telemetry() -> dict:
             telemetry_setup.state_codex(grants.get("codex"), record["token"] if record else None),
         ):
             rows.append({"client": row["stage"], "state": row["status"], "detail": row["detail"]})
+        from cli.lib.telemetry_policy import required_by_server
+
         return {
             "enabled": bool(cfg.get("telemetry_enabled")),
+            "required_by_server": required_by_server(),
             "endpoint": f"{server}/api/otlp" if server else "no server configured",
             "token_stored": record is not None,
             "token_name": record.get("name") if record else None,
@@ -363,8 +366,11 @@ def _render_markdown(bundle: dict) -> str:
         token = "stored" if tel.get("token_stored") else "not stored"
         if tel.get("token_name"):
             token += f" ({tel['token_name']}, minted {tel.get('token_minted_at') or 'unknown'})"
+        required = tel.get("required_by_server")
+        requirement = "" if required is None else f", {'required' if required else 'not required'} by the server"
         lines.append(
-            f"- telemetry: {'enabled' if tel.get('enabled') else 'disabled'}, endpoint {tel.get('endpoint')}, token {token}"
+            f"- telemetry: {'enabled' if tel.get('enabled') else 'disabled'}{requirement}, "
+            f"endpoint {tel.get('endpoint')}, token {token}"
         )
         for row in tel.get("clients") or []:
             detail = f" — {row['detail']}" if row.get("detail") else ""

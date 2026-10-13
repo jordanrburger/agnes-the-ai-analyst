@@ -2681,3 +2681,11 @@ studio:
 #   switchboard_number: ""
 #   connect_timeout_s: 5
 #   drain_timeout_s: 120
+
+# Session telemetry required by group: members of these groups must send their
+# Claude Code and Codex sessions. `agnes onboard` turns it on for them with a
+# personal token and `agnes update` turns it back on when it was switched off.
+# Group names, case-insensitive; absent = nobody. Editable in
+# /admin/server-config, read on every call.
+# session_telemetry:
+#   required_for_groups: ["Contractors"]

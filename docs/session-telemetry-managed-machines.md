@@ -206,3 +206,42 @@ data.
 report what the person-level setup looks like. `agnes admin telemetry
 ingest-status` shows the last batch and the unassigned and claimed counts for
 the instance.
+
+
+## People without a managed machine: require telemetry by group
+
+A contractor's laptop is not under the organisation's MDM, so nothing places a
+token on it. Instead the instance names the groups whose members must send
+their sessions, in `instance.yaml` (`/admin/server-config`):
+
+```yaml
+session_telemetry:
+  required_for_groups: ["Contractors"]
+```
+
+Group names are matched case-insensitively; a group that comes from the
+directory (Google, Okta, Microsoft group sync) works as well as one made on
+the Access page. `GET /api/me` then reports `telemetry.required: true` for a
+member, and the CLI acts on it:
+
+- `agnes onboard` turns session telemetry on for a member without the
+  `--telemetry` flag, with a personal token, exactly as `agnes telemetry
+  enable` does; the report's first `telemetry` row says
+  `required by the server for your group`.
+- `agnes update`, which Claude Code runs at every session start, turns it back
+  on when it was switched off (`agnes telemetry disable`, a deleted token, a
+  hand-edited settings file). When enabling fails, the step is an `error`, so
+  the next session opens with Claude telling the person.
+- `agnes telemetry status` and `agnes doctor` show `required by server`.
+
+The policy is read on every call: adding a group or a member takes effect at
+the next `agnes onboard` or `agnes update`, without a restart. A member can
+still remove the settings by hand; what the server enforces is that they come
+back at the next session start, and that the sessions it receives are attributed to
+the person's own account (a `verified` owner).
+
+Machines under MDM keep their shared token: a shared token and a required group
+are independent, and a person on a managed machine who is also in a required
+group gets a personal token in their user settings on top of the managed ones.
+Keep the two populations apart (employees under MDM, contractors in the
+required group) unless that is what you want.

@@ -16,6 +16,11 @@ agnes telemetry enable
 agnes telemetry status
 ```
 
+If your administrator requires session telemetry for your group, `agnes
+onboard` turns it on without being asked and `agnes update` turns it back on
+at the next session start when it was switched off; `agnes telemetry status`
+shows `required by server: yes`.
+
 It asks {{ brand }} for a token that only the telemetry endpoint accepts, and
 configures each client it finds:
 

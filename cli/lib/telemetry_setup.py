@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -44,7 +45,12 @@ def claude_values(server_url: str) -> tuple[dict[str, str], str]:
     from cli.profile import active_profile
 
     env = {**CLAUDE_ENV, "OTEL_EXPORTER_OTLP_ENDPOINT": f"{server_url.rstrip('/')}/api/otlp"}
-    return env, f"{shlex.quote(_agnes_binary())} --profile {shlex.quote(active_profile())} telemetry headers"
+    return env, _helper_command(_agnes_binary(), active_profile())
+
+
+def _helper_command(binary: str, profile: str) -> str:
+    args = [binary, "--profile", profile, "telemetry", "headers"]
+    return subprocess.list2cmdline(args) if sys.platform == "win32" else shlex.join(args)
 
 
 def _exporter_body(server_url: str, token: str) -> str:

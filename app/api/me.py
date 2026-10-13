@@ -130,7 +130,18 @@ async def get_me(
         },
         "external_identity": _external_identity_for(auth.account_id),
         "conversations": _conversation_slots(request, auth.email),
+        "telemetry": {"required": _telemetry_required(auth.account_id)},
     }
+
+
+def _telemetry_required(account_id: str) -> bool:
+    from src.session_telemetry.policy import telemetry_required_for
+
+    try:
+        return telemetry_required_for(account_id)
+    except Exception:
+        logger.warning("telemetry policy lookup failed for %s", account_id, exc_info=True)
+        return False
 
 
 def _conversation_slots(request: Request, user_email: str) -> dict | None:

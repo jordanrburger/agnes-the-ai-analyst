@@ -723,6 +723,25 @@ def _step_global(*, report: list[dict], quiet: bool = False) -> None:
     )
 
 
+def _enable_required_telemetry(report: list[dict]) -> None:
+    import typer
+
+    from cli.commands.telemetry import CLIENT_IDS, enable_telemetry
+
+    try:
+        rows, _trailer, ok = enable_telemetry(list(CLIENT_IDS), force=False, replace=False, as_json=None)
+    except typer.Exit as exc:
+        reason = getattr(exc, "message", None) or f"exit_code={exc.exit_code}"
+        report.append(
+            {"stage": "telemetry", "status": "error", "detail": f"required by the server, not enabled: {reason}"}
+        )
+        return
+    detail = "required by the server; " + "; ".join(
+        f"{r['stage']}={r['status']}" + (f" ({r['detail']})" if r["detail"] else "") for r in rows
+    )
+    report.append({"stage": "telemetry", "status": "ok" if ok else "error", "detail": detail})
+
+
 def _step_telemetry(*, report: list[dict]) -> None:
     from cli.config import resolve_server_url, save_config
     from cli.lib import telemetry_setup, telemetry_token
@@ -730,7 +749,12 @@ def _step_telemetry(*, report: list[dict]) -> None:
 
     cfg = load_config()
     if not cfg.get("telemetry_enabled"):
-        report.append({"stage": "telemetry", "status": "skipped", "detail": "telemetry not enabled"})
+        from cli.lib.telemetry_policy import required_by_server
+
+        if required_by_server() is not True:
+            report.append({"stage": "telemetry", "status": "skipped", "detail": "telemetry not enabled"})
+            return
+        _enable_required_telemetry(report)
         return
     granted = cfg.get("telemetry_grant")
     grants = dict(granted) if isinstance(granted, dict) else {}

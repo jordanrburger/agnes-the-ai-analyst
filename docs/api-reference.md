@@ -7296,7 +7296,10 @@ Markdown `hint`). It never carries a token. `404 mcp_connector_ui_disabled` when
 
 ### `/api/me` — Current user self-service
 
-`GET /api/me` (spec §5.5) composes the caller's identity — account id, display
+`GET /api/me` (spec §5.5) also carries `telemetry.required`: `true` when the
+caller is in a group named by `session_telemetry.required_for_groups`, which is
+what makes `agnes onboard` and `agnes update` turn session telemetry on. It
+composes the caller's identity — account id, display
 name (plus `first_name`, its leading word), email, `is_admin`/`admin_elevated`
 and `credential` kind (`session` | `user_pat` | `stack_pat` | `agent_pat`, from
 `app.auth_context.build_auth_context` — an agent PAT never actually reaches

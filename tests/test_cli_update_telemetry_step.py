@@ -144,3 +144,49 @@ def test_a_grant_holding_a_token_is_migrated(env):
     assert "SECRET" in (env / "agnes" / "config.yaml").read_text()
     _run()
     assert "SECRET" not in (env / "agnes" / "config.yaml").read_text()
+
+
+@pytest.fixture
+def required_server(env, monkeypatch):
+    import httpx
+
+    (env / "agnes" / "token.json").write_text(
+        json.dumps({"access_token": "pat-1", "email": "a@example.com", "server": SERVER})
+    )
+    fake = {
+        "routes": {
+            ("GET", "/api/me"): httpx.Response(200, json={"telemetry": {"required": True}}),
+            ("GET", "/api/catalog/tables"): httpx.Response(200, json=[]),
+            ("POST", "/auth/tokens/telemetry"): httpx.Response(201, json={"token": "tel-9", "id": "9", "name": "t"}),
+        },
+        "seen": [],
+    }
+
+    def handler(request):
+        fake["seen"].append((request.method, request.url.path))
+        return fake["routes"].get((request.method, request.url.path), httpx.Response(404, json={}))
+
+    def fake_get_client(timeout=30.0):
+        return httpx.Client(base_url=SERVER, transport=httpx.MockTransport(handler), timeout=timeout)
+
+    monkeypatch.setattr("cli.client.get_client", fake_get_client)
+    return fake
+
+
+def test_a_server_that_requires_telemetry_turns_it_on_when_it_was_off(env, required_server):
+    from cli.config import load_config
+
+    row = _run()
+    assert row["status"] == "ok" and row["detail"].startswith("required by the server"), row
+    assert load_config()["telemetry_enabled"] is True
+    assert telemetry_token.load()["token"] == "tel-9"
+    assert _settings(env)["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] == f"{SERVER}/api/otlp"
+    assert ("POST", "/auth/tokens/telemetry") in required_server["seen"]
+
+
+def test_a_disabled_telemetry_stays_off_when_the_server_does_not_require_it(env, required_server):
+    import httpx
+
+    required_server["routes"][("GET", "/api/me")] = httpx.Response(200, json={"telemetry": {"required": False}})
+    assert _run()["status"] == "skipped"
+    assert ("POST", "/auth/tokens/telemetry") not in required_server["seen"]
