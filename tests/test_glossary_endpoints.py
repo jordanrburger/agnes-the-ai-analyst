@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.helpers.read_scope import collection_scope
+
 
 def test_list_glossary_terms(seeded_app):
     c = seeded_app["client"]
@@ -141,7 +143,7 @@ def test_unified_search_drops_glossary_hits_the_principal_cannot_read(seeded_app
     def hit_ids(visible):
         hits = unified_search(
             "churn",
-            corpus_ids=[],
+            scope=collection_scope([]),
             tables=[],
             glossary_visible=visible,
             k=50,
@@ -297,7 +299,7 @@ def test_unified_search_hides_upstream_keyed_terms_from_a_principal_without_mode
     def glossary_hits(principal):
         hits = unified_search(
             "churn",
-            corpus_ids=[],
+            scope=collection_scope([]),
             tables=[],
             glossary_visible=glossary_term_filter(principal),
             k=50,
@@ -354,7 +356,7 @@ def test_hidden_terms_cannot_crowd_a_visible_term_out_of_unified_search(seeded_a
     _seed_hidden_then_visible()
     hits = unified_search(
         "churn",
-        corpus_ids=[],
+        scope=collection_scope([]),
         tables=[],
         glossary_visible=glossary_term_filter(_agent_principal(set())),
         k=5,

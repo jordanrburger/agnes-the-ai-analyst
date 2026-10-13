@@ -7,6 +7,8 @@ import pytest
 from app.auth.jwt import create_access_token
 from tests.artifacts.fakes import FakeObjectStore
 
+pytestmark = pytest.mark.pg_only
+
 
 @pytest.fixture(autouse=True)
 def _artifacts_env(monkeypatch):

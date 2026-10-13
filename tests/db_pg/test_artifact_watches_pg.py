@@ -17,6 +17,8 @@ import sqlalchemy as sa
 from tests.artifacts.fakes import FakeObjectStore
 from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
 
+pytestmark = pytest.mark.pg_only
+
 OWNER = "wt-owner"
 READER = "wt-reader"
 OTHER = "wt-other"

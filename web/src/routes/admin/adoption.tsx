@@ -48,7 +48,7 @@ function AdminAdoptionRoute() {
         adoptionSections(kpis, {
           api,
           window,
-          onWindowChange: (value) => navigate({ search: { window: value } }),
+          onWindowChange: (value) => navigate({ resetScroll: false, search: { window: value } }),
           term,
           setTerm,
           skillTerm,

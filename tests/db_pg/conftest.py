@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session
 # transitively import ``src.models`` before the first such test runs
 # (`relation "users" does not exist` from a half-populated metadata).
 import src.models  # noqa: F401
-from tests.db_pg._schema_replay import migrate_to_head
+from tests.db_pg._schema_replay import drop_public, migrate_to_head, reset_to_head, truncate_dirty
 
 
 _VALID_BACKENDS = {"container", "embedded", "pgserver"}
@@ -325,18 +325,49 @@ def _pg_engine_session(_pg_url) -> Iterator[Engine]:
 
 def _drop_user_schema(engine: Engine) -> None:
     """Reset ``public`` so the next test sees a clean DB."""
-    with engine.connect() as conn:
-        conn.execute(sa.text("DROP SCHEMA IF EXISTS public CASCADE"))
-        conn.execute(sa.text("CREATE SCHEMA public"))
-        conn.execute(sa.text("GRANT ALL ON SCHEMA public TO public"))
-        conn.commit()
+    drop_public(engine)
+
+
+_AT_HEAD_ACTIVE = {"active": False}
 
 
 @pytest.fixture
 def pg_engine(_pg_engine_session) -> Iterator[Engine]:
     """Per-test engine; empty ``public`` schema on entry."""
-    _drop_user_schema(_pg_engine_session)
+    if not _AT_HEAD_ACTIVE["active"]:
+        _drop_user_schema(_pg_engine_session)
     yield _pg_engine_session
+
+
+def _engine_at_head(request) -> Engine:
+    engine = request.getfixturevalue("_pg_engine_session")
+    if not _AT_HEAD_ACTIVE["active"]:
+        reset_to_head(engine)
+        _AT_HEAD_ACTIVE["active"] = True
+        request.addfinalizer(lambda: _AT_HEAD_ACTIVE.update(active=False))
+    return engine
+
+
+@pytest.fixture
+def pg_engine_at_head(request) -> Engine:
+    return _engine_at_head(request)
+
+
+def pytest_collection_modifyitems(config, items):
+    kept, dropped = [], []
+    for item in items:
+        callspec = getattr(item, "callspec", None)
+        if (
+            callspec is not None
+            and callspec.params.get("state_backend") == "duckdb"
+            and item.get_closest_marker("pg_only") is not None
+        ):
+            dropped.append(item)
+        else:
+            kept.append(item)
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
 
 
 # ---------------------------------------------------------------------------
@@ -373,26 +404,20 @@ def pg_engine_with_schema(_pg_engine_session) -> Engine:
 
 @pytest.fixture(autouse=True)
 def _truncate_pg_user_tables(request) -> Iterator[None]:
-    """Auto-applied per-test cleanup for tests that use
-    ``pg_engine_with_schema``.
-
-    Yields immediately (no setup cost) and on teardown TRUNCATEs all
-    ``public`` tables except ``alembic_version``, leaving the schema intact
-    so the module-scoped alembic fixture can be reused by the next test.
-
-    Tests that do NOT use ``pg_engine_with_schema`` are unaffected — the
-    early-return guard skips the teardown entirely.
-    """
     yield
     if "pg_engine_with_schema" not in request.fixturenames:
         return
     engine: Engine = request.getfixturevalue("pg_engine_with_schema")
     with engine.begin() as conn:
-        rows = conn.execute(
-            sa.text("SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename != 'alembic_version'")
-        ).fetchall()
-        for (table,) in rows:
-            conn.execute(sa.text(f'TRUNCATE TABLE "{table}" CASCADE'))
+        tables = [
+            row[0]
+            for row in conn.execute(
+                sa.text(
+                    "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename != 'alembic_version'"
+                )
+            )
+        ]
+        truncate_dirty(conn, tables)
 
 
 @pytest.fixture
@@ -409,7 +434,7 @@ def pg_session(pg_engine) -> Iterator[Session]:
 
 
 @pytest.fixture(params=["duckdb", "pg"], ids=["duck", "pg"])
-def state_backend(request, monkeypatch, tmp_path, _pg_url, pg_engine):
+def state_backend(request, monkeypatch, tmp_path, _pg_url):
     """Configure the app-state backend.
 
     Tests that consume ``seeded_app_both`` indirectly consume this and
@@ -428,16 +453,7 @@ def state_backend(request, monkeypatch, tmp_path, _pg_url, pg_engine):
             ...
     """
     if request.param == "pg":
-        # pg_engine already created the engine and bumped schema cleanly.
-        # Run alembic upgrade head so the chain is materialised.
-        from pathlib import Path
-        from alembic.config import Config
-
-        REPO_ROOT = Path(__file__).resolve().parents[2]
-        cfg = Config(str(REPO_ROOT / "alembic.ini"))
-        cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-        cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-        migrate_to_head(cfg)
+        pg_engine = _engine_at_head(request)
 
         # Seed Admin + Everyone groups (DuckDB does this in _seed_system_groups
         # on every connect; PG needs an explicit seed). Idempotent.

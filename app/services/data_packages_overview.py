@@ -157,8 +157,9 @@ def collect_inventory(conn, user: dict) -> Inventory:
 
     try:
         from src.corporate_memory.domain_items import counts_by_domain
+        from src.sharepoint_access.scope import read_scope_for_request
 
-        counts = counts_by_domain()
+        counts = counts_by_domain(scope=read_scope_for_request(user))
         for d in domains_repo.list(limit=100000):
             inv.dom_meta[d["id"]] = {
                 "items_count": counts.get(d["id"], 0),

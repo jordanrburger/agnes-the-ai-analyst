@@ -11,6 +11,8 @@ from src.artifacts import action_runs, actions
 from src.artifacts.errors import ArtifactError
 from tests.db_pg.test_artifacts_data_reader_pg import OWNER, READER, SERVICE, stack  # noqa: F401
 
+pytestmark = pytest.mark.pg_only
+
 OTHER = "artdata-other"
 ACTIONS = [
     {

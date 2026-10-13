@@ -853,6 +853,7 @@ ISLAND_ENTRIES: Final = frozenset(
         "src/islands/share-request-review/main.tsx",
         "src/islands/share-dialog/main.tsx",
         "src/islands/decision-panel/main.tsx",
+        "src/islands/transcript-items/main.tsx",
     }
 )
 

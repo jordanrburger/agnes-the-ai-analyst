@@ -349,15 +349,6 @@ def test_data_app_table_routes_boundary_is_not_matched(path):
 # --------------------------------------------------------------------------
 # The admin bypass (§12) must not follow the service token
 # --------------------------------------------------------------------------
-#
-# The scope allowlist above governs WHICH paths the token can reach; it says
-# nothing about WHAT the token sees once there. A data app owned by an Admin
-# is a second, independent way that Admin-ness could leak through: if the
-# token is minted with the repository's default `surface="all"`, every table
-# access policy is skipped outright on every read the app makes (see
-# `src/access_policy.py::_is_admin_bypass` and
-# `docs/table-access-policies.md` -- "The admin bypass"), even though a
-# non-admin can be granted the very same app via `_can_view`.
 
 
 def test_mint_service_token_uses_the_stack_surface(client):
@@ -380,9 +371,9 @@ def test_mint_service_token_uses_the_stack_surface(client):
 def test_admin_owned_service_token_does_not_bypass_access_policies(client):
     """Model exactly what `pat_resolver.resolve_token_to_user` stashes on the
     user dict once a service token is minted with `surface="stack"`: an Admin
-    owner must still be filtered by `_is_admin_bypass`, the same way a
+    owner must still be filtered by `is_admin_bypass`, the same way a
     `surface='stack'` PAT from `agnes init` is (§12)."""
-    from src.access_policy import _is_admin_bypass
+    from src.access_policy import is_admin_bypass
     from src.db import SYSTEM_ADMIN_GROUP, get_system_db
     from src.repositories.user_group_members import UserGroupMembersRepository
 
@@ -392,7 +383,7 @@ def test_admin_owned_service_token_does_not_bypass_access_policies(client):
     conn.close()
 
     principal = {"id": "u1", "email": "owner@test.com", "credential_surface": "stack"}
-    assert _is_admin_bypass(principal) is False, (
+    assert is_admin_bypass(principal) is False, (
         "an admin-owned data app's service token must be filtered by access policies, not admin-bypass them"
     )
 

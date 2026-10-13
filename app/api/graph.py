@@ -62,6 +62,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin, require_graph_enabled
 from app.auth.dependencies import get_current_user
+from app.auth.read_scope import get_read_scope
 from src.audit_helpers import identity_for_audit, log_safe
 from src.repositories import audit_repo, corpus_file_sources_repo, graph_ingest_runs_repo, graph_repo
 from src.repositories.graph_pg import (
@@ -72,6 +73,8 @@ from src.repositories.graph_pg import (
     IngestReservedStableId,
     IngestUnresolvedDocIds,
 )
+from src.sharepoint_access.admin_surface import filter_corrections, redact_ingest_runs, subject_visible
+from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +145,7 @@ def facts_facets(
         max_length=200,
     ),
     limit_per_type: int = Query(default=50, ge=1, le=200),
-    user=Depends(get_current_user),
+    scope: ReadScope = Depends(get_read_scope),
 ) -> Dict[str, Any]:
     """Filterable entity values per type, with a document count each — what
     the Library's filter menu offers instead of hand-entered tags.
@@ -163,11 +166,11 @@ def facts_facets(
         raise HTTPException(status_code=422, detail="no facet types requested")
     if len(wanted) > 12:
         raise HTTPException(status_code=422, detail="too many facet types (max 12)")
-    return {"facets": graph_repo().facet_values(user, types=wanted, limit_per_type=limit_per_type)}
+    return {"facets": graph_repo().facet_values(scope, types=wanted, limit_per_type=limit_per_type)}
 
 
 @router.get("/type-map")
-def facts_type_map(user=Depends(get_current_user)) -> Dict[str, Any]:
+def facts_type_map(scope: ReadScope = Depends(get_read_scope)) -> Dict[str, Any]:
     """Live counts per node type AND per edge (relationship) type over
     everything the caller can see — the head of the Library's Knowledge
     tab, where each node type is a way in, and the cheap primer to read
@@ -187,8 +190,8 @@ def facts_type_map(user=Depends(get_current_user)) -> Dict[str, Any]:
     make. Response: ``{"types": [{"type", "count"}], "total",
     "edge_types": [{"type", "count"}]}``, both lists ordered by type.
     """
-    counts = graph_repo().count_visible_nodes_by_type(user)
-    edge_counts = graph_repo().count_visible_edges_by_type(user)
+    counts = graph_repo().count_visible_nodes_by_type(scope)
+    edge_counts = graph_repo().count_visible_edges_by_type(scope)
     return {
         "types": [{"type": t, "count": n} for t, n in counts.items()],
         "total": sum(counts.values()),
@@ -197,7 +200,9 @@ def facts_type_map(user=Depends(get_current_user)) -> Dict[str, Any]:
 
 
 @router.post("/search")
-def facts_search(body: GraphSearchRequest, user=Depends(get_current_user)) -> Dict[str, Any]:
+def facts_search(
+    body: GraphSearchRequest, user=Depends(get_current_user), scope: ReadScope = Depends(get_read_scope)
+) -> Dict[str, Any]:
     """Search typed subjects (facts) by ``type`` and attribute ``filters``.
 
     Visibility (spec §4/§5) is enforced entirely in the repository: a
@@ -228,7 +233,7 @@ def facts_search(body: GraphSearchRequest, user=Depends(get_current_user)) -> Di
     """
     try:
         result = graph_repo().search(
-            user,
+            scope,
             type=body.type,
             filters=body.filters or {},
             q=body.q,
@@ -251,7 +256,9 @@ def facts_search(body: GraphSearchRequest, user=Depends(get_current_user)) -> Di
 
 
 @router.post("/neighbors")
-def facts_neighbors(body: GraphNeighborsRequest, user=Depends(get_current_user)) -> Dict[str, Any]:
+def facts_neighbors(
+    body: GraphNeighborsRequest, user=Depends(get_current_user), scope: ReadScope = Depends(get_read_scope)
+) -> Dict[str, Any]:
     """Bounded graph traversal from one subject.
 
     An edge appears in the response only if it has its own readable claim
@@ -268,7 +275,7 @@ def facts_neighbors(body: GraphNeighborsRequest, user=Depends(get_current_user))
     """
     try:
         result = graph_repo().neighbors(
-            user,
+            scope,
             body.subject_id,
             edge_types=body.edge_types,
             depth=body.depth,
@@ -289,7 +296,9 @@ def facts_neighbors(body: GraphNeighborsRequest, user=Depends(get_current_user))
 
 
 @router.post("/edges")
-def facts_edges(body: GraphEdgesRequest, user=Depends(get_current_user)) -> Dict[str, Any]:
+def facts_edges(
+    body: GraphEdgesRequest, user=Depends(get_current_user), scope: ReadScope = Depends(get_read_scope)
+) -> Dict[str, Any]:
     """Every visible edge of ONE type, with both endpoints as full subjects
     (TCRD-295). The read the five primitives lacked: "which X relate to
     which Y" was one ``neighbors`` call per root plus one ``claims`` call
@@ -309,7 +318,7 @@ def facts_edges(body: GraphEdgesRequest, user=Depends(get_current_user)) -> Dict
     """
     try:
         result = graph_repo().edges(
-            user,
+            scope,
             edge_type=body.edge_type,
             src_type=body.src_type,
             dst_type=body.dst_type,
@@ -347,6 +356,7 @@ def facts_claims(
         description="Max claims returned, newest first (TCRD-295 cap). `limit_applied` says whether more exist.",
     ),
     user=Depends(get_current_user),
+    scope: ReadScope = Depends(get_read_scope),
 ) -> Dict[str, Any]:
     """The caller's readable evidence for one subject (fact or edge).
 
@@ -365,7 +375,7 @@ def facts_claims(
     # collection, so no route-template gate can express the check; every
     # repo read method filters by the caller (spec §5), tested S1-S6.
     try:
-        result = graph_repo().claims(user, subject_id, limit=limit)
+        result = graph_repo().claims(scope, subject_id, limit=limit)
     except SubjectNotFound:
         raise HTTPException(status_code=404, detail="fact_not_found")
     user_id, _email = identity_for_audit(user)
@@ -906,6 +916,7 @@ def upsert_correction(
     subject_id: str,
     body: GraphCorrectionRequest,
     user: dict = Depends(require_admin),
+    scope: ReadScope = Depends(get_read_scope),
 ) -> Dict[str, Any]:
     """Record (or replace) an admin correction on one fact or edge (spec
     §4): ``wrong`` (withheld everywhere, exported to the producer so
@@ -919,6 +930,8 @@ def upsert_correction(
     """
     if subject_kind not in ("fact", "edge"):
         raise HTTPException(status_code=422, detail="invalid_subject_kind")
+    if not subject_visible(scope, subject_id):
+        raise HTTPException(status_code=404, detail="subject_not_found")
     repo = graph_repo()
     natural_keys = repo.natural_keys_for(subject_kind, subject_id)
     repo.upsert_correction(
@@ -940,7 +953,7 @@ def upsert_correction(
         "subject_id": subject_id,
         "verdict": body.verdict,
         "reason": body.reason,
-        "natural_keys": natural_keys,
+        "natural_keys": natural_keys if not scope.sp_active else None,
     }
 
 
@@ -964,7 +977,7 @@ def delete_correction(
 
 
 @router.get("/corrections")
-def list_corrections(user=Depends(require_admin)) -> Dict[str, Any]:
+def list_corrections(user=Depends(require_admin), scope: ReadScope = Depends(get_read_scope)) -> Dict[str, Any]:
     """The corrections export (spec §7.4): every ``wrong`` subject with its
     ``natural_keys`` snapshot, so a re-extraction pass can prune them
     before re-asserting claims. Server-side, corrections are ALSO enforced
@@ -985,13 +998,14 @@ def list_corrections(user=Depends(require_admin)) -> Dict[str, Any]:
     join, rather than shipping a filter that would silently return the
     wrong subset today.
     """
-    return {"corrections": graph_repo().list_wrong_corrections()}
+    return {"corrections": filter_corrections(scope, graph_repo().list_wrong_corrections())}
 
 
 @router.get("/ingest-runs")
 def list_ingest_runs(
     limit: int = Query(default=20, ge=1, le=200),
     user: dict = Depends(require_admin),
+    scope: ReadScope = Depends(get_read_scope),
 ) -> Dict[str, Any]:
     """Persisted run reports (spec §7.2/§13.2), newest first — what the
     ``/admin/data-sources`` source card reads its pipeline-strip counts and
@@ -1013,7 +1027,10 @@ def list_ingest_runs(
     connection id to split on, unlike ``_sharepoint_pipeline_cell``'s
     crawl/extract/facts counts)."""
     repo = graph_ingest_runs_repo()
-    return {"runs": repo.list_recent(limit=limit), "llm_usage_totals": repo.llm_usage_rollup()}
+    return {
+        "runs": redact_ingest_runs(scope, repo.list_recent(limit=limit)),
+        "llm_usage_totals": repo.llm_usage_rollup(),
+    }
 
 
 # ---------------------------------------------------------------------------
