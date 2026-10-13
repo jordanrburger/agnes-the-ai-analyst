@@ -739,7 +739,7 @@ The benchmark's two zeros have causes in the notes themselves.
    session analysis, the turn's date for `remember`. The renderer prints it:
    `- [id] (2026-10-11) text`. A statement's relative dates are resolved to
    absolute ones when it is written (the pass, §5.4; the tool's description,
-   §5.1). Until M11, M8 renders the UTC date of `created_at` in `agnes_memory.md`, the field `agent-memory.md` already renders.
+   §5.1). Until M11, M8 renders the UTC date of `created_at` in `agnes_memory.md`. `agent-memory.md` already renders the same field, but as its first ten characters, without converting it: an aware value is shown in its own offset, so near midnight it can differ from the UTC day by one. M8 converts to UTC; named agents' rendering is unchanged.
 2. **Subjects.** A statement names who it is about. "Prefers weekly figures" is
    about the person; "Jana, the person's manager, wants the report on Mondays"
    is about Jana as she bears on the person.

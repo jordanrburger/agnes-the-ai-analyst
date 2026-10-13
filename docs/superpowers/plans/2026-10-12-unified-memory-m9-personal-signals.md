@@ -944,7 +944,8 @@ def test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_
         quote="my manager Jana approves it",
     )
     _store("t7", "The user owns the churn dashboard.", quote="owns the churn dashboard")
-    assert route_personal("u1")["written"] == 3
+    _store("t8", "The user's role is data engineer.", quote="I am a data engineer")
+    assert route_personal("u1")["written"] == 4
     from src.repositories import agent_memories_repo as notes_repo
 
     by_content = {note["content"]: note for note in notes_repo().list_for_agent(world["id"])}
@@ -953,6 +954,7 @@ def test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_
     assert by_content["Jana Novak, the user's manager, approves the travel budget."]["status"] == "pending"
     assert by_content["The user's manager, Jana Novak, signs off the quarterly plan."]["status"] == "pending"
     assert by_content["The user owns the churn dashboard."]["status"] == "pending"
+    assert by_content["The user's role is data engineer."]["status"] == "active"
 
     agents_repo().update(world["id"], memory_write_mode="off")
     _store("t4", "The user prefers figures in thousands of euros.")
@@ -1153,7 +1155,14 @@ How this routes:
       re.IGNORECASE,
   )
   _SECOND_PERSON = re.compile(r"\byou(r|rs|rself)?\b", re.IGNORECASE)
-  _ABOUT_THE_PERSON = re.compile(r"^\s*(on \d{4}-\d{2}-\d{2},?\s+)?the user\b(?!['’]s)", re.IGNORECASE)
+  _ABOUT_THE_PERSON = re.compile(r"^\s*(on \d{4}-\d{2}-\d{2},?\s+)?the user\b", re.IGNORECASE)
+  _ANOTHER_PERSON = re.compile(
+      r"^\s*(on \d{4}-\d{2}-\d{2},?\s+)?the user['’]s\s+(\w+\s+)?"
+      r"(manager|boss|lead|supervisor|director|colleague|co-?worker|teammate|report|reports|client|customer|"
+      r"partner|contact|counterpart|stakeholder|assistant|wife|husband|spouse|friend|mentor|mentee|successor|"
+      r"predecessor)\b",
+      re.IGNORECASE,
+  )
   _FIRST_PERSON = re.compile(r"\b(i|me|my|mine|myself|we|us|our|ours)\b", re.IGNORECASE)
 
 
@@ -1166,6 +1175,7 @@ How this routes:
 
       return (
           bool(_ABOUT_THE_PERSON.search(statement))
+          and not _ANOTHER_PERSON.search(statement)
           and bool(_FIRST_PERSON.search(quote))
           and not scan_for_agent_directives(statement)
           and not scan_for_agent_directives(quote)
@@ -1173,7 +1183,7 @@ How this routes:
       )
   ```
 
-  Two more conditions than the directive and instruction checks, both for short pasted text that gate 1 cannot see. The statement must be about the person (it opens with "The user", which the subject-naming rule of M8 makes the form of every note about them, and not with the possessive "The user's", which opens a note about someone else such as "The user's manager"), so a note about anyone else waits. And the quote the statement rests on must be in the first person, so a pasted line in someone else's voice ("Jana approves the budget") waits too. A short paste written as if by the person still passes; spec §5.4.1 names that residual risk, and the notice and undo are its backstop.
+  Two more conditions than the directive and instruction checks, both for short pasted text that gate 1 cannot see. The statement must be about the person (it opens with "The user", which the subject-naming rule of M8 makes the form of every note about them, and not with a possessive that names another person, such as "The user's manager" or "The user's new client"), so a note about anyone else waits. A possessive about the person's own attributes ("The user's role is engineer") still passes. The list of relation words is deliberately short: a relation it misses sends the note through the first-person check, and a word it wrongly matches only makes the note wait. And the quote the statement rests on must be in the first person, so a pasted line in someone else's voice ("Jana approves the budget") waits too. A short paste written as if by the person still passes; spec §5.4.1 names that residual risk, and the notice and undo are its backstop.
 - **Every automatic note is logged** (safeguard 5). After a write, `route_personal` calls `log_safe` with action `memory.personal_capture`, carrying `{"signal_id", "note_id", "status", "turn_ids"}` and no text. Register it in `src/audit_events.py`'s `CATALOG`.
 - **The router creates a default agent.** `get_or_create_default` creates one for a person who has only uploaded sessions and never opened chat. That agent then appears in their list of agents (`GET /api/v1/agents`, `agnes agent list`), named "Default", as it would after a first chat. Say so in the PR; the user guide's sentence on uploaded sessions (Task 7) covers what they see.
 - **Temporary refusals defer.** `memory_rate_limited` or `memory_pending_full` stops the routing and leaves the remaining signals unconsumed. They are routed again the next time any of that person's conversations is captured, while they are inside the 14-day window. Any other refusal consumes the signal.
@@ -1532,12 +1542,12 @@ At the end of the router test, after the `auto` case:
     from app.chat.user_memory import composer_state
 
     noted = composer_state("u1")["auto_noted"]
-    assert [item["content"] for item in noted] == ["The user leads the Monday stand-up."]
+    assert [item["content"] for item in noted] == ["The user's role is data engineer.", "The user leads the Monday stand-up."]
     assert by_content["The user leads the Monday stand-up."]["auto_applied_at"]
     waiting = by_content["The user owns the churn dashboard."]
     assert waiting["captured_signal_id"] and not waiting["auto_applied_at"]
     notes_repo().approve(waiting["id"])
-    assert [item["content"] for item in composer_state("u1")["auto_noted"]] == ["The user leads the Monday stand-up."]
+    assert [item["content"] for item in composer_state("u1")["auto_noted"]] == ["The user's role is data engineer.", "The user leads the Monday stand-up."]
 ```
 
 And at the very end of the test, after the `off` case:
