@@ -11,7 +11,7 @@
 ## Global Constraints
 
 - Everything behind the PR 1 switch `personal_artifact_agent` (default off). Postgres-only, one Alembic revision, no code comments, no new env vars, settings via `get_value` per call and `_KNOWN_FIELDS`.
-- Settings (section `personal_agent`): `model` = `claude-haiku-4-5` (provisioning default; the agent's own pinned model is the authority, checked with `check_model_value`), `autonomous_budget_usd` = 2, `max_wakes_per_day` = 4, `batch_window_minutes` = 10, `max_model_calls` = 3, `max_tool_calls` = 6, `max_input_tokens` = 10000, `max_output_tokens` = 1000, `wake_deadline_seconds` = 60, `instance_concurrency` = 4, `max_messages_per_day` = 10, `rules_max_chars` = 4000.
+- Settings (section `personal_agent`): `model` = `claude-haiku-5-5` (provisioning default; the agent's own pinned model is the authority, checked with `check_model_value`), `autonomous_budget_usd` = 2, `max_wakes_per_day` = 4, `batch_window_minutes` = 10, `max_model_calls` = 3, `max_tool_calls` = 6, `max_input_tokens` = 10000, `max_output_tokens` = 1000, `wake_deadline_seconds` = 60, `instance_concurrency` = 4, `max_messages_per_day` = 10, `rules_max_chars` = 4000.
 - Event wakes never write to artifacts or rules. Their tools: `artifact_get`, `artifact_read`, `artifact_diff`, `artifact_comments`, `artifact_versions` (owner-read adapter), `note`, `digest_add`, `message_owner`. Any other name is refused.
 - The owner comes only from the persisted personal-agent binding; never from model arguments. Before each tool call and model call: feature switch on, binding active (not paused), account active.
 - Existing mention and share notifications stay active; replacing them is out of scope (follow-up decision).

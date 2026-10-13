@@ -1484,6 +1484,12 @@ def _run_personal_agent_provision(payload: dict) -> dict:
     return run_provision_job(payload)
 
 
+def _run_personal_agent_wake(payload: dict, claim: ClaimContext) -> dict:
+    from src.personal_agent.wake import run_wake
+
+    return run_wake(payload, claim)
+
+
 def _run_artifact_follow_maintenance(payload: dict) -> dict:
     from src.artifacts.follows import run_maintenance_job
 
@@ -2594,6 +2600,16 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="personal-agent-wake",
+            handler=_run_personal_agent_wake,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+            takes_claim=True,
         )
     )
     register_kind(

@@ -5,7 +5,7 @@ from typing import Any
 SECTION = "personal_agent"
 
 DEFAULTS: dict[str, Any] = {
-    "model": "claude-haiku-4-5",
+    "model": "claude-haiku-5-5",
     "autonomous_budget_usd": 2.0,
     "max_wakes_per_day": 4,
     "batch_window_minutes": 10,

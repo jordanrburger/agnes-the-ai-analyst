@@ -3794,7 +3794,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     "personal_agent": {
         "model": {
             "kind": "string",
-            "default": "claude-haiku-4-5",
+            "default": "claude-haiku-5-5",
             "hint": (
                 "The model a new personal artifact agent is pinned to. An existing agent keeps the model it is pinned to. Read when an agent is provisioned and on every wake, so a save applies without a restart."
             ),

@@ -110,6 +110,7 @@ class TestRegisterAllKinds:
         "artifact-follow-backfill",
         "artifact-follow-maintenance",
         "personal-agent-provision",
+        "personal-agent-wake",
         "artifacts-expiry-reminders",
         "certified-queries-check",
         "artifacts-usage-telemetry-flush",
