@@ -32,6 +32,14 @@ class DataAppDeploymentsPgRepository:
         deployment_id = uuid4().hex
         with self._engine.begin() as conn:
             conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:app_id, 1))"), {"app_id": app_id})
+            conn.execute(
+                sa.text(
+                    "UPDATE data_app_deployments SET state = 'failed', finished_at = now(), "
+                    "error = 'superseded by a later deploy before its readiness was confirmed' "
+                    "WHERE app_id = :app_id AND state = 'deploying'"
+                ),
+                {"app_id": app_id},
+            )
             row = (
                 conn.execute(
                     sa.text(

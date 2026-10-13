@@ -198,6 +198,20 @@ class TestRecording:
         rows = _list(env).json()["deployments"]
         assert rows[0]["state"] == "succeeded"
 
+    def test_a_new_deploy_resolves_a_stuck_pending_row_from_an_earlier_one(self, env):
+        _write_data_apps_config(env["data_dir"], deploy_wait_seconds=0)
+        env["runner"].status = lambda slug: {"container": "running", "ready": False}
+        _commit(env["slug"], env["data_dir"], "one")
+        assert _deploy(env).status_code == 202
+
+        env["runner"].status = lambda slug: {"container": "running", "ready": True}
+        _write_data_apps_config(env["data_dir"], deploy_wait_seconds=5)
+        _commit(env["slug"], env["data_dir"], "two")
+        assert _deploy(env).status_code == 200
+
+        rows = _list(env).json()["deployments"]
+        assert [r["state"] for r in rows] == ["succeeded", "failed"]
+
     def test_a_second_deploy_supersedes_the_first_and_lists_newest_first(self, env):
         first, second = _two_deploys(env)
         rows = _list(env).json()["deployments"]
