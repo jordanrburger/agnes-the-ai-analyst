@@ -43,11 +43,15 @@ def enqueue_content_delta(
     return _enqueue(CONTENT_DELTA_KIND, payload, drive_key(CONTENT_DELTA_KIND, connection_id, drive_id), run_after)
 
 
-def enqueue_acl_refresh(connection_id: str, drive_id: str, *, all_sets: bool = False) -> dict[str, Any] | None:
+def enqueue_acl_refresh(
+    connection_id: str, drive_id: str, *, all_sets: bool = False, retry_at: datetime | None = None
+) -> dict[str, Any] | None:
+    key = drive_key(ACL_REFRESH_KIND, connection_id, drive_id)
     return _enqueue(
         ACL_REFRESH_KIND,
         {**_drive_payload(connection_id, drive_id), "all": all_sets},
-        drive_key(ACL_REFRESH_KIND, connection_id, drive_id),
+        f"{key}:retry" if retry_at is not None else key,
+        retry_at,
     )
 
 

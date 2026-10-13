@@ -3,8 +3,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from connectors.sharepoint.access.jobs import enqueue_acl_delta, enqueue_content_delta
 from connectors.sharepoint.access.gates import content_managed_drives
+from connectors.sharepoint.access.jobs import enqueue_acl_delta, enqueue_content_delta
 from src.repositories import sharepoint_drive_sync_repo
 
 _CONTENT_DEBOUNCE_SECONDS = 60

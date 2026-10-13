@@ -83,6 +83,7 @@ _REBIND_FILES = sa.text(
     " binding_version = :version FROM tree t"
     " LEFT JOIN sp_acl_sets p ON p.connection_id = :cid AND p.drive_id = :did AND p.root_item_id = t.own_root"
     " WHERE b.connection_id = :cid AND b.drive_id = :did AND b.parent_item_id = t.item_id"
+    " AND (CAST(:read_version AS bigint) IS NULL OR b.binding_version <= :read_version)"
     " AND NOT EXISTS (SELECT 1 FROM sp_acl_sets r WHERE r.connection_id = :cid AND r.drive_id = :did"
     "  AND r.root_item_id = b.item_id)"
 )
@@ -224,9 +225,13 @@ class SharePointAclPgRepository:
             self._apply_folder_tree(conn, connection_id, drive_id, effects.folder_upserts, effects.folder_deletes)
             _, changed = self._apply_sets(conn, connection_id, drive_id, effects.sets, now)
             deleted = self._apply_roots(conn, connection_id, drive_id, effects.removed_roots, binding_version)
-            bound = self._apply_file_moves(conn, connection_id, drive_id, effects.file_moves, binding_version)
+            bound = self._apply_file_moves(
+                conn, connection_id, drive_id, effects.file_moves, binding_version, effects.bindings_read_version
+            )
             for folder_id in effects.subtree_rebinds:
-                bound += self._apply_rebinds(conn, connection_id, drive_id, folder_id, binding_version)
+                bound += self._apply_rebinds(
+                    conn, connection_id, drive_id, folder_id, binding_version, effects.bindings_read_version
+                )
             conn.execute(
                 sa.update(d)
                 .where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
@@ -486,7 +491,13 @@ class SharePointAclPgRepository:
         return removed
 
     def _apply_file_moves(
-        self, conn: Connection, connection_id: str, drive_id: str, moves: Iterable[FileMove], binding_version: int
+        self,
+        conn: Connection,
+        connection_id: str,
+        drive_id: str,
+        moves: Iterable[FileMove],
+        binding_version: int,
+        read_version: int | None = None,
     ) -> int:
         moves = list(moves)
         if not moves:
@@ -506,7 +517,12 @@ class SharePointAclPgRepository:
             set_id = set_ids.get(move.root_item_id) if move.root_item_id else None
             result = conn.execute(
                 sa.update(b)
-                .where(b.c.connection_id == connection_id, b.c.drive_id == drive_id, b.c.item_id == move.item_id)
+                .where(
+                    b.c.connection_id == connection_id,
+                    b.c.drive_id == drive_id,
+                    b.c.item_id == move.item_id,
+                    _older_binding(b, read_version),
+                )
                 .values(
                     parent_item_id=move.parent_item_id,
                     acl_set_id=set_id,
@@ -518,7 +534,13 @@ class SharePointAclPgRepository:
         return touched
 
     def _apply_rebinds(
-        self, conn: Connection, connection_id: str, drive_id: str, folder_id: str, binding_version: int
+        self,
+        conn: Connection,
+        connection_id: str,
+        drive_id: str,
+        folder_id: str,
+        binding_version: int,
+        read_version: int | None = None,
     ) -> int:
         folder = conn.execute(
             sa.select(self._folders.c.parent_item_id).where(
@@ -542,6 +564,7 @@ class SharePointAclPgRepository:
             "inherited": inherited,
             "max_depth": _MAX_TREE_DEPTH,
             "version": binding_version,
+            "read_version": read_version,
         }
         conn.execute(_REPARENT_FOLDER_SETS, params)
         conn.execute(_REPARENT_FILE_SETS, params)

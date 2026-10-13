@@ -23,6 +23,7 @@ from src.sharepoint_access.store_types import AclPageEffects, AclSetRead, FileMo
 logger = logging.getLogger(__name__)
 
 MAX_ANCESTOR_LOOKUPS = 2000
+ANCESTOR_RETRY_AFTER = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -32,9 +33,12 @@ class _AncestorScan:
     items: frozenset[str]
     drive_root: str | None
     lookups: int
+    incomplete: bool
+    bindings_version: int | None
 
 
 async def _bound_ancestors(http: AccessHttp, repo: Any, connection_id: str, drive_id: str) -> _AncestorScan:
+    bindings_version = repo.binding_version(connection_id, drive_id)
     items = repo.bound_item_parents(connection_id, drive_id)
     known = {**repo.folder_parents(connection_id, drive_id), **{i: p for i, p in items.items() if p}}
     resolver = ParentSource(http, drive_id, known, max_lookups=MAX_ANCESTOR_LOOKUPS, max_depth=MAX_DEPTH)
@@ -47,6 +51,8 @@ async def _bound_ancestors(http: AccessHttp, repo: Any, connection_id: str, driv
         items=frozenset(items),
         drive_root=resolver.drive_root(),
         lookups=resolver.lookups,
+        incomplete=resolver.incomplete,
+        bindings_version=bindings_version,
     )
 
 
@@ -75,6 +81,7 @@ async def run_acl_refresh(connection_id: str, drive_id: str, *, all_sets: bool =
         "parent_lookups": 0,
         "permission_reads": 0,
         "new_roots": 0,
+        "ancestor_retry": False,
     }
     if not due:
         return stats
@@ -115,10 +122,19 @@ async def run_acl_refresh(connection_id: str, drive_id: str, *, all_sets: bool =
     if scan is not None:
         new_reads = {r: reads[r] for r in extra if r in reads and not reads[r].failed}
         stats["new_roots"] = _add_new_roots(connection_id, drive_id, scan, new_reads)
+        if scan.incomplete or any(reads[r].failed for r in extra if r in reads):
+            stats["ancestor_retry"] = schedule_ancestor_retry(connection_id, drive_id)
     log_exclusions(connection_id, site.site_id, drive_id, tuple(changed))
     if site_group_entries:
         log_hidden_membership_entries(connection_id, site.site_id, drive_id, site_group_entries)
     return stats
+
+
+def schedule_ancestor_retry(connection_id: str, drive_id: str) -> bool:
+    from connectors.sharepoint.access.jobs import enqueue_acl_refresh
+
+    retry_at = datetime.now(UTC) + ANCESTOR_RETRY_AFTER
+    return enqueue_acl_refresh(connection_id, drive_id, all_sets=True, retry_at=retry_at) is not None
 
 
 def _add_new_roots(connection_id: str, drive_id: str, scan: _AncestorScan, new_reads: dict[str, AclSetRead]) -> int:
@@ -147,7 +163,11 @@ def _add_new_roots(connection_id: str, drive_id: str, scan: _AncestorScan, new_r
     epoch = sync_repo.acquire_stream(connection_id, drive_id, Stream.ACL)
     sync = sync_repo.drive_sync(connection_id, drive_id) or {}
     effects = AclPageEffects(
-        sets=sets, folder_upserts=folders, file_moves=moves, subtree_rebinds=tuple(sorted(new_reads))
+        sets=sets,
+        folder_upserts=folders,
+        file_moves=moves,
+        subtree_rebinds=tuple(sorted(new_reads)),
+        bindings_read_version=scan.bindings_version,
     )
     try:
         sharepoint_acl_repo().commit_acl_page(connection_id, drive_id, epoch, effects, sync.get("acl_cursor"))

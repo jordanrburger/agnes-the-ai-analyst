@@ -151,6 +151,10 @@ class ParentSource:
     def lookups(self) -> int:
         return self._lookups
 
+    @property
+    def incomplete(self) -> bool:
+        return self.lookup_errors > 0 or self._lookups >= self._max_lookups
+
     def folder_links(self, exclude: Collection[str]) -> dict[str, str | None]:
         return {item: parent for item, parent in self._parents.items() if item not in exclude}
 

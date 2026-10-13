@@ -199,7 +199,8 @@ async def _walk(
     reads, batch_stats, site_group_entries = await read_acl_sets(
         http, drive_id, candidates, inventory.root_id or "", settings.tenant_id, site.site_id
     )
-    reads = {item: read for item, read in reads.items() if not (read.failed and item not in inventory.shared)}
+    unread_ancestors = sorted(i for i, r in reads.items() if r.failed and i not in inventory.shared)
+    reads = {item: read for item, read in reads.items() if item not in unread_ancestors}
     plan = plan_bindings(inventory, reads.keys(), ingested)
     sets = tuple(
         AclSetRead(
@@ -219,6 +220,7 @@ async def _walk(
         "enumeration_seconds": inventory.seconds,
         "candidates": len(candidates),
         "ancestor_folders": len(ancestors),
+        "unread_ancestor_folders": len(unread_ancestors),
         "roots": len(sets),
         "failed_reads": sum(1 for s in sets if s.failed),
         "permission_reads": batch_stats.sub_requests,
@@ -249,5 +251,9 @@ async def _walk(
         ),
     )
     report = repo.commit_walk(connection_id, drive_id, epoch, result)
+    if unread_ancestors:
+        from connectors.sharepoint.access.acl_refresh import schedule_ancestor_retry
+
+        schedule_ancestor_retry(connection_id, drive_id)
     log_hidden_membership_entries(connection_id, site.site_id, drive_id, site_group_entries)
     return report, stats

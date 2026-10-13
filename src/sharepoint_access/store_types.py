@@ -94,6 +94,7 @@ class AclPageEffects:
     folder_deletes: tuple[str, ...] = ()
     subtree_rebinds: tuple[str, ...] = ()
     file_moves: tuple[FileMove, ...] = ()
+    bindings_read_version: int | None = None
 
 
 @dataclass(frozen=True)

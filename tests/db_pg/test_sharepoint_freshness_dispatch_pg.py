@@ -249,6 +249,41 @@ def test_refresh_finds_a_folder_that_broke_inheritance_above_a_bound_file(refres
     assert _bound_root(pg_env, "f_b") == ("folder-b", "verified")
 
 
+def test_a_binding_moved_after_the_refresh_read_is_not_overwritten(refreshed, pg_env, monkeypatch):  # noqa: F811
+    from tests.db_pg.test_sharepoint_walk_pg import _perm
+
+    refreshed.permissions["folder-a"] = [_perm("p-only", {"user": {"id": "only-oid"}})]
+    real = acl_refresh.read_acl_sets
+
+    async def read_then_move(*args, **kwargs):
+        result = await real(*args, **kwargs)
+        with pg_env.begin() as conn:
+            conn.execute(sa.text("UPDATE sp_drives SET binding_version = binding_version + 1"))
+            conn.execute(
+                sa.text(
+                    "UPDATE sp_file_bindings SET binding_version = (SELECT binding_version FROM sp_drives), "
+                    "acl_set_id = (SELECT id FROM sp_acl_sets WHERE root_item_id = 'folder-b') "
+                    "WHERE corpus_file_id = 'f_plain'"
+                )
+            )
+        return result
+
+    monkeypatch.setattr(acl_refresh, "read_acl_sets", read_then_move)
+    stats = asyncio.run(acl_refresh.run_acl_refresh("conn1", DRIVE, all_sets=True))
+
+    assert stats["new_roots"] == 1
+    assert _bound_root(pg_env, "f_plain") == ("folder-b", "verified")
+
+
+def test_a_failed_ancestor_read_schedules_another_refresh(refreshed, pg_env):  # noqa: F811
+    refreshed.permissions["folder-a"] = []
+
+    stats = asyncio.run(acl_refresh.run_acl_refresh("conn1", DRIVE, all_sets=True))
+
+    assert stats["ancestor_retry"] is True and stats["new_roots"] == 0
+    assert dict(_live(pg_env))["sp-acl-refresh"] == 1
+
+
 def test_a_walk_commit_keeps_a_root_a_refresh_found_after_the_walk_read(refreshed, pg_env, monkeypatch):  # noqa: F811
     from connectors.sharepoint.access import walk as walk_module
     from tests.db_pg.test_sharepoint_walk_pg import _perm
@@ -269,9 +304,7 @@ def test_a_walk_commit_keeps_a_root_a_refresh_found_after_the_walk_read(refreshe
 
 def test_a_drive_behind_in_collection_mode_gets_the_acl_job_only(pg_env, monkeypatch):  # noqa: F811
     monkeypatch.setattr("src.sharepoint_access.read_model.current", lambda: "collection")
-    _make_drive(
-        pg_env, "d1", requested_gen=2, completed_gen=1, reconciled_at=datetime.now(UTC), content_read_at=NOW
-    )
+    _make_drive(pg_env, "d1", requested_gen=2, completed_gen=1, reconciled_at=datetime.now(UTC), content_read_at=NOW)
     run_dispatch()
     live = dict(_live(pg_env))
     assert live["sp-delta"] == 1 and "sp-content-delta" not in live
