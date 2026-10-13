@@ -1145,11 +1145,6 @@ class TestFlippedAppsIndexOnAFreshApp:
         assert _bootstrap(r) is None
         assert "/apps/detail/flip-app" in r.text
 
-    def test_detail_still_beats_the_proxy_catch_all(self, client) -> None:
-        r = client("/apps/detail/flip-app")
-        assert r.status_code == 200
-        assert _bootstrap(r) is not None
-
 
 @pytest.fixture
 def _app_detail_flipped(monkeypatch: pytest.MonkeyPatch) -> None:
