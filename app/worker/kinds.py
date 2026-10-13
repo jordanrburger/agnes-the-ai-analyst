@@ -294,6 +294,7 @@ logger = logging.getLogger(__name__)
 # dead worker's job is reclaimable within minutes, and a live one has three
 # full ticks of slack before the lease could ever lapse out from under it.
 _DEFAULT_HEARTBEAT_PROTECTED_LEASE_S = 300
+_SP_DELTA_LEASE_S = 120
 _DEFAULT_DATA_REFRESH_LEASE_S = _DEFAULT_HEARTBEAT_PROTECTED_LEASE_S
 _DEFAULT_JIRA_REFRESH_LEASE_S = 300
 # One API request per organization, gently paced — a few-hundred-organization site
@@ -2731,7 +2732,7 @@ def register_all_kinds() -> None:
             name="sp-delta",
             handler=_run_sp_delta,
             lane=LIGHT_LANE,
-            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            lease_seconds=_SP_DELTA_LEASE_S,
             retry_in_seconds=None,
         )
     )
