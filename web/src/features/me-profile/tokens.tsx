@@ -1,6 +1,6 @@
 import { Button, FormGroup, Label, Link, Select, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ConfirmAction,
   CopyValue,
@@ -164,6 +164,11 @@ function CreateTokenDialog({
 }
 
 function RevealPanel({ token, onHide }: { token: string; onHide: () => void }) {
+  useEffect(() => {
+    const keep = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', keep)
+    return () => window.removeEventListener('beforeunload', keep)
+  }, [])
   return (
     <Note tone="warn">
       <p>
