@@ -24427,6 +24427,25 @@
         "title": "DisplayNameRequest",
         "type": "object"
       },
+      "DisplayNameResponse": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "name"
+        ],
+        "title": "DisplayNameResponse",
+        "type": "object"
+      },
       "DocEntry": {
         "description": "One doc file shipped alongside a Store entity. URL points at the\nserving endpoint (``/api/store/entities/<id>/docs/<filename>``).",
         "properties": {
@@ -24952,6 +24971,25 @@
           "paused"
         ],
         "title": "ElevationRequest",
+        "type": "object"
+      },
+      "ElevationResponse": {
+        "properties": {
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "paused"
+        ],
+        "title": "ElevationResponse",
         "type": "object"
       },
       "EmbedCodesBody": {
@@ -43773,6 +43811,394 @@
         "title": "PreviewWho",
         "type": "object"
       },
+      "ProfileAccount": {
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id",
+          "email"
+        ],
+        "title": "ProfileAccount",
+        "type": "object"
+      },
+      "ProfileExternalIdentity": {
+        "properties": {
+          "linked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked At"
+          },
+          "provider_type": {
+            "title": "Provider Type",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Id"
+          }
+        },
+        "required": [
+          "provider_type",
+          "subject"
+        ],
+        "title": "ProfileExternalIdentity",
+        "type": "object"
+      },
+      "ProfileGroupSync": {
+        "properties": {
+          "google_sync_count": {
+            "default": 0,
+            "title": "Google Sync Count",
+            "type": "integer"
+          },
+          "last_added_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Added At"
+          }
+        },
+        "title": "ProfileGroupSync",
+        "type": "object"
+      },
+      "ProfileMembership": {
+        "properties": {
+          "added_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added At"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_system": {
+            "default": false,
+            "title": "Is System",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "display_name",
+          "origin"
+        ],
+        "title": "ProfileMembership",
+        "type": "object"
+      },
+      "ProfileResponse": {
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ProfileAccount"
+          },
+          "debug_auth_enabled": {
+            "title": "Debug Auth Enabled",
+            "type": "boolean"
+          },
+          "elevation_paused": {
+            "title": "Elevation Paused",
+            "type": "boolean"
+          },
+          "external_identity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileExternalIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "google_group_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Google Group Prefix"
+          },
+          "group_sync": {
+            "$ref": "#/components/schemas/ProfileGroupSync"
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "memberships": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileMembership"
+            },
+            "title": "Memberships",
+            "type": "array"
+          },
+          "preferred_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Language"
+          },
+          "session_claims": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileSessionClaims"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "telegram": {
+            "$ref": "#/components/schemas/ProfileTelegram"
+          },
+          "token_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Fingerprint"
+          },
+          "voice_enabled": {
+            "title": "Voice Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "account",
+          "memberships",
+          "is_admin",
+          "elevation_paused",
+          "voice_enabled",
+          "telegram",
+          "debug_auth_enabled",
+          "group_sync"
+        ],
+        "title": "ProfileResponse",
+        "type": "object"
+      },
+      "ProfileSessionClaims": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "exp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exp"
+          },
+          "iat": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iat"
+          },
+          "jti": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jti"
+          },
+          "sub": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sub"
+          },
+          "typ": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typ"
+          }
+        },
+        "title": "ProfileSessionClaims",
+        "type": "object"
+      },
+      "ProfileTelegram": {
+        "properties": {
+          "bot_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bot Username"
+          },
+          "linked": {
+            "title": "Linked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "linked"
+        ],
+        "title": "ProfileTelegram",
+        "type": "object"
+      },
       "ProjectionMapRequest": {
         "description": "Which materialized columns carry a linked app's id / url / name.\n\nA separate endpoint from ``PUT /mcp-tools/{id}`` on purpose: the admin\npicks these AFTER a fetch, against the columns the tool actually emitted,\nand clearing the mapping has to be expressible \u2014 which the tool-update\npath cannot do (its upsert preserves the mapping precisely so a reclassify\ndoes not wipe it).",
         "properties": {
@@ -56749,6 +57175,84 @@
           }
         },
         "title": "TagsUpdate",
+        "type": "object"
+      },
+      "TelegramStatusResponse": {
+        "properties": {
+          "chat_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Id"
+          },
+          "linked": {
+            "title": "Linked",
+            "type": "boolean"
+          },
+          "linked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked At"
+          }
+        },
+        "required": [
+          "linked"
+        ],
+        "title": "TelegramStatusResponse",
+        "type": "object"
+      },
+      "TelegramUnlinkResponse": {
+        "properties": {
+          "status": {
+            "const": "unlinked",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "TelegramUnlinkResponse",
+        "type": "object"
+      },
+      "TelegramVerifyResponse": {
+        "properties": {
+          "chat_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Chat Id"
+          },
+          "status": {
+            "const": "linked",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "chat_id"
+        ],
+        "title": "TelegramVerifyResponse",
         "type": "object"
       },
       "TelemetryHeadersBody": {
@@ -121400,7 +121904,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DisplayNameResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -121520,7 +122026,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ElevationResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -122661,6 +123169,62 @@
         "summary": "Set Preferred Language",
         "tags": [
           "me-preferences"
+        ]
+      }
+    },
+    "/api/me/profile": {
+      "get": {
+        "description": "The calling user's own profile: account, group memberships, admin mode,\nnotification links, voice language and session diagnostics.\n\nSelf-scoped read backing the `/me/profile` page. The session diagnostics\n(decoded claims, token fingerprint) describe the browser session cookie,\nso a PAT caller gets `null` for both.",
+        "operationId": "get_profile_api_me_profile_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Profile",
+        "tags": [
+          "me"
         ]
       }
     },
@@ -132804,7 +133368,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramStatusResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -132858,7 +133424,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramUnlinkResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -132922,7 +133490,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramVerifyResponse"
+                }
               }
             },
             "description": "Successful Response"
