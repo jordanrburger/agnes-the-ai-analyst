@@ -1,6 +1,7 @@
 import { Button, FormGroup, Label, Link, Select, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useBlocker } from '@tanstack/react-router'
+import { useMemo, useState } from 'react'
 import {
   ConfirmAction,
   CopyValue,
@@ -164,13 +165,24 @@ function CreateTokenDialog({
 }
 
 function RevealPanel({ token, onHide }: { token: string; onHide: () => void }) {
-  useEffect(() => {
-    const keep = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener('beforeunload', keep)
-    return () => window.removeEventListener('beforeunload', keep)
-  }, [])
+  const blocker = useBlocker({
+    shouldBlockFn: () => true,
+    enableBeforeUnload: () => true,
+    withResolver: true,
+  })
+  const blocked = blocker.status === 'blocked'
   return (
     <Note tone="warn">
+      <ConfirmAction
+        open={blocked}
+        title="Leave without copying your token?"
+        body="The token is shown only once. After you leave it cannot be displayed again."
+        confirmLabel="Leave"
+        busy={false}
+        tone="danger"
+        onCancel={() => blocked && blocker.reset()}
+        onConfirm={() => blocked && blocker.proceed()}
+      />
       <p>
         <strong>Copy your token now — it will not be shown again.</strong> This is the only time the
         full token is visible. Store it securely (a password manager or CI secret store).
