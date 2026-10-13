@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../../../components/Toaster'
+import { toast } from '../../../../patterns/toast'
 import { ConfirmAction, DetailPage } from '../../../../patterns'
 import { StateView } from '../../../../patterns/StateView'
 import { submissionDetailApi } from '../../../../features/store-submission-detail/api'
@@ -35,7 +35,6 @@ function StoreSubmissionDetailRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => submissionDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
 
   const [overrideOpen, setOverrideOpen] = useState(false)
   const [overrideReason, setOverrideReason] = useState('')
@@ -182,7 +181,6 @@ function StoreSubmissionDetailRoute() {
           onConfirm={() => remove.mutate()}
         />
       )}
-      <ToastStack toasts={toasts} />
     </DetailPage>
   )
 }

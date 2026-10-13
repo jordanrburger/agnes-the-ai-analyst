@@ -1764,7 +1764,6 @@ class KaiEngineHandle:
             logger.warning("engine turn for %s: history handoff lookup failed", self._chat_id, exc_info=True)
             return text
         if not seed:
-            self._history_seed = None
             return text
         return f"{seed}\n\n{text}"
 

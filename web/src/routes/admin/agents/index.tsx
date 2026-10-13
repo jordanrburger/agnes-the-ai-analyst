@@ -2,7 +2,7 @@ import { createFileRoute, useLocation } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { sectionTabsFor } from '../../../bootstrap'
-import { useAppToast } from '../../../components/Toaster'
+import { toast } from '../../../patterns/toast'
 import {
   ConfirmAction,
   IndexPage,
@@ -32,7 +32,7 @@ import {
 import type { AdminAgentRow } from '../../../features/admin-agents/types'
 
 const SUBTITLE =
-  "Every agent people have built on this instance, whoever owns it. An agent runs on its owner's access, never on its own — so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
+  "Every agent people have built on this instance, whoever owns it. An agent works within its owner's access, plus anything an admin granted it directly — so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
 
 const QUERY_KEY = ['admin-agents'] as const
 const LEAVERS_ONLY: FacetSelection = { [LEAVER_FACET_KEY]: [LEAVER_FACET_VALUE] }
@@ -94,7 +94,6 @@ function AdminAgentsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => adminAgentsApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const { owner, pending: pendingOnly } = Route.useSearch()
   const { hash } = useLocation()
   const targetId = hash.startsWith('agent-') ? hash.slice('agent-'.length) : ''
@@ -214,10 +213,10 @@ function AdminAgentsRoute() {
       }
       intro={
         <p className="apg-sec-desc">
-          An agent reaches only what its owner can reach, narrowed to what the owner attached —
-          sharing one with a group lends the owner's access, never the group's. Change who can use
-          an agent on <a href="/admin/access">Access</a>; the agent itself is edited by its owner on
-          their own Agents page.
+          An agent reaches what its owner can, narrowed to what the owner attached, plus anything an
+          admin granted it directly. Someone it's shared with gets answers with their own access,
+          limited to the agent's. Change who can use an agent on <a href="/admin/access">Access</a>;
+          the agent itself is edited by its owner on their own Agents page.
         </p>
       }
       sections={

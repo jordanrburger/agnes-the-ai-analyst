@@ -31,10 +31,11 @@
     "agnes-filter[hidden],agnes-time-filter[hidden]{display:none}",
     ".agnes-filter-box{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem}",
     ".agnes-filter-box label{display:flex;flex-direction:column;gap:.2rem;font-size:.85em;color:var(--agnes-muted,var(--ds-muted,#667085))}",
-    "agnes-kpi,agnes-table,agnes-chart,agnes-provenance{display:block;box-sizing:border-box;font-family:var(--agnes-font,var(--ds-font-body,inherit));color:var(--agnes-text,var(--ds-text,inherit))}",
+    "agnes-kpi,agnes-table,agnes-chart,agnes-provenance{display:block;box-sizing:border-box;min-width:min(100%,var(--agnes-component-min,10rem));max-width:100%;font-family:var(--agnes-font,var(--ds-font-body,inherit));color:var(--agnes-text,var(--ds-text,inherit))}",
     ".agnes-card{border:1px solid var(--agnes-border,var(--ds-border,#d0d5dd));border-radius:var(--agnes-radius,var(--ds-radius,8px));background:var(--agnes-surface,var(--ds-surface,transparent));padding:var(--agnes-pad,1rem)}",
     ".agnes-label{font-size:.85em;color:var(--agnes-muted,var(--ds-muted,#667085))}",
-    ".agnes-value{font-size:2em;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums}",
+    ".agnes-value{font-size:var(--agnes-value-size,clamp(1.35em,4vw,2em));font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;word-break:keep-all;overflow-wrap:normal}",
+    ".agnes-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--agnes-grid-min,14rem)),1fr));gap:var(--agnes-grid-gap,1rem);margin-bottom:var(--agnes-grid-gap,1rem)}",
     ".agnes-delta,.agnes-note{font-size:.85em;color:var(--agnes-muted,var(--ds-muted,#667085))}",
     ".agnes-badges{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.5rem}",
     ".agnes-badge{display:inline-block;font-size:.75em;padding:.1rem .5rem;border-radius:999px;border:1px solid currentColor}",
@@ -43,12 +44,15 @@
     ".agnes-status-off-track{color:var(--agnes-bad,#b42318)}",
     ".agnes-status-unknown{color:var(--agnes-muted,var(--ds-muted,#667085))}",
     ".agnes-chip-verified{color:var(--agnes-verified,#175cd3);border-style:double;border-width:3px}",
+    ".agnes-chip-verified-narrowed{color:var(--agnes-verified,#175cd3);border-style:solid;border-width:2px}",
     ".agnes-chip-unverified{color:var(--agnes-muted,var(--ds-muted,#667085));border-style:dashed}",
     ".agnes-chip-lapsed{color:var(--agnes-warn,#b54708);border-style:dashed}",
+    "agnes-table{overflow-x:auto}",
     "agnes-table table{border-collapse:collapse;width:100%}",
     "agnes-table th,agnes-table td{padding:.35rem .6rem;border-bottom:1px solid var(--agnes-border,var(--ds-border,#d0d5dd));text-align:left}",
     "agnes-table th.agnes-num,agnes-table td.agnes-num{text-align:right;font-variant-numeric:tabular-nums}",
-    ".agnes-chart-box{position:relative;height:var(--agnes-chart-height,320px)}",
+    ".agnes-chart-box{position:relative;height:var(--agnes-chart-height,320px);width:100%;max-width:100%;min-width:0;overflow:hidden}",
+    ".agnes-chart-box canvas{max-width:100%}",
     "agnes-provenance dl{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:.2rem .8rem}",
     "agnes-provenance dt{color:var(--agnes-muted,var(--ds-muted,#667085))}",
     "agnes-provenance dd{margin:0}"
@@ -144,11 +148,13 @@
     return options;
   }
 
-  function failure(error, filtered) {
+  function failure(error, filtered, explained) {
     var code = (error && error.code) || null;
     var reason = "Data unavailable";
     if (filtered) {
-      if (NOT_APPLICABLE[code]) {
+      if (explained) {
+        reason = explained;
+      } else if (NOT_APPLICABLE[code]) {
         reason = "Filter not applicable";
       } else if (LIMIT_CODES[code]) {
         reason = "Filter limit reached, try again later";
@@ -198,19 +204,39 @@
     };
   }
 
+  function titleCase(dim) {
+    var text = String(dim).replace(/[_-]+/g, " ").trim();
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  function refusalText(subject, reason) {
+    if (reason === "owner_disallowed") { return subject + " filtering is disabled by the metric owner"; }
+    if (reason === "entry_not_opted_in") { return "This report does not offer " + subject + " filtering for this number"; }
+    return "This number does not support " + subject + " filtering";
+  }
+
   function selectionRefused(name, selection) {
     var entry = typeof window.Agnes.query === "function" ? window.Agnes.query(name) : null;
-    if (!entry || !Array.isArray(entry.reader_filters)) { return false; }
+    if (!entry || !Array.isArray(entry.reader_filters)) { return ""; }
+    var reasons = entry.reader_filter_reasons || {};
     var dims = Object.keys(selection.filters);
-    return dims.some(function (dim) { return entry.reader_filters.indexOf(dim) < 0; }) ||
-      (!!selection.range && !entry.reader_time_range);
+    for (var i = 0; i < dims.length; i++) {
+      if (entry.reader_filters.indexOf(dims[i]) < 0) {
+        return refusalText(titleCase(dims[i]), reasons[dims[i]] || "not_a_contract_dimension");
+      }
+    }
+    if (selection.range && !entry.reader_time_range) {
+      return refusalText("Period", entry.reader_time_range_reason || "not_a_contract_dimension");
+    }
+    return "";
   }
 
   function fetchQuery(name, selection) {
     if (!name) { return Promise.resolve(normalise(null)); }
     var canon = canonical(selection);
-    if (canon && selectionRefused(name, selection)) {
-      var refused = failure({ code: "filter_not_allowed" }, true);
+    var refusal = canon ? selectionRefused(name, selection) : "";
+    if (refusal) {
+      var refused = failure({ code: "filter_not_allowed" }, true, refusal);
       return Promise.resolve(refused);
     }
     var key = canon ? name + "\u0000" + canon : name;
@@ -267,10 +293,22 @@
     return !isNaN(expires) && expires <= Date.now();
   }
 
+  var NARROWED_NOTE = "Uses an approved calculation on data your access permits; rows or columns may be restricted.";
+
+  function isVerifiedStatus(status) { return status === "verified" || status === "verified_narrowed"; }
+
   function chipFor(verification) {
     var status = verification && verification.status;
-    if (status === "verified" && verificationExpired(verification)) { return { key: "lapsed", text: "Lapsed" }; }
+    if (isVerifiedStatus(status) && verificationExpired(verification)) { return { key: "lapsed", text: "Lapsed" }; }
     if (status === "verified") { return { key: "verified", text: "Verified number" }; }
+    if (status === "verified_narrowed") {
+      var viewer = verification.data_mode === "viewer";
+      return {
+        key: "verified-narrowed",
+        text: viewer ? "Verified calculation \u00b7 your data" : "Verified calculation \u00b7 shared data",
+        note: viewer ? NARROWED_NOTE : "Uses an approved calculation on shared data; rows or columns may be restricted."
+      };
+    }
     if (status === "lapsed") { return { key: "lapsed", text: "Lapsed" }; }
     return { key: "unverified", text: "Not verified" };
   }
@@ -280,7 +318,7 @@
   }
 
   function scheduleExpiry(verification) {
-    var expires = verification && verification.status === "verified" && verification.expires_at
+    var expires = verification && isVerifiedStatus(verification.status) && verification.expires_at
       ? Date.parse(verification.expires_at) : NaN;
     if (isNaN(expires) || expires <= Date.now()) { return; }
     if (expiryTimer && expiryAt <= expires) { return; }
@@ -506,7 +544,7 @@
     if (reason) { card.appendChild(node("div", "agnes-note", reason)); }
     var chip = chipFor(valueResult.verification);
     var chipBadge = node("span", "agnes-badge agnes-chip-" + chip.key, chip.text);
-    chipBadge.title = "Whether the number comes from an approved metric";
+    chipBadge.title = chip.note || "Whether the number comes from an approved metric";
     badges.appendChild(chipBadge);
     card.appendChild(badges);
     replace(el, card);
@@ -640,14 +678,16 @@
     }
     row("Data as of", formatTime(verification && verification.data_as_of ? verification.data_as_of : result.refreshedAt));
     row("Status", chip.text + (verification && verification.reason ? " (" + String(verification.reason).replace(/_/g, " ") + ")" : ""));
-    if (verification && verification.status === "verified") {
+    if (verification && isVerifiedStatus(verification.status)) {
       if (verification.metric_name) { row("Metric", verification.metric_name); }
       if (verification.approved_by_email) { row("Approved by", verification.approved_by_email); }
     }
     var wrap = node("div", "agnes-card");
     wrap.appendChild(list);
     var share = window.Agnes && window.Agnes.share;
-    if (share) {
+    var numbersOn = !!(window.Agnes && typeof window.Agnes.freshness === "function" && window.Agnes.freshness().numbers);
+    if (chip.note) { wrap.appendChild(node("div", "agnes-note", chip.note)); }
+    if (share && numbersOn) {
       var link = node("a", null, "Check numbers");
       var resultId = result.resultId && /^[A-Za-z0-9_-]{1,64}$/.test(result.resultId) ? result.resultId : "";
       link.href = "/p/" + encodeURIComponent(share) + "/numbers" + (resultId ? "?result=" + encodeURIComponent(resultId) : "");

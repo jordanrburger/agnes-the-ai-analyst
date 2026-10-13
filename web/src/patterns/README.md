@@ -36,6 +36,7 @@ every pattern has a story in the published Storybook
 | A settings or edit page that is not a modal over a list | `FormPage`                                                                 | `patterns/FormPage`  | `routes/admin/datasource-credentials.tsx` |
 | One Markdown document (guide, policy, changelog)        | `ProseView`                                                                | `patterns/ProseView` | `routes/documentation/$slug.tsx`          |
 | A large settings surface split into areas               | `SettingsOverview` + `SettingsArea` (they render `SideNavPage` themselves) | their own files      | `routes/admin/server-config/`             |
+| Headline numbers and charts of one subject (dashboard)  | `DetailPage` `wide`, sections of `KpiTiles` and `Chart`                    | `patterns`           | `routes/me/activity.tsx`                  |
 
 A page none of these can produce is bespoke: listed in `bespoke.json` with a
 reason. The list is meant to stay around five entries.
@@ -57,6 +58,7 @@ reason. The list is meant to stay around five entries.
 | Pick one item from a vertical list beside its detail                   | `ChoiceList`                                                                                         |
 | Rows edited in place and saved together                                | `EditableRows`                                                                                       |
 | Related records (rows, chips or inline)                                | `RelatedList`                                                                                        |
+| A row's title cell: the link, an optional badge, one line of its text  | `TitleCell`                                                                                          |
 
 ### Search and filters
 
@@ -92,6 +94,18 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 | Markdown inside another archetype               | `ProseBlock` from `patterns/ProseView`                       |
 | Stored HTML the server already sanitized (news) | `ProseHtml` from `patterns/ProseView`, or `ProseView` `html` |
 | Example prompts that open chat                  | `PromptList`                                                 |
+
+### Numbers and charts
+
+Decision D13: charts come from `@keboola/design/charts`, never a hand-drawn
+SVG or a second chart library.
+
+| Need                                               | Use                                              |
+| -------------------------------------------------- | ------------------------------------------------ |
+| Two to four headline numbers (KPI tiles)           | `KpiTiles`                                       |
+| A chart inside a section that already has a title  | `Chart` (bar, line or area, with an empty state) |
+| A chart standing on its own with title and toolbar | `ChartTile`                                      |
+| The time range a dashboard section shows           | `TimeRange` in the section's `actions`           |
 
 ### Actions, menus and dialogs
 
@@ -131,6 +145,7 @@ Patterns above already pick the style; these rules are for a `Button` you place 
 | A page-level warning or note                     | `Note` in `IndexPage` `notice`, or `DetailPage`/`FormPage`/`ProseView` `notes`                                                                                                                                                                                      |
 | A note inside a section                          | `Note`                                                                                                                                                                                                                                                              |
 | A status on a record                             | the `DetailPage` header `status` slot; in a table, a `Badge` from a feature column                                                                                                                                                                                  |
+| A result of an action (saved, failed, deleted)   | `toast` from `patterns/toast` (`toast.success(text)`, `toast.error(text)`, an Undo `action`); the shell mounts the one Toaster, a page never renders one                                                                                                            |
 
 ### Navigation and identity
 
@@ -160,6 +175,5 @@ Patterns above already pick the style; these rules are for a `Button` you place 
 ## Not covered yet
 
 These have no pattern today. Ask before building, and build the pattern, not
-the page: pagination, a
-dashboard or KPI page, a list beside a detail pane (inbox style), page-level
+the page: pagination, a list beside a detail pane (inbox style), page-level
 promo or onboarding banners, tabs inside a dialog. The tracking issue is #3131.

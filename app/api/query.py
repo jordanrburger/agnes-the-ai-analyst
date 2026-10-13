@@ -76,6 +76,7 @@ from src.repositories import (
     audit_repo,
     table_registry_repo,
 )
+from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 from src.source_access import bq_references
 from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
 from src.sql_gate.authorization import INTERNAL_EXTRACT_TABLE_MESSAGE, INTERNAL_EXTRACT_TABLES
@@ -83,6 +84,7 @@ from src.sql_ident import quote_ident
 from src.sql_length import SqlTooLongError, check_sql_length
 from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
 from src.sql_safe import SQL_EMBEDDED_CATALOG_STATEMENT_RE, SQL_INTROSPECTION_RE
+from src.table_registry_read_scope import table_registry_read_scope
 
 logger = logging.getLogger(__name__)
 
@@ -926,7 +928,17 @@ def _run_internal_query(
         rows=serializable,
         row_count=len(serializable),
         truncated=truncated,
+        row_scope=None if is_admin else _internal_row_scope(internal_refs),
     )
+
+
+def _internal_row_scope(internal_refs: list[str]) -> dict:
+    ids = list(dict.fromkeys(internal_refs))
+    names = ", ".join(f"'{i}'" for i in ids)
+    return {
+        "policied_tables": ids,
+        "note": f"rows in {names} are limited to your own rows — this is your slice, not the whole table",
+    }
 
 
 # Functions that take `FROM` as an *argument separator* rather than a clause
@@ -2060,6 +2072,16 @@ def _run_internal_query_without_analytics(sql: str, *, max_rows: int, user, conn
     return internal_result
 
 
+def _within_table_registry_read_scope(fn):
+    @functools.wraps(fn)
+    def scoped(*args, **kwargs):
+        with table_registry_read_scope():
+            return fn(*args, **kwargs)
+
+    return scoped
+
+
+@_within_table_registry_read_scope
 def run_catalog_query(
     sql: str,
     *,
@@ -2695,9 +2717,9 @@ def run_catalog_query(
             )
         except Exception:
             logger.exception("audit_log write failed for query (exception path); continuing")
-        if helpful:
-            raise HTTPException(status_code=400, detail=helpful)
-        raise HTTPException(status_code=400, detail=f"Query error: {msg}")
+        raise CategorizedHTTPException(
+            400, helpful or f"Query error: {msg}", failure_category=execution_failure_category(e)
+        )
     finally:
         if _deadline is not None:
             _deadline.cancel()

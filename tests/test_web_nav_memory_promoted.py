@@ -7,9 +7,7 @@ Library — ``/corporate-memory`` 302s to the Library's Memory band rather than
 carrying a rail row of its own.
 
 What the suite still pins is the part that was the point: a non-admin has a
-route to curated memory from ordinary chrome, and the admin moderation queue
-at ``/admin/corporate-memory`` stays a DISTINCT surface in the admin
-inventory — one is not a substitute for the other.
+route to curated memory from ordinary chrome.
 """
 
 from __future__ import annotations

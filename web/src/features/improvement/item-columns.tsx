@@ -1,5 +1,5 @@
-import { AppLink, type Column, type Facet } from '../../patterns'
-import { formatDay } from './format'
+import { TitleCell, type Column, type Facet } from '../../patterns'
+import { formatDay, ITEM_VERIFICATION_LABELS, label, SharedWithCell } from './format'
 import { itemPath } from './paths'
 import type { Domain, Item } from './types'
 
@@ -32,7 +32,11 @@ export function itemFacets(domains: Domain[]): Facet<Item>[] {
       multi: true,
       values: (row) => row.domain_ids.map((id) => names.get(id) ?? id),
     },
-    { key: 'verification', label: 'Verification', values: (row) => [row.verification] },
+    {
+      key: 'verification',
+      label: 'Verification',
+      values: (row) => [label(ITEM_VERIFICATION_LABELS, row.verification)],
+    },
   ]
 }
 
@@ -41,12 +45,27 @@ export function itemColumns(domains: Domain[]): Column<Item>[] {
     {
       id: 'title',
       header: 'Item',
-      cell: (row) => <AppLink href={itemPath(row.id)}>{row.title}</AppLink>,
+      cell: (row) => (
+        <TitleCell href={itemPath(row.id)} title={row.title} description={row.statement} />
+      ),
     },
-    { id: 'revision', header: 'Revision', cell: (row) => row.revision },
-    { id: 'domains', header: 'Domains', cell: (row) => domainNames(domains, row.domain_ids) },
-    { id: 'audience', header: 'Audience', cell: (row) => audienceLabel(row.audience) },
-    { id: 'verification', header: 'Verification', cell: (row) => row.verification },
+    {
+      id: 'shared',
+      header: 'Shared with',
+      cell: (row) => (
+        <SharedWithCell
+          shared={row.shared_with}
+          domainIds={row.domain_ids}
+          domains={domains}
+          retired={row.status !== 'active'}
+        />
+      ),
+    },
+    {
+      id: 'verification',
+      header: 'Verification',
+      cell: (row) => label(ITEM_VERIFICATION_LABELS, row.verification),
+    },
     { id: 'updated', header: 'Updated', cell: (row) => formatDay(row.updated_at) },
   ]
 }
