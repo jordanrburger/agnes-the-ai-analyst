@@ -1982,7 +1982,6 @@ def personal_agent_rules_repo() -> Any:
 
 
 def personal_agent_digests_repo() -> Any:
-    """Daily digests, the disposition log and missed-change reports of a personal agent (PG-only)."""
     return _build("personal_agent_digests")
 
 

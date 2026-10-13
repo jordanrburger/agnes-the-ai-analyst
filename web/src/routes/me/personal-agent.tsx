@@ -9,6 +9,8 @@ import { useFormSections, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 
 export const Route = createFileRoute('/me/personal-agent')({
+  validateSearch: (raw: Record<string, unknown>): { digest?: string } =>
+    typeof raw.digest === 'string' && raw.digest ? { digest: raw.digest } : {},
   component: PersonalAgentRoute,
 })
 
@@ -16,10 +18,17 @@ function PersonalAgentRoute() {
   const { api: client, bootstrap } = Route.useRouteContext()
   const api = useMemo(() => personalAgentApi(client), [client])
   const queryClient = useQueryClient()
+  const { digest: digestId } = Route.useSearch()
   const form = useFormSections()
   const status = useQuery({ queryKey: agentKeys.status, queryFn: api.status })
   const settings = useQuery({ queryKey: agentKeys.settings, queryFn: api.settings })
   const digests = useQuery({ queryKey: agentKeys.digests, queryFn: api.digests })
+
+  const opened = useQuery({
+    queryKey: [...agentKeys.digests, digestId],
+    queryFn: () => api.digest(digestId ?? ''),
+    enabled: digestId !== undefined,
+  })
 
   useEffect(() => {
     document.title = `Your artifact agent — ${bootstrap.instance.name}`
@@ -35,7 +44,10 @@ function PersonalAgentRoute() {
     mutationFn: (eventId: string) => api.reportMissed(eventId),
     onSuccess: () => {
       toast.success('Reported. Your agent keeps a count of changes you wanted to hear about.')
-      return queryClient.invalidateQueries({ queryKey: agentKeys.digests })
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: agentKeys.digests }),
+        queryClient.invalidateQueries({ queryKey: agentKeys.status }),
+      ])
     },
     onError: (e) => toast.error(failureText(e)),
   })
@@ -62,7 +74,8 @@ function PersonalAgentRoute() {
         agentSections({
           status: data,
           settings: settings.data,
-          digests: digests.data,
+          digests,
+          opened: opened.data,
           form,
           reporting: report.isPending ? (report.variables ?? null) : null,
           onSaveSettings: saveSettings,

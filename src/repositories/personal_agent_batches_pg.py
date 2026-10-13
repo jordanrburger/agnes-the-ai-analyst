@@ -462,6 +462,16 @@ class PersonalAgentBatchesPgRepository:
             )
         return "claimed" if result.rowcount else "taken"
 
+    def inbox_stored(self, user_id: str, event_key: str) -> bool:
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text("SELECT 1 FROM notifications WHERE user_id = :uid AND event_key = :key"),
+                    {"uid": user_id, "key": event_key},
+                ).first()
+                is not None
+            )
+
     def messages_since(self, user_id: str, since: datetime) -> int:
         with self._engine.connect() as conn:
             return int(

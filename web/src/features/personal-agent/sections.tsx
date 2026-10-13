@@ -2,7 +2,10 @@ import { Button } from '@keboola/design'
 import {
   CollapsibleList,
   FactList,
+  LongList,
+  matchesAllTerms,
   Note,
+  QUICK_FILTER_THRESHOLD,
   StateView,
   type DetailHeader,
   type DetailSection,
@@ -129,6 +132,56 @@ function wakesBody(status: AgentStatus) {
   )
 }
 
+function itemFacts(digest: Digest): Fact[] {
+  return digest.items.map((item) => ({
+    label: item.artifact_title ?? item.artifact_id,
+    value: item.artifact_url ? <a href={item.artifact_url}>{item.summary}</a> : item.summary,
+    key: item.id,
+  }))
+}
+
+function skippedFacts(
+  digest: Digest,
+  reporting: string | null,
+  onReport: (eventId: string) => void,
+): Fact[] {
+  return digest.skipped.map((event) => ({
+    label: `Skipped: ${event.artifact_title ?? event.artifact_id}`,
+    value: event.reported ? (
+      'Reported as missed'
+    ) : (
+      <Button
+        variant="secondary"
+        size="small"
+        disabled={reporting === event.event_id}
+        onClick={() => onReport(event.event_id)}
+      >
+        Report a missed change
+      </Button>
+    ),
+    key: event.event_id,
+  }))
+}
+
+function filteredFacts(facts: Fact[], noun: { one: string; other: string }) {
+  return (
+    <LongList
+      rows={facts}
+      noun={noun}
+      searchFrom={QUICK_FILTER_THRESHOLD}
+      matches={(fact, term) => matchesAllTerms([fact.label, String(fact.key ?? '')], term)}
+    >
+      {(visible, state) =>
+        state === 'nothing_found' ? (
+          <StateView state="nothing_found" message="Nothing matches your search." />
+        ) : (
+          <FactList facts={visible} />
+        )
+      }
+    </LongList>
+  )
+}
+
 function digestDetail(
   digest: Digest,
   reporting: string | null,
@@ -136,39 +189,12 @@ function digestDetail(
 ) {
   return (
     <>
-      {digest.items.length > 0 && (
-        <FactList
-          facts={digest.items.map((item) => ({
-            label: item.artifact_title ?? item.artifact_id,
-            value: item.artifact_url ? (
-              <a href={item.artifact_url}>{item.summary}</a>
-            ) : (
-              item.summary
-            ),
-            key: item.id,
-          }))}
-        />
-      )}
-      {digest.skipped.length > 0 && (
-        <FactList
-          facts={digest.skipped.map((event) => ({
-            label: `Skipped: ${event.artifact_title ?? event.artifact_id}`,
-            value: event.reported ? (
-              'Reported as missed'
-            ) : (
-              <Button
-                variant="secondary"
-                size="small"
-                disabled={reporting === event.event_id}
-                onClick={() => onReport(event.event_id)}
-              >
-                Report a missed change
-              </Button>
-            ),
-            key: event.event_id,
-          }))}
-        />
-      )}
+      {digest.items.length > 0 && filteredFacts(itemFacts(digest), { one: 'item', other: 'items' })}
+      {digest.skipped.length > 0 &&
+        filteredFacts(skippedFacts(digest, reporting, onReport), {
+          one: 'skipped change',
+          other: 'skipped changes',
+        })}
       {digest.unavailable_count > 0 && (
         <p>
           {plural(
@@ -182,24 +208,65 @@ function digestDetail(
   )
 }
 
+export type DigestsQuery = {
+  data: Digest[] | undefined
+  isPending: boolean
+  isError: boolean
+  refetch: () => unknown
+}
+
 function digestsBody(
-  digests: Digest[] | undefined,
+  digests: DigestsQuery,
   reporting: string | null,
   onReport: (eventId: string) => void,
 ) {
-  if (digests === undefined) return <StateView state="loading" message="Loading digests…" />
-  if (digests.length === 0)
+  if (digests.isError)
+    return (
+      <StateView
+        state="failed"
+        message="Your digests could not be loaded."
+        action={
+          <Button variant="secondary" onClick={() => void digests.refetch()}>
+            Try again
+          </Button>
+        }
+      />
+    )
+  if (digests.isPending || digests.data === undefined)
+    return <StateView state="loading" message="Loading digests…" />
+  if (digests.data.length === 0)
     return <p>No digests yet. One arrives on a day your agent has something to report.</p>
   return (
-    <CollapsibleList
-      label="Daily digests"
-      initialCount={7}
-      items={digests.map((digest) => ({
-        id: digest.id,
-        summary: `${digestLabel(digest)} (${formatDateTime(digest.created_at)})`,
-        detail: digestDetail(digest, reporting, onReport),
-      }))}
-    />
+    <LongList
+      rows={digests.data}
+      noun={{ one: 'digest', other: 'digests' }}
+      searchFrom={QUICK_FILTER_THRESHOLD}
+      matches={(digest, term) =>
+        matchesAllTerms(
+          [
+            digest.local_date,
+            ...digest.items.map((item) => `${item.artifact_title ?? ''} ${item.summary}`),
+          ],
+          term,
+        )
+      }
+    >
+      {(visible, state) =>
+        state === 'nothing_found' ? (
+          <StateView state="nothing_found" message="Nothing matches your search." />
+        ) : (
+          <CollapsibleList
+            label="Daily digests"
+            initialCount={visible.length}
+            items={visible.map((digest) => ({
+              id: digest.id,
+              summary: `${digestLabel(digest)} (${formatDateTime(digest.created_at)})`,
+              detail: digestDetail(digest, reporting, onReport),
+            }))}
+          />
+        )
+      }
+    </LongList>
   )
 }
 
@@ -207,6 +274,7 @@ export function agentSections({
   status,
   settings,
   digests,
+  opened,
   form,
   reporting,
   onSaveSettings,
@@ -214,7 +282,8 @@ export function agentSections({
 }: {
   status: AgentStatus
   settings: AgentSettings | undefined
-  digests: Digest[] | undefined
+  digests: DigestsQuery
+  opened: Digest | undefined
   form: FormSections
   reporting: string | null
   onSaveSettings: (values: FormValues) => Promise<unknown>
@@ -231,6 +300,13 @@ export function agentSections({
         settingsSection(settings, onSaveSettings),
         `${settings.auto_follow}:${settings.digest_local_time}:${settings.timezone ?? ''}`,
       ),
+    })
+  }
+  if (opened) {
+    sections.push({
+      id: 'opened-digest',
+      title: `Digest of ${opened.local_date}`,
+      body: digestDetail(opened, reporting, onReport),
     })
   }
   sections.push(

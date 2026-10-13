@@ -88,6 +88,12 @@ def _blocked(repo: Any, outbox_id: str, user_id: str) -> tuple[str, str] | None:
     return None
 
 
+def _skip_unsent(repo: Any, row: dict[str, Any]) -> None:
+    for destination in ("inbox", "slack", "telegram"):
+        if row[f"{destination}_state"] != "sent":
+            repo.set_destination(str(row["id"]), destination, "skipped")
+
+
 def chat_link(agent_slug: str, suggestion: str) -> str:
     query = urlencode({"agent": agent_slug, "q": SUGGESTION_LABEL + suggestion}, quote_via=quote)
     return f"/chat?{query}"
@@ -220,12 +226,6 @@ def _claim_inbox(repo: Any, row: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-def _skip_unsent(repo: Any, row: dict[str, Any]) -> None:
-    for destination in ("inbox", "slack", "telegram"):
-        if row[f"{destination}_state"] != "sent":
-            repo.set_destination(str(row["id"]), destination, "skipped")
-
-
 def _release_digest(row: dict[str, Any]) -> None:
     from src.repositories import personal_agent_digests_repo
 
@@ -245,27 +245,39 @@ def deliver(outbox_id: str) -> dict[str, Any]:
         return {"skipped": "not_pending"}
     inbox_state = row["inbox_state"]
     if inbox_state in ("pending", "uncertain"):
-        if inbox_state == "pending":
+        stored = inbox_state == "uncertain" and repo.inbox_stored(str(row["user_id"]), f"personal_agent:{outbox_id}")
+        if stored:
+            if row.get("digest_id"):
+                personal_agent_digests_repo().mark_delivered(str(row["digest_id"]), datetime.now(UTC))
+            repo.set_destination(outbox_id, "inbox", "sent")
+            row = {**row, "inbox_state": "sent"}
+        else:
             verdict = _gate(repo, row)
             if verdict is not None:
                 return verdict
-            verdict = _claim_inbox(repo, row)
-            if verdict is not None:
-                return verdict
-        try:
-            fresh = _store_inbox(row)
-        except Exception:
-            log.warning("personal agent: inbox write failed, will retry", exc_info=True)
             if inbox_state == "pending":
-                repo.set_destination(outbox_id, "inbox", "pending")
-            return {"deferred": "inbox_unavailable"}
-        if row.get("digest_id"):
-            personal_agent_digests_repo().mark_delivered(str(row["digest_id"]), datetime.now(UTC))
-        repo.set_destination(outbox_id, "inbox", "sent")
-        if fresh:
-            _announce(row)
+                verdict = _claim_inbox(repo, row)
+                if verdict is not None:
+                    return verdict
+            try:
+                fresh = _store_inbox(row)
+            except Exception:
+                log.warning("personal agent: inbox write failed, will retry", exc_info=True)
+                if inbox_state == "pending":
+                    repo.set_destination(outbox_id, "inbox", "pending")
+                return {"deferred": "inbox_unavailable"}
+            if row.get("digest_id"):
+                personal_agent_digests_repo().mark_delivered(str(row["digest_id"]), datetime.now(UTC))
+            repo.set_destination(outbox_id, "inbox", "sent")
+            row = {**row, "inbox_state": "sent"}
+            if fresh:
+                _announce(row)
     elif inbox_state != "sent" or not _has_external_pending(row):
         return {"skipped": "not_pending"}
+    if _has_external_pending(row) and not row.get("digest_id"):
+        verdict = _gate(repo, row)
+        if verdict is not None:
+            return verdict
     for destination in ("slack", "telegram"):
         if row[f"{destination}_state"] == "pending":
             _external(repo, row, destination)

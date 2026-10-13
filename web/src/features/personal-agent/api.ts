@@ -22,6 +22,12 @@ export function personalAgentApi(api: ApiClient) {
     status: () => unwrap(api.GET('/api/me/personal-agent')),
     settings: () => unwrap(api.GET('/api/me/personal-agent/settings')),
     digests: () => unwrap(api.GET('/api/me/personal-agent/digests')),
+    digest: (id: string) =>
+      unwrap(
+        api.GET('/api/me/personal-agent/digests/{digest_id}', {
+          params: { path: { digest_id: id } },
+        }),
+      ),
     update: (body: AgentSettingsUpdate) =>
       unwrap(api.PATCH('/api/me/personal-agent/settings', { body })),
     reportMissed: (eventId: string) =>

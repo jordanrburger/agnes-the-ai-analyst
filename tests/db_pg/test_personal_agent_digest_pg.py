@@ -259,3 +259,32 @@ def test_suggest_chat_is_length_limited(world, pg_engine, monkeypatch):
     assert delivery.deliver(outbox["id"]) == {"delivered": outbox["id"]}
     body = rows(pg_engine, "SELECT body FROM notifications WHERE kind = 'personal_agent_message'")[0]["body"]
     assert len(body) <= 500
+
+
+def test_uncertain_inbox_retry_rechecks_access_before_sending(world, pg_engine, monkeypatch):
+    from app import notifications
+    from src.personal_agent import delivery
+    from tests.db_pg._personal_agent_wake_util import narrow
+
+    monkeypatch.setattr(notifications, "publish_notification", lambda user, payload, **kw: None)
+    pub = make_artifact(world)
+    event_id = share_event(pg_engine, pub["id"])
+    batch = claim_batch()
+    install_client(
+        monkeypatch,
+        [
+            reply(tool("message_owner", "t1", artifact_id=pub["id"], event_ids=[event_id], text="Shared")),
+            reply(text("ok")),
+        ],
+    )
+    run(batch)
+    outbox = rows(pg_engine, "SELECT * FROM personal_agent_outbox")[0]
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE personal_agent_outbox SET inbox_state = 'uncertain' WHERE id = :id"), {"id": outbox["id"]}
+        )
+
+    narrow(pg_engine, pub["id"])
+
+    assert delivery.deliver(outbox["id"]) == {"dropped": "access_changed"}
+    assert rows(pg_engine, "SELECT * FROM notifications WHERE kind = 'personal_agent_message'") == []
