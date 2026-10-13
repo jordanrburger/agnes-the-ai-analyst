@@ -9,6 +9,7 @@ import {
   ConfirmAction,
   FactList,
   IndexBody,
+  ResultDialog,
   StateView,
   type Column,
   type DetailSection,
@@ -18,6 +19,7 @@ import { toast } from '../../patterns/toast'
 import type { FormSections, SelectOption } from '../../patterns/FormPage'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import {
+  DEPLOYMENT_DETAIL_QUERY_KEY,
   DEPLOYMENTS_QUERY_KEY,
   DETAIL_QUERY_KEY,
   LOGS_QUERY_KEY,
@@ -28,6 +30,7 @@ import {
 } from './keys'
 import type {
   DataAppDeployment,
+  DataAppDeploymentDetail,
   DataAppDetail,
   DataAppFile,
   DataAppPatchResult,
@@ -646,9 +649,62 @@ function SecretsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   )
 }
 
+function DeploymentDetailDialog({
+  api,
+  slug,
+  deploymentId,
+  onClose,
+}: {
+  api: ApiClient
+  slug: string
+  deploymentId: string
+  onClose: () => void
+}) {
+  const client = useMemo(() => dataAppDetailApi(api), [api])
+  const detail = useQuery({
+    queryKey: DEPLOYMENT_DETAIL_QUERY_KEY(slug, deploymentId),
+    queryFn: () => client.deploymentDetail(slug, deploymentId),
+  })
+
+  return (
+    <ResultDialog title="Deployment details" onClose={onClose}>
+      {detail.isPending ? (
+        <StateView state="loading" message="Loading deployment…" />
+      ) : detail.isError ? (
+        <StateView state="failed" message={errMessage(detail.error)} />
+      ) : (
+        <DeploymentDetailBody detail={detail.data as DataAppDeploymentDetail} />
+      )}
+    </ResultDialog>
+  )
+}
+
+function DeploymentDetailBody({ detail }: { detail: DataAppDeploymentDetail }) {
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <FactList
+        facts={[
+          { label: 'State', value: detail.state },
+          { label: 'Approval', value: detail.approval_state },
+          { label: 'Commit', value: detail.sha || '—' },
+          { label: 'Trigger', value: detail.trigger },
+          { label: 'Started', value: detail.started_at ?? '—' },
+          { label: 'Finished', value: detail.finished_at ?? '—' },
+          ...(detail.error ? [{ label: 'Error', value: detail.error }] : []),
+        ]}
+      />
+      {detail.deploy_check && (
+        <CodeBlock label="Deploy check" code={JSON.stringify(detail.deploy_check, null, 2)} />
+      )}
+      <CodeBlock label="Log tail" code={detail.log_tail || '(empty)'} />
+    </div>
+  )
+}
+
 function DeploymentsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
+  const [detailId, setDetailId] = useState<string | null>(null)
 
   const list = useQuery({
     queryKey: DEPLOYMENTS_QUERY_KEY(app.slug),
@@ -690,6 +746,14 @@ function DeploymentsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
         const deployed = d.state === 'succeeded' || d.state === 'superseded'
         return (
           <div className="tw:flex tw:gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => setDetailId(d.id)}
+            >
+              Details
+            </Button>
             {deployed && d.approval_state !== 'final' && (
               <Button
                 type="button"
@@ -735,6 +799,14 @@ function DeploymentsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
         messages={{ loading: 'Loading…', empty: 'No deployments yet.' }}
         view="table"
       />
+      {detailId && (
+        <DeploymentDetailDialog
+          api={api}
+          slug={app.slug}
+          deploymentId={detailId}
+          onClose={() => setDetailId(null)}
+        />
+      )}
     </div>
   )
 }
@@ -795,6 +867,7 @@ export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail 
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const [picked, setPicked] = useState<File | null>(null)
+  const [destPath, setDestPath] = useState('')
 
   const list = useQuery({
     queryKey: FILES_QUERY_KEY(app.slug),
@@ -804,9 +877,11 @@ export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: FILES_QUERY_KEY(app.slug) })
 
   const upload = useMutation({
-    mutationFn: (file: File) => client.putFile(app.slug, file.name, file),
+    mutationFn: ({ path, file }: { path: string; file: File }) =>
+      client.putFile(app.slug, path, file),
     onSuccess: () => {
       setPicked(null)
+      setDestPath('')
       toast('File uploaded', 'success')
       return invalidate()
     },
@@ -863,7 +938,8 @@ export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail 
         className="tw:flex tw:flex-wrap tw:items-end tw:gap-3"
         onSubmit={(e) => {
           e.preventDefault()
-          if (picked) upload.mutate(picked)
+          const path = destPath.trim()
+          if (picked && path) upload.mutate({ path, file: picked })
         }}
       >
         <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
@@ -871,13 +947,40 @@ export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail 
           <FileUpload
             maxFiles={1}
             multiple={false}
-            onFilesChange={(files) => setPicked(files[0] ?? null)}
+            onFilesChange={(files) => {
+              const file = files[0] ?? null
+              setPicked(file)
+              setDestPath(file?.name ?? '')
+            }}
           >
             <FileUpload.DropZone inputId="dda-file-picker" />
-            {picked && <FileUpload.FileList files={[picked]} onRemove={() => setPicked(null)} />}
+            {picked && (
+              <FileUpload.FileList
+                files={[picked]}
+                onRemove={() => {
+                  setPicked(null)
+                  setDestPath('')
+                }}
+              />
+            )}
           </FileUpload>
         </div>
-        <Button type="submit" variant="primary" disabled={upload.isPending || !picked}>
+        {picked && (
+          <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
+            <Label htmlFor="dda-file-path">Path</Label>
+            <TextInput
+              id="dda-file-path"
+              value={destPath}
+              onValueChange={setDestPath}
+              placeholder="img/logo.png"
+            />
+          </div>
+        )}
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={upload.isPending || !picked || !destPath.trim()}
+        >
           {upload.isPending ? 'Uploading…' : 'Upload'}
         </Button>
       </form>

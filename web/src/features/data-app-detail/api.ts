@@ -3,6 +3,7 @@ import { ApiError, errorDetail, unwrap } from '../../api/errors'
 import type {
   BroadShareConfirmation,
   DataAppDeployment,
+  DataAppDeploymentDetail,
   DataAppDeploymentsList,
   DataAppDeployResult,
   DataAppDetail,
@@ -116,6 +117,12 @@ export function dataAppDetailApi(api: ApiClient) {
       ),
     deployments: (slug: string): Promise<DataAppDeploymentsList> =>
       unwrap(api.GET('/api/data-apps/{slug}/deployments', { params: { path: { slug } } })),
+    deploymentDetail: (slug: string, deploymentId: string): Promise<DataAppDeploymentDetail> =>
+      unwrap(
+        api.GET('/api/data-apps/{slug}/deployments/{deployment_id}', {
+          params: { path: { slug, deployment_id: deploymentId } },
+        }),
+      ),
     rollback: (slug: string, deploymentId: string): Promise<DataAppDeployResult> =>
       unwrap(
         api.POST('/api/data-apps/{slug}/deployments/{deployment_id}/rollback', {

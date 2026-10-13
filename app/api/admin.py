@@ -1693,6 +1693,31 @@ def _static_mcp_redirect_allowlist_is_set() -> bool:
     return isinstance(static_mcp, dict) and static_mcp.get("oauth_redirect_uri_allowlist") is not None
 
 
+def _reject_data_apps_object_store_relocation(store: dict[str, Any]) -> None:
+    relevant = [k for k in _DATA_APPS_OBJECT_STORE_KEYS if k in store]
+    if not relevant:
+        return
+    from app.instance_config import data_apps_files_object_store_config
+    from src.repositories import RequiresPostgresBackend, data_app_files_repo, use_pg
+
+    current = data_apps_files_object_store_config() or {}
+    relocates = any((store.get(key) or "").strip() != (current.get(key) or "") for key in relevant)
+    if not relocates or not use_pg():
+        return
+    try:
+        has_files = bool(data_app_files_repo().list_app_ids())
+    except RequiresPostgresBackend:
+        has_files = False
+    if has_files:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "data_apps.object_store.* cannot be changed while any data app has files stored: the files "
+                "would be stranded in the old bucket/prefix/endpoint. Delete or export those files first."
+            ),
+        )
+
+
 def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("data_apps")
     if patch is None:
@@ -1743,6 +1768,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         reason = _object_store_endpoint_refusal(endpoint)
         if reason:
             raise HTTPException(status_code=422, detail=f"data_apps.object_store.endpoint_url {reason}")
+    _reject_data_apps_object_store_relocation(store)
 
 
 def _validate_voice_switchboard_number(sections: dict[str, dict[str, Any]]) -> None:

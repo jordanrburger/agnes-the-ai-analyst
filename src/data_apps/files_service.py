@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
+import time
 from collections.abc import Iterator
 from typing import Any
 
@@ -15,6 +17,10 @@ logger = logging.getLogger(__name__)
 LIST_DEFAULT_LIMIT = 200
 LIST_MAX_LIMIT = 1000
 
+_PATH_LOCK_TTL_S = 120
+_PATH_LOCK_RETRIES = 300
+_PATH_LOCK_RETRY_DELAY_S = 0.1
+
 
 class FileNotFound(Exception):
     pass
@@ -22,6 +28,46 @@ class FileNotFound(Exception):
 
 class StoreWriteFailed(Exception):
     pass
+
+
+class FileLocked(Exception):
+    pass
+
+
+def _path_lease_name(app_id: str, path: str) -> str:
+    return f"dataapp:file:{app_id}:{path}"
+
+
+@contextlib.contextmanager
+def _path_lock(app_id: str, path: str) -> Iterator[None]:
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+    from app.coordination.leases import default_holder_id
+
+    name = _path_lease_name(app_id, path)
+    holder = default_holder_id()
+    try:
+        coord = coordination()
+    except CoordinationUnavailable:
+        yield
+        return
+    acquired = False
+    for attempt in range(_PATH_LOCK_RETRIES):
+        try:
+            acquired = coord.lease_acquire(name, holder, ttl_s=_PATH_LOCK_TTL_S)
+        except CoordinationUnavailable:
+            acquired = True
+        if acquired:
+            break
+        if attempt < _PATH_LOCK_RETRIES - 1:
+            time.sleep(_PATH_LOCK_RETRY_DELAY_S)
+    if not acquired:
+        raise FileLocked(path)
+    try:
+        yield
+    finally:
+        with contextlib.suppress(CoordinationUnavailable):
+            coord.lease_release(name, holder)
 
 
 def _iso(value: Any) -> str | None:
@@ -61,7 +107,7 @@ def put_file(
 
     sha256 = hashlib.sha256(data).hexdigest()
     md5 = hashlib.md5(data, usedforsecurity=False).hexdigest()
-    with repo.path_lock(app_row["id"], normalized) as conn:
+    with _path_lock(app_row["id"], normalized):
         row, previous = repo.upsert(
             app_id=app_row["id"],
             path=normalized,
@@ -71,16 +117,15 @@ def put_file(
             uploaded_by=actor_id,
             max_files=limits.max_files_per_app,
             max_total_bytes=limits.max_total_bytes_per_app,
-            conn=conn,
         )
         try:
             store.put_bytes(files.object_key(app_row["id"], normalized), data, md5)
         except Exception as exc:
             logger.warning("data-app file upload failed for %s/%s: %s", app_row["slug"], normalized, type(exc).__name__)
             if previous is None:
-                repo.delete(app_row["id"], normalized, conn=conn)
+                repo.delete(app_row["id"], normalized)
             else:
-                repo.restore(previous, conn=conn)
+                repo.restore(previous)
             raise StoreWriteFailed(normalized) from exc
 
     log_safe(
@@ -115,8 +160,8 @@ def delete_file(app_row: dict[str, Any], path: str, *, actor_id: str) -> None:
     repo = data_app_files_repo()
     normalized = files.normalize_path(path)
     store = files_store.files_object_store()
-    with repo.path_lock(app_row["id"], normalized) as conn:
-        row = repo.get(app_row["id"], normalized, conn=conn)
+    with _path_lock(app_row["id"], normalized):
+        row = repo.get(app_row["id"], normalized)
         if row is None:
             raise FileNotFound(normalized)
         try:
@@ -124,7 +169,7 @@ def delete_file(app_row: dict[str, Any], path: str, *, actor_id: str) -> None:
         except Exception as exc:
             logger.warning("data-app file delete failed for %s/%s: %s", app_row["slug"], normalized, type(exc).__name__)
             raise StoreWriteFailed(normalized) from exc
-        repo.delete(app_row["id"], normalized, conn=conn)
+        repo.delete(app_row["id"], normalized)
     log_safe(
         user_id=actor_id,
         action="data_app.file_delete",

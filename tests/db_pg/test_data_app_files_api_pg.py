@@ -565,3 +565,25 @@ class TestServingOrigins:
             headers={**_auth(env["other_token"]), "Host": f"{env['slug']}.apps.example.test"},
         )
         assert resp.status_code == 403
+
+
+class TestObjectStoreRelocationGuard:
+    def _patch_bucket(self, env, bucket):
+        return env["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"data_apps": {"object_store": {"bucket": bucket}}}},
+            headers=_auth(env["admin_token"]),
+        )
+
+    def test_changing_bucket_is_refused_while_files_exist(self, env):
+        _put(env["client"], env["slug"], "a.png", PNG, env["owner_token"])
+        resp = self._patch_bucket(env, "a-different-bucket")
+        assert resp.status_code == 409, resp.text
+        assert "stranded" in resp.json()["detail"]
+
+    def test_changing_bucket_is_allowed_once_files_are_gone(self, env):
+        _put(env["client"], env["slug"], "a.png", PNG, env["owner_token"])
+        deleted = env["client"].delete(f"/api/data-apps/{env['slug']}/files/a.png", headers=_auth(env["owner_token"]))
+        assert deleted.status_code == 204, deleted.text
+        resp = self._patch_bucket(env, "a-different-bucket")
+        assert resp.status_code == 200, resp.text

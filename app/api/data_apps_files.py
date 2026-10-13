@@ -62,6 +62,8 @@ def _http_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=502, detail={"error": "object_store_error"})
     if isinstance(exc, files_service.FileNotFound):
         return HTTPException(status_code=404, detail={"error": "file_not_found"})
+    if isinstance(exc, files_service.FileLocked):
+        return HTTPException(status_code=409, detail={"error": "file_locked"})
     raise exc
 
 
@@ -71,6 +73,7 @@ _HANDLED = (
     files_store.FilesStoreUnavailable,
     files_service.StoreWriteFailed,
     files_service.FileNotFound,
+    files_service.FileLocked,
 )
 
 

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any
 
 import sqlalchemy as sa
@@ -21,19 +19,6 @@ class DataAppFilesPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
-    @contextmanager
-    def path_lock(self, app_id: str, path: str) -> Iterator[Connection]:
-        key = f"files:{app_id}:{path}"
-        conn = self._engine.connect()
-        try:
-            conn.execute(sa.text("SELECT pg_advisory_lock(hashtextextended(:key, 0))"), {"key": key})
-            conn.commit()
-            yield conn
-        finally:
-            conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:key, 0))"), {"key": key})
-            conn.commit()
-            conn.close()
-
     def upsert(
         self,
         *,
@@ -45,7 +30,6 @@ class DataAppFilesPgRepository:
         uploaded_by: str,
         max_files: int,
         max_total_bytes: int,
-        conn: Connection | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any] | None]:
         def _run(c: Connection) -> tuple[dict[str, Any], dict[str, Any] | None]:
             c.execute(sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:app_id, 0))"), {"app_id": app_id})
@@ -100,15 +84,11 @@ class DataAppFilesPgRepository:
             )
             return dict(row), (dict(previous) if previous else None)
 
-        if conn is not None:
-            result = _run(conn)
-            conn.commit()
-            return result
         with self._engine.begin() as c:
             return _run(c)
 
-    def restore(self, row: dict[str, Any], *, conn: Connection | None = None) -> None:
-        def _run(c: Connection) -> None:
+    def restore(self, row: dict[str, Any]) -> None:
+        with self._engine.begin() as c:
             c.execute(
                 sa.text(
                     """
@@ -121,15 +101,8 @@ class DataAppFilesPgRepository:
                 {k: row[k] for k in row},
             )
 
-        if conn is not None:
-            _run(conn)
-            conn.commit()
-            return
-        with self._engine.begin() as c:
-            _run(c)
-
-    def get(self, app_id: str, path: str, *, conn: Connection | None = None) -> dict[str, Any] | None:
-        def _run(c: Connection) -> dict[str, Any] | None:
+    def get(self, app_id: str, path: str) -> dict[str, Any] | None:
+        with self._engine.connect() as c:
             row = (
                 c.execute(
                     sa.text(f"SELECT {_COLUMNS} FROM data_app_files WHERE app_id = :app_id AND path = :path"),
@@ -139,13 +112,6 @@ class DataAppFilesPgRepository:
                 .first()
             )
             return dict(row) if row else None
-
-        if conn is not None:
-            result = _run(conn)
-            conn.commit()
-            return result
-        with self._engine.connect() as c:
-            return _run(c)
 
     def list_for_app(self, app_id: str, *, prefix: str = "", limit: int | None = None) -> list[dict[str, Any]]:
         clauses = ["app_id = :app_id"]
@@ -171,20 +137,13 @@ class DataAppFilesPgRepository:
             ).one()
         return {"count": int(count), "total_bytes": int(total)}
 
-    def delete(self, app_id: str, path: str, *, conn: Connection | None = None) -> bool:
-        def _run(c: Connection) -> bool:
+    def delete(self, app_id: str, path: str) -> bool:
+        with self._engine.begin() as c:
             result = c.execute(
                 sa.text("DELETE FROM data_app_files WHERE app_id = :app_id AND path = :path"),
                 {"app_id": app_id, "path": path},
             )
             return result.rowcount > 0
-
-        if conn is not None:
-            result = _run(conn)
-            conn.commit()
-            return result
-        with self._engine.begin() as c:
-            return _run(c)
 
     def list_app_ids(self) -> list[str]:
         with self._engine.connect() as conn:
