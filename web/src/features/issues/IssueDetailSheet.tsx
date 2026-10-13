@@ -249,7 +249,7 @@ function PendingChip({
         <img
           src={entry.previewUrl}
           alt={entry.file.name}
-          className="tw:rounded"
+          className="tw:self-start tw:rounded"
           style={{ maxHeight: 128, maxWidth: '100%' }}
         />
       )}
@@ -422,7 +422,7 @@ export function IssueDetailSheetBody({
             <img
               src={'/api/issues/' + encodeURIComponent(detail.id) + '/screenshot'}
               alt={'Screenshot attached to ' + issueRef(detail)}
-              className="tw:max-w-full tw:rounded"
+              className="tw:self-start tw:max-w-full tw:rounded"
             />
           </section>
         )}
