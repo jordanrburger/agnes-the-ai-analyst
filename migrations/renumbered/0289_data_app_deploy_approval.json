@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0288_drop_empty_analyst_facets"
+  ],
+  "stamp": "0290_data_app_deploy_approval"
+}

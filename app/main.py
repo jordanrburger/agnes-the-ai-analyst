@@ -1515,6 +1515,17 @@ async def lifespan(app):
         logger.exception("env-overlay-changed subscribe failed (non-fatal)")
         app.state.env_overlay_unsubscribe = None
 
+    try:
+        from app.coordination.factory import coordination
+        from src.sharepoint_access import readability_cache
+
+        app.state.sp_readability_unsubscribe = coordination().subscribe(
+            readability_cache.INVALIDATE_CHANNEL, lambda _message: readability_cache.invalidate()
+        )
+    except Exception:
+        logger.exception("sp-readability-invalidate subscribe failed (non-fatal)")
+        app.state.sp_readability_unsubscribe = None
+
     # Baked-data images (no scheduler) need master views built at boot.
     if role_enabled(Role.WORKER):
         _maybe_rebuild_on_boot()
@@ -2517,6 +2528,12 @@ async def lifespan(app):
                 _env_overlay_unsubscribe()
             except Exception:
                 logger.exception("env-overlay-changed unsubscribe failed (non-fatal)")
+        _sp_readability_unsubscribe = getattr(app.state, "sp_readability_unsubscribe", None)
+        if _sp_readability_unsubscribe is not None:
+            try:
+                _sp_readability_unsubscribe()
+            except Exception:
+                logger.exception("sp-readability-invalidate unsubscribe failed (non-fatal)")
         # Flush any buffered llm_usage rows (broker Task 8 — batched ledger
         # writes) BEFORE the system DB closes, so a graceful shutdown doesn't
         # drop the tail of usage the accumulator hadn't hit a size/age

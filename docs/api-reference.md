@@ -1187,6 +1187,7 @@ the three guards (no interactive session, no Admin group, PAT-only minting).
 - /api/admin/users/{user_id}/memberships
 - /api/admin/users/{user_id}/memberships/{group_id}
 - /api/admin/users/{user_id}/revoke-sessions
+- /api/admin/users/{user_id}/shares
 - /api/admin/users/{user_id}/sessions
 - /api/admin/users/{user_id}/sessions/download-all
 - /api/admin/users/{user_id}/sessions/{session_file}/download
@@ -2434,21 +2435,26 @@ extraction.md) → "SharePoint permissions as metadata vs. mirrored access".
 
 `GET …/access` is the connection's document-permission status: per drive the
 last permission walk (`delta_status`, `delta_synced_at`, `walk_stats`,
-`walk_error`, `fresh` against `sharepoint.access.max_age_hours`), ACL Sets by
+`walk_error`, `fresh`: a walk has completed and `delta_synced_at` is within
+`sharepoint.access.max_age_hours`, which is what makes the drive ready), ACL Sets by
 status, file bindings `verified`/`unverified`; `entries` (ignored permission
 entries by reason and kind, hidden-membership site groups, files with redeemed
 organization links and their distinct redeemers); site-group snapshot statuses;
-per-site role-definition flags; membership snapshot counts; and `readiness`
-(origin classification pending, every drive walked and fresh, SharePoint files
-with no binding). `POST …/access/walk` enqueues one `sp-acl-walk` job per drive
+per-site role-definition flags; membership snapshot counts; `not_walked_scopes`
+(scope drives and sites with no walk yet); and `readiness` (origin
+classification pending, every drive walked and fresh, SharePoint files with no
+binding, and `files_not_ready`: SharePoint files hidden in the `document` read
+model because no fresh, verified binding covers them, which includes the files of a
+site library that has no drive row yet because it was never walked). `POST …/access/walk` enqueues one `sp-acl-walk` job per drive
 the scopes cover (walks run one at a time) and names sites whose drives the app
 cannot see. `POST …/access/membership-refresh` runs one refresh of the site-group
 and user membership snapshots now. `POST …/access/consent-check` runs live,
 read-only probes (Graph content read, Graph `/permissions`, Graph directory read
 of one linked user, SharePoint REST site groups) and stores nothing. CLI: `agnes
 admin sharepoint access status|walk|membership-refresh|consent-check`. PG-only —
-`501 requires_postgres_backend` on a DuckDB-backed instance. Reads do not use
-this data yet.
+`501 requires_postgres_backend` on a DuckDB-backed instance. In the `document`
+read model, search and collection reads use this data; `collection` mode does
+not.
 
 `POST …/acl-sync` is the admin "sync now" trigger for the
 `sharepoint-acl-sync` job (spec §5.1) — enqueues

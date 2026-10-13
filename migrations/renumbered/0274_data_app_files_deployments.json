@@ -8,7 +8,8 @@
     "0279_sharepoint_read_foundation",
     "0280_memory_audience_group_ids",
     "0286_sharepoint_permission_store",
-    "0287_sharepoint_walk_staging"
+    "0287_sharepoint_walk_staging",
+    "0288_drop_empty_analyst_facets"
   ],
-  "stamp": "0288_data_app_files_deployments"
+  "stamp": "0289_data_app_files_deployments"
 }

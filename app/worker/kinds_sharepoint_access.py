@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.worker.registry import Deferred
+from src.sharepoint_access.readability_cache import publish_invalidation
 from src.sharepoint_access.store_types import LeaseLost
 
 logger = logging.getLogger(__name__)
@@ -75,6 +76,7 @@ def run_sp_acl_walk(payload: dict) -> dict | Deferred:
     if not outcome.done:
         return Deferred(run_after=datetime.now(UTC) + NEXT_SLICE)
     backend.lease_release(WALK_SLOT, holder)
+    publish_invalidation()
     enqueue_membership_refresh(connection_id)
     return {"status": "ok", **outcome.summary}
 
@@ -107,6 +109,8 @@ def run_sp_membership_part(payload: dict) -> dict:
         summary, follow = asyncio.run(refresh_part(connection_id, part))
     except LookupError as exc:
         return {"status": "stopped", "detail": str(exc)}
+    finally:
+        publish_invalidation()
     if follow is not None:
         enqueue_membership_part(connection_id, follow)
     logger.info("sharepoint membership part for connection %s: %s continues=%s", connection_id, summary, bool(follow))

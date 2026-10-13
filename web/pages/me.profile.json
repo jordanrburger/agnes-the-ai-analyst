@@ -1,7 +1,37 @@
 {
   "path": "/me/profile",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Profile",
+    "chrome": "app",
+    "admin": false
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/profile.html",
+        "app/web/templates/_profile_tokens.html",
+        "app/web/templates/_profile_troubleshooting.html",
+        "app/web/static/css/catalog_card.css",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/css/filter_toolbar.css",
+        "app/web/static/css/section_card.css",
+        "app/web/static/css/table_policy.css"
+      ],
+      "react": [
+        "web/src/routes/me/profile.tsx",
+        "web/src/features/me-profile/"
+      ]
+    },
+    "shared": [
+      {
+        "path": "app/web/static/js/components/table_policy.js",
+        "note": "the Jinja head's per-table policy read-out; web/src/features/me-profile/tablePolicy.ts renders the same verdicts and summary for the React head, so a wording or rule change goes into both"
+      }
+    ]
   },
   "gate": {
     "maxDiffRatio": 0.001,

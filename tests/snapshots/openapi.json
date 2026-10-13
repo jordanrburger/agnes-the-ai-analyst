@@ -445,6 +445,24 @@
         "title": "AccessList",
         "type": "object"
       },
+      "AccessNotWalkedScope": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "AccessNotWalkedScope",
+        "type": "object"
+      },
       "AccessReadiness": {
         "properties": {
           "drives_fresh": {
@@ -454,6 +472,10 @@
           "drives_walked": {
             "title": "Drives Walked",
             "type": "boolean"
+          },
+          "files_not_ready": {
+            "title": "Files Not Ready",
+            "type": "integer"
           },
           "origin_classification_pending": {
             "title": "Origin Classification Pending",
@@ -468,7 +490,8 @@
           "origin_classification_pending",
           "drives_walked",
           "drives_fresh",
-          "unbound_sharepoint_files"
+          "unbound_sharepoint_files",
+          "files_not_ready"
         ],
         "title": "AccessReadiness",
         "type": "object"
@@ -2652,6 +2675,11 @@
               }
             ],
             "title": "Sync Schedule"
+          },
+          "sync_schedule_default": {
+            "default": "daily 03:30",
+            "title": "Sync Schedule Default",
+            "type": "string"
           },
           "url": {
             "anyOf": [
@@ -18135,6 +18163,13 @@
             "title": "Membership Snapshots",
             "type": "object"
           },
+          "not_walked_scopes": {
+            "items": {
+              "$ref": "#/components/schemas/AccessNotWalkedScope"
+            },
+            "title": "Not Walked Scopes",
+            "type": "array"
+          },
           "readiness": {
             "$ref": "#/components/schemas/AccessReadiness"
           },
@@ -18165,6 +18200,7 @@
           "sites",
           "membership_snapshots",
           "unbound_sharepoint_files",
+          "not_walked_scopes",
           "readiness"
         ],
         "title": "ConnectionAccessStatus",
@@ -64175,6 +64211,130 @@
         "title": "UserSessionsResponse",
         "type": "object"
       },
+      "UserShareGrant": {
+        "properties": {
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "by_owner": {
+            "title": "By Owner",
+            "type": "boolean"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "requirement": {
+            "title": "Requirement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "by_owner",
+          "by",
+          "requirement"
+        ],
+        "title": "UserShareGrant",
+        "type": "object"
+      },
+      "UserShareItem": {
+        "properties": {
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/UserShareGrant"
+            },
+            "title": "Grants",
+            "type": "array"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "grants"
+        ],
+        "title": "UserShareItem",
+        "type": "object"
+      },
+      "UserSharesResponse": {
+        "properties": {
+          "kinds_covered": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds Covered",
+            "type": "array"
+          },
+          "kinds_missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Kinds Missing",
+            "type": "array"
+          },
+          "owned": {
+            "items": {
+              "$ref": "#/components/schemas/UserShareItem"
+            },
+            "title": "Owned",
+            "type": "array"
+          },
+          "shared": {
+            "title": "Shared",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "owned",
+          "shared",
+          "kinds_covered",
+          "kinds_missing"
+        ],
+        "title": "UserSharesResponse",
+        "type": "object"
+      },
       "UsersSummaryResponse": {
         "properties": {
           "allowed_domains": {
@@ -102547,6 +102707,71 @@
         "summary": "Download Session",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/users/{user_id}/shares": {
+      "get": {
+        "description": "What this person owns that is shared, and with which groups.",
+        "operationId": "user_shares_api_admin_users__user_id__shares_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserSharesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "User Shares",
+        "tags": [
+          "access"
         ]
       }
     },
