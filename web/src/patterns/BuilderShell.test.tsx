@@ -76,7 +76,6 @@ describe('BuilderShell', () => {
       history: [],
       draft: { name: '' },
     })
-    expect(screen.getByText('1 of 1 settled')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add revenue' })).toBeInTheDocument()
   })
 

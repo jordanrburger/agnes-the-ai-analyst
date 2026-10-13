@@ -55,6 +55,12 @@ export function builderErrorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+function answered(messages: BuilderMessage[]): BuilderMessage[] {
+  return messages.filter(
+    (entry, index) => entry.role === 'assistant' || messages[index + 1]?.role === 'assistant',
+  )
+}
+
 export function useBuilderConversation<D, P>({
   draft,
   send,
@@ -81,7 +87,7 @@ export function useBuilderConversation<D, P>({
     setSuggestions([])
     setError(null)
     setPending(true)
-    post({ message, history, draft: current }, controller.signal)
+    post({ message, history: answered(history), draft: current }, controller.signal)
       .then((turn) => {
         if (controller.signal.aborted) return
         latest.current.onPatch(turn.patch)
@@ -95,7 +101,8 @@ export function useBuilderConversation<D, P>({
         setError(builderErrorText(failure))
       })
       .finally(() => {
-        if (inflight.current === controller) inflight.current = null
+        if (inflight.current !== controller) return
+        inflight.current = null
         setPending(false)
       })
   }, [])
