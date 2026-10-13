@@ -438,10 +438,9 @@ def test_manual_follow_enqueues_provisioning(env, pg_engine):
 
 def test_unfollow_cancels_earlier_recipient_events_but_not_later_ones(env, pg_engine):
     from app.api.sharing import add_artifact_user_grant
+    from src.artifacts.events import assign_positions
     from src.artifacts.follows import unfollow
     from src.repositories import artifact_events_repo
-
-    from src.artifacts.events import assign_positions
 
     pub = _artifact(env)
     assign_positions()
