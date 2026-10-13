@@ -2958,12 +2958,6 @@ def register_all_kinds() -> None:
 
     register_kind(
         JobKind(
-            # design 2026-09-16: conversation-topic clustering, fit half. Not
-            # the expensive step — MiniBatchKMeans over a corpus this size is
-            # seconds; the minutes belong to embedding, which lives in
-            # session-topics-assign above and is already bounded per tick by
-            # max_embed_per_run. Registered UNCONDITIONALLY, same no-op
-            # posture as session-topics-assign above.
             name="session-topics-fit",
             handler=_run_session_topics_fit,
             lane=LIGHT_LANE,
