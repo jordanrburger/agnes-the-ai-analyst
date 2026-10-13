@@ -8573,7 +8573,7 @@ async def admin_users_page(
     include_in_schema=False,
 )
 @router.get("/admin/users/{user_id}", response_class=HTMLResponse)
-async def admin_user_detail_page(
+def admin_user_detail_page(
     user_id: str,
     request: Request,
     user: dict = Depends(require_admin),
