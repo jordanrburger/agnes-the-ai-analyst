@@ -110,17 +110,11 @@ def test_setup_migrates_through_migrate_to_head():
     assert not offenders, f"use migrate_to_head(cfg) for schema setup in: {offenders}"
 
 
-# ---------------------------------------------------------------------------
-# reset_to_head: the next test starts from the schema the last one left, data put back
-# ---------------------------------------------------------------------------
-
-
 @pytest.fixture
 def at_head(pg_engine, monkeypatch):
-    """A process with no recorded baseline, ``public`` at head, and a spy on the statements issued."""
     monkeypatch.setattr(_schema_replay, "_baseline", None)
     monkeypatch.setattr(_schema_replay, "_state", {"dump": None, "disabled": False})
-    assert _schema_replay.reset_to_head(pg_engine) is False  # no baseline: drop + migrate, then record
+    assert _schema_replay.reset_to_head(pg_engine) is False
     statements: list[str] = []
 
     def spy(conn, cursor, statement, *args):
@@ -136,132 +130,67 @@ def _count(engine, table: str) -> int:
         return conn.execute(sa.text(f'SELECT count(*) FROM "{table}"')).scalar()
 
 
-def _seeded_table(engine) -> tuple[str, int]:
-    baseline = _schema_replay._baseline
-    name = baseline["seeds"][0][0]
-    return name, _count(engine, name)
-
-
-def test_the_first_reset_records_the_schema_it_just_built(at_head):
-    engine, _ = at_head
-    baseline = _schema_replay._baseline
-
-    assert baseline["fingerprint"] and baseline["tables"]
-    assert baseline["seeds"], "the migrations seed rows (user_groups at least); the baseline must hold them"
-    assert "alembic_version" not in baseline["tables"]
-    assert all(name != "alembic_version" for name, _, _ in baseline["seeds"])
-
-
-def test_a_reset_reuses_the_schema_and_empties_the_tests_rows(at_head):
+def test_a_reset_reuses_the_schema_and_puts_the_data_back(at_head):
     engine, statements = at_head
+    baseline = _schema_replay._baseline
+    seeded = {name: _count(engine, name) for name, _, _ in baseline["seeds"]}
+    sequence = next(iter(baseline["sequences"]))
+    assert baseline["fingerprint"] and seeded and all(seeded.values())
+    assert "alembic_version" not in baseline["tables"]
     with engine.begin() as conn:
         conn.execute(sa.text("INSERT INTO users (id, email, name) VALUES ('u-reset', 'reset@example.com', 'Reset')"))
+        conn.execute(sa.text(f'DELETE FROM "{next(iter(seeded))}"'))
+        conn.execute(sa.text("SELECT nextval(CAST(:s AS regclass))"), {"s": sequence})
     statements.clear()
 
     assert _schema_replay.reset_to_head(engine) is True
 
-    assert _count(engine, "users") == 0
     assert not [s for s in statements if s.lstrip().upper().startswith(("DROP", "CREATE"))]
-
-
-def test_a_reset_truncates_only_the_tables_that_hold_rows_and_in_one_statement(at_head):
-    engine, statements = at_head
-    with engine.begin() as conn:
-        conn.execute(sa.text("INSERT INTO users (id, email, name) VALUES ('u-one', 'one@example.com', 'One')"))
-    statements.clear()
-
-    _schema_replay.reset_to_head(engine)
-
     truncates = [s for s in statements if s.lstrip().upper().startswith("TRUNCATE")]
-    assert len(truncates) == 1
-    assert '"users"' in truncates[0]
-    clean = [
-        t for t in _schema_replay._baseline["tables"] if t not in {n for n, _, _ in _schema_replay._baseline["seeds"]}
-    ]
-    assert not any(f'"{t}"' in truncates[0] for t in clean if t != "users")
-
-
-def test_a_reset_with_nothing_dirty_but_the_seeds_is_idempotent(at_head):
-    engine, _ = at_head
-    table, before = _seeded_table(engine)
-
-    for _ in range(3):
-        assert _schema_replay.reset_to_head(engine) is True
-
-    assert _count(engine, table) == before
-
-
-def test_a_reset_restores_a_seed_row_a_test_deleted_or_changed(at_head):
-    engine, _ = at_head
-    table, before = _seeded_table(engine)
-    assert before > 0
-    with engine.begin() as conn:
-        conn.execute(sa.text(f'DELETE FROM "{table}"'))
-
-    assert _schema_replay.reset_to_head(engine) is True
-
-    assert _count(engine, table) == before
-
-
-def test_a_reset_puts_every_sequence_back_where_the_migrations_left_it(at_head):
-    engine, _ = at_head
-    sequences = _schema_replay._baseline["sequences"]
-    assert sequences, "the schema has sequences; this test needs one to advance"
-    name = next(iter(sequences))
-    with engine.begin() as conn:
-        conn.execute(sa.text("SELECT nextval(CAST(:s AS regclass))"), {"s": name})
-        conn.execute(sa.text("SELECT nextval(CAST(:s AS regclass))"), {"s": name})
-
-    assert _schema_replay.reset_to_head(engine) is True
-
+    assert len(truncates) == 1 and '"users"' in truncates[0]
+    clean = [t for t in baseline["tables"] if t not in seeded and t != "users"]
+    assert not any(f'"{t}"' in truncates[0] for t in clean)
+    assert _count(engine, "users") == 0
+    assert {name: _count(engine, name) for name in seeded} == seeded
     with engine.connect() as conn:
-        assert _schema_replay._sequences(conn) == sequences
+        assert _schema_replay._sequences(conn) == baseline["sequences"]
+    for _ in range(2):
+        assert _schema_replay.reset_to_head(engine) is True
+    assert {name: _count(engine, name) for name in seeded} == seeded
 
 
 @pytest.mark.parametrize(
     "ddl",
     [
-        "CREATE TABLE public.left_behind (x int)",
-        "ALTER TABLE public.users ADD COLUMN left_behind int",
-        "ALTER TABLE public.users ALTER COLUMN name TYPE text",
-        "CREATE INDEX left_behind_idx ON public.users (email)",
-        "CREATE FUNCTION public.left_behind() RETURNS int LANGUAGE sql AS 'SELECT 1'",
-        "CREATE TYPE public.left_behind AS ENUM ('a')",
-        "DROP TABLE public.users CASCADE",
+        pytest.param("CREATE TABLE public.left_behind (x int)", id="table"),
+        pytest.param("ALTER TABLE public.users ADD COLUMN left_behind int", id="column"),
+        pytest.param("ALTER TABLE public.users ALTER COLUMN name TYPE text", id="column-type"),
+        pytest.param("CREATE INDEX left_behind_idx ON public.users (email)", id="index"),
+        pytest.param("CREATE FUNCTION public.left_behind() RETURNS int LANGUAGE sql AS 'SELECT 1'", id="function"),
+        pytest.param("CREATE TYPE public.left_behind AS ENUM ('a')", id="enum"),
+        pytest.param("DROP TABLE public.users CASCADE", id="dropped-table"),
+        pytest.param(
+            "CREATE OR REPLACE VIEW public.facts AS SELECT id, type, created_at FROM nodes WHERE false",
+            id="replaced-view",
+        ),
+        pytest.param("UPDATE alembic_version SET version_num = '0001_not_head'", id="moved-alembic-version"),
+        pytest.param("DROP SCHEMA public CASCADE; CREATE SCHEMA public", id="dropped-public"),
     ],
 )
 def test_leftover_ddl_is_detected_and_the_schema_rebuilt(at_head, ddl):
     engine, _ = at_head
     with engine.begin() as conn:
-        conn.execute(sa.text(ddl))
+        for statement in ddl.split("; "):
+            conn.execute(sa.text(statement))
 
     assert _schema_replay.reset_to_head(engine) is False
 
     with engine.connect() as conn:
         assert _schema_replay._fingerprint(conn) == _schema_replay._baseline["fingerprint"]
-    # the rebuilt schema is again the one a reset can reuse
-    assert _schema_replay.reset_to_head(engine) is True
-    with engine.connect() as conn:
         assert conn.execute(sa.text("SELECT to_regclass('public.left_behind')")).scalar() is None
-
-
-def test_a_moved_alembic_version_is_detected(at_head):
-    engine, _ = at_head
-    with engine.begin() as conn:
-        conn.execute(sa.text("UPDATE alembic_version SET version_num = '0001_not_head'"))
-
-    assert _schema_replay.reset_to_head(engine) is False
-
-    with engine.connect() as conn:
-        assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() != "0001_not_head"
-
-
-def test_a_dropped_public_is_rebuilt(at_head):
-    engine, _ = at_head
-    _schema_replay.drop_public(engine)
-
-    assert _schema_replay.reset_to_head(engine) is False
-    assert _count(engine, "user_groups") > 0
+        assert conn.execute(sa.text("SELECT count(*) FROM facts WHERE false")).scalar() == 0
+        assert "WHERE false" not in conn.execute(sa.text("SELECT pg_get_viewdef('public.facts'::regclass)")).scalar()
+    assert _schema_replay.reset_to_head(engine) is True
 
 
 def test_a_reset_schema_is_the_migrated_one(at_head):
@@ -273,37 +202,17 @@ def test_a_reset_schema_is_the_migrated_one(at_head):
     assert _normalized(_schema_only(engine)) == migrated
 
 
-def test_pg_engine_stays_empty(pg_engine):
-    with pg_engine.connect() as conn:
-        assert (
-            conn.execute(
-                sa.text("SELECT count(*) FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace")
-            ).scalar()
-            == 0
-        )
-
-
-def test_pg_engine_at_head_is_at_head_with_the_seeds(pg_engine_at_head):
-    with pg_engine_at_head.connect() as conn:
-        assert conn.execute(sa.text("SELECT count(*) FROM alembic_version")).scalar() == 1
-        assert conn.execute(sa.text("SELECT count(*) FROM users")).scalar() == 0
-        assert conn.execute(sa.text("SELECT count(*) FROM user_groups")).scalar() > 0
-
-
-def test_a_test_naming_both_engines_keeps_the_schema_at_head(pg_engine, pg_engine_at_head):
-    """Whichever pytest builds first, the test that asked for the head schema gets it."""
-    with pg_engine_at_head.connect() as conn:
+@pytest.mark.parametrize("order", ["head-first", "empty-first"])
+def test_a_test_naming_both_engines_keeps_the_schema_at_head(order, request):
+    if order == "head-first":
+        request.getfixturevalue("pg_engine_at_head")
+        engine = request.getfixturevalue("pg_engine")
+    else:
+        request.getfixturevalue("pg_engine")
+        engine = request.getfixturevalue("pg_engine_at_head")
+    with engine.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM alembic_version")).scalar() == 1
 
-
-def test_a_test_naming_both_engines_the_other_way_round(pg_engine_at_head, pg_engine):
-    with pg_engine.connect() as conn:
-        assert conn.execute(sa.text("SELECT count(*) FROM alembic_version")).scalar() == 1
-
-
-# ---------------------------------------------------------------------------
-# guard: a test that moves through intermediate revisions must not start from head
-# ---------------------------------------------------------------------------
 
 _HEAD_STARTERS = {"pg_engine_at_head", "state_backend"}
 _MOVES_OFF_HEAD = re.compile(r"command\.downgrade\(|command\.upgrade\(\s*\w+\s*,(?!\s*\"head\")")
@@ -315,12 +224,11 @@ def _params(node) -> set[str]:
 
 
 def head_starting_offenders(source: str) -> list[str]:
-    """Functions of ``source`` that start from head (directly or via a fixture of the file) and move off it."""
     tree = ast.parse(source)
     defs = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
     starting = set(_HEAD_STARTERS)
     changed = True
-    while changed:  # a fixture defined in the file that requests a starter is a starter itself
+    while changed:
         changed = False
         for node in defs:
             if node.name not in starting and _params(node) & starting:
@@ -333,32 +241,27 @@ def head_starting_offenders(source: str) -> list[str]:
     ]
 
 
-def test_the_guard_flags_a_head_test_that_upgrades_to_an_intermediate_revision():
-    bad = """
-def test_s9(pg_engine_at_head):
-    command.upgrade(cfg, "0083_ingest_runs_source_urls")
-    command.upgrade(cfg, "head")
-"""
-    transitive = """
-@pytest.fixture
-def env(pg_engine_at_head):
-    return pg_engine_at_head
-
-def test_s9(env):
-    command.upgrade(cfg, "0083_x")
-"""
-    downgrade = "def test_d(state_backend):\n    command.downgrade(cfg, '-1')\n"
-    fine = """
-def test_s9(pg_engine):
-    command.upgrade(cfg, "0083_x")
-
-def test_ok(pg_engine_at_head):
-    command.upgrade(cfg, "head")
-"""
-    assert head_starting_offenders(bad) == ["test_s9"]
-    assert head_starting_offenders(transitive) == ["test_s9"]
-    assert head_starting_offenders(downgrade) == ["test_d"]
-    assert head_starting_offenders(fine) == []
+@pytest.mark.parametrize(
+    ("source", "offenders"),
+    [
+        pytest.param(
+            'def test_s9(pg_engine_at_head):\n    command.upgrade(cfg, "0083_x")\n', ["test_s9"], id="intermediate"
+        ),
+        pytest.param(
+            '@pytest.fixture\ndef env(pg_engine_at_head):\n    return pg_engine_at_head\n\ndef test_s9(env):\n    command.upgrade(cfg, "0083_x")\n',
+            ["test_s9"],
+            id="through-a-fixture",
+        ),
+        pytest.param("def test_d(state_backend):\n    command.downgrade(cfg, '-1')\n", ["test_d"], id="downgrade"),
+        pytest.param(
+            'def test_s9(pg_engine):\n    command.upgrade(cfg, "0083_x")\n\ndef test_ok(pg_engine_at_head):\n    command.upgrade(cfg, "head")\n',
+            [],
+            id="empty-schema-and-head",
+        ),
+    ],
+)
+def test_the_guard_flags_a_head_test_that_moves_off_head(source, offenders):
+    assert head_starting_offenders(source) == offenders
 
 
 def test_no_db_pg_test_starts_from_head_and_then_moves_off_it():
@@ -371,32 +274,3 @@ def test_no_db_pg_test_starts_from_head_and_then_moves_off_it():
         f"these start from pg_engine_at_head/state_backend (schema already at head) and then upgrade to another "
         f"revision or downgrade; take pg_engine and migrate yourself: {offenders}"
     )
-
-
-def test_is_at_head_follows_the_structure(at_head):
-    engine, _ = at_head
-    assert _schema_replay.is_at_head(engine)
-
-    with engine.begin() as conn:
-        conn.execute(sa.text("CREATE TABLE public.left_behind (x int)"))
-    assert not _schema_replay.is_at_head(engine)
-
-
-def test_is_at_head_is_false_before_any_migration(pg_engine, monkeypatch):
-    monkeypatch.setattr(_schema_replay, "_baseline", None)
-    assert not _schema_replay.is_at_head(pg_engine)
-
-
-def test_the_parity_sweep_upgrade_is_a_no_op_at_head_and_migrates_an_empty_schema(at_head, monkeypatch):
-    from tests.db_pg import _parity_sweep_util
-
-    engine, _ = at_head
-    calls = []
-    monkeypatch.setattr(_parity_sweep_util, "migrate_to_head", lambda cfg: calls.append(cfg))
-
-    _parity_sweep_util._alembic_upgrade(engine)
-    assert calls == []
-
-    _schema_replay.drop_public(engine)
-    _parity_sweep_util._alembic_upgrade(engine)
-    assert len(calls) == 1

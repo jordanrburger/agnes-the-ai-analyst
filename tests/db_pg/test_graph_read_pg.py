@@ -38,7 +38,7 @@ CORPUS_B = "col_b"
 
 @pytest.fixture
 def pg_env(tmp_path, monkeypatch, pg_engine_at_head):
-    """Postgres at alembic head wired as the active backend for the repo
+    """Alembic-upgraded Postgres wired as the active backend for the repo
     factory + ``app.auth.access``'s group/grant primitives (mirrors
     ``tests/db_pg/test_resolve_agent_authority_pg.py``)."""
     pg_engine = pg_engine_at_head

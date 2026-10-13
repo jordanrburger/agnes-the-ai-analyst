@@ -40,8 +40,6 @@ def _make_duckdb_repo(tmp_path):
 
 
 def _make_pg_repo(pg_engine_at_head, monkeypatch):
-    """A PG repo over ``pg_engine_at_head`` (the schema is already at head)."""
-
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 

@@ -6,17 +6,6 @@
 - A non-empty ``public``, or a dump that cannot be taken, runs alembic.
 - Tests of the migrations themselves call alembic directly (``test_schema_replay.py`` enforces it
   for every other file).
-
-``reset_to_head(engine)`` is the cheaper way to start the NEXT test from head: once a schema at head
-exists, keep it and put the data back to what the migrations left (empty tables plus their seed
-rows) instead of dropping ``public`` and replaying the dump.
-
-- ``_baseline`` is recorded by the first real migration of a process: a schema fingerprint, the table
-  list, the seed rows and the sequence positions.
-- A fingerprint that no longer matches (a test left DDL behind, dropped ``public``, or moved
-  ``alembic_version``) falls back to drop + ``migrate_to_head``, which is what every test did before.
-- A test that upgrades to an intermediate revision must not start from ``reset_to_head``; the
-  ``pg_engine_at_head`` guard in ``test_schema_replay.py`` enforces it.
 """
 
 from __future__ import annotations
@@ -33,19 +22,17 @@ logger = logging.getLogger(__name__)
 
 _state: dict[str, str | bool | None] = {"dump": None, "disabled": False}
 
-#: What ``reset_to_head`` restores: ``{"fingerprint", "tables", "seeds", "sequences"}``; ``None`` until
-#: the first migration of the process has been recorded.
 _baseline: dict | None = None
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-#: One md5 over everything a test could change in the ``public`` schema's structure. Names, not oids:
-#: oids differ between a real migration and a replay of its dump, structure does not.
 _FINGERPRINT_SQL = sa.text(
     """
     SELECT md5(concat_ws('#',
       (SELECT coalesce(string_agg(format('%s:%s', c.relname, c.relkind), ',' ORDER BY c.relname, c.relkind), '')
          FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace),
+      (SELECT coalesce(string_agg(format('%s:%s', c.relname, pg_get_viewdef(c.oid)), ',' ORDER BY c.relname), '')
+         FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('v', 'm')),
       (SELECT coalesce(string_agg(format('%s.%s:%s:%s:%s:%s', c.relname, a.attname, a.atttypid, a.atttypmod, a.attnotnull,
                                          coalesce(pg_get_expr(d.adbin, d.adrelid), '')),
                                   ',' ORDER BY c.relname, a.attnum), '')
@@ -129,8 +116,6 @@ def migrate_to_head(config) -> None:
             raw.commit()
         finally:
             raw.close()
-        # The replayed schema is head, but deparses CHECK predicates differently from the migrated one
-        # the baseline was taken from: compare future resets against this one.
         with engine.connect() as conn:
             _baseline["fingerprint"] = _fingerprint(conn)
     finally:
@@ -138,7 +123,6 @@ def migrate_to_head(config) -> None:
 
 
 def _record_dump(url) -> None:
-    """Keep a ``pg_dump`` of the schema just migrated; without ``pg_dump`` every upgrade runs alembic."""
     try:
         _state["dump"] = _take_dump(str(url))
     except (OSError, subprocess.CalledProcessError) as exc:
@@ -147,7 +131,6 @@ def _record_dump(url) -> None:
 
 
 def drop_public(engine: sa.Engine) -> None:
-    """Empty ``public``: what ``pg_engine`` hands a test, and what ``reset_to_head`` falls back to."""
     with engine.connect() as conn:
         conn.execute(sa.text("DROP SCHEMA IF EXISTS public CASCADE"))
         conn.execute(sa.text("CREATE SCHEMA public"))
@@ -156,7 +139,6 @@ def drop_public(engine: sa.Engine) -> None:
 
 
 def _fingerprint(conn: sa.Connection) -> str | None:
-    """Structure fingerprint of ``public``; ``None`` when it is empty or has no ``alembic_version``."""
     if conn.execute(sa.text("SELECT to_regclass('public.alembic_version')")).scalar() is None:
         return None
     return conn.execute(_FINGERPRINT_SQL).scalar()
@@ -174,7 +156,6 @@ def _user_tables(conn: sa.Connection) -> list[str]:
 
 
 def dirty_tables(conn: sa.Connection, tables: list[str]) -> list[str]:
-    """The ``tables`` that hold at least one row: one ``UNION ALL EXISTS`` statement, ~5 ms for the schema."""
     if not tables:
         return []
     probe = " UNION ALL ".join(f"SELECT '{name}' WHERE EXISTS (SELECT 1 FROM \"{name}\")" for name in tables)
@@ -182,7 +163,6 @@ def dirty_tables(conn: sa.Connection, tables: list[str]) -> list[str]:
 
 
 def truncate_dirty(conn: sa.Connection, tables: list[str], *, restart_identity: bool = False) -> list[str]:
-    """One ``TRUNCATE`` over the non-empty ``tables``; returns the names it emptied."""
     dirty = dirty_tables(conn, tables)
     if dirty:
         names = ", ".join(f'"{name}"' for name in dirty)
@@ -202,7 +182,6 @@ def _sequences(conn: sa.Connection) -> dict[str, int | None]:
 
 
 def _seed_order(conn: sa.Connection, seeded: list[str]) -> list[str]:
-    """``seeded`` with every table after the seeded tables it references (foreign keys)."""
     deps = {name: set() for name in seeded}
     for child, parent in conn.execute(
         sa.text(
@@ -216,7 +195,7 @@ def _seed_order(conn: sa.Connection, seeded: list[str]) -> list[str]:
     ordered: list[str] = []
     while deps:
         ready = sorted(name for name, needs in deps.items() if needs <= set(ordered))
-        if not ready:  # a cycle: insertion order cannot satisfy it, let the INSERT say so
+        if not ready:
             ready = sorted(deps)
         for name in ready:
             ordered.append(name)
@@ -225,7 +204,6 @@ def _seed_order(conn: sa.Connection, seeded: list[str]) -> list[str]:
 
 
 def _record_baseline(engine: sa.Engine) -> None:
-    """Remember the schema at head as it stands NOW: fingerprint, tables, seed rows, sequences."""
     global _baseline
     with engine.connect() as conn:
         tables = _user_tables(conn)
@@ -266,7 +244,7 @@ def _restore_data(conn: sa.Connection, baseline: dict) -> None:
     for sequence, last_value in baseline["sequences"].items():
         if current.get(sequence) == last_value:
             continue
-        if last_value is None:  # never called: back to "next value is start_value"
+        if last_value is None:
             conn.execute(
                 sa.text(
                     "SELECT setval(CAST(:s AS regclass), seqstart, false) FROM pg_sequence WHERE seqrelid = CAST(:s AS regclass)"
@@ -287,7 +265,6 @@ def _head_config(engine: sa.Engine):
 
 
 def is_at_head(engine: sa.Engine) -> bool:
-    """``public`` already has the structure ``reset_to_head`` would leave (false before the first migration)."""
     if _baseline is None:
         return False
     with engine.connect() as conn:
@@ -295,14 +272,6 @@ def is_at_head(engine: sa.Engine) -> bool:
 
 
 def reset_to_head(engine: sa.Engine) -> bool:
-    """Leave ``public`` at alembic head with the data the migrations seed; ``True`` when it was reused.
-
-    - Structure unchanged since the baseline: truncate the non-empty tables, re-insert the seeds and
-      put the sequences back. No DDL.
-    - Anything else (no baseline yet, ``public`` dropped, DDL a test left behind): drop ``public`` and
-      ``migrate_to_head``, then re-record the fingerprint, because a replayed dump deparses CHECK
-      predicates differently from the migration that produced the baseline.
-    """
     global _baseline
     if _baseline is not None:
         with engine.begin() as conn:
