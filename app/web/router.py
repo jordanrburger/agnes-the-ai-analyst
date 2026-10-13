@@ -8769,7 +8769,7 @@ async def admin_adoption_page(
 
 
 @router.get("/admin/adoption/users/{user_id}", response_class=HTMLResponse)
-async def admin_adoption_user_page(
+def admin_adoption_user_page(
     user_id: str,
     request: Request,
     user: dict = Depends(require_admin),
