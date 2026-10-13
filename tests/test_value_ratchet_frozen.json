@@ -552,7 +552,7 @@
     "tests/test_where_validator.py": 1
   },
   "no_assertion": {
-    "connectors/jira/tests/test_file_lock.py": 2,
+    "connectors/jira/tests/test_file_lock.py": 1,
     "connectors/jira/tests/test_organizations.py": 1,
     "connectors/jira/tests/test_parquet_lock.py": 1,
     "tests/artifacts/test_access_request_notify.py": 1,
@@ -592,7 +592,6 @@
     "tests/remote/codex/test_llm_tasks.py": 3,
     "tests/source_access/test_ducklake_file_catalog.py": 1,
     "tests/source_access/test_mode_write_gates.py": 7,
-    "tests/source_access/test_passthrough_other_paths.py": 1,
     "tests/source_access/test_view_as_passthrough.py": 1,
     "tests/test_access_policy_compile.py": 4,
     "tests/test_access_policy_keyed_pseudonym.py": 3,

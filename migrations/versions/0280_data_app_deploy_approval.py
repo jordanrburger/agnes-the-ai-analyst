@@ -4,8 +4,8 @@ Every deployment history row starts ``draft``; the owner or an admin
 explicitly promotes a succeeded one to ``final``. Rollback only offers
 ``final`` rows as targets.
 
-Revision ID: 0279_data_app_deploy_approval
-Revises: 0278_data_app_files_deployments
+Revision ID: 0280_data_app_deploy_approval
+Revises: 0279_data_app_files_deployments
 Create Date: 2026-10-13
 """
 
@@ -16,8 +16,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0279_data_app_deploy_approval"
-down_revision: str | None = "0278_data_app_files_deployments"
+revision: str = "0280_data_app_deploy_approval"
+down_revision: str | None = "0279_data_app_files_deployments"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

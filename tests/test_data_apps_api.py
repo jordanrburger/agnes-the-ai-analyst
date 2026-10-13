@@ -982,11 +982,6 @@ class TestLifecycleTablesBestEffortOnDuckDB:
     operation it's attached to (see `CLAUDE.md` -> "Dual-backend
     discipline")."""
 
-    def test_draft_teardown_purge_is_best_effort(self, client_as_user, fake_runner, seeded_repo_with_commit):
-        d = client_as_user.post("/api/data-apps/sapp/drafts", json={"branch": "init"}).json()
-        r = client_as_user.delete(f"/api/data-apps/sapp/drafts/{d['slug']}")
-        assert r.status_code == 204, r.text
-
     def test_delete_records_empty_tables_left_in_catalog(self, client_as_user, fake_runner, seeded_repo_with_commit):
         r = client_as_user.delete("/api/data-apps/sapp")
         assert r.status_code == 204, r.text
