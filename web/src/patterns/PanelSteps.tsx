@@ -39,6 +39,23 @@ export function PanelStepsIndicator({
   )
 }
 
+const NON_SUBMITTING_INPUTS = new Set([
+  'button',
+  'checkbox',
+  'color',
+  'file',
+  'hidden',
+  'image',
+  'radio',
+  'range',
+  'reset',
+  'submit',
+])
+
+function submitsOnEnter(target: EventTarget) {
+  return target instanceof HTMLInputElement && !NON_SUBMITTING_INPUTS.has(target.type)
+}
+
 export interface PanelStep {
   label: string
   body: ReactNode
@@ -119,7 +136,7 @@ export function PanelSteps({
         noValidate
         className="tw:contents"
         onKeyDown={(event) => {
-          if (last && event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+          if (last && event.key === 'Enter' && submitsOnEnter(event.target)) {
             event.preventDefault()
           }
         }}
