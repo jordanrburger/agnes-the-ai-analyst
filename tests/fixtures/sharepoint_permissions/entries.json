@@ -1,0 +1,385 @@
+{
+ "e00": {
+  "grantedTo": {
+   "user": {
+    "displayName": "Name 1"
+   }
+  },
+  "grantedToV2": {
+   "sharePointGroup": {
+    "id": "perm-2",
+    "principalId": "3",
+    "title": "Name 1"
+   },
+   "siteGroup": {
+    "displayName": "Name 1",
+    "id": "3",
+    "loginName": "Name 1"
+   }
+  },
+  "id": "perm-1",
+  "roles": [
+   "owner"
+  ]
+ },
+ "e01": {
+  "grantedTo": {
+   "user": {
+    "displayName": "Name 2"
+   }
+  },
+  "grantedToV2": {
+   "sharePointGroup": {
+    "id": "perm-4",
+    "principalId": "4",
+    "title": "Name 2"
+   },
+   "siteGroup": {
+    "displayName": "Name 2",
+    "id": "4",
+    "loginName": "Name 2"
+   }
+  },
+  "id": "perm-3",
+  "roles": [
+   "read"
+  ]
+ },
+ "e02": {
+  "grantedTo": {
+   "user": {
+    "displayName": "Name 3"
+   }
+  },
+  "grantedToV2": {
+   "sharePointGroup": {
+    "id": "perm-6",
+    "principalId": "5",
+    "title": "Name 3"
+   },
+   "siteGroup": {
+    "displayName": "Name 3",
+    "id": "5",
+    "loginName": "Name 3"
+   }
+  },
+  "id": "perm-5",
+  "roles": [
+   "write"
+  ]
+ },
+ "e03": {
+  "grantedTo": {
+   "user": {
+    "displayName": "Name 4",
+    "id": "00000000-0000-0000-0000-000000000001"
+   }
+  },
+  "grantedToV2": {
+   "siteUser": {
+    "displayName": "Name 4",
+    "id": "12",
+    "loginName": "i:0#.f|membership|user5@example.invalid"
+   },
+   "user": {
+    "@odata.type": "#microsoft.graph.sharePointIdentity",
+    "displayName": "Name 4",
+    "id": "00000000-0000-0000-0000-000000000001"
+   }
+  },
+  "id": "perm-7",
+  "roles": [
+   "write"
+  ]
+ },
+ "e04": {
+  "grantedTo": {
+   "user": {
+    "displayName": "Name 6",
+    "email": "user7@example.invalid",
+    "id": "00000000-0000-0000-0000-000000000002"
+   }
+  },
+  "grantedToV2": {
+   "siteUser": {
+    "displayName": "Name 6",
+    "email": "user7@example.invalid",
+    "id": "6",
+    "loginName": "i:0#.f|membership|user8@example.invalid"
+   },
+   "user": {
+    "@odata.type": "#microsoft.graph.sharePointIdentity",
+    "displayName": "Name 6",
+    "email": "user7@example.invalid",
+    "id": "00000000-0000-0000-0000-000000000002"
+   }
+  },
+  "id": "perm-8",
+  "roles": [
+   "owner"
+  ]
+ },
+ "e05": {
+  "grantedTo": {
+   "application": {
+    "id": "00000000-0000-0000-0000-000000000003"
+   }
+  },
+  "grantedToV2": {
+   "application": {
+    "id": "00000000-0000-0000-0000-000000000003"
+   }
+  },
+  "id": "perm-9",
+  "roles": [
+   "read"
+  ]
+ },
+ "e06": {
+  "grantedToIdentities": [],
+  "grantedToIdentitiesV2": [],
+  "hasPassword": false,
+  "id": "00000000-0000-0000-0000-000000000004",
+  "link": {
+   "preventsDownload": false,
+   "scope": "organization",
+   "type": "view"
+  },
+  "roles": [
+   "read"
+  ]
+ },
+ "e07": {
+  "grantedTo": {
+   "user": {
+    "displayName": "Name 1"
+   }
+  },
+  "grantedToV2": {
+   "sharePointGroup": {
+    "id": "perm-2",
+    "principalId": "3",
+    "title": "Name 1"
+   },
+   "siteGroup": {
+    "displayName": "Name 1",
+    "id": "3",
+    "loginName": "Name 1"
+   }
+  },
+  "id": "perm-1",
+  "inheritedFrom": {},
+  "roles": [
+   "owner"
+  ]
+ },
+ "e08": {
+  "grantedTo": {
+   "user": {
+    "displayName": "Name 2"
+   }
+  },
+  "grantedToV2": {
+   "sharePointGroup": {
+    "id": "perm-4",
+    "principalId": "4",
+    "title": "Name 2"
+   },
+   "siteGroup": {
+    "displayName": "Name 2",
+    "id": "4",
+    "loginName": "Name 2"
+   }
+  },
+  "id": "perm-3",
+  "inheritedFrom": {},
+  "roles": [
+   "read"
+  ]
+ },
+ "e09": {
+  "grantedTo": {
+   "user": {
+    "displayName": "Name 3"
+   }
+  },
+  "grantedToV2": {
+   "sharePointGroup": {
+    "id": "perm-6",
+    "principalId": "5",
+    "title": "Name 3"
+   },
+   "siteGroup": {
+    "displayName": "Name 3",
+    "id": "5",
+    "loginName": "Name 3"
+   }
+  },
+  "id": "perm-5",
+  "inheritedFrom": {},
+  "roles": [
+   "write"
+  ]
+ },
+ "e10": {
+  "grantedTo": {
+   "user": {
+    "displayName": "Name 6",
+    "email": "user7@example.invalid",
+    "id": "00000000-0000-0000-0000-000000000002"
+   }
+  },
+  "grantedToV2": {
+   "siteUser": {
+    "displayName": "Name 6",
+    "email": "user7@example.invalid",
+    "id": "6",
+    "loginName": "i:0#.f|membership|user8@example.invalid"
+   },
+   "user": {
+    "@odata.type": "#microsoft.graph.sharePointIdentity",
+    "displayName": "Name 6",
+    "email": "user7@example.invalid",
+    "id": "00000000-0000-0000-0000-000000000002"
+   }
+  },
+  "id": "perm-8",
+  "inheritedFrom": {},
+  "roles": [
+   "owner"
+  ]
+ },
+ "e11": {
+  "grantedToIdentities": [
+   {
+    "user": {
+     "displayName": "Name 9",
+     "id": "00000000-0000-0000-0000-000000000006"
+    }
+   }
+  ],
+  "grantedToIdentitiesV2": [
+   {
+    "siteUser": {
+     "displayName": "Name 9",
+     "id": "87",
+     "loginName": "i:0#.f|membership|user10@example.invalid"
+    },
+    "user": {
+     "@odata.type": "#microsoft.graph.sharePointIdentity",
+     "displayName": "Name 9",
+     "id": "00000000-0000-0000-0000-000000000006"
+    }
+   }
+  ],
+  "hasPassword": false,
+  "id": "00000000-0000-0000-0000-000000000005",
+  "link": {
+   "preventsDownload": false,
+   "scope": "organization",
+   "type": "view"
+  },
+  "roles": [
+   "read"
+  ]
+ },
+ "e12": {
+  "grantedToIdentities": [],
+  "grantedToIdentitiesV2": [],
+  "hasPassword": false,
+  "id": "00000000-0000-0000-0000-000000000007",
+  "link": {
+   "preventsDownload": false,
+   "scope": "organization",
+   "type": "edit"
+  },
+  "roles": [
+   "write"
+  ]
+ },
+ "e13": {
+  "grantedToIdentities": [
+   {
+    "user": {
+     "displayName": "Name 4",
+     "id": "00000000-0000-0000-0000-000000000001"
+    }
+   }
+  ],
+  "grantedToIdentitiesV2": [
+   {
+    "siteUser": {
+     "displayName": "Name 4",
+     "id": "12",
+     "loginName": "i:0#.f|membership|user5@example.invalid"
+    },
+    "user": {
+     "@odata.type": "#microsoft.graph.sharePointIdentity",
+     "displayName": "Name 4",
+     "id": "00000000-0000-0000-0000-000000000001"
+    }
+   }
+  ],
+  "hasPassword": false,
+  "id": "00000000-0000-0000-0000-000000000008",
+  "link": {
+   "preventsDownload": false,
+   "scope": "users",
+   "type": "view"
+  },
+  "roles": [
+   "read"
+  ]
+ },
+ "e14": {
+  "grantedTo": {
+   "user": {
+    "displayName": "Name 11",
+    "id": "00000000-0000-0000-0000-000000000009"
+   }
+  },
+  "grantedToV2": {
+   "group": {
+    "@odata.type": "#microsoft.graph.sharePointIdentity",
+    "displayName": "Name 11",
+    "id": "00000000-0000-0000-0000-000000000009"
+   },
+   "siteUser": {
+    "displayName": "Name 11",
+    "id": "178",
+    "loginName": "c:0t.c|tenant|00000000-0000-0000-0000-000000000009"
+   }
+  },
+  "id": "perm-10",
+  "roles": [
+   "read"
+  ]
+ },
+ "e15": {
+  "grantedTo": {
+   "user": {
+    "displayName": "Name 12",
+    "email": "user13@example.invalid",
+    "id": "00000000-0000-0000-0000-000000000010"
+   }
+  },
+  "grantedToV2": {
+   "siteUser": {
+    "displayName": "Name 12",
+    "email": "user13@example.invalid",
+    "id": "408",
+    "loginName": "i:0#.f|membership|user14@example.invalid"
+   },
+   "user": {
+    "@odata.type": "#microsoft.graph.sharePointIdentity",
+    "displayName": "Name 12",
+    "email": "user13@example.invalid",
+    "id": "00000000-0000-0000-0000-000000000010"
+   }
+  },
+  "id": "perm-11",
+  "roles": [
+   "read"
+  ]
+ }
+}

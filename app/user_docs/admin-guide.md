@@ -442,6 +442,97 @@ instance that does not run on Postgres. Switching back to `collection` is
 never refused, and saving other settings while `document` is already on is
 never refused.
 
+## SharePoint document permissions
+
+This applies only when you have connected SharePoint. To decide per document
+who may read it, {{ brand }} reads the permissions of every SharePoint
+document it holds and the group memberships of everyone who signs in with
+Microsoft. In this release it only reads and shows them: nobody's access
+changes, in either read model.
+
+**What the app needs from Microsoft.** The SharePoint connection's app
+registration needs read-only consent: Microsoft Graph `Sites.Selected` and
+SharePoint `Sites.Selected`, both with the site role `read` on every
+connected site (one grant serves both), plus Microsoft Graph
+`User.Read.All`. The connection must use a certificate: SharePoint does not
+accept a client secret for these reads. `agnes admin sharepoint access
+consent-check <connection-id>` tests each of these and shows which one
+answers; once the panel below is shown, *Check consent* on the connection's
+card does the same.
+
+**Permission walk.** `agnes admin sharepoint access walk <connection-id>`
+starts a **Permission Walk** of every SharePoint library the connection's
+scopes cover; once the panel below is shown, *Read permissions now* on the
+connection's card does the same. It lists the library once, finds every folder and file with its own
+permissions, reads who may open each of them (each such list is an **ACL
+Set**) and links every document {{ brand }} holds to the ACL Set that applies
+to it (an **ACL Binding**). A large library takes about as long as listing it
+in Microsoft Graph, for example 45 minutes for a million items. Walks run one
+at a time, and nothing is walked until you start it. A walk works in short
+steps of under a minute and keeps its progress, so other background jobs
+run between the steps, and a walk interrupted by a restart continues where
+it stopped.
+
+**Membership snapshots.** After the first walk, {{ brand }} keeps a
+**Membership Snapshot** of every person who has signed in with their
+Microsoft account through the SSO sign-in: their Entra groups, the Microsoft
+365 groups they own, whether their account is enabled, and the members of
+each SharePoint site group. A new person gets a snapshot within about 15
+minutes of their first sign-in, and each snapshot is renewed every
+`sharepoint.access.refresh_interval_hours`. If a refresh fails, the last
+complete snapshot is kept and the failure is shown.
+
+**When the panel appears.** The *Document permissions* panel and its two
+buttons are on a SharePoint connection's card in
+[Data sources](/admin/data-sources) only once a walk of the connection has
+started (it is running or has finished) or the `document` read model is on. Until
+then the card looks as before; start the first walk from the CLI as above.
+`agnes admin sharepoint access status <connection-id>` shows the same
+figures as the panel.
+
+**What the panel shows.** *Document permissions* on the connection's card
+lists, per library, the last walk and how long it took, the ACL Sets that
+were read and any whose read failed, and how many documents are linked.
+It also counts:
+
+- **Ignored permission entries**: entries that give nobody access in
+  {{ brand }}, because {{ brand }} cannot tell who they mean (a SharePoint group
+  whose members only its members may see, an unknown kind of entry, or a
+  permission level that does not allow opening the document). The other
+  entries of the same document still count. Each one is written to the log
+  with the site, library, item and permission ids; a person's login is
+  masked there (`i:0#.f|membership|j***@example.com`), and the full value is
+  kept with the entry.
+- **Redeemed organization links**: files and folders in SharePoint whose
+  organization-wide link someone has opened, the {{ brand }} documents those
+  links cover (a link on a folder covers the documents that inherit its
+  permissions), and how many people opened them. SharePoint keeps such people
+  as readers, but its search does not show them the document, and neither
+  does {{ brand }}. To give them access in {{ brand }}, share the document
+  with them directly in SharePoint.
+- **Custom permission levels without "Open Items"**, per site.
+- **SharePoint documents with no binding**, among them documents that have
+  no SharePoint source id, which a walk cannot find. They stay hidden once
+  the `document` read model is on.
+
+**Settings** (under Privacy in [Server config](/admin/server-config)):
+`sharepoint.access.rate_limit_ru_per_minute` (default 1,000) caps how much
+of the tenant's Microsoft Graph budget {{ brand }} uses per minute, and is
+lowered automatically for a while after Microsoft answers "too many
+requests" — across every process only when the instance runs Redis
+coordination, otherwise per process; `refresh_interval_hours` (default 2)
+is how often a snapshot is renewed; `max_age_hours` (default 24) is how old
+permission data may be before it counts as stale.
+
+**Relinking a Microsoft identity.** A person's account is linked to one
+Microsoft identity at their first SSO sign-in. A sign-in to the same account
+from another Entra tenant is refused with `sso_identity_conflict`, and so is
+a sign-in from another person whose e-mail address was reused. When the
+change is intended, run `agnes admin relink-identity <email>`: it removes the
+link and the person's membership snapshot, and their next sign-in links the
+new identity. If you move the instance's SSO sign-in to another Entra
+tenant, every person who signed in before is refused until you relink them.
+
 ## Coding-agent session telemetry
 
 {{ brand }} can receive coding-agent sessions (Claude Code, Codex) over

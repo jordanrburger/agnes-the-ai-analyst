@@ -131,6 +131,168 @@
         "title": "AccessCallResponse",
         "type": "object"
       },
+      "AccessDriveStatus": {
+        "properties": {
+          "acl_sets": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Acl Sets",
+            "type": "object"
+          },
+          "binding_version": {
+            "title": "Binding Version",
+            "type": "integer"
+          },
+          "bindings": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Bindings",
+            "type": "object"
+          },
+          "delta_status": {
+            "title": "Delta Status",
+            "type": "string"
+          },
+          "delta_synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delta Synced At"
+          },
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "fresh": {
+            "title": "Fresh",
+            "type": "boolean"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "walk_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Walk Error"
+          },
+          "walk_finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Walk Finished At"
+          },
+          "walk_started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Walk Started At"
+          },
+          "walk_stats": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Walk Stats"
+          },
+          "web_url": {
+            "title": "Web Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "drive_id",
+          "site_id",
+          "web_url",
+          "delta_status",
+          "delta_synced_at",
+          "walk_started_at",
+          "walk_finished_at",
+          "walk_error",
+          "walk_stats",
+          "binding_version",
+          "fresh",
+          "acl_sets",
+          "bindings"
+        ],
+        "title": "AccessDriveStatus",
+        "type": "object"
+      },
+      "AccessEntryCounts": {
+        "properties": {
+          "hidden_membership_entries": {
+            "title": "Hidden Membership Entries",
+            "type": "integer"
+          },
+          "ignored_entries": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "title": "Ignored Entries",
+            "type": "object"
+          },
+          "ignored_total": {
+            "title": "Ignored Total",
+            "type": "integer"
+          },
+          "redeemed_link_files": {
+            "title": "Redeemed Link Files",
+            "type": "integer"
+          },
+          "redeemed_link_items": {
+            "title": "Redeemed Link Items",
+            "type": "integer"
+          },
+          "redeemed_link_redeemers": {
+            "title": "Redeemed Link Redeemers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ignored_entries",
+          "hidden_membership_entries",
+          "ignored_total",
+          "redeemed_link_items",
+          "redeemed_link_files",
+          "redeemed_link_redeemers"
+        ],
+        "title": "AccessEntryCounts",
+        "type": "object"
+      },
       "AccessGenerationView": {
         "properties": {
           "activated_at": {
@@ -281,6 +443,34 @@
           "accesses"
         ],
         "title": "AccessList",
+        "type": "object"
+      },
+      "AccessReadiness": {
+        "properties": {
+          "drives_fresh": {
+            "title": "Drives Fresh",
+            "type": "boolean"
+          },
+          "drives_walked": {
+            "title": "Drives Walked",
+            "type": "boolean"
+          },
+          "origin_classification_pending": {
+            "title": "Origin Classification Pending",
+            "type": "integer"
+          },
+          "unbound_sharepoint_files": {
+            "title": "Unbound Sharepoint Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "origin_classification_pending",
+          "drives_walked",
+          "drives_fresh",
+          "unbound_sharepoint_files"
+        ],
+        "title": "AccessReadiness",
         "type": "object"
       },
       "AccessRequestCreate": {
@@ -616,6 +806,69 @@
         "title": "AccessSharing",
         "type": "object"
       },
+      "AccessSitePolicy": {
+        "properties": {
+          "fetched_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At"
+          },
+          "levels_without_open_items": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Levels Without Open Items"
+          },
+          "role_definitions_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Definitions Status"
+          },
+          "site_id": {
+            "title": "Site Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "web_url": {
+            "title": "Web Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site_id",
+          "web_url",
+          "status",
+          "fetched_at",
+          "role_definitions_status",
+          "levels_without_open_items"
+        ],
+        "title": "AccessSitePolicy",
+        "type": "object"
+      },
       "AccessTestCallBody": {
         "properties": {
           "arguments": {
@@ -650,6 +903,24 @@
           "text"
         ],
         "title": "AccessToolResult",
+        "type": "object"
+      },
+      "AccessUnboundFiles": {
+        "properties": {
+          "unanchored": {
+            "title": "Unanchored",
+            "type": "integer"
+          },
+          "unbound": {
+            "title": "Unbound",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unbound",
+          "unanchored"
+        ],
+        "title": "AccessUnboundFiles",
         "type": "object"
       },
       "AccessUsageList": {
@@ -17837,6 +18108,68 @@
         "title": "ConfirmScopeBody",
         "type": "object"
       },
+      "ConnectionAccessStatus": {
+        "properties": {
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "drives": {
+            "items": {
+              "$ref": "#/components/schemas/AccessDriveStatus"
+            },
+            "title": "Drives",
+            "type": "array"
+          },
+          "entries": {
+            "$ref": "#/components/schemas/AccessEntryCounts"
+          },
+          "max_age_hours": {
+            "title": "Max Age Hours",
+            "type": "integer"
+          },
+          "membership_snapshots": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Membership Snapshots",
+            "type": "object"
+          },
+          "readiness": {
+            "$ref": "#/components/schemas/AccessReadiness"
+          },
+          "site_groups": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Site Groups",
+            "type": "object"
+          },
+          "sites": {
+            "items": {
+              "$ref": "#/components/schemas/AccessSitePolicy"
+            },
+            "title": "Sites",
+            "type": "array"
+          },
+          "unbound_sharepoint_files": {
+            "$ref": "#/components/schemas/AccessUnboundFiles"
+          }
+        },
+        "required": [
+          "connection_id",
+          "max_age_hours",
+          "drives",
+          "entries",
+          "site_groups",
+          "sites",
+          "membership_snapshots",
+          "unbound_sharepoint_files",
+          "readiness"
+        ],
+        "title": "ConnectionAccessStatus",
+        "type": "object"
+      },
       "ConnectionIssueOut": {
         "description": "A per-user connection a schedule's agent reaches that would not pass\n`enforce_per_user_credential` right now, and the card that fixes it.",
         "properties": {
@@ -18118,6 +18451,81 @@
           }
         },
         "title": "ConnectorsParamsResponse",
+        "type": "object"
+      },
+      "ConsentCheckReport": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ConsentCheckResult"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "drive_id",
+          "checks"
+        ],
+        "title": "ConsentCheckReport",
+        "type": "object"
+      },
+      "ConsentCheckResult": {
+        "properties": {
+          "check": {
+            "title": "Check",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "check",
+          "ok",
+          "status",
+          "detail"
+        ],
+        "title": "ConsentCheckResult",
         "type": "object"
       },
       "ConsolidateCollectionsBody": {
@@ -29034,6 +29442,29 @@
         "title": "IdentityCounts",
         "type": "object"
       },
+      "IdentityRelinkResponse": {
+        "properties": {
+          "identity_removed": {
+            "title": "Identity Removed",
+            "type": "boolean"
+          },
+          "snapshot_dropped": {
+            "title": "Snapshot Dropped",
+            "type": "boolean"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "identity_removed",
+          "snapshot_dropped"
+        ],
+        "title": "IdentityRelinkResponse",
+        "type": "object"
+      },
       "ImpactComparisonOut": {
         "properties": {
           "basis": {
@@ -35754,6 +36185,31 @@
           "source"
         ],
         "title": "MemberResponse",
+        "type": "object"
+      },
+      "MembershipRefreshStarted": {
+        "properties": {
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          }
+        },
+        "required": [
+          "job_id",
+          "deduped"
+        ],
+        "title": "MembershipRefreshStarted",
         "type": "object"
       },
       "MemoryActionRequest": {
@@ -42674,6 +43130,53 @@
           "user_id"
         ],
         "title": "PerUserSecretCoverage",
+        "type": "object"
+      },
+      "PermissionWalkJob": {
+        "properties": {
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "drive_id",
+          "job_id",
+          "deduped"
+        ],
+        "title": "PermissionWalkJob",
+        "type": "object"
+      },
+      "PermissionWalkStarted": {
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/PermissionWalkJob"
+            },
+            "title": "Jobs",
+            "type": "array"
+          },
+          "sites_without_drives": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sites Without Drives",
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs",
+          "sites_without_drives"
+        ],
+        "title": "PermissionWalkStarted",
         "type": "object"
       },
       "PersonRef": {
@@ -92404,6 +92907,266 @@
         ]
       }
     },
+    "/api/admin/sharepoint/connections/{connection_id}/access": {
+      "get": {
+        "description": "Document-permission status of one SharePoint connection: per drive the permission walk, ACL Sets\nby status, file bindings, ignored permission entries, redeemed organization links, site groups,\nmembership snapshots, and readiness for the `document` read model.",
+        "operationId": "connection_access_status_api_admin_sharepoint_connections__connection_id__access_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionAccessStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connection Access Status",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/access/consent-check": {
+      "post": {
+        "description": "Live, read-only probes of the permissions the document model needs: Graph content read and\n`/permissions` on one drive, Graph directory read of one linked user, and SharePoint REST site groups.\nNothing is stored.",
+        "operationId": "check_consent_api_admin_sharepoint_connections__connection_id__access_consent_check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentCheckReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Consent",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": {
+      "post": {
+        "description": "Refresh the connection's site-group snapshots and every due user's membership snapshot now,\nonce, without waiting for the next run of the refresh chain.",
+        "operationId": "refresh_memberships_now_api_admin_sharepoint_connections__connection_id__access_membership_refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipRefreshStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Memberships Now",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/access/walk": {
+      "post": {
+        "description": "Start a permission walk of every drive the connection's scopes cover (one `sp-acl-walk` job per\ndrive). Walks run one at a time; a drive already queued or walking is reported as deduped.",
+        "operationId": "start_permission_walk_api_admin_sharepoint_connections__connection_id__access_walk_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionWalkStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Permission Walk",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/sharepoint/connections/{connection_id}/acl-site-group-map": {
       "patch": {
         "description": "Replace this connection's whole SharePoint site-group -> Agnes-group\nmapping (2026-09 fix \u2014 see\n``connectors.sharepoint.acl_sync.classify_permissions``'\n``site_group_map`` parameter).\n\nSharePoint site groups (Owners/Members/Visitors, or a custom one) are\nNOT enumerable through the app-only Graph surface this connector uses,\nso ACL mirroring cannot resolve them to Agnes accounts the way it\nresolves a direct user or an Entra security group \u2014 they classify\n``unhonored:site_group`` and grant nobody UNLESS an admin explicitly\nmaps the site group's exact ``displayName`` to one or more EXISTING\nAgnes groups here. A mapped site group's OWN membership is never read\nfrom Graph \u2014 every principal already in ``mapping``'s Agnes group(s) is\ngranted directly, same as any other ordinary grant; keeping that\ngroup's membership in sync with the real SharePoint site group stays\nthe admin's job (an Entra-security-group site membership is the\nhonored-without-mapping path, above).\n\nEvery group id in ``mapping`` must already exist (``400\ninvalid_group_id``, naming the unknown ids). Wholesale replace, not a\nmerge \u2014 pass the complete map every time; an admin removing the last\nmapping for a site group passes ``{}`` for that key or omits it\nentirely (both mean \"unmapped\").",
@@ -135523,6 +136286,71 @@
           }
         },
         "summary": "Deactivate User",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/users/{user_id}/identity-relink": {
+      "post": {
+        "description": "Remove the user's linked SSO identity and their SharePoint membership snapshot.\n\nThe next SSO sign-in links the identity it asserts. Use it after the SSO tenant changed or\nwhen a sign-in is refused with `sso_identity_conflict`.",
+        "operationId": "relink_user_identity_api_users__user_id__identity_relink_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityRelinkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Relink User Identity",
         "tags": [
           "users"
         ]

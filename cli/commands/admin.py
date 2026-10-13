@@ -1467,6 +1467,21 @@ def activate(user_ref: str = typer.Argument(..., help="User id or email")):
     _print_user_result(resp, f"Activated {user_ref}")
 
 
+@admin_app.command("relink-identity")
+def relink_identity(user_ref: str = typer.Argument(..., help="User id or email")):
+    """Remove a user's linked SSO identity and SharePoint membership snapshot; the next sign-in relinks."""
+    uid = _resolve_user_id(user_ref)
+    resp = api_post(f"/api/users/{uid}/identity-relink")
+    if resp.status_code != 200:
+        typer.echo(f"Error {resp.status_code}: {resp.text}", err=True)
+        raise typer.Exit(1)
+    body = resp.json()
+    typer.echo(
+        f"Relinked {user_ref}: identity removed={body['identity_removed']}, "
+        f"membership snapshot dropped={body['snapshot_dropped']}"
+    )
+
+
 @admin_app.command("set-name")
 def set_name(
     user_ref: str = typer.Argument(..., help="User id or email"),

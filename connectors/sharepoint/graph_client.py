@@ -49,6 +49,7 @@ from connectors.sharepoint.drive_paths import (
 logger = logging.getLogger(__name__)
 
 GRAPH_BASE = "https://graph.microsoft.com/v1.0"
+GRAPH_SCOPE = "https://graph.microsoft.com/.default"
 LOGIN_BASE = "https://login.microsoftonline.com"
 
 _TOKEN_TIMEOUT_S = 15.0
@@ -256,7 +257,9 @@ def certificate_metadata(private_key_pem: str) -> Dict[str, Any]:
     }
 
 
-async def get_app_token(tenant_id: str, client_id: str, private_key_pem: str, *, client_secret: str = "") -> str:
+async def get_app_token(
+    tenant_id: str, client_id: str, private_key_pem: str, *, client_secret: str = "", scope: str = GRAPH_SCOPE
+) -> str:
     """Fetch an app-only Graph access token — the certificate-credential
     flow by default, or Entra's plain client-secret flow when
     ``client_secret`` is provided (``auth_method="client_secret"``
@@ -267,7 +270,7 @@ async def get_app_token(tenant_id: str, client_id: str, private_key_pem: str, *,
     if client_secret:
         data = {
             "client_id": client_id,
-            "scope": "https://graph.microsoft.com/.default",
+            "scope": scope,
             "client_secret": client_secret,
             "grant_type": "client_credentials",
         }
@@ -275,7 +278,7 @@ async def get_app_token(tenant_id: str, client_id: str, private_key_pem: str, *,
         assertion = await asyncio.to_thread(build_client_assertion, tenant_id, client_id, private_key_pem)
         data = {
             "client_id": client_id,
-            "scope": "https://graph.microsoft.com/.default",
+            "scope": scope,
             "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
             "client_assertion": assertion,
             "grant_type": "client_credentials",
