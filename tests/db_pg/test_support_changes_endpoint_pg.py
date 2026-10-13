@@ -25,6 +25,8 @@ Four properties under test that are not obvious from the handler:
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 pytestmark = pytest.mark.pg_only
@@ -69,6 +71,12 @@ def _push(client, changes: list[dict], *, token: str | None = SECRET, version: i
     body: dict = {"contract_version": version, "changes": changes}
     headers = _auth(token) if token is not None else {}
     return client.post("/api/support/changes", json=body, headers=headers)
+
+
+def _push_raw(client, content: bytes):
+    return client.post(
+        "/api/support/changes", content=content, headers={**_auth(SECRET), "Content-Type": "application/json"}
+    )
 
 
 def _pg_only(state_backend):
@@ -175,9 +183,7 @@ class TestValidation:
 
     def test_a_body_that_is_not_json_is_refused(self, state_backend, seeded_app_both):
         _pg_only(state_backend)
-        r = seeded_app_both["client"].post(
-            "/api/support/changes", content=b"{not json", headers={**_auth(SECRET), "Content-Type": "application/json"}
-        )
+        r = _push_raw(seeded_app_both["client"], b"{not json")
         assert r.status_code == 400 and r.json()["error"] == "invalid_payload"
 
     @pytest.mark.parametrize(
@@ -410,31 +416,33 @@ class TestApplying:
 class TestFieldBounds:
     """Devin review on #2611 — the 5 MiB body cap bounds the request, not a field."""
 
-    def test_a_comment_body_over_the_local_cap_is_refused(self, state_backend, seeded_app_both):
-        """8000 is what `CommentCreate` allows a person to write.
-
-        Both land in the same column and render on the same surfaces, so a
-        synced thread must not be able to hold something no reporter could
-        have typed. Without this one 500,000-character comment rode the
-        request cap straight into the database.
-        """
+    @pytest.mark.parametrize(
+        "body",
+        [pytest.param("x" * 65_537, id="over-the-cap"), pytest.param("cut \ud83d", id="cut-mid-character")],
+    )
+    def test_an_invalid_comment_body_is_refused_whole(self, state_backend, seeded_app_both, body):
         _pg_only(state_backend)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
         row = _file_report(c, tok)
-        huge = {"id": "1", "body": "x" * 8001, "author_kind": "admin", "created_at": T0}
+        change = _change(row["id"], comments=[{"id": "1", "body": body, "author_kind": "admin", "created_at": T0}])
 
-        r = _push(c, [_change(row["id"], comments=[huge])])
+        r = _push_raw(c, json.dumps({"contract_version": 1, "changes": [change]}).encode())
 
         assert r.status_code == 400 and r.json()["error"] == "invalid_payload"
         assert c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["comments"] == []
 
-    def test_a_comment_body_at_the_cap_is_accepted(self, state_backend, seeded_app_both):
+    @pytest.mark.parametrize("length", [pytest.param(8_857, id="the-refused-production-reply"), 65_536])
+    def test_a_comment_body_past_the_reply_box_up_to_the_cap_is_stored_whole(
+        self, state_backend, seeded_app_both, length
+    ):
         _pg_only(state_backend)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
         row = _file_report(c, tok)
-        at_cap = {"id": "1", "body": "x" * 8000, "author_kind": "admin", "created_at": T0}
+        body = "x" * length
+        long = {"id": "1", "body": body, "author_kind": "admin", "created_at": T0}
 
-        assert _push(c, [_change(row["id"], comments=[at_cap])]).status_code == 200
+        assert _push(c, [_change(row["id"], comments=[long])]).status_code == 200
+        assert [m["body"] for m in c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["comments"]] == [body]
 
     @pytest.mark.parametrize(
         "over",
@@ -523,11 +531,7 @@ class TestErrorEnvelopeIsConsistent:
         c = seeded_app_both["client"]
         oversized = b'{"contract_version": 1, "changes": [' + b"x" * (5 * 1024 * 1024) + b"]}"
 
-        r = c.post(
-            "/api/support/changes",
-            content=oversized,
-            headers={**_auth(SECRET), "Content-Type": "application/json"},
-        )
+        r = _push_raw(c, oversized)
 
         assert r.status_code == 413
         body = r.json()

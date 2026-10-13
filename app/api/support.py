@@ -110,21 +110,9 @@ router = APIRouter(tags=["support"])
 #: applied under its old meaning, silently.
 CONTRACT_VERSION = 1
 
-#: A snapshot carries every public comment on a report, each capped at 8000
-#: chars by the local comment API. This is a hard ceiling against a hostile or
-#: misbehaving caller, not a working-set estimate. Enforced by STREAMING the
-#: body, so an oversized one is never buffered whole first — same discipline
-#: as ``app/api/sharepoint_webhooks.py``.
 _MAX_BODY_BYTES = 5 * 1024 * 1024
 
-#: Per-field caps. `_MAX_COMMENT_BODY` deliberately equals the 8000 that
-#: `CommentCreate` (`app/api/issues.py`) imposes on a locally written
-#: comment: the two land in the same column and are rendered by the same
-#: surfaces, so a synced thread must not be able to hold something a
-#: reporter could never have typed. The other two are generous bounds on
-#: values nothing parses — an identifier and a human-facing label — sized
-#: to refuse abuse rather than to constrain a real tracker.
-_MAX_COMMENT_BODY = 8000
+_MAX_COMMENT_BODY = 65_536
 _MAX_ID = 128
 _MAX_NAME = 300
 
@@ -243,11 +231,7 @@ def _text(value: Any, field: str, *, required: bool = True, max_length: int) -> 
 
     ``max_length`` is mandatory rather than defaulted: every string on this
     payload is stored in a column a local caller reaches through a capped
-    API, and a cap that is easy to forget is one that gets forgotten. The
-    5 MiB body limit bounds the request, not the field — without this one
-    comment could arrive hundreds of times longer than
-    ``CommentCreate`` (``app/api/issues.py``) permits anyone to write, and
-    be stored and served back on every issue-detail surface.
+    API, and a cap that is easy to forget is one that gets forgotten.
     """
     if value is None and not required:
         return None
@@ -268,6 +252,10 @@ def _text(value: Any, field: str, *, required: bool = True, max_length: int) -> 
         return None
     if len(value) > max_length:
         raise _Invalid(f"{field} must be at most {max_length} characters")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise _Invalid(f"{field} must be valid UTF-8 text") from None
     return value
 
 
