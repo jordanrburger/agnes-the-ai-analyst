@@ -564,7 +564,7 @@ It gives detail (which item, which group, which role definition) that delta lack
 - E03-E13 (content, delta options, lag, scale, 410, ids) are as in the first version and are still valid.
 - New this round: the permission catalogue P01-P58, E21/E22b/E23/E24/E31/E32/E33 (group site, Sites.Selected and gaps, library level, the Read.All 410 cause, owner claim, membership cache), the webhook run E30, and the Graph-only rerun E06 with cleanup.
 - Tenant findings: device-code sign-in is blocked by security defaults (AADSTS530035); B2B invitations were refused on day 1 and accepted on day 2 (§2.8).
-- 2026-10-12, round 4 (§12): Sites.Selected for document-level access. SharePoint-API Sites.Selected per site role (E-H), Graph R1 at Selected-`read` (E-I), one site grant for Graph and SharePoint REST (E-J, E-K), checked against Microsoft's documentation; Graph application permissions for membership reads (E-L), User.Read.All alone for a user-side snapshot (E-M); the combined app on the mirror library, a hidden-membership site group, and site metadata readable without a grant (E-N).
+- 2026-10-12, round 4 (§12): Sites.Selected for document-level access. SharePoint-API Sites.Selected per site role (E-H), Graph R1 at Selected-`read` (E-I), one site grant for Graph and SharePoint REST (E-J, E-K), checked against Microsoft's documentation; Graph application permissions for membership reads (E-L), User.Read.All alone for a user-side snapshot (E-M); the combined app on the mirror library, a hidden-membership site group, and site metadata readable without a grant (E-N); the SharePoint change log at Sites.Selected `read` (E-O).
 
 ## 10. Addendum, round 2: E-A..E-E (FullControl vs Read.All), 2026-10-02 12:41-13:08 UTC
 
@@ -964,6 +964,39 @@ grant returns the site's own metadata (200) and empty drive and list collections
 content read. In E-J (08:29 UTC, app ~40 min old, no grant anywhere) the exact same `/sites/{id}?$select=id,displayName`
 call returned 403; at 14:12 it returned 200. Two things changed in between, and E-N cannot tell which one caused it: the
 app's age, and the app now holding a grant on another site (mirror-a).
+
+### 12.6 E-O: SharePoint REST change log with Sites.Selected + site role `read`, on mirror-a, 2026-10-13 10:49-11:28 UTC
+
+App research-delta-spboth, token roles Graph [Sites.Selected, User.Read.All], SharePoint [Sites.Selected]; its `read`
+grant on /sites/mirror-a from E-N (unchanged). Writes were delegated (m365 CLI, Global Admin) on an own folder
+`zz-acl-analysis-2026-10-10/zz-changelog-2026-10-13/` (list item 1973644) in a quiet window agreed with the slice 5 run.
+Start tokens per action: Graph `GET /drives/{d}/root/delta?token=latest` as spboth, decoded (`4;#4;#1;3;<listId>;<ticks>;…`,
+list-scoped), then `1;1;<siteGuid>;<ticks>;-1` for `POST /_api/site/getchanges` and `1;3;<listId>;<ticks>;-1` for
+`POST /_api/web/lists(guid'<listId>')/getchanges` (§10.3 rule). Body: `{"query": {"__metadata": {"type": "SP.ChangeQuery"},
+<flags>: true, "ChangeTokenStart": {"__metadata": {"type": "SP.ChangeToken"}, "StringValue": "<token>"}, "FetchLimit": "1000"}}`
+with odata=verbose; flags = all object and change types incl. Group, User, GroupMembershipAdd/Delete. Polled every 1 s.
+The experiment script stays in the research notes; it needs delegated writes in an agreed quiet window.
+
+| action | app-only rows (site / list scope) | latency site / list | delegated |
+|---|---|---|---|
+| getchanges, no change (10:49) | 200 / 200 | – | – |
+| folder break (copy) | ChangeItem AssignmentAdd + ScopeAdd, ItemId 1973644 | 0.22 s / 0.34 s | – |
+| grant u5 Read on folder | ChangeItem AssignmentAdd, ItemId | 0.20 s / 0.31 s | – |
+| revoke u5 Read | ChangeItem AssignmentDelete, ItemId | 0.18 s / 0.30 s | – |
+| add u5 to Mirror A Visitors | 2 × ChangeItem SystemUpdate on the User Information List (ItemId 419 = u5's site user); NO MemberAdd, no GroupId (60 s) | – | MemberAdd GroupId 4, ChangeUser Update UserId 419 |
+| remove u5 from Visitors | NOTHING (60 s) | – | MemberDelete GroupId 4 |
+`[OBSERVED E-O]`
+
+- Same result as E-G (Sites.Read.All, §11.1): the app-only log carries item/folder ACL changes but not SharePoint
+  group membership. Sites.Selected `read` does not change that.
+- A start token built from the delta token's ticks is inclusive at tick precision: the window after the grant also
+  returned the break's AssignmentAdd (same tick as the token). Dedupe by ChangeToken. `[OBSERVED E-O]`
+- Leak check: every app-only row carried only ChangeType, ItemId, UniqueId, ListId, WebId, SiteId, Time and the token;
+  no principal, role, user name, URL or title. The user id in a SystemUpdate row (419) is resolvable with
+  `getuserbyid(419)`, which the same app can read anyway (200), as `siteuserinfolist/items` and `sitegroups` (200).
+  So nothing beyond what site role `read` already exposes. `[OBSERVED E-O]`
+- Read-only, the last 30 min of mirror-a also showed slice 5's ScopeDelete/ScopeAdd/AssignmentAdd/AssignmentDelete
+  rows on fixture B/ (item 1973631). `[OBSERVED E-O]`
 
 ## Appendix: independent validation (main session)
 
