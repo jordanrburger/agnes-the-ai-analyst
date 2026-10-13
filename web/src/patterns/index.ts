@@ -7,6 +7,7 @@ export const ARCHETYPES = [
   'ProseView',
   'SettingsOverview',
   'SettingsArea',
+  'BuilderShell',
 ] as const
 
 export {

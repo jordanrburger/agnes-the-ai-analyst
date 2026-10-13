@@ -4541,3 +4541,62 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   margin: 0;
   color: var(--ds-text-secondary);
 }
+
+.builder-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+}
+
+.builder-shell__panes {
+  min-height: 560px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-card);
+}
+
+.builder-shell__stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.builder-shell__chat,
+.builder-shell__config {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+  min-height: 0;
+  padding: 16px;
+}
+
+.builder-shell__config {
+  overflow: auto;
+}
+
+.builder-shell__messages {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.builder-shell__composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.builder-shell__suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.builder-shell__progress {
+  margin: 0;
+  color: var(--ds-text-secondary);
+}
