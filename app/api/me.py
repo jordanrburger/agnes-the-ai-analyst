@@ -306,7 +306,7 @@ class DisplayNameResponse(BaseModel):
 
 
 @router.patch("/display-name", status_code=status.HTTP_200_OK, response_model=DisplayNameResponse)
-async def patch_display_name(
+def patch_display_name(
     body: DisplayNameRequest,
     user: dict = Depends(get_current_user),
 ):
@@ -348,7 +348,7 @@ class ElevationResponse(BaseModel):
 
 
 @router.post("/elevation", response_model=ElevationResponse)
-async def post_elevation(
+def post_elevation(
     body: ElevationRequest,
     response: Response,
     request: Request,

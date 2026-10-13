@@ -36,7 +36,7 @@ class TelegramStatusResponse(BaseModel):
 
 
 @router.post("/verify", response_model=TelegramVerifyResponse)
-async def telegram_verify(
+def telegram_verify(
     request: VerifyRequest,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -54,7 +54,7 @@ async def telegram_verify(
 
 
 @router.post("/unlink", response_model=TelegramUnlinkResponse)
-async def telegram_unlink(
+def telegram_unlink(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -65,7 +65,7 @@ async def telegram_unlink(
 
 
 @router.get("/status", response_model=TelegramStatusResponse, response_model_exclude_unset=True)
-async def telegram_status(
+def telegram_status(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
