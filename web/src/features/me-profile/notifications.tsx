@@ -1,6 +1,6 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ConfirmAction, FactList, Note, type Fact } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { profileKeys, type MeProfileApi, type Profile } from './api'
@@ -31,6 +31,16 @@ function BrowserControl() {
   const [permission, setPermission] = useState(() =>
     hasNotificationApi() ? Notification.permission : 'default',
   )
+  useEffect(() => {
+    if (!hasNotificationApi()) return
+    const sync = () => setPermission(Notification.permission)
+    window.addEventListener('focus', sync)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      window.removeEventListener('focus', sync)
+      document.removeEventListener('visibilitychange', sync)
+    }
+  }, [])
   const blocked = permission === 'denied'
   const enabled = on && permission === 'granted'
   const toggle = async () => {

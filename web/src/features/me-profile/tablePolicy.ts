@@ -35,7 +35,7 @@ export function policyRank(row: TablePolicyRow): number {
 }
 
 const isUncounted = (row: TablePolicyRow) =>
-  row.readable !== false && row.policy.applies && row.policy.rows_visible == null
+  policyRank(row) !== 0 && row.policy.applies && row.policy.rows_visible == null
 
 export function policyVerdict(row: TablePolicyRow): PolicyVerdict {
   const { policy } = row

@@ -317,6 +317,7 @@ export function PhoneBody({
           onSubmit: async (values) => {
             const value = values.language
             await api.setLanguage(value === 'cs' || value === 'en' ? value : null)
+            await refresh(profileKeys.profile)
             toast.success('Language saved')
           },
         },
