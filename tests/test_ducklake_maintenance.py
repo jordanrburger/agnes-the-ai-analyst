@@ -149,6 +149,7 @@ class TestRegistration:
             "artifacts-reserved-expire",
             "artifacts-reconcile",
             "artifacts-index",
+            "artifact-event-sequence",
             "artifacts-expiry-reminders",
             "certified-queries-check",
             "artifacts-usage-telemetry-flush",

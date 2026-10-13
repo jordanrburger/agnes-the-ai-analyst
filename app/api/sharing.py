@@ -78,6 +78,7 @@ from app.services.library_sharing import (
     unseen_declines,
     visibility_for,
 )
+from src.artifacts.events import enqueue_sequencer, record_share_events
 from src.artifacts.grants import GrantDiff
 from src.artifacts.share_notify import notify_new_grantees
 from src.audit_helpers import log_safe
@@ -959,11 +960,13 @@ def _validate_and_write_artifact_shares(
                 )
             if user_grants is not None:
                 diff = repo.replace_user_grants(conn, resource_id, user_grants, actor_id=user["id"])
+                record_share_events(conn, resource_id, diff, user)
             repo.bump_share_generation(conn, resource_id)
     except ValueError as e:
         # Stable machine token: a group the caller may not share into, or an
         # out-of-vocabulary level. 403 (not 404) — the item itself is theirs.
         raise HTTPException(status_code=403, detail=str(e)) from e
+    enqueue_sequencer()
     # Re-read after commit: `set_shares` could only report what it computed
     # inside the transaction.
     committed = {
@@ -1010,9 +1013,11 @@ def add_artifact_user_grant(
         _guard_artifact_audience(artifact_id, None, grants)
         with repo.engine.begin() as conn:
             diff = repo.replace_user_grants(conn, artifact_id, grants, actor_id=actor["id"])
+            record_share_events(conn, artifact_id, diff, actor)
             repo.bump_share_generation(conn, artifact_id)
             if in_transaction is not None:
                 in_transaction(conn)
+    enqueue_sequencer()
     return diff
 
 

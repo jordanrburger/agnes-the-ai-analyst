@@ -611,6 +611,18 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
     return "every 15m"
 
 
+def _artifact_event_sequence_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifact-event-sequence row")
+        return None
+    return "every 1m"
+
+
 def _certified_queries_check_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -978,6 +990,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifacts-expiry-reminders": {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
+    },
+    "artifact-event-sequence": {
+        "kind": "artifact-event-sequence",
+        "idempotency_key": "artifact-event-sequence",
     },
     "certified-queries-check": {
         "kind": "certified-queries-check",
@@ -1520,6 +1536,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifacts-expiry-reminders"],
+            )
+        )
+
+    event_sequence_sched = _artifact_event_sequence_schedule()
+    if event_sequence_sched is not None:
+        jobs.append(
+            (
+                "artifact-event-sequence",
+                event_sequence_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifact-event-sequence"],
             )
         )
 
