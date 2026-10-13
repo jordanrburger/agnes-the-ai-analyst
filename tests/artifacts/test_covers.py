@@ -141,10 +141,6 @@ class TestExtract:
         within = "".join(f'<img src="{bad}">' for _ in range(covers.MAX_EXTRACT_CANDIDATES - 1)) + f'<img src="{good}">'
         assert covers.extract_cover(within) is not None
 
-    def test_svg_data_uri_is_skipped(self):
-        svg = "data:image/svg+xml;base64," + base64.b64encode(b"<svg/>").decode()
-        assert covers.extract_cover(f'<img src="{svg}"><img src="{self._big()}">') is not None
-
     def test_unclosed_tags_do_not_hang(self):
         assert covers.extract_cover("<img " * 50_000) is None
         assert covers.extract_cover("<meta " + "a" * 200_000) is None

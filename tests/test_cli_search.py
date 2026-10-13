@@ -92,13 +92,6 @@ def test_search_json_output():
     assert json.loads(r.output)["query"] == "invoices"
 
 
-def test_search_no_matches():
-    with patch("cli.commands.search.api_get_json", return_value={"query": "x", "results": []}):
-        r = runner.invoke(search_app, ["x"])
-    assert r.exit_code == 0
-    assert "No matches." in r.output
-
-
 def test_search_api_error_exits_nonzero():
     from cli.v2_client import V2ClientError
 

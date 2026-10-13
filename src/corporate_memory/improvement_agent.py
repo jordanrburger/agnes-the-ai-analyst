@@ -16,6 +16,7 @@ from src.corporate_memory.improvement_prompt import collapse
 from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates
 from src.corporate_memory.review import auto_apply_if_allowed
+from src.corporate_memory.source_gaps import belongs_to_semantic_layer, load_semantic_coverage
 from src.grant_scopes import EVERYONE
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import (
@@ -103,6 +104,7 @@ class _Run:
         self.domains = _offered_domains()
         self.system_groups = frozenset(g["name"] for g in user_groups_repo().list_all() if g.get("is_system"))
         self.author_groups: dict[str, list[str]] = {}
+        self.semantic_coverage = load_semantic_coverage()
         self.stats = {
             "conversations": 0,
             "signals": 0,
@@ -110,6 +112,7 @@ class _Run:
             "attached": 0,
             "no_change": 0,
             "skipped": 0,
+            "held_source_gaps": 0,
             "auto_applied": 0,
             "fallbacks": 0,
             "failed_conversations": 0,
@@ -188,6 +191,9 @@ class _Run:
         norm = normalise(signal.get("statement") or "")
         if signal.get("signal_kind") in SKIPPED_KINDS or not norm or norm in handled:
             self.stats["skipped"] += 1
+            return None
+        if belongs_to_semantic_layer(signal, self.semantic_coverage):
+            self.stats["held_source_gaps"] += 1
             return None
         existing = self.proposals.open_proposal_with_statement(norm)
         if existing is not None and self._attach(existing, signal):
