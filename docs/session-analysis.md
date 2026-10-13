@@ -336,14 +336,17 @@ is delivered.
 
 With `corporate_memory_v2.enabled` on (`instance.yaml`, off by default,
 Postgres-only), facet extraction runs the signals prompt version
-(`SIGNALS_PROMPT_VERSION`, currently 3), which also asks the model for
-`knowledge_signals` of four kinds: `user_taught` and `user_corrected` (a person
+(`SIGNALS_PROMPT_VERSION`, currently 4), which also asks the model for
+`knowledge_signals` of five kinds: `user_taught` and `user_corrected` (a person
 taught or corrected knowledge about the organization), `source_gap` (the
 assistant found that what is written down about the data, such as a semantic
 model, metric, glossary entry or skill, is wrong, out of date or silent about
 something the answer depended on) and `knowledge_missing` (the organization has
 not decided or written down something the conversation needed; its subject is
-the open question). The prompt also lists what is not knowledge: what the
+the open question), and, since version 4, `user_stated_self` (what the user said
+about themselves, their work or the people they work with; personal, at most
+three per conversation, outside the organization's cap of five, and discarded
+unless `personal_memory_capture` is on). The prompt also lists what is not knowledge: what the
 assistant read from a written source and used as written, the state of the
 workspace (what is registered, synced or permitted, how the tools work), what a
 document collection, knowledge base or fact graph contains, lacks or gets wrong,
@@ -357,7 +360,7 @@ so a signal can cite which turn it came from. With the switch off, extraction
 keeps prompt version 1, unchanged, with no `knowledge_signals` and no turn
 markers. The version is part of the facet cache key, so turning the switch on
 re-analyzes both corpora once (the chat walk restarts under its
-`session_facets:v3` watermark; the analyst processor's `version` moves to 3 and
+`session_facets:v4` watermark; the analyst processor's `version` moves to 4 and
 the runner re-offers every file), and turning it off re-analyzes nothing,
 because a signals-version row counts as current for version 1. The analyst
 processor declares `accepts_newer_versions`, so the runner's state check
