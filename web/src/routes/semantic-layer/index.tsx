@@ -248,15 +248,22 @@ function SemanticLayerRoute() {
           : undefined
       }
       tabs={
-        <FilterTabs
-          label="Definitions"
-          tabs={LAYER_TABS.map((t) => ({ value: t, label: TAB_LABELS[t], count: counts?.[t] }))}
-          value={tab}
-          onChange={(value) => {
-            const next = LAYER_TABS.find((t) => t === value)
-            if (next) openTab(next)
-          }}
-        />
+        <>
+          <FilterTabs
+            label="Definitions"
+            tabs={LAYER_TABS.map((t) => ({ value: t, label: TAB_LABELS[t], count: counts?.[t] }))}
+            value={tab}
+            onChange={(value) => {
+              const next = LAYER_TABS.find((t) => t === value)
+              if (next) openTab(next)
+            }}
+          />
+          {governance && (
+            <p style={{ margin: '8px 0 0', fontSize: 13 }}>
+              <a href="/certified-queries">Certified queries &rarr;</a>
+            </p>
+          )}
+        </>
       }
       notice={
         data?.source_filter ? (

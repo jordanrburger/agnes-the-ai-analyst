@@ -164,11 +164,16 @@ apply.
 It reads only `memory_signals` — the lessons session analysis already
 extracted — never conversation transcripts. Signals are handled one
 conversation at a time. `user_taught`, `user_corrected` and `source_gap`
-signals each become a decision; `source_gap` signals, which describe a gap the
-assistant found in what is written down about the data, become memory
-proposals for now, and routing them to semantic-model edits arrives with the
-semantic-annotations work. `knowledge_missing` signals produce no proposal: the
-conversation is still consumed and the signal rows stay.
+signals each become a decision. A `source_gap` signal describes a gap the
+assistant found in what is written down about the data. When one of its
+entities names a dataset, field, metric or glossary term of a valid semantic
+model, and none names a registered table no semantic model covers, the fix
+belongs in that model, so the agent holds the signal and opens no memory
+proposal; routing it to a semantic-model edit arrives with the
+semantic-annotations work, and the run counts these in `held_source_gaps`. A
+source gap about a table no semantic model covers still becomes a memory
+proposal, the stopgap. `knowledge_missing` signals produce no proposal. In both
+held cases the conversation is still consumed and the signal rows stay.
 
 For each signal the agent finds the nearest active items and open proposals.
 With the `embeddings` extra installed the search is semantic; without it, it
@@ -785,7 +790,7 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 |---|---|---|---|
 | Review | `/admin/improvement` | admins and memory curators | Proposals by view (Waiting, Applied, Rejected) with action, support, check result, a narrower suggested audience and directive findings. Admins also see semantic-layer proposals. |
 | Proposal | `/admin/improvement/proposals/{id}` | the same | Statement (beside the current item's for an update or conflict), evidence, checks and their runs, and for a semantic proposal its edit. Approve opens an edit-then-approve dialog; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
-| Memory items | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
+| Corporate memory (items) | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
 | Conflicts | `/admin/improvement/conflicts` | the same | `resolve_conflict` proposals, open and settled, naming the items involved. |
 | Source gaps | `/admin/improvement/source-gaps` | admins | Open semantic-layer proposals and the annotations already written. |
 | Open questions | `/admin/improvement/questions` | admins | Open knowledge questions, answered or dismissed here. |
@@ -878,10 +883,11 @@ checked, or since it last changed. Requests come from two places:
   (`withdrawal.withdraw_evidence` → `recheck_items`;
   `sync_kai_memory` reports `rechecks_requested`).
 
-**The job.** `corporate-memory-recheck` runs hourly on every Postgres
-instance (the scheduler row does not depend on the switch, so turning memory
-on needs no scheduler restart for re-checks) and returns `skipped` while
-`corporate_memory_v2.enabled` is off. A tick re-checks at most three items,
+**The job.** `corporate-memory-recheck` runs hourly on Postgres instances
+with `corporate_memory_v2.enabled` on. Like every scheduler row it is
+re-derived every minute, so it appears within a minute of the switch going on
+and disappears when it goes off, with no restart; a run that starts after the
+switch went off returns `skipped`. A tick re-checks at most three items,
 running every active check of each `check_runs_per_arm` times, within a
 780-second budget, so a verdict always covers all of the item's checks. It registers only on processes with a chat runtime, like
 `corporate-memory-check`.
@@ -982,13 +988,9 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 
 ### Operator steps after the settings
 
-1. **Restart the scheduler process once.** The settings themselves are live: every request and every job reads them on each call. What is not live is the scheduler's own job list, which it builds at start-up. Two rows are added there only when their feature is on at that moment:
-   - `session-facets`: session analysis. `config/instance.yaml.example` documents this under `session_analysis.interval`.
-   - `corporate-memory-check`: M4's memory checks, every 10 minutes.
+1. **Nothing to restart.** The settings are live: every request and every job reads them on each call, and the scheduler re-derives its job list every minute (`RECONCILE_INTERVAL_SECONDS`), so a row whose feature you just turned on is added within a minute. That covers `session-facets` (session analysis), `corporate-memory-improve` (hourly), `corporate-memory-check` (every 10 minutes) and `corporate-memory-recheck` (hourly).
 
-   Without a restart, those two jobs never run on schedule. The `corporate-memory-improve` job is enqueued by session analysis and capture, not by a schedule row. The `corporate-memory-recheck` row is registered whenever the backend is Postgres and reads the switch itself, so it needs no restart.
-
-   **Verify they started:** open `/admin/improvement/health` → *Runs*, or run `agnes admin memory pipeline --json`. Within an hour `session-facets` has a recent run, and within 10 minutes `corporate-memory-check` does. If a restart is not possible right away, "Run now" on `/admin/session-analysis` starts one session-analysis pass, but the checks still wait for the restart.
+   **Verify they started:** open `/admin/improvement/health` → *Runs*, or run `agnes admin memory pipeline --json`. Within an hour `session-facets` has a recent run, and within 10 minutes `corporate-memory-check` does. "Run now" on `/admin/session-analysis` starts a session-analysis pass straight away.
 2. **Create memory domains** in `/admin/corporate-memory`. At least one is shared with **Everyone**, because a memory check runs only on everyone-addressed proposals and sees everyone's domains (spec rows 21 and 32). Share the group domains with their groups.
 3. **Name curators** in `/admin/access`: grant `memory_domain_curation` on a domain to the people who review it.
 4. **Kai notes** (instances with a Keboola connection only). In `/admin/semantic-layer`, make sure a Keboola Metastore semantic source with a `connection_id` is enabled. Its sweep imports approved Kai notes (M5b). Without one, the source is absent, not failing.

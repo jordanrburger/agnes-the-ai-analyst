@@ -135,6 +135,10 @@ admins) can then query the collected rows like any other table — in chat,
 or with `agnes query`. Ask {{ brand }} to set this up when you build the app
 ("save each response to a table").
 
+A table cannot be deleted while it is a member of a data package: the delete
+is refused and names the packages you can see. Ask a package manager to remove
+the table from those packages first, then delete it.
+
 ## Storing files: images and documents
 
 An app that lets people upload pictures or documents — a small content

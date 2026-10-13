@@ -2187,9 +2187,12 @@ def run() -> None:
     a server outage or pre-Phase-2 image leaves the static tools above
     untouched (the dynamic helper logs to stderr and returns []).
     """
+    import os
+
     from cli import maintenance
 
     maintenance.disable_wait()
+    builtin_tool_names = list(_registered_tools())
     try:
         # Local import keeps the module's top-level import surface light
         # for callers that only need the static tools (or import this
@@ -2202,6 +2205,10 @@ def run() -> None:
         import sys as _sys
 
         print(f"[agnes mcp] dynamic passthrough registration skipped: {exc}", file=_sys.stderr)
+    if os.environ.get("AGNES_ACTION_MODE", "").strip() == "1":
+        registered = _registered_tools()
+        for name in builtin_tool_names:
+            registered.pop(name, None)
     mcp.run()
 
 

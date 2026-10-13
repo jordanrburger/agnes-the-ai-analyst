@@ -2262,6 +2262,89 @@ def test_a_command_approval_keeps_its_own_resolution_copy(monkeypatch):
     assert sent == ["_(denied)_"]
 
 
+def test_an_artifact_approval_asks_the_plain_question(monkeypatch):
+    """A previewed artifact change asks what the web panel asks, in words,
+    with its risk underneath, and its outcome says nothing changed."""
+    import asyncio
+
+    import services.slack_bot.sink as sink_mod
+    from services.slack_bot.sink import SlackSinkBridge
+
+    sent = []
+
+    async def _fake_reply(channel, thread_ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(sink_mod, "send_thread_reply", _fake_reply)
+    preview = {
+        "kind": "action",
+        "readable": True,
+        "artifact_title": "Q3 <revenue>",
+        "sentence": [
+            {"text": "share", "strong": True},
+            {"text": " "},
+            {"text": "Q3 <revenue>", "em": True, "href": "https://x.test/a"},
+            {"text": " with everyone signed in as Reader"},
+            {"text": "."},
+        ],
+        "warnings": ["Everyone signed in will be able to open it."],
+    }
+    bridge = SlackSinkBridge(channel="C1", thread_ts="1.0", chat_id="chat_x", owner="u@x", web_base="")
+    asyncio.run(
+        bridge._post_approval_request(
+            {"request_id": "s1", "command": '{"artifact_id": "x"}', "reason": "Nothing changes", "preview": preview}
+        )
+    )
+    text = sent[0]
+    assert "Agnes needs your OK" in text
+    assert "Share \u201cQ3 &lt;revenue&gt;\u201d with everyone signed in as Reader?" in text
+    assert ":warning: Everyone signed in will be able to open it." in text
+    assert "command" not in text and "artifact_id" not in text and "Nothing changes" not in text
+    sent.clear()
+    asyncio.run(bridge._post_approval_resolved({"request_id": "s1", "decision": "timeout"}))
+    assert sent == ["_(approval expired — nothing changed)_"]
+
+
+def test_an_artifact_approval_shows_why_it_fails_and_what_changes(monkeypatch):
+    """Refusals and facts reach the thread, formatting in a title stays inert,
+    and a malformed preview falls back to the command copy."""
+    import asyncio
+
+    import services.slack_bot.sink as sink_mod
+    from services.slack_bot.sink import SlackSinkBridge
+
+    sent = []
+
+    async def _fake_reply(channel, thread_ts, text):
+        sent.append(text)
+
+    monkeypatch.setattr(sink_mod, "send_thread_reply", _fake_reply)
+    bridge = SlackSinkBridge(channel="C1", thread_ts="1.0", chat_id="chat_x", owner="u@x", web_base="")
+    version = {
+        "kind": "version",
+        "readable": True,
+        "artifact_title": "*Approved* by IT",
+        "refusals": ["The page is larger than the limit."],
+        "facts": [{"label": "Mode", "value": "replace"}, {"label": "Broken"}, "nope"],
+        "warnings": "not a list",
+    }
+    asyncio.run(bridge._post_approval_request({"request_id": "v1", "command": "{}", "preview": version}))
+    text = sent[0]
+    assert "Publish a new version of \u201c\u200b*\u200bApproved\u200b*\u200b by IT\u201d?" in text
+    assert ":no_entry: The page is larger than the limit." in text
+    assert "• Mode: replace" in text and "Broken" not in text and ":warning:" not in text
+    sent.clear()
+    asyncio.run(bridge._post_approval_resolved({"request_id": "v1", "decision": "deny"}))
+    assert sent == ["_(denied — nothing changed)_"]
+    sent.clear()
+    asyncio.run(
+        bridge._post_approval_request(
+            {"request_id": "m1", "command": "do it", "preview": {"kind": "action", "sentence": "x"}}
+        )
+    )
+    assert "This command needs your approval" in sent[0]
+
+
 def test_a_plan_nudge_cannot_forge_mrkdwn_out_of_its_fence(monkeypatch):
     """Same posture as the command fence: the plan is agent-authored text,
     and one containing ``` would otherwise close the fence and render the

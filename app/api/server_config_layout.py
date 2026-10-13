@@ -2845,6 +2845,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Whoever started a run, the agent's owner and admins can stop it. Turn on only "
         "after every server process runs a release that supports it.",
     },
+    "features.report_actions_enabled": {
+        "label": "Let reports start an agent action",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A published report can offer actions that start a chosen agent with the reader's own numbers, "
+        "after the reader confirms them. Turn on only after every server process runs a release that supports it.",
+    },
     "agents.agent_run_cancel_lock_timeout_ms": {
         "label": "Wait for a run before retrying a stop",
         "area": "server",

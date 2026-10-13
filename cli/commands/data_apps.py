@@ -205,6 +205,9 @@ _ERROR_MESSAGES = {
         "This table has too many parquet parts even after compaction — try again shortly or ask an admin to compact it."
     ),
     "service_token_cannot_delete": "A data app's own service token cannot delete its tables — use an owner/Admin credential.",
+    "table_in_data_packages": (
+        "This table is a member of one or more data packages — remove it from them first (a package manager can)."
+    ),
     "invalid_viewer_assertion": "The viewer_assertion could not be verified.",
     "deployment_not_found": "No such deployment for this app. List them with `agnes app deployments ls <slug>`.",
     "rollback_sha_unavailable": "That deployment's commit is no longer in the app's git repo, so it cannot be redeployed.",
@@ -1436,6 +1439,9 @@ def _table_fail(resp) -> None:
             typer.echo(f"  conflict: {c.get('name')} {c.get('existing_type')} -> {c.get('requested_type')}", err=True)
         for r in detail.get("removals", []):
             typer.echo(f"  removed column: {r}", err=True)
+    elif code == "table_in_data_packages":
+        for pkg in detail.get("packages", []):
+            typer.echo(f"  package: {pkg.get('name')} ({pkg.get('slug')})", err=True)
     elif code == "row_cast_failed":
         typer.echo(f"  row {detail.get('row_index')}, column {detail.get('column')}: {detail.get('message')}", err=True)
     elif code in ("too_many_columns", "too_many_rows"):

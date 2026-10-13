@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { toastShown } from '../../test-toasts'
 
 // The pilot renders at its real route so the recomposed page — hooks plus one
 // <IndexPage> — is exercised exactly as production mounts it (see
@@ -192,7 +193,7 @@ describe('KnowledgeDigestsPage', () => {
     await screen.findByText('Architecture')
     await userEvent.click(screen.getByRole('button', { name: '+ New digest' }))
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(await screen.findByText('Title is required')).toHaveClass('toast', 'error')
+    await toastShown('Title is required', 'error')
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
   })
 

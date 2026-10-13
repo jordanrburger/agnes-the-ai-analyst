@@ -6,6 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../api/client'
 import type { Bootstrap } from '../bootstrap'
 import { createAppRouter } from '../router'
+import {
+  clickToastAction,
+  shownToasts,
+  shownToastTexts,
+  toastAction,
+  toastShown,
+} from '../test-toasts'
 import { hasOpenDialog } from '../features/notifications/openDialog'
 import { inboxTiming } from '../features/notifications/InboxPage'
 import { InboxTestProviders } from '../features/notifications/testProviders'
@@ -79,7 +86,7 @@ beforeEach(() => {
   inboxTiming.staleMs = 0
   calls.length = 0
   synced.length = 0
-  document.body.innerHTML = ''
+  document.body.querySelectorAll(':scope > :not([data-toast-host])').forEach((el) => el.remove())
   document.body.insertAdjacentHTML(
     'beforeend',
     '<div id="issue-dialog" class="modal-backdrop" role="dialog" aria-modal="true" style="display:none"></div>',
@@ -545,16 +552,12 @@ describe('Inbox', () => {
   })
 
   it('marks updates as read without touching work that needs you, and says so', async () => {
-    const appToast = vi.fn()
-    vi.stubGlobal('appToast', appToast)
     handlers.set(`POST ${READ_ALL}`, () => json({ marked: 3 }))
     mount([], [[item('m1', 'First')]], { at: `${PAGE}?tab=updates` })
     await screen.findByText('First')
     await chooseAction('Mark all as read')
     await waitFor(() => expect(posts()).toContain(`${READ_ALL}?section=updates`))
-    await waitFor(() =>
-      expect(appToast).toHaveBeenCalledWith({ msg: 'Marked 3 updates as read', kind: 'success' }),
-    )
+    await toastShown('Marked 3 updates as read', 'success')
   })
 
   it('offers Mark all as read only on Updates and only while something is unread', async () => {
@@ -1306,8 +1309,6 @@ describe('Inbox catches up after you act', () => {
   })
 
   it('keeps an open item in place when it is handled, and moves it to Updates once you move on', async () => {
-    const appToast = vi.fn()
-    vi.stubGlobal('appToast', appToast)
     const waiting = [
       request('r0', 'First request', { read_at: read }),
       request('r1', 'Second request', { read_at: read }),
@@ -1339,11 +1340,7 @@ describe('Inbox catches up after you act', () => {
     await act(async () => {
       await new MutationObserver(lastClient!, { mutationFn: async () => 'ok' }).mutate()
     })
-    await waitFor(() =>
-      expect(appToast).toHaveBeenCalledWith(
-        expect.objectContaining({ msg: 'Handled · moved to Updates', kind: 'success' }),
-      ),
-    )
+    await toastShown('Handled · moved to Updates', 'success')
     expect(rowTitles()).toEqual(['First request', 'Second request', 'Third request'])
     const pinned = document.querySelector<HTMLElement>('[data-inbox-row="r1"]')!
     expect(pinned).toHaveTextContent('Approved by you')
@@ -1524,8 +1521,6 @@ describe('Inbox row actions', () => {
   it('copies the absolute link of the item, or of the Inbox row when it has no page', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { ...window.navigator, clipboard: { writeText } })
-    const appToast = vi.fn()
-    vi.stubGlobal('appToast', appToast)
     mount(
       [request('r1', 'Lucie wants access', { read_at: read })],
       [[item('m1', 'No page', { url: null, read_at: read })]],
@@ -1538,9 +1533,7 @@ describe('Inbox row actions', () => {
         `${window.location.origin}/artifacts/a1#access-requests`,
       ),
     )
-    await waitFor(() =>
-      expect(appToast).toHaveBeenCalledWith({ msg: 'Link copied', kind: 'success' }),
-    )
+    await toastShown('Link copied', 'success')
     await userEvent.click(tab(/Updates/))
     await screen.findByText('No page')
     fireEvent.contextMenu(wrap('m1'))
@@ -1582,20 +1575,14 @@ describe('Inbox row actions', () => {
     beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
 
     it('hides the row at once, offers Undo, and calls the API only after the window', async () => {
-      const appToast = vi.fn()
-      vi.stubGlobal('appToast', appToast)
       handlers.set('DELETE /api/notifications/m1', () => new Response(null, { status: 204 }))
       mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
       await screen.findByText('First')
       await userEvent.keyboard('{ArrowDown}')
       await userEvent.keyboard('{Delete}')
       expect(screen.queryByText('First')).not.toBeInTheDocument()
-      expect(appToast).toHaveBeenCalledWith(
-        expect.objectContaining({
-          msg: 'Deleted',
-          action: expect.objectContaining({ label: 'Undo' }),
-        }),
-      )
+      await toastShown('Deleted')
+      expect(toastAction('Deleted', 'Undo')).toBeInTheDocument()
       await act(async () => vi.advanceTimersByTime(4900))
       expect(calls.filter((c) => c.method === 'DELETE')).toEqual([])
       await act(async () => vi.advanceTimersByTime(200))
@@ -1607,8 +1594,6 @@ describe('Inbox row actions', () => {
     })
 
     it('drops the Updates count as soon as the row hides, and restores it on Undo', async () => {
-      const appToast = vi.fn()
-      vi.stubGlobal('appToast', appToast)
       mount([], [[item('m1', 'First'), item('m2', 'Second')]], {
         at: `${PAGE}?tab=updates`,
         updatesUnread: 2,
@@ -1619,32 +1604,31 @@ describe('Inbox row actions', () => {
       await userEvent.keyboard('{Delete}')
       expect(screen.queryByText('First')).not.toBeInTheDocument()
       await waitFor(() => expect(tab(/Updates/).textContent).toContain('1'))
-      act(() => appToast.mock.calls[0]![0].action.onClick())
+      await toastShown('Deleted')
+      clickToastAction('Deleted', 'Undo')
       await waitFor(() => expect(tab(/Updates/).textContent).toContain('2'))
     })
 
     it('brings the row back and never calls the API when Undo is used', async () => {
-      const appToast = vi.fn()
-      vi.stubGlobal('appToast', appToast)
       mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
       await screen.findByText('First')
       await userEvent.keyboard('{ArrowDown}')
       await userEvent.keyboard('{Delete}')
       expect(screen.queryByText('First')).not.toBeInTheDocument()
-      act(() => appToast.mock.calls[0]![0].action.onClick())
+      await toastShown('Deleted')
+      clickToastAction('Deleted', 'Undo')
       expect(await screen.findByText('First')).toBeInTheDocument()
       await act(async () => vi.advanceTimersByTime(6000))
       expect(calls.filter((c) => c.method === 'DELETE')).toEqual([])
     })
 
     it('commits the delete when the page is left, and takes the dead Undo off the screen', async () => {
-      const dismissToast = vi.fn()
-      vi.stubGlobal('appToast', vi.fn().mockReturnValue({ remove: dismissToast }))
       handlers.set('DELETE /api/notifications/m1', () => new Response(null, { status: 204 }))
       mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
       await screen.findByText('First')
       await userEvent.keyboard('{ArrowDown}')
       await userEvent.keyboard('{Delete}')
+      await toastShown('Deleted')
       expect(calls.filter((c) => c.method === 'DELETE')).toEqual([])
       cleanup()
       await waitFor(() =>
@@ -1652,7 +1636,7 @@ describe('Inbox row actions', () => {
           '/api/notifications/m1',
         ]),
       )
-      expect(dismissToast).toHaveBeenCalledTimes(1)
+      await waitFor(() => expect(shownToastTexts()).not.toContain('Deleted'))
     })
 
     it('sends the delete with keepalive when the tab is closed', async () => {
@@ -1670,8 +1654,6 @@ describe('Inbox row actions', () => {
     })
 
     it('treats a 404 on the delete as already gone, with no error toast', async () => {
-      const appToast = vi.fn()
-      vi.stubGlobal('appToast', appToast)
       handlers.set('DELETE /api/notifications/m1', () =>
         json({ detail: 'notification_not_found' }, 404),
       )
@@ -1686,12 +1668,10 @@ describe('Inbox row actions', () => {
         ]),
       )
       await act(async () => vi.advanceTimersByTime(100))
-      expect(appToast).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'error' }))
+      expect(shownToasts().filter((t) => t.kind === 'error')).toEqual([])
     })
 
     it('shows the server’s sentence in a toast when the delete is refused', async () => {
-      const appToast = vi.fn()
-      vi.stubGlobal('appToast', appToast)
       handlers.set('DELETE /api/notifications/m1', () =>
         json({ detail: 'This still needs you, so it cannot be deleted until it is handled.' }, 409),
       )
@@ -1700,11 +1680,9 @@ describe('Inbox row actions', () => {
       await userEvent.keyboard('{ArrowDown}')
       await userEvent.keyboard('{Delete}')
       await act(async () => vi.advanceTimersByTime(5100))
-      await waitFor(() =>
-        expect(appToast).toHaveBeenCalledWith({
-          msg: 'This still needs you, so it cannot be deleted until it is handled.',
-          kind: 'error',
-        }),
+      await toastShown(
+        'This still needs you, so it cannot be deleted until it is handled.',
+        'error',
       )
       expect(await screen.findByText('First')).toBeInTheDocument()
     })
@@ -1712,8 +1690,6 @@ describe('Inbox row actions', () => {
 
   describe('Delete all read', () => {
     it('is offered only when Updates has read items, and confirms with the count', async () => {
-      const appToast = vi.fn()
-      vi.stubGlobal('appToast', appToast)
       handlers.set('DELETE /api/notifications', () => json({ deleted: 2 }))
       mount(
         [],
@@ -1738,9 +1714,7 @@ describe('Inbox row actions', () => {
       )
       const bulk = calls.find((c) => c.method === 'DELETE')!
       expect(bulk.search).toContain('section=updates')
-      await waitFor(() =>
-        expect(appToast).toHaveBeenCalledWith({ msg: 'Deleted 2 read updates', kind: 'success' }),
-      )
+      await toastShown('Deleted 2 read updates', 'success')
     })
 
     it('is hidden when no update has been read', async () => {
@@ -1787,8 +1761,6 @@ describe('Inbox on a phone', () => {
   })
 
   it('swipes a Needs you row to toggle read, with an Undo toast', async () => {
-    const appToast = vi.fn()
-    vi.stubGlobal('appToast', appToast)
     handlers.set('POST /api/notifications/r1/unread', () => json({ id: 'r1', read: false }))
     handlers.set('POST /api/notifications/r1/read', () => json({ id: 'r1', read: true }))
     mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
@@ -1798,19 +1770,13 @@ describe('Inbox on a phone', () => {
     expect(wrap('r1').querySelector('[data-swipe-reveal]')).toHaveTextContent('Mark as unread')
     fireEvent.touchEnd(wrap('r1'), touchEnd(200, 105))
     await waitFor(() => expect(posts()).toContain('/api/notifications/r1/unread'))
-    expect(appToast).toHaveBeenCalledWith(
-      expect.objectContaining({
-        msg: 'Marked as unread',
-        action: expect.objectContaining({ label: 'Undo' }),
-      }),
-    )
-    act(() => appToast.mock.calls[0]![0].action.onClick())
+    await toastShown('Marked as unread')
+    clickToastAction('Marked as unread', 'Undo')
     await waitFor(() => expect(posts()).toContain('/api/notifications/r1/read'))
   })
 
   it('swipes an Updates row to delete it, with an Undo window', async () => {
-    const appToast = vi.fn()
-    vi.stubGlobal('appToast', appToast)
+    handlers.set('DELETE /api/notifications/m1', () => new Response(null, { status: 204 }))
     mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
     await screen.findByText('First')
     fireEvent.touchStart(wrap('m1'), touch(300, 100))
@@ -1818,7 +1784,7 @@ describe('Inbox on a phone', () => {
     expect(wrap('m1').querySelector('[data-swipe-reveal]')).toHaveTextContent('Delete')
     fireEvent.touchEnd(wrap('m1'), touchEnd(190, 100))
     expect(screen.queryByText('First')).not.toBeInTheDocument()
-    expect(appToast).toHaveBeenCalledWith(expect.objectContaining({ msg: 'Deleted' }))
+    await toastShown('Deleted')
     expect(calls.filter((c) => c.method === 'DELETE')).toEqual([])
   })
 
@@ -1828,15 +1794,13 @@ describe('Inbox on a phone', () => {
     ['is not mostly horizontal', 300, 100, -80, 50],
     ['goes left to right', 300, 100, 120, 0],
   ])('ignores a swipe that %s', async (_name, x, y, dx, dy) => {
-    const appToast = vi.fn()
-    vi.stubGlobal('appToast', appToast)
     mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
     await screen.findByText('First')
     fireEvent.touchStart(wrap('m1'), touch(x, y))
     fireEvent.touchMove(wrap('m1'), touch(x + dx, y + dy))
     fireEvent.touchEnd(wrap('m1'), touchEnd(x + dx, y + dy))
     expect(screen.getByText('First')).toBeInTheDocument()
-    expect(appToast).not.toHaveBeenCalled()
+    expect(shownToasts()).toEqual([])
   })
 
   it('keeps vertical scrolling on the row', async () => {

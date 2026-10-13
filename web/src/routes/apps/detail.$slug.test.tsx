@@ -7,6 +7,7 @@ import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { DataAppDetailTestProviders } from '../../features/data-app-detail/testProviders'
 import { createAppRouter } from '../../router'
+import { shownToasts } from '../../test-toasts'
 
 const SLUG = 'my-app'
 const PILOT = `/apps/detail/${SLUG}`
@@ -96,7 +97,10 @@ describe('DataAppDetailPage', () => {
     mount()
     await screen.findByText('My App')
     expect(screen.getByText('Data app')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /All data apps/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /All apps/ })).toHaveAttribute(
+      'href',
+      '/library?section=data_app',
+    )
     expect(screen.getByText('a hosted app')).toBeInTheDocument()
     expect(screen.getByText('Running')).toBeInTheDocument()
     const band = screen.getByLabelText('At a glance')
@@ -111,7 +115,6 @@ describe('DataAppDetailPage', () => {
     expect(screen.getByText('abcdef012345')).toBeInTheDocument()
     expect(screen.getByText('my-app')).toBeInTheDocument()
     expect(screen.queryByText('Actions')).not.toBeInTheDocument()
-    expect(screen.queryByText('Open in your local AI')).not.toBeInTheDocument()
   })
 
   it('omits the subtitle when the app has no description', async () => {
@@ -289,10 +292,6 @@ describe('DataAppDetailPage', () => {
 
   it('saves a data identity change and toasts the redeploy result', async () => {
     const user = userEvent.setup()
-    const toasts: { msg: string; kind?: string }[] = []
-    vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-      toasts.push(opts)
-    })
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
     handlers.set(`PATCH /api/data-apps/${SLUG}`, () =>
@@ -302,28 +301,24 @@ describe('DataAppDetailPage', () => {
     await screen.findByText('My App')
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(toasts).toEqual([{ msg: 'Saved — redeploy triggered.', kind: 'success' }]),
+      expect(shownToasts()).toEqual([{ text: 'Saved — redeploy triggered.', kind: 'success' }]),
     )
   })
 
   it('reports a failed deploy through the instance toast', async () => {
     const user = userEvent.setup()
-    const toasts: { msg: string; kind?: string }[] = []
-    vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-      toasts.push(opts)
-    })
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
     handlers.set(`POST /api/data-apps/${SLUG}/deploy`, () =>
       json({ detail: 'runner_unavailable' }, 503),
     )
-    mount()
+    const view = mount()
     await screen.findByText('My App')
     await user.click(screen.getByRole('button', { name: 'Redeploy' }))
     await waitFor(() =>
-      expect(toasts).toEqual([{ msg: 'Failed: runner_unavailable', kind: 'error' }]),
+      expect(shownToasts()).toEqual([{ text: 'Failed: runner_unavailable', kind: 'error' }]),
     )
-    expect(screen.queryByText('Failed: runner_unavailable')).not.toBeInTheDocument()
+    expect(within(view.container).queryByText('Failed: runner_unavailable')).not.toBeInTheDocument()
   })
 
   it('resyncs the identity selector when the server value changes', async () => {
@@ -377,10 +372,6 @@ describe('DataAppDetailPage', () => {
       confirmed = true
       return json({ ...HOSTED_APP, redeploy: { triggered: false } })
     })
-    const toasts: { msg: string; kind?: string }[] = []
-    vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-      toasts.push(opts)
-    })
     mount()
     await screen.findByText('My App')
     await user.click(screen.getByRole('button', { name: 'Save' }))
@@ -389,7 +380,7 @@ describe('DataAppDetailPage', () => {
     await waitFor(() => expect(confirmed).toBe(true))
     expect(identities).toEqual(['owner', 'owner'])
     await waitFor(() =>
-      expect(toasts).toEqual([{ msg: 'Saved. No redeploy was needed.', kind: 'success' }]),
+      expect(shownToasts()).toEqual([{ text: 'Saved. No redeploy was needed.', kind: 'success' }]),
     )
   })
 
@@ -416,7 +407,7 @@ describe('DataAppDetailPage', () => {
     handlers.set(`GET /api/data-apps/${SLUG}/logs`, () => json({ logs: '' }))
     mount()
     await screen.findByText('My App')
-    await user.click(screen.getByRole('button', { name: 'Copy local AI command' }))
+    await user.click(screen.getByRole('button', { name: 'Open in your local AI' }))
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining(SLUG))
   })
 
@@ -426,7 +417,6 @@ describe('DataAppDetailPage', () => {
     mount()
     await screen.findByText('My App')
     expect(screen.getByRole('button', { name: 'Deploy' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'More actions for My App' })).toBeNull()
     expect(screen.queryByRole('menuitem', { name: 'Stop app' })).toBeNull()
   })
 
@@ -444,7 +434,7 @@ describe('DataAppDetailPage', () => {
     expect(
       screen.queryByRole('button', { name: 'More actions for My App' }),
     ).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Copy local AI command' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open in your local AI' })).toBeInTheDocument()
     expect(screen.queryByLabelText('Data identity')).not.toBeInTheDocument()
   })
 

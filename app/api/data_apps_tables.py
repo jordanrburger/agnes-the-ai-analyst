@@ -337,6 +337,21 @@ async def delete_data_app_table(slug: str, table: str, request: Request, user: A
         await run_in_threadpool(tables_service.delete_table, app_id, table, actor_id=user["id"])
     except tables_service.TableNotDeclared as exc:
         raise HTTPException(status_code=404, detail="table_not_declared") from exc
+    except tables_service.TableInDataPackages as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "table_in_data_packages", "packages": _packages_visible_to(user, exc.packages)},
+        ) from exc
+
+
+def _packages_visible_to(user: Any, packages: list[dict]) -> list[dict]:
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import StackResolver
+
+    if not is_user_admin(user["id"]):
+        visible = {e.id for e in StackResolver().browse(user["id"], ResourceType.DATA_PACKAGE)}
+        packages = [p for p in packages if p["id"] in visible]
+    return [{"id": p["id"], "slug": p["slug"], "name": p["name"]} for p in packages]
 
 
 def _compact_one_table(repo: Any, row: dict, limits: Any, extracts_dir: Path) -> tuple[str, dict]:

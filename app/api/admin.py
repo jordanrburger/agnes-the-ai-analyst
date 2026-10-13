@@ -5031,6 +5031,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "process and worker runs a release with the cancellation core."
             ),
         },
+        "report_actions_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "report_actions_enabled", False),
+            "hint": (
+                "Report actions: published reports can declare actions that start a pinned agent with the "
+                "reader's own frozen results after the reader confirms them. OFF answers 409 feature_disabled "
+                "on every action route and refuses declarations. Turn on only once every gateway, API process "
+                "and worker runs a release that carries it."
+            ),
+        },
         "stack_auto_membership": {
             "kind": "bool",
             "default": _flag_default("features", "stack_auto_membership", False),

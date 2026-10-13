@@ -158,12 +158,17 @@ jobs:
     if: needs.decide.outputs.main_groups != '[]'
     timeout-minutes: 45
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         group: ${{ fromJSON(needs.decide.outputs.main_groups) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -179,6 +184,7 @@ jobs:
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Run tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
+        timeout-minutes: 40
         # `scripts/ci/shard_files.py` packs whole test files onto the matrix's
         # jobs, balanced by the committed `.test_durations` file, and pytest
         # gets only this shard's paths — so each xdist worker collects its shard's
@@ -240,6 +246,14 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+
   test-pg:
     # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
     # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise
@@ -248,12 +262,17 @@ jobs:
     if: needs.decide.outputs.pg_groups != '[]'
     timeout-minutes: 45
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
     strategy:
-      fail-fast: false
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         group: ${{ fromJSON(needs.decide.outputs.pg_groups) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -269,6 +288,7 @@ jobs:
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Run Postgres contract tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
+        timeout-minutes: 40
         run: |
           echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
           shard_list="$RUNNER_TEMP/shard-files.txt"
@@ -301,6 +321,14 @@ jobs:
           path: ${{ runner.temp }}/feature-trace.json
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Eject the merge-queue entry on the first failure
+        if: (failure() || cancelled()) && github.event_name == 'merge_group'
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
 
   feature-coverage:
     needs: [decide, test-shard, test-pg]
@@ -355,7 +383,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: web

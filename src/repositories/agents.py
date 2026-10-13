@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -9,6 +10,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import duckdb
 
 from src.repositories.agents_pg import scope_without_caller
+
+_DEFAULT_SEED_LOCK = threading.Lock()
 
 _UPDATABLE = frozenset(
     {
@@ -349,6 +352,10 @@ class AgentsRepository:
         was always meant to be ``'ready'``, and touching the timestamp would
         reshuffle a recency-ordered list for an edit the owner never made.
         """
+        with _DEFAULT_SEED_LOCK:
+            return self._get_or_create_default_unlocked(owner_user_id)
+
+    def _get_or_create_default_unlocked(self, owner_user_id: str) -> Dict[str, Any]:
         row = self.conn.execute(
             "SELECT * FROM agents WHERE owner_user_id = ? AND is_default AND deleted_at IS NULL",
             [owner_user_id],

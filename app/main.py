@@ -680,6 +680,7 @@ from app.api.agent_triggers import router as agent_triggers_router
 from app.api.agent_voice import router as agent_voice_router
 from app.api.agent_webhooks import router as agent_webhooks_router
 from app.api.agents_admin import router as agents_admin_router
+from app.api.artifact_actions import router as artifact_actions_router
 from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_starters import router as artifact_starters_router
@@ -765,6 +766,7 @@ from app.api.mcp_streamable import _mcp_oauth_discovery_routes
 from app.api.mcp_streamable import mount_root_route as _mcp_streamable_mount_root_route
 from app.api.mcp_user_secrets import router as mcp_user_secrets_router
 from app.api.me import router as me_router
+from app.api.me_memory import router as me_memory_router
 from app.api.me_phone_numbers import router as me_phone_numbers_router
 from app.api.me_preferences import router as me_preferences_router
 from app.api.me_stats import router as me_stats_router
@@ -846,6 +848,10 @@ from app.api.wallet_notice_settings import router as wallet_notice_settings_rout
 from app.api.wallet_purchases import router as wallet_purchases_router
 from app.api.wallet_reports import router as wallet_reports_router
 from app.api.web_telemetry import router as web_telemetry_router
+
+# `app.api.agents` is gone — /api/agents was retired into /api/v1/agents
+# (Task C1.2) and the module deleted on main, so only the builder routers
+# survive this merge.
 from app.api.welcome import router as welcome_router
 from app.api.whats_new import router as whats_new_router
 from app.auth.mcp_oauth import make_consent_routes as _make_mcp_consent_routes
@@ -1811,6 +1817,9 @@ async def lifespan(app):
                         # restart. The seeded password must still be changed.
                         repo.update(id=user_id, password_hash=password_hash, must_change_password=True)
                         logger.info("Set password on existing seed admin: %s", seed_email)
+                from app.auth.provisioning import ensure_default_agent
+
+                ensure_default_agent(user_id)
                 # Make sure the seed admin is actually in the Admin group — this
                 # is what gives them admin access in v12. Idempotent. Look the
                 # group up through the factory so we get the ACTIVE backend's id
@@ -3435,6 +3444,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_voice_secrets_router)
     app.include_router(me_phone_numbers_router)
     app.include_router(me_preferences_router)
+    app.include_router(me_memory_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
@@ -3572,6 +3582,7 @@ def create_app() -> FastAPI:
     app.include_router(artifacts_router)
     app.include_router(artifact_comments_router)
     app.include_router(artifact_decisions_router)
+    app.include_router(artifact_actions_router)
     app.include_router(artifact_watches_router)
     app.include_router(artifact_starters_router)
     app.include_router(design_systems_router)

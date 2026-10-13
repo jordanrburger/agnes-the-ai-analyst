@@ -198,14 +198,14 @@ def test_list_page_disabled_shows_empty_state(web_env):
 def test_detail_page_requires_login(web_env):
     _create_app_row(slug="myapp")
     c = web_env["client"]
-    resp = c.get("/apps/detail/myapp", follow_redirects=False)
+    resp = c.get("/_legacy/apps/detail/myapp", follow_redirects=False)
     assert resp.status_code in (302, 307, 401, 403)
 
 
 def test_detail_page_renders_for_owner_with_deploy_button(web_env):
     _create_app_row(slug="myapp", owner_id="owner1", state="stopped")
     c = web_env["client"]
-    resp = c.get("/apps/detail/myapp", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps/detail/myapp", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert "myapp" in resp.text
     assert "Deploy" in resp.text
@@ -235,7 +235,7 @@ def test_detail_page_for_granted_non_owner_hides_deploy_and_logs(web_env):
         conn.close()
 
     c = web_env["client"]
-    resp = c.get("/apps/detail/granted1", headers=_auth(web_env["other_pat"]))
+    resp = c.get("/_legacy/apps/detail/granted1", headers=_auth(web_env["other_pat"]))
     assert resp.status_code == 200
     assert "granted1" in resp.text
     assert 'id="dda-deploy-btn"' not in resp.text
@@ -246,13 +246,13 @@ def test_detail_page_for_granted_non_owner_hides_deploy_and_logs(web_env):
 def test_detail_page_for_stranger_403s(web_env):
     _create_app_row(slug="myapp", owner_id="owner1")
     c = web_env["client"]
-    resp = c.get("/apps/detail/myapp", headers=_auth(web_env["other_pat"]))
+    resp = c.get("/_legacy/apps/detail/myapp", headers=_auth(web_env["other_pat"]))
     assert resp.status_code == 403
 
 
 def test_detail_page_missing_app_404s(web_env):
     c = web_env["client"]
-    resp = c.get("/apps/detail/does-not-exist", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps/detail/does-not-exist", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 404
 
 
@@ -291,7 +291,7 @@ def test_detail_page_granted_viewer_sees_readonly_chip_and_no_toggle(web_env):
     _grant_data_app("grantedshare", "other1", "dda-share-viewers")
 
     c = web_env["client"]
-    resp = c.get("/apps/detail/grantedshare", headers=_auth(web_env["other_pat"]))
+    resp = c.get("/_legacy/apps/detail/grantedshare", headers=_auth(web_env["other_pat"]))
     assert resp.status_code == 200
     assert 'id="dda-vis"' in resp.text
     assert "data-share-open" not in resp.text
@@ -307,7 +307,7 @@ def test_detail_page_owner_mode_shows_publishing_warning(web_env):
     grants can fetch."""
     _create_app_row(slug="ownermode", owner_id="owner1", state="stopped")
     c = web_env["client"]
-    resp = c.get("/apps/detail/ownermode", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps/detail/ownermode", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     # The RENDERED note, not the whole page: the save script legitimately
     # carries both texts so it can re-render the note after a mode flip.
@@ -334,11 +334,11 @@ def test_detail_linked_app_share_control_is_admin_only(web_env):
     _grant_data_app("kbc-identity-linked", "other1", "dda-linked-viewers")
 
     c = web_env["client"]
-    admin_resp = c.get("/apps/detail/kbc-identity-linked", headers=_auth(web_env["admin_pat"]))
+    admin_resp = c.get("/_legacy/apps/detail/kbc-identity-linked", headers=_auth(web_env["admin_pat"]))
     assert admin_resp.status_code == 200
     assert "data-share-open" in admin_resp.text
 
-    viewer_resp = c.get("/apps/detail/kbc-identity-linked", headers=_auth(web_env["other_pat"]))
+    viewer_resp = c.get("/_legacy/apps/detail/kbc-identity-linked", headers=_auth(web_env["other_pat"]))
     assert viewer_resp.status_code == 200
     assert "data-share-open" not in viewer_resp.text
     # Linked apps have no hosted lifecycle, so no identity toggle either way.
@@ -368,7 +368,7 @@ def test_apps_detail_path_does_not_collide_with_proxy_catchall(web_env):
     actually answers `/apps/detail/<real-slug>`."""
     _create_app_row(slug="realslug", owner_id="owner1", state="stopped")
     c = web_env["client"]
-    resp = c.get("/apps/detail/realslug", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps/detail/realslug", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert "text/html" in resp.headers["content-type"]
     assert "realslug" in resp.text
@@ -393,7 +393,7 @@ def test_apps_detail_anything_hits_web_route_404_not_proxy(web_env):
     catch-all for an app literally named "detail" (there can't be one).
     """
     c = web_env["client"]
-    resp = c.get("/apps/detail/anything", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps/detail/anything", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 404
     assert resp.json()["detail"] == "data_app_not_found"
 
@@ -429,7 +429,7 @@ def test_list_page_shows_linked_row_with_external_open(web_env):
 def test_detail_linked_hides_deploy_shows_override_form(web_env):
     c = web_env["client"]
     _create_linked_row()
-    resp = c.get("/apps/detail/kbc-sales", headers=_auth(web_env["admin_pat"]))
+    resp = c.get("/_legacy/apps/detail/kbc-sales", headers=_auth(web_env["admin_pat"]))
     assert resp.status_code == 200
     # linked apps have no deploy lifecycle
     assert "dda-deploy-btn" not in resp.text
@@ -483,7 +483,7 @@ def test_detail_page_404s_soft_deleted_linked_app(web_env):
     _create_linked_row(slug="kbc-gone-def456", name="Gone2")
     _hide_linked_row("kbc-gone-def456")
     c = web_env["client"]
-    resp = c.get("/apps/detail/kbc-gone-def456", headers=_auth(web_env["admin_pat"]))
+    resp = c.get("/_legacy/apps/detail/kbc-gone-def456", headers=_auth(web_env["admin_pat"]))
     assert resp.status_code == 404
 
 
@@ -543,7 +543,7 @@ def test_detail_page_links_the_url_when_the_proxy_would_serve_it(web_env, state)
     """
     _set_data_apps_config(web_env["data_dir"], allow_same_origin=True)
     _create_app_row(slug="wake1", owner_id="owner1", state=state)
-    resp = web_env["client"].get("/apps/detail/wake1", headers=_auth(web_env["owner_pat"]))
+    resp = web_env["client"].get("/_legacy/apps/detail/wake1", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert '<a href="/apps/wake1/"' in resp.text
 
@@ -552,7 +552,7 @@ def test_detail_page_links_the_url_when_the_proxy_would_serve_it(web_env, state)
 def test_detail_page_does_not_link_the_url_when_the_proxy_would_refuse(web_env, state):
     _set_data_apps_config(web_env["data_dir"], allow_same_origin=True)
     _create_app_row(slug="dead1", owner_id="owner1", state=state)
-    resp = web_env["client"].get("/apps/detail/dead1", headers=_auth(web_env["owner_pat"]))
+    resp = web_env["client"].get("/_legacy/apps/detail/dead1", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert '<a href="/apps/dead1/"' not in resp.text
     assert "<code>/apps/dead1/</code>" in resp.text
@@ -568,7 +568,7 @@ def test_detail_page_does_not_link_the_url_when_the_deployment_cannot_serve_apps
     default. (Devin Review on #2336.)
     """
     _create_app_row(slug="noserve", owner_id="owner1", state=state)
-    resp = web_env["client"].get("/apps/detail/noserve", headers=_auth(web_env["owner_pat"]))
+    resp = web_env["client"].get("/_legacy/apps/detail/noserve", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert '<a href="/apps/noserve/"' not in resp.text
     assert "<code>/apps/noserve/</code>" in resp.text
@@ -581,8 +581,8 @@ def test_detail_page_identity_note_is_about_the_owner_not_the_reader(web_env):
     same for the owner and for the admin."""
     _create_app_row(slug="adminview", owner_id="owner1", state="stopped")
     c = web_env["client"]
-    admin_resp = c.get("/apps/detail/adminview", headers=_auth(web_env["admin_pat"]))
-    owner_resp = c.get("/apps/detail/adminview", headers=_auth(web_env["owner_pat"]))
+    admin_resp = c.get("/_legacy/apps/detail/adminview", headers=_auth(web_env["admin_pat"]))
+    owner_resp = c.get("/_legacy/apps/detail/adminview", headers=_auth(web_env["owner_pat"]))
     import html as _html
 
     for resp in (admin_resp, owner_resp):
@@ -601,7 +601,7 @@ def test_detail_page_identity_script_rerenders_the_note_from_the_response(web_en
     save returns before that line, so the old text survives there."""
     _create_app_row(slug="notelive", owner_id="owner1", state="stopped")
     c = web_env["client"]
-    resp = c.get("/apps/detail/notelive", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps/detail/notelive", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     html = resp.text
     assert 'id="dda-identity-note"' in html

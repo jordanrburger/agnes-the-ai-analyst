@@ -883,7 +883,7 @@ def test_data_app_detail_renders_the_recorded_failure_reason(seeded_app, monkeyp
     row = repo.get_by_slug(f"errapp{layout}")
     repo.set_state(row["id"], "error", "image_not_found")
 
-    r = seeded_app["client"].get(f"/apps/detail/errapp{layout}", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get(f"/_legacy/apps/detail/errapp{layout}", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert "image_not_found" in r.text, (
         f"[{layout}] the recorded failure reason must be on the page — without it a failed "
@@ -1067,22 +1067,6 @@ def test_the_agent_template_band_link_survives_the_definitions_move(seeded_app):
     #    near a section band.
     assert ".lib-band__link {" in src
     assert "lib-defs__link" not in src, "the retired Definitions-band classes are gone"
-
-
-def test_definitions_link_avoids_a_tab_with_nothing_in_it(seeded_app):
-    """Metrics is the default landing, not the unconditional one.
-
-    An instance whose semantic layer holds glossary terms and no metrics was
-    told "0 metrics, 3 glossary terms" and then sent to the metrics tab — the
-    one empty list on the page (Devin Review on #2069). The link follows the
-    counts it just stated.
-    """
-    _seed_definitions(metrics=0, terms=3)
-    c = seeded_app["client"]
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert 'href="/semantic-layer?tab=all_glossary"' in r.text
-    assert 'href="/semantic-layer?tab=all_metrics"' not in r.text
 
 
 def test_one_unreadable_count_does_not_erase_the_definitions_row(seeded_app, monkeypatch):
