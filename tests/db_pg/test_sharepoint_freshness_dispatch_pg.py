@@ -243,6 +243,21 @@ def test_refresh_failed_read_keeps_the_version_and_records_the_attempt(refreshed
     assert _set_row(pg_env, "folder-b") == (before, "failed")
 
 
+def test_a_refresh_that_cannot_reach_graph_records_the_failed_attempt(refreshed, pg_env, monkeypatch):  # noqa: F811
+    from connectors.sharepoint.graph_client import SharePointGraphError
+
+    async def unreachable(*_a, **_k):
+        raise SharePointGraphError("All connection attempts failed")
+
+    monkeypatch.setattr(acl_refresh, "drive_site", unreachable)
+    with pytest.raises(SharePointGraphError):
+        asyncio.run(acl_refresh.run_acl_refresh("conn1", DRIVE, all_sets=True))
+
+    with pg_env.connect() as conn:
+        statuses = {r[0] for r in conn.execute(sa.text("SELECT last_attempt_status FROM sp_acl_sets"))}
+    assert statuses == {"failed"}
+
+
 def test_refresh_of_a_root_that_now_inherits_rebinds_its_files_to_the_parent(refreshed, pg_env):  # noqa: F811
     from tests.db_pg.test_sharepoint_walk_pg import _perm
 

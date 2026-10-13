@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx
+
 from connectors.sharepoint.access.ancestry import MAX_DEPTH, ParentSource, nearest_acl_root
 from connectors.sharepoint.access.http import AccessHttp
 from connectors.sharepoint.access.walk import (
@@ -18,6 +20,7 @@ from connectors.sharepoint.access.walk import (
     log_hidden_membership_entries,
     read_acl_sets,
 )
+from connectors.sharepoint.graph_client import SharePointGraphError
 from connectors.sharepoint.settings import resolve_sharepoint_settings
 from src.sharepoint_access.settings import REFRESH_JITTER_FRACTION, access_settings
 from src.sharepoint_access.store_types import (
@@ -91,6 +94,44 @@ def due_cutoff(now: datetime, refresh_interval_hours: int, jitter: float) -> dat
 
 
 async def run_acl_refresh(
+    connection_id: str,
+    drive_id: str,
+    *,
+    all_sets: bool = False,
+    phase: str = "both",
+    inline_limit: int | None = None,
+    stage: str | None = None,
+    after: str | None = None,
+    priority: int = 0,
+) -> dict[str, Any]:
+    try:
+        return await _run_acl_refresh(
+            connection_id,
+            drive_id,
+            all_sets=all_sets,
+            phase=phase,
+            inline_limit=inline_limit,
+            stage=stage,
+            after=after,
+            priority=priority,
+        )
+    except (SharePointGraphError, httpx.HTTPError, OSError) as exc:
+        _record_failure(connection_id, drive_id, all_sets, exc)
+        raise
+
+
+def _record_failure(connection_id: str, drive_id: str, all_sets: bool, exc: BaseException) -> None:
+    from src.repositories import sharepoint_acl_repo
+
+    repo = sharepoint_acl_repo()
+    cutoff = None
+    if not all_sets:
+        cutoff = due_cutoff(datetime.now(UTC), access_settings().refresh_interval_hours, 0.5)
+    ids = [int(t["id"]) for t in repo.sets_due_refresh(connection_id, drive_id, cutoff)]
+    repo.record_failed_attempts(ids, f"{type(exc).__name__}: {exc}")
+
+
+async def _run_acl_refresh(
     connection_id: str,
     drive_id: str,
     *,

@@ -467,6 +467,19 @@ class SharePointAclPgRepository:
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt.order_by(s.c.id)).mappings()]
 
+    def record_failed_attempts(self, set_ids: Iterable[int], error: str) -> int:
+        ids = sorted(set(set_ids))
+        if not ids:
+            return 0
+        s = self._sets
+        stmt = (
+            sa.update(s)
+            .where(s.c.id.in_(ids))
+            .values(last_attempt_at=_now(), last_attempt_status="failed", error_detail=error[:2000])
+        )
+        with self._engine.begin() as conn:
+            return int(conn.execute(stmt).rowcount or 0)
+
     def refresh_set(self, set_id: int, expected_version: int, read: AclSetRead) -> tuple[bool, ChangedSet | None]:
         s = self._sets
         with self._engine.begin() as conn:
