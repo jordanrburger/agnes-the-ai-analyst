@@ -56,7 +56,7 @@ before anything else happens:
   runner still marks the file processed, so it is looked at again only when
   its content changes. Older `agnes push` clients uploaded such bookkeeping-only files,
   and this check keeps them from being billed and counted as failed "other"
-  tasks. Migration `0281` deleted the rows they had already produced
+  tasks. Migration `0288` deleted the rows they had already produced
   (analyst, zero user turns, a last message that is neither user, assistant
   nor tool, no memory signal or proposal evidence attached). Rows extracted before this change keep their old
   `message_count` and `last_message_role` until the conversation is

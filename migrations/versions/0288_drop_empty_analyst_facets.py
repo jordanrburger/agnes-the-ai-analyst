@@ -1,7 +1,7 @@
 """drop empty analyst session facets: remove facet rows extracted from transcripts that held no conversation
 
-Revision ID: 0281_drop_empty_analyst_facets
-Revises: 0280_memory_audience_group_ids
+Revision ID: 0288_drop_empty_analyst_facets
+Revises: 0287_sharepoint_walk_staging
 Create Date: 2026-10-13
 """
 
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0281_drop_empty_analyst_facets"
-down_revision: str | Sequence[str] | None = "0280_memory_audience_group_ids"
+revision: str = "0288_drop_empty_analyst_facets"
+down_revision: str | Sequence[str] | None = "0287_sharepoint_walk_staging"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
