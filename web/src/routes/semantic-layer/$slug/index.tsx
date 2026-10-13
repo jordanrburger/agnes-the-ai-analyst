@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
-import { ToastStack, useToasts } from '../../../components/Toaster'
+import { toast } from '../../../patterns/toast'
 import { ConfirmAction, IndexPage, SectionTabs } from '../../../patterns'
 import { semanticOverviewApi } from '../../../features/semantic-model-overview/api'
 import {
@@ -45,7 +45,6 @@ function SemanticModelOverviewRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => semanticOverviewApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const [pending, setPending] = useState<PendingAction>(null)
 
   const tab: OverviewTab = search.tab ?? 'datasets'
@@ -193,7 +192,6 @@ function SemanticModelOverviewRoute() {
         onCancel={() => setPending(null)}
         onConfirm={() => reattach.mutate()}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import {
   ExclusiveFacetFilter,
   IndexPage,
@@ -84,7 +84,6 @@ function MirrorGapNote({ gap }: { gap: MirrorGap[] }) {
 function AdminIssuesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => issuesApi(api), [api])
-  const toast = useAppToast()
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<IssueQueueStatus>('active')
   const { report: openId } = Route.useSearch()
@@ -146,7 +145,7 @@ function AdminIssuesRoute() {
 
   useEffect(() => {
     if (issues.error) toast('Failed to load: ' + issues.error.message, 'error')
-  }, [issues.error, toast])
+  }, [issues.error])
 
   const rows = issues.data?.rows
   const showCategory =

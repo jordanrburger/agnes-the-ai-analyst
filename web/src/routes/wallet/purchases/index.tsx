@@ -53,8 +53,6 @@ function WalletPurchasesRoute() {
           }
         />
       }
-    >
-      {shell.toasts}
-    </IndexPage>
+    ></IndexPage>
   )
 }

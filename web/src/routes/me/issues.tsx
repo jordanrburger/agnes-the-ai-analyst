@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ExclusiveFacetFilter, IndexPage, SidePanel, type ExclusiveFacet } from '../../patterns'
 import { useCommentComposer } from '../../features/issues/useCommentComposer'
 import { DETAIL_REFRESH_MS, issuesApi, LIST_REFRESH_MS } from '../../features/issues/api'
@@ -50,7 +50,6 @@ export const Route = createFileRoute('/me/issues')({
 function MyIssuesRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => issuesApi(api), [api])
-  const toast = useAppToast()
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<IssueQueueStatus>('active')
   const { report: openId } = Route.useSearch()
@@ -94,7 +93,7 @@ function MyIssuesRoute() {
 
   useEffect(() => {
     if (issues.error) toast('Failed to load: ' + issues.error.message, 'error')
-  }, [issues.error, toast])
+  }, [issues.error])
 
   const rows = issues.data?.rows
   const showCategory =

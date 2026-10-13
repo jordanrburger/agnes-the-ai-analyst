@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../../components/Toaster'
+import { toast } from '../../../patterns/toast'
 import { IndexPage } from '../../../patterns'
 import { storeLintApi } from '../../../features/store-lint/api'
 import {
@@ -48,7 +48,6 @@ function StoreLintRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => storeLintApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const navigate = Route.useNavigate()
   // Normalised again here: the root route validates nothing, so its raw
   // search is merged into this route's.
@@ -76,7 +75,7 @@ function StoreLintRoute() {
 
   useEffect(() => {
     if (findings.error) toast('Failed to load findings: ' + findings.error.message, 'error')
-  }, [findings.error, toast])
+  }, [findings.error])
 
   const invalidateAll = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY_PREFIX })
 
@@ -162,8 +161,6 @@ function StoreLintRoute() {
           failed: findings.error ? 'Failed to load: ' + findings.error.message : undefined,
         },
       }}
-    >
-      <ToastStack toasts={toasts} />
-    </IndexPage>
+    ></IndexPage>
   )
 }

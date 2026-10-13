@@ -33,8 +33,6 @@ function WalletReconciliationRoute() {
           onKind={(kind) => void navigate({ search: { ...search, kind }, hash: 'ledger' })}
         />
       }
-    >
-      {shell.toasts}
-    </IndexPage>
+    ></IndexPage>
   )
 }

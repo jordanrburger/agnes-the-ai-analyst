@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { sectionTabsFor } from '../../bootstrap'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, SectionTabs } from '../../patterns'
 import { CreateSourcePanel } from '../../features/semantic-sources/CreateSourcePanel'
 import { semanticSourcesApi } from '../../features/semantic-sources/api'
@@ -40,7 +40,6 @@ function SemanticSourcesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => semanticSourcesApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const [deleting, setDeleting] = useState<SemanticSource | null>(null)
   const [creating, setCreating] = useState(false)
   const [filter, setFilter] = useState('')
@@ -56,7 +55,7 @@ function SemanticSourcesRoute() {
 
   useEffect(() => {
     if (sources.error) toast('Failed to load sources: ' + sources.error.message, 'error')
-  }, [sources.error, toast])
+  }, [sources.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 

@@ -41,8 +41,6 @@ function WalletMandatesRoute() {
           toast={shell.toast}
         />
       }
-    >
-      {shell.toasts}
-    </IndexPage>
+    ></IndexPage>
   )
 }

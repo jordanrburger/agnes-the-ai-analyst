@@ -38,8 +38,6 @@ function WalletNoticesRoute() {
           liveCount={overview ? liveConditions(overview).length : undefined}
         />
       }
-    >
-      {shell.toasts}
-    </IndexPage>
+    ></IndexPage>
   )
 }
