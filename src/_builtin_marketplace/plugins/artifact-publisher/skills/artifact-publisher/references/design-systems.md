@@ -20,10 +20,12 @@ them up instead of waiting for the user to name one:
 - **The user names one** ("use the corporate design", "our brand, version
   2"), or the artifact you are revising already carries one: use it.
 - **A new artifact, nothing named:** call `design_system_list()` once,
-  before you write the document. If it returns any, show the user their
+  before you write the document. Skip any whose `head_version` is null: it
+  has no published version yet, so it has no starter and cannot be applied.
+  If any remain, show the user their
   names and one-line descriptions and ask whether to use one; recommend the
   one that fits the audience (for example a company brand for a document
-  leaving the team). If it returns none, say nothing and publish without.
+  leaving the team). If none remain, say nothing and publish without.
 - **The user declines,** or the artifact is a quick personal note: publish
   without one, and do not ask again for later versions of that artifact.
 
