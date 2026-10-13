@@ -427,14 +427,24 @@ def suite_groups(
     return list(range(1, min(shards, len(selected), max(1, needed)) + 1))
 
 
-def full_plan(main_shards: int, pg_shards: int, reason: str) -> Plan:
-    return Plan(FULL, [], list(range(1, main_shards + 1)), list(range(1, pg_shards + 1)), True, reason)
+def full_plan(main_shards: int, pg_shards: int, reason: str, *, web: bool = True) -> Plan:
+    return Plan(FULL, [], list(range(1, main_shards + 1)), list(range(1, pg_shards + 1)), web, reason)
+
+
+def touches_web(paths: Iterable[str]) -> bool:
+    return any(path.startswith(WEB_INPUTS) for path in paths)
 
 
 def plan(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool, main_shards: int, pg_shards: int) -> Plan:
     scope, tests, reason = decide(repo_dir, base_sha, head_sha, impacted=impacted)
     if scope == FULL:
-        return full_plan(main_shards, pg_shards, reason)
+        # The Python suite is full, but the web jobs only owe a run when a web
+        # input changed. A diff that could not be read keeps them (fail closed).
+        try:
+            web = touches_web(changed_paths(repo_dir, base_sha, head_sha))
+        except (OSError, ValueError, RuntimeError):
+            web = True
+        return full_plan(main_shards, pg_shards, reason, web=web)
     if scope == DOCS:
         return Plan(DOCS, tests, [], [], False, reason)
     try:
@@ -444,7 +454,7 @@ def plan(repo_dir: Path, base_sha: str, head_sha: str, *, impacted: bool, main_s
         changed = changed_paths(repo_dir, base_sha, head_sha)
     except (OSError, ValueError, RuntimeError) as error:
         return full_plan(main_shards, pg_shards, f"impacted shard sizing failed: {error}")
-    web = any(path.startswith(WEB_INPUTS) for path in changed)
+    web = touches_web(changed)
     return Plan(scope, tests, main_groups, pg_groups, web, reason)
 
 

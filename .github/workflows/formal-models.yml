@@ -38,7 +38,12 @@ on:
       - "src/repositories/source_*"
       - "app/api/sync.py"
       - "cli/lib/pull.py"
-  merge_group:
+  # No `merge_group` trigger on purpose. This is not a required check, so the
+  # queue never waits on it, and its `tlc` job exceeded its 30-minute timeout on
+  # nearly every merge-queue run (94 of the last 100 were cancelled), burning a
+  # runner per entry for no signal. Re-add the trigger together with a fix for
+  # the TLC runtime, or when this becomes a required check (a required check
+  # needs a run on the queue's synthetic commit).
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
