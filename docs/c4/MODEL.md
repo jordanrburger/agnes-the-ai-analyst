@@ -969,7 +969,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - ← `gwAgentSessions` Agent sessions API — Flushes the broker usage ledger before reporting an agent's monthly usage [in-process]
   - ← `gwChatManager` ChatManager — Checks the token budget; mints kai-agent engine session tokens [in-process]
   - ← `gwProvider` Sandbox providers — Mints the engine session token; consumes the broker's run-budget refusal [in-process]
-  - ← `wkMemoryChecks` Corporate memory checks — Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger [in-process]
+  - ← `wkMemoryChecks` Corporate memory checks — Check turns, drafting and grading are labelled memory_check_run, memory_check_draft and memory_check_grade so their cost lands in the ledger [in-process]
 
 ##### Agent authority and runs — `apiAgentAuthority`
 
@@ -2381,11 +2381,11 @@ Corporate memory capture and review: the signal pass over analysed conversations
 
 *Component · Python, LLM*
 
-The corporate-memory-check job: drafts one or two questions with must and must-not phrases for each proposal addressed to everyone, runs each as a headless one-shot agent turn several times without the change and several times with it applied as a candidate overlay, and marks the proposal verified or unverified, including budget_exhausted when the day's cap is spent. Runs as the memory-check-runner system identity with the everyone scope, never Admin; its sessions are kept out of session analysis, signals, usage and history. Runs every ten minutes on processes that run chat; request_memory_checks queues a prioritised run for named proposals. An applied proposal's checks become its item's checks. The hourly corporate-memory-recheck job re-runs each item's checks with the item as delivered, under the same identity, lock and budget: a check that stops passing opens an update proposal with the failing run as evidence, an edited approval or a withdrawn Kai note requests one sooner, and items nobody used and nothing re-verified for stale_after_days are proposed for retirement.
+The corporate-memory-check job: drafts one or two questions, each with the claim a correct answer states and the phrases only a wrong answer contains, for each proposal addressed to everyone and in a memory domain the runner receives, runs each as a headless one-shot agent turn several times without the change and several times with it applied as a candidate overlay, has a model judge whether each answer states the claim, and marks the proposal verified or unverified, including budget_exhausted when the day's cap is spent. Runs as the memory-check-runner system identity with the everyone scope, never Admin; its sessions are kept out of session analysis, signals, usage and history. Runs every ten minutes on processes that run chat; request_memory_checks queues a prioritised run for named proposals. An applied proposal's checks become its item's checks. The hourly corporate-memory-recheck job re-runs each item's checks with the item as delivered, under the same identity, lock and budget: a check that stops passing opens an update proposal with the failing run as evidence, an edited approval or a withdrawn Kai note requests one sooner, and items nobody used and nothing re-verified for stale_after_days are proposed for retirement.
 
 - Uses:
   - → `gwChatManager` ChatManager — Runs each check attempt as a headless one-shot turn on the live ChatManager [in-process]
-  - → `apiBroker` Secret broker — Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger [in-process]
+  - → `apiBroker` Secret broker — Check turns, drafting and grading are labelled memory_check_run, memory_check_draft and memory_check_grade so their cost lands in the ledger [in-process]
   - → `wkMemoryCapture` Corporate memory capture — Reads proposals and items; an applied proposal's checks become its item's checks; a failing or stale item gets an update or retire proposal [in-process]
   - → `appState` App state — memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget [SQL]
 - Used by:

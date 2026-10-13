@@ -12,6 +12,7 @@ from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import build_record
 from tests.db_pg._memory_check_util import (
     CONFIG,
+    DRAFT,
     DraftingExtractor,
     RecordedTurnExecutor,
     check_world,
@@ -159,9 +160,12 @@ def test_a_proposal_that_changes_the_answer_is_verified(world):
     assert (latest["status"], latest["reason"]) == ("verified", "verified")
     assert (latest["baseline_rate"], latest["candidate_rate"]) == (0.0, 1.0)
     assert executor.calls == PLANNED_ONE_CHECK and extractor.calls == 1
+    assert extractor.judged == PLANNED_ONE_CHECK
+    assert {s for _, purpose, s in extractor.sessions if purpose == "memory_check_grade"} == set(executor.sessions)
     assert stats["claimed"] == 1 and stats["finished"] == 1
     [check] = memory_checks_repo().list_checks(proposal_id=proposal["id"])
     assert check["created_by"] == "memory-check-runner"
+    assert check["expectations"]["must_state"] == DRAFT["must_state"]
     assert check["expectations"]["tables"] == [] and check["expectations"]["metrics"] == []
 
 
@@ -957,10 +961,12 @@ def test_resolve_conflict_losers_are_never_regression_checks(world):
     assert _latest(proposal["id"])["regression_check_ids"] == [kept["id"]]
 
 
-def test_a_group_proposal_ends_unverified_without_spending(world):
+@pytest.mark.parametrize("payload", [{"audience": "group:g_finance"}, {"domain_ids": ["md_finance"]}])
+def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(world, payload):
     from src.repositories import memory_checks_repo
 
-    proposal, _ = _update_proposal(world, audience="group:g_finance")
+    world.add_domain("md_finance", "md_finance", "md_finance")
+    proposal, _ = _update_proposal(world, **payload)
     executor = _executor()
     extractor = DraftingExtractor()
     _run(executor, extractor=extractor)
@@ -1065,6 +1071,7 @@ def test_check_runs_record_cost_and_fingerprints(world):
                 workload=ctx.workload,
                 purpose=ctx.purpose,
                 subject_id=ctx.subject_id,
+                session_id=ctx.session_id,
             )
             return super().extract_json(**kwargs)
 
@@ -1072,9 +1079,9 @@ def test_check_runs_record_cost_and_fingerprints(world):
     _run(executor, extractor=BilledDrafting())
     latest = _latest(proposal["id"])
     assert latest["status"] == "verified"
-    assert latest["cost_usd"] == pytest.approx(0.06)
+    assert latest["cost_usd"] == pytest.approx(0.02 + 0.03 * PLANNED_ONE_CHECK)
     attempts = _attempts(latest["id"])
-    assert [a["cost_usd"] for a in attempts] == pytest.approx([0.01] * PLANNED_ONE_CHECK)
+    assert [a["cost_usd"] for a in attempts] == pytest.approx([0.03] * PLANNED_ONE_CHECK)
     assert all(a["rules_fingerprint"] for a in attempts)
     assert all(bool(a["overlay_fingerprint"]) == (a["arm"] == "candidate") for a in attempts)
     assert all(a["detail"]["delivered_ids"] for a in attempts)
@@ -1082,7 +1089,7 @@ def test_check_runs_record_cost_and_fingerprints(world):
     runs = memory_checks_repo().runs_for_evaluation(latest["id"])
     assert {r["arm"]: r["verdict"] for r in runs} == {"baseline": "fail", "candidate": "pass"}
     assert all(r["knowledge_fingerprint"] and r["closed_at"] for r in runs)
-    assert all(r["cost_usd"] == pytest.approx(0.02) and (r["passes"], r["attempts"])[1] == 2 for r in runs)
+    assert all(r["cost_usd"] == pytest.approx(0.06) and (r["passes"], r["attempts"])[1] == 2 for r in runs)
     candidate = next(r for r in runs if r["arm"] == "candidate")
     assert candidate["overlay"] == [proposal["id"]]
     baseline = next(r for r in runs if r["arm"] == "baseline")
@@ -1273,3 +1280,41 @@ def test_a_request_after_the_job_passed_the_proposal_is_not_absorbed(world):
     from src.repositories import memory_checks_repo
 
     assert memory_checks_repo().evaluation_count(first["id"]) == 2
+
+
+def test_a_literal_check_drafted_before_the_judge_is_redrafted_on_a_fresh_evaluation(world):
+    from src.repositories import memory_checks_repo
+
+    proposal, _ = _update_proposal(world)
+    checks = memory_checks_repo()
+    legacy = checks.create_check(
+        question="How many consultants are on bench this month?",
+        expectations=_expectations(must_contain=["the is_bench flag is true"]),
+        runs_per_check=2,
+        created_by="memory-check-runner",
+        proposal_id=proposal["id"],
+    )
+    extractor = DraftingExtractor()
+    _run(_executor(), extractor=extractor)
+    [check] = checks.list_checks(proposal_id=proposal["id"])
+    assert check["id"] != legacy["id"]
+    assert check["expectations"]["must_state"] == DRAFT["must_state"]
+    assert [c["id"] for c in checks.list_checks(proposal_id=proposal["id"], status="retired")] == [legacy["id"]]
+    assert extractor.calls == 1
+    assert _latest(proposal["id"])["reason"] == "verified"
+
+
+def test_a_redraft_that_yields_nothing_keeps_the_existing_checks(world):
+    from src.repositories import memory_checks_repo
+
+    proposal, _ = _update_proposal(world)
+    legacy = memory_checks_repo().create_check(
+        question="How many consultants are on bench this month?",
+        expectations=_expectations(must_contain=["is_bench"]),
+        runs_per_check=2,
+        created_by="memory-check-runner",
+        proposal_id=proposal["id"],
+    )
+    _run(_executor(), extractor=DraftingExtractor(checks=[]))
+    assert [c["id"] for c in memory_checks_repo().list_checks(proposal_id=proposal["id"])] == [legacy["id"]]
+    assert _latest(proposal["id"])["reason"] == "verified"

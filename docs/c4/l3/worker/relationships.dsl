@@ -144,7 +144,7 @@ wkMemoryCapture -> appState "memory_signals with their claim leases, improvement
 wkMemoryCapture -> apiSemanticEngine "Applies an approved semantic finding as a semantic annotation" "in-process"
 
 wkMemoryChecks -> gwChatManager "Runs each check attempt as a headless one-shot turn on the live ChatManager" "in-process"
-wkMemoryChecks -> apiBroker "Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger" "in-process"
+wkMemoryChecks -> apiBroker "Check turns, drafting and grading are labelled memory_check_run, memory_check_draft and memory_check_grade so their cost lands in the ledger" "in-process"
 wkMemoryChecks -> wkMemoryCapture "Reads proposals and items; an applied proposal's checks become its item's checks; a failing or stale item gets an update or retire proposal" "in-process"
 wkMemoryChecks -> appState "memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget" "SQL"
 

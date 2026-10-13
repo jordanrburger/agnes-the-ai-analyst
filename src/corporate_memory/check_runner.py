@@ -19,6 +19,7 @@ from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOA
 from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
 from src.corporate_memory.check_grading import grade_attempt
+from src.corporate_memory.check_judge import ClaimJudge, Judge, JudgeError
 from src.corporate_memory.check_scoring import (
     ARM_BASELINE,
     ARM_CANDIDATE,
@@ -265,12 +266,20 @@ def _draft_timeout(deadline: float) -> float:
     return max(1.0, min(float(ATTEMPT_TIMEOUT_S), _time_left(deadline) - ATTEMPT_MARGIN_S))
 
 
+def _drafted_without_a_claim(checks: Sequence[Mapping]) -> bool:
+    return all(
+        check.get("created_by") == CHECK_RUNNER_ACTOR and not (check.get("expectations") or {}).get("must_state")
+        for check in checks
+    )
+
+
 def _ensure_checks(
-    proposal: Mapping, extractor, catalog: Catalog, *, runs_per_check: int, deadline: float
+    proposal: Mapping, evaluation: Mapping, extractor, catalog: Catalog, *, runs_per_check: int, deadline: float
 ) -> list[dict] | None:
     repo = memory_checks_repo()
     existing = repo.list_checks(proposal_id=proposal["id"])
-    if existing:
+    redraft = bool(existing) and _drafted_without_a_claim(existing) and not repo.runs_for_evaluation(evaluation["id"])
+    if existing and not redraft:
         return existing
     payload = proposal.get("payload") or {}
     replaced = [proposal.get("target_id"), *(payload.get("conflict_item_ids") or [])]
@@ -286,6 +295,10 @@ def _ensure_checks(
         locked = improvement_proposals_repo().lock(proposal["id"], conn=conn)
         if locked is None or locked["status"] != STATUS_EVALUATING:
             return None
+        if redraft and not drafted:
+            return existing
+        if redraft:
+            repo.retire_checks(proposal_id=proposal["id"], conn=conn)
         return [
             repo.create_check(
                 question=draft.question,
@@ -397,7 +410,9 @@ def _attempt_problem(outcome, attempt: Mapping) -> str | None:
     return None
 
 
-def _run_attempt(executor, check: Mapping, run: Mapping, ordinal: int, arm: str, proposal_id: str | None) -> str:
+def _run_attempt(
+    executor, check: Mapping, run: Mapping, ordinal: int, arm: str, proposal_id: str | None, judge: Judge | None
+) -> str:
     repo = memory_checks_repo()
     lost: list[str] = []
 
@@ -427,9 +442,9 @@ def _run_attempt(executor, check: Mapping, run: Mapping, ordinal: int, arm: str,
     attempt = repo.attempt_for_session(outcome.session_id) if outcome.session_id else None
     if attempt is None:
         return _BUDGET if outcome.error == _BUDGET else _UNRECORDED
-    cost = _session_cost(outcome.session_id)
     problem = _attempt_problem(outcome, attempt)
     if problem is not None:
+        cost = _session_cost(outcome.session_id)
         repo.finish_attempt(outcome.session_id, status=_ERROR, detail={"reason": problem}, cost_usd=cost)
         return _BUDGET if outcome.error == _BUDGET else _ERROR
     try:
@@ -439,11 +454,16 @@ def _run_attempt(executor, check: Mapping, run: Mapping, ordinal: int, arm: str,
             tool_calls=extract_tool_calls(outcome.messages),
             tool_results=extract_tool_results(outcome.messages),
             delivered_ids=(attempt.get("detail") or {}).get("delivered_ids") or [],
+            question=check["question"],
+            judge=judge,
+            session_id=outcome.session_id,
         )
-    except (ExpectError, MalformedTranscript) as exc:
+    except (ExpectError, MalformedTranscript, JudgeError) as exc:
+        cost = _session_cost(outcome.session_id)
         repo.finish_attempt(outcome.session_id, status=_ERROR, detail={"reason": f"ungradable:{exc}"}, cost_usd=cost)
         return _ERROR
     status = "passed" if grade.passed else "failed"
+    cost = _session_cost(outcome.session_id)
     repo.finish_attempt(
         outcome.session_id,
         status=status,
@@ -508,7 +528,14 @@ def _parallel_attempts(config: Mapping) -> int:
 
 
 def _run_position(
-    step: Step, run: Mapping, proposal_id: str | None, *, executor, gate: Gate, stop: threading.Event
+    step: Step,
+    run: Mapping,
+    proposal_id: str | None,
+    *,
+    executor,
+    judge: Judge | None,
+    gate: Gate,
+    stop: threading.Event,
 ) -> str | None:
     check, _, ordinal, arm = step
     repo = memory_checks_repo()
@@ -524,7 +551,7 @@ def _run_position(
             return stopped
         if stop.is_set():
             return None
-        result = _run_attempt(executor, check, run, ordinal, arm, proposal_id)
+        result = _run_attempt(executor, check, run, ordinal, arm, proposal_id, judge)
         if result in (_LOST, _BUDGET):
             return result
         if result == _UNRECORDED:
@@ -538,6 +565,7 @@ def _run_positions(
     proposal_id: str | None,
     *,
     executor,
+    judge: Judge | None,
     gate: Gate,
     parallel: int,
 ) -> set[str]:
@@ -546,7 +574,7 @@ def _run_positions(
     def position(step: Step) -> str | None:
         run = runs[(step[0]["id"], step[3])]
         try:
-            reason = _run_position(step, run, proposal_id, executor=executor, gate=gate, stop=stop)
+            reason = _run_position(step, run, proposal_id, executor=executor, judge=judge, gate=gate, stop=stop)
         except BaseException:
             stop.set()
             raise
@@ -569,6 +597,7 @@ def _execute(
     runs: Mapping[tuple[str, str], dict],
     *,
     executor,
+    judge: Judge | None,
     config: Mapping,
     deadline: float,
     owner: str,
@@ -578,6 +607,7 @@ def _execute(
         runs,
         proposal_id,
         executor=executor,
+        judge=judge,
         gate=lambda: _gate(evaluation, proposal_id, config, deadline, owner),
         parallel=_parallel_attempts(config),
     )
@@ -620,7 +650,7 @@ def evaluate_proposal(
         return PAUSED
     try:
         checks = _ensure_checks(
-            proposal, extractor, catalog, runs_per_check=int(evaluation["runs_per_arm"]), deadline=deadline
+            proposal, evaluation, extractor, catalog, runs_per_check=int(evaluation["runs_per_arm"]), deadline=deadline
         )
     except (LLMRateLimitError, LLMTimeoutError) as exc:
         logger.info("memory checks: drafting for %s paused by a transient model error: %s", proposal_id, exc)
@@ -637,7 +667,15 @@ def evaluate_proposal(
     plan = _plan(checks, _regression_for(proposal, evaluation), int(evaluation["runs_per_arm"]))
     runs = _ensure_runs(evaluation["id"], proposal_id, plan)
     return _execute(
-        evaluation, proposal_id, plan, runs, executor=executor, config=config, deadline=deadline, owner=owner
+        evaluation,
+        proposal_id,
+        plan,
+        runs,
+        executor=executor,
+        judge=ClaimJudge(extractor),
+        config=config,
+        deadline=deadline,
+        owner=owner,
     )
 
 
