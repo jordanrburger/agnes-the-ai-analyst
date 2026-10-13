@@ -1713,7 +1713,7 @@ def run_pull(
         blocked_snapshot_names = _blocked_snapshot_names(
             server_tables,
             authorized_names,
-            no_local_copy_names,
+            server_only_names,
             previously_local=previously_local,
             # `set(local_tables)` alone misses a table that just turned
             # policied + server_only THIS pull: its raw parquet was pruned
