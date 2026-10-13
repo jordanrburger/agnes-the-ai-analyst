@@ -577,9 +577,12 @@ Locally, run the smoke lane and the tests that name what you changed, and push.
 | `push` to `main`, `integration`, `feature/**`; `schedule`; `workflow_dispatch` | **full**; a push to `main` that the merge queue already passed is not re-tested. |
 
 The full scope is 12 `test-shard` and 22 `test-pg` jobs, both packed whole-file
-by `scripts/ci/shard_files.py` on `.test_durations` (largest file first onto the
+by `scripts/ci/shard_files.py` on `.test_durations` (largest unit first onto the
 least-loaded job), so stale durations shift load between shards instead of
-piling new tests onto the last one. The required checks are `test` (which
+piling new tests onto the last one. A file heavier than a quarter of a shard's
+average load is cut into `<path>#<k>/<n>` chunks packed independently; the root
+`conftest.py` keeps the tests a chunk owns, and a test with no recorded
+duration is placed by `crc32(nodeid)`, so every test still runs exactly once. The required checks are `test` (which
 aggregates every job above and treats a job its scope did not need as
 "skipped", not failed) and `docker-build`; shard counts change job names like
 `test-pg (21)`, never a required check.

@@ -34,6 +34,8 @@ class AgentMemoriesPgRepository:
         reason: str | None = None,
         replaces_id: str | None = None,
         written_by_user_id: str | None = None,
+        client: str | None = None,
+        client_session_id: str | None = None,
     ) -> None:
         with self._engine.begin() as conn:
             if status == "active" and replaces_id:
@@ -45,10 +47,12 @@ class AgentMemoriesPgRepository:
                     """
                     INSERT INTO agent_memories
                       (id, agent_id, owner_user_id, content, source_session_id, status, created_at, activated_at,
-                       source_turn_id, source_message_id, origin, reason, replaces_id, written_by_user_id)
+                       source_turn_id, source_message_id, origin, reason, replaces_id, written_by_user_id,
+                       client, client_session_id)
                     VALUES
                       (:id, :agent_id, :owner_user_id, :content, :source_session_id, :status, :created_at, :activated_at,
-                       :source_turn_id, :source_message_id, :origin, :reason, :replaces_id, :written_by_user_id)
+                       :source_turn_id, :source_message_id, :origin, :reason, :replaces_id, :written_by_user_id,
+                       :client, :client_session_id)
                     """
                 ),
                 {
@@ -66,6 +70,8 @@ class AgentMemoriesPgRepository:
                     "reason": reason,
                     "replaces_id": replaces_id,
                     "written_by_user_id": written_by_user_id,
+                    "client": client,
+                    "client_session_id": client_session_id,
                 },
             )
             if status == "active" and replaces_id:

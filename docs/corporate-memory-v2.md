@@ -88,6 +88,8 @@ waits for a person until an admin opts in to `auto`.
 Four more keys, `check_daily_budget_usd`, `check_runs_per_arm`,
 `check_margin` and `check_parallel_attempts`, tune the memory checks; they are described under
 [Memory checks](#memory-checks-m4) and in `CONFIGURATION.md`.
+`model` picks the memory pipeline's model; see
+[The improvement agent](#the-improvement-agent).
 
 ## Who can decide a proposal
 
@@ -153,22 +155,37 @@ server-side.
 An hourly job, `corporate-memory-improve`, turns memory signals into proposals
 in the review queue. It runs only when `corporate_memory_v2` and
 `session_analysis` are both on and the instance runs Postgres; on any other
-instance it reports `skipped` with the reason. A tick has a 240-second budget
-and builds its model client exactly as session analysis does: when the
-instance has an `ai:` block, that block is used with its model replaced by
-`session_analysis.model` if one is set; without an `ai:` block the client falls
-back to the environment credentials (`ANTHROPIC_API_KEY`, `LLM_API_KEY`, or the
-Vertex project) with the default model, and `session_analysis.model` does not
-apply.
+instance it reports `skipped` with the reason. A tick has a 240-second budget.
+
+The improvement agent, the signal pass that drafts each signal and the drafting
+of memory checks share one model, `corporate_memory_v2.model`, editable in
+`/admin/server-config` and read on every run. The client is the instance's
+`ai:` block with that model in place, or the environment credentials
+(`ANTHROPIC_API_KEY`, `LLM_API_KEY`, or the Vertex project) when there is no
+`ai:` block. Left blank, it is `claude-haiku-5-5` on Anthropic and Vertex, the
+model every criterion-2 corpus run was measured on. If the provider reports
+that model not found or not permitted (a Vertex project that hasn't enabled
+Haiku 5.5, for instance), the run falls back to `session_analysis.model`, then
+`ai.model`, and logs a warning. With an OpenAI-compatible provider, a blank key
+keeps using `session_analysis.model`, then `ai.model`. Session facet extraction
+itself stays on `session_analysis.model`, so an instance that pinned
+`claude-haiku-4-5` there keeps it for facets while memory moves to Haiku 5.5;
+set `corporate_memory_v2.model: claude-haiku-4-5-20251001` to keep memory on
+4.5 too. The routing table is in `docs/llm-routing.md`.
 
 It reads only `memory_signals` — the lessons session analysis already
 extracted — never conversation transcripts. Signals are handled one
 conversation at a time. `user_taught`, `user_corrected` and `source_gap`
-signals each become a decision; `source_gap` signals, which describe a gap the
-assistant found in what is written down about the data, become memory
-proposals for now, and routing them to semantic-model edits arrives with the
-semantic-annotations work. `knowledge_missing` signals produce no proposal: the
-conversation is still consumed and the signal rows stay.
+signals each become a decision. A `source_gap` signal describes a gap the
+assistant found in what is written down about the data. When one of its
+entities names a dataset, field, metric or glossary term of a valid semantic
+model, and none names a registered table no semantic model covers, the fix
+belongs in that model, so the agent holds the signal and opens no memory
+proposal; routing it to a semantic-model edit arrives with the
+semantic-annotations work, and the run counts these in `held_source_gaps`. A
+source gap about a table no semantic model covers still becomes a memory
+proposal, the stopgap. `knowledge_missing` signals produce no proposal. In both
+held cases the conversation is still consumed and the signal rows stay.
 
 For each signal the agent finds the nearest active items and open proposals.
 With the `embeddings` extra installed the search is semantic; without it, it
@@ -186,6 +203,22 @@ uses word overlap. The model then picks one of six actions:
   contradicted item is enough;
 - `attach` — added support for a proposal that is already open;
 - `no_change` — nothing is worth proposing.
+
+Every decision also says whether its statement is a `rule` (what a later
+assistant must know or do) or a `finding` (a defect, a bug or a missing record
+that gives no rule to follow). A statement is one sentence, two at most, under
+40 words; a longer one is cut at the last whole sentence that fits, and a
+single over-long sentence is cut at 40 words and ends with an ellipsis. For a
+`source_gap` signal the statement is the rule a later assistant must follow
+because of the gap, such as which field to use or which rows to exclude, never
+the finding itself, which stays on the signal as evidence. A `finding` opens no
+proposal, whatever action came with it: the signal is consumed and kept, and
+the run counts it in `held_findings`. A `source_gap` signal joins an open proposal
+with the same evidence without a model call only when that proposal states a
+rule (its payload says `statement_kind: rule`); otherwise it goes to the model,
+and one the
+model cannot decide (an unusable reply, an id it was not shown, a closed attach
+target) is held as a finding rather than proposed as written.
 
 Everything the signal, the quotes, the existing statements and the domain
 descriptions say is passed to the model as data between delimiters, never as
@@ -214,8 +247,10 @@ shared with no group are not offered at all, so a domain the model names that
 no one receives is dropped like an unknown id.
 
 The agent cannot choose a group, so every proposal it writes has `audience:
-all` and carries the signal's `audience_hint` in its payload. A lesson whose
-hint is `team` or `engagement` is never auto-applied, whatever the approval
+all` and carries the signal's `audience_hint` in its payload (`org-wide`,
+`team` or `personal`; signals captured before 2026-10 may also carry
+`engagement`, which is treated like `team`). A lesson whose hint is anything
+but `org-wide` is never auto-applied, whatever the approval
 policy: the reviewer narrows its audience to the right `group:<id>` when
 approving it, or rejects it.
 
@@ -785,7 +820,7 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 |---|---|---|---|
 | Review | `/admin/improvement` | admins and memory curators | Proposals by view (Waiting, Applied, Rejected) with action, support, check result, a narrower suggested audience and directive findings. Admins also see semantic-layer proposals. |
 | Proposal | `/admin/improvement/proposals/{id}` | the same | Statement (beside the current item's for an update or conflict), evidence, checks and their runs, and for a semantic proposal its edit. Approve opens an edit-then-approve dialog; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
-| Memory items | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
+| Corporate memory (items) | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
 | Conflicts | `/admin/improvement/conflicts` | the same | `resolve_conflict` proposals, open and settled, naming the items involved. |
 | Source gaps | `/admin/improvement/source-gaps` | admins | Open semantic-layer proposals and the annotations already written. |
 | Open questions | `/admin/improvement/questions` | admins | Open knowledge questions, answered or dismissed here. |
@@ -878,10 +913,11 @@ checked, or since it last changed. Requests come from two places:
   (`withdrawal.withdraw_evidence` → `recheck_items`;
   `sync_kai_memory` reports `rechecks_requested`).
 
-**The job.** `corporate-memory-recheck` runs hourly on every Postgres
-instance (the scheduler row does not depend on the switch, so turning memory
-on needs no scheduler restart for re-checks) and returns `skipped` while
-`corporate_memory_v2.enabled` is off. A tick re-checks at most three items,
+**The job.** `corporate-memory-recheck` runs hourly on Postgres instances
+with `corporate_memory_v2.enabled` on. Like every scheduler row it is
+re-derived every minute, so it appears within a minute of the switch going on
+and disappears when it goes off, with no restart; a run that starts after the
+switch went off returns `skipped`. A tick re-checks at most three items,
 running every active check of each `check_runs_per_arm` times, within a
 780-second budget, so a verdict always covers all of the item's checks. It registers only on processes with a chat runtime, like
 `corporate-memory-check`.
@@ -982,13 +1018,9 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 
 ### Operator steps after the settings
 
-1. **Restart the scheduler process once.** The settings themselves are live: every request and every job reads them on each call. What is not live is the scheduler's own job list, which it builds at start-up. Two rows are added there only when their feature is on at that moment:
-   - `session-facets`: session analysis. `config/instance.yaml.example` documents this under `session_analysis.interval`.
-   - `corporate-memory-check`: M4's memory checks, every 10 minutes.
+1. **Nothing to restart.** The settings are live: every request and every job reads them on each call, and the scheduler re-derives its job list every minute (`RECONCILE_INTERVAL_SECONDS`), so a row whose feature you just turned on is added within a minute. That covers `session-facets` (session analysis), `corporate-memory-improve` (hourly), `corporate-memory-check` (every 10 minutes) and `corporate-memory-recheck` (hourly).
 
-   Without a restart, those two jobs never run on schedule. The `corporate-memory-improve` job is enqueued by session analysis and capture, not by a schedule row. The `corporate-memory-recheck` row is registered whenever the backend is Postgres and reads the switch itself, so it needs no restart.
-
-   **Verify they started:** open `/admin/improvement/health` → *Runs*, or run `agnes admin memory pipeline --json`. Within an hour `session-facets` has a recent run, and within 10 minutes `corporate-memory-check` does. If a restart is not possible right away, "Run now" on `/admin/session-analysis` starts one session-analysis pass, but the checks still wait for the restart.
+   **Verify they started:** open `/admin/improvement/health` → *Runs*, or run `agnes admin memory pipeline --json`. Within an hour `session-facets` has a recent run, and within 10 minutes `corporate-memory-check` does. "Run now" on `/admin/session-analysis` starts a session-analysis pass straight away.
 2. **Create memory domains** in `/admin/corporate-memory`. At least one is shared with **Everyone**, because a memory check runs only on everyone-addressed proposals and sees everyone's domains (spec rows 21 and 32). Share the group domains with their groups.
 3. **Name curators** in `/admin/access`: grant `memory_domain_curation` on a domain to the people who review it.
 4. **Kai notes** (instances with a Keboola connection only). In `/admin/semantic-layer`, make sure a Keboola Metastore semantic source with a `connection_id` is enabled. Its sweep imports approved Kai notes (M5b). Without one, the source is absent, not failing.

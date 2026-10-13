@@ -1,0 +1,81 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { createFileRoute } from '@tanstack/react-router'
+import { useEffect } from 'react'
+import { meActivityApi, type ActivitySummary } from '../../features/me-activity/api'
+import {
+  activityNotes,
+  activitySections,
+  RECORD_VIEWS,
+  RHYTHM_METRICS,
+  type RecordView,
+  type RhythmMetric,
+} from '../../features/me-activity/sections'
+import { DetailPage, StateView } from '../../patterns'
+
+const VIEW_ALIASES: Record<string, RecordView> = { token: 'tokens', data: 'queries', syncs: 'sync' }
+
+type ActivitySearch = { days?: number; view?: RecordView; rhythm?: RhythmMetric }
+
+export const Route = createFileRoute('/me/activity')({
+  validateSearch: (raw: Record<string, unknown>): ActivitySearch => {
+    const days = Number(raw.days)
+    const asked = String(raw.view || raw.tab || '')
+      .trim()
+      .toLowerCase()
+    const view = RECORD_VIEWS.find((choice) => choice === (VIEW_ALIASES[asked] ?? asked))
+    const rhythm = RHYTHM_METRICS.find((choice) => choice === raw.rhythm)
+    return {
+      ...(days === 7 || days === 30 || days === 90 ? { days } : {}),
+      ...(view ? { view } : {}),
+      ...(rhythm ? { rhythm } : {}),
+    }
+  },
+  component: MeActivityRoute,
+})
+
+function MeActivityRoute() {
+  const { days = 30, view = 'sessions', rhythm = 'tokens' } = Route.useSearch()
+  const navigate = Route.useNavigate()
+  const { api, bootstrap } = Route.useRouteContext()
+  const query = useQuery({
+    queryKey: ['me-activity', 'summary', days],
+    queryFn: () => meActivityApi(api).summary(days),
+    placeholderData: keepPreviousData,
+  })
+
+  useEffect(() => {
+    document.title = `Activity center — ${bootstrap.instance.name}`
+  }, [bootstrap.instance.name])
+
+  const setSearch = (patch: ActivitySearch) =>
+    void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true, resetScroll: false })
+  const context = {
+    api,
+    days,
+    updating: query.isPlaceholderData,
+    view,
+    rhythm,
+    onDaysChange: (next: number) => setSearch({ days: next }),
+    onRhythmChange: (next: RhythmMetric) => setSearch({ rhythm: next }),
+    onViewChange: (next: RecordView) => setSearch({ view: next }),
+  }
+
+  return (
+    <DetailPage<ActivitySummary>
+      query={query}
+      header={(summary) => ({
+        eyebrow: 'You',
+        title: 'Activity center',
+        subtitle: summary.leaderboard
+          ? 'Small habits, shared momentum: your progress, your team, and a little friendly competition.'
+          : `Small habits add up: how often you show up with ${bootstrap.instance.brand_short || bootstrap.instance.brand}, what your sessions reach for, and what they cost.`,
+      })}
+      notes={activityNotes}
+      sections={(summary) => activitySections(summary, context)}
+      wide
+      loading="Loading your activity…"
+      failed={<StateView state="failed" message="Failed to load your activity." />}
+      notFound={<StateView state="not_found" message="Activity is not available." />}
+    />
+  )
+}

@@ -233,6 +233,24 @@ _Avoid_: Split, child run, parallel crawl
 An update of one folder of a Collection fed by a Scope, asked for by any reader of the Collection and run apart from the Connection's Crawl: new and changed Documents in the folder and its subfolders are indexed, and Documents whose files are gone are removed. Not a re-ingest, which processes one Document again from the content Agnes already stores.
 _Avoid_: Resync, refresh, re-crawl, folder sync
 
+### SharePoint Access
+
+**Read Model**:
+The rule that decides who may read a Document that came from SharePoint. Under the **Collection** model, the default, it is the Collection's own access, as for any Document. Under the **Document** model each Document is judged on its own, by who may open it in SharePoint. An admin chooses one for the whole instance.
+_Avoid_: Permission model, access mode, ACL mode
+
+**SharePoint Origin**:
+Whether a Document came from SharePoint or not. It is fixed by where the Document came from and never by the Collection it later sits in, so moving a Document out of its Collection does not make it an ordinary one. A Document that cannot be shown to have a non-SharePoint origin is treated as coming from SharePoint.
+_Avoid_: Source type, SharePoint flag, SharePoint-backed
+
+**ACL Set** _(not built yet)_:
+The list of people and groups SharePoint lets open a Document, read from the nearest folder or file above it that has its own permissions. Documents that inherit their permissions share one ACL Set.
+_Avoid_: Permission set, access list, ACL (unqualified)
+
+**ACL Binding** _(not built yet)_:
+The link from one Document to the ACL Set that applies to it. A Document with no current ACL Binding is hidden from everyone while the Document model is on.
+_Avoid_: Binding (unqualified, it also means a person's linked Entra identity), permission link
+
 ## Store
 
 **Store**:
@@ -261,6 +279,10 @@ _Avoid_: PAT (one host's name for one kind of it), secret, API key
 A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
 _Avoid_: Publication, page, report (as the name of the thing); artifact (for an uploaded or generated file)
 
+**Report action**:
+A named step an Artifact version declares: a pinned agent, a task with `{alias}` placeholders and the queries that fill them. A reader prepares it (the server freezes their own results into the task and shows it) and confirms it from a browser session; each confirmation is one **Action run** with a status and an external link. Not a button the page renders itself, and never started by a token or an agent.
+_Avoid_: Macro, automation, webhook (a Report action starts an agent, it does not call a fixed URL)
+
 **Access request**:
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)
@@ -278,8 +300,12 @@ Where an instance keeps the files of every Artifact: an S3-compatible bucket, a 
 _Avoid_: Store (the community marketplace), artifact storage, blob store
 
 **Verified number**:
-A live number in an Artifact that comes from an Approved Metric, was computed by Agnes from the contract the approver signed, and read data Agnes can trace and that is still within the approval's maximum age. Anything else is *unverified* (the author's own SQL, per-reader data, a remote table, a truncated result) or *lapsed* (the approval was revoked or the metric changed, or the data is too old). It is judged on every read, and the document's own script cannot vouch for it: the trusted *Check numbers* page does.
+A live number in an Artifact that comes from an Approved Metric, was computed by Agnes from the contract the approver signed, and read data Agnes can trace and that is still within the approval's maximum age. Anything else is *unverified* (the author's own SQL, a remote table, a truncated result) or *lapsed* (the approval was revoked or the metric changed, or the data is too old). It is judged on every read, and the document's own script cannot vouch for it: the trusted *Check numbers* page does.
 _Avoid_: Certified number, trusted number, validated number
+
+**Verified calculation** (state `verified_narrowed`):
+A Verified number whose run was narrowed by the reader's own access, an access policy or row filter on a table it read. The approved calculation ran correctly, but the value covers only the rows that access permits. Labelled *Verified calculation · your data* when the reader ran it and *Verified calculation · shared data* when the shared account did; a filter the reader chose in the document is shown separately. A result stored before the scope was recorded is unverified until refreshed.
+_Avoid_: Partially verified, restricted number
 
 **Refresh on open**:
 A metric owner's live switch that lets Artifacts refresh that metric's verified numbers when a signed-in reader opens a report, only for numbers that are due. It is outside the approval and never changes it.
@@ -381,12 +407,16 @@ _Avoid_: Suggestion, candidate, pending item
 Someone who may decide improvement proposals and retire items for a memory domain without being an admin, through a `memory_domain_curation` grant on that domain.
 _Avoid_: Moderator, knowledge admin
 
+**Memory Domain**:
+A named label an admin creates (Finance, Engineering) that a memory item or improvement proposal carries to say what it is about, and that also limits who receives the item: an item in a domain reaches only the groups the domain is shared with, through a `memory_domain` grant, and admins. An item in no domain reaches everyone its audience names. A domain shared with nobody keeps its items from everyone but admins, which the admin pages say in plain words ("Shared with: admins only").
+_Avoid_: Topic (session analysis's word for what a conversation is about), category, bucket, collection, memory collection
+
 **Improvement Agent**:
 The scheduled job that turns memory signals into improvement proposals: it compares each signal with the nearest memory items and open proposals and proposes the smallest change, or none. Its policy is the editable instructions of the seeded `memory-improvement` agent profile. It can never apply a proposal.
 _Avoid_: Curator (a person), memory bot, extractor
 
 **Improvement Loop**:
-How Agnes learns from use: conversations yield memory signals, the improvement agent turns them into improvement proposals, memory checks test them, a person or an explicit policy decides, and what is approved is delivered to agents. Reviewers, including memory curators, work the whole loop on one page.
+How Agnes learns from use: conversations yield memory signals, the improvement agent turns them into improvement proposals, memory checks test them, a person or an explicit policy decides, and what is approved is delivered to agents. Reviewers, including memory curators, work the whole loop on one page, Improvement, whose Corporate memory tab is the approved knowledge itself; the loop also carries proposed semantic-layer edits, so the page is named for the loop, not for memory.
 _Avoid_: Learning pipeline, memory pipeline, feedback loop (alone)
 
 **Open Knowledge Question**:
@@ -414,7 +444,7 @@ One short statement in a Memory Notebook, such as a standing preference for how 
 _Avoid_: Memory (for one item), fact, preference, Decision
 
 **User Memory**:
-The Memory Notebook of a person's default agent, as their own conversations with it use it: the active notes are read when a conversation starts, and the agent may propose new ones. It exists only on an instance that turned it on; a person can turn it off for themselves, and can start a single conversation without it.
+The Memory Notebook of a person's default agent, as their own conversations with it use it: the active notes are read when a conversation starts, and the agent may propose new ones. A Claude Code or Codex session on the person's own computer writes to the same notebook once the person says yes, and records which session the note came from. It exists only on an instance that turned it on; a person can turn it off for themselves, and can start a single conversation without it.
 _Avoid_: Personalization, profile, chat history, long-term memory
 
 **Conversation without memory**:
@@ -710,6 +740,14 @@ _Avoid_: Auto-grant, enablement, source policy
 **Last Check**:
 What the most recent real call to an MCP Source observed: whether it got through, when, and the last error, kept after a later success. It is a record of the last call, never a continuous health signal, so it is always shown with its age. A failure of one person's or one agent's own credential does not count against the source.
 _Avoid_: health, uptime, connected status
+
+**Action Policy**:
+The list of MCP tools one agent may call when it runs an action, with fixed or allowed values for named arguments such as a destination channel. It only narrows what the agent and the person running it already have.
+_Avoid_: tool allowlist, action permissions
+
+**Action Mode**:
+A conversation the server limits to one agent's Action Policy: no shell, files, web, memories or other tools, and every call signs in with the account of the person who started it.
+_Avoid_: restricted chat, sandbox mode
 
 **Effective Toolset**:
 The passthrough tools one agent has for one person right now, each shown as available, limited or unavailable with a fixed reason code. It is computed the way a run would start for that person but starts no run, so it is a read, not a promise: a tool can change between the check and the call. A check that could not run says so and is never an empty list.

@@ -8,6 +8,8 @@ import sqlalchemy as sa
 
 from app.services import sharepoint_crawl_watch as watch
 
+pytestmark = pytest.mark.pg_only
+
 
 class Env:
     def __init__(self, monkeypatch, admins, inbox):

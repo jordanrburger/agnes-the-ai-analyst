@@ -584,6 +584,27 @@ when the first message creates the session.
 
 The tool and the REST route also take `scope`: `personal` (the default) saves the note for the user, and `organization` proposes a fact for everyone: with the confirm line the user chooses **Save for me** or **Suggest for everyone**, which queues it for review; through the REST route it is queued for review directly. It is refused with `organization_scope_unavailable` while corporate memory is off or the backend is DuckDB.
 
+The same notebook is reachable from a laptop (#4235). A Claude Code or Codex
+session holds a personal access token, not a chat session, so `remember`
+over the hosted MCP resolves such a caller to their default agent
+(`app/chat/user_memory.py::_local_caller`), and `POST /api/me/memory/notes`
+with `agnes memory notes add|suggest` do the same over REST
+(`app/api/me_memory.py`, which accepts the stack-surface PAT `agnes auth
+login` stores). There is no line: the person answered yes in their terminal,
+so a `personal` note is written and approved in one call (`active`) and an
+`organization` fact is written and suggested at once (`suggested`). The note
+records `client` and `client_session_id` (Postgres-only columns, migration
+`0274`): the laptop session the note came from, verified against
+`client_sessions` when telemetry already knows it. The rendered workspace
+`CLAUDE.md` carries the recipe (ask once, write only after a yes, repeat the
+undo line) when user memory is available on the instance. An admin's
+workspace-prompt override (`/admin/workspace-prompt`) replaces the shipped
+template wholesale, so an instance that overrides it adds the section
+itself; the live default on that page shows the text to copy. Only a
+person's own credential writes: a session or a personal PAT whose scope is
+one a person signs in with (`require_person_credential`), never a service
+account, a sandbox or a connector token.
+
 Two ways to be without it: the user's default agent in
 `memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
 and a conversation created with `memory_off: true` (the same, for that
@@ -712,9 +733,20 @@ callback and never reaches a person. The runner therefore re-runs
 the workspace hook from an SDK in-process PreToolUse hook
 (`ApprovalGate` in `app/chat/runner.py`): an `ask` verdict suspends the
 tool call, emits an `approval_request` frame (web chat renders an
-Allow once / Allow for session / Deny card; co-drive participants may
+card that asks the request as a question, with an outcome-named allow
+button and a decline button (no session-wide approval); co-drive participants may
 answer too), and resolves to allow or deny from the user's
-`approval_decision`. No answer within `chat.approval_timeout_seconds`
+`approval_decision`. Two artifact writes are answered `allow` by the manager
+without drawing a card (`app/chat/approval_policy.py`): `artifact_create`
+when the artifact stays instance-only, and `artifact_update` on an
+instance-only artifact the session's own user owns and has not shared with
+anyone (no `everyone` audience, no group or person grants). The chat then shows the
+result inline with Open and Undo. Before each user message reaches the
+runner, the manager checks the artifacts this conversation created or
+updated (`app/chat/artifact_state_notes.py`) and prepends a one-time note
+when one was moved to the trash or restored since the agent was last told;
+the note is not persisted and not shown in the transcript. Artifact conversations, agent-API runs and
+narrowed identities keep every card. No answer within `chat.approval_timeout_seconds`
 (default 300), a Stop, or the operator kill-switch (`chat.approvals_enabled:
 false`, which the manager passes to the sandbox as `AGNES_APPROVALS=off`) all
 resolve to deny. Set it in `instance.yaml`, not in the server's own

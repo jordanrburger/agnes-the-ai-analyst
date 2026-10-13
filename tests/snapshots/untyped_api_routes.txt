@@ -62,7 +62,6 @@ GET /api/admin/sessions/list
 GET /api/admin/sessions/search
 GET /api/admin/sessions/views
 GET /api/admin/sessions/{username}/{session_file}/download
-GET /api/admin/sessions/{username}/{session_file}/transcript
 GET /api/admin/sharepoint/connections/{connection_id}/acl-snapshot
 GET /api/admin/sharepoint/connections/{connection_id}/certificate
 GET /api/admin/sharepoint/connections/{connection_id}/changes
@@ -178,7 +177,6 @@ GET /api/studio/suggestions/mine
 GET /api/sync/manifest
 GET /api/sync/settings
 GET /api/sync/table-subscriptions
-GET /api/telegram/status
 GET /api/v1/agent-runs/attention
 GET /api/v1/agents
 GET /api/v1/agents/{agent_id}
@@ -201,7 +199,6 @@ PATCH /api/admin/sharepoint/connections/{connection_id}/extraction/crawl-config
 PATCH /api/admin/sharepoint/connections/{connection_id}/extraction/facts-config
 PATCH /api/admin/sharepoint/connections/{connection_id}/scopes/bulk
 PATCH /api/collections/{collection_id}
-PATCH /api/me/display-name
 POST /api/admin/analytics/migrate
 POST /api/admin/cache-warmup/run
 POST /api/admin/configure
@@ -340,7 +337,6 @@ POST /api/jobs
 POST /api/kai/mcp
 POST /api/library/{kind}/{item_id}/membership
 POST /api/marketplaces/sync-all
-POST /api/me/elevation
 POST /api/me/onboarded
 POST /api/query/hybrid
 POST /api/scripts/deploy
@@ -363,8 +359,6 @@ POST /api/support/changes
 POST /api/sync/pull-confirm
 POST /api/sync/settings
 POST /api/sync/table-subscriptions
-POST /api/telegram/unlink
-POST /api/telegram/verify
 POST /api/upload/artifacts
 POST /api/upload/audit-events
 POST /api/upload/local-md

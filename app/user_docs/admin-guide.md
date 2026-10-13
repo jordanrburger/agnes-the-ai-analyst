@@ -128,9 +128,10 @@ groups, grants and the **Simulate a person** check.
 If sign-in through your identity provider (Google, Microsoft or Okta) is set
 up, an account is created the first time each person signs in. To add someone
 yourself, open [People](/admin/users) and choose **+ Invite person**. You
-enter their email, optionally send an invitation link, and pick their
-groups in the same step. When there are more than a handful of groups, a
-search box above the list narrows it by group name or description.
+enter their email and optionally send an invitation link, choose
+**Continue**, then pick their groups and choose **Invite person**. When there
+are more than a handful of groups, a search box above the list narrows it by
+group name or description.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
@@ -194,7 +195,8 @@ agnes admin metrics revoke revenue/mrr --reason "definition under review"
 Only admins assign owners. The owner or an admin can preview, approve and revoke.
 `approval-preview` prints a contract prefilled from the metric (its table, its
 aggregate expression, its filters as required predicates, its time column and
-dimensions) and the hash to pass as `--expected-hash`. The prefilled predicates
+dimensions) and the hash to pass as `--expected-hash` (the metric-only hash,
+`metric_definition_hash` in JSON, which stays valid after you edit the contract). The prefilled predicates
 come from the metric's filters, which can omit conditions that the metric's
 canonical SQL applies, so compare them with the SQL it prints before approving.
 The contract is a JSON file with `table`, `aggregate`, `required_predicates`,
@@ -377,6 +379,11 @@ transcription, scan OCR, auto-titles and the store's security review fail.
 A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
+Corporate memory uses Claude Haiku 5.5 (`claude-haiku-5-5`) on such an
+instance unless **Corporate memory → Memory model** names another model, so
+enable Haiku 5.5 in the project's Vertex Model Garden. Until it is enabled,
+memory runs on the session analysis model and the server log says so.
+
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
 but a paused sandbox still holds its memory. After **chat →
@@ -398,6 +405,42 @@ Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
+
+## SharePoint read model
+
+This applies only when you have connected SharePoint. The **SharePoint read
+model** setting ("How SharePoint access is decided", `sharepoint.read_model`,
+under Privacy in [Server config](/admin/server-config)) decides what a
+person's right to read a SharePoint document is based on. It has two values.
+
+- **`collection`** (the default): a SharePoint document is readable by
+  everyone who can read the collection it sits in, as before. Nothing
+  changes until you switch.
+- **`document`**: the right to read is decided per document instead of per
+  collection. In this release the per-document check is not built yet, so
+  `document` is a safe holding mode: SharePoint documents are hidden from
+  everyone in search, file lists, previews, the knowledge graph, chat
+  document links, and the digests and memory built from them. The
+  SharePoint collections themselves, with their names and file counts, are
+  still listed in this release.
+  The exception is an admin signed in through the browser, or using a
+  credential with full access; an admin's credential limited to the data
+  stack does not see them. Documents that did not come from SharePoint, such
+  as uploads, stay visible to their usual readers. Later releases let the
+  right people see each SharePoint document again.
+
+Before the switch to `document`, {{ brand }} has to know which existing
+documents came from SharePoint. A background job works this out for every
+document, including documents that were moved to another collection and the
+files inside an archive. The first save starts that job and is refused with
+`sharepoint_origin_classification_pending` while it still has documents
+to go through; save again a few minutes later. When the origin of a
+document cannot be proven, it is treated as coming from SharePoint: a file
+uploaded without a source id into a collection that used to be a SharePoint
+scope is also hidden in `document` mode. It is also refused on an
+instance that does not run on Postgres. Switching back to `collection` is
+never refused, and saving other settings while `document` is already on is
+never refused.
 
 ## Coding-agent session telemetry
 
@@ -499,15 +542,20 @@ and `/api/admin/telemetry/identities`.
   and AI cost.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
-  {{ brand }}.
+  {{ brand }}. The User, Model and Tag filters have a search box: type
+  part of a name to narrow the list.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
-- [Corporate memory](/admin/corporate-memory): create the memory domains
-  that group corporate memory, and share each one with the groups that
-  should receive it. Proposals for new knowledge are reviewed on
-  [Improvement](/admin/improvement), which also lists the memory items with
-  the conversations that used them, conflicts between items, gaps in the
-  semantic layer and open knowledge questions you can answer; the same
-  review is in the CLI as `agnes admin memory proposals`. See
+- [Improvement](/admin/improvement): what {{ brand }} learned from
+  conversations and proposes to change. Its Review tab lists each proposal
+  with the proposed statement, where the evidence came from, who the
+  knowledge is shared with, the check result and the next step; its
+  [Corporate memory](/admin/improvement/items) tab is the approved knowledge
+  itself, with the conversations that used each item. The other tabs are
+  conflicts between items, gaps in the semantic layer and open knowledge
+  questions you can answer; the same review is in the CLI as `agnes admin
+  memory proposals`. Memory domains are shared with groups on
+  [Access](/admin/access) and created, renamed, deleted and restored with
+  `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
 
 ## Best practices

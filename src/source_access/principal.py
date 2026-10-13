@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from app.auth.human_caller import resolve_human_caller
 from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal
 from src.source_access.refusals import SourceAccessRefusal
 
@@ -111,10 +112,11 @@ def _acting_person(user_id: object, email: object) -> PassthroughHuman:
 
 
 def resolve_passthrough_human(user) -> PassthroughHuman:
+    caller = resolve_human_caller(user)
     if isinstance(user, AgentPrincipal):
-        if not user.caller_user_id:
+        if caller is None:
             raise _refuse(None)
-        return _acting_person(user.caller_user_id, user.caller_email)
+        return _acting_person(caller.user_id, caller.email)
     if isinstance(user, DataAppViewerPrincipal):
         if user.chat_session_id:
             from src.source_access.session_origin import assert_session_id_reads_as_person
@@ -131,5 +133,7 @@ def resolve_passthrough_human(user) -> PassthroughHuman:
             raise refuse_view_as(user)
         if _is_service_credential(user) or not _is_person(user):
             raise _refuse(user.get("id"))
-        return _human(user.get("id"), user.get("email"))
+        if caller is None:
+            raise _refuse(user.get("id"))
+        return _human(caller.user_id, caller.email)
     raise _refuse(None)

@@ -36,6 +36,7 @@ every pattern has a story in the published Storybook
 | A settings or edit page that is not a modal over a list | `FormPage`                                                                 | `patterns/FormPage`  | `routes/admin/datasource-credentials.tsx` |
 | One Markdown document (guide, policy, changelog)        | `ProseView`                                                                | `patterns/ProseView` | `routes/documentation/$slug.tsx`          |
 | A large settings surface split into areas               | `SettingsOverview` + `SettingsArea` (they render `SideNavPage` themselves) | their own files      | `routes/admin/server-config/`             |
+| Headline numbers and charts of one subject (dashboard)  | `DetailPage` `wide`, sections of `KpiTiles` and `Chart`                    | `patterns`           | `routes/me/activity.tsx`                  |
 
 A page none of these can produce is bespoke: listed in `bespoke.json` with a
 reason. The list is meant to stay around five entries.
@@ -92,19 +93,32 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 | Stored HTML the server already sanitized (news) | `ProseHtml` from `patterns/ProseView`, or `ProseView` `html` |
 | Example prompts that open chat                  | `PromptList`                                                 |
 
+### Numbers and charts
+
+Decision D13: charts come from `@keboola/design/charts`, never a hand-drawn
+SVG or a second chart library.
+
+| Need                                               | Use                                              |
+| -------------------------------------------------- | ------------------------------------------------ |
+| Two to four headline numbers (KPI tiles)           | `KpiTiles`                                       |
+| A chart inside a section that already has a title  | `Chart` (bar, line or area, with an empty state) |
+| A chart standing on its own with title and toolbar | `ChartTile`                                      |
+| The time range a dashboard section shows           | `TimeRange` in the section's `actions`           |
+
 ### Actions, menus and dialogs
 
-| Need                                                  | Use                                                                                                                      |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| The page's main action                                | the archetype's `primaryAction`; several things to create become one `New` menu (`PrimaryActionButton` with `menu`)      |
-| Header actions on any page                            | at most one `secondaryAction`, then `primaryAction`, then the ⋯ `menu`; nothing else (the free `actions` slot is frozen) |
-| Secondary and destructive actions on a record         | `DetailPage` header `secondaryAction` + `menu` (`OverflowMenu`); destructive items go in the menu                        |
-| A quiet button in a toolbar                           | `ToolbarButton`                                                                                                          |
-| Confirm a destructive action                          | `ConfirmAction`; on a `FormPage`, its `danger` zone                                                                      |
-| A dialog with a form or several actions               | `DialogShell`                                                                                                            |
-| Show the result of an action (a new token, a summary) | `ResultDialog`                                                                                                           |
-| Edit or inspect a record beside the list              | `SidePanel`                                                                                                              |
-| A multi-step flow                                     | `PanelSteps` (decision D12: grow it, no second stepper)                                                                  |
+| Need                                                                | Use                                                                                                                      |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| The page's main action                                              | the archetype's `primaryAction`; several things to create become one `New` menu (`PrimaryActionButton` with `menu`)      |
+| Header actions on any page                                          | at most one `secondaryAction`, then `primaryAction`, then the ⋯ `menu`; nothing else (the free `actions` slot is frozen) |
+| Secondary and destructive actions on a record                       | `DetailPage` header `secondaryAction` + `menu` (`OverflowMenu`); destructive items go in the menu                        |
+| A quiet button in a toolbar                                         | `ToolbarButton`                                                                                                          |
+| Confirm a destructive action                                        | `ConfirmAction`; on a `FormPage`, its `danger` zone                                                                      |
+| A dialog with a form or several actions                             | `DialogShell`                                                                                                            |
+| Show the result of an action (a new token, a summary)               | `ResultDialog`                                                                                                           |
+| Edit or inspect a record beside the list                            | `SidePanel`                                                                                                              |
+| A multi-step flow in a side panel (back, next, per-step validation) | `PanelSteps` (decision D12: grow it, no second stepper)                                                                  |
+| Step progress for a flow whose steps another state machine drives   | `PanelStepsIndicator`                                                                                                    |
 
 ### Which button style (decision D23)
 
@@ -130,6 +144,7 @@ Patterns above already pick the style; these rules are for a `Button` you place 
 | A page-level warning or note                     | `Note` in `IndexPage` `notice`, or `DetailPage`/`FormPage`/`ProseView` `notes`                                                                                                                                                                                      |
 | A note inside a section                          | `Note`                                                                                                                                                                                                                                                              |
 | A status on a record                             | the `DetailPage` header `status` slot; in a table, a `Badge` from a feature column                                                                                                                                                                                  |
+| A result of an action (saved, failed, deleted)   | `toast` from `patterns/toast` (`toast.success(text)`, `toast.error(text)`, an Undo `action`); the shell mounts the one Toaster, a page never renders one                                                                                                            |
 
 ### Navigation and identity
 
@@ -158,6 +173,5 @@ Patterns above already pick the style; these rules are for a `Button` you place 
 ## Not covered yet
 
 These have no pattern today. Ask before building, and build the pattern, not
-the page: pagination, a
-dashboard or KPI page, a list beside a detail pane (inbox style), page-level
+the page: pagination, a list beside a detail pane (inbox style), page-level
 promo or onboarding banners, tabs inside a dialog. The tracking issue is #3131.

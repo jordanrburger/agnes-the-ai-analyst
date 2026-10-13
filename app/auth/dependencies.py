@@ -329,6 +329,7 @@ def get_current_user(
             # returns None unless the ticket is in force for this exact
             # caller, so nothing changes when no ticket is active.
             user = _maybe_view_as(user, conn) or user
+            user.setdefault("credential_surface", "all")
             _attach_admin_flag(user, conn)
             from app.auth.pat_resolver import _stash_payload
 
@@ -915,7 +916,7 @@ def require_human_credential(request: Request, user: dict = Depends(get_current_
 _PERSON_PAT_SCOPES = frozenset({"cli-login", "general", "bootstrap-analyst"})
 
 
-def _is_person_token_payload(payload: dict | None) -> bool:
+def is_person_token_payload(payload: dict | None) -> bool:
     if not payload:
         return False
     scope = payload.get("scope")
@@ -931,7 +932,7 @@ def require_person_credential(request: Request, user: dict = Depends(get_current
     from src.service_accounts import is_person
 
     payload = getattr(request.state, "token_payload", None)
-    if isinstance(user, PRINCIPAL_TYPES) or not is_person(user) or not _is_person_token_payload(payload):
+    if isinstance(user, PRINCIPAL_TYPES) or not is_person(user) or not is_person_token_payload(payload):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This endpoint requires a signed-in person's session or their own personal access token",

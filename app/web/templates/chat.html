@@ -601,6 +601,7 @@
     </aside>
 
     <div id="chat-messages" class="cloud-chat-messages" aria-live="polite"></div>
+    <div data-agnes-island="transcript-items" hidden></div>
 
     <form id="chat-form" class="cloud-chat-form">
       {# Slash menu — GET /api/chat/skills backs it (server-normalized,
@@ -656,6 +657,7 @@
         <pre id="chat-artifact-selection-full" class="cloud-chat-artifact-selection-full" hidden></pre>
         <div id="chat-artifact-selection-images" class="cloud-chat-artifact-selection-images" hidden></div>
       </div>
+      <div data-agnes-island="decision-panel" data-agnes-spa-portal class="tailwindcss-preflight"></div>
       {# Agnes-branded placeholder + an inner .cloud-chat-composer wrapper
          so the green pill can live INSIDE the form while the form itself
          acts as the hero box's middle row in the dashboard empty state
@@ -1253,4 +1255,6 @@
   <script>window.AgnesVoiceCall.restore();</script>
   {% endif %}
   {{ spa_island_tags('src/islands/deck-preview/main.tsx') }}
+  {{ spa_island_tags('src/islands/decision-panel/main.tsx') }}
+  {{ spa_island_tags('src/islands/transcript-items/main.tsx') }}
 {% endblock %}

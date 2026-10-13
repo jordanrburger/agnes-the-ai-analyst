@@ -28,6 +28,46 @@ accepts your own full-surface token is the settings update behind
 app-state backend every section answers with one notice — it needs the
 Postgres backend — instead of an error.
 
+## Action policy and action mode
+
+An agent can carry an **action policy**: the exact MCP tool ids it may call
+and, per tool, fixed or allowed values for named arguments (for example a
+`channel_id` that must always be one channel). Set it with
+`agnes agent action-policy <slug> --tool <tool_id> --fixed <tool_id>:<arg>=<value>`
+(`--allowed <tool_id>:<arg>=a,b`, `--clear`) or the `action_policy` field of
+`PUT /api/v1/agents/{agent_id}`. It is Postgres-only. A policy only narrows:
+the agent's connection scope and the reader's grants still apply first.
+
+The policy is enforced where tools are listed and where they are called, on
+both forwarding paths (`/api/mcp/passthrough/*` and the MCP transports in
+`app/api/mcp/tools_generator.py`, through `app/api/mcp_policy.py`). A tool
+outside the policy is neither listed nor callable, and the complete argument
+set is checked again immediately before the call is forwarded. A missing or
+different constrained argument is refused with the required value.
+
+**Action mode** is a session the server marks (`profile = agent-action`,
+bound to one agent; the flag is never a prompt) in which that agent can do
+nothing but call the tools of its policy:
+
+- the session workspace is a fresh directory with no memories, uploads,
+  marketplace plugins, skills or user settings;
+- the sandbox runner starts with no built-in tools (no shell, files or web),
+  no settings sources, a strict MCP configuration with only the Agnes server,
+  no delegation or wallet server, and a hook that denies any other tool;
+- the Agnes MCP server drops its data tools, and the broker gets only the
+  model and MCP tickets and answers `403 action_mode_path_forbidden` for any
+  path other than `/api/mcp/passthrough/*`;
+- only the Docker sandbox provider can enforce this; on `kai-agent` creating
+  or spawning an action session fails with `action_mode_unsupported_provider`.
+
+Calls in action mode always run with the **reader's own** credential for the
+connection (the person who started the session), never the agent's or its
+owner's. A connection that does not sign in per person is refused, and a
+reader who has not connected it (or whose connection expired and cannot be
+renewed) gets the usual connect or reconnect message instead of a fallback.
+Nothing starts an action session yet; the entry point is
+`ChatManager.create_action_session`.
+
 ## CLI settings
 
 `agnes agent update <slug>` changes settings such as the name, prompt, model,

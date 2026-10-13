@@ -76,6 +76,16 @@ export { FactList, type Fact, type FactListProps } from './FactList'
 export { FitGuide, type FitGuideProps } from './FitGuide'
 export { FactStrip, type FactStripProps, type StripFact } from './FactStrip'
 export {
+  Chart,
+  ChartTile,
+  KpiTiles,
+  type ChartKind,
+  type ChartProps,
+  type ChartTileProps,
+  type KpiTile,
+  type KpiTilesProps,
+} from './KpiCharts'
+export {
   IndexBody,
   type ActionsColumn,
   type Column,
@@ -116,7 +126,13 @@ export {
   type PageHeaderProps,
   type PageHeaderStatus,
 } from './PageHeader'
-export { PanelSteps, type PanelStepsProps } from './PanelSteps'
+export {
+  PanelSteps,
+  PanelStepsIndicator,
+  type PanelStep,
+  type PanelStepsIndicatorProps,
+  type PanelStepsProps,
+} from './PanelSteps'
 export { chatHref, PromptList, type PromptListProps } from './PromptList'
 export { ReadMore, type ReadMoreProps } from './ReadMore'
 export { RelatedList, type RelatedItem, type RelatedListProps } from './RelatedList'
@@ -133,6 +149,7 @@ export {
   type SideNavProps,
 } from './SideNavPage'
 export { StateView, type StateViewProps, type ViewState } from './StateView'
+export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRange'
 export { TitleCell, type TitleCellProps } from './TitleCell'
 export { useNarrow } from './useNarrow'
 export { sharedSection, type SharedSection } from './sharedToolbar'

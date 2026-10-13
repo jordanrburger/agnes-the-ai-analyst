@@ -229,6 +229,8 @@ __all__ = [
     "memory_item_usage_repo",
     "memory_checks_repo",
     "memory_open_questions_repo",
+    "sp_content_dependencies_repo",
+    "sp_origin_repo",
     "improvement_proposals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
@@ -273,6 +275,7 @@ __all__ = [
     "artifact_user_tags_repo",
     "artifact_watches_repo",
     "artifact_decisions_repo",
+    "report_action_runs_repo",
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
     "client_sessions_repo",
@@ -289,6 +292,7 @@ __all__ = [
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
     "agent_credentials_repo",
     "agent_connection_sign_ins_repo",
+    "agent_action_policy_repo",
     "wallet_repo",
     "wallet_finance_repo",
     "wallet_access_repo",
@@ -900,6 +904,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_open_questions": {
         PG: ("src.repositories.memory_open_questions_pg", "MemoryOpenQuestionsPgRepository"),
     },
+    "sp_content_dependencies": {
+        PG: ("src.repositories.sp_content_dependencies_pg", "SpContentDependenciesPgRepository"),
+    },
+    "sp_origin": {
+        PG: ("src.repositories.sp_origin_pg", "SpOriginPgRepository"),
+    },
     "improvement_proposals": {
         PG: ("src.repositories.improvement_proposals_pg", "ImprovementProposalsPgRepository"),
     },
@@ -1043,6 +1053,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "artifact_decisions": {
         PG: ("src.repositories.artifact_decisions_pg", "ArtifactDecisionsPgRepository"),
     },
+    "report_action_runs": {
+        PG: ("src.repositories.report_action_runs_pg", "ReportActionRunsPgRepository"),
+    },
     # Session facets (0122_session_facets) — POSTGRES-ONLY under the A3
     # ratchet. No DuckDB sibling; resolving this on a DuckDB-backed instance
     # raises RequiresPostgresBackend, which app/main.py turns into a 501.
@@ -1084,6 +1097,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # the management routes answer the typed 501.
     "agent_connection_sign_ins": {
         PG: ("src.repositories.agent_connection_sign_ins_pg", "AgentConnectionSignInsPgRepository"),
+    },
+    "agent_action_policy": {
+        PG: ("src.repositories.agent_action_policy_pg", "AgentActionPolicyPgRepository"),
     },
     "agent_credentials": {
         PG: ("src.repositories.agent_credentials_pg", "AgentCredentialsPgRepository"),
@@ -1181,7 +1197,9 @@ def audit_repo() -> Any:
 
 # ops triad
 def table_registry_repo() -> Any:
-    return _build("table_registry")
+    from src.table_registry_read_scope import within_read_scope
+
+    return within_read_scope(_build("table_registry"))
 
 
 def sync_state_repo() -> Any:
@@ -1685,6 +1703,14 @@ def memory_open_questions_repo() -> Any:
     return _build("memory_open_questions")
 
 
+def sp_content_dependencies_repo() -> Any:
+    return _build("sp_content_dependencies")
+
+
+def sp_origin_repo() -> Any:
+    return _build("sp_origin")
+
+
 def improvement_proposals_repo() -> Any:
     return _build("improvement_proposals")
 
@@ -1882,6 +1908,10 @@ def artifact_decisions_repo() -> Any:
     return _build("artifact_decisions")
 
 
+def report_action_runs_repo() -> Any:
+    return _build("report_action_runs")
+
+
 # Session facets (0122_session_facets) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; let it propagate.
 def session_facets_repo() -> Any:
@@ -1930,6 +1960,10 @@ def agent_execution_profiles_repo() -> Any:
 # POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed instance.
 def agent_connection_sign_ins_repo() -> Any:
     return _build("agent_connection_sign_ins")
+
+
+def agent_action_policy_repo() -> Any:
+    return _build("agent_action_policy")
 
 
 def agent_credentials_repo() -> Any:

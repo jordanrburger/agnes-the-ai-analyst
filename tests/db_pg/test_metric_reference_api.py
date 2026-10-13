@@ -264,6 +264,7 @@ def test_a_failing_reference_run_never_leaks_its_error(reference_env):
     assert failed.json()["detail"] == {
         "code": "reference_execution_failed",
         "message": "the reference run failed",
+        "category": "other",
     }
     assert "424242" not in failed.text
 

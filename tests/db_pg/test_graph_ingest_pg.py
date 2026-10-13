@@ -26,6 +26,7 @@ import secrets
 from pathlib import Path
 
 import pytest
+from src.sharepoint_access.scope import read_scope_for_user as _scope
 import sqlalchemy as sa
 
 from tests.db_pg._schema_replay import migrate_to_head
@@ -664,7 +665,7 @@ def test_c2_full_documents_replace_drops_a_subject_the_reextraction_no_longer_me
             _node("engagement:beta", doc_id, "Beta Corp is a vendor."),
         ]
     )
-    r1 = repo.search(_admin(), type="engagement")
+    r1 = repo.search(_scope(_admin()), type="engagement")
     assert len(r1["subjects"]) == 2
 
     # Re-extraction drops "beta" entirely; full_documents replace must
@@ -682,7 +683,7 @@ def test_c2_full_documents_replace_drops_a_subject_the_reextraction_no_longer_me
     )
     assert report["subjects_deleted"] >= 1
     assert report["sweep_skipped"] is False
-    remaining = repo.search(_admin(), type="engagement")
+    remaining = repo.search(_scope(_admin()), type="engagement")
     ids = {s["id"] for s in remaining["subjects"]}
     assert len(ids) == 1
 
@@ -697,7 +698,7 @@ def test_union_mode_default_keeps_a_subject_not_mentioned_in_the_new_batch(pg_en
     )
     # Union-mode replay omitting "beta" must NOT delete it.
     repo.ingest_batch(nodes=[_node("engagement:acme", doc_id, "Acme Corp is the client.")])
-    remaining = repo.search(_admin(), type="engagement")
+    remaining = repo.search(_scope(_admin()), type="engagement")
     assert len(remaining["subjects"]) == 2
 
 
@@ -721,7 +722,7 @@ def test_replaying_the_same_batch_is_a_no_op(pg_env, repo):
     assert r2["claims_written"] == 0  # ON CONFLICT DO NOTHING — no new claim
     assert r2["subjects_created"] == 0  # alias already resolved
 
-    result = repo.search(_admin(), type="engagement")
+    result = repo.search(_scope(_admin()), type="engagement")
     assert len(result["subjects"]) == 1
     assert result["subjects"][0]["claim_count"] == 1  # not duplicated
 
@@ -960,7 +961,7 @@ def test_eq4_same_date_conflict_keeps_both_and_creates_a_review_item(pg_env, rep
     assert report["claims_written"] == 2
     assert any(ri["type"] == "attribute_conflict" and ri["key"] == "sponsor" for ri in report["review_items"])
 
-    subject = repo.search(_admin(), type="engagement")["subjects"][0]
+    subject = repo.search(_scope(_admin()), type="engagement")["subjects"][0]
     assert subject["attrs"]["sponsor"]["conflicted"] is True
 
 
@@ -1080,7 +1081,7 @@ def test_a_later_dated_claim_retires_a_node_attribute_conflict(pg_env, repo):
     )
     assert second["claims_written"] == 1
     assert not any(ri["type"] == "attribute_conflict" for ri in second["review_items"])
-    subject = repo.search(_admin(), type="engagement")["subjects"][0]
+    subject = repo.search(_scope(_admin()), type="engagement")["subjects"][0]
     assert subject["attrs"]["sponsor"] == {"value": "Carol Cole", "document_date": "2026-06-01"}
 
 
@@ -1134,7 +1135,7 @@ def test_eq5_different_date_succession_later_wins_no_review_item(pg_env, repo):
     assert report["claims_written"] == 2
     assert not any(ri["type"] == "attribute_conflict" for ri in report["review_items"])
 
-    subject = repo.search(_admin(), type="engagement")["subjects"][0]
+    subject = repo.search(_scope(_admin()), type="engagement")["subjects"][0]
     assert subject["attrs"]["status"] == {"value": "active", "document_date": "2026-06-01"}
 
 
@@ -1148,7 +1149,7 @@ def test_eq6_wrong_correction_survives_reingest_of_the_same_claims(pg_env, repo)
     node = _node("engagement:acme-rollout", doc_id, "engagement is underway")
     repo.ingest_batch(nodes=[node])
 
-    fact_id = repo.search(_admin(), type="engagement")["subjects"][0]["id"]
+    fact_id = repo.search(_scope(_admin()), type="engagement")["subjects"][0]["id"]
     repo.upsert_correction(
         subject_kind="fact",
         subject_id=fact_id,
@@ -1157,11 +1158,11 @@ def test_eq6_wrong_correction_survives_reingest_of_the_same_claims(pg_env, repo)
         reason="hallucinated",
         decided_by="admin1",
     )
-    assert repo.search(_admin(), type="engagement")["subjects"] == []
+    assert repo.search(_scope(_admin()), type="engagement")["subjects"] == []
 
     # Re-ingesting the SAME claims must not resurrect visibility.
     repo.ingest_batch(nodes=[node])
-    assert repo.search(_admin(), type="engagement")["subjects"] == []
+    assert repo.search(_scope(_admin()), type="engagement")["subjects"] == []
 
 
 def test_wrong_correction_reattaches_after_the_subject_is_deleted_and_recreated(pg_env, repo):
@@ -1171,7 +1172,7 @@ def test_wrong_correction_reattaches_after_the_subject_is_deleted_and_recreated(
     doc_id = _seed_ready_doc(pg_env)
     node = _node("engagement:acme-rollout", doc_id, "engagement is underway")
     report1 = repo.ingest_batch(nodes=[node])
-    old_fact_id = repo.search(_admin(), type="engagement")["subjects"][0]["id"]
+    old_fact_id = repo.search(_scope(_admin()), type="engagement")["subjects"][0]["id"]
     repo.upsert_correction(
         subject_kind="fact",
         subject_id=old_fact_id,
@@ -1191,7 +1192,7 @@ def test_wrong_correction_reattaches_after_the_subject_is_deleted_and_recreated(
     # Re-create the SAME alias under a fresh surrogate id.
     report2 = repo.ingest_batch(nodes=[node])
     assert report2["subjects_created"] == 1
-    new_fact_id = repo.search(_admin(), type="engagement")["subjects"]
+    new_fact_id = repo.search(_scope(_admin()), type="engagement")["subjects"]
     # Still invisible — the reattached `wrong` correction hides it again.
     assert new_fact_id == []
     assert any(c["verdict"] == "wrong" for c in report2["corrections_active"])
@@ -1217,21 +1218,21 @@ def test_merge_facts_unions_claims_and_aliases_then_split_reverses_it(pg_env, re
         file_sha256="sha1",
         quote="Fabrikam-Diligence continued.",
     )
-    canonical_id = repo.search(_admin(), type="engagement")["subjects"][0]["id"]
+    canonical_id = repo.search(_scope(_admin()), type="engagement")["subjects"][0]["id"]
     if canonical_id == duplicate_id:
         # search() ordering isn't guaranteed; find the OTHER one.
         canonical_id = next(
-            s["id"] for s in repo.search(_admin(), type="engagement")["subjects"] if s["id"] != duplicate_id
+            s["id"] for s in repo.search(_scope(_admin()), type="engagement")["subjects"] if s["id"] != duplicate_id
         )
 
     snapshot = repo.merge_nodes(canonical_id=canonical_id, merged_id=duplicate_id, merged_by="admin1")
-    merged = repo.search(_admin(), type="engagement")
+    merged = repo.search(_scope(_admin()), type="engagement")
     assert len(merged["subjects"]) == 1
     assert merged["subjects"][0]["claim_count"] == 2
     assert set(merged["subjects"][0]["aliases"]) == {"engagement:fabrikam-diligence", "engagement:fabrikam-dilligence"}
 
     new_id = repo.split_node(canonical_id=canonical_id, snapshot=snapshot, split_by="admin1")
-    after_split = repo.search(_admin(), type="engagement")
+    after_split = repo.search(_scope(_admin()), type="engagement")
     ids = {s["id"] for s in after_split["subjects"]}
     assert ids == {canonical_id, new_id}
     for s in after_split["subjects"]:
@@ -1269,7 +1270,7 @@ def test_merge_facts_survives_shared_evidence_and_split_restores_it(pg_env, repo
 
     snapshot = repo.merge_nodes(canonical_id=canonical_id, merged_id=duplicate_id, merged_by="admin1")
 
-    subjects = repo.search(_admin(), type="engagement")["subjects"]
+    subjects = repo.search(_scope(_admin()), type="engagement")["subjects"]
     assert len(subjects) == 1, "the merge must complete, not abort on the shared quote"
     assert subjects[0]["id"] == canonical_id
     # The shared quote is carried by the canonical's own claim, not duplicated.
@@ -1278,14 +1279,14 @@ def test_merge_facts_survives_shared_evidence_and_split_restores_it(pg_env, repo
     assert snapshot["duplicate_claims"][0]["quote"] == quote
 
     new_id = repo.split_node(canonical_id=canonical_id, snapshot=snapshot, split_by="admin1")
-    after = {s["id"]: s for s in repo.search(_admin(), type="engagement")["subjects"]}
+    after = {s["id"]: s for s in repo.search(_scope(_admin()), type="engagement")["subjects"]}
     assert set(after) == {canonical_id, new_id}
     # Both sides are back to what they held before the merge: the canonical
     # keeps its shared-quote claim, and the split fact gets its own copy back
     # (fresh id) plus the claim that merely repointed.
     assert after[canonical_id]["claim_count"] == 1
     assert after[new_id]["claim_count"] == 2
-    quotes_back = {c["quote"] for c in repo.claims(_admin(), new_id)["claims"]}
+    quotes_back = {c["quote"] for c in repo.claims(_scope(_admin()), new_id)["claims"]}
     assert quote in quotes_back, "the duplicate claim must be restored, not lost by the merge"
 
 
@@ -1297,7 +1298,7 @@ def test_merge_facts_survives_shared_evidence_and_split_restores_it(pg_env, repo
 def test_c5_orphan_sweep_counts_and_spares_a_subject_with_a_surviving_claim(pg_env, repo):
     doc_id = _seed_ready_doc(pg_env)
     repo.ingest_batch(nodes=[_node("engagement:acme-rollout", doc_id, "engagement is underway")])
-    fact_id = repo.search(_admin(), type="engagement")["subjects"][0]["id"]
+    fact_id = repo.search(_scope(_admin()), type="engagement")["subjects"][0]["id"]
 
     _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_a2")
     _seed_chunk(file_id="cf_a2", text="Acme rollout continues into Q3.")
@@ -1311,7 +1312,7 @@ def test_c5_orphan_sweep_counts_and_spares_a_subject_with_a_surviving_claim(pg_e
 
     result = repo.sweep_orphans(grace_seconds=0)
     assert result == {"deleted": 0, "skipped": False}  # the fact still has its cf_a2 claim
-    assert len(repo.claims(_admin(), fact_id)["claims"]) == 1
+    assert len(repo.claims(_scope(_admin()), fact_id)["claims"]) == 1
 
 
 def test_c5_orphan_sweep_deletes_a_subject_with_zero_remaining_claims(pg_env, repo):
@@ -1323,7 +1324,7 @@ def test_c5_orphan_sweep_deletes_a_subject_with_zero_remaining_claims(pg_env, re
 
     result = repo.sweep_orphans(grace_seconds=0)
     assert result == {"deleted": 1, "skipped": False}
-    assert repo.search(_admin(), type="engagement")["subjects"] == []
+    assert repo.search(_scope(_admin()), type="engagement")["subjects"] == []
 
 
 # ---------------------------------------------------------------------------
@@ -1354,7 +1355,7 @@ def test_c5_orphan_sweep_spares_a_fact_with_only_a_claimed_incident_edge(pg_env,
 
     result = repo.sweep_orphans(grace_seconds=0)
     assert result == {"deleted": 0, "skipped": False}
-    assert repo.claims(_admin(), dst) == {"claims": [], "revealed": False, "limit_applied": False}
+    assert repo.claims(_scope(_admin()), dst) == {"claims": [], "revealed": False, "limit_applied": False}
 
 
 def test_c5_orphan_sweep_deletes_a_fact_when_its_incident_edges_are_also_claimless(pg_env, repo):
@@ -1376,7 +1377,7 @@ def test_c5_orphan_sweep_deletes_a_fact_when_its_incident_edges_are_also_claimle
     from src.repositories.graph_pg import SubjectNotFound
 
     with pytest.raises(SubjectNotFound):
-        repo.claims(_admin(), dst)
+        repo.claims(_scope(_admin()), dst)
 
 
 # ---------------------------------------------------------------------------
@@ -1607,8 +1608,8 @@ def test_ingest_endpoint_only_edge_destinations_survive_sweep_and_are_reachable(
     # — this is the exact regression the Run P proving run surfaced.
     assert report["subjects_deleted"] == 0
 
-    core_id = repo.search(_admin(), type="engagement")["subjects"][0]["id"]
-    result = repo.neighbors(_admin(), core_id, depth=1)
+    core_id = repo.search(_scope(_admin()), type="engagement")["subjects"][0]["id"]
+    result = repo.neighbors(_scope(_admin()), core_id, depth=1)
     assert len(result["edges"]) == 3
     assert len(result["nodes"]) == 4  # core + 3 endpoint-only dsts
     for edge in result["edges"]:
@@ -1651,8 +1652,8 @@ def test_two_edges_to_the_same_resolved_not_emitted_endpoint_does_not_keyerror(p
     assert report["claims_rejected"] == []
     assert report["claims_written"] == 2
 
-    engagement_id = repo.search(_admin(), type="engagement")["subjects"][0]["id"]
-    result = repo.neighbors(_admin(), engagement_id, depth=1)
+    engagement_id = repo.search(_scope(_admin()), type="engagement")["subjects"][0]["id"]
+    result = repo.neighbors(_scope(_admin()), engagement_id, depth=1)
     assert len(result["edges"]) == 2
     for edge in result["edges"]:
         assert edge["dst"] == engagement_id
@@ -1824,7 +1825,7 @@ def test_single_valued_conflict_second_dst_in_same_batch_flags(pg_env, repo):
     assert len(conflicts) == 1
     item = conflicts[0]
     assert item["type"] == "owned_by"
-    src_fact_id = repo.search(_admin(), type="engagement")["subjects"][0]["id"]
+    src_fact_id = repo.search(_scope(_admin()), type="engagement")["subjects"][0]["id"]
     assert item["src"] == src_fact_id
     assert len(item["dsts"]) == 2
 
@@ -1972,10 +1973,10 @@ def test_dup_doc_id_two_collections_claim_scoped_to_declaring_corpus_visibility(
 
     users_repo().create(id="bob", email="bob@test.com", name="Bob")
     _make_group_with_grant(pg_env, group_name="group-b", collection_id=corpus_b, member_user_id="bob")
-    bob_view = repo.search({"id": "bob", "email": "bob@test.com"}, type="engagement")
+    bob_view = repo.search(_scope({"id": "bob", "email": "bob@test.com"}), type="engagement")
     assert bob_view["subjects"] == []  # col_b grant must not surface the col_a claim
 
-    admin_view = repo.search(_admin(), type="engagement")
+    admin_view = repo.search(_scope(_admin()), type="engagement")
     ids = {s["id"] for s in admin_view["subjects"]}
     assert len(ids) == 1  # admin sees it via col_a
 
@@ -2008,7 +2009,7 @@ def test_dup_doc_id_two_copies_one_corpus_one_batch_is_deterministic_across_repl
     r2 = repo.ingest_batch(**batch)
     assert r2["claims_written"] == 0  # same winner picked again -> ON CONFLICT no-op
 
-    result = repo.search(_admin(), type="engagement")
+    result = repo.search(_scope(_admin()), type="engagement")
     assert len(result["subjects"]) == 1
     assert result["subjects"][0]["claim_count"] == 1  # not doubled across the two copies
 
@@ -2093,7 +2094,7 @@ def test_dup_doc_id_replace_mode_purges_claims_on_every_anchored_copy(pg_env, re
     )
     assert report["claims_written"] == 1
 
-    claims = repo.claims(_admin(), fact_id)
+    claims = repo.claims(_scope(_admin()), fact_id)
     assert len(claims["claims"]) == 1  # the stale one on cf_x2 was purged, not just the resolved copy
 
 
@@ -2183,11 +2184,11 @@ def test_dup_doc_id_document_date_survives_the_indexed_preference_override(pg_en
     assert r2["claims_written"] == 1
     assert r2["deferred"] == []  # resolved to the indexed cf_1_old, not the pending cf_2_new
 
-    result = repo.search(_admin(), type="engagement")
+    result = repo.search(_scope(_admin()), type="engagement")
     subject = next(s for s in result["subjects"] if "engagement:dupdocdate" in s["aliases"])
     assert subject["attrs"]["status"]["value"] == "renewed"  # succession picked the LATER date
 
-    claims = repo.claims(_admin(), subject["id"])
+    claims = repo.claims(_scope(_admin()), subject["id"])
     dates = sorted(c["document_date"] for c in claims["claims"])
     assert dates == ["2026-01-01", "2026-03-01"]  # neither claim's date silently dropped to null
 
@@ -2221,7 +2222,7 @@ def test_dup_doc_id_undeclared_doc_id_resolving_only_outside_batch_corpora_is_re
 
     users_repo().create(id="dana", email="dana@test.com", name="Dana")
     _make_group_with_grant(pg_env, group_name="group-a-broad", collection_id=CORPUS_A, member_user_id="dana")
-    dana_view = repo.search({"id": "dana", "email": "dana@test.com"}, type="engagement")
+    dana_view = repo.search(_scope({"id": "dana", "email": "dana@test.com"}), type="engagement")
     assert dana_view["subjects"] == []  # nothing was ever written under col_a either
 
 
@@ -2263,7 +2264,7 @@ def test_dup_doc_id_documents_present_but_unresolved_entry_does_not_escape_to_gl
 
     users_repo().create(id="carl", email="carl@test.com", name="Carl")
     _make_group_with_grant(pg_env, group_name="group-b-confidential", collection_id=corpus_b, member_user_id="carl")
-    carl_view = repo.search({"id": "carl", "email": "carl@test.com"}, type="engagement")
+    carl_view = repo.search(_scope({"id": "carl", "email": "carl@test.com"}), type="engagement")
     assert carl_view["subjects"] == []  # nothing was ever written under col_b
 
 
@@ -2423,8 +2424,8 @@ def test_claims_read_shape_carries_source_url_when_present(pg_env, repo):
     )
     assert report["claims_written"] == 1
 
-    subject = repo.search(_admin(), type="engagement")["subjects"][0]
-    claims = repo.claims(_admin(), subject["id"])["claims"]
+    subject = repo.search(_scope(_admin()), type="engagement")["subjects"][0]
+    claims = repo.claims(_scope(_admin()), subject["id"])["claims"]
     assert claims[0]["document"]["source_url"] == url
 
 

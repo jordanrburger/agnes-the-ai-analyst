@@ -3453,11 +3453,11 @@ class TestSidebarShortcutsMenusAndCounts:
         monkeypatch.setitem(
             _router.templates.env.globals,
             "admin_nav_attention",
-            lambda: {"/admin/corporate-memory": 3, "section:library": 3},
+            lambda: {"/admin/store/submissions": 3, "section:library": 3},
         )
         rail = self._rail(self._page(web_client, admin_cookie, "/admin/users"))
-        assert 'aria-label="Corporate memory — 3 waiting for you"' in rail
-        row = rail.split('aria-label="Corporate memory — 3 waiting for you"', 1)[1].split("</a>", 1)[0]
+        assert 'aria-label="Submissions — 3 waiting for you"' in rail
+        row = rail.split('aria-label="Submissions — 3 waiting for you"', 1)[1].split("</a>", 1)[0]
         assert 'class="rail-i-count rail-admin-waiting" aria-hidden="true">3<' in row
         assert 'aria-label="Content — 3 waiting for you"' in rail
         assert "rail-admin-group__waiting" in rail

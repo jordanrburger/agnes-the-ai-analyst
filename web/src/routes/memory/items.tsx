@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { IndexPage, ViewTabs, type FacetSelection } from '../../patterns'
 import { receivedMemoryApi, type ReceivedItem } from '../../features/received-memory/api'
 import {
@@ -42,7 +42,6 @@ function ReceivedItemsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => receivedMemoryApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const view: ReceivedView = search.view === 'dismissed' ? 'dismissed' : 'used'
@@ -58,6 +57,7 @@ function ReceivedItemsRoute() {
     if (term === (search.q ?? '')) return
     const timer = window.setTimeout(() => {
       void navigate({
+        resetScroll: false,
         search: (prev) => ({ ...prev, q: term.trim() === '' ? undefined : term.trim() }),
         replace: true,
       })
@@ -116,6 +116,7 @@ function ReceivedItemsRoute() {
           activeId={view}
           onSelect={(id) => {
             void navigate({
+              resetScroll: false,
               search: (prev) => ({ ...prev, view: id === 'dismissed' ? 'dismissed' : undefined }),
             })
           }}
@@ -137,6 +138,7 @@ function ReceivedItemsRoute() {
         onChange: (next: FacetSelection) => {
           const domain = next.domain ?? []
           void navigate({
+            resetScroll: false,
             search: (prev) => ({ ...prev, domain: domain.length > 0 ? [...domain] : undefined }),
           })
         },
@@ -178,7 +180,6 @@ function ReceivedItemsRoute() {
         onSubmit={(item, note) => report.mutate({ item, note })}
         onDismiss={() => setReporting(null)}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

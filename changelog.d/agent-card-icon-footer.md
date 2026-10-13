@@ -1,3 +1,0 @@
-### Changed
-
-- **Agent cards show what an agent holds and who it is shared with as one row of icons in the footer.** Sharing comes first: shared (people), waiting for approval (hourglass) and declined (a circle with a slash), each with its own icon and a count of groups, side by side so a decline never hides who already has the agent. The groups are in the tooltip, and clicking opens Share. Then data, tools, schedules and planned surfaces. A slot appears only when it is non-zero, so a new agent's footer holds just its button. Waiting for approval now uses an hourglass instead of the schedules clock.

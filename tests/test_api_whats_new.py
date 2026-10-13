@@ -47,11 +47,11 @@ def test_whats_new_returns_versions_newest_first(seeded_app, auth_headers, monke
     assert r.status_code == 200, r.text
     data = r.json()
     assert [v["version"] for v in data["versions"]] == ["1.3.0", "1.2.0"]
-    assert data["versions"][0]["sections"][0]["entries"][0] == {
-        "headline": "A new thing.",
-        "detail": "Detail.",
-        "breaking": False,
-    }
+    entry = data["versions"][0]["sections"][0]["entries"][0]
+    assert (entry["headline"], entry["detail"], entry["breaking"]) == ("A new thing.", "Detail.", False)
+    assert "A new thing." in entry["headline_html"]
+    assert "Detail." in entry["detail_html"]
+    assert (data["page"], data["total_pages"]) == (None, None)
 
 
 def test_whats_new_requires_auth(seeded_app, monkeypatch):
@@ -200,3 +200,16 @@ def test_whats_new_empty_since_is_a_client_error(seeded_app, auth_headers, monke
 
     r = seeded_app["client"].get("/api/whats-new", params={"since": ""}, headers=auth_headers)
     assert r.status_code == 422, r.text
+
+
+def test_whats_new_page_returns_one_page_of_the_bundled_changelog(seeded_app, auth_headers):
+    first = seeded_app["client"].get("/api/whats-new?page=1", headers=auth_headers).json()
+    second = seeded_app["client"].get("/api/whats-new?page=2", headers=auth_headers).json()
+    assert first["total_pages"] >= 2
+    assert (second["page"], second["total_pages"]) == (2, first["total_pages"])
+    assert {v["version"] for v in first["versions"]}.isdisjoint(v["version"] for v in second["versions"])
+
+
+def test_whats_new_page_cannot_be_combined_with_limit(seeded_app, auth_headers):
+    r = seeded_app["client"].get("/api/whats-new?page=1&limit=3", headers=auth_headers)
+    assert r.status_code == 422

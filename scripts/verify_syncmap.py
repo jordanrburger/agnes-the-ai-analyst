@@ -58,6 +58,11 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+try:
+    from scripts.syncmap_read_guards import SP_MODELS_PATH, check_read_guards
+except ImportError:
+    from syncmap_read_guards import SP_MODELS_PATH, check_read_guards
+
 BLOCKING = "BLOCKING"
 WARN = "WARN"
 
@@ -1259,6 +1264,18 @@ def _env_name_exists_at(base: str) -> Callable[[str], bool]:
     return exists
 
 
+def check_sharepoint_read_guards(
+    added: dict[str, list[tuple[int, str]]],
+    sources: dict[str, str],
+    numstat: str,
+    sp_models_source: str | None,
+) -> list[Finding]:
+    return [
+        Finding(path, line, BLOCKING, rule, message, mirror)
+        for path, line, rule, message, mirror in check_read_guards(added, sources, numstat, sp_models_source)
+    ]
+
+
 def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Finding]:
     """Run every check against the working tree as of ``base``."""
     changed = [p for p in _git_or_empty("diff", "--name-only", base).splitlines() if p.strip()]
@@ -1314,6 +1331,12 @@ def collect_findings(base: str, *, agent_rules_only: bool = False) -> list[Findi
     findings += check_scope_flags(added, sources)
     findings += check_remote_attach(added)
     findings += check_entity_scoped_authz(added, sources)
+    findings += check_sharepoint_read_guards(
+        added,
+        sources,
+        _git_or_empty("diff", "--numstat", base),
+        _read_or_empty(REPO_ROOT / SP_MODELS_PATH),
+    )
     findings += agent_rule_findings
 
     return sorted(findings, key=lambda f: (order[f.severity], f.file, f.line))

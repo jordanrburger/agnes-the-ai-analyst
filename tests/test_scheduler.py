@@ -657,6 +657,26 @@ class TestNextDueAtPendingSlot:
         last = NOW.replace(hour=7, minute=0, second=30).isoformat()
         assert next_due_at("cron 0 7 * * *", last, now=NOW) == (NOW + timedelta(days=1)).replace(hour=7, minute=0)
 
+    def test_a_missed_slot_reports_when_it_was_due(self) -> None:
+        last = (NOW - timedelta(days=1)).replace(hour=7, minute=0, second=30).isoformat()
+        due = NOW.replace(hour=7, minute=0, second=0, microsecond=0)
+        assert next_due_at("cron 0 7 * * *", last, now=NOW, report_missed=True) == due
+        assert next_due_at("daily 07:00", last, now=NOW, report_missed=True) == due
+
+    def test_several_missed_slots_report_the_first(self) -> None:
+        last = (NOW - timedelta(days=3)).replace(hour=7, minute=0, second=30).isoformat()
+        first_missed = (NOW - timedelta(days=2)).replace(hour=7, minute=0, second=0, microsecond=0)
+        assert next_due_at("daily 07:00", last, now=NOW, report_missed=True) == first_missed
+
+    def test_a_daily_slot_missed_yesterday_is_late_before_todays_slot(self) -> None:
+        early = NOW.replace(hour=6)
+        last = (early - timedelta(days=3)).replace(hour=8, minute=0, second=30).isoformat()
+        first_missed = (early - timedelta(days=2)).replace(hour=8, minute=0, second=0, microsecond=0)
+        assert next_due_at("daily 08:00", last, now=early, report_missed=True) == first_missed
+
+    def test_a_schedule_that_never_ran_is_still_due_now(self) -> None:
+        assert next_due_at("daily 07:00", None, now=NOW, report_missed=True) == NOW
+
 
 class TestNextDueAtUnsupported:
     def test_invalid_schedule_returns_none(self) -> None:

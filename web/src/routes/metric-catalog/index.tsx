@@ -7,6 +7,7 @@ import { CatalogFilters } from '../../features/metrics/CatalogFilters'
 import { metricColumns } from '../../features/metrics/columns'
 import type { CatalogSearch, MetricRow } from '../../features/metrics/types'
 import { chatSessionId } from '../../features/semantic-model-overview/links'
+import { DefinitionsTabs } from '../../features/metrics/DefinitionsTabs'
 import { attentionExplanation } from '../../features/metrics/state'
 import { metricPath } from '../../features/metrics/url'
 
@@ -67,6 +68,7 @@ function MetricCatalogRoute() {
     if (term === (search.q ?? '')) return
     const timer = window.setTimeout(() => {
       void navigate({
+        resetScroll: false,
         search: (prev) => ({ ...prev, q: term.trim() === '' ? undefined : term.trim() }),
         replace: true,
       })
@@ -81,7 +83,7 @@ function MetricCatalogRoute() {
   })
 
   const change = (patch: CatalogSearch) => {
-    void navigate({ search: (prev) => ({ ...prev, ...patch }) })
+    void navigate({ resetScroll: false, search: (prev) => ({ ...prev, ...patch }) })
   }
 
   const governance = list.data?.governance !== false
@@ -89,8 +91,9 @@ function MetricCatalogRoute() {
 
   return (
     <IndexPage
+      tabs={<DefinitionsTabs active="metrics" />}
       header={{
-        eyebrow: 'Semantic layer',
+        eyebrow: 'Definitions',
         title: 'Metrics',
         subtitle: 'Every metric you can read, who owns it and whether its calculation is approved.',
         ...(search.from_chat && {
