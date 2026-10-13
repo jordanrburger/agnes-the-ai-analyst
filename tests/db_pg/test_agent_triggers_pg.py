@@ -33,7 +33,7 @@ def _auth(token: str) -> dict:
 
 
 @pytest.fixture
-def trig_env(tmp_path, monkeypatch, pg_engine_with_schema):
+def trig_env(tmp_path, monkeypatch, pg_engine_at_head):
     """PG-backed app with an owner, an unrelated user, and one agent.
 
     Per-test ``create_app()`` because the Postgres backend must be selected
@@ -41,7 +41,7 @@ def trig_env(tmp_path, monkeypatch, pg_engine_with_schema):
     as ``db_pg/test_agent_ask_run_bridge_pg.py::pg_bridge_env`` (both are in
     ``tests/test_shared_app_contract.py``'s ``ALLOWED``).
     """
-    pg_engine = pg_engine_with_schema
+    pg_engine = pg_engine_at_head
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
