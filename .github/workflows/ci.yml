@@ -157,8 +157,10 @@ jobs:
     # checks that answer in about two minutes, but the same failure used to
     # surface only when a 12-22 shard matrix finished (8-15 minutes in, after
     # every shard had paid for its own install). The shards `need` this job, so
-    # such an entry is rejected before any of them starts, and the required
-    # `test` rollup fails if this job does.
+    # such an entry is rejected within minutes. This job runs IN PARALLEL with
+    # the shards (they do not wait for it, so a passing entry pays nothing) and
+    # on failure cancels the whole run, like the shards' own Eject step; the
+    # required `test` rollup also fails if this job does.
     #
     # The list is curated, not exhaustive: static guards that read the whole
     # tree (so they can see a conflict neither PR shows alone) and finish
@@ -239,11 +241,8 @@ jobs:
     # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
     # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise
     # hold the required `test` check for GitHub's 6 h default. Fail fast, re-run.
-    # `queue-guards` is skipped outside the merge queue, and a job whose `needs`
-    # include a skipped job is skipped too unless its `if` says otherwise, so
-    # the condition spells out "decide ok, guards ok or not run".
-    needs: [decide, queue-guards]
-    if: ${{ !cancelled() && needs.decide.result == 'success' && needs.queue-guards.result != 'failure' && needs.decide.outputs.main_groups != '[]' }}
+    needs: decide
+    if: needs.decide.outputs.main_groups != '[]'
     timeout-minutes: 45
     runs-on: ubuntu-latest
     permissions:
@@ -355,11 +354,8 @@ jobs:
     # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
     # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise
     # hold the required `test` check for GitHub's 6 h default. Fail fast, re-run.
-    # `queue-guards` is skipped outside the merge queue, and a job whose `needs`
-    # include a skipped job is skipped too unless its `if` says otherwise, so
-    # the condition spells out "decide ok, guards ok or not run".
-    needs: [decide, queue-guards]
-    if: ${{ !cancelled() && needs.decide.result == 'success' && needs.queue-guards.result != 'failure' && needs.decide.outputs.pg_groups != '[]' }}
+    needs: decide
+    if: needs.decide.outputs.pg_groups != '[]'
     timeout-minutes: 45
     runs-on: ubuntu-latest
     permissions:

@@ -41,11 +41,18 @@ def test_pytest_stops_at_the_first_failure_only_in_the_merge_queue(ci: dict, job
 
 
 @pytest.mark.parametrize("job", ["test-shard", "test-pg"])
-def test_shards_wait_for_the_queue_guards(ci: dict, job: str) -> None:
-    assert set(ci["jobs"][job]["needs"]) == {"decide", "queue-guards"}
-    # queue-guards is skipped on PRs; without this the shards would be skipped with it.
-    assert "!cancelled()" in ci["jobs"][job]["if"]
-    assert "needs.queue-guards.result != 'failure'" in ci["jobs"][job]["if"]
+def test_shards_do_not_wait_for_the_queue_guards(ci: dict, job: str) -> None:
+    """The guards run beside the shards; waiting would add minutes to every passing entry."""
+    assert ci["jobs"][job]["needs"] == "decide"
+
+
+def test_queue_guards_run_beside_the_shards_and_eject_the_run_on_failure(ci: dict) -> None:
+    guards = ci["jobs"]["queue-guards"]
+    assert guards["needs"] == "decide"
+    assert guards["permissions"]["actions"] == "write"
+    eject = guards["steps"][-1]
+    assert "gh run cancel" in eject["run"]
+    assert "failure()" in eject["if"]
 
 
 def test_queue_guards_run_only_in_the_merge_queue_and_cover_the_cheap_conflict_catchers(ci: dict) -> None:
