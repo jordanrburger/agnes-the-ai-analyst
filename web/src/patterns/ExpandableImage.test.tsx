@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { ExpandableImage } from './ExpandableImage'
@@ -12,7 +12,7 @@ describe('ExpandableImage', () => {
     expect(trigger).toHaveFocus()
     await user.keyboard('{Enter}')
     const dialog = screen.getByRole('dialog', { name: 'shot.png' })
-    expect(dialog.querySelector('img')).toHaveAttribute('src', '/shot.png')
+    expect(within(dialog).getByRole('img', { name: 'shot.png' })).toBeInTheDocument()
     expect(dialog).toContainElement(document.activeElement as HTMLElement)
     await user.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).toBeNull()
