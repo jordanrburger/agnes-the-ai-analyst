@@ -132,7 +132,6 @@ async def set_data_app_secret(
 async def unset_data_app_secret(slug: str, name: str, user: dict = Depends(get_current_user)):
     """Remove ONE secret — owner or Admin. A running app keeps it until redeployed."""
     row = _authorised_row(slug, user)
-    _validated_name(name)
     holder = require_op_lease(slug)
     try:
         row = data_apps_repo().get_by_slug(slug) or row

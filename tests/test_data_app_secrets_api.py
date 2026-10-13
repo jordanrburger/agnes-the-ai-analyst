@@ -164,6 +164,13 @@ class TestUnset:
         client_as_user.put("/api/data-apps/sapp/secrets/A", json={"value": "1"})
         assert client_as_other_user.delete("/api/data-apps/sapp/secrets/A").status_code == 403
 
+    def test_removes_a_reserved_name_stored_before_the_check_existed(self, client_as_user, owned):
+        client_as_user.put("/api/data-apps/sapp/secrets", json={"secrets": {"HTTP_PROXY": "http://old:3128"}})
+        r = client_as_user.delete("/api/data-apps/sapp/secrets/HTTP_PROXY")
+        assert r.status_code == 200
+        assert r.json()["removed"] is True
+        assert _stored("sapp") == {}
+
     def test_legacy_put_still_replaces_whole_set(self, client_as_user, owned):
         client_as_user.put("/api/data-apps/sapp/secrets/A", json={"value": "1"})
         client_as_user.put("/api/data-apps/sapp/secrets", json={"secrets": {"B": "2"}})
