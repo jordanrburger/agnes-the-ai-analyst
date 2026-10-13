@@ -145,7 +145,9 @@ function WhatsNewRoute() {
       failed={<StateView state="failed" message="Failed to load the release notes." />}
       notFound={<StateView state="empty" message="No release notes are bundled with this build." />}
     >
-      {changelog.data && <Pager page={changelog.data.page} total={changelog.data.total_pages} />}
+      {changelog.data && (
+        <Pager page={changelog.data.page ?? page} total={changelog.data.total_pages ?? 1} />
+      )}
     </DetailPage>
   )
 }
