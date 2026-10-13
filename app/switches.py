@@ -1446,6 +1446,23 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="personal_artifact_agent",
+        config_keys=("features", "personal_artifact_agent_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Personal artifact agent: Agnes records artifact changes as events and keeps each person's "
+            "follow list, filled automatically from what they create, publish, comment on, are mentioned in "
+            "or are shared. Off: no events are recorded, no follows are created and the follow routes answer "
+            "`409 personal_artifact_agent_disabled`. Postgres only. Turn on only once every API process and "
+            "worker runs this release."
+        ),
+    ),
+    Switch(
         name="mcp_fast_start_windows",
         config_keys=("features", "mcp_fast_start_windows"),
         env_var="AGNES_MCP_FAST_START_WINDOWS",

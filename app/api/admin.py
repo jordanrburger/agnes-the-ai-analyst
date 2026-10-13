@@ -1187,8 +1187,17 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "object_store",
         "limits",
         "reports",
+        "follows",
     }
 )
+
+_ARTIFACTS_EDITABLE_FOLLOWS_KEYS: dict[str, tuple[int, int]] = {
+    "max_per_user": (1, 100000),
+    "open_expiry_days": (1, 3650),
+    "backfill_days": (1, 3650),
+    "events_retention_days": (1, 3650),
+    "feed_scan_limit": (1, 100000),
+}
 
 _ARTIFACTS_EDITABLE_REPORTS_KEYS: frozenset[str] = frozenset(
     {"recommended_design_system", "recommended_content_system"}
@@ -1421,8 +1430,30 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             )
     if "reports" in patch:
         _validate_artifacts_reports(patch["reports"])
+    if "follows" in patch:
+        _validate_artifacts_follows(patch["follows"])
     if "object_store" in patch:
         _validate_artifacts_object_store(patch["object_store"])
+
+
+def _validate_artifacts_follows(follows: Any) -> None:
+    if not isinstance(follows, dict):
+        raise HTTPException(status_code=422, detail="artifacts.follows must be an object")
+    extra = sorted(k for k in follows if k not in _ARTIFACTS_EDITABLE_FOLLOWS_KEYS)
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"artifacts.follows.{extra[0]} cannot be changed here; only "
+                f"{', '.join(_ARTIFACTS_EDITABLE_FOLLOWS_KEYS)} are."
+            ),
+        )
+    for key, value in follows.items():
+        low, high = _ARTIFACTS_EDITABLE_FOLLOWS_KEYS[key]
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high):
+            raise HTTPException(
+                status_code=422, detail=f"artifacts.follows.{key} must be an integer from {low} to {high}"
+            )
 
 
 def _validate_artifacts_reports(reports: Any) -> None:
@@ -4093,6 +4124,43 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "follows": {
+            "kind": "object",
+            "hint": "Artifact follows and the event feed behind the personal artifact agent.",
+            "fields": {
+                "max_per_user": {
+                    "kind": "int",
+                    "default": 500,
+                    "hint": (
+                        "Most active follows one person keeps. An automatic follow past the cap is skipped, "
+                        "never an older one dropped. Read per call."
+                    ),
+                },
+                "open_expiry_days": {
+                    "kind": "int",
+                    "default": 14,
+                    "hint": "Days a follow created only by opening an artifact lasts. Read per call.",
+                },
+                "backfill_days": {
+                    "kind": "int",
+                    "default": 30,
+                    "hint": (
+                        "How far back a person's first follow looks for comments, replies, mentions and "
+                        "shares to follow. Read per call."
+                    ),
+                },
+                "events_retention_days": {
+                    "kind": "int",
+                    "default": 90,
+                    "hint": "Days an artifact event is kept before the daily purge removes it. Read per call.",
+                },
+                "feed_scan_limit": {
+                    "kind": "int",
+                    "default": 1000,
+                    "hint": "Most events one feed read scans before it returns. Read per call.",
+                },
+            },
+        },
         "object_store": {
             "kind": "object",
             "hint": (
@@ -4137,8 +4205,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 5,
                     "hint": (
-                        "Recent per-reader results of each query that stay inspectable by id (1 to 50). "
-                        "Read per call."
+                        "Recent per-reader results of each query that stay inspectable by id (1 to 50). Read per call."
                     ),
                 },
                 "max_filtered_runs_per_hour": {
@@ -5046,6 +5113,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reader's own frozen results after the reader confirms them. OFF answers 409 feature_disabled "
                 "on every action route and refuses declarations. Turn on only once every gateway, API process "
                 "and worker runs a release that carries it."
+            ),
+        },
+        "personal_artifact_agent_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "personal_artifact_agent_enabled", False),
+            "hint": (
+                "Personal artifact agent: record artifact changes as events and follow artifacts automatically "
+                "from what a person creates, publishes, comments on, is mentioned in or is shared. OFF records "
+                "nothing and answers 409 personal_artifact_agent_disabled on the follow routes. Turn on only "
+                "once every API process and worker runs a release that carries it."
             ),
         },
         "stack_auto_membership": {

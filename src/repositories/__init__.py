@@ -276,6 +276,9 @@ __all__ = [
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
     "artifact_watches_repo",
+    "artifact_events_repo",
+    "artifact_follows_repo",
+    "personal_agent_settings_repo",
     "artifact_decisions_repo",
     "report_action_runs_repo",
     # Session facets (0122_session_facets) — Postgres-only
@@ -1060,6 +1063,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_decisions": {
         PG: ("src.repositories.artifact_decisions_pg", "ArtifactDecisionsPgRepository"),
+    },
+    "artifact_events": {
+        PG: ("src.repositories.artifact_events_pg", "ArtifactEventsPgRepository"),
+    },
+    "artifact_follows": {
+        PG: ("src.repositories.artifact_follows_pg", "ArtifactFollowsPgRepository"),
+    },
+    "personal_agent_settings": {
+        PG: ("src.repositories.personal_agent_settings_pg", "PersonalAgentSettingsPgRepository"),
     },
     "report_action_runs": {
         PG: ("src.repositories.report_action_runs_pg", "ReportActionRunsPgRepository"),
@@ -1917,6 +1929,21 @@ def artifact_user_tags_repo() -> Any:
 def artifact_watches_repo() -> Any:
     """Readers' subscriptions to an artifact's changes (PG-only)."""
     return _build("artifact_watches")
+
+
+def artifact_events_repo() -> Any:
+    """Durable artifact change events, read by followers (PG-only)."""
+    return _build("artifact_events")
+
+
+def artifact_follows_repo() -> Any:
+    """A person's follow list of artifacts (PG-only)."""
+    return _build("artifact_follows")
+
+
+def personal_agent_settings_repo() -> Any:
+    """A person's personal-agent preferences (PG-only)."""
+    return _build("personal_agent_settings")
 
 
 def artifact_decisions_repo() -> Any:
