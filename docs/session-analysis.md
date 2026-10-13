@@ -54,11 +54,11 @@ before anything else happens:
   `message_count` or `last_message_role`. A transcript with no user or
   assistant text at all is skipped before the LLM call and stores no row. The
   runner still marks the file processed, so it is looked at again only when
-  it grows. Older `agnes push` clients uploaded such bookkeeping-only files,
+  its content changes. Older `agnes push` clients uploaded such bookkeeping-only files,
   and this check keeps them from being billed and counted as failed "other"
   tasks. Migration `0281` deleted the rows they had already produced
-  (analyst, zero turns, zero messages, no memory signal or proposal evidence
-  attached). Rows extracted before this change keep their old
+  (analyst, zero user turns, a last message that is neither user, assistant
+  nor tool, no memory signal or proposal evidence attached). Rows extracted before this change keep their old
   `message_count` and `last_message_role` until the conversation is
   re-extracted.
 

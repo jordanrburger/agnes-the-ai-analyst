@@ -5,9 +5,9 @@
   one LLM call and land in `/admin/session-analysis` as a failed "other" task.
   This could inflate the "other" share and drag down the success rate. Such
   files are now skipped before the call, on both the analyst and chat
-  corpora. A data migration removes the rows they already produced: analyst,
-  zero turns and zero messages, with no memory signal or proposal evidence
-  attached.
+  corpora. A data migration removes the rows they already produced: analyst
+  rows with no user turn whose last message is not a user, assistant or tool
+  message, with no memory signal or proposal evidence attached.
 
 ### Changed
 - **Analyst session facets now count only real messages.** Claude Code

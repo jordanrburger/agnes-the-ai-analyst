@@ -26,7 +26,7 @@ SELECT f.source, f.thread_id
 FROM session_facets f
 WHERE f.source = 'analyst'
   AND f.turn_count = 0
-  AND f.message_count = 0
+  AND COALESCE(f.last_message_role, '') NOT IN ('user', 'assistant', 'tool')
   AND NOT EXISTS (
     SELECT 1 FROM memory_signals s WHERE s.source = f.source AND s.thread_id = f.thread_id
   )
