@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
 from src.artifacts.identity import human_actor, is_agent_credential
@@ -239,3 +240,108 @@ def unfollow(user_id: str, artifact_id: str, *, now: datetime | None = None) -> 
         return follows.set_state(
             conn, user_id=user_id, artifact_id=artifact_id, state="suppressed", now=now or datetime.now(UTC)
         )
+
+
+BACKFILL_STALE_AFTER = timedelta(hours=1)
+_BACKFILL_SQL = """
+SELECT a.id AS artifact_id, 'created' AS source, a.created_at AS at
+  FROM artifacts a
+ WHERE a.owner_user_id = :uid AND a.created_at >= :cutoff
+UNION ALL
+SELECT t.artifact_id, 'comment', t.created_at
+  FROM artifact_comment_threads t
+ WHERE t.author_user_id = :uid AND t.created_at >= :cutoff
+UNION ALL
+SELECT t.artifact_id, 'reply', r.created_at
+  FROM artifact_comment_replies r
+  JOIN artifact_comment_threads t ON t.id = r.thread_id
+ WHERE r.author_user_id = :uid AND r.created_at >= :cutoff
+UNION ALL
+SELECT t.artifact_id, 'mention', m.created_at
+  FROM artifact_comment_mentions m
+  JOIN artifact_comment_threads t ON t.id = m.thread_id
+ WHERE m.mentioned_user_id = :uid AND m.created_at >= :cutoff
+UNION ALL
+SELECT g.artifact_id, 'share', g.assigned_at
+  FROM artifact_user_grants g
+ WHERE g.user_id = :uid AND g.assigned_at >= :cutoff
+"""
+
+
+def _backfill_candidates(conn: Connection, user_id: str, cutoff: datetime) -> list[dict[str, Any]]:
+    from src.repositories.artifact_follows_pg import stronger_source
+
+    merged: dict[str, dict[str, Any]] = {}
+    for row in conn.execute(sa.text(_BACKFILL_SQL), {"uid": user_id, "cutoff": cutoff}).mappings():
+        current = merged.get(row["artifact_id"])
+        if current is None:
+            merged[row["artifact_id"]] = {"artifact_id": row["artifact_id"], "source": row["source"], "at": row["at"]}
+            continue
+        current["source"] = stronger_source(current["source"], row["source"])
+        current["at"] = max(current["at"], row["at"])
+    return sorted(merged.values(), key=lambda item: item["at"], reverse=True)
+
+
+def backfill_follows(user_id: str, *, days: int, now: datetime) -> int:
+    if not feature_enabled():
+        return 0
+    from app.artifacts.access import effective_level
+    from app.auth.access import is_user_admin
+    from src.repositories import artifact_follows_repo, artifacts_repo, personal_agent_settings_repo, users_repo
+
+    follows = artifact_follows_repo()
+    settings = personal_agent_settings_repo()
+    artifacts = artifacts_repo()
+    person = users_repo().get_by_id(user_id)
+    if not person:
+        return 0
+    judged = {**person, "is_admin": is_user_admin(user_id)}
+    cap = max_per_user()
+    added = 0
+    with follows.engine.begin() as conn:
+        follows.user_locks(conn, [user_id])
+        preferences = settings.get_in(conn, user_id)
+        if preferences["backfill_state"] == "done" or not preferences["auto_follow"]:
+            return 0
+        settings.claim_backfill(conn, user_id)
+        for candidate in _backfill_candidates(conn, user_id, now - timedelta(days=days)):
+            if follows.count_active(conn, user_id, now) >= cap:
+                break
+            artifact = artifacts.get(candidate["artifact_id"])
+            if artifact is None or artifact.get("created_by_agent_id") or artifact.get("status") == "trashed":
+                continue
+            if effective_level(judged, artifact) is None:
+                continue
+            existing = follows.get(conn, user_id, candidate["artifact_id"])
+            if existing is not None and existing["state"] != "active":
+                continue
+            follows.upsert(
+                conn,
+                user_id=user_id,
+                artifact_id=candidate["artifact_id"],
+                source=candidate["source"],
+                expires_at=None,
+                now=now,
+            )
+            added += existing is None
+        settings.finish_backfill(conn, user_id, now)
+    return added
+
+
+def run_backfill_job(payload: dict) -> dict:
+    user_id = str(payload.get("user_id") or "")
+    if not user_id:
+        return {"added": 0}
+    return {"added": backfill_follows(user_id, days=backfill_days(), now=datetime.now(UTC))}
+
+
+def run_maintenance_job(payload: dict) -> dict:
+    if not feature_enabled():
+        return {"purged": 0, "requeued": 0}
+    from src.repositories import artifact_events_repo, personal_agent_settings_repo
+
+    moment = datetime.now(UTC)
+    purged = artifact_events_repo().purge_older_than(moment - timedelta(days=events_retention_days()))
+    stale = personal_agent_settings_repo().stale_running_backfills(moment - BACKFILL_STALE_AFTER)
+    _enqueue_backfill(stale)
+    return {"purged": purged, "requeued": len(stale)}

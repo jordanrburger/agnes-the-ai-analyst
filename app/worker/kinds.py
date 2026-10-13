@@ -1472,6 +1472,18 @@ def _run_artifacts_index(payload: dict) -> dict:
     return run_index_job(payload)
 
 
+def _run_artifact_follow_backfill(payload: dict) -> dict:
+    from src.artifacts.follows import run_backfill_job
+
+    return run_backfill_job(payload)
+
+
+def _run_artifact_follow_maintenance(payload: dict) -> dict:
+    from src.artifacts.follows import run_maintenance_job
+
+    return run_maintenance_job(payload)
+
+
 def _run_artifact_event_sequence(payload: dict) -> dict:
     from src.artifacts.events import run_sequence_job
 
@@ -2558,6 +2570,24 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-follow-backfill",
+            handler=_run_artifact_follow_backfill,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-follow-maintenance",
+            handler=_run_artifact_follow_maintenance,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
         )
     )
     register_kind(

@@ -79,6 +79,17 @@ class PersonalAgentSettingsPgRepository:
             {"uid": user_id, "now": now},
         )
 
+    def stale_running_backfills(self, older_than: datetime) -> list[str]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT user_id FROM personal_agent_settings "
+                    "WHERE backfill_state = 'running' AND updated_at < :cutoff ORDER BY user_id"
+                ),
+                {"cutoff": older_than},
+            )
+            return [str(row[0]) for row in rows]
+
     def _ensure_row(self, conn: Connection, user_id: str) -> None:
         conn.execute(
             sa.text("INSERT INTO personal_agent_settings (user_id) VALUES (:uid) ON CONFLICT (user_id) DO NOTHING"),

@@ -329,3 +329,39 @@ def test_concurrent_follows_respect_cap(env, pg_engine, monkeypatch):
 
     assert sorted(results) == ["followed"] + ["skipped_limit"] * 3
     assert sum(row["state"] == "active" for row in _follows(pg_engine, READER).values()) == 1
+
+
+def test_backfill_takes_30_days_once_and_survives_retry(env, pg_engine, switch):
+    from datetime import UTC, datetime
+
+    from src.artifacts.follows import backfill_follows
+    from src.repositories import personal_agent_settings_repo
+
+    switch["on"] = False
+    recent = _artifact(env)
+    old = _artifact(env)
+    recent_thread = env.create_comment(actor={"id": READER}, artifact_id=recent["id"], body="Recent question")
+    old_thread = env.create_comment(actor={"id": READER}, artifact_id=old["id"], body="Old question")
+    with pg_engine.begin() as conn:
+        for thread, days in ((recent_thread, 10), (old_thread, 40)):
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_comment_threads SET created_at = CURRENT_TIMESTAMP - make_interval(days => :d) "
+                    "WHERE id = :id"
+                ),
+                {"d": days, "id": thread["id"]},
+            )
+    switch["on"] = True
+    assert _follows(pg_engine, READER) == {}
+
+    assert backfill_follows(READER, days=30, now=datetime.now(UTC)) == 1
+    followed = _follows(pg_engine, READER)
+    assert list(followed) == [recent["id"]] and followed[recent["id"]]["source"] == "comment"
+    assert personal_agent_settings_repo().get(READER)["backfill_state"] == "done"
+
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE personal_agent_settings SET backfill_state = 'running' WHERE user_id = :u"), {"u": READER}
+        )
+    assert backfill_follows(READER, days=30, now=datetime.now(UTC)) == 0
+    assert list(_follows(pg_engine, READER)) == [recent["id"]]

@@ -107,6 +107,8 @@ class TestRegisterAllKinds:
         "artifacts-reconcile",
         "artifacts-index",
         "artifact-event-sequence",
+        "artifact-follow-backfill",
+        "artifact-follow-maintenance",
         "artifacts-expiry-reminders",
         "certified-queries-check",
         "artifacts-usage-telemetry-flush",
