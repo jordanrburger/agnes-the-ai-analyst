@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { PROMPT_KINDS, promptsApi } from '../../features/admin-prompts/api'
 import {
   promptSection,
@@ -29,7 +29,6 @@ function AdminPromptsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => promptsApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const [preview, setPreview] = useState<Preview | null>(null)
   const prompts = useQuery({ queryKey: QUERY_KEY, queryFn: client.load })
 
@@ -57,7 +56,6 @@ function AdminPromptsRoute() {
           <CodeBlock code={preview.content} label={preview.title} />
         </ResultDialog>
       )}
-      <ToastStack toasts={toasts} />
     </FormPage>
   )
 }
