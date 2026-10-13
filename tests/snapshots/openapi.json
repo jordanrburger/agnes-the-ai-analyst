@@ -1420,6 +1420,239 @@
         "title": "AclSiteGroupMapBody",
         "type": "object"
       },
+      "ActionDeclaration": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inputs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Inputs",
+            "type": "object"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "inputs"
+        ],
+        "title": "ActionDeclaration",
+        "type": "object"
+      },
+      "ActionRun": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "external_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Link"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputs"
+          },
+          "mine": {
+            "title": "Mine",
+            "type": "boolean"
+          },
+          "payload_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload Hash"
+          },
+          "payload_withheld": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload Withheld"
+          },
+          "prepared_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepared Expires At"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "version",
+          "action_id",
+          "status",
+          "scope",
+          "mine"
+        ],
+        "title": "ActionRun",
+        "type": "object"
+      },
+      "ActionsList": {
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ActionDeclaration"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "actions"
+        ],
+        "title": "ActionsList",
+        "type": "object"
+      },
       "ActivityCount": {
         "properties": {
           "count": {
@@ -5606,6 +5839,17 @@
             "title": "Findings",
             "type": "array"
           },
+          "invalid_time_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invalid Time Count"
+          },
           "metric_definition_hash": {
             "title": "Metric Definition Hash",
             "type": "string"
@@ -6697,6 +6941,22 @@
       },
       "ArtifactCreate": {
         "properties": {
+          "actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Report actions for this first version: a list of {id, label, agent_id, task, inputs} (needs the report_actions switch).",
+            "title": "Actions"
+          },
           "comments_open": {
             "anyOf": [
               {
@@ -11271,6 +11531,32 @@
       "ArtifactVersion": {
         "description": "One ``artifact_versions`` row.",
         "properties": {
+          "actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions"
+          },
+          "actions_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions Hash"
+          },
           "artifact_id": {
             "anyOf": [
               {
@@ -11682,6 +11968,32 @@
       "ArtifactVersionPublished": {
         "description": "``POST /api/artifacts/{id}/versions`` \u2014 the new version plus the reader URLs.",
         "properties": {
+          "actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions"
+          },
+          "actions_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actions Hash"
+          },
           "artifact_id": {
             "anyOf": [
               {
@@ -14596,6 +14908,17 @@
             ],
             "title": "Description"
           },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
           "gotchas": {
             "default": [],
             "items": {
@@ -15407,6 +15730,67 @@
         "title": "CertificationRequestOccurrence",
         "type": "object"
       },
+      "CertificationRequestPrefill": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "artifact_title": {
+            "title": "Artifact Title",
+            "type": "string"
+          },
+          "query_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query Name"
+          },
+          "result_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Id"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrefillTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "artifact_title"
+        ],
+        "title": "CertificationRequestPrefill",
+        "type": "object"
+      },
       "CertificationRequestResolveBody": {
         "properties": {
           "resolution_kind": {
@@ -15661,6 +16045,19 @@
               }
             ],
             "title": "Last Check At"
+          },
+          "next_sweep_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Estimate of the next scheduled check sweep; null when no artifact uses the query, because an unused query is not checked automatically.",
+            "title": "Next Sweep At"
           },
           "reason": {
             "anyOf": [
@@ -17716,6 +18113,43 @@
         "title": "ConfigureRequest",
         "type": "object"
       },
+      "ConfirmBody": {
+        "properties": {
+          "payload_hash": {
+            "description": "The payload_hash the preview returned, exactly.",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Payload Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payload_hash"
+        ],
+        "title": "ConfirmBody",
+        "type": "object"
+      },
+      "ConfirmOut": {
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/ActionRun"
+          },
+          "state": {
+            "enum": [
+              "started",
+              "already_started"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "run"
+        ],
+        "title": "ConfirmOut",
+        "type": "object"
+      },
       "ConfirmScopeBody": {
         "properties": {
           "access_mode": {
@@ -18848,6 +19282,21 @@
       },
       "CreateAgentRequest": {
         "properties": {
+          "action_policy": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Policy"
+          },
           "connections": {
             "anyOf": [
               {
@@ -32829,6 +33278,11 @@
             ],
             "title": "Created At"
           },
+          "google_sign_in_client": {
+            "default": false,
+            "title": "Google Sign In Client",
+            "type": "boolean"
+          },
           "has_client_secret": {
             "default": false,
             "title": "Has Client Secret",
@@ -32844,6 +33298,17 @@
               }
             ],
             "title": "Issuer"
+          },
+          "redirect_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redirect Uri"
           },
           "scopes": {
             "anyOf": [
@@ -36556,6 +37021,9 @@
             "title": "Revisions",
             "type": "array"
           },
+          "shared_with": {
+            "$ref": "#/components/schemas/MemorySharedWithOut"
+          },
           "statement": {
             "title": "Statement",
             "type": "string"
@@ -36596,6 +37064,7 @@
           "entities",
           "audience",
           "domain_ids",
+          "shared_with",
           "proposal_id",
           "updated_at",
           "revisions",
@@ -36667,6 +37136,9 @@
             "title": "Revision",
             "type": "integer"
           },
+          "shared_with": {
+            "$ref": "#/components/schemas/MemorySharedWithOut"
+          },
           "statement": {
             "title": "Statement",
             "type": "string"
@@ -36707,6 +37179,7 @@
           "entities",
           "audience",
           "domain_ids",
+          "shared_with",
           "proposal_id",
           "updated_at"
         ],
@@ -37225,6 +37698,11 @@
             "title": "Evidence",
             "type": "array"
           },
+          "evidence_count": {
+            "default": 0,
+            "title": "Evidence Count",
+            "type": "integer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -37260,6 +37738,16 @@
                 "type": "null"
               }
             ]
+          },
+          "shared_with": {
+            "$ref": "#/components/schemas/MemorySharedWithOut"
+          },
+          "signal_kinds": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Signal Kinds",
+            "type": "object"
           },
           "statement": {
             "title": "Statement",
@@ -37320,6 +37808,7 @@
           "domain_ids",
           "conflict_item_ids",
           "support_distinct_users",
+          "shared_with",
           "directive_findings",
           "policy_decision",
           "decided_by",
@@ -37428,6 +37917,11 @@
               }
             ]
           },
+          "evidence_count": {
+            "default": 0,
+            "title": "Evidence Count",
+            "type": "integer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -37463,6 +37957,16 @@
                 "type": "null"
               }
             ]
+          },
+          "shared_with": {
+            "$ref": "#/components/schemas/MemorySharedWithOut"
+          },
+          "signal_kinds": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Signal Kinds",
+            "type": "object"
           },
           "statement": {
             "title": "Statement",
@@ -37513,6 +38017,7 @@
           "domain_ids",
           "conflict_item_ids",
           "support_distinct_users",
+          "shared_with",
           "directive_findings",
           "policy_decision",
           "decided_by",
@@ -37670,6 +38175,28 @@
             ],
             "title": "Archived At"
           },
+          "client": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client"
+          },
+          "client_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Session Id"
+          },
           "content": {
             "title": "Content",
             "type": "string"
@@ -37787,6 +38314,48 @@
           "status"
         ],
         "title": "MemoryRow",
+        "type": "object"
+      },
+      "MemorySharedWithOut": {
+        "properties": {
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "everyone",
+              "groups",
+              "admins_only"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "narrowed_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Narrowed By",
+            "type": "array"
+          },
+          "unshared_domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unshared Domains",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "groups",
+          "unshared_domains",
+          "narrowed_by"
+        ],
+        "title": "MemorySharedWithOut",
         "type": "object"
       },
       "MemorySignalOut": {
@@ -39649,6 +40218,166 @@
           "edited"
         ],
         "title": "NextActionAcceptBody",
+        "type": "object"
+      },
+      "NoteCreateRequest": {
+        "properties": {
+          "client": {
+            "anyOf": [
+              {
+                "enum": [
+                  "claude_code",
+                  "codex"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client"
+          },
+          "client_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Session Id"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "origin": {
+            "default": "stated",
+            "enum": [
+              "stated",
+              "observed"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaces"
+          },
+          "scope": {
+            "default": "personal",
+            "enum": [
+              "personal",
+              "organization"
+            ],
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "NoteCreateRequest",
+        "type": "object"
+      },
+      "NoteWritten": {
+        "properties": {
+          "agent_id": {
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "client": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client"
+          },
+          "client_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Session Id"
+          },
+          "flags": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaces"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "signal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "scope",
+          "agent_id"
+        ],
+        "title": "NoteWritten",
         "type": "object"
       },
       "NoticeControlResult": {
@@ -43280,6 +44009,69 @@
           }
         },
         "title": "PreferredLanguage",
+        "type": "object"
+      },
+      "PrefillTarget": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "metric",
+              "certified_query"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "label"
+        ],
+        "title": "PrefillTarget",
+        "type": "object"
+      },
+      "PrepareBody": {
+        "properties": {
+          "results": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Input alias to the id of a result you are looking at in the report; omitted aliases use the report's current numbers for that query.",
+            "maxProperties": 16,
+            "title": "Results",
+            "type": "object"
+          }
+        },
+        "title": "PrepareBody",
+        "type": "object"
+      },
+      "PrepareOut": {
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/ActionRun"
+          },
+          "state": {
+            "enum": [
+              "prepared",
+              "already_started"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "run"
+        ],
+        "title": "PrepareOut",
         "type": "object"
       },
       "PreviewAgentRequest": {
@@ -58596,6 +59388,21 @@
       },
       "UpdateAgentRequest": {
         "properties": {
+          "action_policy": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Policy"
+          },
           "connections": {
             "anyOf": [
               {
@@ -60986,6 +61793,22 @@
       },
       "VersionSubmit": {
         "properties": {
+          "actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Report actions for this version: a list of {id, label, agent_id, task, inputs}, where task holds {alias} placeholders and inputs maps each alias to a query name of this version (needs the report_actions switch). Omitted or null keeps the base version's actions; [] removes them.",
+            "title": "Actions"
+          },
           "base_version": {
             "title": "Base Version",
             "type": "integer"
@@ -64130,7 +64953,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.1"
+    "version": "1.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -64987,46 +65810,15 @@
     },
     "/admin/corporate-memory": {
       "get": {
-        "description": "Memory domains admin \u2014 admin-only: create, edit, share and delete the\ndomains corporate memory items are grouped in.",
         "operationId": "corporate_memory_admin_admin_corporate_memory_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
+              "application/json": {
+                "schema": {}
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "summary": "Corporate Memory Admin",
@@ -101521,6 +102313,277 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}": {
+      "get": {
+        "description": "One action run: its status, external link and, for the reader who confirmed it, the frozen task.",
+        "operationId": "action_run_status_api_artifacts__artifact_id__action_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Action Run Status",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": {
+      "post": {
+        "description": "Confirm a prepared action: reserves the run once and starts the pinned agent's session. A repeated confirm\nreturns the same run.",
+        "operationId": "confirm_action_api_artifacts__artifact_id__action_runs__run_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Action",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/actions": {
+      "get": {
+        "description": "The actions the artifact's head version declares: id, label and the input aliases each needs.",
+        "operationId": "list_actions_api_artifacts__artifact_id__actions_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionsList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Actions",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": {
+      "post": {
+        "description": "Resolve the action's inputs from your own server-held results and show the exact task; nothing runs yet.",
+        "operationId": "prepare_action_api_artifacts__artifact_id__actions__action_id__prepare_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "title": "Action Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrepareBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrepareOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prepare Action",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/code-review": {
       "get": {
         "description": "The security review ``viewer``-mode data waits for, for one version\n(the head by default): state, findings, reviewer, the admin's note, and\nwhether the version's publisher is an approved live-data author. Editors\nand admins \u2014 the reader page only says whether data is held.",
@@ -106222,6 +107285,124 @@
           }
         },
         "summary": "File Certification Request",
+        "tags": [
+          "certification-requests"
+        ]
+      }
+    },
+    "/api/certification-requests/prefill": {
+      "get": {
+        "description": "Resolve the hints a report's \"Request certification\" link carries.\n\nThe query string is only a set of hints. The artifact must be readable by the\ncaller; the version, the query and the result id come back only when they\nexist and belong to this caller, and the target is the metric or certified\nquery the entry is bound to, when the caller may read it.",
+        "operationId": "certification_request_prefill_api_certification_requests_prefill_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "artifact",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Artifact",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Query"
+            }
+          },
+          {
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Result"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificationRequestPrefill"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Certification Request Prefill",
         "tags": [
           "certification-requests"
         ]
@@ -120643,6 +121824,200 @@
         ]
       }
     },
+    "/api/me/memory/notes": {
+      "get": {
+        "description": "Your own Memory Notes, newest first: the notebook your conversations use. `status` keeps one of `pending`, `active`, `archived` or `suggested`.",
+        "operationId": "list_notes_api_me_memory_notes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Notes",
+        "tags": [
+          "me-memory"
+        ]
+      },
+      "post": {
+        "description": "Save a Memory Note you confirmed outside a chat, for instance in a Claude Code or Codex session. `personal` is active at once; `organization` is suggested for everyone and waits for a reviewer. `client` and `client_session_id` record the session it came from.",
+        "operationId": "create_note_api_me_memory_notes_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteWritten"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Note",
+        "tags": [
+          "me-memory"
+        ]
+      }
+    },
+    "/api/me/memory/notes/{memory_id}": {
+      "delete": {
+        "description": "Take one of your notes out of use. It moves to Removed on your notes page, where Restore brings it back.",
+        "operationId": "remove_note_api_me_memory_notes__memory_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "memory_id",
+            "required": true,
+            "schema": {
+              "title": "Memory Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Note",
+        "tags": [
+          "me-memory"
+        ]
+      }
+    },
     "/api/me/onboarded": {
       "post": {
         "operationId": "post_onboarded_api_me_onboarded_post",
@@ -124279,6 +125654,23 @@
             "schema": {
               "title": "Metric Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "time_column_cast",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(DATE|TIMESTAMP)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Time Column Cast"
             }
           },
           {

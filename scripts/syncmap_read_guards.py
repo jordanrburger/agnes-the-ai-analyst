@@ -163,6 +163,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             "src/repositories/sharepoint_fence_pg.py",
             "src/repositories/sharepoint_memberships_pg.py",
             "migrations/",
+            "scripts/migrate_duckdb_to_pg/__init__.py",
             "src/models/",
             "tests/",
             "scripts/syncmap_read_guards.py",

@@ -15,7 +15,7 @@ today, and `document` mode keeps slice 1's blanket hide until slice 3.
 `read`, Graph `User.Read.All`. Nothing in this slice needs more; a call that answers `401`/`403` is shown on the
 consent check, never retried as an error loop.
 
-**Alembic revision:** `0280_sharepoint_permission_store`, `down_revision = "0274_sharepoint_read_foundation"`
+**Alembic revision:** `0280_sharepoint_permission_store`, `down_revision = "0278_sharepoint_read_foundation"`
 (assigned by sp-acl-impl-lead). Before un-drafting: `git ls-tree origin/main migrations/versions/` and open PRs;
 renumber if `0280` is taken. Append the id to `migrations/shipped_revision_ids.txt`.
 
@@ -369,7 +369,7 @@ data part); later, with no walk running, removal of `e2e-p-direct` from `A/uniqu
 
 1. Connection with the O2 app, scopes `A/`, `B/`, `C/`, crawl the fixture, slice 1 classification finished.
 2. Consent check → all four `ok`. Post the answer.
-3. Start the walk; time it (target about 45 min); status afterwards: 471 ACL Sets `ok`, 0 `partial`; `walk_stats`
+3. Start the walk; time it (target about 45 min); status afterwards: 472 ACL Sets `ok` (471 until `C/c-notes.docx` got unique permissions for S28 on 2026-10-12), 0 `partial`; `walk_stats`
    (pages, rows, candidates, sub-request `429` share below 5 %, no job failure from them).
 4. Bindings: SQL over `sp_file_bindings` ⋈ `sp_acl_sets` for the fixture files equals the inventory (`B/*` → the `B/`
    root, `A/unique.xlsx` → its own root, `B/linked.docx` → its own root, the rest → the drive root); `p-link`'s oid is
@@ -439,7 +439,7 @@ a follow-up for sp-acl-impl-lead.
 ## Risks
 
 - **Memory of the walk:** folders' parents (about 190 k on mirror-a) plus ingested files are kept in memory, not the
-  1.16 M files; measured during the e2e run. `commit_walk` writes 471 sets and the bindings in one transaction.
+  1.16 M files; measured during the e2e run. `commit_walk` writes 472 sets and the bindings in one transaction.
 - **Graph `read`-consent drift** (design §6 caveat): `/permissions` under `read` is observed, not documented. The
   consent check shows it; a narrowed answer makes sets `partial` (fail closed once slice 3 reads them).
 - **Job lease for 45 minutes:** the heartbeat extends a 300 s lease; a lost lease makes `commit_walk` refuse.

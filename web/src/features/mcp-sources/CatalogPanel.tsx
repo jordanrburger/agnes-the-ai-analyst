@@ -228,7 +228,7 @@ export function CatalogPanel({
   } else if (phase.kind === 'oauth-done') {
     title = `${phase.entry.name} is set up`
     subtitle = undefined
-    body = <OAuthDone entry={phase.entry} />
+    body = <OAuthDone entry={phase.entry} signInRedirectUri={phase.signInRedirectUri} />
     footer = (
       <Actions>
         <Button type="button" variant="secondary" onClick={flow.doneForNow}>

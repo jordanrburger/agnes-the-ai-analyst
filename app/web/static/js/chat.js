@@ -779,6 +779,9 @@ const answeredApprovalIds = new Set();
 // approval maps above, kept separate because the render/resolve handlers
 // differ.
 const pendingQuestionFrames = new Map();
+const DECISION_ISLAND = '[data-agnes-island="decision-panel"][data-ready]';
+const _islandQuestionIds = new Set();
+const _islandApprovalIds = new Set();
 const answeredQuestionIds = new Set();
 
 // §5.3 Co-presence: the current user's email for per-message sender attribution.
@@ -802,33 +805,53 @@ const currentUserEmail = document.body.dataset.userEmail || "";
 // in an empty/error state, which is acceptable and RBAC-safe.)
 let _initialSessionId = (document.body.dataset.initialSession || "").trim() || null;
 
-// TEAG-205: the composer's text is mirrored into this tab's sessionStorage on
-// every change, so a reload — or a sign-in round trip, or a detour to another
-// page and back — gives back what the reader was typing. One key per tab, not
-// per conversation: the composer keeps its text across conversation switches,
-// so its draft does too. Separate from the 401 stash below
-// (`agnes-chat-draft:<id>`), which also carries what was already lost and
-// would otherwise be restored twice. Keyed by the signed-in user as well, so a
-// sign-out and someone else's sign-in in the same tab starts with an empty box.
-const COMPOSER_DRAFT_KEY = `agnes-chat-composer:${currentUserEmail}`;
+const COMPOSER_DRAFT_PREFIX = `agnes-chat-composer:${currentUserEmail}:`;
+let _composerDraftOwner = _initialSessionId;
+const _unsentChats = new Set();
+
+const _composerDraftKey = (chatId) => COMPOSER_DRAFT_PREFIX + (chatId || "new");
 
 /** Write `value` as this tab's composer draft; an empty value removes it. */
-function _saveComposerDraft(value) {
+function _saveComposerDraft(value, chatId = _composerDraftOwner) {
   try {
-    if (value && value.trim()) sessionStorage.setItem(COMPOSER_DRAFT_KEY, value);
-    else sessionStorage.removeItem(COMPOSER_DRAFT_KEY);
+    if (value && value.trim()) sessionStorage.setItem(_composerDraftKey(chatId), value);
+    else sessionStorage.removeItem(_composerDraftKey(chatId));
   } catch (_) {
     /* storage unavailable (private browsing, quota) — the draft lives on screen only */
   }
 }
 
 /** This tab's saved composer draft, or "" when there is none. */
-function _readComposerDraft() {
+function _readComposerDraft(chatId = _composerDraftOwner) {
   try {
-    return sessionStorage.getItem(COMPOSER_DRAFT_KEY) || "";
+    return sessionStorage.getItem(_composerDraftKey(chatId)) || "";
   } catch (_) {
     return "";
   }
+}
+
+function _moveComposerDraft(fromChatId, toChatId) {
+  const draft = _readComposerDraft(fromChatId);
+  _saveComposerDraft("", fromChatId);
+  if (draft) _saveComposerDraft(draft, toChatId);
+}
+
+function _switchComposerDraft(toChatId) {
+  const toKey = toChatId && !_unsentChats.has(toChatId) ? toChatId : null;
+  if (toKey === _composerDraftOwner) return;
+  const ta = $("chat-input");
+  if (ta) _saveComposerDraft(ta.value, _composerDraftOwner);
+  _composerDraftOwner = toKey;
+  if (!ta) return;
+  ta.value = _readComposerDraft();
+  autosizeComposer();
+}
+
+function _claimComposerDraft(chatId) {
+  if (!chatId || !_unsentChats.delete(chatId) || _composerDraftOwner !== null) return;
+  const ta = $("chat-input");
+  if (!ta || ta.value === _readComposerDraft(null)) _moveComposerDraft(null, chatId);
+  _composerDraftOwner = chatId;
 }
 
 // Gap C (TEAG-126, minimal): the composer refill a 401 mid-submit wrote is
@@ -5238,6 +5261,7 @@ async function archiveSession(chatId) {
   }
   await loadSidebar();
   if (currentChatId === chatId) {
+    _switchComposerDraft(null);
     currentChatId = null;
     _syncSubjectLine(null);
     _syncArtifactsStrip(null);
@@ -5260,6 +5284,7 @@ async function archiveSession(chatId) {
     markActiveSidebar(null);
     if (ws) { ws.close(); ws = null; }
     $("chat-messages").innerHTML = "";
+    _clearQuestionIsland();
     _endToolGroup();
     setStatus("");
     setThreadTitle(null);
@@ -5505,6 +5530,7 @@ let _sessionEmptyConfirmed = false;
 function _noteIncomingActivity() {
   if (_sessionHasTurns && !_sessionEmptyConfirmed) return;
   _markConversationStarted();
+  _claimComposerDraft(currentChatId);
 }
 
 /** The conversation has started: settle the agent AND raise the thread
@@ -5533,12 +5559,21 @@ function _syncComposerForRun(meta) {
   if (!ta) return;
   const scheduled = !!(meta && meta.unattended);
   if (scheduled) {
-    if (!("runPlaceholderSaved" in ta.dataset)) ta.dataset.runPlaceholderSaved = ta.placeholder;
-    ta.placeholder = meta.agent_name ? `Reply to ${meta.agent_name}…` : "Reply…";
+    if (!("runPlaceholderSaved" in ta.dataset)) ta.dataset.runPlaceholderSaved = _composerPlaceholder(ta);
+    _setComposerPlaceholder(ta, meta.agent_name ? `Reply to ${meta.agent_name}…` : "Reply…");
   } else if ("runPlaceholderSaved" in ta.dataset) {
-    ta.placeholder = ta.dataset.runPlaceholderSaved;
+    _setComposerPlaceholder(ta, ta.dataset.runPlaceholderSaved);
     delete ta.dataset.runPlaceholderSaved;
   }
+}
+
+function _composerPlaceholder(ta) {
+  return ta.dataset.decisionPlaceholderSaved ?? ta.placeholder;
+}
+
+function _setComposerPlaceholder(ta, text) {
+  if ("decisionPlaceholderSaved" in ta.dataset) ta.dataset.decisionPlaceholderSaved = text;
+  else ta.placeholder = text;
 }
 
 function _markConversationStarted() {
@@ -6687,9 +6722,9 @@ function _renderAgentHero({ animate = false } = {}) {
     // and the answer simply comes from general knowledge.
     const ta = $("chat-input");
     if (ta && ta.dataset.placeholderBlocked) {
-      ta.placeholder = cannotReach
+      _setComposerPlaceholder(ta, cannotReach
         ? ta.dataset.placeholderBlocked
-        : (ta.dataset.placeholderDefault || ta.placeholder);
+        : (ta.dataset.placeholderDefault || _composerPlaceholder(ta)));
     }
     // The product line belongs under a NAMED agent's description, which talks
     // about the agent, and not under the default one's, which is already the
@@ -7098,6 +7133,7 @@ async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null,
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
   if (dockVersion) _pendingDockVersion = { chatId: created.id, version: dockVersion };
+  _unsentChats.add(created.id);
   openSession(created.id, created.ws_url);
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;
@@ -7307,6 +7343,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // draw — see `_openGeneration`.
   const gen = _openGeneration;
   $("chat-messages").innerHTML = "";
+  document.dispatchEvent(new CustomEvent("agnes:decision-records-clear"));
   _flushUserNoteDismissals();
   _resetUserNoteIndex();
   _endToolGroup();
@@ -7433,6 +7470,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     if (switching) _clearHistoryLoading();
     hideCapabilities();
     _markConversationStarted();
+    _claimComposerDraft(chatId);
     lastAssistantArticle = null;
     lastUserText = "";
     for (const m of history) {
@@ -7555,6 +7593,7 @@ function scrollToLatestMessage() {
  *  the capability panel still hidden (Devin Review on 9526b6e4). */
 function _clearInaccessibleRestore() {
   if (ws) { ws.close(); ws = null; }
+  _switchComposerDraft(null);
   currentChatId = null;
   _syncSubjectLine(null);
   _syncArtifactsStrip(null);
@@ -7878,6 +7917,8 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   answeredApprovalIds.clear();
   pendingQuestionFrames.clear();
   answeredQuestionIds.clear();
+  _islandQuestionIds.clear();
+  _islandApprovalIds.clear();
   // Are we ATTACHING to a different conversation, or re-opening this one? Not
   // the same thing: submitUserMessage -> ensureWsReady re-enters openSession
   // for the CURRENT session whenever the socket is closed, so treating every
@@ -7906,6 +7947,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // and a reconnect of THIS one (currentChatId already equals chatId) keeps
   // spending the budget it is on.
   if (_switchingSession) _resetWsReconnect();
+  if (_switchingSession) _switchComposerDraft(chatId);
   currentChatId = chatId;
   ChatAttachments.setChatId(currentChatId);
   _setAgentRefusal(false);
@@ -9163,6 +9205,9 @@ function renderMessage(m) {
             approval: typeof part.approval === "string" ? part.approval : undefined,
           }),
         );
+        const artifact =
+          part.is_error === true ? null : _artifactResultOf(part.tool, part.args, part.result);
+        if (artifact) nodes.push(_buildArtifactResultCard(artifact));
       }
     }
     // Degenerate row: tools but no text at all. The message still needs a
@@ -9666,6 +9711,37 @@ function gestureCanScrollTranscriptUp(el, target) {
     }
   }
   return true;
+}
+
+function revealWaitingCard(card) {
+  const el = $("chat-messages");
+  if (!el) return;
+  const showCardTop = () => {
+    const overflow = card.getBoundingClientRect().top - el.getBoundingClientRect().top - _messagesTopInset(el);
+    if (overflow < 0) {
+      el.scrollTop += overflow;
+      noteSelfScroll(el);
+    }
+  };
+  resumeFollowingStream(el);
+  scrollToFloor(el);
+  showCardTop();
+  if (typeof globalThis.ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(() => {
+    if (!card.isConnected || !card.classList.contains("is-running")) {
+      observer.disconnect();
+      return;
+    }
+    if (_stickToBottom) {
+      scrollToFloor(el);
+      showCardTop();
+    }
+  });
+  observer.observe(card);
+}
+
+function _messagesTopInset(el) {
+  return parseFloat(getComputedStyle(el).paddingTop) || 0;
 }
 
 /** The way back. Shown only while the reader is off the floor, because that is
@@ -10272,6 +10348,7 @@ function _turnShowsItsOwnActivity() {
   // ever resolve, and would suppress the indicator for every later turn in the
   // conversation. The class is on the card actually on screen, so this
   // self-heals where the maps do not.
+  if (_islandQuestionIds.size > 0 || _islandApprovalIds.size > 0) return true;
   return !!document.querySelector(".cloud-chat-approval.is-running, .cloud-chat-question.is-running");
 }
 
@@ -11418,6 +11495,133 @@ function _pendingApprovalForTool(toolKey) {
   return null;
 }
 
+function _approvalButtons(key, kind) {
+  const api = window.ArtifactApprovalPreview;
+  return api && api.buttons ? api.buttons(key, kind) : { allow: "Allow", deny: "Deny", danger: false };
+}
+
+function _approvalQuestion(parts) {
+  const api = window.ArtifactApprovalPreview;
+  return api && api.question ? api.question(parts) : "Allow this?";
+}
+
+function _approvalObject({ planText, preview, described, previewApi }) {
+  if (planText) {
+    const plan = document.createElement("div");
+    plan.className = "cloud-chat-approval-plan";
+    plan.innerHTML = renderMarkdownSafe(planText);
+    return plan;
+  }
+  if (!preview || !described) return null;
+  if (described.kind === "action") {
+    if (!described.body && !preview.body) return null;
+    if (preview.body_format === "html" && typeof preview.body === "string") return _approvalPagePreview(preview.body);
+    const excerpt = document.createElement("div");
+    excerpt.className = "cloud-chat-approval-excerpt";
+    if (described.bodyFormat === "markdown") excerpt.innerHTML = renderMarkdownSafe(described.body);
+    else excerpt.textContent = described.body;
+    return excerpt;
+  }
+  const rendered = previewApi.render(preview, { renderMarkdown: renderMarkdownSafe, brand: _brandName() });
+  rendered.querySelector(".cloud-chat-approval-preview-lead")?.remove();
+  rendered.classList.add("cloud-chat-approval-excerpt");
+  return rendered;
+}
+
+const _APPROVAL_PAGE_CSP =
+  "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:\">";
+
+function _approvalPagePreview(html) {
+  const box = document.createElement("div");
+  box.className = "cloud-chat-approval-page";
+  const frame = document.createElement("iframe");
+  frame.className = "cloud-chat-artifact-result-iframe";
+  frame.setAttribute("sandbox", "");
+  frame.setAttribute("aria-hidden", "true");
+  frame.tabIndex = -1;
+  frame.width = String(_ARTIFACT_FRAME_W);
+  frame.height = String(_ARTIFACT_FRAME_H);
+  frame.srcdoc = _APPROVAL_PAGE_CSP + html;
+  frame.addEventListener("load", () => box.classList.add("is-loaded"), { once: true });
+  box.appendChild(frame);
+  const fit = () => {
+    const scale = box.clientWidth / _ARTIFACT_FRAME_W;
+    if (scale > 0) frame.style.transform = `scale(${scale})`;
+  };
+  requestAnimationFrame(fit);
+  if (typeof globalThis.ResizeObserver !== "undefined") {
+    const resizer = new ResizeObserver(() => {
+      if (!box.isConnected) {
+        resizer.disconnect();
+        return;
+      }
+      fit();
+    });
+    resizer.observe(box);
+  }
+  return box;
+}
+
+function _approvalFacts(facts) {
+  const list = document.createElement("dl");
+  list.className = "cloud-chat-approval-preview-facts";
+  for (const fact of facts) {
+    const dt = document.createElement("dt");
+    dt.textContent = fact.label;
+    const dd = document.createElement("dd");
+    dd.textContent = fact.value;
+    list.append(dt, dd);
+  }
+  return list;
+}
+
+function _approvalDetails({ preview, described, previewApi, cmdText }) {
+  const details = document.createElement("details");
+  details.className = "cloud-chat-approval-details";
+  const summary = document.createElement("summary");
+  summary.textContent = "Details";
+  details.appendChild(summary);
+  const panel = document.createElement("div");
+  panel.className = "cloud-chat-approval-details-panel";
+  if (described && described.kind === "action") {
+    if (described.facts.length) panel.appendChild(_approvalFacts(described.facts));
+    for (const note of described.notes) {
+      const p = document.createElement("p");
+      p.className = "cloud-chat-approval-preview-meta";
+      p.textContent = note;
+      panel.appendChild(p);
+    }
+    if (described.queries.length || described.markdownSource) {
+      const extra = previewApi.render(Object.assign({}, preview, { body: null }), {
+        renderMarkdown: renderMarkdownSafe,
+        brand: _brandName(),
+      });
+      extra.querySelectorAll(".cloud-chat-approval-preview-lead, .cloud-chat-approval-preview-facts, .cloud-chat-approval-preview-warning, .cloud-chat-approval-preview-meta, .cloud-chat-approval-preview-refused, .cloud-chat-approval-preview-link").forEach((n) => n.remove());
+      panel.appendChild(extra);
+    }
+  }
+  if (described && described.link) {
+    const link = document.createElement("a");
+    link.className = "cloud-chat-approval-preview-link";
+    link.href = described.link;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = described.linkLabel;
+    panel.appendChild(link);
+  }
+  if (cmdText) {
+    const pre = document.createElement("pre");
+    pre.className = "cloud-chat-approval-cmd";
+    const code = document.createElement("code");
+    code.textContent = cmdText;
+    pre.appendChild(code);
+    panel.appendChild(pre);
+  }
+  if (!panel.childNodes.length) return null;
+  details.appendChild(panel);
+  return details;
+}
+
 function renderApprovalRequest(frame) {
   if (!frame.request_id) return;
   // Answered stays answered — check BEFORE arming the pending map, or a
@@ -11429,110 +11633,85 @@ function renderApprovalRequest(frame) {
   pendingApprovalFrames.set(frame.request_id, frame);
   clearThinkingPlaceholder();
   _sealStreamingSegment();
-  const wrap = document.createElement("section");
-  wrap.className = "cloud-chat-tool cloud-chat-approval is-running";
-  wrap.dataset.approvalId = frame.request_id;
-
-  const head = document.createElement("div");
-  head.className = "cloud-chat-tool-head";
-  const icon = document.createElement("span");
-  icon.className = "cloud-chat-tool-icon";
-  icon.setAttribute("aria-hidden", "true");
-  icon.appendChild(iconEl("shield"));
-  head.appendChild(icon);
-  const name = document.createElement("span");
-  name.className = "cloud-chat-tool-name";
-  // A plan card is told apart by the FIELD, never by the tool name: a
-  // second tool that ever proposes a plan then needs no change here.
   const planText = typeof frame.plan === "string" ? frame.plan : "";
-  if (planText) wrap.dataset.approvalKind = "plan";
-  // Name the tool being approved — the frame carries it ("tool" is the
-  // engine provider's nothing-known fallback, not a name worth showing).
   const approvalTool = typeof frame.tool === "string" && frame.tool !== "tool" ? frame.tool : "";
-  // An artifact write carries a server-resolved `preview` (#2983): the
-  // card then headlines the WRITE ("Post a comment") and shows the text as
-  // the document's readers would see it, with the raw arguments behind a
-  // disclosure — see components/approval_preview.js. Branching on the
-  // FIELD, like the plan card, so a tool that gains a preview needs no
-  // change here.
   const previewApi = window.ArtifactApprovalPreview;
   const preview =
     !planText && previewApi && frame.preview && typeof frame.preview === "object" && frame.preview.kind
       ? frame.preview
       : null;
-  name.textContent = planText
-    ? "Approval required · Exit plan mode"
-    : preview
-      ? `Approval required · ${previewApi.headline(preview)}`
-      : approvalTool
-        ? `Approval required · ${_toolLabel(approvalTool, { command: frame.command })}`
-        : "Approval required";
-  name.title = approvalTool;
-  head.appendChild(name);
-  const summary = document.createElement("span");
-  summary.className = "cloud-chat-tool-summary";
-  summary.textContent = frame.reason || "";
-  head.appendChild(summary);
-  wrap.appendChild(head);
+  const described = preview ? previewApi.describe(preview, { brand: _brandName() }) : null;
+  const toolLabel = approvalTool ? _toolLabel(approvalTool, { command: frame.command }) : "";
+  const question = planText
+    ? "Start working from this plan?"
+    : described
+      ? _approvalQuestion(described.sentence)
+      : _plainToolName(approvalTool) === "Bash"
+        ? "Run this command?"
+        : toolLabel
+          ? `Allow ${_brandName()} to use “${toolLabel}”?`
+          : `Allow ${_brandName()} to continue?`;
+  const buttons = _approvalButtons(planText ? "plan" : _plainToolName(approvalTool), preview && preview.kind);
+  if (_askApprovalViaDecisionIsland(frame, { planText, preview, described, previewApi, question, buttons })) return;
 
-  // The engine provider sends tool args as a JSON string; a no-args call
-  // used to arrive as "{}" and render as a code block saying nothing.
+  const wrap = document.createElement("section");
+  wrap.className = "cloud-chat-approval is-running";
+  wrap.dataset.approvalId = frame.request_id;
+  wrap.dataset.approvalQuestion = question;
+  if (planText) wrap.dataset.approvalKind = "plan";
+  wrap.setAttribute("aria-label", question);
+
+  const body = document.createElement("div");
+  body.className = "cloud-chat-approval-body";
+  const eyebrow = document.createElement("p");
+  eyebrow.className = "cloud-chat-approval-eyebrow";
+  eyebrow.append(iconEl("hand"), document.createTextNode(`${_brandName()} needs your OK`));
+  body.appendChild(eyebrow);
+  const title = document.createElement("h3");
+  title.className = "cloud-chat-approval-question";
+  title.textContent = question;
+  title.title = approvalTool;
+  body.appendChild(title);
+
+  if (described && described.refusal) {
+    const refusal = document.createElement("p");
+    refusal.className = "cloud-chat-approval-refusal";
+    refusal.append(iconEl("circle-alert"), document.createTextNode(described.refusal));
+    body.appendChild(refusal);
+  }
+  for (const warning of (described && described.warnings) || []) {
+    const line = document.createElement("p");
+    line.className = "cloud-chat-approval-consequence";
+    line.append(iconEl(/link|without signing in|anyone/i.test(warning) ? "globe" : "triangle-alert"), document.createTextNode(warning));
+    body.appendChild(line);
+  }
+
+  const object = _approvalObject({ planText, preview, described, previewApi });
+  if (object) body.appendChild(object);
+  const factsInline = !object && described && described.kind === "action" && described.facts.length > 0;
+  if (factsInline) body.appendChild(_approvalFacts(described.facts));
+  wrap.appendChild(body);
+
   let cmdText = typeof frame.command === "string" ? frame.command.trim() : "";
   if (cmdText === "{}") cmdText = "";
-  if (planText) {
-    // The whole decision is "is this plan right", so the card shows the
-    // plan and not the one-line `command` preview. Agent-authored Markdown
-    // reaching innerHTML goes through the sanitising renderer — never raw
-    // marked.parse (the security playbook's rule, and the plan is model
-    // output that quotes whatever the model has been reading).
-    const body = document.createElement("div");
-    body.className = "cloud-chat-approval-plan";
-    body.innerHTML = renderMarkdownSafe(planText);
-    wrap.appendChild(body);
-  } else if (cmdText) {
+  if (cmdText) {
     try {
-      // One-line JSON args (older frames replayed from a reconnect) →
-      // pretty-printed. Anything unparsable — a shell command from the
-      // native runner, a truncated payload — renders verbatim.
       const parsed = JSON.parse(cmdText);
       if (parsed && typeof parsed === "object") cmdText = JSON.stringify(_maskSecretHeaders(parsed), null, 2);
     } catch {
       cmdText = _maskSecretHeaders(cmdText);
     }
+  }
+  const commandShownAsObject = !planText && !preview && cmdText;
+  if (commandShownAsObject) {
     const pre = document.createElement("pre");
     pre.className = "cloud-chat-approval-cmd";
     const code = document.createElement("code");
     code.textContent = cmdText;
     pre.appendChild(code);
-    if (preview) {
-      // Readable first; the arguments — what will actually run — one click
-      // away. The body goes through the same sanitising renderer as
-      // assistant text (never raw innerHTML); every other preview string
-      // is a text node inside the component.
-      wrap.appendChild(previewApi.render(preview, { renderMarkdown: renderMarkdownSafe, brand: _brandName() }));
-      const details = document.createElement("details");
-      details.className = "cloud-chat-approval-details";
-      const summary = document.createElement("summary");
-      summary.textContent = "Technical details";
-      details.appendChild(summary);
-      details.appendChild(pre);
-      wrap.appendChild(details);
-    } else {
-      wrap.appendChild(pre);
-    }
-  } else if (preview) {
-    wrap.appendChild(previewApi.render(preview, { renderMarkdown: renderMarkdownSafe, brand: _brandName() }));
+    body.appendChild(pre);
   }
 
-  // The engine's approval request_id IS the toolCallId, so when the tool
-  // card for this call is already on screen it claims "running…" while the
-  // tool is actually parked on this decision — say so. (Native-runner ids
-  // are unrelated to tool ids; the lookup just misses there.)
-  // Same key derivation as resolveApprovalCard: the engine provider's
-  // request_id IS the tool id, the native runner sends the tool id
-  // separately, and tool rows are keyed by the tool id. Looking this up by
-  // request_id alone left every native approval's row saying "running…" for
-  // the whole wait (Devin review on #2726).
   const requestToolKey = frame.tool_use_id || frame.request_id;
   const inflightCard = requestToolKey ? inFlightToolCalls.get(requestToolKey) : null;
   if (inflightCard) {
@@ -11542,54 +11721,38 @@ function renderApprovalRequest(frame) {
 
   const actions = document.createElement("div");
   actions.className = "cloud-chat-approval-actions";
-  const mkBtn = (label, decision, cls) => {
+  const mkBtn = (label, decision, variant) => {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = `cloud-chat-approval-btn ${cls}`;
+    b.className = `btn btn-${variant} btn-sm`;
     b.textContent = label;
     b.onclick = () => {
-      // Only disable the buttons once the decision is actually on the wire.
-      // If the socket is down/reconnecting, ws?.send() would silently no-op
-      // while the buttons still greyed out — the card would freeze with
-      // nothing sent, and the pending approval would sit until it times out.
-      // Keep them clickable and tell the user to retry (review finding #1145).
       if (!ws || ws.readyState !== WebSocket.OPEN) {
         setStatus("Not connected — reconnecting. Try the approval again in a moment.", "warn");
         return;
       }
-      ws.send(
-        JSON.stringify({ type: "approval_decision", request_id: frame.request_id, decision })
-      );
+      ws.send(JSON.stringify({ type: "approval_decision", request_id: frame.request_id, decision }));
       actions.querySelectorAll("button").forEach((x) => {
         x.disabled = true;
       });
     };
     return b;
   };
-  if (planText) {
-    // No "allow for session" for a plan: the next plan is a different
-    // plan, and the runner does not remember one either (it sends no
-    // session key), so offering the button would promise something that
-    // does not happen.
-    actions.appendChild(mkBtn("Approve plan", "allow", "is-allow"));
-    actions.appendChild(mkBtn("Deny", "deny", "is-deny"));
-  } else {
-    actions.appendChild(mkBtn("Allow once", "allow", "is-allow"));
-    // A conversation about an artifact asks for every write: the server
-    // honours "Allow for session" there as a one-off allow (#2983), and says
-    // so on the frame itself (`allow_session: false`) — always present,
-    // unlike a listing row, which a deep-linked companion does not have.
-    if (frame.allow_session !== false && !_isArtifactConversation()) {
-      actions.appendChild(mkBtn("Allow for session", "allow_session", "is-allow"));
-    }
-    actions.appendChild(mkBtn("Deny", "deny", "is-deny"));
-  }
+  actions.appendChild(mkBtn(buttons.allow, "allow", buttons.danger ? "danger" : "primary"));
+  actions.appendChild(mkBtn(buttons.deny, "deny", "secondary"));
+  const details = _approvalDetails({
+    preview,
+    described: factsInline ? Object.assign({}, described, { facts: [] }) : described,
+    previewApi,
+    cmdText: commandShownAsObject ? "" : cmdText,
+  });
+  if (details) body.appendChild(details);
   wrap.appendChild(actions);
 
   // An approval card is not a tool card — it ends the run above it.
   _endToolGroup();
   $("chat-messages").appendChild(wrap);
-  maybeScrollToBottom();
+  revealWaitingCard(wrap);
 }
 
 function resolveApprovalCard(frame) {
@@ -11611,36 +11774,24 @@ function resolveApprovalCard(frame) {
     // (and on reload, from the persisted part — same note, same copy).
     if (frame.decision !== "cancelled") _stampToolCardApproval(inflightCard, frame.decision);
   }
+  if (_settleApprovalViaDecisionIsland(frame)) return;
   const el = frame.request_id
     ? document.querySelector(`[data-approval-id="${CSS.escape(frame.request_id)}"]`)
     : null;
   if (!el) return;
   el.classList.remove("is-running");
-  // The resolution frame carries no `plan`, so the card remembers what it
-  // was — set when it was drawn.
-  const labels =
-    el.dataset.approvalKind === "plan"
-      ? {
-          allow: "Plan approved",
-          allow_session: "Plan approved",
-          deny: "Plan denied",
-          timeout: "Timed out",
-        }
-      : {
-          allow: "Allowed once",
-          allow_session: "Allowed for session",
-          deny: "Denied",
-          timeout: "Timed out",
-        };
-  const allowed = frame.decision === "allow" || frame.decision === "allow_session";
-  const actions = el.querySelector(".cloud-chat-approval-actions");
-  if (actions) {
-    actions.textContent = "";
-    const badge = document.createElement("span");
-    badge.className = "cloud-chat-approval-outcome " + (allowed ? "is-allow" : "is-deny");
-    badge.textContent = labels[frame.decision] || frame.decision || "resolved";
-    actions.appendChild(badge);
-  }
+  _collapseApprovalCard(el, frame.decision);
+}
+
+function _collapseApprovalCard(el, decision) {
+  const allowed = decision === "allow" || decision === "allow_session";
+  const verb = allowed ? "You allowed" : decision === "timeout" ? "No answer in time" : decision === "deny" ? "You declined" : "Closed";
+  const question = (el.dataset.approvalQuestion || "").replace(/\?$/, "");
+  const line = document.createElement("p");
+  line.className = "cloud-chat-approval-resolved " + (allowed ? "is-allow" : "is-deny");
+  line.append(iconEl(allowed ? "circle-check" : "circle-x"), document.createTextNode(question ? `${verb}: ${question}` : verb));
+  el.classList.add("is-resolved");
+  el.replaceChildren(line);
 }
 
 /** Interactive card for an AskUserQuestion round-trip (question_request
@@ -11655,6 +11806,7 @@ function renderQuestionRequest(frame) {
   if (document.querySelector(`[data-question-id="${CSS.escape(frame.request_id)}"]`)) return;
   const questions = Array.isArray(frame.questions) ? frame.questions : [];
   if (!questions.length) return;
+  if (_askViaQuestionIsland(frame, questions)) return;
   pendingQuestionFrames.set(frame.request_id, frame);
   clearThinkingPlaceholder();
   _sealStreamingSegment();
@@ -11833,7 +11985,7 @@ function renderQuestionRequest(frame) {
   // A question card is not a tool card — it ends the run above it.
   _endToolGroup();
   $("chat-messages").appendChild(wrap);
-  maybeScrollToBottom();
+  revealWaitingCard(wrap);
 }
 
 function resolveQuestionCard(frame) {
@@ -11841,6 +11993,7 @@ function resolveQuestionCard(frame) {
     pendingQuestionFrames.delete(frame.request_id);
     answeredQuestionIds.add(frame.request_id);
   }
+  if (_settleViaQuestionIsland(frame.request_id, frame.decision, frame.answers)) return;
   const el = frame.request_id
     ? document.querySelector(`[data-question-id="${CSS.escape(frame.request_id)}"]`)
     : null;
@@ -11892,6 +12045,11 @@ function resolveQuestionCard(frame) {
  *  `pendingQuestionFrames`, keeps whatever the reader had already picked. */
 function reopenQuestionCard(frame) {
   if (!frame.request_id) return;
+  if (_islandQuestionIds.has(frame.request_id)) {
+    document.dispatchEvent(new CustomEvent("agnes:decision-reopen", { detail: { requestId: frame.request_id } }));
+    renderSystemNote(chatErrorCopy("", frame.reason), chatErrorTone("", frame.reason));
+    return;
+  }
   const el = document.querySelector(`[data-question-id="${CSS.escape(frame.request_id)}"]`);
   if (!el) return;
   el.querySelectorAll("button, input").forEach((x) => {
@@ -11909,6 +12067,163 @@ function reopenQuestionCard(frame) {
   }
   renderSystemNote(chatErrorCopy("", frame.reason), chatErrorTone("", frame.reason));
 }
+
+
+function _askViaQuestionIsland(frame, questions) {
+  if (!document.querySelector(DECISION_ISLAND)) return false;
+  pendingQuestionFrames.set(frame.request_id, frame);
+  _islandQuestionIds.add(frame.request_id);
+  clearThinkingPlaceholder();
+  _sealStreamingSegment();
+  const slot = document.createElement("div");
+  slot.className = "tailwindcss-preflight";
+  slot.dataset.questionId = frame.request_id;
+  slot.setAttribute("data-agnes-decision-record", "");
+  slot.setAttribute("data-agnes-spa-portal", "");
+  _endToolGroup();
+  $("chat-messages").appendChild(slot);
+  document.dispatchEvent(new CustomEvent("agnes:decision-open", {
+    detail: { requestId: frame.request_id, brand: _brandName(), questions, recordSlot: slot },
+  }));
+  maybeScrollToBottom();
+  return true;
+}
+
+function _approvalCommandText(frame) {
+  let cmdText = typeof frame.command === "string" ? frame.command.trim() : "";
+  if (cmdText === "{}") return "";
+  if (!cmdText) return "";
+  try {
+    const parsed = JSON.parse(cmdText);
+    if (parsed && typeof parsed === "object") return JSON.stringify(_maskSecretHeaders(parsed), null, 2);
+  } catch {
+    return _maskSecretHeaders(cmdText);
+  }
+  return cmdText;
+}
+
+function _approvalIslandObject({ planText, preview, described, previewApi, cmdText }) {
+  if (planText) return { type: "markup", html: renderMarkdownSafe(planText) };
+  if (!preview || !described) return cmdText ? { type: "code", text: cmdText } : null;
+  if (described.kind === "action") {
+    if (preview.body_format === "html" && typeof preview.body === "string" && preview.body) {
+      return { type: "page", html: preview.body };
+    }
+    if (described.body) {
+      return described.bodyFormat === "markdown"
+        ? { type: "markup", html: renderMarkdownSafe(described.body) }
+        : { type: "code", text: described.body };
+    }
+    return described.facts.length ? { type: "facts", facts: described.facts } : null;
+  }
+  const rendered = previewApi.render(preview, { renderMarkdown: renderMarkdownSafe, brand: _brandName() });
+  rendered.querySelector(".cloud-chat-approval-preview-lead")?.remove();
+  return { type: "markup", html: rendered.innerHTML };
+}
+
+function _askApprovalViaDecisionIsland(frame, { planText, preview, described, previewApi, question, buttons }) {
+  if (!document.querySelector(DECISION_ISLAND)) return false;
+  pendingApprovalFrames.set(frame.request_id, frame);
+  _islandApprovalIds.add(frame.request_id);
+  clearThinkingPlaceholder();
+  _sealStreamingSegment();
+  const cmdText = _approvalCommandText(frame);
+  const object = _approvalIslandObject({ planText, preview, described, previewApi, cmdText });
+  const factsShown = object && object.type === "facts";
+  const details = _approvalDetails({
+    preview,
+    described: described && factsShown ? Object.assign({}, described, { facts: [] }) : described,
+    previewApi,
+    cmdText: object && object.type === "code" && !preview ? "" : cmdText,
+  });
+  const slot = document.createElement("div");
+  slot.className = "tailwindcss-preflight";
+  slot.dataset.approvalId = frame.request_id;
+  slot.setAttribute("data-agnes-decision-record", "");
+  slot.setAttribute("data-agnes-spa-portal", "");
+  _endToolGroup();
+  $("chat-messages").appendChild(slot);
+  const requestToolKey = frame.tool_use_id || frame.request_id;
+  const inflightCard = requestToolKey ? inFlightToolCalls.get(requestToolKey) : null;
+  if (inflightCard) {
+    const meta = inflightCard.querySelector(".cloud-chat-tool-meta");
+    if (meta) meta.textContent = "waiting for approval";
+  }
+  document.dispatchEvent(new CustomEvent("agnes:decision-open", {
+    detail: {
+      kind: "approval",
+      requestId: frame.request_id,
+      brand: _brandName(),
+      question,
+      consequences: [
+        ...((described && described.warnings) || []),
+        ...(described && described.kind === "action" && described.truncatedNotice ? [described.truncatedNotice] : []),
+      ],
+      refusal: (described && described.refusal) || undefined,
+      object: object || undefined,
+      detailsHtml: details ? details.querySelector(".cloud-chat-approval-details-panel").innerHTML : undefined,
+      allowLabel: buttons.allow,
+      denyLabel: buttons.deny,
+      danger: buttons.danger,
+      recordSlot: slot,
+    },
+  }));
+  maybeScrollToBottom();
+  return true;
+}
+
+function _scrollAfterPaint() {
+  requestAnimationFrame(() => requestAnimationFrame(() => maybeScrollToBottom()));
+}
+
+function _settleApprovalViaDecisionIsland(frame) {
+  if (!frame.request_id || !_islandApprovalIds.has(frame.request_id)) return false;
+  _islandApprovalIds.delete(frame.request_id);
+  document.dispatchEvent(new CustomEvent("agnes:decision-resolved", {
+    detail: { requestId: frame.request_id, decision: frame.decision },
+  }));
+  _scrollAfterPaint();
+  return true;
+}
+
+function _settleViaQuestionIsland(requestId, decision, answers) {
+  if (!requestId || !_islandQuestionIds.has(requestId)) return false;
+  _islandQuestionIds.delete(requestId);
+  pendingQuestionFrames.delete(requestId);
+  document.dispatchEvent(new CustomEvent("agnes:decision-resolved", {
+    detail: { requestId, decision, answers: answers || {} },
+  }));
+  _scrollAfterPaint();
+  return true;
+}
+
+function _clearQuestionIsland() {
+  _islandQuestionIds.clear();
+  _islandApprovalIds.clear();
+  document.dispatchEvent(new CustomEvent("agnes:decision-clear"));
+}
+
+document.addEventListener("agnes:decision-answer", (e) => {
+  const d = e.detail || {};
+  if (d.kind === "approval") {
+    if (!d.requestId || !_islandApprovalIds.has(d.requestId)) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setStatus("Not connected — reconnecting. Try the approval again in a moment.", "warn");
+      document.dispatchEvent(new CustomEvent("agnes:decision-reopen", { detail: { requestId: d.requestId } }));
+      return;
+    }
+    ws.send(JSON.stringify({ type: "approval_decision", request_id: d.requestId, decision: d.decision === "allow" ? "allow" : "deny" }));
+    return;
+  }
+  if (!d.requestId || !_islandQuestionIds.has(d.requestId)) return;
+  const payload = d.dismissed ? { dismissed: true } : { answers: d.answers || {} };
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    setStatus("Not connected — reconnecting. Try answering again in a moment.", "warn");
+    document.dispatchEvent(new CustomEvent("agnes:decision-reopen", { detail: { requestId: d.requestId } }));
+    return;
+  }
+  ws.send(JSON.stringify({ type: "question_answer", request_id: d.requestId, ...payload }));
+});
 
 /** The tool card, shared by the live stream and the reload path so a
  *  refresh cannot silently downgrade to a different-looking block (it used
@@ -12330,6 +12645,7 @@ function renderToolCallStart(frame) {
     approval: typeof frame.approval === "string" ? frame.approval : undefined,
   });
   wrap.dataset.startedAt = String(performance.now());
+  wrap._toolArgs = frame.args;
   _appendToolCard(wrap);
   inFlightToolCalls.set(_toolCallId(frame), wrap);
   // Its approval card may already be up (card-first order): say so now,
@@ -12420,6 +12736,219 @@ function renderToolCallEnd(frame) {
   _updateToolGroupSummary(wrap.closest(".cloud-chat-tool-group"));
 
   maybeScrollToBottom();
+  const artifact = isError ? null : _artifactResultOf(toolName, wrap._toolArgs, result);
+  if (artifact) {
+    _endToolGroup();
+    $("chat-messages").appendChild(_buildArtifactResultCard(artifact, { undoable: true }));
+    maybeScrollToBottom();
+  }
+}
+
+const _ARTIFACT_RESULT_TOOLS = new Set(["artifact_create", "artifact_update"]);
+const _ARTIFACT_FRAME_W = 1280;
+const _ARTIFACT_FRAME_H = 720;
+
+const _ARTIFACT_TOOL_SERVERS = ["mcp__agnes__", "mcp__host__"];
+
+function _artifactResultOf(toolName, args, result) {
+  if (typeof toolName !== "string" || !_ARTIFACT_TOOL_SERVERS.some((prefix) => toolName.startsWith(prefix))) return null;
+  const tool = _bareToolName(toolName);
+  if (!_ARTIFACT_RESULT_TOOLS.has(tool)) return null;
+  const parsed = _asToolResultObject(result);
+  const out = parsed && typeof parsed === "object" && Array.isArray(parsed.content) ? _unwrapMcpEnvelope(parsed) : parsed;
+  if (!out || typeof out !== "object") return null;
+  const url = typeof out.url === "string" && /^https:\/\/[^/]+\/p\/[A-Za-z0-9_-]+\/?$/.test(out.url) ? out.url.replace(/\/+$/, "") : "";
+  const created = tool === "artifact_create";
+  const id = created ? out.id : out.artifact_id;
+  const version = created ? out.head_version : out.number;
+  if (!url || typeof id !== "string" || !id || !Number.isInteger(version) || version < 1) return null;
+  const title = (typeof out.title === "string" && out.title) || (args && typeof args.title === "string" && args.title) || "Untitled artifact";
+  return {
+    id,
+    version,
+    url,
+    title,
+    created,
+    visibility: out.visibility,
+    audience: out.instance_audience,
+  };
+}
+
+function _artifactAudienceLabel(item) {
+  if (item.visibility === "public") return "Anyone with the link";
+  if (item.created && item.audience !== "everyone") return "Only you";
+  return "";
+}
+
+function _buildArtifactResultCard(item, { undoable = false } = {}) {
+  const card = document.createElement("section");
+  card.className = "cloud-chat-artifact-result";
+  card.dataset.artifactId = item.id;
+
+  card.classList.toggle("is-compact", !item.created);
+  const frameLink = document.createElement("a");
+  frameLink.className = "cloud-chat-artifact-result-frame";
+  frameLink.href = item.url;
+  frameLink.target = "_blank";
+  frameLink.rel = "noopener";
+  frameLink.setAttribute("aria-label", `Open ${item.title}`);
+  const placeholder = document.createElement("span");
+  placeholder.className = "cloud-chat-artifact-result-placeholder";
+  placeholder.appendChild(iconEl("file-text"));
+  frameLink.appendChild(placeholder);
+  if (item.created) card.appendChild(frameLink);
+
+  const bar = document.createElement("div");
+  bar.className = "cloud-chat-artifact-result-bar";
+  const text = document.createElement("div");
+  text.className = "cloud-chat-artifact-result-text";
+  const name = document.createElement("a");
+  name.className = "cloud-chat-artifact-result-title";
+  name.href = item.url;
+  name.target = "_blank";
+  name.rel = "noopener";
+  name.textContent = item.title;
+  text.appendChild(name);
+  const meta = document.createElement("span");
+  meta.className = "cloud-chat-artifact-result-meta";
+  const audience = _artifactAudienceLabel(item);
+  meta.textContent = [item.created ? "New artifact" : `Version ${item.version}`, audience].filter(Boolean).join(" · ");
+  text.appendChild(meta);
+  bar.appendChild(text);
+
+  const actions = document.createElement("div");
+  actions.className = "cloud-chat-artifact-result-actions";
+  const open = document.createElement("a");
+  open.className = "btn btn-secondary btn-sm";
+  open.href = item.url;
+  open.target = "_blank";
+  open.rel = "noopener";
+  open.append(iconEl("external-link"), document.createTextNode("Open"));
+  actions.appendChild(open);
+  if (item.created && undoable) {
+    const undo = document.createElement("button");
+    undo.type = "button";
+    undo.className = "btn btn-ghost btn-sm";
+    undo.textContent = "Undo";
+    undo.title = "Move it to the trash. You can restore it.";
+    undo.onclick = () => _undoArtifactCreate(card, item, undo);
+    actions.appendChild(undo);
+  } else if (!item.created) {
+    const history = document.createElement("a");
+    history.className = "btn btn-ghost btn-sm";
+    history.href = `/artifacts/${encodeURIComponent(item.id)}#pd-versions`;
+    history.target = "_blank";
+    history.rel = "noopener";
+    history.textContent = "Versions";
+    actions.appendChild(history);
+  }
+  bar.appendChild(actions);
+  card.appendChild(bar);
+
+  if (item.created) _whenNearView(frameLink, () => _loadArtifactResultFrame(frameLink, item));
+  return card;
+}
+
+function _whenNearView(node, load) {
+  if (typeof IntersectionObserver === "undefined") {
+    load();
+    return;
+  }
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      load();
+    },
+    { root: $("chat-messages"), rootMargin: "400px 0px" },
+  );
+  observer.observe(node);
+}
+
+async function _loadArtifactResultFrame(box, item) {
+  let code = null;
+  try {
+    const res = await api(`/api/artifacts/${encodeURIComponent(item.id)}/embed-codes`, {
+      method: "POST",
+      body: JSON.stringify({ versions: [item.version] }),
+    });
+    code = res && res.codes ? res.codes[String(item.version)] : null;
+  } catch (err) {
+    if (err && err.status === 404) _markArtifactResultGone(box.closest(".cloud-chat-artifact-result"));
+    code = null;
+  }
+  if (!box.isConnected) return;
+  if (!code) {
+    box.querySelector(".cloud-chat-artifact-result-placeholder")?.append(document.createTextNode("Preview not available. Open it to see it."));
+    return;
+  }
+  const frame = document.createElement("iframe");
+  frame.className = "cloud-chat-artifact-result-iframe";
+  frame.title = `Preview of ${item.title}`;
+  frame.tabIndex = -1;
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.setAttribute("referrerpolicy", "no-referrer");
+  frame.setAttribute("aria-hidden", "true");
+  frame.width = String(_ARTIFACT_FRAME_W);
+  frame.height = String(_ARTIFACT_FRAME_H);
+  frame.src = `${item.url}/v/${item.version}/embed?c=${encodeURIComponent(code)}`;
+  frame.addEventListener("load", () => box.classList.add("is-loaded"), { once: true });
+  const fit = () => {
+    const scale = box.clientWidth / _ARTIFACT_FRAME_W;
+    if (scale > 0) frame.style.transform = `scale(${scale})`;
+  };
+  fit();
+  if (typeof globalThis.ResizeObserver !== "undefined") {
+    const resizer = new ResizeObserver(() => {
+      if (!box.isConnected) {
+        resizer.disconnect();
+        return;
+      }
+      fit();
+    });
+    resizer.observe(box);
+  }
+  box.appendChild(frame);
+}
+
+function _markArtifactResultGone(card) {
+  if (!card || card.classList.contains("is-undone")) return;
+  card.classList.add("is-gone");
+  const meta = card.querySelector(".cloud-chat-artifact-result-meta");
+  if (meta) meta.textContent = "No longer available";
+  card.querySelector(".cloud-chat-artifact-result-actions")?.replaceChildren();
+}
+
+async function _undoArtifactCreate(card, item, button) {
+  button.disabled = true;
+  try {
+    await api(`/api/artifacts/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+  } catch (_e) {
+    button.disabled = false;
+    renderSystemNote("The artifact could not be moved to the trash. Try again, or delete it from Artifacts.", "warn");
+    return;
+  }
+  card.classList.add("is-undone");
+  const meta = card.querySelector(".cloud-chat-artifact-result-meta");
+  if (meta) meta.textContent = "Moved to the trash";
+  const actions = card.querySelector(".cloud-chat-artifact-result-actions");
+  if (!actions) return;
+  const restore = document.createElement("button");
+  restore.type = "button";
+  restore.className = "btn btn-secondary btn-sm";
+  restore.textContent = "Restore";
+  restore.onclick = async () => {
+    restore.disabled = true;
+    try {
+      await api(`/api/artifacts/${encodeURIComponent(item.id)}/restore`, { method: "POST" });
+    } catch (_e) {
+      restore.disabled = false;
+      renderSystemNote("The artifact could not be restored. Try again from Artifacts → Trash.", "warn");
+      return;
+    }
+    card.replaceWith(_buildArtifactResultCard(item, { undoable: true }));
+  };
+  actions.replaceChildren(restore);
 }
 
 /** Fold every tool-call card of the turn that just ended back down to its
@@ -12485,6 +13014,12 @@ function _collapseFinishedToolCalls() {
   // no outcome badge: what the decision WAS is resolveApprovalCard's to say,
   // from the server's own frame, and inventing one here would be a worse lie
   // than the one being fixed.
+  for (const id of [..._islandQuestionIds]) _settleViaQuestionIsland(id, "cancelled", null);
+  for (const id of [..._islandApprovalIds]) {
+    pendingApprovalFrames.delete(id);
+    answeredApprovalIds.add(id);
+    _settleApprovalViaDecisionIsland({ request_id: id, decision: "cancelled" });
+  }
   for (const card of document.querySelectorAll(
     ".cloud-chat-approval.is-running, .cloud-chat-question.is-running",
   )) {
@@ -13737,6 +14272,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // release helper reading the flag later always found it unproven and the
   // abandoned session stayed live against the concurrency cap.
   const releaseLeaving = swapAgent && _sessionEmptyConfirmed;
+  const draftOwner = _composerDraftOwner;
   // The conversation is now under way, so the agent is settled for good: a
   // session's scope/memory/model/budget are fixed at creation and cannot be
   // re-pointed mid-thread. Marking it here rather than at session creation is
@@ -13757,7 +14293,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     autosizeComposer();
     // The box is empty but the message has not left the tab yet: keep the
     // draft until the socket settles, so a reload in that window loses nothing.
-    _saveComposerDraft(text);
+    _saveComposerDraft(text, draftOwner);
     // A sent fold request is done with: its note goes with it.
     _syncFoldCommentNote();
   }
@@ -13818,7 +14354,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // The socket is up but the message has not left the tab: the runner may
     // still be booting. The draft keeps it until the send, or a not-sent row,
     // takes over — unless the reader has typed something new since.
-    if (ta && !keepComposer && !ta.value.trim()) _saveComposerDraft(draftText);
+    if (ta && !keepComposer && !ta.value.trim()) _saveComposerDraft(draftText, draftOwner);
     hideCapabilities();
     // Re-asserted for exactly the reason hideCapabilities() is, one line up.
     // For a brand-new chat this submit created the session itself, so
@@ -13929,7 +14465,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // has done its job. Only while it is still this message's: anything the
   // reader typed since is theirs.
   const _dropDraft = () => {
-    if (!keepComposer && _readComposerDraft() === draftText) _saveComposerDraft("");
+    if (!keepComposer && _readComposerDraft(draftOwner) === draftText) _saveComposerDraft("", draftOwner);
   };
   if (pendingAttachments.length) {
     const { ready, failed } = await ChatAttachments.settle(pendingAttachments);
@@ -14117,6 +14653,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // `_takeBackRefusedArtifacts`.
     ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}) }));
     _dropDraft();
+    _claimComposerDraft(submitChatId);
   } catch (_) {
     // Closed between the readiness check and the send: nothing left.
     setStatus("WebSocket dropped before the message could be sent.", "error");
@@ -14492,9 +15029,11 @@ async function startNewChatFromGesture() {
     // "New chat" is an explicit ask for the default agent, so a pick from the
     // previous landing must not survive the failed create either.
     _clearPendingAgent();
+    _switchComposerDraft(null);
     _syncSessionUrl(null);
     markActiveSidebar(null);
     $("chat-messages").innerHTML = "";
+    _clearQuestionIsland();
     _endToolGroup();
     showCapabilities();
     setThreadTitle(null);

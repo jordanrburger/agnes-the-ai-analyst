@@ -517,10 +517,14 @@ def find_registry_row(name_or_id: str) -> dict | None:
     seen_ids: set = set()
     name_index = getattr(repo, "list_name_index", None)
     if name_index is not None:
-        name_hits = [repo.get(row_id) for row_id, name in name_index() if str(name or "").lower() == wanted]
+        index = name_index()
+        id_hit = repo.get(name_or_id) if any(row_id == name_or_id for row_id, _name in index) else None
+        name_hits = [repo.get(row_id) for row_id, name in index if str(name or "").lower() == wanted]
     else:
-        name_hits = [r for r in repo.list_all() if str(r.get("name") or "").lower() == wanted]
-    for row in [repo.get(name_or_id)] + name_hits:
+        rows = repo.list_all()
+        id_hit = next((r for r in rows if r.get("id") == name_or_id), None)
+        name_hits = [r for r in rows if str(r.get("name") or "").lower() == wanted]
+    for row in [id_hit] + name_hits:
         if row is None:
             continue
         row_id = row.get("id")

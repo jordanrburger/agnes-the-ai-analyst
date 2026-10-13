@@ -330,3 +330,32 @@ class TestReadonlySurvivesStrictTzFailureDuringMaterialization:
             assert conn.execute("SELECT 1").fetchone() == (1,)
         finally:
             conn.close()
+
+
+class TestReadonlyHandlesArePrivate:
+    def test_attached_catalogs_spill_dirs_and_rebuilds_do_not_cross_handles(self, tmp_path):
+        import os
+
+        import duckdb
+
+        from src.db import get_analytics_db_readonly
+
+        first = get_analytics_db_readonly()
+        first.execute("ATTACH ':memory:' AS scratch_remote")
+        second = get_analytics_db_readonly()
+        names = {r[0] for r in second.execute("SELECT database_name FROM duckdb_databases()").fetchall()}
+        assert "scratch_remote" not in names
+        assert second.execute("SELECT current_database()").fetchone() == ("server",)
+        spill_dirs = {h.execute("SELECT current_setting('temp_directory')").fetchone()[0] for h in (first, second)}
+        assert len(spill_dirs) == 2
+
+        db_path = tmp_path / "analytics" / "server.duckdb"
+        rebuilt = duckdb.connect(str(db_path) + ".tmp")
+        rebuilt.execute("CREATE VIEW rebuilt_view AS SELECT 1 AS n")
+        rebuilt.close()
+        os.replace(str(db_path) + ".tmp", str(db_path))
+        third = get_analytics_db_readonly()
+        assert third.execute("SELECT n FROM rebuilt_view").fetchone() == (1,)
+        assert first.execute("SELECT 1").fetchone() == (1,)
+        for handle in (first, second, third):
+            handle.close()

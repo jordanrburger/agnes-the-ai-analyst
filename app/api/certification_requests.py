@@ -11,6 +11,7 @@ from app.api.metric_approvals import require_metric_governance
 from app.api.certified_queries import STATE_UNCERTIFIED, _certification_block, _find, _Reach
 from app.api.metric_catalog import _load_governance, build_catalog, readable_metric, readable_metrics
 from app.artifacts import access as artifact_access
+from src.artifacts import certification_prefill
 from app.auth.access import is_admin_session, require_admin
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from src.repositories import (
@@ -123,6 +124,21 @@ class SuggestedRequest(BaseModel):
     metric_id: str | None = None
     certified_query_id: str | None = None
     votes: int
+
+
+class PrefillTarget(BaseModel):
+    kind: Literal["metric", "certified_query"]
+    id: str
+    label: str
+
+
+class CertificationRequestPrefill(BaseModel):
+    artifact_id: str
+    artifact_title: str
+    version_number: int | None = None
+    query_name: str | None = None
+    result_id: str | None = None
+    target: PrefillTarget | None = None
 
 
 class CertificationRequestSuggestions(BaseModel):
@@ -258,9 +274,7 @@ def certification_request_suggestions(
     requests = []
     for row in repo.list(status="open"):
         target = queries_repo.get(row["certified_query_id"]) if row.get("certified_query_id") else None
-        target_fields = (
-            (target["id"], target["slug"], target["title"], target["question"]) if target else ()
-        )
+        target_fields = (target["id"], target["slug"], target["title"], target["question"]) if target else ()
         if not _contains(
             needle,
             row["question"],
@@ -277,6 +291,53 @@ def certification_request_suggestions(
         if len(requests) >= MAX_SUGGESTIONS:
             break
     return {"metrics": metrics, "certified_queries": certified_queries, "requests": requests}
+
+
+@router.get("/api/certification-requests/prefill", response_model=CertificationRequestPrefill)
+def certification_request_prefill(
+    request: Request,
+    artifact: str = Query(min_length=1, max_length=200),
+    version: int | None = Query(default=None, ge=1),
+    query: str | None = Query(default=None, max_length=200),
+    result: str | None = Query(default=None, max_length=200),
+    user: Any = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Resolve the hints a report's "Request certification" link carries.
+
+    The query string is only a set of hints. The artifact must be readable by the
+    caller; the version, the query and the result id come back only when they
+    exist and belong to this caller, and the target is the metric or certified
+    query the entry is bound to, when the caller may read it.
+    """
+    _require_readable_artifact(user, artifact)
+    resolved = certification_prefill.resolve(
+        artifacts_repo().get(artifact),
+        user,
+        version=version,
+        query_name=query,
+        result_id=result,
+        http_request=request,
+    )
+    entry = resolved.pop("query")
+    resolved["target"] = _prefill_target(entry, user, conn)
+    return resolved
+
+
+def _prefill_target(entry: Any, user: Any, conn: Any) -> dict[str, str] | None:
+    if entry is None:
+        return None
+    if entry.certified is not None:
+        found = _find(entry.certified_slug)
+        if found is None or not _Reach(user, conn).readable(found["sql"]):
+            return None
+        return {"kind": "certified_query", "id": found["id"], "label": str(found["title"])}
+    if entry.metric is None:
+        return None
+    metric = readable_metric(entry.metric_id, user, conn)
+    if metric is None:
+        return None
+    return {"kind": "metric", "id": metric["id"], "label": str(metric.get("display_name") or metric["id"])}
 
 
 def _may_see_request(user: Any, conn: Any, row: dict[str, Any]) -> bool:
