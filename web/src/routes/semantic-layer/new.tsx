@@ -148,7 +148,8 @@ function SemanticModelBuilderRoute() {
       intro={INTRO}
       placeholder="Tell me what this model should describe…"
       config={config}
-      configLabel="Semantic model"
+      configLabel="Configuration"
+      configHint="what this model describes, editable by hand"
       dirty={JSON.stringify(draft) !== savedSnapshot && isDirty(draft)}
       tabParam={VIEW_PARAM}
     />

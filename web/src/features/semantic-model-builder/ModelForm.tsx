@@ -1,5 +1,13 @@
-import { Button, Checkbox, FormGroup, Label, TextInput, Textarea } from '@keboola/design'
-import { SectionCard } from '../../patterns/SectionCard'
+import {
+  Button,
+  ButtonInline,
+  Checkbox,
+  FormGroup,
+  Label,
+  TextInput,
+  Textarea,
+} from '@keboola/design'
+import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
 import {
   emptyDataset,
   emptyField,
@@ -22,6 +30,10 @@ function replaceAt<T>(rows: T[], index: number, row: T): T[] {
 
 function removeAt<T>(rows: T[], index: number): T[] {
   return rows.filter((_, i) => i !== index)
+}
+
+function count(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`
 }
 
 function TextField({
@@ -100,8 +112,8 @@ function ColumnRow({
         />
         <Label htmlFor={`${id}-pk`}>PK</Label>
       </span>
-      <Button variant="secondary" size="small" disabled={disabled} onClick={onRemove}>
-        Remove field
+      <Button variant="invisible" size="small" disabled={disabled} onClick={onRemove}>
+        Remove
       </Button>
     </div>
   )
@@ -123,13 +135,14 @@ function DatasetRow({
   const id = `smb-dataset-${index}`
   const fields = dataset.fields ?? []
   return (
-    <div className="tw:flex tw:flex-col tw:gap-3 tw:border-t tw:pt-3">
-      <div className="tw:flex tw:items-center tw:justify-between">
-        <strong>Dataset {index + 1}</strong>
-        <Button variant="secondary" size="small" disabled={disabled} onClick={onRemove}>
-          Remove
+    <BuilderItem
+      title={dataset.name || `Dataset ${index + 1}`}
+      actions={
+        <Button variant="danger" size="small" disabled={disabled} onClick={onRemove}>
+          Remove dataset
         </Button>
-      </div>
+      }
+    >
       <TextField
         id={`${id}-name`}
         label="Name"
@@ -156,8 +169,8 @@ function DatasetRow({
           onChange={(event) => onChange({ ...dataset, description: event.target.value })}
         />
       </FormGroup>
-      <div className="tw:flex tw:flex-col tw:gap-2">
-        <strong>Columns</strong>
+      <FormGroup>
+        <Label>Columns</Label>
         {fields.length === 0 && <p>No columns yet — ask the conversation, or add one by hand.</p>}
         {fields.map((field, fieldIndex) => (
           <ColumnRow
@@ -172,17 +185,16 @@ function DatasetRow({
           />
         ))}
         <div>
-          <Button
-            variant="secondary"
-            size="small"
+          <ButtonInline
+            color="link"
             disabled={disabled}
             onClick={() => onChange({ ...dataset, fields: [...fields, emptyField()] })}
           >
             + Add column
-          </Button>
+          </ButtonInline>
         </div>
-      </div>
-    </div>
+      </FormGroup>
+    </BuilderItem>
   )
 }
 
@@ -201,13 +213,14 @@ function MetricRow({
 }) {
   const id = `smb-metric-${index}`
   return (
-    <div className="tw:flex tw:flex-col tw:gap-3 tw:border-t tw:pt-3">
-      <div className="tw:flex tw:items-center tw:justify-between">
-        <strong>Metric {index + 1}</strong>
-        <Button variant="secondary" size="small" disabled={disabled} onClick={onRemove}>
-          Remove
+    <BuilderItem
+      title={metric.name || `Metric ${index + 1}`}
+      actions={
+        <Button variant="danger" size="small" disabled={disabled} onClick={onRemove}>
+          Remove metric
         </Button>
-      </div>
+      }
+    >
       <TextField
         id={`${id}-name`}
         label="Name"
@@ -240,19 +253,15 @@ function MetricRow({
         disabled={disabled}
         onChange={(description) => onChange({ ...metric, description })}
       />
-    </div>
+    </BuilderItem>
   )
 }
 
 export function ModelForm({ draft, onChange, disabled }: ModelFormProps) {
   const set = (patch: Partial<ModelDraft>) => onChange({ ...draft, ...patch })
   return (
-    <div className="tw:flex tw:flex-col tw:gap-4">
-      <SectionCard
-        id="smb-model"
-        title="Model"
-        meta="The name files the model and is what a reader sees in Definitions."
-      >
+    <>
+      <BuilderSection number={1} title="Model" summary={draft.name || 'Not named yet'}>
         <TextField
           id="smb-name"
           label="Name"
@@ -271,11 +280,11 @@ export function ModelForm({ draft, onChange, disabled }: ModelFormProps) {
             onChange={(event) => set({ description: event.target.value })}
           />
         </FormGroup>
-      </SectionCard>
-      <SectionCard
-        id="smb-datasets"
+      </BuilderSection>
+      <BuilderSection
+        number={2}
         title="Datasets"
-        meta="One per table the model describes. A dataset with no name is ignored."
+        summary={count(draft.datasets.length, 'dataset', 'datasets')}
       >
         {draft.datasets.length === 0 && <p>No dataset yet — a model needs at least one.</p>}
         {draft.datasets.map((dataset, index) => (
@@ -297,11 +306,13 @@ export function ModelForm({ draft, onChange, disabled }: ModelFormProps) {
             + Add a dataset
           </Button>
         </div>
-      </SectionCard>
-      <SectionCard
-        id="smb-metrics"
+      </BuilderSection>
+      <BuilderSection
+        number={3}
         title="Metrics"
-        meta="Optional. Check for a canonical definition before writing new SQL."
+        summary={
+          draft.metrics.length ? count(draft.metrics.length, 'metric', 'metrics') : 'Optional'
+        }
       >
         {draft.metrics.length === 0 && <p>No metric yet. Datasets alone are a useful model.</p>}
         {draft.metrics.map((metric, index) => (
@@ -323,7 +334,7 @@ export function ModelForm({ draft, onChange, disabled }: ModelFormProps) {
             + Add a metric
           </Button>
         </div>
-      </SectionCard>
-    </div>
+      </BuilderSection>
+    </>
   )
 }
