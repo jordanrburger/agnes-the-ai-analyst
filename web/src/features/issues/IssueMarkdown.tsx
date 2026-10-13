@@ -22,17 +22,14 @@ const LINKED = 'data-linked'
 
 const IMAGE_TYPES = new Set(['image', 'imageReference'])
 
-function markImages(link: MdNode) {
-  visit(link, (node) => {
-    if (!IMAGE_TYPES.has(node.type)) return
-    node.data = { ...node.data, hProperties: { ...node.data?.hProperties, [LINKED]: '' } }
-  })
-}
-
 function remarkLinkedImagesStayPlain() {
   return (tree: MdNode) => {
-    visit(tree, (node) => {
-      if (node.type === 'link' || node.type === 'linkReference') markImages(node)
+    visit(tree, (link) => {
+      if (link.type !== 'link' && link.type !== 'linkReference') return
+      visit(link, (node) => {
+        if (!IMAGE_TYPES.has(node.type)) return
+        node.data = { ...node.data, hProperties: { ...node.data?.hProperties, [LINKED]: '' } }
+      })
     })
   }
 }

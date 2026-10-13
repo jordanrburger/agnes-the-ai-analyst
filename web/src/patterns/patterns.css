@@ -4572,14 +4572,9 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   contain: inline-size;
 }
 
-.expandable-image__body {
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-}
-
 .expandable-image__full {
   display: block;
+  margin-inline: auto;
   max-width: 100%;
   max-height: calc(100dvh - 9rem);
 }

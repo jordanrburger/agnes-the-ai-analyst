@@ -29,7 +29,7 @@ export function ExpandableImage({ src, alt, title, className, style }: Expandabl
             {name}
           </span>
         </Modal.Header>
-        <Modal.Body className="expandable-image__body">
+        <Modal.Body>
           <img src={src} alt={alt} className="expandable-image__full" />
         </Modal.Body>
       </Modal.Content>
