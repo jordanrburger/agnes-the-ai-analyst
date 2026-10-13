@@ -2,14 +2,8 @@ import { Badge } from '@keboola/design'
 import { RowActions, type Column } from '../../patterns'
 import type { SemanticSource } from './types'
 
-export function matchesFilter(s: SemanticSource, filter: string): boolean {
-  const q = filter.trim().toLowerCase()
-  if (!q) return true
-  return (
-    (s.name ?? '').toLowerCase().includes(q) ||
-    (s.kind ?? '').toLowerCase().includes(q) ||
-    (s.adapter ?? '').toLowerCase().includes(q)
-  )
+export function searchText(s: SemanticSource): string[] {
+  return [s.name ?? '', s.kind ?? '', s.adapter ?? '']
 }
 
 function fmtLastSync(s: SemanticSource) {

@@ -37,6 +37,7 @@ const detail: OAuthDiscoveryDetail = {
   tokenEndpoint: 'https://auth.example.com/token',
   issuer: 'https://auth.example.com',
   redirectUri: 'https://agnes.example.com/cb',
+  scopes: '',
 }
 
 const state = (patch: Partial<ConnectState> = {}): ConnectState => ({
@@ -176,7 +177,11 @@ describe('connectReducer', () => {
     expect(isAbandonable(state({ ...held, phase: { kind: 'oauth-manual', entry, detail } }))).toBe(
       true,
     )
-    expect(isAbandonable(state({ ...held, phase: { kind: 'oauth-done', entry } }))).toBe(false)
+    expect(
+      isAbandonable(
+        state({ ...held, phase: { kind: 'oauth-done', entry, signInRedirectUri: null } }),
+      ),
+    ).toBe(false)
     expect(isAbandonable(state({ ...held, phase: { kind: 'curation', entry, tools: [] } }))).toBe(
       false,
     )

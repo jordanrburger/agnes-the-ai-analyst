@@ -1,6 +1,7 @@
-import { Badge, Button, SearchInput, Select, StatusDot } from '@keboola/design'
+import { Badge, Button, SearchInput, Select } from '@keboola/design'
 import { useMemo } from 'react'
 import { StateView } from '../../patterns'
+import { STATUS_INK } from '../../theme/status-ink'
 import {
   ALL_CATEGORIES,
   SORT_LABELS,
@@ -59,8 +60,7 @@ function ConnectedLink({ entry, source }: { entry: CatalogEntry; source: MCPSour
         href={`/admin/mcp-sources/${encodeURIComponent(entry.connected_source_id ?? '')}`}
         aria-label={`${entry.name} is ${label.toLowerCase()}, open it`}
       >
-        <StatusDot status={status ? status.dot : 'success'} />
-        {label}
+        <span style={STATUS_INK[status ? status.dot : 'success']}>{label}</span>
       </a>
     </Button>
   )

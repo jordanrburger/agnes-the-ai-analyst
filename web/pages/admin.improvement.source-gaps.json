@@ -1,0 +1,20 @@
+{
+  "path": "/admin/improvement/source-gaps",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Source gaps",
+    "chrome": "admin",
+    "guard": "corporate_memory_v2",
+    "admin": true,
+    "section_tabs": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Postgres-only page behind corporate_memory_v2.enabled: the proposals, items and open questions live in Postgres-only tables, so on this DuckDB-backed gate server the guard redirects home. Covered by its route test under web/src/routes/admin/improvement/."
+  }
+}

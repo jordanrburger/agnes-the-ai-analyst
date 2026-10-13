@@ -17,6 +17,7 @@ from cli.config import (
     save_config,
     save_token,
 )
+from cli.lib.loopback import DEFAULT_LOGIN_TIMEOUT, MAX_LOGIN_TIMEOUT, MIN_LOGIN_TIMEOUT
 from cli.server_moved import is_redirect, moved_server_message
 
 auth_app = typer.Typer(help="Authentication commands")
@@ -196,7 +197,13 @@ def exchange_cli_auth_code(code: str, *, server_url: str, token_name: str) -> di
     return data
 
 
-def browser_login(server_url: str, *, no_browser: bool = False, token_name: str | None = None) -> dict:
+def browser_login(
+    server_url: str,
+    *,
+    no_browser: bool = False,
+    token_name: str | None = None,
+    login_timeout: float = DEFAULT_LOGIN_TIMEOUT,
+) -> dict:
     """Capture a browser-loopback code and exchange it for a PAT.
 
     The interactive half of ``agnes auth login``'s default (non-``--password``)
@@ -223,7 +230,7 @@ def browser_login(server_url: str, *, no_browser: bool = False, token_name: str 
         typer.echo("Sign in and approve the request — waiting for it to complete.")
 
     try:
-        code = capture_code_via_browser(server_url, open_browser=not no_browser)
+        code = capture_code_via_browser(server_url, open_browser=not no_browser, timeout=login_timeout)
     except TimeoutError as e:
         typer.echo(f"Login timed out: {e}", err=True)
         _manual_token_hint()
@@ -266,6 +273,13 @@ def login(
         "--no-browser",
         help="Print the sign-in URL instead of auto-opening a browser (headless hosts).",
     ),
+    login_timeout: int = typer.Option(
+        DEFAULT_LOGIN_TIMEOUT,
+        "--login-timeout",
+        min=MIN_LOGIN_TIMEOUT,
+        max=MAX_LOGIN_TIMEOUT,
+        help="Seconds to wait for the browser sign-in to finish (30 to 3600).",
+    ),
 ):
     """Sign in via your browser and store a personal access token.
 
@@ -294,7 +308,7 @@ def login(
         _persist_server(server, server_url)
         return
 
-    data = browser_login(server_url, no_browser=no_browser)
+    data = browser_login(server_url, no_browser=no_browser, login_timeout=login_timeout)
     _persist_server(server, server_url)
     expires = data.get("expires_at") or "never"
     typer.echo(f"Logged in as {data['email']} (token valid until {expires}).")
@@ -364,6 +378,45 @@ def _revoke_server_token(token: str | None = None) -> bool:
     return resp.status_code == 204
 
 
+def _drop_telemetry_token(cli_token: str | None) -> str:
+    from cli.lib import telemetry_token
+
+    record = telemetry_token.load()
+    if record is None:
+        return "none"
+    stored = str(record.get("server") or "").rstrip("/")
+    if stored != (resolve_server_url() or "").rstrip("/"):
+        typer.echo(
+            f"The stored telemetry token belongs to {stored or 'another server'}, so it was not revoked and "
+            f"stays valid there. Sign in to {stored or 'that server'} and run `agnes telemetry disable` "
+            "to revoke it.",
+            err=True,
+        )
+        return "kept_other_server"
+    revoked = False
+    if cli_token:
+        try:
+            from cli.client import api_delete
+
+            resp = api_delete(
+                f"/auth/tokens/{record['token_id']}",
+                timeout=BEST_EFFORT_TIMEOUT,
+                headers={"Authorization": f"Bearer {cli_token}"},
+            )
+            revoked = resp.status_code in (200, 204, 404)
+        except Exception:
+            revoked = False
+    if revoked:
+        telemetry_token.clear()
+        return "revoked"
+    typer.echo(
+        "The telemetry token could not be revoked on the server, so it is still stored and valid. "
+        "Sign in and run `agnes telemetry disable` to revoke it.",
+        err=True,
+    )
+    return "kept_unrevoked"
+
+
 @auth_app.command()
 def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
     """Clear stored token, and best-effort revoke it on the server.
@@ -379,11 +432,17 @@ def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     """
     token = get_token()
     clear_token()
+    telemetry_token_state = _drop_telemetry_token(token)
     revoked = _revoke_server_token(token)
     if as_json:
         import json as _json
 
-        typer.echo(_json.dumps({"signed_out": True, "server_token_revoked": revoked}, indent=2))
+        typer.echo(
+            _json.dumps(
+                {"signed_out": True, "server_token_revoked": revoked, "telemetry_token": telemetry_token_state},
+                indent=2,
+            )
+        )
         return
     typer.echo("Logged out.")
     if revoked:
@@ -651,6 +710,7 @@ def _auth_status_payload() -> dict:
             "account_id": None,
             "instance_id": None,
             "expires_at": None,
+            "verified": None,
         }
 
     expires_at = decode_expiry(token)
@@ -666,6 +726,7 @@ def _auth_status_payload() -> dict:
             "account_id": None,
             "instance_id": None,
             "expires_at": expires_at_iso,
+            "verified": False,
         }
     except Exception:
         # Unreachable (timeout, DNS failure, connection refused) or some
@@ -677,6 +738,7 @@ def _auth_status_payload() -> dict:
             "account_id": None,
             "instance_id": None,
             "expires_at": expires_at_iso,
+            "verified": None,
         }
 
     return {
@@ -686,6 +748,7 @@ def _auth_status_payload() -> dict:
         "instance_id": (body.get("instance") or {}).get("id"),
         "expires_at": expires_at_iso,
         "conversations": body.get("conversations"),
+        "verified": True,
     }
 
 
@@ -708,7 +771,10 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
     if not payload["signed_in"]:
         typer.echo("Signed in: no   (run: agnes auth login)")
         return
-    typer.echo(f"Signed in : yes ({payload['credential'] or 'unknown'})")
+    if payload.get("verified") is None:
+        typer.echo("Signed in : yes (stored token, not verified: the server could not be reached)")
+    else:
+        typer.echo(f"Signed in : yes ({payload['credential'] or 'unknown'})")
     typer.echo(f"Account   : {payload['account_id'] or 'unknown'}")
     typer.echo(f"Instance  : {payload['instance_id'] or 'unknown'}")
     typer.echo(f"Expires   : {payload['expires_at'] or 'never'}")

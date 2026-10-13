@@ -12,13 +12,14 @@ export function GroupFilter({
   value: string
   onChange: (value: string) => void
 }) {
+  const items = [
+    { value: ALL_GROUPS, label: 'All groups' },
+    ...groups.map((g) => ({ value: g.id, label: g.name })),
+  ]
   return (
     <Select
-      aria-label="Filter by group"
-      items={[
-        { value: ALL_GROUPS, label: 'All groups' },
-        ...groups.map((g) => ({ value: g.id, label: g.name })),
-      ]}
+      aria-label={`Filter by group ${items.find((item) => item.value === value)?.label ?? ''}`}
+      items={items}
       value={value}
       onValueChange={onChange}
     />

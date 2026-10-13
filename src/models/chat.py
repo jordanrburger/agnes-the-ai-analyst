@@ -24,8 +24,6 @@ Postgres schema carries here, because PG has no such limitations:
     uniqueness that ``ChatRepository.get_slack_dm_session`` /
     ``get_slack_thread_session`` enforce in application code on DuckDB:
       * one DM session per ``slack_channel_id`` WHERE ``surface='slack_dm'``
-      * one thread session per ``(slack_channel_id, slack_thread_ts)``
-        WHERE ``surface='slack_thread'``
 
   - ``last_message_at`` / ``message_count`` can be UPDATEd directly on PG
     (the DuckDB 1.5.3 FK+index false-violation bug does not apply), so the
@@ -130,6 +128,7 @@ class ChatSession(Base):
             "uq_chat_sessions_slack_thread",
             "slack_channel_id",
             "slack_thread_ts",
+            "user_email",
             unique=True,
             postgresql_where=text("surface = 'slack_thread'"),
         ),

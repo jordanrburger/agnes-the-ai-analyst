@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react'
 import { applyFacets, appliedCount, type Facet, type FacetSelection } from './facets'
+import { matchesAllTerms } from './quickFilter'
 
 export interface SharedSection<T> {
   id: string
@@ -10,7 +11,7 @@ export interface SharedSection<T> {
   isError?: boolean
   toFlat?: (row: T) => unknown
   facets: Facet<T>[]
-  matches: (row: T, term: string) => boolean
+  searchText: (row: T) => string | string[]
 }
 
 export function sharedSection<T>(section: SharedSection<T>): SharedSection<unknown> {
@@ -28,7 +29,8 @@ export function filterSection(state: SharedState, section: SharedSection<unknown
   const term = state.term.trim()
   const own = new Set(section.facets.map((f) => f.key))
   const selection = Object.fromEntries(Object.entries(state.selection).filter(([k]) => own.has(k)))
-  const searched = term !== '' ? all.filter((r) => section.matches(r, term)) : all
+  const searched =
+    term !== '' ? all.filter((r) => matchesAllTerms(section.searchText(r), term)) : all
   const rows = applyFacets(searched, section.facets, selection)
   return { rows, narrowed: term !== '' || appliedCount(selection) > 0 }
 }

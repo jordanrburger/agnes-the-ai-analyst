@@ -76,6 +76,16 @@ export { FactList, type Fact, type FactListProps } from './FactList'
 export { FitGuide, type FitGuideProps } from './FitGuide'
 export { FactStrip, type FactStripProps, type StripFact } from './FactStrip'
 export {
+  Chart,
+  ChartTile,
+  KpiTiles,
+  type ChartKind,
+  type ChartProps,
+  type ChartTileProps,
+  type KpiTile,
+  type KpiTilesProps,
+} from './KpiCharts'
+export {
   IndexBody,
   type ActionsColumn,
   type Column,
@@ -95,10 +105,12 @@ export {
   type SharedToolbar,
   type IndexPageSingle,
   type IndexSearch,
+  type IndexSearchLocal,
+  type IndexSearchServer,
   type QueryLike,
 } from './IndexPage'
 export { IndexCardLink, type IndexCardLinkProps } from './IndexCardLink'
-export { IndexSection, type IndexSectionProps, type ServerSearch } from './IndexSection'
+export { IndexSection, type IndexSectionProps } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
 export { KindTile, type KindTileProps } from './KindTile'
 export { ListSearch, LongList, type ListSearchProps, type LongListProps } from './LongList'
@@ -114,11 +126,18 @@ export {
   type PageHeaderProps,
   type PageHeaderStatus,
 } from './PageHeader'
-export { PanelSteps, type PanelStepsProps } from './PanelSteps'
+export {
+  PanelSteps,
+  PanelStepsIndicator,
+  type PanelStep,
+  type PanelStepsIndicatorProps,
+  type PanelStepsProps,
+} from './PanelSteps'
 export { chatHref, PromptList, type PromptListProps } from './PromptList'
 export { ReadMore, type ReadMoreProps } from './ReadMore'
 export { RelatedList, type RelatedItem, type RelatedListProps } from './RelatedList'
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'
+export { QUICK_FILTER_THRESHOLD, foldText, matchesAllTerms } from './quickFilter'
 export { RowActions, type RowAction, type RowActionsProps } from './RowActions'
 export { SectionTabs, type SectionTab } from './SectionTabs'
 export { SidePanel, type SidePanelProps } from './SidePanel'
@@ -130,6 +149,8 @@ export {
   type SideNavProps,
 } from './SideNavPage'
 export { StateView, type StateViewProps, type ViewState } from './StateView'
+export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRange'
+export { TitleCell, type TitleCellProps } from './TitleCell'
 export { useNarrow } from './useNarrow'
 export { sharedSection, type SharedSection } from './sharedToolbar'
 export {

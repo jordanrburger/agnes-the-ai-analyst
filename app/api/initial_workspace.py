@@ -105,6 +105,24 @@ class AdminInitialWorkspaceResponse(BaseModel):
     file_count: int = 0
 
 
+class RenderDryRun(BaseModel):
+    ok: bool
+    scaffolding_source: str
+    connectors_found: int
+    connectors: list[str]
+    warnings: list[str]
+    errors: list[str]
+
+
+class AdminInitialWorkspaceSyncResponse(BaseModel):
+    action: str
+    commit_sha: Optional[str] = None
+    file_count: int
+    path: str
+    synced_at: str
+    render_dry_run: RenderDryRun
+
+
 class AnalystInitialWorkspaceResponse(BaseModel):
     """PAT-authed analyst view; what ``agnes init`` consumes."""
 
@@ -455,7 +473,7 @@ async def admin_delete(
     return Response(status_code=204)
 
 
-@router.post("/api/admin/initial-workspace/sync")
+@router.post("/api/admin/initial-workspace/sync", response_model=AdminInitialWorkspaceSyncResponse)
 async def admin_sync(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

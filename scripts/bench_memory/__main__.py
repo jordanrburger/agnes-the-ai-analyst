@@ -54,6 +54,11 @@ def main() -> None:
 
         corpus_main(sys.argv[2:])
         return
+    if sys.argv[1:2] == ["cbb"]:
+        from scripts.bench_memory.cbb_run import main as cbb_main
+
+        cbb_main(sys.argv[2:])
+        return
     args = _parser().parse_args()
     from dotenv import load_dotenv
 

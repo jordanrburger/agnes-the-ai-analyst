@@ -16,10 +16,10 @@ import {
   matchCounts,
   catalogHrefFromUrl,
   metricCatalogHref,
-  metricMatches,
+  metricSearchText,
   metricName,
-  modelMatches,
-  termMatches,
+  modelSearchText,
+  termSearchText,
 } from '../../features/semantic-layer/filter'
 import {
   LayerSortControl,
@@ -43,8 +43,14 @@ import {
 } from '../../features/semantic-layer/types'
 import { chatSessionId } from '../../features/semantic-model-overview/links'
 
+function legacyTab(raw: Record<string, unknown>): LayerTab | undefined {
+  const glossary = typeof window !== 'undefined' && window.location.hash === '#glossary'
+  if (String(raw.legacy) === '1') return glossary ? 'all_glossary' : 'all_metrics'
+  return glossary && raw.tab == null ? 'all_glossary' : undefined
+}
+
 function validateSearch(raw: Record<string, unknown>): LayerSearch {
-  const tab = LAYER_TABS.find((t) => t === raw.tab)
+  const tab = LAYER_TABS.find((t) => t === raw.tab) ?? legacyTab(raw)
   const sort = LAYER_SORTS.find((s) => s === raw.sort)
   const q = raw.q == null ? '' : String(raw.q)
   const source_ref = raw.source_ref == null ? '' : String(raw.source_ref)
@@ -95,7 +101,11 @@ function SemanticLayerRoute() {
   )
 
   const setSearch = (patch: Partial<LayerSearch>, replace = false) =>
-    void navigate({ search: (prev) => validateSearch({ ...prev, ...patch }), replace })
+    void navigate({
+      resetScroll: false,
+      search: (prev) => validateSearch({ ...prev, ...patch }),
+      replace,
+    })
 
   const openTab = (next: LayerTab) => {
     if (next === 'all_metrics' && governance)
@@ -122,12 +132,12 @@ function SemanticLayerRoute() {
     error: list.error,
   })
   const failed = list.error ? `Failed to load: ${list.error.message}` : undefined
-  const searchProps = <T,>(matches: (row: T, term: string) => boolean) => ({
+  const searchProps = <T,>(searchText: (row: T) => string[]) => ({
     label: 'Search definitions',
     placeholder: 'Search definitions…',
     value: q,
     onChange: (value: string) => setSearch({ q: value.trim() ? value : undefined }, true),
-    matches,
+    searchText,
   })
   const nothingFound = (
     <NothingFound
@@ -155,7 +165,7 @@ function SemanticLayerRoute() {
       <IndexSection
         title={TAB_LABELS.models}
         query={query(lists?.models)}
-        search={searchProps(modelMatches)}
+        search={searchProps(modelSearchText)}
         facets={
           lists && lists.modelFacets.length > 0
             ? { label: 'Filter', list: lists.modelFacets, selection, onChange: setSelection }
@@ -183,7 +193,7 @@ function SemanticLayerRoute() {
       <IndexSection
         title={TAB_LABELS.all_metrics}
         query={query(lists?.metrics)}
-        search={searchProps(metricMatches)}
+        search={searchProps(metricSearchText)}
         facets={
           lists && lists.metricFacets.length > 0
             ? { label: 'Filter', list: lists.metricFacets, selection, onChange: setSelection }
@@ -207,7 +217,7 @@ function SemanticLayerRoute() {
         title={TAB_LABELS.all_glossary}
         meta={data?.glossary_count_label}
         query={query(lists?.glossary)}
-        search={searchProps(termMatches)}
+        search={searchProps(termSearchText)}
         facets={
           lists && lists.termFacets.length > 0
             ? { label: 'Filter', list: lists.termFacets, selection, onChange: setSelection }
@@ -242,15 +252,22 @@ function SemanticLayerRoute() {
           : undefined
       }
       tabs={
-        <FilterTabs
-          label="Definitions"
-          tabs={LAYER_TABS.map((t) => ({ value: t, label: TAB_LABELS[t], count: counts?.[t] }))}
-          value={tab}
-          onChange={(value) => {
-            const next = LAYER_TABS.find((t) => t === value)
-            if (next) openTab(next)
-          }}
-        />
+        <>
+          <FilterTabs
+            label="Definitions"
+            tabs={LAYER_TABS.map((t) => ({ value: t, label: TAB_LABELS[t], count: counts?.[t] }))}
+            value={tab}
+            onChange={(value) => {
+              const next = LAYER_TABS.find((t) => t === value)
+              if (next) openTab(next)
+            }}
+          />
+          {governance && (
+            <p style={{ margin: '8px 0 0', fontSize: 13 }}>
+              <a href="/certified-queries">Certified queries &rarr;</a>
+            </p>
+          )}
+        </>
       }
       notice={
         data?.source_filter ? (

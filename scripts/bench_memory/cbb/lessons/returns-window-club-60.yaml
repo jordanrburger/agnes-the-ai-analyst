@@ -24,3 +24,14 @@ questions:
     metrics: []
     expected_source:
       memory_item_for: returns-window-club-60
+- asker: ada@outfitters.example
+  asked_at: '2026-03-29'
+  question: What is the return window for club members?
+  expect:
+    must_contain:
+    - '60'
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: returns-window-club-60

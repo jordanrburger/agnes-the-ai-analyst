@@ -16,7 +16,7 @@ import {
   audienceName,
   groupRequests,
   isStale,
-  matchesRequest,
+  requestSearchText,
   peopleCount,
   sortRequests,
   summaryText,
@@ -166,7 +166,7 @@ export function RequestList({
         placeholder: 'Search agent, owner, group…',
         value: term,
         onChange: setTerm,
-        matches: matchesRequest,
+        searchText: requestSearchText,
       }}
       facets={{ label: 'Filter requests', list: facets, selection, onChange: setSelection }}
       toolbarExtra={<RequestDisplay prefs={display} onChange={setDisplay} />}

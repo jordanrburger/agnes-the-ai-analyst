@@ -1,0 +1,61 @@
+{
+  "issue": 2771,
+  "rules_version": "v2 (1bc2c6bcf0)",
+  "title": "Let users choose the model tier (Fast / Ultra / Default) in the kai-agent chat",
+  "body": "## What we want\n\nKai (the kai-agent engine) now lets a user pick a **model tier per new chat** — Fast / Ultra / Default — behind the project feature flag `agent-chat-model-tiers` (announcement: [redacted]). We want the same choice in the Agnes web chat, which runs on the embedded kai-agent engine (`chat.provider: kai-agent`).\n\nRoughly:\n\n- A user picks a tier when starting a new chat (a badge like Kai's), Default stays the default and nothing changes for instances that do not opt in.\n- We want to offer the **newest models** (Opus 5.5 / Sonnet 5 class, whatever the engine catalog carries), not only what Kai ships today.\n- On a Vertex-backed instance (`chat.llm.provider: vertex`) we may only offer models whose **EULA is accepted / enabled in Model Garden** for that instance's GCP project — otherwise the turn fails at Vertex after the pin is already permanent. The offered set must therefore be filtered per instance, not hard-coded.\n- An admin controls which tiers an instance offers; cost accounting keeps working.\n\n**This issue is deliberately not a spec.** @tomasfejfar, please think it through, propose the design (Agnes side + what we need from the engine), and push back on anything below that does not hold. The findings are a starting point.\n\n## What the code says today (2026-09-23)\n\n**Engine (`keboola/ui` → `apps/kai-agent`)**\n\n- The client sends `model` in the first `POST /api/chat` — a public alias (`fast` / `ultra`) or a catalog id. It is pinned on the chat at the first message and immutable afterwards; omitted means Default = the engine's `LLM_MODEL_NAME` (`src/routes/chat.ts`, `PostChatBodySchema.model`).\n- The catalog is compile-time: `claude-opus-4-8` → Ultra (multiregion Vertex endpoint), `gemini-3.5-flash-lite` → Fast (Vertex `global`). Effort is bound to the tier, no client control (`src/lib/model-catalog.ts`). New models require a catalog change in the engine — the Slack thread says Opus 5.5 is planned for the release after Fast stabilises.\n- The gate is `Principal.modelTiersEnabled`. The Keboola host derives it from the project feature; **the JWT host Agnes uses (`HOST_MODULE=jwt`) hard-codes `modelTiersEnabled: false`** with a comment that no claim carries it yet (`src/hosts/jwt/index.ts`). Any `model` Agnes sends today is refused with \"Model tiers are not enabled for this project\" (`src/services/chat-handler.ts`). → We need an engine change: a JWT claim (e.g. `model_tiers_enabled`) in `claimsSchema`, propagated to the principal. Agnes would mint it in `mint_engine_session_token` (`app/api/kai.py`).\n- Chat read payloads expose the tier **display name**, never the raw model id — the Agnes badge can render straight from the engine response.\n\n**Agnes**\n\n- `KaiEngineProvider` sends only chat id, message parts and `supportsApprovalRequestedEvent` — no `model` (`app/chat/kai_engine_provider.py`, `_turn`).\n- Our fleet runs the engine with `CLOUD_LLM_PROVIDER=anthropic` in front of the Agnes broker (`infra/modules/customer-instance/variables.tf`, `kai_agent_env`). In that mode the engine itself refuses the Gemini Fast tier (\"Fast is not configured on this stack\"), and the Agnes broker only accepts the `publishers/anthropic` path on Vertex (`app/api/broker_vertex.py`). Gemini is out of scope for a first version unless we decide otherwise.\n- The broker enforces a model policy **only** for sessions bound to an agent profile with a pinned model (`app/api/broker.py`, `_agent_policy_for_row`; `app/api/broker_agent_policy.py::check_model_value`). A plain user session passes whatever model the engine requests. A UI-only allowlist would be decoration — the broker needs to enforce it.\n- We already have a Vertex probe that runs a 1-token completion for one hard-coded model (`app/chat/readiness.py::_test_vertex_sync`). Generalised to any model id it can serve as the EULA / Model Garden gate: probe each offered tier at startup and on admin config save, drop what fails, surface it in `/admin` readiness.\n- Opus 4.8 / Opus 5 / Sonnet 5 have no single-region Vertex endpoint (only `global` / `us` / `eu`); an instance with a single-region `chat.llm.vertex.region` cannot serve them. Check what `vertex_api_base` / `broker_vertex` do with `us` / `eu`.\n- Pricing (`src/llm_pricing.py`) already knows Opus 4.8, Opus 5, Sonnet 5, Fable 5, Haiku 4.5; no Gemini rows (an unknown model is priced at the most expensive tier, which would defeat the point of a cheap tier if Gemini is ever added).\n\n## Open questions for the design\n\n1. Do we mirror Kai's fixed tiers (aliases `fast` / `ultra`) or let the admin map our own labels → model ids? The engine resolves aliases server-side and only accepts catalog members, so anything beyond its catalog needs an engine change either way.\n2. Where does the allowlist live (`instance.yaml` under `chat.*`, `/admin/server-config`, both?) and how does the broker tie the engine's actual model request back to the session's chosen tier?\n3. Interaction with agent profiles: an agent-bound session already has a pinned model + `agent_api_utility_models`; should the picker be hidden there, or intersect?\n4. Should the Vertex probe be the only EULA gate, or do we also want an explicit admin allowlist so a newly enabled model does not appear unreviewed?\n5. Engine change shape: a boolean claim vs. a list of allowed tiers in the JWT (would let Agnes narrow per instance/user without a second gate in the broker). Who owns that PR in `keboola/ui` and how do we coordinate the release with the Opus 5.5 catalog bump?\n6. Gemini on Vertex-backed Agnes: explicitly out of scope, or do we want the broker to grow a `publishers/google` path + pricing rows?\n\n## Likely surfaces (for the sync-map, once designed)\n\n`app/chat/kai_engine_provider.py`, `app/api/kai.py` (JWT claim), `app/chat/config.py` + `config/instance.yaml.example`, `app/api/broker.py` / `broker_agent_policy.py` (allowlist enforcement), `app/chat/readiness.py` (per-model probe), chat session storage (PG-only, Alembic), `app/web/templates/chat.html` + `app/web/static/js/chat.js` (badge), `docs/cloud-chat.md`, a `changelog.d/` fragment. Plus one small PR in `keboola/ui` for the JWT claim.",
+  "kind": "feature",
+  "inherits": null,
+  "issue_type": "Feature",
+  "labels": [],
+  "state": "open",
+  "has_parent": false,
+  "parent": null,
+  "sub_issue_count": 0,
+  "assignees": [
+    "tomasfejfar"
+  ],
+  "priority": null,
+  "effort": null,
+  "missing_sections": [
+    "Why",
+    "Acceptance criteria",
+    "Out of scope",
+    "Open questions",
+    "Related"
+  ],
+  "expected": {
+    "C1-title-format": "fail",
+    "C2-title-outcome": "pass",
+    "C3-type": "pass",
+    "C4-area": "fail",
+    "C5-priority": "fail",
+    "C6-effort": "fail",
+    "C7-readiness": "fail",
+    "C8-header-line": "fail",
+    "C9-related": "fail",
+    "C10-no-duplicate": "pass",
+    "C11-no-sensitive-data": "pass",
+    "C12-labels-allowlist": "pass",
+    "C13-agent-footer": "n/a",
+    "F1-why": "fail",
+    "F2-ears": "fail",
+    "F3-no-solution-lockin": "pass",
+    "F4-feature-label": "n/a"
+  },
+  "reasons": {
+    "C1-title-format": "Title does not match '<Area>: <outcome>' (no capitalised area prefix before ': ').",
+    "C2-title-outcome": "Names the capability users get (choose the model tier in chat).",
+    "C4-area": "No area:* label.",
+    "C5-priority": "Priority field is not set.",
+    "C6-effort": "Effort field is not set.",
+    "C7-readiness": "No ready:r0..r3 label.",
+    "C8-header-line": "Body does not start with '**Where:** ...  **In short:** ...'.",
+    "C9-related": "No '## Related' section.",
+    "C10-no-duplicate": "Searched 'model tier'; no other open issue on chat model choice.",
+    "C11-no-sensitive-data": "Internal Slack link is [redacted] in this copy (no verdict impact); No credentials, client names or personal data.",
+    "F1-why": "No Why section; names the user and the parity goal with Kai, but no evidence of need (report, metric or client ask).",
+    "F2-ears": "No acceptance criteria in EARS form.",
+    "F3-no-solution-lockin": "Explicitly not a spec; design choices are listed as open questions for the assignee.",
+    "F4-feature-label": "Not part of an active feature in features.yml."
+  }
+}

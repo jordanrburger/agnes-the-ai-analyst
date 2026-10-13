@@ -219,6 +219,39 @@ export default defineConfig([
     },
   },
   {
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/patterns/toast.tsx', 'src/test-setup.ts'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@keboola/design',
+              importNames: ['toast', 'Toaster', 'useNotification'],
+              message:
+                'Toasts go through `toast` from web/src/patterns/toast; the one Toaster is mounted by the shell (#3333).',
+            },
+            {
+              name: 'sonner',
+              message:
+                'Toasts go through `toast` from web/src/patterns/toast; the one Toaster is mounted by the shell (#3333).',
+            },
+          ],
+        },
+      ],
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'window',
+          property: 'appToast',
+          message:
+            'window.appToast is the Jinja pages’ toast; React code uses `toast` from web/src/patterns/toast (#3333).',
+        },
+      ],
+    },
+  },
+  {
     files: ['src/routes/**/*.tsx'],
     rules: {
       'no-restricted-imports': [
@@ -243,6 +276,10 @@ export default defineConfig([
       'agnes/no-low-contrast-badge': 'error',
       'agnes/button-variant': 'error',
     },
+  },
+  {
+    files: ['src/patterns/ProseView.tsx'],
+    rules: { 'no-restricted-syntax': 'off' },
   },
   {
     files: ['src/routes/**/*.tsx', 'src/features/**/*.tsx'],

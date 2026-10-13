@@ -670,7 +670,7 @@
            ],
        ) }}
    ───────────────────────────────────────────────────────────────────── #}
-{% macro dropdown(id, options=[], selected=None, target=None, aria_label=None, klass='', attrs='') -%}
+{% macro dropdown(id, options=[], selected=None, target=None, aria_label=None, klass='', attrs='', search=None) -%}
   {%- set selected_opt = (options | selectattr('value', 'equalto', selected) | first) if selected is not none else None -%}
   {#- `current` is what's ACTUALLY shown as chosen — the button label already
      falls back to the first option when `selected` is absent/unmatched, so
@@ -682,6 +682,7 @@
   {%- if klass %}{%- set _ = classes.append(klass) -%}{%- endif -%}
 <div class="{{ classes | join(' ') }}"
      {%- if target %} data-ds-dropdown-target="{{ target }}"{% endif -%}
+     {%- if search %} data-ds-dropdown-search="{{ search }}"{% endif -%}
      {%- if attrs %} {{ attrs | safe }}{% endif %}>
     <button type="button" class="ds-dropdown-btn" id="{{ id }}-btn"
             aria-haspopup="menu" aria-expanded="false" aria-controls="{{ id }}-menu"

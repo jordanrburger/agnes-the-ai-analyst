@@ -382,16 +382,25 @@ class ChatSessionPgRepository:
             )
         return _row_to_session(row) if row else None
 
-    def get_slack_thread_session(self, slack_channel_id: str, slack_thread_ts: str) -> Optional[ChatSession]:
+    def get_slack_thread_session(
+        self, slack_channel_id: str, slack_thread_ts: str, user_email: Optional[str] = None
+    ) -> Optional[ChatSession]:
+        params: dict[str, Any] = {"cid": slack_channel_id, "ts": slack_thread_ts}
+        user_clause = ""
+        if user_email is not None:
+            user_clause = "AND user_email = :email "
+            params["email"] = user_email
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
                     sa.text(
                         "SELECT * FROM chat_sessions "
                         "WHERE surface = 'slack_thread' AND slack_channel_id = :cid "
-                        "AND slack_thread_ts = :ts AND archived = FALSE"
+                        "AND slack_thread_ts = :ts AND archived = FALSE "
+                        + user_clause
+                        + "ORDER BY started_at, id LIMIT 1"
                     ),
-                    {"cid": slack_channel_id, "ts": slack_thread_ts},
+                    params,
                 )
                 .mappings()
                 .first()

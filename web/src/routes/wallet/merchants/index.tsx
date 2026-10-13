@@ -21,7 +21,11 @@ function WalletMerchantsRoute() {
   const client = useMemo(() => merchantsApi(api), [api])
   const shell = useWalletShell('merchants')
   const onSearch = (next: MerchantSearch) =>
-    void navigate({ search: validateMerchantSearch({ ...next }), replace: true })
+    void navigate({
+      resetScroll: false,
+      search: validateMerchantSearch({ ...next }),
+      replace: true,
+    })
 
   return (
     <IndexPage
@@ -36,8 +40,6 @@ function WalletMerchantsRoute() {
           onSearch={onSearch}
         />
       }
-    >
-      {shell.toasts}
-    </IndexPage>
+    ></IndexPage>
   )
 }

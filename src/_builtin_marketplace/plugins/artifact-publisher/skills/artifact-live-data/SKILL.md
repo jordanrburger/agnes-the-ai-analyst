@@ -27,12 +27,25 @@ a warehouse query per refresh and only runs catalog SQL.
 | Use for | a dashboard everyone sees the same numbers on | "your own numbers" — each rep sees their region |
 | Anonymous public-link readers | only if the author opts in to publishing the stored snapshot (below) | never |
 
+**Recommended: `viewer`.** Use it by default, and for every decision report:
+it runs as the reader, so each person sees the numbers their own access
+allows and nobody is shown data beyond it. Choose `shared` only when the user
+explicitly names a service account whose artifact audience covers everyone the
+report is shared with; never pick one yourself and never run a report under
+the owner's identity. The mode starts as `none` — a report published with
+queries shows nothing until you set `viewer` (or `shared`) with
+`artifact_data_settings`.
+
 **`shared`** needs a service account an admin has created and given an
 artifact audience (the groups it may serve). Ask the user which account to
 use; an admin can check one's coverage with `admin_artifacts_audience`.
 The artifact cannot be shared wider than that audience: a setting or
 sharing change that would exceed it is refused with `409
 audience_exceeded`, never silently narrowed.
+The account must also be able to read every table the queries use: switching
+to `shared`, or publishing a version of a `shared` artifact whose queries read
+a table the account cannot, is refused with `409 identity_cannot_read` naming
+the tables.
 
 **`viewer`** hands each reader's own rows to the document's script, so it
 is gated twice:
@@ -125,6 +138,14 @@ Checked when you publish and again at every refresh:
 2. `artifact_data_settings(id, data_mode="shared", data_identity_user_id="<service account id>",
    refresh_min_interval_s=3600)` — or `data_mode="viewer"`.
    CLI: `agnes artifact data-settings ID --mode shared --identity SA_ID --cadence 3600`.
+
+In `viewer` mode nothing runs until a reader opens the report: the helper
+asks for each query, and a query that has not run for that reader yet runs
+then. Until the version's security check finishes the data is held, and the
+page loads it by itself once the hold lifts. In `shared` mode the first run
+is queued automatically when queries and settings are valid. A new version
+whose queries are unchanged keeps its numbers; changed queries run again on
+the next read (viewer) or are queued on publish (shared).
 
 **Remote (warehouse) tables** — creation always validates with remote
 access off, so a remote query in `artifact_create` is refused:

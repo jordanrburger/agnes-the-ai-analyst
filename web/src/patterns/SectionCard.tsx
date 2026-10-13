@@ -29,8 +29,8 @@ export function SectionCard({
   const heading = collapsible ? (
     <Card.Title>
       <Collapsible.Trigger className="pattern-section__toggle">
-        <ChevronRight className="pattern-section__chevron" aria-hidden />
         {title}
+        <ChevronRight className="pattern-section__chevron" aria-hidden />
       </Collapsible.Trigger>
     </Card.Title>
   ) : (

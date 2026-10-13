@@ -85,8 +85,8 @@ your next message.
 If the agent asks you a question, Preview shows it as a card: pick an option
 or type your own answer and choose **Answer**, or choose **Skip**, and the
 agent carries on from there. A tool the agent may only run with your
-permission shows an approval card instead, with **Allow once**, **Allow for
-this session** and **Deny**. If your answer cannot be delivered because too
+permission shows an approval card instead, asking a question with buttons
+named for what happens, such as **Share** / **Don't share**. If your answer cannot be delivered because too
 many of your conversations are open, the card stays, says so, and keeps what
 you picked, so you can close a conversation and answer again.
 
@@ -148,7 +148,8 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
 
 **When a schedule needs you.** Every schedule across your agents is on the
 **Schedules** tab of [Agents](/agents/schedules), with its next run and how
-the last one went. A run that failed, asked a question or had a tool call
+the last one went. A run whose time passed without it starting reads **Late**
+with the time it was due; **Due now** means it is about to start. A run that failed, asked a question or had a tool call
 refused while nobody was watching adds to the count beside
 [Agents](/agents), and the tab's **N schedules need you** card lists each schedule once
 with one next step:
@@ -254,10 +255,12 @@ save, and the line next to **Save** says what saving will do.
   current version of the agent, so a change you save applies to them
   immediately.
 
-In chat, through the agent API and when another agent delegates to it,
-colleagues use the agent with their own access, never yours. (A Slack channel
-bound to the agent and a scheduled run still run as you, so everyone in that
-channel gets answers from your access.) For each person
+In chat, in a Slack channel bound to the agent, through the agent API and
+when another agent delegates to it, colleagues use the agent with their own
+access, never yours. In a bound Slack channel, each person who mentions the
+agent gets their own conversation with it, and its reply is posted in the
+thread for everyone in the channel to read. A scheduled run is the only way
+the agent runs as you, and only you can schedule or start one. For each person
 it reaches only what you attached **and** that person can see themselves: a
 colleague who cannot open a table you attached gets no answers from it through
 your agent, and one who can open it, through a data package or a collection
@@ -292,14 +295,17 @@ person signs in with their own login offers three choices under
 Whoever runs an agent, its owner included, is warned about the passthrough
 tools that are missing or limited for them, with the reason. The warning is
 labelled **Passthrough tools, checked at run start**: it is one snapshot taken
-when the run starts and then reused everywhere — the banner at the top of a new
+when the run starts and then reused everywhere — the note at the top of a new
 chat, the agent's card and the connection rows on [Agents](/agents),
 `agnes agent show <id>`, the result of `agnes agent ask` (printed before the
 answer), a scheduled or triggered run's result, and the agent's own
 instructions, so it says so in its first reply instead of promising a step it
 cannot take. It is not refreshed during the run and it does not cover built-in
-tools. A tool or connection your groups may not see at all is counted, not
-named. If the check itself fails, every one of those places says so; that is
+tools. In the chat it appears as one quiet line above the conversation (for
+example "2 connections not connected - some tools are unavailable", with a
+link to connect them); hover it for the details, or dismiss it with the x and
+it stays away for that conversation. A tool or connection your groups may not see at all
+is counted, not named. If the check itself fails, every one of those places says so; that is
 never the same as "everything is available".
 
 On an unattended run (the API, a schedule or a trigger) nobody can approve a
@@ -355,8 +361,11 @@ carrying it into every future run.
   Postgres-backed instance; without one, colleagues get none of the notebook.
 - A note from before this rule counts as written by whoever had the
   conversation it came from, and a note with no conversation counts as yours.
-- A Slack channel bound to the agent and a scheduled run run as you, so they
-  use the whole notebook.
+- A scheduled run runs as you, so it uses the whole notebook.
+- In a Slack channel bound to the agent, each person who mentions it gets the
+  same notes as any colleague: the ones their own runs wrote, wherever they
+  ran the agent, plus the ones you shared. Your own mentions use the whole notebook. Replies
+  are posted in the thread, so everyone in the channel reads them.
 - A conversation reads the notebook when it starts, so sharing or unsharing a
   note reaches a colleague's next conversation, not one already running.
 
@@ -601,6 +610,27 @@ from; ask your operator to widen it. If the operator's list contains an entry
 that can never match (an IP address, or a DNS name spelling one), `show` prints
 a warning; the entry is still kept.
 
+## Limiting an agent to specific tools (action policy)
+
+An agent that will run an action on someone's behalf, such as creating one
+task or posting one message, can be limited to exactly the tools it needs and
+to fixed values for arguments like a destination channel. Only the agent's owner
+or an admin sets this:
+
+```bash
+agnes agent action-policy <slug>                                   # show the policy
+agnes agent action-policy <slug> --tool <tool_id> --fixed <tool_id>:channel_id=C123
+agnes agent action-policy <slug> --tool <tool_id> --allowed <tool_id>:team=a,b
+agnes agent action-policy <slug> --clear                           # remove it
+```
+
+Numbers and `true`/`false` keep their type; anything else is text. Argument
+names must be ones the tool publishes. A tool or argument value outside the
+policy is not offered and is refused when the agent tries it. An action runs
+with the account of the person who started it, so that person has to have
+connected the service under My connections first; you are asked to connect or
+reconnect it if not. This needs the Postgres backend.
+
 ## Handing a request to another agent
 
 During a live conversation an agent can pass one sub-request to another agent
@@ -617,3 +647,8 @@ cannot delegate; start a new conversation to delegate.
 - Re-test in Preview after you change instructions or scope.
 - Test a new schedule with **Run now** before you rely on it.
 - If a schedule keeps asking the same question, answer it in the prompt.
+
+
+## Message size
+
+Agent session messages and one-shot response inputs share the chat message limit: 100,000 characters by default. Longer inputs return a validation error (`message_too_long`). Admins can change `chat.max_message_chars` in [Server config](/admin/server-config) without a restart. When requesting structured output, leave room for the schema instructions appended to the input. Upload long documents instead of pasting them into a message.

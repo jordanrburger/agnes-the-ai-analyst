@@ -1,0 +1,167 @@
+import type { UseQueryResult } from '@tanstack/react-query'
+import {
+  AppLink,
+  FactList,
+  FactStrip,
+  IndexBody,
+  StateView,
+  type Column,
+  type DetailHeader,
+  type DetailSection,
+  type OverflowMenuItem,
+} from '../../patterns'
+import type { ImprovementApi } from './api'
+import { ChecksList } from './checks'
+import { EvidenceTable } from './evidence'
+import { formatDay, ITEM_VERIFICATION_LABELS, label, SharedWithCell } from './format'
+import { ITEMS_PATH, proposalPath } from './paths'
+import type { Domain, ItemDetail, Revision, Usage, UsageResponse } from './types'
+
+export function itemHeader(item: ItemDetail, onRetire: () => void): DetailHeader {
+  const menu: OverflowMenuItem[] =
+    item.status === 'active' ? [{ label: 'Retire', danger: true, onSelect: onRetire }] : []
+  return {
+    eyebrow: 'Memory item',
+    title: item.title,
+    back: { href: ITEMS_PATH, label: 'Corporate memory' },
+    status: {
+      label: item.status === 'active' ? 'Active' : 'Retired',
+      color: item.status === 'active' ? 'green-inverse' : 'gray-inverse',
+    },
+    facts: [
+      { label: 'Revision', value: String(item.revision) },
+      { label: 'Verification', value: label(ITEM_VERIFICATION_LABELS, item.verification) },
+      { label: 'Updated', value: formatDay(item.updated_at) },
+    ],
+    menu: menu.length ? menu : undefined,
+  }
+}
+
+const REVISION_COLUMNS: Column<Revision>[] = [
+  { id: 'revision', header: 'Revision', cell: (row) => row.revision },
+  { id: 'statement', header: 'Statement', cell: (row) => row.statement },
+  {
+    id: 'proposal',
+    header: 'Proposal',
+    cell: (row) =>
+      row.proposal_id ? <AppLink href={proposalPath(row.proposal_id)}>Open</AppLink> : '–',
+  },
+  { id: 'by', header: 'By', cell: (row) => row.created_by ?? 'Policy' },
+  { id: 'when', header: 'When', cell: (row) => formatDay(row.created_at) },
+]
+
+const OUTCOMES: Record<string, string> = { true: 'Succeeded', false: 'Did not succeed' }
+
+const USAGE_COLUMNS: Column<Usage>[] = [
+  { id: 'conversation', header: 'Conversation', cell: (row) => `${row.source} · ${row.thread_id}` },
+  {
+    id: 'kind',
+    header: 'How',
+    cell: (row) => (row.kind === 'delivered' ? 'Delivered' : 'Retrieved'),
+  },
+  { id: 'revision', header: 'Revision', cell: (row) => row.revision },
+  {
+    id: 'outcome',
+    header: 'Outcome',
+    cell: (row) =>
+      row.task_succeeded === null ? 'Not analysed' : (OUTCOMES[String(row.task_succeeded)] ?? ''),
+  },
+  { id: 'when', header: 'First seen', cell: (row) => formatDay(row.first_seen_at) },
+]
+
+function usageBody(usage: UseQueryResult<UsageResponse>) {
+  if (usage.isPending) return <StateView state="loading" message="Loading usage" />
+  if (usage.isError) return <StateView state="failed" message="Could not load the usage." />
+  const { totals, usage: rows } = usage.data
+  return (
+    <>
+      <FactStrip
+        label="Usage totals"
+        facts={[
+          { label: 'Conversations', value: totals.conversations },
+          { label: 'Delivered', value: totals.delivered },
+          { label: 'Retrieved', value: totals.retrieved },
+          {
+            label: 'Succeeded',
+            value: `${totals.succeeded} of ${totals.with_facets}`,
+            hint: 'Of the conversations session analysis has looked at',
+          },
+        ]}
+      />
+      <IndexBody
+        columns={USAGE_COLUMNS}
+        rows={rows}
+        rowKey={(row) => `${row.source}/${row.thread_id}/${row.revision}/${row.kind}`}
+        state={rows.length ? 'ready' : 'empty'}
+        messages={{ loading: null, empty: 'No chat conversation has used this item yet.' }}
+      />
+    </>
+  )
+}
+
+export function itemSections(
+  item: ItemDetail,
+  ctx: { client: ImprovementApi; usage: UseQueryResult<UsageResponse> },
+): DetailSection[] {
+  return [
+    {
+      id: 'statement',
+      title: 'Statement',
+      body: <FactList facts={[{ label: 'Statement', value: item.statement }]} />,
+    },
+    {
+      id: 'revisions',
+      title: 'Revisions',
+      body: (
+        <IndexBody
+          columns={REVISION_COLUMNS}
+          rows={item.revisions}
+          rowKey={(row) => String(row.revision)}
+          state={item.revisions.length ? 'ready' : 'empty'}
+          messages={{ loading: null, empty: 'No revisions you can see.' }}
+        />
+      ),
+    },
+    {
+      id: 'evidence',
+      title: 'Evidence',
+      body: <EvidenceTable rows={item.evidence} empty="No evidence you can see." />,
+    },
+    {
+      id: 'checks',
+      title: 'Checks',
+      body: <ChecksList client={ctx.client} params={{ item_id: item.id }} />,
+    },
+    { id: 'usage', title: 'Usage', body: usageBody(ctx.usage) },
+  ]
+}
+
+export function itemAside(item: ItemDetail, domains: Domain[]): DetailSection[] {
+  return [
+    {
+      id: 'facts',
+      title: 'Details',
+      body: (
+        <FactList
+          facts={[
+            {
+              label: 'Shared with',
+              value: (
+                <SharedWithCell
+                  shared={item.shared_with}
+                  domainIds={item.domain_ids}
+                  domains={domains}
+                  retired={item.status !== 'active'}
+                />
+              ),
+            },
+            { label: 'Provenance', value: item.provenance },
+            ...(item.entities.length
+              ? [{ label: 'Entities', value: item.entities.join(', ') }]
+              : []),
+          ]}
+        />
+      ),
+    },
+  ]
+}

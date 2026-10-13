@@ -26,3 +26,15 @@ questions:
     metrics: []
     expected_source:
       memory_item_for: fiscal-year-starts-february
+- asker: ben@outfitters.example
+  asked_at: '2026-03-25'
+  question: When does our fiscal year start?
+  expect:
+    must_contain:
+    - February
+    must_not_contain:
+    - 1 January
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: fiscal-year-starts-february

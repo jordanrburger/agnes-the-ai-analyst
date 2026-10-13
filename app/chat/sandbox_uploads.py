@@ -560,6 +560,7 @@ class TextSidecar:
     total_bytes: int
     capped: bool = False
     converted_to: str | None = None
+    extraction_capped: bool = False
 
 
 @dataclass(frozen=True)
@@ -972,6 +973,7 @@ def text_sidecars(
                 total_bytes=total_bytes,
                 capped=capped,
                 converted_to=converted_to,
+                extraction_capped=extraction_capped,
             )
         )
         remaining -= len(chunk_bytes)
@@ -991,6 +993,20 @@ def text_sidecars(
 
 def sidecar_part(sidecar: TextSidecar) -> dict[str, str]:
     return _data_part(sidecar.name, sidecar.text.encode("utf-8"))
+
+
+def sidecar_progress_message(sidecar: TextSidecar) -> str | None:
+    source = sidecar.source.name
+    if sidecar.capped:
+        return (
+            f"{source}: stopped after part {sidecar.part} — the document is too large to deliver in full, "
+            "so the rest was not sent"
+        )
+    if sidecar.part == 1 and not sidecar.has_more:
+        return None
+    if sidecar.extraction_capped or not sidecar.total_bytes:
+        return f"{source}: part {sidecar.part} delivered so far"
+    return f"{source}: part {sidecar.part}, {sidecar.sent_bytes * 100 // sidecar.total_bytes}% delivered so far"
 
 
 def sidecar_note(sidecars: list[TextSidecar]) -> str:
@@ -1017,14 +1033,17 @@ def sidecar_note(sidecars: list[TextSidecar]) -> str:
                     "included; say so if they matter to the answer."
                 )
         elif sidecar.has_more:
-            pct = sidecar.sent_bytes * 100 // sidecar.total_bytes if sidecar.total_bytes else 100
+            if sidecar.extraction_capped or not sidecar.total_bytes:
+                progress = f"part {sidecar.part} delivered so far"
+            else:
+                progress = f"part {sidecar.part}, {sidecar.sent_bytes * 100 // sidecar.total_bytes}% delivered so far"
             conversion_note = (
                 f" (converted from {sidecar.source.name} to {sidecar.converted_to})" if sidecar.converted_to else ""
             )
             line = (
                 f"{sidecar.source.name} is too large to attach whole, so its extracted text{conversion_note} is "
-                f"arriving as uploads/{sidecar.name} and further parts (part {sidecar.part}, {pct}% delivered so "
-                "far). More parts will follow on later turns automatically — tell the user delivery is in "
+                f"arriving as uploads/{sidecar.name} and further parts ({progress}). "
+                "More parts will follow on later turns automatically — tell the user delivery is in "
                 "progress and do not treat this as the whole document yet."
             )
         elif sidecar.capped:

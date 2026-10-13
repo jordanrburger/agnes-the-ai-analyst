@@ -36,12 +36,25 @@ export interface ProseNav {
 
 export type ProseLayout = 'article' | 'cards'
 
-export interface ProseViewProps<T> {
+export type ServerSanitizedHtml = string & { readonly __serverSanitized: true }
+
+type ProseBody<T> =
+  | {
+      source?: (entity: T) => string
+      html?: never
+      toc?: boolean
+      layout?: ProseLayout
+    }
+  | {
+      html: (entity: T) => ServerSanitizedHtml
+      source?: never
+      toc?: never
+      layout?: never
+    }
+
+export type ProseViewProps<T> = ProseBody<T> & {
   query: QueryLike<T>
   header: (entity: T) => PageHeaderProps
-  source: (entity: T) => string
-  toc?: boolean
-  layout?: ProseLayout
   nav?: (entity: T) => ProseNav
   notes?: (entity: T) => ReactNode
   footer?: (entity: T) => ReactNode
@@ -237,10 +250,27 @@ export function ProseBlock({ source, toc = false, layout = 'article' }: ProseBlo
   )
 }
 
+export interface ProseHtmlProps {
+  html: ServerSanitizedHtml
+}
+
+export function ProseHtml({ html }: ProseHtmlProps) {
+  return (
+    <>
+      <div
+        className="prose-view__body prose-view__body--article news-content"
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      <ScrollToHash source={html} />
+    </>
+  )
+}
+
 export function ProseView<T>({
   query,
   header,
   source,
+  html,
   toc = false,
   layout = 'article',
   nav,
@@ -263,7 +293,11 @@ export function ProseView<T>({
       <article className="prose-view__article">
         <PageHeader {...header(entity)} />
         {notes && <div className="prose-view__notes">{notes(entity)}</div>}
-        <ProseBlock source={source(entity)} toc={toc} layout={layout} />
+        {html ? (
+          <ProseHtml html={html(entity)} />
+        ) : (
+          <ProseBlock source={source?.(entity) ?? ''} toc={toc} layout={layout} />
+        )}
         {footer && <footer className="prose-view__footer">{footer(entity)}</footer>}
       </article>
     </div>

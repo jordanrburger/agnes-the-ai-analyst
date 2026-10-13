@@ -41,12 +41,15 @@ def _pin_service_table(name: str = "svc") -> None:
     _register_pinned(f"bq.fin.{name}", name=name, connection_id="bq-service")
 
 
-def _service_transport(monkeypatch) -> None:
-    from connectors.bigquery.access import BqAccess, BqProjects
+def _service_transport(monkeypatch):
+    from tests.source_access.passthrough_fixture import allow_service_jobs
+    from tests.source_access.test_service_bq_references import _service_bq
 
-    service = BqAccess(BqProjects(billing="test-billing-prj", data="test-data-prj"), client_factory=lambda p: object())
+    service = _service_bq()
     monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
     monkeypatch.setattr("app.api.query._bq_dry_run_bytes", lambda *a, **k: 1024, raising=False)
+    allow_service_jobs(monkeypatch)
+    return service
 
 
 def test_mixed_statement_is_refused(pt):
@@ -69,7 +72,7 @@ def test_service_table_runs_on_the_service_path_next_to_a_passthrough_table(pt, 
     from tests.helpers.bq_references import fake_service_dry_run
 
     _pin_service_table()
-    _service_transport(monkeypatch)
+    service = _service_transport(monkeypatch)
     fake_service_dry_run(monkeypatch, referenced=[("test-data-prj", "fin", "svc")])
 
     r = pt.client.post("/api/query", json={"sql": "SELECT * FROM svc"}, headers=_auth(pt.token))
@@ -77,7 +80,9 @@ def test_service_table_runs_on_the_service_path_next_to_a_passthrough_table(pt, 
     assert r.status_code == 200, r.text
     assert pt.runner.calls == []
     assert pt.token_calls == []
-    assert any("bigquery_query(" in s and "svc" in s for s in pt.analytics.fetched)
+    calls = service.client().calls
+    assert len(calls) == 1 and "svc" in calls[0]["sql"]
+    assert not any("bigquery_query(" in s for s in pt.analytics.fetched)
 
 
 def test_passthrough_table_still_reads_as_the_person_next_to_a_service_table(pt):
@@ -288,7 +293,7 @@ def test_attaching_views_requires_an_explicit_passthrough_set():
 
 
 def test_the_rebuild_a_mode_change_queues_drops_the_master_view(mixed_instance, monkeypatch):
-    import app.api.admin as admin
+    from app.api import admin
     from src.orchestrator import SyncOrchestrator
 
     set_bigquery_connection_mode("service", connection_id="bq-pt", default=False)

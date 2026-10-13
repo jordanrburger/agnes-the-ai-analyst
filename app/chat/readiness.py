@@ -272,6 +272,7 @@ def _test_anthropic_sync(key: str, timeout: float) -> dict:
             response = client.messages.create(
                 model=_TITLE_MODEL,
                 max_tokens=1,
+                thinking={"type": "disabled"},
                 messages=[{"role": "user", "content": "ping"}],
             )
             cap.set_output_from_anthropic(response)
@@ -327,6 +328,7 @@ def _test_wif_sync(timeout: float) -> dict:
             response = client.messages.create(
                 model=_TITLE_MODEL,
                 max_tokens=1,
+                thinking={"type": "disabled"},
                 messages=[{"role": "user", "content": "ping"}],
             )
             cap.set_output_from_anthropic(response)
@@ -387,6 +389,7 @@ def _test_vertex_sync(project_id: str, region: str, timeout: float) -> dict:
             response = client.messages.create(
                 model=model,
                 max_tokens=1,
+                thinking={"type": "disabled"},
                 messages=[{"role": "user", "content": "ping"}],
             )
             cap.set_output_from_anthropic(response)

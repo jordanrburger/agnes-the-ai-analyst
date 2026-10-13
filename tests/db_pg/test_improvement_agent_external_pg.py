@@ -27,11 +27,15 @@ def store(pg_engine_with_schema, monkeypatch, tmp_path):
         memory_domains_repo,
         memory_items_repo,
         memory_signals_repo,
+        resource_grants_repo,
         resource_source_tags_repo,
+        user_groups_repo,
     )
 
     memory_domains_repo().ensure_seed(domain_id="md_finance", slug="finance", name="Finance")
     memory_domains_repo().ensure_seed(domain_id="md_sales", slug="sales", name="Sales")
+    sales = user_groups_repo().ensure("Sales")
+    resource_grants_repo().ensure_grant(sales["id"], "memory_domain", "md_sales")
     return memory_signals_repo(), improvement_proposals_repo(), memory_items_repo(), resource_source_tags_repo()
 
 

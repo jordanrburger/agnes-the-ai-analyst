@@ -158,8 +158,10 @@ export async function submit(fx: ConnectEffects, state: ConnectState, token: str
     }
 
     if (entry.auth_type === 'oauth') {
+      let signInRedirectUri: string | null = null
       try {
-        await fx.client.registerOAuthClient(id)
+        const client = await fx.client.registerOAuthClient(id)
+        if (client.google_sign_in_client) signInRedirectUri = client.redirect_uri ?? null
       } catch (e) {
         if (stale()) return
         const detail = oauthDiscoveryDetail(e)
@@ -176,7 +178,7 @@ export async function submit(fx: ConnectEffects, state: ConnectState, token: str
         return
       }
       if (stale()) return
-      fx.dispatch({ type: 'oauth-done', entry })
+      fx.dispatch({ type: 'oauth-done', entry, signInRedirectUri })
       await fx.onChanged()
       return
     }
@@ -346,7 +348,7 @@ export async function saveManualClient(
   try {
     await fx.client.setOAuthClient(id, body)
     if (stale()) return
-    fx.dispatch({ type: 'oauth-done', entry })
+    fx.dispatch({ type: 'oauth-done', entry, signInRedirectUri: null })
     await fx.onChanged()
   } catch (e) {
     if (!stale()) fx.dispatch({ type: 'fail', message: errorMessage(e, copy.MANUAL_CLIENT_FAILED) })

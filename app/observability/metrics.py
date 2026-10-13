@@ -419,7 +419,7 @@ def record_ducklake_snapshot_age(age_seconds: float) -> None:
         logger.exception("metrics: record_ducklake_snapshot_age failed (non-fatal)")
 
 
-_CHAT_START_BUCKETS = (0.5, 1, 2, 3, 5, 8, 13, 20, 30, 45, 60, 120, float("inf"))
+_CHAT_START_BUCKETS = (0.5, 1, 2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 30, 45, 60, 120, float("inf"))
 
 _CHAT_ENGINES = frozenset({"kai", "runner"})
 

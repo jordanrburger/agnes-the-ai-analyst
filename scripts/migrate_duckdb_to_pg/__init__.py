@@ -206,6 +206,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "artifact_search_index": ["artifact_id"],
     "content_system_example_imports": ["example_slug"],
     "agent_connection_sign_ins": ["agent_id", "source_id"],
+    "agent_action_tools": ["agent_id", "tool_id"],
     "design_system_versions": ["design_system_id", "number"],
     # artifacts wave 2 (0123) — PG-only with no DuckDB source. A stored
     # snapshot is keyed by (artifact, query name) because the object it
@@ -235,6 +236,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "memory_item_dismissals": ["user_id", "item_id"],
     "memory_item_usage": ["source", "thread_id", "item_id", "revision", "kind"],
     "memory_check_attempts": ["session_id"],
+    "memory_open_questions": ["question_key"],
     "agent_job_bindings": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
 }

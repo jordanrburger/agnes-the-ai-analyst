@@ -57,7 +57,7 @@ function Page({ initial = {} as FacetSelection }) {
             noun: 'package',
             rows: PACKAGES,
             facets: PKG_FACETS,
-            matches: (p, t) => p.name.toLowerCase().includes(t.toLowerCase()),
+            searchText: (p) => p.name,
           }),
           sharedSection({
             id: 'domains',
@@ -65,7 +65,7 @@ function Page({ initial = {} as FacetSelection }) {
             noun: 'domain',
             rows: DOMAINS,
             facets: DOMAIN_FACETS,
-            matches: (d, t) => d.name.toLowerCase().includes(t.toLowerCase()),
+            searchText: (d) => d.name,
           }),
         ],
       }}
@@ -185,7 +185,7 @@ describe('IndexPage sections with a shared toolbar', () => {
           label: 'Search alone',
           value: '',
           onChange: () => {},
-          matches: () => true,
+          server: true,
         }}
         body={{
           columns: [{ id: 'n', header: 'Name', cell: (r: Pkg) => r.name }],

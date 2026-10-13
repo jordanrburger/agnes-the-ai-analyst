@@ -8,22 +8,29 @@ from sqlalchemy.engine import Connection
 
 from app.instance_config import get_memory_config
 from src.corporate_memory.check_adoption import adopt_checks
-from src.corporate_memory.payload import merged_payload
+from src.corporate_memory.checks import request_item_rechecks
+from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.knowledge_directive_scan import scan_for_agent_directives
-from src.repositories import improvement_proposals_repo, memory_items_repo
+from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo, user_groups_repo
 from src.repositories.improvement_proposals_pg import (
     OPEN_STATUSES,
     STATUS_APPLIED,
     STATUS_REJECTED,
     TARGET_KIND_MEMORY,
 )
-from src.repositories.memory_items_pg import ITEM_ACTIVE, new_item_id
+from src.repositories.memory_items_pg import (
+    ITEM_ACTIVE,
+    VERIFICATION_UNVERIFIED,
+    VERIFICATION_VERIFIED,
+    new_item_id,
+)
 from src.semantic import annotation_review
 
 logger = logging.getLogger(__name__)
 
 ALLOWED_AUDIENCE_PREFIX = "group:"
+REVISING_ACTIONS = frozenset({"create", "update", "resolve_conflict"})
 POLICY_DECISIONS = frozenset({"review", "auto"})
 
 
@@ -40,9 +47,10 @@ def _validate(action: str, payload: dict[str, Any]) -> None:
     if not payload["statement"]:
         raise ReviewError("empty_statement", 422)
     audience = payload["audience"]
-    if audience != "all" and not (
-        audience.startswith(ALLOWED_AUDIENCE_PREFIX) and len(audience) > len(ALLOWED_AUDIENCE_PREFIX)
-    ):
+    if audience == "all":
+        return
+    group_id = audience[len(ALLOWED_AUDIENCE_PREFIX) :] if audience.startswith(ALLOWED_AUDIENCE_PREFIX) else ""
+    if not group_id or user_groups_repo().get(group_id) is None:
         raise ReviewError("invalid_audience", 422)
 
 
@@ -116,6 +124,19 @@ def _apply(
     raise ReviewError("unsupported_action", 422)
 
 
+def _statement_edited(payload: dict[str, Any]) -> bool:
+    return "statement" in (payload.get("edited_fields") or [])
+
+
+def _verification_after_approval(proposal_id: str, payload: dict[str, Any]) -> str:
+    if _statement_edited(payload):
+        return VERIFICATION_UNVERIFIED
+    latest = memory_checks_repo().latest_evaluation(proposal_id)
+    if latest is not None and latest.get("status") == VERIFICATION_VERIFIED:
+        return VERIFICATION_VERIFIED
+    return VERIFICATION_UNVERIFIED
+
+
 def decide(
     proposal_id: str,
     *,
@@ -134,11 +155,14 @@ def decide(
     items = memory_items_repo()
     item = None
     semantic = None
+    recheck: str | None = None
     with items.transaction() as conn:
         proposal = proposals.lock(proposal_id, conn=conn)
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
         original = proposal["payload"] or {}
+        if curated is not None and original.get("admin_only") is True:
+            raise ReviewError("not_a_curator", 403)
         _require_curated(curated, original.get("domain_ids") or [])
         if proposal["status"] not in OPEN_STATUSES:
             raise ReviewError("proposal_not_open", 409)
@@ -161,6 +185,8 @@ def decide(
                 raise ReviewError("fields_not_editable", 422)
             payload = merged_payload(original, edits) if decision == "approve" else original
             if decision == "approve":
+                payload["edited_fields"] = edited_fields(original, payload) if edits else []
+            if decision == "approve":
                 _require_curated(curated, payload["domain_ids"])
             findings = [f.to_dict() for f in scan_for_agent_directives(str(payload.get("statement") or ""))]
             if policy_decision == "auto":
@@ -170,6 +196,12 @@ def decide(
             if decision == "approve":
                 _validate(proposal["action"], payload)
                 item = _apply(conn, proposal, payload, actor_id, curated)
+                if item is not None and proposal["action"] in REVISING_ACTIONS:
+                    verification = _verification_after_approval(proposal_id, payload)
+                    items.set_verification(item["id"], verification, conn=conn)
+                    item = {**item, "verification": verification}
+                    if _statement_edited(payload):
+                        recheck = item["id"]
             adopt_checks(conn, proposal={**proposal, "payload": payload}, item=item, decision=decision)
             proposals.mark_decided(
                 proposal_id,
@@ -183,6 +215,8 @@ def decide(
             )
     if semantic is not None:
         annotation_review.after_decision(semantic, actor_id=actor_id)
+    if recheck is not None:
+        request_item_rechecks([recheck])
     return {
         "proposal": proposals.get(proposal_id),
         "item": item,

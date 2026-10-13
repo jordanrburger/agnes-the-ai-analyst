@@ -166,9 +166,6 @@ export function allowanceColumns(
   ]
 }
 
-export function matchesAllowance(a: Allowance, term: string): boolean {
-  const q = term.trim().toLowerCase()
-  return (
-    !q || [a.user.email, a.user.name, a.user.id].some((v) => (v ?? '').toLowerCase().includes(q))
-  )
+export function allowanceSearchText(a: Allowance): string[] {
+  return [a.user.email, a.user.name, a.user.id].map((v) => v ?? '')
 }

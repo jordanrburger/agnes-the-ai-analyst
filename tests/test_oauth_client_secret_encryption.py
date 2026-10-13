@@ -61,8 +61,9 @@ def test_decrypt_fails_closed_on_corrupt_ciphertext():
 def test_register_client_encrypts_before_store_and_get_client_decrypts(monkeypatch):
     """End-to-end at the provider boundary: register stores ciphertext (never
     the raw secret), and get_client returns the raw value the SDK compares."""
-    from app.auth.mcp_oauth import AgnesMCPOAuthProvider
     from mcp.shared.auth import OAuthClientInformationFull
+
+    from app.auth.mcp_oauth import AgnesMCPOAuthProvider
 
     stored: dict = {}
 
@@ -91,7 +92,7 @@ def test_register_client_encrypts_before_store_and_get_client_decrypts(monkeypat
     info = OAuthClientInformationFull(
         client_id="client-abc",
         client_secret=raw_secret,
-        redirect_uris=["https://example.com/callback"],
+        redirect_uris=["https://vscode.dev/redirect"],
         client_name="Test",
     )
 

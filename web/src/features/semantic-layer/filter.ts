@@ -1,5 +1,6 @@
 import type { Facet, FacetSelection } from '../../patterns'
 import { applyFacets } from '../../patterns/facets'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 import { METRICS_PATH } from '../metrics/url'
 import type {
   LayerFacet,
@@ -50,25 +51,15 @@ const modelFacetSource = (m: LayerModel): FacetSource => ({
   facet_source: m.source ?? 'manual',
 })
 
-const has = (text: string | null | undefined, term: string) =>
-  (text ?? '').toLowerCase().includes(term)
+export const modelSearchText = (m: LayerModel) => [m.name, m.description ?? '']
 
-export const modelMatches = (m: LayerModel, term: string) => {
-  const t = term.trim().toLowerCase()
-  return has(m.name, t) || has(m.description, t)
-}
+export const metricSearchText = (m: LayerMetric) =>
+  [m.name, m.display_name, m.description_text, ...m.synonyms].map((v) => v ?? '')
 
-export const metricMatches = (m: LayerMetric, term: string) => {
-  const t = term.trim().toLowerCase()
-  return [m.name, m.display_name, m.description_text, ...m.synonyms].some((v) => has(v, t))
-}
-
-export const termMatches = (g: LayerTerm, term: string) => {
-  const t = term.trim().toLowerCase()
-  return [g.term, g.definition_text, g.defined_in_label, ...g.see_also.map((s) => s.label)].some(
-    (v) => has(v, t),
+export const termSearchText = (g: LayerTerm) =>
+  [g.term, g.definition_text, g.defined_in_label, ...g.see_also.map((s) => s.label)].map(
+    (v) => v ?? '',
   )
-}
 
 export const metricName = (m: LayerMetric) => m.display_name || m.name
 
@@ -103,12 +94,13 @@ export function matchCounts(
   selection: FacetSelection,
 ): Record<LayerTab, number> {
   const term = q.trim()
-  const narrow = <T>(rows: T[], matches: (r: T, t: string) => boolean, facets: Facet<T>[]) =>
-    applyFacets(term ? rows.filter((r) => matches(r, term)) : rows, facets, selection).length
+  const narrow = <T>(rows: T[], text: (r: T) => string[], facets: Facet<T>[]) =>
+    applyFacets(term ? rows.filter((r) => matchesAllTerms(text(r), term)) : rows, facets, selection)
+      .length
   return {
-    models: narrow(lists.models, modelMatches, lists.modelFacets),
-    all_metrics: narrow(lists.metrics, metricMatches, lists.metricFacets),
-    all_glossary: narrow(lists.glossary, termMatches, lists.termFacets),
+    models: narrow(lists.models, modelSearchText, lists.modelFacets),
+    all_metrics: narrow(lists.metrics, metricSearchText, lists.metricFacets),
+    all_glossary: narrow(lists.glossary, termSearchText, lists.termFacets),
   }
 }
 

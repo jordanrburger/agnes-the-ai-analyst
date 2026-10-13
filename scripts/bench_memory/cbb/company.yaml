@@ -43,8 +43,21 @@ glossary:
   - {term: net sales, text: Order revenue after discounts.}
   - {term: active member, text: A club member with a subscription.}
 
+semantic_model:
+  datasets: [orders, customers, subscriptions, returns, inventory]
+  metrics: [revenue/net_sales, club/mrr, club/churn_rate, returns/return_rate]
+
 contacts:
   - Dana Whitfield
   - Priya Raman
   - Tomas Ek
   - Hollis Fairbanks
+
+data_seed: 20260301
+
+domain_descriptions:
+  finance: Finance knowledge (accounting close, payroll, capital spending) for the Finance team.
+  sales: Sales knowledge (wholesale accounts, pricing, customer terms) for the Sales team.
+  support: Customer support knowledge (returns, refunds, tickets) for the Support team.
+  ops: Store operations knowledge (inventory, staffing) for the Ops team.
+  company: Knowledge every employee of Example Outfitters may use.

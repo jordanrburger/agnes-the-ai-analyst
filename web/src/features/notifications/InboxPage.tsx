@@ -17,7 +17,7 @@ import {
 } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import {
   ConfirmAction,
   FacetChips,
@@ -269,7 +269,6 @@ export function InboxPage({
 }: InboxPageProps) {
   const client = useMemo(() => notificationsApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const narrow = useNarrow(SPLIT_QUERY)
   const phone = useNarrow(PHONE_QUERY)
   const refocus = useRef<string | null>(null)
@@ -503,7 +502,7 @@ export function InboxPage({
     awaiting.current = null
     setPinned({ item: handled, index: waiting.index, at: waiting.at })
     toast('Handled · moved to Updates', 'success')
-  }, [needsRows, updateRows, openId, tab, pinned, toast])
+  }, [needsRows, updateRows, openId, tab, pinned])
   const needsWithPinned = useMemo(() => {
     if (!pinned || needsRows.some((row) => row.id === pinned.item.id)) return needsRows
     const next = [...needsRows]
@@ -612,7 +611,7 @@ export function InboxPage({
           toast(failureText(error), 'error')
         })
     },
-    [client, dropFromCache, unhide, queryClient, toast],
+    [client, dropFromCache, unhide, queryClient],
   )
   const flushRemovals = useCallback(
     (init: { keepalive?: boolean } = {}) => {
@@ -652,7 +651,7 @@ export function InboxPage({
           toast(failureText(error), 'error')
         })
     },
-    [client, patchRead, refetchCounts, queryClient, toast],
+    [client, patchRead, refetchCounts, queryClient],
   )
   const toggleRead = useCallback(
     (item: NotificationItem) => setRead(item, !item.read_at),
@@ -682,7 +681,7 @@ export function InboxPage({
       })
       pendingRemovals.current.set(item.id, { timer, item, dismiss })
     },
-    [openId, close, commitRemoval, toast, unhide],
+    [openId, close, commitRemoval, unhide],
   )
   const swipe = useCallback(
     (item: NotificationItem) => {
@@ -697,21 +696,18 @@ export function InboxPage({
         action: { label: 'Undo', onClick: () => setRead(item, !read) },
       })
     },
-    [tab, remove, setRead, toast],
+    [tab, remove, setRead],
   )
-  const copyLink = useCallback(
-    (item: NotificationItem) => {
-      const write = navigator.clipboard?.writeText(itemLink(item))
-      if (!write) {
-        toast('Could not copy the link', 'error')
-        return
-      }
-      write
-        .then(() => toast('Link copied', 'success'))
-        .catch(() => toast('Could not copy the link', 'error'))
-    },
-    [toast],
-  )
+  const copyLink = useCallback((item: NotificationItem) => {
+    const write = navigator.clipboard?.writeText(itemLink(item))
+    if (!write) {
+      toast('Could not copy the link', 'error')
+      return
+    }
+    write
+      .then(() => toast('Link copied', 'success'))
+      .catch(() => toast('Could not copy the link', 'error'))
+  }, [])
   const openMutate = openPage.mutate
   const openFull = useCallback(
     (item: NotificationItem) => {

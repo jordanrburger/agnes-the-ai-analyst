@@ -1622,6 +1622,7 @@ def _as_utc(moment: datetime) -> datetime:
 def _active_notes_in_budget(agent: dict[str, Any], session: Any) -> list[dict[str, Any]]:
     from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, memory_reader_ids, memory_visible_to, select_in_budget
     from src.repositories import agent_memories_repo
+    from src.sharepoint_access.manifest import readable_agent_memories
 
     readers = memory_reader_ids(session)
     notes = [
@@ -1629,6 +1630,7 @@ def _active_notes_in_budget(agent: dict[str, Any], session: Any) -> list[dict[st
         for note in agent_memories_repo().list_active(agent["id"])
         if memory_visible_to(note, agent.get("owner_user_id"), readers)
     ]
+    notes = readable_agent_memories(readers, notes)
     as_of = getattr(session, "started_at", None)
     if as_of is not None:
         cutoff = _as_utc(as_of)

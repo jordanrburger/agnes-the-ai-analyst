@@ -475,7 +475,7 @@ def rendered(tmp_path, monkeypatch, seeded_app):
     assert r.status_code == 200, r.text
     _add("app/web/templates/agents.html", r.text)
 
-    r = client.get("/chats", headers=admin)
+    r = client.get("/_legacy/chats", headers=admin)
     assert r.status_code == 200, r.text
     _add("app/web/templates/chats.html", r.text)
 

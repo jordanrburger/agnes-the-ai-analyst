@@ -269,6 +269,9 @@ async def bootstrap(
             password_hash=password_hash,
         )
         _audit(user_id, "bootstrap_completed")
+    from app.auth.provisioning import ensure_default_agent
+
+    ensure_default_agent(user_id)
 
     # Promote the bootstrap user to the Admin system group — replaces the v9
     # ``user_role_grants`` write that the old bootstrap path relied on. Look the

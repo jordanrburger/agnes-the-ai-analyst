@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 from scripts.bench_memory.cost import GenerationLedger
 
-PRIOR_ESTIMATES_USD = {"relay": 0.25, "answer": 0.08, "judge": 0.02, "diagnose": 0.03}
+PRIOR_ESTIMATES_USD = {"relay": 0.25, "answer": 0.08, "judge": 0.02, "diagnose": 0.03, "ingest": 0.5, "checks": 3.0}
 
 
 class BudgetExceeded(Exception):
@@ -20,7 +20,7 @@ class Budget:
     instance_spent_usd: float = 0.0
     reserved_usd: float = 0.0
     estimates: dict[str, float] = field(default_factory=lambda: dict(PRIOR_ESTIMATES_USD))
-    _relays: int = 0
+    _settled: dict[str, int] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def spent(self) -> float:
@@ -44,8 +44,8 @@ class Budget:
             if instance_cost_usd is None:
                 return
             self.instance_spent_usd += instance_cost_usd
-            self._relays += 1
-            mean = (self.estimates[kind] * (self._relays - 1) + instance_cost_usd) / self._relays
+            count = self._settled[kind] = self._settled.get(kind, 0) + 1
+            mean = (self.estimates[kind] * (count - 1) + instance_cost_usd) / count
             self.estimates[kind] = max(mean, PRIOR_ESTIMATES_USD[kind] / 2)
 
 

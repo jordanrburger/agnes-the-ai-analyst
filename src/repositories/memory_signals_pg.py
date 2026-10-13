@@ -20,6 +20,7 @@ _CHUNK = 500
 ORIGIN_SESSION_ANALYSIS = "session_analysis"
 ORIGIN_EXPLICIT_CAPTURE = "explicit_capture"
 ORIGIN_EXTERNAL_KB = "external_kb"
+ORIGIN_OPEN_QUESTION = "open_question"
 ORIGIN_ITEM_REPORT = "item_report"
 ITEM_REPORT_SOURCE = "memory_item"
 NOTE_THREAD_PREFIX = "note:"
@@ -29,6 +30,7 @@ EXPLICIT_SIGNAL_KIND = "user_taught"
 _CONFLICT_KEYS = {
     ORIGIN_EXPLICIT_CAPTURE: (("source", "thread_id", "turn_id", "capture_id"), "origin = 'explicit_capture'"),
     ORIGIN_EXTERNAL_KB: (("source", "source_ref", "external_id"), "origin = 'external_kb'"),
+    ORIGIN_OPEN_QUESTION: (("source", "thread_id", "capture_id"), "origin = 'open_question'"),
     ORIGIN_ITEM_REPORT: (("source", "thread_id", "capture_id"), "origin = 'item_report'"),
 }
 
@@ -652,3 +654,25 @@ class MemorySignalsPgRepository:
             stmt = stmt.where(self._version_filter(prompt_version, include_direct))
         with self._engine.connect() as conn:
             return {kind: int(count) for kind, count in conn.execute(stmt)}
+
+    def volume_since(self, since: datetime) -> dict[str, dict[str, int]]:
+        table = self._table
+        recent = table.c.created_at >= since
+        with self._engine.connect() as conn:
+            kinds = conn.execute(
+                sa.select(table.c.signal_kind, sa.func.count()).where(recent).group_by(table.c.signal_kind)
+            ).all()
+            origins = conn.execute(
+                sa.select(table.c.origin, sa.func.count()).where(recent).group_by(table.c.origin)
+            ).all()
+        return {"by_kind": {k: int(n) for k, n in kinds}, "by_origin": {o: int(n) for o, n in origins}}
+
+    def external_counts(self, *, source: str) -> dict[str, int]:
+        table = self._table
+        withdrawn = table.c.withdrawn_at.is_not(None)
+        stmt = sa.select(
+            sa.func.count().filter(sa.not_(withdrawn)), sa.func.count().filter(withdrawn)
+        ).where(table.c.source == source)
+        with self._engine.connect() as conn:
+            active, gone = conn.execute(stmt).one()
+        return {"active": int(active or 0), "withdrawn": int(gone or 0)}

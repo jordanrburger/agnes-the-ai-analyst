@@ -60,6 +60,7 @@ from typing import Any
 from app.instance_config import get_memory_config, get_session_analysis_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
 from src.corporate_memory.capture import CaptureStatus, capture_memory_signals, pending_captures, retry_capture
+from src.corporate_memory.llm_client import build_memory_extractor
 from src.observability.llm_context import current_llm_context, llm_context
 from src.repositories import chat_message_feedback_repo, export_watermarks_repo, session_facets_repo
 from src.repository_errors import RequiresPostgresBackend
@@ -497,8 +498,10 @@ def run_session_facets(payload: dict) -> dict:
     extractor_error: BaseException | None = None
     try:
         extractor = create_extractor_from_env_or_config(ai_config)
+        memory_extractor = build_memory_extractor() if knowledge_signals else extractor
     except Exception as exc:
         extractor = None
+        memory_extractor = None
         extractor_error = exc
         logger.warning(
             "session-facets: no usable LLM (%s); running the late-feedback sweep before failing",
@@ -658,7 +661,9 @@ def run_session_facets(payload: dict) -> dict:
             )
         else:
             try:
-                status = capture_memory_signals(result, extractor, model=model, deadline=deadline)
+                status = capture_memory_signals(
+                    result, memory_extractor, model=extractor_model(memory_extractor) or model, deadline=deadline
+                )
             except Exception:
                 logger.exception("memory-signals: capture failed for chat/%s", record.thread_id)
                 status = None
@@ -670,7 +675,13 @@ def run_session_facets(payload: dict) -> dict:
         if deadline - time.monotonic() < MIN_CALL_TIMEOUT_SECONDS:
             return None
         try:
-            status = retry_capture(record, retry_refs[record.thread_id], extractor, model=model, deadline=deadline)
+            status = retry_capture(
+                record,
+                retry_refs[record.thread_id],
+                memory_extractor,
+                model=extractor_model(memory_extractor) or model,
+                deadline=deadline,
+            )
         except Exception:
             logger.exception("memory-signals: capture retry failed for chat/%s", record.thread_id)
             return _RECAPTURED

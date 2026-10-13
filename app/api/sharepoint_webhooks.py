@@ -47,7 +47,9 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.background import BackgroundTask
 
@@ -88,6 +90,11 @@ _AUDIT_FIELD_MAX_CHARS = 200
 _AUDIT_LIST_MAX_ITEMS = 10
 _LAST_WEBHOOK_RUN_AFTER_KEY = "webhook_last_run_after"
 _LAST_WEBHOOK_JOB_KEY = "webhook_last_job_id"
+_CURSOR_PERSIST_LOCKS: Dict[str, anyio.Lock] = {}
+
+
+def _cursor_persist_lock(connection_id: str) -> anyio.Lock:
+    return _CURSOR_PERSIST_LOCKS.setdefault(connection_id, anyio.Lock())
 
 
 async def _read_bounded_body(request: Request) -> bytes:
@@ -159,7 +166,7 @@ async def receive_sharepoint_webhook(connection_id: str, request: Request) -> Re
     if not isinstance(notifications, list):
         notifications = []
 
-    row = _sharepoint_connection(connection_id)
+    row = await run_in_threadpool(_sharepoint_connection, connection_id)
     secret = (row.get("config") or {}).get("webhook_secret") if row else None
 
     if row is not None and notifications and secret:
@@ -181,7 +188,8 @@ async def receive_sharepoint_webhook(connection_id: str, request: Request) -> Re
             # identity, so log_safe(user_id=None, ...) is the entire audit
             # signal (mirrors app/api/jira_webhooks.py's
             # webhook.jira_rejected).
-            log_safe(
+            await run_in_threadpool(
+                log_safe,
                 user_id=None,
                 action="webhook.sharepoint_rejected",
                 resource=f"source_connection:{connection_id}",
@@ -311,10 +319,10 @@ async def _process_verified_notifications(connection_id: str, verified: List[Dic
 async def _handle_verified_notifications(connection_id: str, verified: List[Dict[str, Any]]) -> None:
     from app.api.admin_sharepoint import _extraction_readiness
 
-    row = _sharepoint_connection(connection_id)
+    row = await run_in_threadpool(_sharepoint_connection, connection_id)
     if row is None:
         return
-    usable, _reason = _extraction_readiness()
+    usable, _reason = await run_in_threadpool(_extraction_readiness)
     if not usable:
         return
 
@@ -331,17 +339,19 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
     }
     dispatched: Dict[str, Any] = {}
     if decision != change_scope.OUT_OF_SCOPE:
-        dispatched = _dispatch_extraction(connection_id)
+        dispatched = await run_in_threadpool(_dispatch_extraction, connection_id)
     cursor_held = bool(dispatched.pop("running", False))
     params.update(dispatched)
     params["cursor_held"] = cursor_held
-    log_safe(
+    await run_in_threadpool(
+        log_safe,
         user_id=None,
         action="webhook.sharepoint_received",
         resource=f"source_connection:{connection_id}",
         params=params,
     )
-    _persist_cursors(connection_id, assessments, hold_unsettled=cursor_held)
+    async with _cursor_persist_lock(connection_id):
+        await run_in_threadpool(_persist_cursors, connection_id, assessments, hold_unsettled=cursor_held)
     logger.info(
         "sharepoint webhook: connection %s decision=%s job=%s",
         connection_id,

@@ -113,6 +113,7 @@ class TestRegisterAllKinds:
         "wallet-reconcile",
         "admin-queue-notifications",
         "sharepoint-crawl-watch",
+        "sharepoint-origin-classify",
         "wallet-catalog-sync",
         "agent-job-deliveries",
         "agent-job-sweep",
@@ -128,6 +129,15 @@ class TestRegisterAllKinds:
         "session-topics-assign",
         "session-topics-fit",
     }
+
+    def test_sharepoint_subtree_sweep_job_is_a_no_op(self):
+        from app.worker.kinds import register_all_kinds
+        from app.worker.registry import JOB_KINDS
+
+        register_all_kinds()
+
+        result = JOB_KINDS["sharepoint-subtree-sweep"].handler({"connection_id": "c1"})
+        assert result == {"skipped": "subtree_sweep_retired"}
 
     def test_sharepoint_subtree_sweep_no_automatic_retry(self):
         """Same rationale as corpus-extraction — a failed multi-hour sweep

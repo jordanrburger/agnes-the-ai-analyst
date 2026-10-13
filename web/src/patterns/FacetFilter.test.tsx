@@ -28,7 +28,6 @@ const facets: Facet<Row>[] = [
   { key: 'empty', label: 'Never offered', values: () => [] },
 ]
 
-// Eleven owners — one past the point where a category grows a search field.
 const OWNERS = ['Ada', 'Bo', 'Cy', 'Di', 'Ed', 'Fay', 'Gus', 'Hal', 'Ivy', 'Jo', 'Kim']
 const manyRows = OWNERS.map((o) => ({ shared: 'Shared', cat: o }))
 
@@ -148,14 +147,33 @@ describe('FacetFilter', () => {
     expect(btn.classList.contains('is-active')).toBe(false)
   })
 
-  it('gives a category of ten options no search field', () => {
-    render(<Harness data={manyRows.slice(0, 10)} />)
+  it('list-quick-filter: gives a category of six options no search field', () => {
+    render(<Harness data={manyRows.slice(0, 6)} />)
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
     fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
     expect(screen.queryByRole('searchbox', { name: 'Search Category options' })).toBeNull()
   })
 
-  it('searches the options of a category with more than ten, never the rows', () => {
+  it('list-quick-filter: gives a category of seven options a search field', () => {
+    render(<Harness data={manyRows.slice(0, 7)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
+    expect(screen.getByRole('searchbox', { name: 'Search Category options' })).toBeTruthy()
+  })
+
+  it('list-quick-filter: matches options ignoring accents and requiring every word', () => {
+    const accented = [...manyRows.slice(0, 6), { shared: 'Shared', cat: 'Zoë Novák' }]
+    render(<Harness data={accented} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
+    const field = screen.getByRole('searchbox', { name: 'Search Category options' })
+    fireEvent.change(field, { target: { value: 'novak zoe' } })
+    expect(document.querySelectorAll('.fbar-menu__opt--miss')).toHaveLength(6)
+    fireEvent.change(field, { target: { value: 'novak ada' } })
+    expect(document.querySelectorAll('.fbar-menu__opt--miss')).toHaveLength(7)
+  })
+
+  it('searches the options of a category with more than six, never the rows', () => {
     render(<Harness data={manyRows} />)
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
     fireEvent.click(screen.getByRole('button', { name: /^Category/ }))

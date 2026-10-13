@@ -1,0 +1,197 @@
+version: 1
+
+definitions:
+  purpose: "One rule set for every issue in this repository, read by the agnes-backlog skill (it lints its own drafts before showing them) and by the backlog checker (it checks every new or edited issue). Changing a rule is a PR to this file, reviewed like code."
+  severity:
+    error: "Blocks readiness until fixed: a common error keeps the issue at R0, any other error at R1."
+    warning: "Reported, does not block readiness."
+  check:
+    lint: "Deterministic, done by the issue lint (scripts/backlog/lint_issue.py)."
+    review: "Judgement, done by the checker agent; never auto-fixed."
+  pattern: "A Python re expression, searched with re.MULTILINE. Title rules match the title; body rules match the section the rule names (Cause, Acceptance criteria, Done when) or, when it names none, the whole body."
+  kind_resolution:
+    - kind: initiative
+      when: "The issue is an epic in features.yml, or it has sub-issues and no '## Pattern' section."
+    - kind: pattern-parent
+      when: "It has sub-issues and a '## Pattern' section."
+    - kind: sub-issue
+      when: "It has a parent issue. It also meets the kind of its own issue type, see inherits."
+    - kind: from-issue-type
+      when: "Otherwise from the issue type: Bug is bug, Feature is feature, Task is task. With no issue type the issue has no kind and only the common rules apply."
+  kind_resolution_order: "The first entry of kind_resolution that matches decides the kind."
+  section_matching: "A '## ' heading counts as a canonical section when it equals the section name or one of its section_aliases, compared case-insensitively and ignoring surrounding whitespace. A heading that equals one of the kind's own required section names counts as that section before any alias is tried."
+  section_aliases:
+    Cause: [Root cause]
+    Problem: [What happened, What happens, Summary]
+    Done when: [Acceptance criteria, Acceptance, Definition of done]
+    Related: [Related issues, Prior decisions and related tickets]
+  title: "An optional batch tag in square brackets and a space ('[hackathon retro] ') may precede '<Area>: '. Words are counted after the first ': '. max_length counts the whole title, tag included."
+  readiness: "The checker downgrades the label proposal, never the label itself, when an issue does not meet its level."
+
+common:
+  - id: C1-title-format
+    severity: error
+    check: lint
+    rule: "Title is '<Area>: <outcome>', optionally after one '[batch] ' tag, 2-7 words after the first ': ', at most 72 characters."
+    pattern: '^(\[[^\]]+\] )?[A-Z][A-Za-z0-9 /&.-]{1,30}: .{3,}$'
+    max_length: 72
+    min_words: 2
+    max_words: 7
+  - id: C2-title-outcome
+    severity: warning
+    check: review
+    rule: "Title names the end state, not the symptom ('Users: select keeps value', not 'select broken')."
+  - id: C3-type
+    severity: error
+    check: lint
+    rule: "Issue type is set (Bug, Feature or Task)."
+  - id: C4-area
+    severity: error
+    check: lint
+    rule: "Exactly one area:* label, from labels.yml."
+  - id: C5-priority
+    severity: error
+    check: lint
+    rule: "Priority field is set."
+  - id: C6-effort
+    severity: warning
+    check: lint
+    rule: "Effort field is set (required from R2)."
+  - id: C7-readiness
+    severity: error
+    check: lint
+    rule: "Exactly one ready:r0..r3 label, and the issue meets that level (see readiness)."
+  - id: C8-header-line
+    severity: warning
+    check: lint
+    rule: "Body starts with '**Where:** ...  **In short:** ...'."
+    pattern: '\A\*\*Where:\*\* .+\*\*In short:\*\* .+'
+  - id: C9-related
+    severity: error
+    check: lint
+    rule: "Has a '## Related' section: linked issues with why they differ, or 'None found' plus the searches used."
+    section: Related
+  - id: C10-no-duplicate
+    severity: error
+    check: review
+    rule: "No open issue describes the same behaviour in the same place. If one does, this issue should not exist."
+  - id: C11-no-sensitive-data
+    severity: error
+    check: review
+    rule: "No credentials, tokens, client names tied to their data, or personal data."
+  - id: C12-labels-allowlist
+    severity: error
+    check: lint
+    rule: "Every label is listed in labels.yml or starts with one of its prefixes."
+  - id: C13-agent-footer
+    severity: error
+    check: lint
+    applies_if: "body contains 'Filed via agnes-backlog'"
+    rule: "Agent-filed issues end with the footer 'Filed via agnes-backlog for @<person> · Pattern: `<slug>`'."
+
+kinds:
+  bug:
+    required_sections: [Problem, Cause, Acceptance criteria, Out of scope, Code pointers, Related]
+    rules:
+      - id: B1-repro
+        severity: error
+        check: review
+        rule: "Problem has numbered steps to reproduce, the observed and the expected behaviour."
+      - id: B2-cause
+        severity: error
+        check: lint
+        rule: "Cause names a mechanism with a path:line on origin/main, or says 'Unknown' (then readiness is at most R1)."
+        pattern: '`[\w./-]+:\d+`|Unknown'
+      - id: B3-regression-ac
+        severity: warning
+        check: review
+        rule: "One acceptance criterion is a regression test or guard."
+      - id: B4-version
+        severity: warning
+        check: review
+        rule: "Says where it was seen: instance and build, or main @ sha."
+  feature:
+    required_sections: [Why, Acceptance criteria, Out of scope, Open questions, Related]
+    rules:
+      - id: F1-why
+        severity: error
+        check: review
+        rule: "Why names the user role, the problem and at least one piece of evidence (report, metric, client ask)."
+      - id: F2-ears
+        severity: error
+        check: lint
+        rule: "At least two acceptance criteria in EARS form (WHEN/IF/WHILE ... THE SYSTEM SHALL ...)."
+        pattern: '(WHEN|IF|WHILE|WHERE) .+ THE SYSTEM SHALL .+'
+        min_matches: 2
+      - id: F3-no-solution-lockin
+        severity: warning
+        check: review
+        rule: "Describes what and why; implementation choices go to Open questions or a linked design doc."
+      - id: F4-feature-label
+        severity: warning
+        check: lint
+        rule: "If the work belongs to an active feature in features.yml, it carries that feature:* label."
+  task:
+    required_sections: [Goal, Done when, Related]
+    rules:
+      - id: T1-done-when
+        severity: error
+        check: lint
+        rule: "Done when is a checklist of at least one '- [ ]' item."
+        pattern: '^- \[ \] .+'
+        min_matches: 1
+  pattern-parent:
+    required_sections: [Pattern, Reported at, Sweep result, Fix strategy, Acceptance criteria]
+    rules:
+      - id: P1-sweep-table
+        severity: error
+        check: lint
+        rule: "Sweep result is a table with Site, Verdict and Sub-issue columns, and names the commit swept."
+      - id: P2-children
+        severity: error
+        check: lint
+        rule: "Every Confirmed or Likely site has a sub-issue or 'covered by #n'."
+      - id: P3-recurrence-guard
+        severity: warning
+        check: review
+        rule: "One acceptance criterion prevents the next sibling (test, lint rule, wrapper)."
+      - id: P4-not-affected-kept
+        severity: warning
+        check: review
+        rule: "Not affected sites stay in the table with a reason."
+  sub-issue:
+    inherits: [bug, feature, task]
+    rules:
+      - id: S1-parent
+        severity: error
+        check: lint
+        rule: "Has exactly one parent issue."
+      - id: S2-one-site
+        severity: warning
+        check: review
+        rule: "Covers one site or one group of sites in the same file or feature."
+      - id: S3-area-consistent
+        severity: warning
+        check: lint
+        rule: "Area matches the code it changes, mapped by the area paths in labels.yml (may differ from the parent)."
+  initiative:
+    required_sections: [Goal, Success metric, Scope, Out of scope]
+    rules:
+      - id: I1-registry
+        severity: error
+        check: lint
+        rule: "Listed in features.yml with owner and status, and carries its feature:* label."
+      - id: I2-owner
+        severity: error
+        check: lint
+        rule: "Has an assignee who is the feature owner."
+      - id: I3-children
+        severity: warning
+        check: lint
+        rule: "Has at least one sub-issue once status is active."
+
+readiness:
+  r0: "Title, type, area, Where/In short. An idea; enough to place it."
+  r1: "r0 + all common errors fixed + kind's required sections present (Cause may be Unknown)."
+  r2: "r1 + no error left, Effort set, Cause known, no unchecked Open questions."
+  r3: "r2 + Effort Low or Medium + hidden acceptance scenarios exist + a person approved (label set by a person)."

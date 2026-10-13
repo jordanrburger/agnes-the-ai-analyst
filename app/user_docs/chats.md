@@ -48,6 +48,16 @@ A few things on the new-chat page are worth knowing:
   skills list. That text is not captured either: click the message box, or
   press **Esc** and then **/**, before you type.
 
+### Following what {{ brand }} is doing
+
+While {{ brand }} works, a single line under its message says what it is
+doing right now, such as "Querying orders", with a timer once a step takes a
+while. When the answer is done, the line folds into a short summary such as
+"4 steps · 1 retried". Open it to see each step by name, the result of a
+query as a table, or what went wrong in plain words. If a step needed a
+connection you don't have yet, a line under the steps says which one and
+links to where you can connect it.
+
 ### Commands {{ brand }} will not run
 
 {{ brand }} runs shell commands in a sandbox with a built-in guard. Some
@@ -62,12 +72,15 @@ there is usually another route.
 
 ### When {{ brand }} asks for permission
 
-Some actions pause and ask you first. The request appears in the
-conversation with buttons such as **Allow once**, **Allow for session** and
-**Deny** (or **Approve plan** / **Deny** for a proposed plan). Read what it
-wants to do before approving. Denying is always safe: {{ brand }} stops that
-action and tells you. In a conversation about an artifact, every write asks
-for approval; there is no **Allow for session**.
+Some actions pause and ask you first, such as publishing or sharing
+something, deleting, or running a command. The request appears as a
+question, with buttons named for what happens: **Share** /
+**Don't share**, **Run** / **Don't run**, or **Approve plan** / **Keep
+planning** for a proposed plan. Read what it wants to do before approving.
+Saying no is always safe: {{ brand }} stops that action and tells you.
+Creating something only you can see, or a new version of your own private
+artifact, doesn't ask: the result appears in the conversation with **Open**
+and **Undo**. In a conversation about an artifact, every write asks.
 
 When {{ brand }} uses its built-in artifact tools to write to an
 [artifact](/documentation/artifacts) — posting a comment, replying to one,
@@ -128,11 +141,15 @@ at all, its artifacts come back to the box even when you had staged others
 meanwhile — nothing is dropped; the strip then says, for example, "6 of 5 —
 remove one to send", and Send waits until you are back under five. When you send into a
 conversation that is still reconnecting, your text stays in the message box,
-dimmed, until the connection is back; if it does not come back, or you open
-another conversation meanwhile, the text is still there to send again. What you
-are typing is also kept if you reload the page in the same browser tab, until
-the message has actually gone out; opening a link that starts the chat with a
-question puts that question in the box instead.
+dimmed, until the connection is back; if it does not come back, the text is
+still there to send again, and if you open another conversation meanwhile it
+waits in the conversation you wrote it for. Each conversation keeps its own
+unsent text: switching conversations shows the text you left in that one, and
+what you typed in a new chat you did not send is waiting in the message box the
+next time you start a new chat. Only the text is kept this way, not files you
+attached. Unsent text is also kept if you reload the page in the same browser tab,
+until the message has actually gone out; opening a link that starts the chat
+with a question puts that question in the box instead.
 
 ### If you reload while an answer is being written
 
@@ -320,8 +337,8 @@ Good to know:
   the original. A very large document arrives in numbered parts over several
   automatic turns — you don't need to send anything to keep it going, and
   you'll see a short progress note as each part lands. A document too large
-  to finish this way after many parts stops with the remainder undelivered,
-  and the assistant is told so. A document with no readable text (a scan, a
+  to finish this way after many parts stops with the remainder undelivered;
+  you see a note saying delivery stopped and the assistant is told so. A document with no readable text (a scan, a
   password-protected or damaged file) cannot be delivered this way, and the
   assistant is told why. When several large documents arrive in one message,
   the extra ones reach the assistant with a later message.
@@ -487,7 +504,10 @@ questions there too:
    asks a question, `/agnes-new` starts a fresh conversation, and
    `/agnes-status` shows your active sessions with a link to the web chat.
 4. **In channels.** In channels your admin has enabled, mention the app in
-   a message to get an answer in the thread.
+   a message to get an answer in the thread. Everyone in the channel can read
+   the answer. When a channel is connected to an agent, the agent answers,
+   using your own access; each person who mentions it in a thread gets their
+   own conversation with it.
 
 Slack conversations appear in [Chats](/chats), labelled **Slack DM** or
 **Slack thread**. Some things — approving an action, for example — need the
@@ -504,3 +524,8 @@ web chat; {{ brand }} posts a link to continue there when that happens.
   have is faster and more exact than describing it.
 - **Archive rather than delete** when you are tidying up — you can always
   restore an archived conversation.
+
+
+## Long messages
+
+One message can contain up to 100,000 characters by default. Longer messages are refused with a message-too-long notice and are not added to the conversation. Upload large documents as files instead. Your admin can change this limit in [Server config](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.

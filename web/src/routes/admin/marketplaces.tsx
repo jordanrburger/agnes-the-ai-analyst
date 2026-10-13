@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useState } from 'react'
 import { useMemo } from 'react'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, SidePanel } from '../../patterns'
 import { marketplacesApi } from '../../features/marketplaces/api'
 import { CreateSheetBody } from '../../features/marketplaces/CreateSheet'
@@ -18,7 +18,7 @@ import {
 import {
   MARKETPLACE_COLUMNS,
   marketplaceRowActions,
-  matchesFilter,
+  searchText,
 } from '../../features/marketplaces/columns'
 import type {
   CreateMarketplaceRequest,
@@ -57,7 +57,6 @@ function MarketplacesRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => marketplacesApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
 
   const [filter, setFilter] = useState('')
   const [creating, setCreating] = useState(false)
@@ -79,7 +78,7 @@ function MarketplacesRoute() {
   useEffect(() => {
     if (marketplaces.error)
       toast('Failed to load marketplaces: ' + marketplaces.error.message, 'error')
-  }, [marketplaces.error, toast])
+  }, [marketplaces.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
@@ -218,7 +217,7 @@ function MarketplacesRoute() {
         placeholder: 'Filter by slug, name, or URL…',
         value: filter,
         onChange: setFilter,
-        matches: matchesFilter,
+        searchText,
       }}
       primaryAction={{ label: '+ Add marketplace', onClick: () => setCreating(true) }}
       body={{
@@ -340,8 +339,6 @@ function MarketplacesRoute() {
         onCancel={() => setDeleting(null)}
         onConfirm={() => remove.mutate()}
       />
-
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

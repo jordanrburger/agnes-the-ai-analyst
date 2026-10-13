@@ -88,7 +88,7 @@ function ListToolbarExample() {
         placeholder: 'Search by name or owner',
         value: term,
         onChange: setTerm,
-        matches: (r, t) => `${r.name} ${r.owner}`.toLowerCase().includes(t.trim().toLowerCase()),
+        searchText: (r) => [r.name, r.owner],
       }}
       facets={{
         label: 'Filter data packages',
@@ -210,7 +210,7 @@ function MultiSectionExample({ initialGrouping = 'kind' }: { initialGrouping?: s
             rows: PACKAGES,
             toFlat: toEntry('Data package'),
             facets: FACETS,
-            matches: (r, t) => `${r.name} ${r.owner}`.toLowerCase().includes(t.toLowerCase()),
+            searchText: (r) => [r.name, r.owner],
           }),
           sharedSection({
             id: 'domains',
@@ -219,7 +219,7 @@ function MultiSectionExample({ initialGrouping = 'kind' }: { initialGrouping?: s
             rows: DOMAINS,
             toFlat: toEntry('Memory domain'),
             facets: DOMAIN_FACETS,
-            matches: (r, t) => `${r.name} ${r.owner}`.toLowerCase().includes(t.toLowerCase()),
+            searchText: (r) => [r.name, r.owner],
           }),
         ],
       }}

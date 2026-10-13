@@ -1,4 +1,4 @@
-import { Badge, Card, StatusDot } from '@keboola/design'
+import { Badge, Card } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { Note } from '../../patterns'
 import { computeSummary } from './summary'
@@ -35,7 +35,7 @@ export function SyncNotice({ rows, badge, lastRefresh, runSummaryJob, jobError }
           Updated {lastRefresh ? lastRefresh.toLocaleTimeString() : '—'}
         </span>
         <Badge variant="pill" color={running ? 'amber-inverse' : 'green-inverse'}>
-          <StatusDot status={running ? 'warning' : 'success'} /> {running ? 'Syncing…' : 'Idle'}
+          {running ? 'Syncing…' : 'Idle'}
         </Badge>
       </div>
       <dl className="tw:m-0 tw:flex tw:flex-wrap tw:gap-3">

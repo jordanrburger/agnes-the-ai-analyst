@@ -232,6 +232,18 @@ class TestEmailAuth:
         )
         assert resp.status_code == 401
 
+    def test_signing_in_by_link_gives_an_older_account_its_default_agent(self, client):
+        from datetime import datetime, timezone
+
+        from src.repositories import agents_repo, users_repo
+
+        users_repo().create(id="ml-old-1", email="older@test.com", name="Older")
+        token = "tok_older_account_12345"
+        users_repo().update(id="ml-old-1", reset_token=hash_token(token), reset_token_created=datetime.now(timezone.utc))
+        resp = client.post("/auth/email/verify", json={"email": "older@test.com", "token": token})
+        assert resp.status_code == 200
+        assert any(a.get("is_default") for a in agents_repo().list_for_user("ml-old-1"))
+
     def test_concurrent_verify_only_one_wins(self, client):
         """Two concurrent magic-link verifies — exactly one must succeed (M10)."""
         from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -872,9 +884,20 @@ class TestLocalDevGroupsStartupValidation:
             monkeypatch.setenv("LOCAL_DEV_GROUPS", env_value)
         from app.main import create_app
 
-        with caplog.at_level(logging.WARNING, logger="app.main"):
+        import io
+
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        target = logging.getLogger("app.main")
+        previous_level = target.level
+        target.addHandler(handler)
+        target.setLevel(logging.WARNING)
+        try:
             create_app()
-        return caplog.text
+        finally:
+            target.removeHandler(handler)
+            target.setLevel(previous_level)
+        return stream.getvalue()
 
     def test_logs_count_and_ids_on_valid_input(self, tmp_path, monkeypatch, caplog):
         text = self._capture_startup_logs(

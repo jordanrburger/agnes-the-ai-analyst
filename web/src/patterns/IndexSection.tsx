@@ -6,11 +6,9 @@ import { applyFacets, appliedCount, countText } from './facets'
 import { useState } from 'react'
 import { GroupHeadTable, type GroupHeadProps } from './groupToggle'
 import { IndexBody, type IndexBodyProps, type IndexGroup } from './IndexBody'
-import type { IndexSearch, QueryLike } from './IndexPage'
+import { searchRows, type IndexSearch, type QueryLike } from './IndexPage'
 import { useSharedSection } from './sharedToolbar'
 import type { ViewState } from './StateView'
-
-export type ServerSearch = Omit<IndexSearch<unknown>, 'matches'>
 
 export interface IndexSectionProps<T> {
   sectionId?: string
@@ -23,7 +21,7 @@ export interface IndexSectionProps<T> {
   /** Links or buttons in the section head (`.apg-sechead__end`). */
   actions?: ReactNode
   query: QueryLike<T[]>
-  search?: IndexSearch<T> | ServerSearch
+  search?: IndexSearch<T>
   filter?: { control: ReactNode; active: boolean }
   facets?: ListFacets<T>
   /** Filtered-count readout at the toolbar's end; `countText` from facets.ts. */
@@ -84,8 +82,7 @@ export function IndexSection<T>({
   const shared = useSharedSection<T>(sectionId)
   const all = query.data ?? []
   const term = search?.value.trim() ?? ''
-  const searched =
-    search && 'matches' in search && term !== '' ? all.filter((r) => search.matches(r, term)) : all
+  const searched = searchRows(all, search)
   const rows = shared
     ? shared.filter(all)
     : facets
@@ -97,8 +94,7 @@ export function IndexSection<T>({
       filter?.active === true ||
       (facets ? appliedCount(facets.selection) > 0 : false)
   const narrowedOnServer =
-    !shared &&
-    (filter?.active === true || (search !== undefined && !('matches' in search) && term !== ''))
+    !shared && (filter?.active === true || (search?.server === true && term !== ''))
   const state = sectionState(query, rows, narrowed, narrowedOnServer)
   const showEmpty = state === 'empty' && empty !== undefined
   const loading = state === 'loading'

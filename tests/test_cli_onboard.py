@@ -722,18 +722,20 @@ def test_resolve_credential_falls_back_to_browser_login_when_nothing_else(monkey
 
     captured = {}
 
-    def _fake_browser_login(server_url, *, no_browser=False, token_name=None):
+    def _fake_browser_login(server_url, *, no_browser=False, token_name=None, login_timeout=180):
         captured["server_url"] = server_url
         captured["no_browser"] = no_browser
+        captured["login_timeout"] = login_timeout
         return {"token": "tok", "email": "a@b.com"}
 
     monkeypatch.setattr("cli.commands.auth.browser_login", _fake_browser_login)
     source = onb._resolve_onboard_credential(
-        setup_code=None, server_url="https://agnes.example.com", quiet=True, no_browser=True
+        setup_code=None, server_url="https://agnes.example.com", quiet=True, no_browser=True, login_timeout=600
     )
     assert source == onb.AUTH_BROWSER_LOGIN
     assert captured["server_url"] == "https://agnes.example.com"
     assert captured["no_browser"] is True
+    assert captured["login_timeout"] == 600
 
 
 # --------------------------------------------------------------------------- #
@@ -744,7 +746,7 @@ def test_resolve_credential_falls_back_to_browser_login_when_nothing_else(monkey
 def test_agnes_setup_code_env_var_is_honoured(tmp_path, monkeypatch, stubbed):
     captured = {}
 
-    def _fake_resolve(*, setup_code, server_url, quiet, no_browser=False):
+    def _fake_resolve(*, setup_code, server_url, quiet, no_browser=False, login_timeout=180):
         captured["setup_code"] = setup_code
         return onb.AUTH_SETUP_CODE
 
@@ -758,7 +760,7 @@ def test_agnes_setup_code_env_var_is_honoured(tmp_path, monkeypatch, stubbed):
 def test_explicit_setup_code_flag_wins_over_env(tmp_path, monkeypatch, stubbed):
     captured = {}
 
-    def _fake_resolve(*, setup_code, server_url, quiet, no_browser=False):
+    def _fake_resolve(*, setup_code, server_url, quiet, no_browser=False, login_timeout=180):
         captured["setup_code"] = setup_code
         return onb.AUTH_SETUP_CODE
 

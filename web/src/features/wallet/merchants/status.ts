@@ -50,8 +50,6 @@ export function safeOriginHref(origin: string): string | null {
   }
 }
 
-export function matchesMerchant(m: Merchant, term: string): boolean {
-  const q = term.trim().toLowerCase()
-  if (!q) return true
-  return [m.display_name, m.origin, m.pay_to, m.id].some((v) => (v ?? '').toLowerCase().includes(q))
+export function merchantSearchText(m: Merchant): string[] {
+  return [m.display_name, m.origin, m.pay_to, m.id].map((v) => v ?? '')
 }

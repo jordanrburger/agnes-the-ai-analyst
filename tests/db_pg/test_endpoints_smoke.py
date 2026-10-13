@@ -510,6 +510,36 @@ class TestMemoryReviewSmoke:
         assert r.json()["detail"] == {"error": "not_a_curator"}
 
 
+class TestMemoryLoopReadsSmoke:
+    def test_pipeline_and_impact_answer_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        responses = [c.get("/api/memory/pipeline", headers=h), c.get("/api/memory/impact", headers=h)]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 2, [r.text for r in responses]
+            return
+        assert [r.status_code for r in responses] == [200, 200], [r.text for r in responses]
+        assert responses[1].json()["comparison"]["basis"] == "all_conversations"
+        assert c.get("/api/memory/pipeline", headers=_analyst_headers(seeded_app_both)).status_code == 403
+
+
+class TestMemoryOpenQuestionsSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        base = "/api/memory/open-questions"
+        responses = [
+            c.get(base, headers=h),
+            c.post(f"{base}/q_x/answer", json={"answer": "yes"}, headers=h),
+            c.put(f"{base}/q_x/dismissal", json={}, headers=h),
+            c.delete(f"{base}/q_x/dismissal", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 4, [r.text for r in responses]
+            return
+        assert [r.status_code for r in responses] == [200, 404, 404, 404], [r.text for r in responses]
+        assert responses[0].json() == {"questions": []}
+        assert c.get(base, headers=_analyst_headers(seeded_app_both)).status_code == 403
+
+
 class TestMemoryReceivedSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -3114,6 +3144,17 @@ class TestAdminDashboardSmoke:
         r = seeded_app_both["client"].get("/api/admin/dashboard/signals")
         assert r.status_code in (401, 403)
 
+    def test_overview_returns_setup_chain_and_queues(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/dashboard/overview",
+            headers=_admin_headers(seeded_app_both),
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert isinstance(body["needs_you"], list)
+        assert body["setup"]["total"] == len(body["setup"]["steps"])
+        assert seeded_app_both["client"].get("/api/admin/dashboard/overview").status_code in (401, 403)
+
 
 # ---------------------------------------------------------------------------
 # Reports (marketplace usage digest)
@@ -3163,6 +3204,8 @@ class TestReportsSmoke:
 class TestPrivacyPageSmoke:
     def test_answers_without_credentials(self, seeded_app_both):
         r = seeded_app_both["client"].get("/privacy", follow_redirects=False)
+        assert r.status_code == 200
+        r = seeded_app_both["client"].get("/_legacy/privacy", follow_redirects=False)
         assert r.status_code == 200
         assert "Where your data goes" in r.text
 

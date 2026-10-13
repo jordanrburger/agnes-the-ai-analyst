@@ -436,7 +436,8 @@ class JobsRepository:
                        lease_token = ?,
                        started_at = COALESCE(started_at, ?),
                        attempts = attempts + 1,
-                       lease_expires_at = ?
+                       lease_expires_at = ?,
+                       error = NULL
                    WHERE id = ?""",
                 [worker_id, lease_token, now, lease_expires_at, job["id"]],
             )
@@ -502,7 +503,7 @@ class JobsRepository:
                 payload["result"] = result
                 mutated = self.conn.execute(
                     """UPDATE jobs
-                       SET status = 'done', finished_at = ?, lease_expires_at = NULL, payload_json = ?
+                       SET status = 'done', finished_at = ?, lease_expires_at = NULL, error = NULL, payload_json = ?
                        WHERE id = ? AND lease_token = ? AND status = 'running'
                        RETURNING id""",
                     [now, json.dumps(payload), job_id, lease_token],
@@ -510,7 +511,7 @@ class JobsRepository:
             else:
                 mutated = self.conn.execute(
                     """UPDATE jobs
-                       SET status = 'done', finished_at = ?, lease_expires_at = NULL
+                       SET status = 'done', finished_at = ?, lease_expires_at = NULL, error = NULL
                        WHERE id = ? AND lease_token = ? AND status = 'running'
                        RETURNING id""",
                     [now, job_id, lease_token],

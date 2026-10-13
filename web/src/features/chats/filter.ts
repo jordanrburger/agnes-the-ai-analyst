@@ -66,10 +66,7 @@ export function matchesFacets(
   })
 }
 
-export function matchesSearch(row: ChatRow, term: string): boolean {
-  const t = term.trim().toLowerCase()
-  return t === '' || row.search.toLowerCase().includes(t)
-}
+export const chatSearchText = (row: ChatRow): string => row.search
 
 function compare(a: string, b: string): number {
   return a.localeCompare(b, undefined, { sensitivity: 'base' })

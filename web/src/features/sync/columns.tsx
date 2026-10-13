@@ -35,14 +35,8 @@ export function refreshChip(row: TableRegistryRow): string {
   return REFRESH_MODE_LABEL[mode] || mode
 }
 
-export function matchesFilter(row: TableRegistryRow, term: string): boolean {
-  const ft = term.trim().toLowerCase()
-  if (!ft) return true
-  return (
-    row.id.toLowerCase().includes(ft) ||
-    (row.source_type || '').toLowerCase().includes(ft) ||
-    (row.bucket || '').toLowerCase().includes(ft)
-  )
+export function searchText(row: TableRegistryRow): string[] {
+  return [row.id, row.source_type || '', row.bucket || '']
 }
 
 type StatusColor = 'green-inverse' | 'red' | 'orange-inverse' | 'blue-inverse' | 'gray-inverse'

@@ -416,7 +416,7 @@ def test_chat_desktop_keeps_its_type_size_and_draws_no_cue_on_a_table_that_fits(
     ("path", "token_key", "selector"),
     [
         ("/library", "analyst_token", "#lib-search"),
-        ("/semantic-layer", "analyst_token", "#sl-search"),
+        ("/_legacy/semantic-layer", "analyst_token", "#sl-search"),
     ],
     ids=["toolbar-search", "semantic-layer-search"],
 )

@@ -626,25 +626,30 @@ async def _heartbeat_loop(job_id: str, worker_id: str, lease_token: str, lease_s
     interval = max(lease_seconds / 3, _MIN_HEARTBEAT_INTERVAL_S)
     while True:
         await asyncio.sleep(interval)
-        try:
-            ok = await to_thread_drain_on_cancel(_jobs_repo().heartbeat, job_id, worker_id, lease_token, lease_seconds)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception(
-                "worker %s: heartbeat for job %s failed transiently (non-fatal); retrying next tick",
-                worker_id,
-                job_id,
-            )
-            continue
-        if not ok:
-            logger.warning(
-                "worker %s: heartbeat lost for job %s (lease reclaimed — possibly by another slot of "
-                "this same worker); abandoning heartbeat",
-                worker_id,
-                job_id,
-            )
+        if not await _extend_lease(job_id, worker_id, lease_token, lease_seconds):
             return
+
+
+async def _extend_lease(job_id: str, worker_id: str, lease_token: str, lease_seconds: int) -> bool:
+    try:
+        ok = await to_thread_drain_on_cancel(_jobs_repo().heartbeat, job_id, worker_id, lease_token, lease_seconds)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception(
+            "worker %s: heartbeat for job %s failed transiently (non-fatal); retrying next tick",
+            worker_id,
+            job_id,
+        )
+        return True
+    if not ok:
+        logger.warning(
+            "worker %s: heartbeat lost for job %s (lease reclaimed — possibly by another slot of "
+            "this same worker); abandoning heartbeat",
+            worker_id,
+            job_id,
+        )
+    return ok
 
 
 async def _settle_typed_result(job_id: str, kind_name: str, lease_token: str, result: object) -> bool:
@@ -734,6 +739,7 @@ async def _run_one(
 
     llm_token = bind_llm_context(job_id=str(job.get("id") or "") or None)
     try:
+        await _extend_lease(job["id"], worker_id, lease_token, kind.lease_seconds)
         hb_task = asyncio.create_task(
             _heartbeat_loop(job["id"], worker_id, lease_token, kind.lease_seconds),
             name=f"worker-heartbeat-{job['id']}",

@@ -132,13 +132,13 @@
   margin: 12px 0;
 }
 
-.prose-view__body pre {
+.prose-view__body:not(.news-content) pre {
   overflow-x: visible;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.prose-view__body pre code {
+.prose-view__body:not(.news-content) pre code {
   white-space: inherit;
 }
 

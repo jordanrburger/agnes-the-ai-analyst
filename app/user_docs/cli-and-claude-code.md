@@ -59,7 +59,19 @@ agnes onboard --server-url {{ server_url }} --workspace .
 downloads your data, installs your marketplace plugins and checks everything
 works. It's safe to run again if something was interrupted. On a machine with
 no browser, use `agnes auth login --no-browser` to get a link you can open
-somewhere else.
+somewhere else. The sign-in waits 180 seconds by default; if a first login on a
+new device needs longer, add `--login-timeout 600` (30 to 3600 seconds) to
+`agnes auth login` or `agnes onboard`.
+
+`agnes onboard` never prompts in the terminal when it runs without one or with
+`--json`; `--yes` does the same in a terminal and takes the default answer to
+every question. When a sign-in is needed, the browser flow still opens and waits
+up to `--login-timeout`. With `--no-browser` and no sign-in at all, it prints the
+link and waits for you to open it, also up to `--login-timeout`. If the saved
+sign-in has been rejected by the server, onboarding removes it and signs you in
+again the same way; with `--no-browser` it stops instead and the `auth` step is
+reported as failed.
+`agnes onboard --telemetry` also turns on session telemetry after sign-in.
 
 Afterwards, restart Claude Code in the workspace folder. Your plugins, hooks
 and tools only load in a new session.
@@ -92,6 +104,8 @@ never lands in your shell history.
 | `agnes auth status` | Shows who you're signed in as and when your token expires |
 | `agnes docs list [TERM]` | Lists these documentation pages, or searches them |
 | `agnes docs show <slug>` | Reads one documentation page in the terminal |
+| `agnes memory notes list` | Shows what {{ brand }} remembers about you |
+| `agnes memory notes add "<note>"` | Saves a note about you that you confirmed; `remove <id>` takes it back, `suggest` offers a fact to everyone |
 
 Add `--json` to most commands to get output that scripts and agents can read.
 
@@ -301,7 +315,9 @@ automatically when a Claude Code session starts or ends in that folder:
   something needs attention, such as a failed step or a token that's about
   to expire, Claude tells you. Otherwise it stays quiet.
 - **When a session ends,** `agnes push` uploads that session's conversation
-  and your personal notes file (`.claude/CLAUDE.local.md`) to {{ brand }}.
+  and your personal notes file (`.claude/CLAUDE.local.md`) to {{ brand }}. A
+  session in which nothing was said yet is not uploaded; it is sent once it
+  holds its first message.
 
 The hooks only run in your {{ brand }} workspace folder, not in your other
 projects. To keep a particular session from being uploaded, type

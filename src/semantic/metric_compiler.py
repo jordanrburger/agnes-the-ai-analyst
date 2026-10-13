@@ -63,6 +63,39 @@ def _qualified_sql(text: str) -> str:
     return node.sql(dialect="duckdb", identify=True, comments=False)
 
 
+def _time_expression(contract: dict[str, Any]) -> str:
+    column = f"{TABLE_ALIAS}.{quote_ident(contract['time_column'])}"
+    cast = contract.get("time_column_cast")
+    if cast:
+        return f"TRY_CAST({column} AS {cast})"
+    return column
+
+
+def compile_invalid_time_check(
+    contract: dict[str, Any], *, relation: str | None = None, filters: dict[str, list[Any]] | None = None
+) -> str | None:
+    contract = normalize_contract(contract)
+    cast = contract.get("time_column_cast")
+    if not cast:
+        return None
+    column = f"{TABLE_ALIAS}.{quote_ident(contract['time_column'])}"
+    conditions = [f"({_qualified_sql(predicate)})" for predicate in contract["required_predicates"]]
+    allowed = set(contract["dimensions"])
+    given = filters or {}
+    for name, values in _compile_filters({k: v for k, v in given.items() if v} or None, allowed):
+        target = f"{TABLE_ALIAS}.{quote_ident(name)}"
+        if len(values) == 1:
+            conditions.append(f"{target} = {literal(values[0])}")
+        else:
+            conditions.append(f"{target} IN ({', '.join(literal(v) for v in values)})")
+    if any(not values for values in given.values()):
+        conditions.append("FALSE")
+    conditions.append(f"{column} IS NOT NULL")
+    conditions.append(f"TRY_CAST({column} AS {cast}) IS NULL")
+    source = quote_ident(relation if relation is not None else contract["table"])
+    return f"SELECT COUNT(*) AS {quote_ident('value')} FROM {source} AS {TABLE_ALIAS} WHERE {' AND '.join(conditions)}"
+
+
 def _as_date(value: Any, key: str) -> date:
     if type(value) is date:
         return value
@@ -154,7 +187,7 @@ def compile_metric_request(
 
     start, end = _resolve_time_range(request.get("time_range"), today)
 
-    time_column = f"{TABLE_ALIAS}.{quote_ident(contract['time_column'])}"
+    time_column = _time_expression(contract)
     select: list[str] = []
     if grain is not None:
         select.append(f"date_trunc('{grain}', {time_column}) AS {quote_ident('period')}")

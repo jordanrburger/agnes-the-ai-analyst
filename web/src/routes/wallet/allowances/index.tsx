@@ -26,8 +26,6 @@ function WalletAllowancesRoute() {
           canControl={shell.overview.data?.can_control === true}
         />
       }
-    >
-      {shell.toasts}
-    </IndexPage>
+    ></IndexPage>
   )
 }

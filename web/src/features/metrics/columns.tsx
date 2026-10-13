@@ -1,7 +1,7 @@
 import { Badge, Link } from '@keboola/design'
 import type { MouseEvent } from 'react'
 import type { Column } from '../../patterns'
-import { approverLabel, fmtTime, stateBadge } from './state'
+import { approverLabel, attentionLabel, fmtTime, stateBadge } from './state'
 import type { MetricRow } from './types'
 import { metricPath } from './url'
 
@@ -26,6 +26,7 @@ export function metricColumns(
   governance: boolean,
   onOpen: (row: MetricRow) => void,
   fromChat?: string,
+  showReasons = false,
 ): Column<MetricRow>[] {
   const columns: Column<MetricRow>[] = [
     {
@@ -63,6 +64,23 @@ export function metricColumns(
   if (!governance) return columns
   return [
     ...columns,
+    ...(showReasons
+      ? [
+          {
+            id: 'reasons',
+            header: 'Why it needs attention',
+            cell: (row: MetricRow) => (
+              <span className="tw:flex tw:flex-wrap tw:gap-1">
+                {(row.attention_reasons ?? []).map((code) => (
+                  <Badge key={code} variant="pill" color="amber-inverse" data-reason={code}>
+                    {attentionLabel(code)}
+                  </Badge>
+                ))}
+              </span>
+            ),
+          },
+        ]
+      : []),
     {
       id: 'owner',
       header: 'Owner',

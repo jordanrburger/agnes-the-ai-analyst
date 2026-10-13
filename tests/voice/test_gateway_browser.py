@@ -149,6 +149,12 @@ def _until_closed(ws) -> list[dict]:
     return _until(ws, lambda message: False)
 
 
+def _wait_for(condition, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+
 def test_full_browser_call(env, fake_provider):
     fake_provider.script = [
         AudioOut(b"\x01\x00" * 240),
@@ -433,6 +439,118 @@ def test_spoken_end_call_with_a_space_hangs_up_despite_a_late_caller_transcript(
     assert [c["text"] for c in _chunks(t["call_id"]) if c["speaker"] == "agent"] == ["Thanks, goodbye"]
 
 
+def test_end_call_leaked_with_arguments_is_cut_and_hangs_up_before_the_turn_completes(env, fake_provider):
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        InputTranscript("Stačí, čus."),
+        OutputTranscript("Dík, čus! end_call{reason:the caller said goodbye"),
+        OutputTranscript('Tak jo, měj se. Čus! end_call{reason: "caller ended conversation"}'),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        _until_closed(ws)
+    call = _call(t["call_id"])
+    assert (call["state"], call["end_reason"]) == ("ended", "agent_hangup")
+    chunks = _chunks(t["call_id"])
+    assert [c["text"] for c in chunks if c["speaker"] == "agent"] == ["Dík, čus!"]
+    assert not any("end_call" in c["text"] for c in chunks)
+
+
+def test_spoken_marker_keeps_queued_goodbye_audio_and_drops_later_output(env, fake_provider):
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript("Dík, čus! end_call{reason: bye"),
+        AudioOut(b"\x05\x00" * 240),
+        OutputTranscript(" a ještě jednou čus"),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        frames = _until_closed(ws)
+    assert not any((_json(m) or {}).get("type") == "flush" for m in frames)
+    assert not any(_is_audio(m) for m in frames)
+    call = _call(t["call_id"])
+    assert (call["state"], call["end_reason"]) == ("ended", "agent_hangup")
+    assert [c["text"] for c in _chunks(t["call_id"]) if c["speaker"] == "agent"] == ["Dík, čus!"]
+
+
+def test_agent_explaining_the_end_call_function_keeps_the_call(env, fake_provider):
+    sentence = "The function is end_call(reason) for ending a call, so I only use it when you say goodbye."
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript(sentence),
+        TurnComplete(),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        _wait_for(lambda: _chunks(t["call_id"]))
+        ws.send_json({"type": "hangup"})
+        _until_closed(ws)
+    assert _call(t["call_id"])["end_reason"] == "hangup"
+    assert [c["text"] for c in _chunks(t["call_id"])] == [sentence]
+
+
+def test_end_call_with_an_object_argument_is_cut_and_hangs_up(env, fake_provider):
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript('Čus! end_call( {"reason":"bye"} )'),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        _until_closed(ws)
+    call = _call(t["call_id"])
+    assert (call["state"], call["end_reason"]) == ("ended", "agent_hangup")
+    assert [c["text"] for c in _chunks(t["call_id"])] == ["Čus!"]
+
+
+def test_transcripts_after_the_call_stopped_are_not_stored(env, fake_provider):
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript("Čus! end_call{reason: bye}"),
+        InputTranscript("pozdní věta volajícího"),
+        OutputTranscript("pozdní věta agenta"),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        _until_closed(ws)
+    assert [c["text"] for c in _chunks(t["call_id"])] == ["Čus!"]
+
+
+def test_czech_colloquial_farewell_exchange_hangs_up(env, fake_provider):
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript("Dobrý den, tady CEO."),
+        TurnComplete(),
+        InputTranscript("Stačí, čus."),
+        AudioOut(b"\x05\x00" * 240),
+        OutputTranscript("Dík, čus!"),
+        TurnComplete(),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 1})
+        _until_closed(ws)
+    assert _call(t["call_id"])["end_reason"] == "agent_hangup"
+
+
 def test_farewell_exchange_after_the_greeting_hangs_up(env, fake_provider):
     fake_provider.script = [
         AudioOut(b"\x04\x00" * 240),
@@ -587,3 +705,50 @@ def test_voice_instruction_never_names_the_owner(env, fake_provider):
     instruction = fake_provider.connect_configs[0].system_instruction
     assert owner.get("name") and owner["name"] not in instruction
     assert "question for" not in instruction and "end_call" in instruction
+
+
+def _chat_session_for(user_email: str, agent_id: str) -> str:
+    import uuid
+
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    session_id = str(uuid.uuid4())
+    chat_session_repo().create_session(
+        user_email=user_email, surface=Surface.WEB, agent_id=agent_id, session_id=session_id
+    )
+    return session_id
+
+
+def _post_ticket(env, session_id):
+    return env["c"].post(
+        f"/api/v1/agents/{SLUG}/voice/ticket", json={"chat_session_id": session_id}, headers=env["analyst"]
+    )
+
+
+def test_ticket_accepts_an_own_session_of_the_same_agent(env):
+    session_id = _chat_session_for("analyst@test.com", "agent-ceo")
+    r = _post_ticket(env, session_id)
+    assert r.status_code == 201, r.text
+    assert _call(r.json()["call_id"])["config_snapshot"]["attach_session_id"] == session_id
+
+
+def test_ticket_refuses_a_foreign_session(env):
+    r = _post_ticket(env, _chat_session_for("admin@test.com", "agent-ceo"))
+    assert r.status_code == 404
+    assert r.json()["error"] == "chat_session_not_found"
+
+
+def test_ticket_refuses_a_session_of_another_agent(env):
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="agent-two", owner_user_id="analyst1", name="Two", slug="two")
+    r = _post_ticket(env, _chat_session_for("analyst@test.com", "agent-two"))
+    assert r.status_code == 409
+    assert r.json()["error"] == "chat_session_agent_mismatch"
+
+
+def test_ticket_without_a_session_still_works(env):
+    r = env["c"].post(f"/api/v1/agents/{SLUG}/voice/ticket", headers=env["analyst"])
+    assert r.status_code == 201, r.text
+    assert "attach_session_id" not in _call(r.json()["call_id"])["config_snapshot"]

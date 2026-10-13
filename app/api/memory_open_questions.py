@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.auth.access import require_admin
+from app.auth.dependencies import require_person_credential
+from src.audit_helpers import log_safe
+from src.corporate_memory.open_questions import (
+    OpenQuestion,
+    OpenQuestionError,
+    answer_open_question,
+    dismiss_open_question,
+    list_open_questions,
+    reopen_open_question,
+)
+
+router = APIRouter(prefix="/api/memory/open-questions", tags=["memory"])
+
+
+class OpenQuestionSampleOut(BaseModel):
+    source: str
+    thread_id: str
+    conversation_end: str | None
+
+
+class OpenQuestionOut(BaseModel):
+    question_id: str
+    subject: str
+    status: Literal["open", "answered", "dismissed"]
+    reopened: bool
+    signals: int
+    distinct_users: int
+    conversations: int
+    first_seen_at: str | None
+    last_seen_at: str | None
+    samples: list[OpenQuestionSampleOut]
+    decided_by: str | None
+    decided_at: str | None
+    answer_signal_id: str | None
+    note: str | None
+
+
+class OpenQuestionListResponse(BaseModel):
+    questions: list[OpenQuestionOut]
+
+
+class OpenQuestionAnswerIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    answer: str = Field(..., min_length=1, max_length=4000)
+
+
+class OpenQuestionDismissIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = Field(None, max_length=2000)
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if isinstance(value, datetime) else value
+
+
+def _out(question: OpenQuestion) -> OpenQuestionOut:
+    return OpenQuestionOut(
+        question_id=question.question_id,
+        subject=question.subject,
+        status=question.status,
+        reopened=question.reopened,
+        signals=question.signals,
+        distinct_users=question.distinct_users,
+        conversations=question.conversations,
+        first_seen_at=_iso(question.first_seen_at),
+        last_seen_at=_iso(question.last_seen_at),
+        samples=[
+            OpenQuestionSampleOut(
+                source=str(s.get("source") or ""),
+                thread_id=str(s.get("thread_id") or ""),
+                conversation_end=_iso(s.get("conversation_end")),
+            )
+            for s in question.samples
+        ],
+        decided_by=question.decided_by,
+        decided_at=_iso(question.decided_at),
+        answer_signal_id=question.answer_signal_id,
+        note=question.note,
+    )
+
+
+def _error(exc: OpenQuestionError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail={"error": exc.code})
+
+
+def _audit(user: dict, action: str, question_id: str, params: dict[str, Any]) -> None:
+    log_safe(
+        user_id=user["id"],
+        action=action,
+        resource=f"memory_open_question:{question_id}",
+        params=params,
+        result="success",
+    )
+
+
+@router.get("", response_model=OpenQuestionListResponse)
+def list_memory_open_questions(
+    include_decided: bool = Query(False),
+    limit: int = Query(50, ge=1, le=200),
+    _user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> OpenQuestionListResponse:
+    """Open knowledge questions: what people needed the organisation to have decided, and it had not.
+
+    Each question gathers the `knowledge_missing` memory signals whose wording matches once case and spacing are
+    ignored, most-asked first. An answered or dismissed
+    question is open again (`reopened`) when a conversation the decision did not consider asks it. Pass
+    `include_decided=true` to list answered and dismissed questions too. Admin only.
+    """
+    try:
+        questions = list_open_questions(include_decided=include_decided, limit=limit)
+    except OpenQuestionError as exc:
+        raise _error(exc) from exc
+    return OpenQuestionListResponse(questions=[_out(q) for q in questions])
+
+
+@router.post("/{question_id}/answer", response_model=OpenQuestionOut)
+def answer_memory_open_question(
+    question_id: str,
+    body: OpenQuestionAnswerIn,
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> OpenQuestionOut:
+    """Answer an open knowledge question. Admin only.
+
+    The answer is recorded as a memory signal (origin `open_question`) and a direct improvement run is queued, so
+    it reaches review as an improvement proposal like any taught fact; nothing is written to memory here. Contact
+    details in the answer are masked before it is stored. A question that is already answered or dismissed answers
+    `409 question_decided` until it is reopened.
+    """
+    try:
+        question = answer_open_question(question_id, answer=body.answer, actor_id=user["id"])
+    except OpenQuestionError as exc:
+        raise _error(exc) from exc
+    _audit(user, "memory.open_question_answered", question_id, {"answer_signal_id": question.answer_signal_id})
+    return _out(question)
+
+
+@router.put("/{question_id}/dismissal", response_model=OpenQuestionOut)
+def dismiss_memory_open_question(
+    question_id: str,
+    body: OpenQuestionDismissIn,
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> OpenQuestionOut:
+    """Dismiss an open knowledge question, with an optional note. Admin only.
+
+    It comes back as open when a conversation the dismissal did not consider asks it again.
+    """
+    try:
+        question = dismiss_open_question(question_id, actor_id=user["id"], note=body.note)
+    except OpenQuestionError as exc:
+        raise _error(exc) from exc
+    _audit(user, "memory.open_question_dismissed", question_id, {"note": body.note})
+    return _out(question)
+
+
+@router.delete("/{question_id}/dismissal", status_code=204)
+def reopen_memory_open_question(
+    question_id: str,
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> Response:
+    """Reopen an answered or dismissed open knowledge question. Admin only."""
+    try:
+        reopen_open_question(question_id)
+    except OpenQuestionError as exc:
+        raise _error(exc) from exc
+    _audit(user, "memory.open_question_reopened", question_id, {})
+    return Response(status_code=204)

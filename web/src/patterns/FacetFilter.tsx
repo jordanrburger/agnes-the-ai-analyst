@@ -22,6 +22,7 @@ import {
   type FacetMatch,
   type FacetSelection,
 } from './facets'
+import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 
 export interface FacetMenu {
   open: boolean
@@ -151,9 +152,6 @@ function clampMenu(menu: HTMLElement | null, cssMax: { current: number | null })
   menu.style.maxHeight = h === null ? '' : `${h}px`
 }
 
-// Past this many options a category grows its own search field.
-const CAT_SEARCH_MIN = 10
-
 interface CatOptionsProps {
   label: string
   match?: FacetMatch
@@ -168,10 +166,6 @@ interface CatOptionsProps {
   onFilter: () => void
 }
 
-/** One category's options — with `setupCatSearch`'s field when there are
-    more than ten. The field narrows the OPTIONS, never the rows; a miss is
-    `fbar-menu__opt--miss`, as in the legacy script. Escape with a query
-    clears it rather than closing the menu. */
 function CatOptions({
   label,
   match,
@@ -185,9 +179,9 @@ function CatOptions({
   onFilter,
 }: CatOptionsProps) {
   const [q, setQ] = useState('')
-  const needle = q.trim().toLowerCase()
-  const searchable = options.length > CAT_SEARCH_MIN
-  const hit = (v: string) => !needle || v.toLowerCase().trim().includes(needle)
+  const needle = q.trim()
+  const searchable = options.length > QUICK_FILTER_THRESHOLD
+  const hit = (v: string) => matchesAllTerms(v, needle)
   const shown = options.filter(hit).length
 
   useLayoutEffect(() => {

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { toastShown } from '../../test-toasts'
 
 const PILOT = '/admin/tokens'
 
@@ -322,6 +323,6 @@ describe('AdminTokensPage', () => {
   it('shows the legacy failure text and toast when the list request fails', async () => {
     mount({ 'GET /auth/admin/tokens': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load tokens: boom')
-    expect(await screen.findByText('Failed to load tokens')).toHaveClass('toast', 'error')
+    await toastShown('Failed to load tokens', 'error')
   })
 })

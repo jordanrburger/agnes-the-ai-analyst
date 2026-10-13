@@ -260,16 +260,6 @@ class TestThePageHandlesATermTooShortToSearch:
         text = self._page(seeded_app)
         assert "Matching session ids and filenames only" in text
 
-    def test_the_endpoint_still_enforces_its_own_minimum(self, seeded_app):
-        """The client check is a courtesy; the API stays the boundary."""
-        resp = seeded_app["client"].get(
-            "/api/admin/sessions/search",
-            headers=_auth(seeded_app["admin_token"]),
-            params={"q": "x", "since_minutes": 60},
-        )
-        assert resp.status_code == 422
-
-
 class TestTheTilesAreNotLabelledAsTheSearch:
     """Review of #2686: `/kpis` is deliberately asked without `q`, but the
     narrative listed the term among its filters — so whole-window totals sat

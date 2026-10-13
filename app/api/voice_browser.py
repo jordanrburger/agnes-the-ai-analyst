@@ -39,6 +39,9 @@ _REFUSAL_STATUS = {
     "agent_owner_deactivated": 403,
     "agent_voice_disabled": 409,
     "instructions_too_long": 409,
+    "chat_session_not_found": 404,
+    "chat_session_agent_mismatch": 409,
+    "chat_session_not_attachable": 409,
     "line_busy": 409,
 }
 _REFUSAL_MESSAGES = {
@@ -49,6 +52,9 @@ _REFUSAL_MESSAGES = {
     "agent_owner_deactivated": "This agent is paused: its owner's account is deactivated.",
     "agent_voice_disabled": "This agent does not take calls.",
     "instructions_too_long": "This agent's instructions are too long for a call.",
+    "chat_session_not_found": "That chat does not exist or is not yours.",
+    "chat_session_agent_mismatch": "That chat is with a different agent.",
+    "chat_session_not_attachable": "A call cannot join a chat that has other participants.",
     "line_busy": "The line is busy, try again in a few minutes.",
 }
 
@@ -58,6 +64,7 @@ ws_router = APIRouter(tags=["voice"])
 
 class VoiceTicketBody(BaseModel):
     lang: str | None = Field(default=None, max_length=35)
+    chat_session_id: str | None = Field(default=None, max_length=64)
 
 
 class VoiceTicketAgent(BaseModel):
@@ -90,7 +97,10 @@ def _refusal(exc: AdmissionRefused) -> JSONResponse:
     response_model=VoiceTicketResponse,
     responses={
         403: {"description": "agent_not_accessible, agent_owner_deactivated or instructions_not_accessible"},
-        409: {"description": "line_busy, agent_voice_disabled or instructions_too_long"},
+        404: {"description": "chat_session_not_found"},
+        409: {
+            "description": "line_busy, agent_voice_disabled, instructions_too_long, chat_session_agent_mismatch or chat_session_not_attachable"
+        },
         501: {"description": "requires_postgres_backend"},
         503: {"description": "voice_not_configured or instructions_unavailable"},
     },
@@ -100,12 +110,21 @@ async def issue_voice_ticket(
     body: VoiceTicketBody | None = None,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
 ) -> Any:
-    """Start a browser call to the agent: admit the call and mint the ticket that opens its audio socket."""
+    """Start a browser call to the agent: admit the call and mint the ticket that opens its audio socket.
+
+    With `chat_session_id` (an open chat of the caller with the same agent) the call's transcript is written into
+    that chat and the voice agent hears its recent messages."""
     voice_calls_repo()
     lang = body.lang if body is not None else None
+    attach_session_id = body.chat_session_id if body is not None else None
     try:
         call = await asyncio.to_thread(
-            admit_call, user=principal.user, agent=principal.agent, channel="browser", lang=lang
+            admit_call,
+            user=principal.user,
+            agent=principal.agent,
+            channel="browser",
+            lang=lang,
+            attach_session_id=attach_session_id,
         )
     except AdmissionRefused as exc:
         return _refusal(exc)

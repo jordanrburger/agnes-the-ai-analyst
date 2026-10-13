@@ -310,9 +310,18 @@ COVERED: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 EXEMPT_WITH_REASON: dict[str, str] = {
+    "src/semantic/metric_approval.py::table_column_types": (
+        "reads only the parquet column names and types (DESCRIBE) of a registered table for the metric approval "
+        "check; it returns no row, value or masked column content"
+    ),
     "src/source_access/refusals.py::tables_visible_to": (
         "decides whether a source-access refusal may name tables by comparing registry ids and names against "
         "the caller's granted ids; it returns a bool and reads or returns no row, column or value"
+    ),
+    "src/source_access/catalog_names.py::readable_catalog_names": (
+        "maps warehouse paths in a refused statement to the catalog names of registered tables the caller is "
+        "granted, by comparing registry locations against the caller's grants; it returns names only and reads "
+        "or returns no row, column or value"
     ),
     "app/api/metric_approvals.py::_authorize": (
         "refuses a metric approval action when the caller cannot reach the metric's registered tables; it "

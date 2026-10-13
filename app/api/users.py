@@ -290,10 +290,11 @@ def _set_admin_membership(
 
 
 @router.get("", response_model=list[UserResponse])
-async def list_users(
+def list_users(
     search: str | None = Query(default=None, description="Filter by email or name (case-insensitive)"),
     group_id: str | None = Query(default=None, description="Filter to members of this group"),
     limit: int = Query(default=1000, ge=1, le=10000),
+    active: bool | None = Query(default=None, description="Only active (true) or only deactivated (false) accounts"),
     user: dict = Depends(require_admin),
 ):
     """The most recently registered users (``created_at`` DESC), bounded by
@@ -304,14 +305,14 @@ async def list_users(
     ``limit`` defaults to 1000 so list-everything callers (the ``agnes admin
     list-users`` CLI, the setup health check) keep their prior reach; only
     the ordering changed (recency-first instead of email-sorted)."""
-    rows = users_repo().search_recent(limit=limit, search=search, group_id=group_id)
+    rows = users_repo().search_recent(limit=limit, search=search, group_id=group_id, active=active)
     # One grant read for the whole page — see `_data_package_grants_by_group`.
     pkg_grants = _data_package_grants_by_group()
     return [_to_response(u, pkg_grants=pkg_grants) for u in rows]
 
 
 @router.get("/summary", response_model=UsersSummaryResponse)
-async def users_summary(user: dict = Depends(require_admin)):
+def users_summary(user: dict = Depends(require_admin)):
     """Headline numbers for the /admin/users page: total accounts, the
     sign-in domains the instance allows, and how many groups the Google
     Workspace sync owns."""
@@ -405,6 +406,9 @@ async def create_user(
             "ensure_everyone_membership failed for new user %s",
             email,
         )
+    from app.auth.provisioning import ensure_default_agent
+
+    ensure_default_agent(user_id)
     _audit(conn, user["id"], "user.create", user_id, {"email": email})
 
     invite_url: str | None = None

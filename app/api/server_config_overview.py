@@ -99,12 +99,20 @@ class RestartState(BaseModel):
     pending: list[PendingRestart]
 
 
+class ChatModel(BaseModel):
+    model: str
+    name: str
+    current: bool
+    seen_at: str
+
+
 class ServerConfigOverviewResponse(BaseModel):
     attention: list[AttentionItem]
     signin_methods: list[str] = []
     areas: dict[str, AreaStatus]
     setup: list[SetupStep]
     restart: RestartState
+    chat_model: ChatModel | None = None
 
 
 class HistoryChange(BaseModel):
@@ -311,14 +319,14 @@ def _restart_state() -> RestartState:
 
 
 def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
-    from app.chat.config import _resolve_chat_enabled
+    from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
 
     section = merged.get("chat")
     raw: dict[str, Any] = section if isinstance(section, dict) else {}
     enabled = _resolve_chat_enabled(raw)
     cfg = SimpleNamespace(
         enabled=enabled,
-        provider=raw.get("provider") or "kai-agent",
+        provider=_resolve_chat_provider(raw),
         llm_auth=str((raw.get("llm") or {}).get("auth") or "api_key").lower(),
         llm_provider=str((raw.get("llm") or {}).get("provider") or "anthropic").lower(),
     )
@@ -390,6 +398,41 @@ def _ai_key_saved() -> bool:
     return False
 
 
+def _latest_chat_turn_model() -> dict[str, Any] | None:
+    from src.repositories import RequiresPostgresBackend, llm_calls_repo
+
+    try:
+        repo = llm_calls_repo()
+    except RequiresPostgresBackend:
+        return None
+    return repo.latest_turn_model(workload="chat", without_agent=True)
+
+
+def _model_family(model_id: str) -> str:
+    return re.sub(r"-\d{8}$", "", model_id)
+
+
+def _is_current_model(model_id: str) -> bool:
+    from connectors.llm.factory import CURRENT_CLAUDE_MODELS
+
+    return _model_family(model_id) in {_model_family(m) for m in CURRENT_CLAUDE_MODELS}
+
+
+def _chat_model() -> ChatModel | None:
+    row = _latest_chat_turn_model()
+    if not row:
+        return None
+    model = str(row.get("model") or "").strip()
+    if not model:
+        return None
+    return ChatModel(
+        model=model,
+        name=_model_name(model),
+        current=_is_current_model(model),
+        seen_at=str(row.get("created_at") or ""),
+    )
+
+
 def _model_name(model_id: str) -> str:
     m = re.match(r"^claude-([a-z]+)-(\d+)(?:-(\d+))?(?:-\d{8})?$", model_id, re.IGNORECASE)
     if not m:
@@ -441,6 +484,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     chat_no_key = chat_no_key and not chat_key_set
     sources = _data_sources()
     slack = _slack_connected()
+    chat_model = check("the chat model", _chat_model, None) if chat_on and chat_cfg.provider == "kai-agent" else None
     restart = _restart_state()
     pending_keys = {p.key for p in restart.pending}
 
@@ -521,6 +565,18 @@ def build_overview_response() -> ServerConfigOverviewResponse:
                 target=_CHAT_KEY_ITEM,
             )
         )
+    if chat_model and not chat_model.current:
+        attention.append(
+            AttentionItem(
+                id="chat_model_outdated",
+                severity="warn",
+                text=f"The last chat turn ran on {chat_model.model}, which is not a current model. "
+                "The chat engine uses the model its LLM_MODEL_NAME setting names; pin it where the engine is deployed.",
+                action="Open the chat area",
+                area="chat",
+                target=_CHAT_KEY_ITEM,
+            )
+        )
 
     areas: dict[str, AreaStatus] = {}
 
@@ -568,6 +624,10 @@ def build_overview_response() -> ServerConfigOverviewResponse:
         )
     elif chat_no_key:
         areas["chat"] = AreaStatus(status="warn", summary="On, but has no key")
+    elif chat_model and not chat_model.current:
+        areas["chat"] = AreaStatus(status="warn", summary=f"On, last turn on {chat_model.name}, not a current model")
+    elif chat_model:
+        areas["chat"] = AreaStatus(status="ok", summary=f"On, {chat_model.name}")
     else:
         areas["chat"] = AreaStatus(status="ok", summary="On")
 
@@ -653,7 +713,12 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     ]
 
     return ServerConfigOverviewResponse(
-        attention=attention, signin_methods=offered, areas=areas, setup=setup, restart=restart
+        attention=attention,
+        signin_methods=offered,
+        areas=areas,
+        setup=setup,
+        restart=restart,
+        chat_model=chat_model,
     )
 
 

@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
+import type { ApiClient } from '../../api/client'
 import type { CertifiedQueriesClient } from './api'
 import { CertifyForm } from './CertifyForm'
 import { OwnerAdmin } from './OwnerAdmin'
@@ -8,6 +9,7 @@ import type { CertifiedQueryDetail } from './types'
 export const QUERY_BASE = ['certified-queries'] as const
 
 export interface CertificationSectionProps {
+  api: ApiClient
   client: CertifiedQueriesClient
   row: CertifiedQueryDetail
   isAdmin: boolean
@@ -16,6 +18,7 @@ export interface CertificationSectionProps {
 }
 
 export function CertificationSection({
+  api,
   client,
   row,
   isAdmin,
@@ -27,7 +30,9 @@ export function CertificationSection({
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
       <SavedCertification row={row} />
-      {isAdmin && <OwnerAdmin client={client} row={row} onChanged={refresh} toast={toast} />}
+      {isAdmin && (
+        <OwnerAdmin api={api} client={client} row={row} onChanged={refresh} toast={toast} />
+      )}
       {row.capabilities.can_manage && (
         <CertifyForm
           key={row.certification.certification_id ?? 'none'}

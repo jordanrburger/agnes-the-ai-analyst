@@ -20,6 +20,10 @@ spaAdminStore -> apiKnowledgeApi "Studio domains, authoring suggestions and dige
 spaAdminStore -> apiIdentityApi "Share requests and grants" "HTTPS"
 spaAdminStore -> spaPatterns "Page patterns" "in-process"
 
+spaImprovement -> apiKnowledgeApi "Proposals, decisions, retargeting, checks, items, item usage, memory domains and open knowledge questions" "HTTPS"
+spaImprovement -> apiSemanticApi "Semantic annotations" "HTTPS"
+spaImprovement -> spaPatterns "Page patterns" "in-process"
+
 spaCatalog -> apiCatalog "Catalog tables and samples" "HTTPS"
 spaCatalog -> apiStackApi "Data packages, subscriptions and recipes" "HTTPS"
 spaCatalog -> apiSemanticApi "Semantic models" "HTTPS"

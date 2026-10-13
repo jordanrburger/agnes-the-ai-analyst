@@ -216,23 +216,6 @@ class TestAnalystAudienceFilter:
         assert "degraded" in result.output.lower()
         assert "analyst-side" not in result.output
 
-    def test_legacy_server_response_keeps_full_aggregation(self):
-        """When the server doesn't ship ``caller_role`` (older deploy),
-        the CLI must NOT silently start filtering — that would regress
-        diagnoses against any pre-#345-B server. Test_diagnose_warning_service
-        above already covers the same shape; this test makes the contract
-        explicit."""
-        health = {
-            "services": {
-                "duckdb": {"status": "warning", "stale_tables": ["x"]},
-            },
-            # No caller_role → no role-aware filtering.
-        }
-        with patch("cli.commands.diagnose.api_get", return_value=_resp(200, health)):
-            result = runner.invoke(app, ["diagnose"])
-        assert result.exit_code == 0
-        assert "degraded" in result.output.lower()
-
 
 class TestLocalDeliveryCheck:
     """`agnes diagnose` used to report only what the SERVER thinks.

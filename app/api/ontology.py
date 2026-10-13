@@ -39,9 +39,11 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from app.auth.access import require_admin, require_graph_enabled
+from app.auth.read_scope import get_read_scope
 from scripts.ontology.import_ontology import translate_ontology
 from src.repositories import ontology_drafts_repo
 from src.semantic.document_validation import validate_document
+from src.sharepoint_access.scope import ReadScope
 
 router = APIRouter(
     prefix="/api/admin/ontology",
@@ -237,7 +239,7 @@ async def save_draft(draft_id: str, user: dict = Depends(require_admin)):
 # ---------------------------------------------------------------------------
 
 
-def _resolve_document_text(collection_id: str, file_id: str, user: dict) -> str:
+def _resolve_document_text(collection_id: str, file_id: str, user: dict, scope: ReadScope) -> str:
     """The readable, already-extracted text for one file in one collection.
 
     404s (never 403) on a missing/unreadable collection or a file that
@@ -258,6 +260,9 @@ def _resolve_document_text(collection_id: str, file_id: str, user: dict) -> str:
 
     user_id = user.get("id") if isinstance(user, dict) else None
     if not user_id or not can_access_collection(user_id, collection_id):
+        raise HTTPException(status_code=404, detail="file_not_found")
+
+    if not scope.sp_allows_file(file_id):
         raise HTTPException(status_code=404, detail="file_not_found")
 
     chunks = corpus_chunks_repo().list_for_file(file_id)
@@ -377,11 +382,15 @@ def _make_extractor():
 
 
 @router.post("/dry-run")
-async def ontology_dry_run(body: OntologyDryRunRequest, user: dict = Depends(require_admin)):
+async def ontology_dry_run(
+    body: OntologyDryRunRequest,
+    user: dict = Depends(require_admin),
+    scope: ReadScope = Depends(get_read_scope),
+):
     """One document, the draft's current types, no persistence — the
     sample-driven test the ontology-building skill calls "the valuable half"
     of authoring: what got captured, and what didn't."""
-    text = _resolve_document_text(body.collection_id, body.file_id, user)
+    text = _resolve_document_text(body.collection_id, body.file_id, user, scope)
     if not text.strip():
         raise HTTPException(status_code=422, detail={"error": "document_has_no_text"})
     text = text[:_DRY_RUN_CHAR_BUDGET]

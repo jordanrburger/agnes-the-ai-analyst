@@ -312,7 +312,7 @@ POSTURE: dict[str, str] = {
     # SharePoint subtree sweep (2026-08-31 plan, Task 8) — admin "re-check
     # subtrees now" trigger. Same "handler writes nothing itself; fallback
     # middleware emits" posture as the acl-sync trigger right above.
-    "POST /api/admin/sharepoint/connections/{connection_id}/subtree-sweep": "sharepoint_acl.sweep_triggered",
+    "POST /api/admin/sharepoint/connections/{connection_id}/subtree-sweep": "sharepoint_acl.sweep_refused",
     # Standalone fact-graph trigger (build the graph over an already-indexed
     # corpus, no crawl required) — admin "run facts extraction now" trigger.
     # Same "handler writes nothing itself; fallback middleware emits"
@@ -360,6 +360,8 @@ POSTURE: dict[str, str] = {
     "DELETE /api/me/phone-numbers/{number_id}": "phone.number.delete",
     "POST /api/me/phone-calls/{call_id}/report": "phone.call.report",
     "PUT /api/me/preferences/language": "user.language.update",
+    "POST /api/me/memory/notes": "agent.memory.write",
+    "DELETE /api/me/memory/notes/{memory_id}": "agent.memory.archive",
     "PUT /api/me/phone-pin": "phone.pin.set",
     "DELETE /api/me/phone-pin": "phone.pin.clear",
     # -- app.api.admin_source_connections --------------------------------------
@@ -687,6 +689,10 @@ POSTURE: dict[str, str] = {
     "PATCH /api/memory/proposals/{proposal_id}": "memory.proposal_decide",
     "POST /api/memory/proposals/{proposal_id}/evaluations": "memory_check.evaluation_requested",
     "POST /api/memory/items/{item_id}/retire": "memory.item_retire",
+    "POST /api/memory/proposals/{proposal_id}/retargeting": "memory.proposal_retargeted",
+    "POST /api/memory/open-questions/{question_id}/answer": "memory.open_question_answered",
+    "PUT /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_dismissed",
+    "DELETE /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_reopened",
     "PUT /api/memory/received/{item_id}/dismissal": "memory.item_dismissed",
     "DELETE /api/memory/received/{item_id}/dismissal": "memory.item_restored",
     "POST /api/memory/received/{item_id}/reports": "memory.item_reported",
@@ -1006,6 +1012,8 @@ POSTURE: dict[str, str] = {
     "POST /api/artifacts/{artifact_id}/versions/{number}/summary/suggest": "artifact.version.summary.suggest",
     "POST /api/artifacts/access-requests": "artifact.access_request.create",
     "POST /api/artifacts/access-requests/{request_id}/decision": "artifact.access_request.decide",
+    "POST /api/artifacts/{artifact_id}/actions/{action_id}/prepare": "artifact.action.prepare",
+    "POST /api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": "artifact.action.confirm",
     "POST /api/artifacts/{artifact_id}/decisions": "artifact.decision.create",
     "PATCH /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.update",
     "DELETE /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.decision.delete",
@@ -1208,6 +1216,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_contributed_skills --
     "GET /api/admin/contributed-skills": "exempt:ui_support",
     # -- app.api.admin_dashboard --
+    "GET /api/admin/dashboard/overview": "exempt:ui_support",
     "GET /api/admin/dashboard/signals": "exempt:ui_support",
     # -- app.api.admin_datasource_secrets --
     "GET /api/admin/datasource-secrets": "datasource.secret.read",
@@ -1397,6 +1406,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/phone-pin": "phone.pin.read",
     "GET /api/me/phone-calls": "exempt:self",
     "GET /api/me/preferences/language": "exempt:self",
+    "GET /api/me/memory/notes": "agent.memory.list",
     # -- app.api.admin_source_connections --
     "GET /api/admin/source-connections": "exempt:ui_support",
     "GET /api/admin/source-connections/{connection_id}": "exempt:ui_support",
@@ -1761,12 +1771,14 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.me --
     "GET /api/me": "exempt:self",
     "GET /api/me/external-identity": "exempt:self",
+    "GET /api/me/profile": "exempt:self",
     "GET /api/me/connections": "exempt:self",
     "GET /api/me/home-stats": "exempt:self",
     "GET /api/me/onboarding-status": "exempt:self",
     # -- app.api.me_stats --
     "GET /api/me/stats/queries": "exempt:self",
     "GET /api/me/stats/sessions": "exempt:self",
+    "GET /api/me/stats/summary": "usage.leaderboard_view",
     "GET /api/me/stats/sync": "exempt:self",
     "GET /api/me/stats/tokens": "exempt:self",
     # -- app.api.memory --
@@ -1782,6 +1794,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/proposals/{proposal_id}": "memory.proposals_browse",
     "GET /api/memory/items": "memory.items_browse",
     "GET /api/memory/items/{item_id}": "memory.items_browse",
+    "GET /api/memory/items/{item_id}/usage": "memory.items_browse",
+    "GET /api/memory/open-questions": "memory.signals_browse",
+    "GET /api/memory/pipeline": "exempt:ui_support",
+    "GET /api/memory/impact": "exempt:ui_support",
     "GET /api/memory/checks": "memory_check.browse",
     "GET /api/memory/checks/{check_id}": "memory_check.browse",
     "GET /api/memory/received": "exempt:self",
@@ -1799,6 +1815,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/metrics/{metric_id:path}": "exempt:ui_support",
     "GET /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
     "GET /api/certification-requests/suggestions": "exempt:ui_support",
+    "GET /api/certification-requests/prefill": "exempt:ui_support",
     "GET /api/admin/certification-requests": "exempt:ui_support",
     "GET /api/certified-queries": "exempt:ui_support",
     "GET /api/certified-queries/{query_id}": "exempt:ui_support",
@@ -1978,12 +1995,23 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/access": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
+    "GET /_legacy/admin/adoption": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
+    "GET /_legacy/admin/adoption/users/{user_id}": "exempt:ui_support",
     # Lists other people's agents (owner, reach, grants, live tokens) — new
     # admin reach, so a real read action rather than the HTML-shell exemption.
     "GET /admin/agents": "admin.agents_browse",
     "GET /_legacy/admin/agents": "admin.agents_browse",
     "GET /admin/agents/requests": "exempt:ui_support",
+    "GET /admin/improvement": "exempt:ui_support",
+    "GET /admin/improvement/conflicts": "exempt:ui_support",
+    "GET /admin/improvement/health": "exempt:ui_support",
+    "GET /admin/improvement/impact": "exempt:ui_support",
+    "GET /admin/improvement/items": "exempt:ui_support",
+    "GET /admin/improvement/items/{item_id}": "exempt:ui_support",
+    "GET /admin/improvement/proposals/{proposal_id}": "exempt:ui_support",
+    "GET /admin/improvement/questions": "exempt:ui_support",
+    "GET /admin/improvement/source-gaps": "exempt:ui_support",
     "GET /admin/agent-prompt": "exempt:ui_support",
     "GET /admin/contribute-skill": "exempt:ui_support",
     "GET /admin/corporate-memory": "exempt:ui_support",
@@ -2018,6 +2046,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/news": "exempt:ui_support",
     "GET /admin/ontology": "exempt:ui_support",
     "GET /admin/prompts": "exempt:ui_support",
+    "GET /_legacy/admin/prompts": "exempt:ui_support",
     "GET /admin/scheduler-runs": "exempt:ui_support",
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
@@ -2130,6 +2159,7 @@ READ_POSTURE: dict[str, str] = {
     # the action for a visit where NO cross-user data was read (switch off, or
     # nothing to rank) — which is every visit on a default instance.
     "GET /me/activity": "usage.leaderboard_view",
+    "GET /_legacy/me/activity": "usage.leaderboard_view",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
@@ -2139,6 +2169,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /me/issues": "exempt:ui_support",
     "GET /metric-catalog": "exempt:ui_support",
     "GET /metric-catalog/requests": "exempt:ui_support",
+    "GET /metric-catalog/requests/new": "exempt:ui_support",
     "GET /metric-catalog/{_splat:path}": "exempt:ui_support",
     "GET /certified-queries": "exempt:ui_support",
     "GET /certified-queries/{_splat:path}": "exempt:ui_support",
@@ -2157,6 +2188,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /memory/d/{slug}": "exempt:ui_support",
     "GET /memory/items": "exempt:ui_support",
     "GET /news": "exempt:ui_support",
+    "GET /_legacy/news": "exempt:ui_support",
+    "GET /api/news": "exempt:ui_support",
     "GET /privacy": "exempt:ui_support",
     "GET /_legacy/privacy": "exempt:ui_support",
     "GET /profile/sessions": "exempt:ui_support",
@@ -2197,6 +2230,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/comments/{thread_id}": "artifact.read",
     "GET /api/artifacts/access-requests": "artifact.access_request.list",
     "GET /api/artifacts/access-requests/mine": "exempt:ui_support",
+    "GET /api/artifacts/{artifact_id}/actions": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/action-runs/{run_id}": "artifact.action.read",
     "GET /api/artifacts/{artifact_id}/decisions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
@@ -2363,6 +2398,7 @@ READ_POSTURE: dict[str, str] = {
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
         "GET /api/source-credentials/callback",
+        "GET /api/artifacts/{artifact_id}/action-runs/{run_id}",
         "GET /api/admin/activity",
         "GET /api/admin/agents/{agent_id}/tools",
         "GET /api/admin/activity/health",
@@ -2401,6 +2437,8 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         # must not claim otherwise. Verified by
         # tests/test_web_me_activity_summary.py::TestLeaderboardAudit.
         "GET /me/activity",
+        "GET /_legacy/me/activity",
+        "GET /api/me/stats/summary",
     }
 )
 
@@ -2541,6 +2579,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-collector": "job.run",
     "corporate-memory-improve": "job.run",
     "corporate-memory-check": "job.run",
+    "corporate-memory-recheck": "job.run",
     "jira-refresh": "job.run",
     "jira-org-refresh": "job.run",
     "ducklake-maintenance": "job.run",
@@ -2605,6 +2644,7 @@ JOB_POSTURE: dict[str, str] = {
     # -- see register_all_kinds()'s docstring) but still a real, enumerable
     # kind name when it IS registered, so it still needs an entry here.
     "agent_response": "job.run",
+    "report-action-start": "job.run",
     # The conversation-corpus export push sink (design 2026-09-08 §3.12,
     # Task 11) writes its OWN more-specific row -- `conversations.export`,
     # `delivery="push"` -- via `log_safe` on every run (success, partial,
@@ -2633,6 +2673,7 @@ JOB_POSTURE: dict[str, str] = {
     "wallet-reconcile": "job.run",
     "admin-queue-notifications": "job.run",
     "sharepoint-crawl-watch": "job.run",
+    "sharepoint-origin-classify": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",
     "agent-job-sweep": "job.run",
@@ -2960,6 +3001,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_suggest_summary": "artifact.version.summary.suggest",
     "artifact_access_requests": "artifact.access_request.list",
     "artifact_access_request_decide": "artifact.access_request.decide",
+    "artifact_actions": "artifact.read",
     "artifact_decisions": "artifact.read",
     "artifact_decision_add": "artifact.decision.create",
     "artifact_decision_update": "artifact.decision.update",

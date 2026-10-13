@@ -1,6 +1,6 @@
 import { useLocation, useRouteContext } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef } from 'react'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { Note, StateView } from '../../patterns'
 import { adminAgentsApi } from '../admin-agents/api'
 import type { ShareDecision } from '../admin-agents/types'
@@ -31,7 +31,6 @@ export function ShareRequestDecisions({
 }: ShareRequestDecisionsProps) {
   const { api } = useRouteContext({ from: '__root__' })
   const client = useMemo(() => adminAgentsApi(api), [api])
-  const toast = useAppToast()
   const { hash } = useLocation()
   const targetId = hash.startsWith('request-') ? hash.slice('request-'.length) : ''
 
@@ -62,7 +61,7 @@ export function ShareRequestDecisions({
     openedFor.current = targetId
     if (requests.some((r) => r.request.request_id === targetId)) setOpenId(targetId)
     else toast('That request was already decided or withdrawn.')
-  }, [targetId, inventory.data, requests, toast, setOpenId])
+  }, [targetId, inventory.data, requests, setOpenId])
 
   // The open request left the list (decided elsewhere, withdrawn): close.
   useEffect(() => {

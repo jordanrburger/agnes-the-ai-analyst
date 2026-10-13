@@ -1,11 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import {
   BulkBar,
   ConfirmAction,
   IndexPage,
+  matchesAllTerms,
   OverflowMenu,
   type FacetSelection,
 } from '../../patterns'
@@ -14,7 +15,7 @@ import {
   chatFacets,
   inStatus,
   matchesFacets,
-  matchesSearch,
+  chatSearchText,
   sortChats,
 } from '../../features/chats/filter'
 import { chatColumns, rowMenuItems } from '../../features/chats/parts'
@@ -38,7 +39,6 @@ function ChatsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => chatsApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
 
   const [term, setTerm] = useState('')
   const [status, setStatus] = useState<ChatStatus>('active')
@@ -56,7 +56,7 @@ function ChatsRoute() {
 
   useEffect(() => {
     if (overview.error) toast('Failed to load: ' + overview.error.message, 'error')
-  }, [overview.error, toast])
+  }, [overview.error])
 
   const list = overview.data
   const all = useMemo(() => list?.rows ?? [], [list])
@@ -83,7 +83,7 @@ function ChatsRoute() {
     () => new Date(overview.dataUpdatedAt || Date.now()),
     [overview.dataUpdatedAt],
   )
-  const chosen = rows.filter((r) => selected.has(r.id) && matchesSearch(r, term))
+  const chosen = rows.filter((r) => selected.has(r.id) && matchesAllTerms(chatSearchText(r), term))
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
@@ -175,7 +175,7 @@ function ChatsRoute() {
         placeholder: 'Search chats…',
         value: term,
         onChange: setTerm,
-        matches: matchesSearch,
+        searchText: chatSearchText,
       }}
       filter={
         <ChatsToolbar
@@ -224,10 +224,13 @@ function ChatsRoute() {
             </>
           ) : (
             <>
-              <p>No conversations yet.</p>
+              <p>No conversations yet</p>
               <p>
                 Start one and it lands here — with the agent that ran it, when you last touched it,
                 and everything you said in it, searchable.
+              </p>
+              <p>
+                <a href="/chat">Start a chat</a>
               </p>
             </>
           ),

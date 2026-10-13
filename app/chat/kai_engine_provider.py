@@ -1535,10 +1535,7 @@ class KaiEngineHandle:
                     notes.append(sandbox_uploads.sidecar_note(plan.sidecars))
                     done_sidecars = [s.source for s in plan.sidecars if not s.has_more and not s.capped]
                     progress_notes = [
-                        f"{s.source.name}: part {s.part}, "
-                        f"{s.sent_bytes * 100 // s.total_bytes if s.total_bytes else 100}% delivered so far"
-                        for s in plan.sidecars
-                        if s.part > 1 or s.has_more
+                        message for message in map(sandbox_uploads.sidecar_progress_message, plan.sidecars) if message
                     ]
                 if plan.failed:
                     notes.append(sandbox_uploads.undeliverable_note([e.name for e in plan.failed]))
@@ -1767,7 +1764,6 @@ class KaiEngineHandle:
             logger.warning("engine turn for %s: history handoff lookup failed", self._chat_id, exc_info=True)
             return text
         if not seed:
-            self._history_seed = None
             return text
         return f"{seed}\n\n{text}"
 
@@ -2141,11 +2137,14 @@ class KaiEngineHandle:
                 )
             if tool_call_id in state.pending_approvals:
                 state.pending_approvals.discard(tool_call_id)
-                if etype == "tool-output-available":
-                    resolution = {"decision": "allow"}
-                else:
-                    resolution = {"decision": "cancelled", "reason": ENGINE_RESOLVED_APPROVAL_REASON}
-                self.stdout.feed_frame({"type": "approval_resolved", "request_id": tool_call_id, **resolution})
+                self.stdout.feed_frame(
+                    {
+                        "type": "approval_resolved",
+                        "request_id": tool_call_id,
+                        "decision": "cancelled",
+                        "reason": ENGINE_RESOLVED_APPROVAL_REASON,
+                    }
+                )
             if etype == "tool-output-available":
                 output = event.get("output")
                 result = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)

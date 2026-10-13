@@ -1,0 +1,51 @@
+{
+  "issue": 1379,
+  "rules_version": "v2 (1bc2c6bcf0)",
+  "title": "Semantic layer: finish the parity sequencing (waves 2–4 + phase 2)",
+  "body": "Closing — the remaining waves are being implemented directly rather than tracked here. The plan (`docs/superpowers/plans/2026-08-16-semantic-layer-parity-sequencing.md`) on `main` remains the source of truth for the sequencing and done-criteria.",
+  "kind": "task",
+  "inherits": null,
+  "issue_type": "Task",
+  "labels": [],
+  "state": "closed",
+  "has_parent": false,
+  "parent": null,
+  "sub_issue_count": 0,
+  "assignees": [],
+  "priority": null,
+  "effort": null,
+  "missing_sections": [
+    "Goal",
+    "Done when",
+    "Related"
+  ],
+  "expected": {
+    "C1-title-format": "fail",
+    "C2-title-outcome": "pass",
+    "C3-type": "pass",
+    "C4-area": "fail",
+    "C5-priority": "fail",
+    "C6-effort": "fail",
+    "C7-readiness": "fail",
+    "C8-header-line": "fail",
+    "C9-related": "fail",
+    "C10-no-duplicate": "pass",
+    "C11-no-sensitive-data": "pass",
+    "C12-labels-allowlist": "pass",
+    "C13-agent-footer": "n/a",
+    "T1-done-when": "fail"
+  },
+  "reasons": {
+    "C1-title-format": "9 words after the colon, outside 2-7.",
+    "C2-title-outcome": "Names a verifiable end state for a task (sequencing finished).",
+    "C4-area": "No area:* label.",
+    "C5-priority": "Priority field is not set.",
+    "C6-effort": "Effort field is not set.",
+    "C7-readiness": "No ready:r0..r3 label.",
+    "C8-header-line": "Body does not start with '**Where:** ...  **In short:** ...'.",
+    "C9-related": "No '## Related' section.",
+    "C10-no-duplicate": "No other issue tracks the parity sequencing.",
+    "C11-no-sensitive-data": "No credentials, client names or personal data.",
+    "T1-done-when": "No Done when section; the body is only a closing note pointing at a plan."
+  }
+}

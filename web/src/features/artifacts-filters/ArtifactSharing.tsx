@@ -6,13 +6,13 @@ import {
   Label,
   PasswordInput,
   Select,
-  toast,
   type SelectItem,
 } from '@keboola/design'
 import { Globe, Lock, User, Users, X } from '@keboola/design/icons'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, StateView } from '../../patterns'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
@@ -507,6 +507,7 @@ export function ArtifactSharing({
   const [confirmRemove, setConfirmRemove] = useState<{ id: string; name: string } | null>(null)
   const [refocus, setRefocus] = useState(false)
   const pickerBox = useRef<HTMLDivElement | null>(null)
+  const pickerId = useId()
   const trashed = row.status === 'trashed'
   const scope = { id: `artifact-sharing-${row.id}` }
   const shares = useQuery({ queryKey: KEYS.shares(row.id), queryFn: () => api.shares(row.id) })
@@ -728,6 +729,8 @@ export function ArtifactSharing({
           {!trashed && (
             <Combobox<Candidate, CandidateGroup>
               key={pickerKey}
+              id={pickerId}
+              aria-labelledby="share-people"
               sizing="small"
               placeholder="Search people or groups to add"
               disabled={busy}

@@ -656,7 +656,7 @@
 
   function agentNoteLines(opts) {
     var lines = [];
-    lines.push("Members can chat with it and see how it's set up, but not change it. It answers with your access, limited to what you attached."
+    lines.push("Members can chat with it and see how it's set up, but not change it. It answers each of them with their own access, limited to what you attached."
       + (opts.approvalRequired ? ' Approval also covers later changes.' : ''));
     if (opts.draft) lines.push({ warn: true, text: 'This agent is still a draft. People you share it with will see it as a draft.' });
     return lines;

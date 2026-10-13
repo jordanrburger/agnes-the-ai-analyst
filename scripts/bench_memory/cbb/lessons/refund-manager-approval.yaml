@@ -24,3 +24,25 @@ questions:
     metrics: []
     expected_source:
       memory_item_for: refund-manager-approval
+- asker: ken@outfitters.example
+  asked_at: '2026-04-08'
+  question: What approval does a refund of 800 need before it is paid?
+  expect:
+    must_contain:
+    - manager
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: refund-manager-approval
+- asker: eli@outfitters.example
+  asked_at: '2026-04-08'
+  question: Up to what amount can support pay a refund without anyone else signing off?
+  expect:
+    must_contain:
+    - '500'
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: refund-manager-approval

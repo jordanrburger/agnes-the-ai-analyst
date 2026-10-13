@@ -342,6 +342,7 @@ class DockerSandboxProvider:
     """
 
     syncs_workspace: bool = True  # the workspace is bind-mounted, not pushed
+    enforces_action_mode: bool = True
 
     def __init__(
         self,

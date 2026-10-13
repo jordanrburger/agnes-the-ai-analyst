@@ -102,7 +102,6 @@ locals {
     "conf.d/docker.yaml",
     "conf.d/systemd.yaml",
     "conf.d/directory.yaml",
-    "conf.d/openmetrics.yaml",
     "agnes-datadog-pg-role.sh",
     "agnes-datadog-pg-role.service",
     "agnes-datadog-pg-role.timer",
@@ -1074,6 +1073,8 @@ resource "google_compute_instance" "vm" {
     # object's kai_agent_image field).
     kai_agent_image             = each.value.kai_agent_image != "" ? each.value.kai_agent_image : var.kai_agent_image
     kai_agent_jwt_secret        = var.kai_agent_jwt_secret
+    kai_agent_model             = var.kai_agent_model
+    kai_agent_utility_model     = var.kai_agent_utility_model
     extraction_worker_enabled   = each.value.extraction_worker_enabled
     extraction_worker_image     = var.extraction_worker_image
     extraction_worker_mem_limit = each.value.extraction_worker_mem_limit
