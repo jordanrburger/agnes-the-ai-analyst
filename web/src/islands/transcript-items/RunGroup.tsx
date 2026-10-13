@@ -166,9 +166,7 @@ export function RunGroup({ steps, live, recovered }: Props) {
       </InlineStepGroup>
       {!live && !active && failed > 0 && !recovered && !needsConnection && (
         <p className="transcript-run__needs">
-          {failed === n
-            ? "These steps didn't work, so this answer stopped here. Try asking again."
-            : "Some steps didn't work, so this answer stopped here. Try asking again."}
+          {failed === n ? "These steps didn't work." : "Some of these steps didn't work."}
         </p>
       )}
       {needsConnection?.connect && !active && (

@@ -12222,10 +12222,10 @@ function _approvalArgFacts(frame) {
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const facts = Object.entries(_maskSecretHeaders(parsed))
-    .filter(([, v]) => v !== null && v !== undefined && v !== "")
+    .filter(([, v]) => v !== undefined)
     .map(([k, v]) => ({
       label: k.replace(/[_-]+/g, " ").replace(/^./, (c) => c.toUpperCase()),
-      value: typeof v === "string" ? v : JSON.stringify(v),
+      value: v === null || v === "" ? "(cleared)" : typeof v === "string" ? v : JSON.stringify(v),
     }));
   return facts.length ? facts : null;
 }
