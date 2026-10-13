@@ -41,6 +41,7 @@ export default defineConfig({
   },
   server: { port: 5173, strictPort: true, origin: 'http://localhost:5173' },
   test: {
+    server: { deps: { inline: [/@keboola\/design/, '@keboola/tailwind-config'] } },
     projects: [
       {
         extends: true,
