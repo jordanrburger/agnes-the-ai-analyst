@@ -621,6 +621,21 @@ def _finish_deployment(
         logger.warning("could not record deployment result for data app %s: %s", row.get("slug"), exc)
 
 
+def _finish_pending_deployment(row: dict) -> None:
+    """The readiness poll's own deploy-finalized path: a deploy that 202'd on
+    a timeout left its history row `deploying`; once the runner catches up
+    and the poll flips the app itself to `running`, finish that same row here
+    too, so a deployment that actually came up is offered for rollback."""
+    from src.repositories import data_app_deployments_repo
+
+    try:
+        latest = data_app_deployments_repo().latest(row["id"])
+        if latest is not None and latest["state"] == "deploying":
+            _finish_deployment(latest["id"], row, state="succeeded", sha=latest["sha"])
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not finalize pending deployment for data app %s: %s", row.get("slug"), exc)
+
+
 @contextlib.contextmanager
 def recorded_deployment(row: dict, *, sha: str, trigger: str, triggered_by: str):
     from src.data_apps import deployments
@@ -2655,14 +2670,15 @@ async def run_recorded_deploy(
         )
         raise
     body = json.loads(result.body) if isinstance(result, JSONResponse) else result
-    await run_in_threadpool(
-        _finish_deployment,
-        deployment_id,
-        row,
-        state="succeeded",
-        sha=body["deployed_sha"],
-        deploy_check=body.get("deploy_check"),
-    )
+    if body.get("ready"):
+        await run_in_threadpool(
+            _finish_deployment,
+            deployment_id,
+            row,
+            state="succeeded",
+            sha=body["deployed_sha"],
+            deploy_check=body.get("deploy_check"),
+        )
     return result
 
 
@@ -2813,7 +2829,9 @@ async def _deploy_locked(
         readiness = await run_in_threadpool(_await_container_ready, slug, _deploy_wait_seconds())
         if readiness == "failed":
             repo.set_state(row["id"], "error", "container exited during deploy")
-            _audit(conn, user["id"], audit_action, f"data_app:{slug}", {"sha": sha, "outcome": "failed", **audit_params})
+            _audit(
+                conn, user["id"], audit_action, f"data_app:{slug}", {"sha": sha, "outcome": "failed", **audit_params}
+            )
             raise HTTPException(
                 status_code=502,
                 detail={"error": "app_failed_to_start", "state": "error", "deployed_sha": sha},
