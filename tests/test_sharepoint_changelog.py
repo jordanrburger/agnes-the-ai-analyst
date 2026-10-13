@@ -31,3 +31,13 @@ def test_classify_keeps_this_librarys_item_changes_and_flags_library_and_web_one
 
     classify([{"__metadata": {"type": "SP.ChangeWeb"}, "ChangeType": 11, "WebId": "W"}], "l", "w", scan)
     assert (scan.status, scan.reason) == ("fallback", "web_level")
+
+
+def test_classify_falls_back_on_an_assignment_row_it_cannot_place():
+    scan = ChangeScan()
+    classify([{"__metadata": {"type": "SP.ChangeFolder"}, "ChangeType": 17, "ListId": "L"}], "l", "w", scan)
+    assert (scan.status, scan.reason) == ("fallback", "unrecognized_row")
+
+    scan = ChangeScan()
+    classify([{"__metadata": {"type": "SP.ChangeItem"}, "ChangeType": 12, "ListId": "L"}], "l", "w", scan)
+    assert (scan.status, scan.reason) == ("fallback", "item_without_id")

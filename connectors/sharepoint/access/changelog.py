@@ -26,6 +26,7 @@ FETCH_LIMIT = 1000
 MAX_ITEMS = 120
 ASSIGNMENT_TYPES = frozenset({11, 12, 17, 18})
 RENAME = 4
+KNOWN_KINDS = frozenset({"SP.ChangeItem", "SP.ChangeList", "SP.ChangeWeb"})
 MAPPING_UNITS = 1
 
 
@@ -62,6 +63,8 @@ def classify(rows: list[dict[str, Any]], list_id: str, web_id: str, scan: Change
         if kind == "SP.ChangeItem" and str(row.get("ListId") or "").lower() == list_id.lower():
             item = row.get("ItemId")
             if not isinstance(item, int):
+                if change in ASSIGNMENT_TYPES or change == RENAME:
+                    scan.status, scan.reason = "fallback", "item_without_id"
                 continue
             if change in ASSIGNMENT_TYPES:
                 scan.assigned.add(item)
@@ -73,6 +76,8 @@ def classify(rows: list[dict[str, Any]], list_id: str, web_id: str, scan: Change
         elif kind == "SP.ChangeWeb" and str(row.get("WebId") or "").lower() == web_id.lower():
             if change in ASSIGNMENT_TYPES:
                 scan.status, scan.reason = "fallback", "web_level"
+        elif kind not in KNOWN_KINDS and change in ASSIGNMENT_TYPES:
+            scan.status, scan.reason = "fallback", "unrecognized_row"
 
 
 async def read_changes(
@@ -103,6 +108,10 @@ async def read_changes(
             return scan
 
 
+class MappingFailed(Exception):
+    pass
+
+
 async def drive_items(http: AccessHttp, drive_id: str, list_items: set[int]) -> dict[int, dict[str, Any]]:
     drive = quote(drive_id, safe="!")
     paths = {
@@ -113,8 +122,11 @@ async def drive_items(http: AccessHttp, drive_id: str, list_items: set[int]) -> 
     found: dict[int, dict[str, Any]] = {}
     for item, path in paths.items():
         sub = results.get(path)
-        if sub is not None and sub.status == 200 and isinstance(sub.body, dict) and sub.body.get("id"):
-            found[item] = sub.body
+        if sub is not None and sub.status == 404:
+            continue
+        if sub is None or sub.status != 200 or not isinstance(sub.body, dict) or not sub.body.get("id"):
+            raise MappingFailed(f"list item {item} answered {sub.status if sub is not None else 'nothing'}")
+        found[item] = sub.body
     return found
 
 

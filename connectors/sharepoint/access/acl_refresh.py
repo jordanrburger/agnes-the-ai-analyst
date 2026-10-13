@@ -213,7 +213,13 @@ async def run_acl_refresh(
 async def run_changelog(
     connection_id: str, drive_id: str, *, cursor: str | None = None, token: str | None = None
 ) -> dict[str, Any]:
-    from connectors.sharepoint.access.changelog import drive_items, drive_list, read_changes, start_token
+    from connectors.sharepoint.access.changelog import (
+        MappingFailed,
+        drive_items,
+        drive_list,
+        read_changes,
+        start_token,
+    )
     from src.repositories import sharepoint_acl_repo
 
     repo = sharepoint_acl_repo()
@@ -246,7 +252,11 @@ async def run_changelog(
         if changes.status == "fallback":
             stats["reason"] = changes.reason
             return stats
-        mapped = await drive_items(http, drive_id, changes.assigned | changes.renamed)
+        try:
+            mapped = await drive_items(http, drive_id, changes.assigned | changes.renamed)
+        except MappingFailed:
+            stats["reason"] = "mapping_failed"
+            return stats
         assigned = {str(mapped[i]["id"]) for i in changes.assigned if i in mapped}
         renamed = {
             str(mapped[i]["id"]): ((mapped[i].get("parentReference") or {}).get("id") or None)
@@ -262,14 +272,13 @@ async def run_changelog(
                 http, drive_id, sorted(assigned), scan.drive_root or "", settings.tenant_id, site.site_id
             )
             stats["permission_reads"] = batch_stats.sub_requests
+    if any(read.failed for read in reads.values()):
+        stats["reason"] = "read_failed"
+        return stats
     known = set(repo.acl_roots(connection_id, drive_id))
     targets = [t for t in repo.sets_due_refresh(connection_id, drive_id, None) if str(t["root_item_id"]) in assigned]
     changed = _apply_reads(connection_id, drive_id, targets, reads, stats)
     candidates = [r for r in sorted(assigned - known) if r in reads]
-    if any(reads[r].failed for r in candidates):
-        stats["reason"] = "read_failed"
-        _finish(connection_id, drive_id, site.site_id, changed, entries, stats)
-        return stats
     stats["new_roots"] = _add_new_roots(connection_id, drive_id, scan, {r: reads[r] for r in candidates})
     stats["moved"] = _apply_renames(connection_id, drive_id, scan, renamed)
     stats["status"] = changes.status
