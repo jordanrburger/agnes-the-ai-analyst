@@ -598,14 +598,7 @@ function SessionsBody({
   const columns: Column<UserSessionRow>[] = [
     { id: 'started', header: 'Started', cell: (s) => formatDateTime(s.started_at) || '—' },
     { id: 'active', header: 'Active duration', cell: (s) => duration(s.active_seconds) },
-    {
-      id: 'tools',
-      header: 'Tool calls',
-      cell: (s) =>
-        s.tool_calls == null
-          ? '—'
-          : s.tool_calls + (s.mcp_calls ?? 0) + (s.subagent_dispatches ?? 0),
-    },
+    { id: 'tools', header: 'Tool calls', cell: (s) => s.tool_calls ?? '—' },
     { id: 'errors', header: 'Errors', cell: (s) => s.tool_errors ?? '—' },
     { id: 'model', header: 'Model', cell: (s) => s.primary_model ?? '—' },
   ]
