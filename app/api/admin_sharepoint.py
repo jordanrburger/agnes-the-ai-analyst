@@ -4050,9 +4050,10 @@ async def rotate_webhook_secret(
     notification signed with the old secret is dropped silently by the
     receiver until you do.
 
-    For a connection with no managed drive the secret lives in this
-    connection's own ``config.webhook_secret`` and is returned here; for a
-    walked connection it is written to the vault and never returned
+    Until the connection reads walked libraries in the ``document`` read
+    model the secret lives in this connection's own ``config.webhook_secret``
+    and is returned here; from then on (or once a vault row exists) it is
+    written to the vault and never returned
     (``{"webhook_url", "has_secret": true}``). The receiver verifies every
     notification's ``clientState`` against it in constant time.
     """
@@ -4060,7 +4061,8 @@ async def rotate_webhook_secret(
     secret = secrets.token_hex(32)
     vaulted = store_rotated_secret(connection_id, secret)
     if not vaulted:
-        source_connections_repo().update(connection_id, config={**(row.get("config") or {}), "webhook_secret": secret})
+        new_config = {**(row.get("config") or {}), "webhook_secret": secret}
+        source_connections_repo().update(connection_id, config=new_config)
     webhook_url = f"{public_base_url(request=request)}/api/webhooks/sharepoint/{connection_id}"
     log_safe(
         user_id=user.get("id"),
