@@ -8472,6 +8472,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/sharepoint/connections/{connection_id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Connection Access Status
+         * @description Document-permission status of one SharePoint connection: per drive the permission walk, ACL Sets
+         *     by status, file bindings, ignored permission entries, redeemed organization links, site groups,
+         *     membership snapshots, and readiness for the `document` read model.
+         */
+        get: operations["connection_access_status_api_admin_sharepoint_connections__connection_id__access_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sharepoint/connections/{connection_id}/access/consent-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Consent
+         * @description Live, read-only probes of the permissions the document model needs: Graph content read and
+         *     `/permissions` on one drive, Graph directory read of one linked user, and SharePoint REST site groups.
+         *     Nothing is stored.
+         */
+        post: operations["check_consent_api_admin_sharepoint_connections__connection_id__access_consent_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Memberships Now
+         * @description Refresh the connection's site-group snapshots and every due user's membership snapshot now,
+         *     once, without waiting for the next run of the refresh chain.
+         */
+        post: operations["refresh_memberships_now_api_admin_sharepoint_connections__connection_id__access_membership_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sharepoint/connections/{connection_id}/access/walk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Permission Walk
+         * @description Start a permission walk of every drive the connection's scopes cover (one `sp-acl-walk` job per
+         *     drive). Walks run one at a time; a drive already queued or walking is reported as deduped.
+         */
+        post: operations["start_permission_walk_api_admin_sharepoint_connections__connection_id__access_walk_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/sharepoint/connections/{connection_id}/acl-site-group-map": {
         parameters: {
             query?: never;
@@ -12465,6 +12551,26 @@ export interface paths {
          *     3. ``path.resolve()`` must still be under the session directory.
          */
         get: operations["download_session_api_admin_users__user_id__sessions__session_file__download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/users/{user_id}/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * User Shares
+         * @description What this person owns that is shared, and with which groups.
+         */
+        get: operations["user_shares_api_admin_users__user_id__shares_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -24186,6 +24292,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/users/{user_id}/identity-relink": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Relink User Identity
+         * @description Remove the user's linked SSO identity and their SharePoint membership snapshot.
+         *
+         *     The next SSO sign-in links the identity it asserts. Use it after the SSO tenant changed or
+         *     when a sign-in is refused with `sso_identity_conflict`.
+         */
+        post: operations["relink_user_identity_api_users__user_id__identity_relink_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users/{user_id}/reset-password": {
         parameters: {
             query?: never;
@@ -30168,6 +30297,60 @@ export interface components {
             /** Usage Id */
             usage_id: string | null;
         };
+        /** AccessDriveStatus */
+        AccessDriveStatus: {
+            /** Acl Sets */
+            acl_sets: {
+                [key: string]: number;
+            };
+            /** Binding Version */
+            binding_version: number;
+            /** Bindings */
+            bindings: {
+                [key: string]: number;
+            };
+            /** Delta Status */
+            delta_status: string;
+            /** Delta Synced At */
+            delta_synced_at: string | null;
+            /** Drive Id */
+            drive_id: string;
+            /** Fresh */
+            fresh: boolean;
+            /** Site Id */
+            site_id: string;
+            /** Walk Error */
+            walk_error: string | null;
+            /** Walk Finished At */
+            walk_finished_at: string | null;
+            /** Walk Started At */
+            walk_started_at: string | null;
+            /** Walk Stats */
+            walk_stats: {
+                [key: string]: unknown;
+            } | null;
+            /** Web Url */
+            web_url: string;
+        };
+        /** AccessEntryCounts */
+        AccessEntryCounts: {
+            /** Hidden Membership Entries */
+            hidden_membership_entries: number;
+            /** Ignored Entries */
+            ignored_entries: {
+                [key: string]: {
+                    [key: string]: number;
+                };
+            };
+            /** Ignored Total */
+            ignored_total: number;
+            /** Redeemed Link Files */
+            redeemed_link_files: number;
+            /** Redeemed Link Items */
+            redeemed_link_items: number;
+            /** Redeemed Link Redeemers */
+            redeemed_link_redeemers: number;
+        };
         /** AccessGenerationView */
         AccessGenerationView: {
             /** Activated At */
@@ -30212,6 +30395,17 @@ export interface components {
             accesses: components["schemas"]["AccessView"][];
             /** Next Offset */
             next_offset?: number | null;
+        };
+        /** AccessReadiness */
+        AccessReadiness: {
+            /** Drives Fresh */
+            drives_fresh: boolean;
+            /** Drives Walked */
+            drives_walked: boolean;
+            /** Origin Classification Pending */
+            origin_classification_pending: number;
+            /** Unbound Sharepoint Files */
+            unbound_sharepoint_files: number;
         };
         /** AccessRequestCreate */
         AccessRequestCreate: {
@@ -30339,6 +30533,21 @@ export interface components {
             /** Locked */
             locked: boolean;
         };
+        /** AccessSitePolicy */
+        AccessSitePolicy: {
+            /** Fetched At */
+            fetched_at: string | null;
+            /** Levels Without Open Items */
+            levels_without_open_items: string[] | null;
+            /** Role Definitions Status */
+            role_definitions_status: string | null;
+            /** Site Id */
+            site_id: string;
+            /** Status */
+            status: string;
+            /** Web Url */
+            web_url: string;
+        };
         /** AccessTestCallBody */
         AccessTestCallBody: {
             /** Arguments */
@@ -30354,6 +30563,13 @@ export interface components {
             data?: unknown;
             /** Text */
             text: string;
+        };
+        /** AccessUnboundFiles */
+        AccessUnboundFiles: {
+            /** Unanchored */
+            unanchored: number;
+            /** Unbound */
+            unbound: number;
         };
         /** AccessUsageList */
         AccessUsageList: {
@@ -30965,6 +31181,11 @@ export interface components {
             last_synced_at?: string | null;
             /** Sync Schedule */
             sync_schedule?: string | null;
+            /**
+             * Sync Schedule Default
+             * @default daily 03:30
+             */
+            sync_schedule_default: string;
             /** Url */
             url?: string | null;
         };
@@ -35564,6 +35785,28 @@ export interface components {
             /** Source Scope Id */
             source_scope_id: string;
         };
+        /** ConnectionAccessStatus */
+        ConnectionAccessStatus: {
+            /** Connection Id */
+            connection_id: string;
+            /** Drives */
+            drives: components["schemas"]["AccessDriveStatus"][];
+            entries: components["schemas"]["AccessEntryCounts"];
+            /** Max Age Hours */
+            max_age_hours: number;
+            /** Membership Snapshots */
+            membership_snapshots: {
+                [key: string]: number;
+            };
+            readiness: components["schemas"]["AccessReadiness"];
+            /** Site Groups */
+            site_groups: {
+                [key: string]: number;
+            };
+            /** Sites */
+            sites: components["schemas"]["AccessSitePolicy"][];
+            unbound_sharepoint_files: components["schemas"]["AccessUnboundFiles"];
+        };
         /**
          * ConnectionIssueOut
          * @description A per-user connection a schedule's agent reaches that would not pass
@@ -35738,6 +35981,26 @@ export interface components {
              * @default 2
              */
             schema_version: number;
+        };
+        /** ConsentCheckReport */
+        ConsentCheckReport: {
+            /** Checks */
+            checks: components["schemas"]["ConsentCheckResult"][];
+            /** Connection Id */
+            connection_id: string;
+            /** Drive Id */
+            drive_id: string;
+        };
+        /** ConsentCheckResult */
+        ConsentCheckResult: {
+            /** Check */
+            check: string;
+            /** Detail */
+            detail: string | null;
+            /** Ok */
+            ok: boolean | null;
+            /** Status */
+            status: number | null;
         };
         /**
          * ConsolidateCollectionsBody
@@ -39579,6 +39842,15 @@ export interface components {
             /** Unassigned */
             unassigned: number;
         };
+        /** IdentityRelinkResponse */
+        IdentityRelinkResponse: {
+            /** Identity Removed */
+            identity_removed: boolean;
+            /** Snapshot Dropped */
+            snapshot_dropped: boolean;
+            /** User Id */
+            user_id: string;
+        };
         /** ImpactComparisonOut */
         ImpactComparisonOut: {
             /**
@@ -42096,6 +42368,13 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** MembershipRefreshStarted */
+        MembershipRefreshStarted: {
+            /** Deduped */
+            deduped: boolean;
+            /** Job Id */
+            job_id: string | null;
+        };
         /** MemoryActionRequest */
         MemoryActionRequest: {
             /** Action */
@@ -44238,6 +44517,22 @@ export interface components {
             updated_at?: string | null;
             /** User Id */
             user_id: string;
+        };
+        /** PermissionWalkJob */
+        PermissionWalkJob: {
+            /** Deduped */
+            deduped: boolean;
+            /** Drive Id */
+            drive_id: string;
+            /** Job Id */
+            job_id: string;
+        };
+        /** PermissionWalkStarted */
+        PermissionWalkStarted: {
+            /** Jobs */
+            jobs: components["schemas"]["PermissionWalkJob"][];
+            /** Sites Without Drives */
+            sites_without_drives: string[];
         };
         /** PersonRef */
         PersonRef: {
@@ -50929,6 +51224,43 @@ export interface components {
             pagination: components["schemas"]["PageInfo"];
             /** Rows */
             rows: components["schemas"]["UserSessionRow"][];
+        };
+        /** UserShareGrant */
+        UserShareGrant: {
+            /** By */
+            by: string;
+            /** By Owner */
+            by_owner: boolean;
+            /** Group */
+            group?: string | null;
+            /** Group Id */
+            group_id?: string | null;
+            /** Requirement */
+            requirement: string;
+        };
+        /** UserShareItem */
+        UserShareItem: {
+            /** Grants */
+            grants: components["schemas"]["UserShareGrant"][];
+            /** Href */
+            href?: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+        };
+        /** UserSharesResponse */
+        UserSharesResponse: {
+            /** Kinds Covered */
+            kinds_covered: string[];
+            /** Kinds Missing */
+            kinds_missing: string[];
+            /** Owned */
+            owned: components["schemas"]["UserShareItem"][];
+            /** Shared */
+            shared: number;
         };
         /** UsersSummaryResponse */
         UsersSummaryResponse: {
@@ -69812,6 +70144,194 @@ export interface operations {
             };
         };
     };
+    connection_access_status_api_admin_sharepoint_connections__connection_id__access_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionAccessStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_consent_api_admin_sharepoint_connections__connection_id__access_consent_check_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentCheckReport"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_memberships_now_api_admin_sharepoint_connections__connection_id__access_membership_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipRefreshStarted"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_permission_walk_api_admin_sharepoint_connections__connection_id__access_walk_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionWalkStarted"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_acl_site_group_map_api_admin_sharepoint_connections__connection_id__acl_site_group_map_patch: {
         parameters: {
             query?: never;
@@ -75259,6 +75779,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    user_shares_api_admin_users__user_id__shares_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSharesResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -99216,6 +99783,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    relink_user_identity_api_users__user_id__identity_relink_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityRelinkResponse"];
                 };
             };
             /** @description Not authenticated */
