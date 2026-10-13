@@ -210,7 +210,7 @@ _SPAWN_RECLAIM_MAX_ATTEMPTS = 3
 #: the composer costs one pre-warm, not one per click.
 _PREWARM_COOLDOWN_SECONDS = 30.0
 
-_ARTIFACT_STATE_RECHECK_S = 1.0
+_ARTIFACT_STATE_RECHECK_S = 0.25
 
 # Session routing lease (wave-2F task 1 — see app/chat/routing.py). Claimed
 # for `chat:{chat_id}` when a session becomes live in this process's
