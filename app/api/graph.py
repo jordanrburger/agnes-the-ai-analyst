@@ -1001,12 +1001,17 @@ def list_corrections(user=Depends(require_admin), scope: ReadScope = Depends(get
     return {"corrections": filter_corrections(scope, graph_repo().list_wrong_corrections())}
 
 
-@router.get("/ingest-runs")
+class GraphIngestRunsResponse(BaseModel):
+    runs: List[Dict[str, Any]]
+    llm_usage_totals: Dict[str, Any]
+
+
+@router.get("/ingest-runs", response_model=GraphIngestRunsResponse)
 def list_ingest_runs(
     limit: int = Query(default=20, ge=1, le=200),
     user: dict = Depends(require_admin),
     scope: ReadScope = Depends(get_read_scope),
-) -> Dict[str, Any]:
+):
     """Persisted run reports (spec §7.2/§13.2), newest first — what the
     ``/admin/data-sources`` source card reads its pipeline-strip counts and
     per-category error badges from (``app/web/router.py``'s
