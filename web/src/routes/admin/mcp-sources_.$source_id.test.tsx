@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { toastShown } from '../../test-toasts'
 
 const PAGE = '/admin/mcp-sources/s1'
 
@@ -20,15 +21,9 @@ function json(body: unknown, status = 200) {
   })
 }
 
-const toasts: string[] = []
-
 beforeEach(() => {
   handlers.clear()
   calls.length = 0
-  toasts.length = 0
-  vi.stubGlobal('appToast', (opts: { msg: string }) => {
-    toasts.push(opts.msg)
-  })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
@@ -161,7 +156,7 @@ describe('McpSourceDetailRoute', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Delete MCP source?' })
     expect(within(dialog).getByText(/Remove "Linear" and all its registered tools/)).toBeVisible()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
-    await waitFor(() => expect(toasts).toContain('MCP source deleted'))
+    await toastShown('MCP source deleted')
     expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/admin/mcp-sources/s1')).toBe(
       true,
     )
@@ -181,7 +176,7 @@ describe('McpSourceDetailRoute', () => {
         { name: 'Clear' },
       ),
     )
-    await waitFor(() => expect(toasts).toContain('Vault secret cleared'))
+    await toastShown('Vault secret cleared')
   })
 
   it('tests the connection and announces the result', async () => {
@@ -190,7 +185,7 @@ describe('McpSourceDetailRoute', () => {
     })
     await screen.findByRole('heading', { name: 'Linear' })
     await userEvent.click(screen.getByRole('button', { name: 'Test connection' }))
-    await waitFor(() => expect(toasts).toContain('OK — discovered 3 tool(s).'))
+    await toastShown('OK — discovered 3 tool(s).')
   })
 
   it('introspects and saves the selected tools', async () => {
@@ -223,7 +218,7 @@ describe('McpSourceDetailRoute', () => {
         mutating: false,
       }),
     )
-    await waitFor(() => expect(toasts).toContain('Saved 1 tool(s).'))
+    await toastShown('Saved 1 tool(s).')
   })
 
   it('keeps the selections when a tool fails to save', async () => {
@@ -301,9 +296,7 @@ describe('McpSourceDetailRoute', () => {
       },
       `${PAGE}?connect_error=access_denied`,
     )
-    await waitFor(() =>
-      expect(toasts).toContain('Connect failed: The provider refused the request.'),
-    )
+    await toastShown('Connect failed: The provider refused the request.')
     expect(
       calls.some(
         (c) => c.path === '/api/admin/mcp-sources/s1' && c.search.includes('access_denied'),

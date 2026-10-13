@@ -252,6 +252,7 @@ jobs:
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Run tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
+        id: tests
         timeout-minutes: 40
         # `scripts/ci/shard_files.py` packs whole test files onto the matrix's
         # jobs, balanced by the committed `.test_durations` file, and pytest
@@ -301,7 +302,7 @@ jobs:
             trace=(-p scripts.dev.feature_trace)
             export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
-          pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" -v --tb=short -n logical "${maxfail[@]}" "${trace[@]}"
+          pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" -v --tb=short -n logical "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
         env:
           TESTING: "1"
           SCOPE: ${{ needs.decide.outputs.scope }}
@@ -318,6 +319,12 @@ jobs:
           path: ${{ runner.temp }}/feature-trace.json
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Report the failing tests
+        if: failure() && steps.tests.outcome == 'failure'
+        run: python3 scripts/ci/annotate_test_failures.py "$RUNNER_TEMP/junit.xml" --shard "$SHARD"
+        env:
+          SHARD: ${{ github.job }} (${{ matrix.group }})
 
       - name: Eject the merge-queue entry on the first failure
         if: (failure() || cancelled()) && github.event_name == 'merge_group'
@@ -361,6 +368,7 @@ jobs:
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Run Postgres contract tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
+        id: tests
         timeout-minutes: 40
         run: |
           echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
@@ -382,7 +390,7 @@ jobs:
             trace=(-p scripts.dev.feature_trace)
             export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
-          pytest tests/db_pg/ --shard-files "$shard_list" -v --tb=short -n logical "${maxfail[@]}" "${trace[@]}"
+          pytest tests/db_pg/ --shard-files "$shard_list" -v --tb=short -n logical "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
         env:
           TESTING: "1"
           SCOPE: ${{ needs.decide.outputs.scope }}
@@ -399,6 +407,12 @@ jobs:
           path: ${{ runner.temp }}/feature-trace.json
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Report the failing tests
+        if: failure() && steps.tests.outcome == 'failure'
+        run: python3 scripts/ci/annotate_test_failures.py "$RUNNER_TEMP/junit.xml" --shard "$SHARD"
+        env:
+          SHARD: ${{ github.job }} (${{ matrix.group }})
 
       - name: Eject the merge-queue entry on the first failure
         if: (failure() || cancelled()) && github.event_name == 'merge_group'
@@ -461,7 +475,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: web
