@@ -14,7 +14,8 @@ import {
 } from './events'
 import { Notice } from './Notice'
 
-type Item = { kind: 'notice'; notice: NoticeDetail } | { kind: 'artifact'; artifact: ArtifactDetail }
+type Item =
+  { kind: 'notice'; notice: NoticeDetail } | { kind: 'artifact'; artifact: ArtifactDetail }
 
 export function TranscriptItemsIsland({ mount }: { mount: HTMLElement }) {
   const [items, setItems] = useState<Item[]>([])
@@ -61,7 +62,10 @@ export function TranscriptItemsIsland({ mount }: { mount: HTMLElement }) {
               item.notice.id,
             )
           : createPortal(
-              <ArtifactResult artifact={item.artifact.artifact} undoable={item.artifact.undoable} />,
+              <ArtifactResult
+                artifact={item.artifact.artifact}
+                undoable={item.artifact.undoable}
+              />,
               item.artifact.slot,
               item.artifact.id,
             ),
