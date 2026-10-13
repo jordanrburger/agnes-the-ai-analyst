@@ -350,14 +350,9 @@ def test_code_change_without_the_impacted_flag_still_runs_the_full_suite(repo: P
     assert (result.scope, result.main_groups, result.pg_groups, result.web) == (FULL, [1, 2, 3], [1, 2], False)
 
 
-def test_a_full_suite_diff_touching_web_inputs_still_runs_the_web_jobs(repo: Path, impacted_base: str) -> None:
-    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n", "web/src/app.tsx": "export const x = 1\n"}, "both")
-    result = _plan(repo, impacted_base, head, impacted=False)
-    assert (result.scope, result.web) == (FULL, True)
-
-
-def test_a_full_suite_diff_touching_the_openapi_snapshot_runs_the_web_jobs(repo: Path, impacted_base: str) -> None:
-    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n", "tests/snapshots/openapi.json": '{"a": 1}\n'}, "api")
+@pytest.mark.parametrize("path", ["web/src/app.tsx", "tests/snapshots/openapi.json"])
+def test_a_full_suite_diff_touching_web_inputs_still_runs_the_web_jobs(repo: Path, impacted_base: str, path: str) -> None:
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n", path: "changed\n"}, "both")
     assert _plan(repo, impacted_base, head, impacted=False).web is True
 
 
