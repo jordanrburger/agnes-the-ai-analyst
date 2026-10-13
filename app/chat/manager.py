@@ -7428,6 +7428,7 @@ class ChatManager:
         await self._enforce_companion_turn(live, sender_email)
         await self._refresh_native_exec_profile(live)
         await self._refuse_cancelled_delivery(live, turn_id)
+        artifact_states = await self._artifact_states(live)
         queued_turn_id: str | None = None
         new_turn_id: str | None = None
         opened_own_turn = False
@@ -7435,7 +7436,7 @@ class ChatManager:
         try:
             async with live._stdin_lock:
                 await self._refuse_foreign_turn_at_delivery(live.chat_id, turn_id)
-                text, states_to_tell = await self._with_artifact_state_note(live, text)
+                text, states_to_tell = self._with_artifact_state_note(live, text, artifact_states)
                 # Turn bookkeeping runs INSIDE the lock, immediately before
                 # the write it describes. `LiveSession` holds exactly one
                 # turn — one id, one span, one `agent_runs` row — so
@@ -7913,21 +7914,27 @@ class ChatManager:
         await self._deliver_local_approval(live, request_id, "allow")
         return True
 
-    async def _with_artifact_state_note(self, live: LiveSession, text: str) -> tuple[str, dict[str, str]]:
+    async def _artifact_states(self, live: LiveSession) -> list[tuple[str, str, str]]:
         engine = getattr(self._provider, "provides_own_credentials", False) is True
 
-        def _changes() -> list[tuple[str, str, str]]:
+        def _read() -> list[tuple[str, str, str]]:
             recent = artifact_state_notes.chat_artifact_ids(
                 self._repo.list_recent_messages(live.chat_id), engine=engine
             )
             live.artifact_ids_seen.extend(i for i in recent if i not in live.artifact_ids_seen)
-            return artifact_state_notes.state_changes(list(live.artifact_ids_seen), live.artifact_states_told)
+            return artifact_state_notes.current_states(list(live.artifact_ids_seen))
 
         try:
-            changes = await asyncio.to_thread(_changes)
+            return await asyncio.to_thread(_read)
         except Exception:
             logger.warning("artifact state note failed for session %s", live.chat_id, exc_info=True)
-            return text, {}
+            return []
+
+    @staticmethod
+    def _with_artifact_state_note(
+        live: LiveSession, text: str, states: list[tuple[str, str, str]]
+    ) -> tuple[str, dict[str, str]]:
+        changes = artifact_state_notes.unsaid(states, live.artifact_states_told)
         if not changes:
             return text, {}
         return artifact_state_notes.note_for(changes) + text, {
