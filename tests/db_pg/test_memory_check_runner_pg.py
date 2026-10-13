@@ -1279,3 +1279,25 @@ def test_a_request_after_the_job_passed_the_proposal_is_not_absorbed(world):
     from src.repositories import memory_checks_repo
 
     assert memory_checks_repo().evaluation_count(first["id"]) == 2
+
+
+def test_a_literal_check_drafted_before_the_judge_is_redrafted_on_a_fresh_evaluation(world):
+    from src.repositories import memory_checks_repo
+
+    proposal, _ = _update_proposal(world)
+    checks = memory_checks_repo()
+    legacy = checks.create_check(
+        question="How many consultants are on bench this month?",
+        expectations=_expectations(must_contain=["the is_bench flag is true"]),
+        runs_per_check=2,
+        created_by="memory-check-runner",
+        proposal_id=proposal["id"],
+    )
+    extractor = DraftingExtractor()
+    _run(_executor(), extractor=extractor)
+    [check] = checks.list_checks(proposal_id=proposal["id"])
+    assert check["id"] != legacy["id"]
+    assert check["expectations"]["must_state"] == DRAFT["must_state"]
+    assert [c["id"] for c in checks.list_checks(proposal_id=proposal["id"], status="retired")] == [legacy["id"]]
+    assert extractor.calls == 1
+    assert _latest(proposal["id"])["reason"] == "verified"

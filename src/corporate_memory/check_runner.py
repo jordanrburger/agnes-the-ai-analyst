@@ -266,12 +266,20 @@ def _draft_timeout(deadline: float) -> float:
     return max(1.0, min(float(ATTEMPT_TIMEOUT_S), _time_left(deadline) - ATTEMPT_MARGIN_S))
 
 
+def _drafted_without_a_claim(checks: Sequence[Mapping]) -> bool:
+    return all(
+        check.get("created_by") == CHECK_RUNNER_ACTOR and not (check.get("expectations") or {}).get("must_state")
+        for check in checks
+    )
+
+
 def _ensure_checks(
-    proposal: Mapping, extractor, catalog: Catalog, *, runs_per_check: int, deadline: float
+    proposal: Mapping, evaluation: Mapping, extractor, catalog: Catalog, *, runs_per_check: int, deadline: float
 ) -> list[dict] | None:
     repo = memory_checks_repo()
     existing = repo.list_checks(proposal_id=proposal["id"])
-    if existing:
+    redraft = bool(existing) and _drafted_without_a_claim(existing) and not repo.runs_for_evaluation(evaluation["id"])
+    if existing and not redraft:
         return existing
     payload = proposal.get("payload") or {}
     replaced = [proposal.get("target_id"), *(payload.get("conflict_item_ids") or [])]
@@ -287,6 +295,8 @@ def _ensure_checks(
         locked = improvement_proposals_repo().lock(proposal["id"], conn=conn)
         if locked is None or locked["status"] != STATUS_EVALUATING:
             return None
+        if redraft:
+            repo.retire_checks(proposal_id=proposal["id"], conn=conn)
         return [
             repo.create_check(
                 question=draft.question,
@@ -636,7 +646,7 @@ def evaluate_proposal(
         return PAUSED
     try:
         checks = _ensure_checks(
-            proposal, extractor, catalog, runs_per_check=int(evaluation["runs_per_arm"]), deadline=deadline
+            proposal, evaluation, extractor, catalog, runs_per_check=int(evaluation["runs_per_arm"]), deadline=deadline
         )
     except (LLMRateLimitError, LLMTimeoutError) as exc:
         logger.info("memory checks: drafting for %s paused by a transient model error: %s", proposal_id, exc)
