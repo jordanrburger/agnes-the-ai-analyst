@@ -283,10 +283,19 @@ class EntityLookup:
 
 
 def _session_transcript_exists(params: Mapping[str, str], user: dict[str, Any]) -> bool:
-    from app.api.admin_sessions import _USERNAME_RE
-    from app.api.admin_user_sessions import _SESSION_FILE_RE
+    from app.api.admin_sessions import _chat_id_from_session_file, _resolve_session_target
+    from src.session_telemetry.stored import find_stored_session
 
-    return bool(_USERNAME_RE.match(params["username"]) and _SESSION_FILE_RE.match(params["session_file"]))
+    username, session_file = params["username"], params["session_file"]
+    try:
+        _resolve_session_target(username, session_file)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            return False
+        if _chat_id_from_session_file(session_file) is not None:
+            return True
+        return find_stored_session(f"{username}/{session_file}") is not None
+    return True
 
 
 def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
@@ -1161,7 +1170,7 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             value = request.path_params[param] if param is not None else ""
             lookup = ENTITIES[route.entity]
             if len(params) > 1 and lookup.exists_params is not None:
-                found = lookup.exists_params(request.path_params, user)
+                found = await run_in_threadpool(lookup.exists_params, request.path_params, user)
             elif splat and lookup.splat_exists is not None:
                 found = lookup.splat_exists(value, request.path_params[_SPLAT_PARAM], user, request.query_params)
             elif lookup.exists_for_query is not None:

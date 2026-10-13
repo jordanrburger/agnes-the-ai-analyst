@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
 import { DetailPage } from '../../../../patterns'
 import { StateView } from '../../../../patterns/StateView'
-import { sessionTranscriptApi } from '../../../../features/admin-session-detail/api'
+import { sessionTranscriptApi, transcriptHint } from '../../../../features/admin-session-detail/api'
 import {
   transcriptAside,
   transcriptHeader,
@@ -29,6 +29,8 @@ function AdminSessionDetailRoute() {
     document.title = `Session transcript — ${bootstrap.instance.name}`
   }, [bootstrap.instance.name])
 
+  const hint = transcriptHint(query.error)
+
   return (
     <DetailPage
       query={query}
@@ -36,10 +38,9 @@ function AdminSessionDetailRoute() {
       notes={transcriptNotes}
       sections={transcriptSections}
       aside={transcriptAside}
-      wide
       loading="Loading transcript…"
-      failed={<StateView state="failed" message="Failed to load this transcript." />}
-      notFound={<StateView state="not_found" message="This session isn't available." />}
+      failed={<StateView state="failed" message={hint ?? 'Failed to load this transcript.'} />}
+      notFound={<StateView state="not_found" message={hint ?? "This session isn't available."} />}
     />
   )
 }

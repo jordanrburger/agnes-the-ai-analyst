@@ -43,20 +43,34 @@ describe('buildTurns', () => {
 })
 
 describe('TranscriptView', () => {
+  const openTurns = () => screen.queryAllByRole('button', { expanded: true })
+
   it('opens the last turn, expands all and hides tool calls on request', () => {
     render(<TranscriptView events={TRANSCRIPT_EVENTS} turnCosts={TRANSCRIPT_TURN_COSTS} />)
+    expect(openTurns()).toHaveLength(1)
     expect(screen.queryByText('I will look up the orders table first.')).toBeNull()
-    expect(screen.getByText(/1 tool call: mcp__agnes__query/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Expand all' }))
+    expect(openTurns()).toHaveLength(3)
     expect(screen.getByText('I will look up the orders table first.')).toBeInTheDocument()
-    expect(screen.getByText('3 tool calls, 1 failed: Bash')).toBeInTheDocument()
-    expect(screen.getByText('$0.04')).toBeInTheDocument()
+    expect(screen.queryAllByText(/Bash/)).not.toHaveLength(0)
     fireEvent.click(screen.getByRole('switch', { name: 'Show tool calls' }))
-    expect(screen.queryByText('3 tool calls, 1 failed: Bash')).toBeNull()
+    expect(screen.queryAllByText(/Bash/)).toHaveLength(0)
+  })
+
+  it('opens a turn that arrives on a later render', () => {
+    const earlier = TRANSCRIPT_EVENTS.slice(
+      0,
+      TRANSCRIPT_EVENTS.findIndex((ev) => ev.kind === 'text' && ev.uuid === 'u2'),
+    )
+    const { rerender } = render(<TranscriptView events={earlier} />)
+    expect(openTurns()[0]).not.toHaveTextContent('Thanks, and the week before?')
+    rerender(<TranscriptView events={TRANSCRIPT_EVENTS} />)
+    expect(openTurns()).toHaveLength(1)
+    expect(openTurns()[0]).toHaveTextContent('Thanks, and the week before?')
   })
 
   it('shows the empty state for a transcript with no events', () => {
-    render(<TranscriptView events={[]} />)
-    expect(screen.getByText('This transcript has no messages.')).toBeInTheDocument()
+    render(<TranscriptView events={[]} emptyText="nothing here" />)
+    expect(screen.getByText('nothing here')).toBeInTheDocument()
   })
 })

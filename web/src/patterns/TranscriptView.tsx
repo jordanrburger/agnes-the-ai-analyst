@@ -152,20 +152,15 @@ export function TranscriptView({
   emptyText = 'This transcript has no messages.',
 }: TranscriptViewProps) {
   const turns = useMemo(() => buildTurns(events), [events])
-  const [open, setOpen] = useState<ReadonlySet<string>>(
-    () => new Set(turns.slice(-1).map((t) => t.key)),
-  )
+  const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(() => new Map())
   const [showTools, setShowTools] = useState(true)
 
   if (turns.length === 0) return <StateView state="empty" message={emptyText} />
 
-  const toggle = (key: string, next: boolean) =>
-    setOpen((prev) => {
-      const out = new Set(prev)
-      if (next) out.add(key)
-      else out.delete(key)
-      return out
-    })
+  const lastKey = turns[turns.length - 1]?.key
+  const isOpen = (key: string) => chosen.get(key) ?? key === lastKey
+  const toggle = (key: string, next: boolean) => setChosen((prev) => new Map(prev).set(key, next))
+  const setAll = (next: boolean) => setChosen(new Map(turns.map((t) => [t.key, next])))
 
   return (
     <div className="transcript">
@@ -174,10 +169,10 @@ export function TranscriptView({
           Show tool calls
         </Switch>
         <span className="transcript__control-links">
-          <ButtonInline color="link" onClick={() => setOpen(new Set(turns.map((t) => t.key)))}>
+          <ButtonInline color="link" onClick={() => setAll(true)}>
             Expand all
           </ButtonInline>
-          <ButtonInline color="link" onClick={() => setOpen(new Set())}>
+          <ButtonInline color="link" onClick={() => setAll(false)}>
             Collapse all
           </ButtonInline>
         </span>
@@ -188,7 +183,7 @@ export function TranscriptView({
             key={turn.key}
             className={`transcript__turn${turn.errorCount ? ' transcript__turn--error' : ''}`}
           >
-            <Collapsible open={open.has(turn.key)} onOpenChange={(v) => toggle(turn.key, v)}>
+            <Collapsible open={isOpen(turn.key)} onOpenChange={(v) => toggle(turn.key, v)}>
               <Collapsible.Trigger className="transcript__head">
                 <ChevronRight className="transcript__chevron" aria-hidden />
                 <span className="transcript__title">
