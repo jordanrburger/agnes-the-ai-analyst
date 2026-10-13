@@ -11,14 +11,28 @@ import {
   type FileUploadRejectionCode,
 } from '@keboola/design'
 import { useBlocker } from '@tanstack/react-router'
-import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
+import type { LANGUAGE_MODE } from '@keboola/design/editors'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react'
 import { ApiError } from '../api/errors'
+import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
-import { PageSkeleton } from './PageSkeleton'
+import { PageSkeleton, SkeletonBlock } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
+import { UrlTabs, type UrlTab } from './UrlTabs'
 import './patterns.css'
+
+const CodeField = lazy(() => import('./CodeField'))
 
 export type ComputedNode = ReactNode | ((values: FormValues) => ReactNode)
 
@@ -68,6 +82,15 @@ export type FormField =
       maxSize?: number
       current?: ReactNode
     })
+  | (FieldBase & {
+      kind: 'code'
+      required?: boolean
+      placeholder?: string
+      mode?: LANGUAGE_MODE
+      compareTo?: string
+      compareLabel?: string
+      tools?: CodeTool[]
+    })
   | (FieldBase & { kind: 'readonly'; value: ComputedNode })
 
 export interface FieldAction {
@@ -105,8 +128,15 @@ export interface FormSection {
   values: FormValues
   submitLabel?: string
   submitDisabled?: boolean
+  submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm)
   test?: SectionTest
   onSubmit: (values: FormValues) => Promise<unknown>
+}
+
+export interface SubmitConfirm {
+  title: string
+  body?: ReactNode
+  label: string
 }
 
 export interface DangerAction {
@@ -122,12 +152,19 @@ export interface DangerAction {
   onConfirm: () => Promise<unknown>
 }
 
+export interface FormPageTabs<T> {
+  label: string
+  form: { id: string; title: ReactNode }
+  others: (data: T) => UrlTab[]
+}
+
 export interface FormPageProps<T> {
   query: QueryLike<T>
   header: (data: T) => PageHeaderProps
   notes?: (data: T) => ReactNode
   sections: (data: T) => FormSection[]
   danger?: (data: T) => DangerAction[]
+  tabs?: FormPageTabs<T>
   loading: ReactNode
   failed?: ReactNode
   children?: ReactNode
@@ -466,6 +503,22 @@ function FieldControl({
                 }
               />
             )
+          case 'code':
+            return (
+              <Suspense fallback={<SkeletonBlock label={`Loading ${spec.label}`} lines={6} />}>
+                <CodeField
+                  label={spec.label}
+                  value={String(field.state.value ?? '')}
+                  help={help}
+                  required={spec.required}
+                  placeholder={spec.placeholder}
+                  mode={spec.mode}
+                  compareTo={spec.compareTo}
+                  compareLabel={spec.compareLabel}
+                  tools={spec.tools}
+                />
+              </Suspense>
+            )
           case 'toggle':
             return <field.SwitchField description={help}>{spec.label}</field.SwitchField>
           case 'file':
@@ -615,6 +668,48 @@ function TestAction({ test, form }: { test: SectionTest; form: SectionForm }) {
   )
 }
 
+function ConfirmedSubmit({
+  confirm,
+  label,
+  open,
+  setOpen,
+  submit,
+}: {
+  confirm: SubmitConfirm
+  label: string
+  open: boolean
+  setOpen: (open: boolean) => void
+  submit: () => Promise<void>
+}) {
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    setBusy(true)
+    try {
+      await submit()
+    } finally {
+      setBusy(false)
+      setOpen(false)
+    }
+  }
+  return (
+    <>
+      <Button type="button" disabled={busy} onClick={() => setOpen(true)}>
+        {label}
+      </Button>
+      <ConfirmAction
+        open={open}
+        title={confirm.title}
+        body={confirm.body}
+        confirmLabel={confirm.label}
+        busy={busy}
+        tone="primary"
+        onCancel={() => setOpen(false)}
+        onConfirm={() => void run()}
+      />
+    </>
+  )
+}
+
 function SectionForm({
   section,
   onDirtyChange,
@@ -624,6 +719,14 @@ function SectionForm({
 }) {
   const form = useSectionForm(section)
   const formId = `${section.id}-form`
+  const [confirming, setConfirming] = useState(false)
+  const confirm = section.submitConfirm
+  const askFirst = (event: FormEvent) => {
+    if (!confirm || section.submitDisabled) return
+    event.preventDefault()
+    event.stopPropagation()
+    setConfirming(true)
+  }
   return (
     <>
       {section.intro && <div className="form-page__intro">{section.intro}</div>}
@@ -631,7 +734,7 @@ function SectionForm({
         {(dirty) => <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />}
       </form.Subscribe>
       <form.AppForm>
-        <form.FormBody id={formId} aria-label={section.title}>
+        <form.FormBody id={formId} aria-label={section.title} onSubmitCapture={askFirst}>
           {section.fields.map((spec) =>
             isComputed(spec) ? (
               <form.Subscribe key={spec.name} selector={(state) => state.values}>
@@ -652,6 +755,18 @@ function SectionForm({
               <Button type="button" disabled>
                 {section.submitLabel ?? 'Save'}
               </Button>
+            ) : confirm ? (
+              <form.Subscribe selector={(state) => state.values}>
+                {(values) => (
+                  <ConfirmedSubmit
+                    confirm={typeof confirm === 'function' ? confirm(values) : confirm}
+                    label={section.submitLabel ?? 'Save'}
+                    open={confirming}
+                    setOpen={setConfirming}
+                    submit={() => form.handleSubmit()}
+                  />
+                )}
+              </form.Subscribe>
             ) : (
               <form.SubmitButton form={formId}>{section.submitLabel ?? 'Save'}</form.SubmitButton>
             )}
@@ -739,9 +854,27 @@ function DangerZone({
   )
 }
 
-function LeaveGuard({ dirty }: { dirty: boolean }) {
+type GuardedLocation = { pathname: string; search: object }
+
+function withoutParam(search: object, param: string): string {
+  return JSON.stringify(
+    Object.entries(search)
+      .filter(([key]) => key !== param)
+      .sort(([a], [b]) => a.localeCompare(b)),
+  )
+}
+
+function onlyTabChanged(current: GuardedLocation, next: GuardedLocation, tabParam?: string) {
+  if (!tabParam) return false
+  return (
+    current.pathname === next.pathname &&
+    withoutParam(current.search, tabParam) === withoutParam(next.search, tabParam)
+  )
+}
+
+function LeaveGuard({ dirty, tabParam }: { dirty: boolean; tabParam?: string }) {
   const blocker = useBlocker({
-    shouldBlockFn: () => dirty,
+    shouldBlockFn: ({ current, next }) => dirty && !onlyTabChanged(current, next, tabParam),
     enableBeforeUnload: () => dirty,
     withResolver: true,
   })
@@ -800,6 +933,7 @@ export function FormPage<T>({
   notes,
   sections,
   danger,
+  tabs,
   loading,
   failed,
   children,
@@ -819,21 +953,35 @@ export function FormPage<T>({
   if (query.isError) return failed !== undefined ? <>{failed}</> : null
   const data = query.data as T
   const dangerActions = danger?.(data) ?? []
+  const form = (
+    <>
+      {sections(data).map((section) => (
+        <Section
+          key={`${section.id}:${generations[section.id] ?? 0}`}
+          section={section}
+          onDirtyChange={onDirtyChange}
+        />
+      ))}
+      {dangerActions.length > 0 && <DangerZone actions={dangerActions} onDone={resetSections} />}
+    </>
+  )
   return (
     <>
       <div className="form-page">
         <PageHeader {...header(data)} />
         {notes?.(data)}
-        {sections(data).map((section) => (
-          <Section
-            key={`${section.id}:${generations[section.id] ?? 0}`}
-            section={section}
-            onDirtyChange={onDirtyChange}
+        {tabs ? (
+          <UrlTabs
+            label={tabs.label}
+            source={{ param: 'tab' }}
+            keepMounted
+            tabs={[{ ...tabs.form, content: form }, ...tabs.others(data)]}
           />
-        ))}
-        {dangerActions.length > 0 && <DangerZone actions={dangerActions} onDone={resetSections} />}
+        ) : (
+          form
+        )}
       </div>
-      <LeaveGuard dirty={dirty} />
+      <LeaveGuard dirty={dirty} tabParam={tabs ? 'tab' : undefined} />
       {children}
     </>
   )

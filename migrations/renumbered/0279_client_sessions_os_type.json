@@ -1,6 +1,9 @@
 {
   "apply": [
-    "0279_sharepoint_read_foundation"
+    "0279_sharepoint_read_foundation",
+    "0280_memory_audience_group_ids",
+    "0286_sharepoint_permission_store",
+    "0287_sharepoint_walk_staging"
   ],
-  "stamp": "0280_client_sessions_os_type"
+  "stamp": "0288_client_sessions_os_type"
 }

@@ -5,8 +5,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0280_client_sessions_os_type"
-down_revision: str | None = "0279_sharepoint_read_foundation"
+revision: str = "0288_client_sessions_os_type"
+down_revision: str | None = "0287_sharepoint_walk_staging"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

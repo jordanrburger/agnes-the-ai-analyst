@@ -257,21 +257,39 @@ def test_bind_same_tenant_conflicting_subject_refuses_with_diagnostics(sso_pg, c
     assert "fabrikam.com" not in msg  # no raw emails in the diagnostics
 
 
-def test_bind_replaces_stale_binding_from_repointed_tenant(sso_pg, caplog):
-    """After the admin re-points sso_config at a different tenant, the old
-    row is unreachable by the lookup and must self-heal on the next login."""
-    user, _ = _bind(subject="oid-old", tenant_id=OTHER_TENANT)  # old-tenant link
+def test_bind_refuses_a_sign_in_from_another_tenant_of_the_same_provider(sso_pg, caplog):
+    """A re-pointed tenant no longer replaces the binding silently: the
+    sign-in is refused and an admin relinks the identity."""
+    user, _ = _bind(subject="oid-old", tenant_id=OTHER_TENANT)
     with caplog.at_level(logging.WARNING):
-        user2, error = _bind(subject="oid-current")  # active-tenant login
-    assert error is None
-    assert user2["id"] == user["id"]
+        user2, error = _bind(subject="oid-current")
+    assert user2 is None
+    assert error == "sso_identity_conflict"
 
     from src.repositories import user_external_identities_repo
 
     row = user_external_identities_repo().get_by_user_id(user["id"])
-    assert row["tenant_id"] == TENANT_GUID.lower()
-    assert row["subject"] == "oid-current"
-    assert any("replac" in r.getMessage() for r in caplog.records)
+    assert (row["tenant_id"], row["subject"]) == (OTHER_TENANT, "oid-old")
+    assert any("relink" in r.getMessage() for r in caplog.records)
+
+
+def test_admin_relink_drops_the_binding_and_the_membership_snapshot(sso_pg):
+    client, admin_token = sso_pg
+    user, _ = _bind(subject="oid-old", tenant_id=OTHER_TENANT)
+    from src.repositories import sharepoint_memberships_repo, user_external_identities_repo
+
+    sharepoint_memberships_repo().replace_user_snapshot(
+        user["id"], tenant_id=OTHER_TENANT, object_id="oid-old", account_enabled=True, user_type="Member", members=()
+    )
+    r = client.post(
+        f"/api/users/{user['id']}/identity-relink", headers={"Authorization": f"Bearer {admin_token}"}
+    )
+    assert r.status_code == 200
+    assert r.json() == {"user_id": user["id"], "identity_removed": True, "snapshot_dropped": True}
+    assert user_external_identities_repo().get_by_user_id(user["id"]) is None
+    assert sharepoint_memberships_repo().user_snapshot(user["id"]) is None
+    user2, error = _bind(subject="oid-current")
+    assert error is None and user2["id"] == user["id"]
 
 
 def test_bind_race_on_concurrent_first_login_matching_winner(sso_pg, monkeypatch):
@@ -1063,10 +1081,9 @@ def test_test_mode_predicts_identity_conflict(sso_pg, monkeypatch):
     assert "every check passed" not in r.text
 
 
-def test_test_mode_predicts_stale_binding_replacement(sso_pg, monkeypatch):
-    """A user holding a stale binding from a re-pointed tenant: the real
-    callback REPLACES it — the test page must say so, not claim a plain
-    first-time attach."""
+def test_test_mode_predicts_the_other_tenant_refusal(sso_pg, monkeypatch):
+    """A user bound in another tenant of the same provider: the real callback
+    refuses, and the test page must say so."""
     client, admin_token = sso_pg
     _bind(subject="oid-old", tenant_id=OTHER_TENANT)  # stale, other tenant
 
@@ -1075,4 +1092,4 @@ def test_test_mode_predicts_stale_binding_replacement(sso_pg, monkeypatch):
     client.get("/auth/sso/login?mode=test", follow_redirects=False)
     r = client.get(f"/auth/sso/callback?code=x&state={fake.last_state}", follow_redirects=False)
     assert r.status_code == 200
-    assert "replacing its stale binding" in r.text
+    assert "sso_identity_conflict" in r.text

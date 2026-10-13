@@ -21,7 +21,7 @@ def world(pg_engine_with_schema, monkeypatch, tmp_path):
 
 
 def test_an_approved_item_reaches_every_consumer_with_no_vote_and_no_required_flag(world):
-    item_id = world.approve(STATEMENT, domains=["md_finance"], audience="group:Finance")
+    item_id = world.approve(STATEMENT, domains=["md_finance"], audience=f"group:{world.groups['Finance']}")
     texts = consumer_texts(world, "fin1")
     for consumer, text in texts.items():
         assert STATEMENT in text, consumer

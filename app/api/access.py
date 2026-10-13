@@ -27,6 +27,7 @@ from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.read_scope import get_read_scope
 from app.resource_types import ResourceType, list_resource_types
+from app.services.user_shares import shares_owned_by
 from app.services.library_sharing import (
     approve_pending_for_grant,
     record_agent_share_added,
@@ -330,7 +331,7 @@ def _mcp_tool_grants() -> dict:
 
 
 @router.get("/access-overview", response_model=dict)
-async def access_overview(
+def access_overview(
     user: dict = Depends(require_admin),
     scope: ReadScope = Depends(get_read_scope),
 ):
@@ -813,7 +814,7 @@ def _group_to_response(
 
 
 @router.get("/groups", response_model=list[GroupResponse])
-async def list_groups(
+def list_groups(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -1943,6 +1944,38 @@ async def remove_user_from_group(
         f"user:{user_id}",
         {"group_id": group_id, "group_name": group["name"]},
     )
+
+
+class UserShareGrant(BaseModel):
+    group_id: str | None = None
+    group: str | None = None
+    by_owner: bool
+    by: str
+    requirement: str
+
+
+class UserShareItem(BaseModel):
+    kind: str
+    id: str
+    name: str
+    href: str | None = None
+    grants: list[UserShareGrant]
+
+
+class UserSharesResponse(BaseModel):
+    owned: list[UserShareItem]
+    shared: int
+    kinds_covered: list[str]
+    kinds_missing: list[str]
+
+
+@router.get("/users/{user_id}/shares", response_model=UserSharesResponse)
+def user_shares(user_id: str, user: dict = Depends(require_admin)):
+    """What this person owns that is shared, and with which groups."""
+    target = users_repo().get_by_id(user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    return shares_owned_by(str(target["id"]))
 
 
 class EffectiveAccessItem(BaseModel):
