@@ -252,9 +252,13 @@ export function ProseBlock({ source, toc = false, layout = 'article' }: ProseBlo
 
 export interface ProseHtmlProps {
   html: ServerSanitizedHtml
+  inline?: boolean
 }
 
-export function ProseHtml({ html }: ProseHtmlProps) {
+export function ProseHtml({ html, inline = false }: ProseHtmlProps) {
+  if (inline) {
+    return <span className="prose-view__inline" dangerouslySetInnerHTML={{ __html: html }} />
+  }
   return (
     <>
       <div

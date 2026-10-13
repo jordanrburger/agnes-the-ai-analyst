@@ -3806,6 +3806,16 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   margin-bottom: 32px;
 }
 
+.prose-view__inline > p {
+  display: inline;
+  margin: 0;
+}
+
+.prose-view__inline code {
+  font-family: var(--ds-font-mono);
+  font-size: 0.88em;
+}
+
 .collapsible-list--wrap .collapsible-list__summary-text {
   white-space: normal;
   overflow-wrap: anywhere;

@@ -185,3 +185,11 @@ export const ServerSanitizedHtml: Story = {
 export const ProseHtmlInDetailSection: Story = {
   render: () => <ProseHtml html={NEWS_HTML} />,
 }
+
+export const ProseHtmlInline: Story = {
+  render: () => (
+    <span>
+      Added: <ProseHtml inline html={'<p>Faster <code>agnes pull</code> on large stacks</p>' as SanitizedHtml} />
+    </span>
+  ),
+}

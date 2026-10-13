@@ -47,7 +47,7 @@ function versionBody(version: WhatsNewVersion) {
                 breaking={entry.breaking}
                 removed={section.is_removed}
               />
-              <ProseHtml html={entry.headline_html} />
+              <ProseHtml inline html={entry.headline_html} />
             </>
           ),
           detail: entry.detail_html ? <ProseHtml html={entry.detail_html} /> : undefined,
@@ -102,11 +102,16 @@ function WhatsNewRoute() {
   })
 
   useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [page])
+
+  useEffect(() => {
     document.title = `What's new — ${bootstrap.instance.name || 'AI Harness'}`
   }, [bootstrap.instance.name])
 
   return (
     <DetailPage<WhatsNew>
+      wide
       query={changelog}
       header={(data) => ({
         eyebrow: 'Release notes',
