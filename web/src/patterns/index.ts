@@ -124,6 +124,7 @@ export { ResultDialog, type ResultDialogProps } from './ResultDialog'
 export { QUICK_FILTER_THRESHOLD, foldText, matchesAllTerms } from './quickFilter'
 export { RowActions, type RowAction, type RowActionsProps } from './RowActions'
 export { SectionTabs, type SectionTab } from './SectionTabs'
+export { UrlTabs, type UrlTab, type UrlTabsProps, type UrlTabsSource } from './UrlTabs'
 export { SidePanel, type SidePanelProps } from './SidePanel'
 export {
   SideNav,

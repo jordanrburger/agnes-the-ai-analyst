@@ -134,14 +134,15 @@ Patterns above already pick the style; these rules are for a `Button` you place 
 
 ### Navigation and identity
 
-| Need                                            | Use                                                        |
-| ----------------------------------------------- | ---------------------------------------------------------- |
-| Tabs between sibling pages of one section       | `SectionTabs` (`IndexPage` `tabs`; detail pages have none) |
-| Switching views of one list                     | `ExclusiveFacetFilter`, not tabs                           |
-| An in-app link                                  | `AppLink`                                                  |
-| The kind of a resource (table, skill, agent...) | `KindTile` (tile) or `KindGlyph` (icon)                    |
-| A logo with an initials fallback                | `LogoOrMonogram`                                           |
-| A connection to another service                 | `ConnectionCard`                                           |
+| Need                                            | Use                                                         |
+| ----------------------------------------------- | ----------------------------------------------------------- |
+| Tabs between sibling pages of one section       | `SectionTabs` (`IndexPage` `tabs`; detail pages have none)  |
+| Tabs inside one page, chosen by the URL         | `UrlTabs` (`?tab=` or `#hash`); on a `FormPage`, its `tabs` |
+| Switching views of one list                     | `ExclusiveFacetFilter`, not tabs                            |
+| An in-app link                                  | `AppLink`                                                   |
+| The kind of a resource (table, skill, agent...) | `KindTile` (tile) or `KindGlyph` (icon)                     |
+| A logo with an initials fallback                | `LogoOrMonogram`                                            |
+| A connection to another service                 | `ConnectionCard`                                            |
 
 ## Inside other patterns, or not for pages yet
 

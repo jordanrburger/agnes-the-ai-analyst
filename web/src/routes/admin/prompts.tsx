@@ -2,7 +2,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { ToastStack, useToasts } from '../../components/Toaster'
-import { PROMPT_KINDS, promptsApi } from '../../features/admin-prompts/api'
+import { presentPrompts, promptsApi, repositoryApi } from '../../features/admin-prompts/api'
+import { RepositoryTab } from '../../features/admin-prompts/repository'
 import {
   promptSection,
   resetActions,
@@ -28,6 +29,7 @@ interface Preview {
 function AdminPromptsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => promptsApi(api), [api])
+  const repository = useMemo(() => repositoryApi(api), [api])
   const queryClient = useQueryClient()
   const { toasts, toast } = useToasts()
   const [preview, setPreview] = useState<Preview | null>(null)
@@ -47,7 +49,27 @@ function AdminPromptsRoute() {
     <FormPage
       query={prompts}
       header={() => ({ eyebrow: 'Agent experience', title: 'Prompts', subtitle: SUBTITLE })}
-      sections={(data) => PROMPT_KINDS.map((kind) => promptSection(kind, data, deps))}
+      tabs={{
+        label: 'Prompts and template repository',
+        form: { id: 'prompts', title: 'Prompts' },
+        others: (data) => [
+          {
+            id: 'repo',
+            title: 'Template repository',
+            content: (
+              <RepositoryTab
+                client={repository}
+                data={data}
+                toast={toast}
+                changed={() => queryClient.invalidateQueries({ queryKey: QUERY_KEY })}
+              />
+            ),
+          },
+        ],
+      }}
+      sections={(data) =>
+        presentPrompts(data).map(([kind, prompt]) => promptSection(kind, prompt, data, deps))
+      }
       danger={(data) => resetActions(data, deps)}
       loading="Loading prompts…"
       failed={<StateView state="failed" message="Failed to load prompts" />}

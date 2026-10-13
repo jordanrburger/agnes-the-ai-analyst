@@ -10,6 +10,7 @@ import type {
 } from '../../patterns/FormPage'
 import {
   failureMessage,
+  presentPrompts,
   type Prompt,
   type PromptKind,
   type PromptsApi,
@@ -271,8 +272,12 @@ function gitFields(prompt: Prompt, data: PromptsData): FormField[] {
   ]
 }
 
-export function promptSection(kind: PromptKind, data: PromptsData, deps: SectionDeps): FormSection {
-  const prompt = data.prompts[kind]
+export function promptSection(
+  kind: PromptKind,
+  prompt: Prompt,
+  data: PromptsData,
+  deps: SectionDeps,
+): FormSection {
   const copy = KINDS[kind]
   const modeField: FormField[] = copy.bindable
     ? [
@@ -342,12 +347,12 @@ export function promptSection(kind: PromptKind, data: PromptsData, deps: Section
 }
 
 export function resetActions(data: PromptsData, deps: SectionDeps): DangerAction[] {
-  return (Object.keys(KINDS) as PromptKind[])
-    .filter((kind) => {
-      const prompt = data.prompts[kind]
-      return prompt.source_mode !== 'git' && prompt.content !== null && prompt.content !== undefined
-    })
-    .map((kind) => ({
+  return presentPrompts(data)
+    .filter(
+      ([, prompt]) =>
+        prompt.source_mode !== 'git' && prompt.content !== null && prompt.content !== undefined,
+    )
+    .map(([kind]) => ({
       id: `reset-${kind}`,
       title: `Reset the ${KINDS[kind].title.toLowerCase()}`,
       description: 'Go back to the prompt Agnes ships with.',

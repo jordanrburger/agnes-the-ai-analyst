@@ -94,7 +94,7 @@ in. It is the layout for a surface with a secondary sidebar: a
 with the main menu, never scrolling with the content, a dropdown on phones), with
 the site footer moved into the content column while the page is shown. Use it for
 a surface of a handful of sections people move between; not for one long page
-or two or three views of one thing (`SectionTabs`). Its story explains the rules. The other
+or two or three views of one thing (`SectionTabs` between sibling pages, `UrlTabs` inside one page; a `FormPage` takes `tabs`, D26). Its story explains the rules. The other
 missing patterns and the pages they unlock are listed in #3131. A route file
 under `web/src/routes/` is data hooks (queries, mutations, local state) plus
 exactly one archetype — never hand-built layout, and never a `@keboola/design`

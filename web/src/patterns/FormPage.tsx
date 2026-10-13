@@ -29,6 +29,7 @@ import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton, SkeletonBlock } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
+import { UrlTabs, type UrlTab } from './UrlTabs'
 import './patterns.css'
 
 const CodeField = lazy(() => import('./CodeField'))
@@ -151,12 +152,19 @@ export interface DangerAction {
   onConfirm: () => Promise<unknown>
 }
 
+export interface FormPageTabs<T> {
+  label: string
+  form: { id: string; title: ReactNode }
+  others: (data: T) => UrlTab[]
+}
+
 export interface FormPageProps<T> {
   query: QueryLike<T>
   header: (data: T) => PageHeaderProps
   notes?: (data: T) => ReactNode
   sections: (data: T) => FormSection[]
   danger?: (data: T) => DangerAction[]
+  tabs?: FormPageTabs<T>
   loading: ReactNode
   failed?: ReactNode
   children?: ReactNode
@@ -848,7 +856,7 @@ function DangerZone({
 
 function LeaveGuard({ dirty }: { dirty: boolean }) {
   const blocker = useBlocker({
-    shouldBlockFn: () => dirty,
+    shouldBlockFn: ({ current, next }) => dirty && current.pathname !== next.pathname,
     enableBeforeUnload: () => dirty,
     withResolver: true,
   })
@@ -907,6 +915,7 @@ export function FormPage<T>({
   notes,
   sections,
   danger,
+  tabs,
   loading,
   failed,
   children,
@@ -926,19 +935,33 @@ export function FormPage<T>({
   if (query.isError) return failed !== undefined ? <>{failed}</> : null
   const data = query.data as T
   const dangerActions = danger?.(data) ?? []
+  const form = (
+    <>
+      {sections(data).map((section) => (
+        <Section
+          key={`${section.id}:${generations[section.id] ?? 0}`}
+          section={section}
+          onDirtyChange={onDirtyChange}
+        />
+      ))}
+      {dangerActions.length > 0 && <DangerZone actions={dangerActions} onDone={resetSections} />}
+    </>
+  )
   return (
     <>
       <div className="form-page">
         <PageHeader {...header(data)} />
         {notes?.(data)}
-        {sections(data).map((section) => (
-          <Section
-            key={`${section.id}:${generations[section.id] ?? 0}`}
-            section={section}
-            onDirtyChange={onDirtyChange}
+        {tabs ? (
+          <UrlTabs
+            label={tabs.label}
+            source={{ param: 'tab' }}
+            keepMounted
+            tabs={[{ ...tabs.form, content: form }, ...tabs.others(data)]}
           />
-        ))}
-        {dangerActions.length > 0 && <DangerZone actions={dangerActions} onDone={resetSections} />}
+        ) : (
+          form
+        )}
       </div>
       <LeaveGuard dirty={dirty} />
       {children}

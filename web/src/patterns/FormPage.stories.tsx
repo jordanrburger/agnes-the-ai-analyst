@@ -11,7 +11,13 @@ import {
   SERVER_ERROR,
   type PackageSettings,
 } from './fixtures/archetypes'
-import { FormPage, type FormSection, type FormValues, type TestResult } from './FormPage'
+import {
+  FormPage,
+  type FormPageTabs,
+  type FormSection,
+  type FormValues,
+  type TestResult,
+} from './FormPage'
 
 interface PackageSettingsPageProps {
   query: QueryLike<PackageSettings>
@@ -20,6 +26,7 @@ interface PackageSettingsPageProps {
   onSaveWarehouse: (values: FormValues) => Promise<unknown>
   onTestWarehouse: (values: FormValues) => Promise<TestResult>
   onArchive: () => Promise<unknown>
+  tabs?: FormPageTabs<PackageSettings>
 }
 
 function PackageSettingsPage({
@@ -29,10 +36,12 @@ function PackageSettingsPage({
   onSaveWarehouse,
   onTestWarehouse,
   onArchive,
+  tabs,
 }: PackageSettingsPageProps) {
   return (
     <FormPage<PackageSettings>
       query={query}
+      tabs={tabs}
       header={(s) => ({
         eyebrow: 'Data package',
         title: `${s.name} settings`,
@@ -253,6 +262,22 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Populated: Story = {}
+
+export const WithTabs: Story = {
+  args: {
+    tabs: {
+      label: 'Package settings and usage',
+      form: { id: 'settings', title: 'Settings' },
+      others: (s) => [
+        {
+          id: 'usage',
+          title: 'Usage',
+          content: <Note tone="neutral">{`${s.name} was pulled 42 times this week.`}</Note>,
+        },
+      ],
+    },
+  },
+}
 
 export const Loading: Story = {
   args: { query: pending() },
