@@ -295,6 +295,8 @@ def _ensure_checks(
         locked = improvement_proposals_repo().lock(proposal["id"], conn=conn)
         if locked is None or locked["status"] != STATUS_EVALUATING:
             return None
+        if redraft and not drafted:
+            return existing
         if redraft:
             repo.retire_checks(proposal_id=proposal["id"], conn=conn)
         return [

@@ -1302,3 +1302,19 @@ def test_a_literal_check_drafted_before_the_judge_is_redrafted_on_a_fresh_evalua
     assert [c["id"] for c in checks.list_checks(proposal_id=proposal["id"], status="retired")] == [legacy["id"]]
     assert extractor.calls == 1
     assert _latest(proposal["id"])["reason"] == "verified"
+
+
+def test_a_redraft_that_yields_nothing_keeps_the_existing_checks(world):
+    from src.repositories import memory_checks_repo
+
+    proposal, _ = _update_proposal(world)
+    legacy = memory_checks_repo().create_check(
+        question="How many consultants are on bench this month?",
+        expectations=_expectations(must_contain=["is_bench"]),
+        runs_per_check=2,
+        created_by="memory-check-runner",
+        proposal_id=proposal["id"],
+    )
+    _run(_executor(), extractor=DraftingExtractor(checks=[]))
+    assert [c["id"] for c in memory_checks_repo().list_checks(proposal_id=proposal["id"])] == [legacy["id"]]
+    assert _latest(proposal["id"])["reason"] == "verified"

@@ -659,8 +659,9 @@ drafted `must_not_contain` phrase that the claim itself contains is dropped,
 because a correct answer would contain it too ("when it is sold" inside "not
 when it is sold"). When a new evaluation of a proposal starts and every check
 the job drafted for it carries no `must_state` (it was drafted before the
-judge existed), those checks are retired and new ones drafted, so re-queuing an
-older proposal tests it with a judged claim. An item's adopted checks and
+judge existed), new ones are drafted and replace them, so re-queuing an older
+proposal tests it with a judged claim; a redraft that yields no check keeps the
+old ones. An item's adopted checks and
 checks a person wrote keep their `must_contain` phrases and are graded
 literally, as before.
 
