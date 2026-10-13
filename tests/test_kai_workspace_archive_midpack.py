@@ -8,16 +8,20 @@ from fastapi import HTTPException
 
 from tests.test_kai_workspace_profile import _session
 
-SKILL_ARCNAME = ".claude/skills/a/SKILL.md"
+TEMPLATE_FILE = "NOTES.md"
 
 
 @pytest.fixture
-def churning_skill(seeded_app, monkeypatch, tmp_path):
+def churning_skill(seeded_app, monkeypatch):
     import app.api.kai as kai_mod
+    from app.api.initial_workspace import _write_section
+    from app.utils import get_initial_workspace_dir
 
-    skill = tmp_path / "SKILL.md"
+    template = get_initial_workspace_dir() / "workspace"
+    template.mkdir(parents=True, exist_ok=True)
+    skill = template / TEMPLATE_FILE
     skill.write_bytes(b"x" * 5000)
-    monkeypatch.setattr(kai_mod, "_marketplace_components", lambda conn, owner: ({SKILL_ARCNAME: skill}, {}, {}))
+    _write_section({"url": "https://example.com/template.git"})
 
     original = tarfile.TarFile.gettarinfo
     state = {"shrinks_left": 0}
@@ -45,7 +49,7 @@ def test_a_stable_tree_packs_on_the_first_attempt(churning_skill):
 
     archive = kai_mod._build_workspace_archive(_session())
 
-    assert _read_back(archive)[SKILL_ARCNAME] == b"x" * 5000
+    assert _read_back(archive)[TEMPLATE_FILE] == b"x" * 5000
 
 
 def test_a_file_shrinking_during_the_pack_fails_the_pack_rather_than_corrupting_it(churning_skill):
@@ -62,7 +66,7 @@ def test_one_file_shrinking_during_the_pack_is_absorbed_by_the_rebuild(churning_
 
     archive = kai_mod._build_workspace_archive(_session())
 
-    assert _read_back(archive)[SKILL_ARCNAME] == b"y"
+    assert _read_back(archive)[TEMPLATE_FILE] == b"y"
     assert state["shrinks_left"] == 0
 
 
