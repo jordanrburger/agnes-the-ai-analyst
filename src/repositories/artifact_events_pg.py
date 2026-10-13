@@ -109,6 +109,10 @@ class ArtifactEventsPgRepository:
                         WHERE e.audience = 'recipient'
                           AND e.target_user_id = :uid
                           AND e.position > :after
+                          AND NOT EXISTS (
+                            SELECT 1 FROM artifact_follows s
+                             WHERE s.user_id = :uid AND s.artifact_id = e.artifact_id
+                               AND s.state = 'suppressed' AND s.state_changed_at >= e.created_at)
                         ORDER BY e.position
                         LIMIT :scan)
                     ) merged

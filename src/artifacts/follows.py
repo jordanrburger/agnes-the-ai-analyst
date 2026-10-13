@@ -218,7 +218,11 @@ def follow_manual(user_id: str, artifact_id: str, *, now: datetime | None = None
     with follows.engine.begin() as conn:
         follows.user_locks(conn, [user_id])
         existing = follows.get(conn, user_id, artifact_id)
-        counted = existing is not None and existing["state"] == "active"
+        counted = (
+            existing is not None
+            and existing["state"] == "active"
+            and (existing["expires_at"] is None or existing["expires_at"] > moment)
+        )
         if not counted and follows.count_active(conn, user_id, moment) >= max_per_user():
             raise ArtifactError(
                 "follow_limit_reached",

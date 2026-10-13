@@ -2001,7 +2001,12 @@ change, so a change that rolls back leaves no event. The row's `position` (the
 reader's cursor) is stamped after commit by the `artifact-event-sequence` job
 (also queued every minute by the scheduler), in commit order, so a transaction
 that commits late always gets a later position than one a reader already passed.
-`version`, `status` and `comment` events have the `followers` audience; `mention`
+A `version` event is recorded for every live version published, whether or not
+the head moved (`detail.head_moved`, with `from_version` and `to_version` when it
+did), and for a head change on its own. A `status` event is recorded only for a
+real move between `draft` and `final`: trashing, restoring and expiry are not
+status events for followers, and the feed hides an artifact the reader can no
+longer open. `version`, `status` and `comment` events have the `followers` audience; `mention`
 and `share` have the `recipient` audience and reach only the person named.
 `artifact-follow-maintenance` (hourly) deletes events older than
 `artifacts.follows.events_retention_days` (90) and requeues backfills stuck in
@@ -2045,8 +2050,9 @@ position order, and drops a caller's own actions, events on an artifact they can
 no longer read, and `comment` and `mention` events whose thread they cannot read
 or which was deleted. `next_after` advances to the last scanned position even
 when everything was dropped. A follow only delivers events committed after it
-began and, once expired, before it expired; an unfollow cancels events not yet
-read.
+began and, once expired, before it expired; an unfollow cancels the `mention` and `share` events
+sent to the person before it; a mention or share addressed to them afterwards is
+still delivered.
 
 Surfaces: `GET|POST /api/me/artifact-follows`, `DELETE
 /api/me/artifact-follows/{artifact_id}`, `GET /api/me/artifact-events`,

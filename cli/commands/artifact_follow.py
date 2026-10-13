@@ -43,7 +43,7 @@ def _follow_line(row: dict) -> str:
 
 @follow_app.command("list")
 def follow_list(as_json: bool = typer.Option(False, "--json")):
-    """List the artifacts you follow and any that were skipped at the limit."""
+    """List the artifacts you follow and any that were skipped at the limit. Server-only: follows are per-user server app-state, never pulled locally, so there is no --scope."""
     resp = api_get("/api/me/artifact-follows")
     if resp.status_code != 200:
         _fail(resp)
@@ -59,6 +59,7 @@ def follow_list(as_json: bool = typer.Option(False, "--json")):
     typer.echo(f"{body.get('count', 0)} of {body.get('limit')} followed")
     for row in body.get("skipped") or []:
         typer.echo(f"not followed (limit reached): {_follow_line(row)}")
+    typer.echo("source: server")
 
 
 @follow_app.command("add")
@@ -87,7 +88,7 @@ def follow_settings(
     timezone: str | None = typer.Option(None, "--timezone", help="IANA time zone, e.g. Europe/Prague"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show your personal agent settings, or change them with the options."""
+    """Show your personal agent settings, or change them with the options. Server-only when reading: the settings are per-user server app-state, so there is no --scope."""
     changes: dict = {}
     if auto_follow is not None:
         if auto_follow not in ("on", "off"):
@@ -111,6 +112,7 @@ def follow_settings(
         return
     typer.echo(f"auto-follow: {'on' if body.get('auto_follow') else 'off'}")
     typer.echo(f"digest time: {body.get('digest_local_time')} ({body.get('timezone') or 'no time zone set'})")
+    typer.echo("source: server")
 
 
 def events(
@@ -118,7 +120,7 @@ def events(
     limit: int = typer.Option(50, "--limit", help="1 to 200 events"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Events on artifacts you follow, plus mentions and shares for you, after a cursor."""
+    """Events on artifacts you follow, plus mentions and shares for you, after a cursor. Server-only: the event feed is server app-state that no local copy mirrors, so there is no --scope."""
     resp = api_get("/api/me/artifact-events", params={"after": after, "limit": limit})
     if resp.status_code != 200:
         _fail(resp)
@@ -129,6 +131,7 @@ def events(
     for event in body.get("events") or []:
         typer.echo(f"{event['position']} {event['kind']} on {event.get('artifact_title') or event['artifact_id']}")
     typer.echo(f"next_after: {body.get('next_after')}")
+    typer.echo("source: server")
 
 
 __all__ = ["events", "follow_app"]

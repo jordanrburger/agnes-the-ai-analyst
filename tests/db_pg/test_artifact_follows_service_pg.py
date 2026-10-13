@@ -121,13 +121,13 @@ def test_event_rolls_back_with_the_write(env, pg_engine, monkeypatch):
 
     pub = _artifact(env)
     before = len(_events(pg_engine, pub["id"]))
-    real = ArtifactsService._record_head_event
+    real = ArtifactsService._record_version_event
 
     def record_then_fail(*args, **kwargs):
         real(*args, **kwargs)
         raise RuntimeError("write failed after the event")
 
-    monkeypatch.setattr(ArtifactsService, "_record_head_event", staticmethod(record_then_fail))
+    monkeypatch.setattr(ArtifactsService, "_record_version_event", staticmethod(record_then_fail))
     with pytest.raises(RuntimeError):
         env.submit_version(
             actor={"id": OWNER, "level": "owner"},
@@ -365,3 +365,108 @@ def test_backfill_takes_30_days_once_and_survives_retry(env, pg_engine, switch):
         )
     assert backfill_follows(READER, days=30, now=datetime.now(UTC)) == 0
     assert list(_follows(pg_engine, READER)) == [recent["id"]]
+
+
+def _cap_two(monkeypatch):
+    import app.instance_config as ic
+
+    real = ic.get_value
+    monkeypatch.setattr(
+        ic,
+        "get_value",
+        lambda *keys, default=None: (
+            2 if keys == ("artifacts", "follows", "max_per_user") else real(*keys, default=default)
+        ),
+    )
+
+
+def test_expired_follow_cannot_bypass_cap(env, pg_engine, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    _cap_two(monkeypatch)
+    first, second, third = (_artifact(env, title=f"Policy {n}") for n in range(3))
+    _follow([READER], first["id"], "open")
+    _follow([READER], second["id"], "comment")
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_follows SET expires_at = :past WHERE user_id = :u AND artifact_id = :a"),
+            {"past": datetime.now(UTC) - timedelta(days=1), "u": READER, "a": first["id"]},
+        )
+    assert _follow([READER], third["id"], "comment") == {READER: "followed"}
+
+    assert _follow([READER], first["id"], "open") == {READER: "skipped_limit"}
+    rows = _follows(pg_engine, READER)
+    assert rows[first["id"]]["state"] == "skipped_limit"
+    assert sum(row["state"] == "active" for row in rows.values()) == 2
+
+
+def test_manual_follow_of_expired_follow_respects_cap(env, pg_engine, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.follows import follow_manual
+
+    _cap_two(monkeypatch)
+    first, second, third = (_artifact(env, title=f"Policy {n}") for n in range(3))
+    _follow([READER], first["id"], "open")
+    _follow([READER], second["id"], "comment")
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_follows SET expires_at = :past WHERE user_id = :u AND artifact_id = :a"),
+            {"past": datetime.now(UTC) - timedelta(days=1), "u": READER, "a": first["id"]},
+        )
+    follow_manual(READER, third["id"])
+
+    with pytest.raises(ArtifactError) as raised:
+        follow_manual(READER, first["id"])
+    assert raised.value.code == "follow_limit_reached"
+
+
+def test_unfollow_cancels_earlier_recipient_events_but_not_later_ones(env, pg_engine):
+    from app.api.sharing import add_artifact_user_grant
+    from src.artifacts.follows import unfollow
+    from src.repositories import artifact_events_repo
+
+    pub = _artifact(env)
+    add_artifact_user_grant(pub["id"], OTHER, "contribute", actor={"id": OWNER})
+    from src.artifacts.events import assign_positions
+
+    assign_positions()
+    repo = artifact_events_repo()
+    assert [e["kind"] for e in repo.candidates_for_user(OTHER, after_position=0, scan_limit=100)] == ["share"]
+
+    assert unfollow(OTHER, pub["id"])
+    assert repo.candidates_for_user(OTHER, after_position=0, scan_limit=100) == []
+
+    env.create_comment(actor={"id": READER}, artifact_id=pub["id"], body="Look", mentions=[OTHER])
+    assign_positions()
+    assert [e["kind"] for e in repo.candidates_for_user(OTHER, after_position=0, scan_limit=100)] == ["mention"]
+
+
+def test_publishing_while_pinned_records_a_version_event_without_head_move(env, pg_engine):
+    pub = _artifact(env)
+    env.set_head(actor={"id": OWNER, "level": "owner"}, artifact_id=pub["id"], mode="pinned", number=1)
+    before = len(_events(pg_engine, pub["id"], "version"))
+    env.submit_version(
+        actor={"id": OWNER, "level": "owner"},
+        artifact_id=pub["id"],
+        content={"markdown": "# Travel policy\n\nBusiness class for long flights.\n"},
+        base_version=1,
+        note=None,
+        title=None,
+        design_system_ref=None,
+    )
+
+    events = _events(pg_engine, pub["id"], "version")
+    assert len(events) == before + 1
+    assert events[-1]["detail"] == {"version": 2, "head_moved": False}
+
+
+def test_trash_and_restore_record_no_status_events(env, pg_engine):
+    pub = _artifact(env)
+    env.trash(actor={"id": OWNER, "level": "owner"}, artifact_id=pub["id"])
+    env.restore(actor={"id": OWNER, "level": "owner"}, artifact_id=pub["id"])
+    assert _events(pg_engine, pub["id"], "status") == []
+
+    env.update_settings(actor={"id": OWNER, "level": "owner"}, artifact_id=pub["id"], status="final")
+    assert len(_events(pg_engine, pub["id"], "status")) == 1

@@ -83,9 +83,9 @@ class ArtifactFollowsPgRepository:
         if current["state"] == "suppressed" and source != "manual":
             return current
         merged_source = stronger_source(current["source"], source)
-        merged_state = "active" if current["state"] == "active" else state
-        merged_expires = expires_at if merged_source == "open" else None
         lapsed = current["expires_at"] is not None and current["expires_at"] <= now
+        merged_state = "active" if current["state"] == "active" and not lapsed else state
+        merged_expires = expires_at if merged_source == "open" else None
         reactivated = (current["state"] != "active" and merged_state == "active") or lapsed
         updated = (
             conn.execute(

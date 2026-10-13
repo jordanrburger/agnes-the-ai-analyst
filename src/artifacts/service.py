@@ -873,14 +873,14 @@ class ArtifactsService:
                     conn, artifact_id, number, actions=actions, actions_hash=actions_hash(actions)
                 )
             if state == "live":
-                previous_head = (self.repo.get_in(conn, artifact_id) or {}).get("head_version")
+                previous_head = (self.repo.get_in(conn, artifact_id, for_update=True) or {}).get("head_version")
                 head = self.repo.recompute_head(conn, artifact_id)
                 # Only when this version became the head: an older upload
                 # finalising after a newer one (or a pin elsewhere) must not
                 # relabel the document readers are actually served.
                 if rename_to is not None and head == number:
                     self.repo.update_settings_in(conn, artifact_id, title=rename_to)
-                self._record_head_event(conn, artifact_id, actor, previous_head, head)
+                self._record_version_event(conn, artifact_id, actor, number, previous_head, head)
                 follow_acting_user(
                     conn, artifact_id=artifact_id, actor=actor, source="created" if number == 1 else "published"
                 )
@@ -911,6 +911,18 @@ class ArtifactsService:
             actor=actor,
             detail={"from_version": previous_head, "to_version": head},
         )
+
+    @staticmethod
+    def _record_version_event(
+        conn: Connection, artifact_id: str, actor: Any, number: int, previous_head: int | None, head: int | None
+    ) -> None:
+        from src.artifacts.events import record_event
+
+        moved = previous_head != head
+        detail: dict[str, Any] = {"version": number, "head_moved": moved}
+        if moved:
+            detail.update(from_version=previous_head, to_version=head)
+        record_event(conn, artifact_id=artifact_id, kind="version", audience="followers", actor=actor, detail=detail)
 
     @staticmethod
     def _follow_participants_hook(
@@ -1798,7 +1810,11 @@ class ArtifactsService:
                     self.repo.bump_expiry_revision(conn, artifact_id)
                 if bump:
                     self.repo.bump_share_generation(conn, artifact_id)
-                if "status" in patch and current.get("status") != resulting_status:
+                if (
+                    "status" in patch
+                    and current.get("status") != resulting_status
+                    and {current.get("status"), resulting_status} == {"draft", "final"}
+                ):
                     from src.artifacts.events import record_event
 
                     record_event(
