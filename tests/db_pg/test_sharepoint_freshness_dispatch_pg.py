@@ -189,6 +189,30 @@ def test_only_one_long_sharepoint_job_runs_at_a_time(pg_env):  # noqa: F811
     assert isinstance(blocked, Deferred) and done == "ok" and ran == ["ran"]
 
 
+def test_a_long_job_keeps_its_slot_past_the_lease(pg_env, monkeypatch):  # noqa: F811
+    import threading
+
+    from app.coordination import coordination
+
+    backend = coordination()
+    renewed = threading.Event()
+    real_renew = backend.lease_renew
+
+    def renew(*args, **kwargs):
+        held = real_renew(*args, **kwargs)
+        renewed.set()
+        return held
+
+    monkeypatch.setattr(jobs, "LONG_WORK_RENEW_S", 0.01)
+    monkeypatch.setattr(backend, "lease_renew", renew)
+
+    def long_job(_payload):
+        assert renewed.wait(timeout=10)
+        return backend.lease_acquire(jobs.LONG_WORK_SLOT, "second", ttl_s=60)
+
+    assert jobs.run_one_at_a_time(long_job, {}) is False
+
+
 def test_job_keys_are_per_drive(pg_env):  # noqa: F811
     first = jobs.enqueue_acl_delta("c1", "d1")
     second = jobs.enqueue_acl_delta("c1", "d2")

@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import logging
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
+
+logger = logging.getLogger(__name__)
 
 ACL_DELTA_KIND = "sp-delta"
 CONTENT_DELTA_KIND = "sp-content-delta"
@@ -11,8 +15,10 @@ ACL_REFRESH_KIND = "sp-acl-refresh"
 RECONCILE_KIND = "sp-reconcile"
 DISPATCH_KIND = "sp-freshness-dispatch"
 MAX_QUEUED_AGAIN = 4
+
 LONG_WORK_SLOT = "sp-access-long-work"
 LONG_WORK_SLOT_TTL_S = 120
+LONG_WORK_RENEW_S = 30.0
 LONG_WORK_RETRY = timedelta(seconds=5)
 
 
@@ -165,7 +171,19 @@ def run_one_at_a_time(handler: Callable[[dict], Any], payload: dict) -> Any:
     backend = coordination()
     if not backend.lease_acquire(LONG_WORK_SLOT, holder, ttl_s=LONG_WORK_SLOT_TTL_S):
         return Deferred(run_after=datetime.now(UTC) + LONG_WORK_RETRY)
+    done = threading.Event()
+    keeper = threading.Thread(target=_keep_slot, args=(backend, holder, done), daemon=True)
+    keeper.start()
     try:
         return handler(payload)
     finally:
+        done.set()
+        keeper.join()
         backend.lease_release(LONG_WORK_SLOT, holder)
+
+
+def _keep_slot(backend: Any, holder: str, done: threading.Event) -> None:
+    while not done.wait(LONG_WORK_RENEW_S):
+        if not backend.lease_renew(LONG_WORK_SLOT, holder, ttl_s=LONG_WORK_SLOT_TTL_S):
+            logger.warning("sharepoint long-work slot moved away from %s while its job was still running", holder)
+            return
