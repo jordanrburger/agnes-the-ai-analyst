@@ -12225,7 +12225,7 @@ function _approvalArgFacts(frame) {
     .filter(([, v]) => v !== undefined)
     .map(([k, v]) => ({
       label: k.replace(/[_-]+/g, " ").replace(/^./, (c) => c.toUpperCase()),
-      value: v === null || v === "" ? "(cleared)" : typeof v === "string" ? v : JSON.stringify(v),
+      value: v === null || v === "" ? "(empty)" : typeof v === "string" ? v : JSON.stringify(v),
     }));
   return facts.length ? facts : null;
 }
