@@ -12,7 +12,7 @@ delegation folds the delegate's record into the delegating turn. An agent owner 
 which SharePoint collections an agent's scope reaches. Reads themselves do not change: they already run as the human
 caller (slices 1 and 3).
 
-**Alembic revision:** `0294_sharepoint_chat_marks` (down revision `0287_sharepoint_walk_staging`): widens
+**Alembic revision:** `0294_sharepoint_chat_marks` (down revision `0288_drop_empty_analyst_facets` after merging main): widens
 `ck_sp_content_dependencies_record_kind` with `unknown`. Everything else rides on 0279's partial unique indexes (one
 `none`/`legacy`/`unknown` row per subject, one row per subject and file).
 
