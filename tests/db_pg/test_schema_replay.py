@@ -86,11 +86,8 @@ def test_setup_migrates_through_migrate_to_head():
 
     - Per function: one that also upgrades to a named revision or downgrades is a migration
       test and keeps alembic.
-    - Scans ``tests/db_pg`` and ``tests/artifacts``.
     - ``test_alembic_*.py`` and ``_REAL_ALEMBIC_FILES`` are migration tests throughout.
     """
-    # tests/artifacts builds the same per-test schema through ``pg_engine``; its setup helpers
-    # must go through ``migrate_to_head`` too (a real upgrade per test cost ~0.7 s each).
     tests_dirs = [Path(__file__).parent, Path(__file__).parents[1] / "artifacts"]
     offenders = []
     for path in sorted(p for d in tests_dirs for p in d.glob("test_*.py")):
