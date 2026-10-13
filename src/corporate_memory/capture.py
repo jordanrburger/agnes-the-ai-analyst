@@ -9,6 +9,8 @@ from typing import Any
 
 from app.instance_config import get_memory_config
 from connectors.llm.base import StructuredExtractor
+from src.corporate_memory.personal_capture import content_hash, personal_owner, route_personal
+from src.corporate_memory.personal_signal_pass import run_personal_signal_pass
 from src.corporate_memory.signal_pass import (
     MemorySignalDraft,
     SignalPassError,
@@ -19,7 +21,12 @@ from src.repositories import memory_signals_repo
 from src.repository_errors import RequiresPostgresBackend
 from src.session_analysis.extract import Facets
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION, ConversationRecord
-from src.session_analysis.signals import EXCERPTABLE_KINDS, KnowledgeSignalRef, parse_knowledge_signals
+from src.session_analysis.signals import (
+    EXCERPTABLE_KINDS,
+    PERSONAL_KIND,
+    KnowledgeSignalRef,
+    parse_knowledge_signals,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,11 +47,36 @@ def _drafts(
     refs: Sequence[KnowledgeSignalRef],
     extractor: StructuredExtractor,
     deadline: float | None,
+    owner: str | None,
 ) -> tuple[list[MemorySignalDraft], int, int]:
     drafts: list[MemorySignalDraft] = []
     skipped = 0
     failed = 0
     for ordinal, ref in enumerate(refs):
+        if ref.kind == PERSONAL_KIND:
+            if owner is None:
+                continue
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining < MIN_SIGNAL_CALL_SECONDS:
+                skipped += 1
+                continue
+            try:
+                draft = run_personal_signal_pass(
+                    record, ref, ordinal, extractor, owner_user_id=owner, timeout_s=remaining
+                )
+            except SignalPassError:
+                logger.warning(
+                    "memory-signals: personal pass failed for %s/%s#%d",
+                    record.source,
+                    record.thread_id,
+                    ordinal,
+                    exc_info=True,
+                )
+                failed += 1
+                continue
+            if draft is not None:
+                drafts.append(draft)
+            continue
         if ref.kind not in EXCERPTABLE_KINDS:
             drafts.append(missing_knowledge_draft(ref, ordinal))
             continue
@@ -104,13 +136,15 @@ def capture_signals(
     *,
     prompt_version: int,
     model: str,
+    arrived_at: datetime | None = None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
 ) -> CaptureStatus:
     repo = _repo(repo_factory)
     if repo is None:
         return CaptureStatus.OFF
-    drafts, skipped, failed = _drafts(record, refs, extractor, deadline)
+    owner = personal_owner(record, arrived_at=arrived_at)
+    drafts, skipped, failed = _drafts(record, refs, extractor, deadline, owner)
     if skipped or failed:
         status = repo.record_incomplete(
             source=record.source,
@@ -130,13 +164,31 @@ def capture_signals(
             status or "superseded",
         )
         return CaptureStatus.STALE if status is None else CaptureStatus(status)
+    organisation = [draft for draft in drafts if draft.owner_user_id is None]
+    personal = [draft for draft in drafts if draft.owner_user_id is not None]
     stored = repo.replace_for_conversation(
         source=record.source,
         thread_id=record.thread_id,
         conversation_end=record.conversation_end,
         prompt_version=prompt_version,
-        rows=[draft.to_row(record, model=model) for draft in drafts],
+        rows=[draft.to_row(record, model=model) for draft in organisation],
     )
+    if stored and personal:
+        repo.record_personal_signals(
+            source=record.source,
+            thread_id=record.thread_id,
+            conversation_end=record.conversation_end,
+            prompt_version=prompt_version,
+            rows=[
+                {**draft.to_row(record, model=model), "content_hash": content_hash(draft.statement)}
+                for draft in personal
+            ],
+        )
+    if stored and owner is not None:
+        try:
+            logger.info("personal-capture: %s %s", owner, route_personal(owner))
+        except Exception:
+            logger.exception("personal-capture: routing failed for %s/%s", record.source, record.thread_id)
     return CaptureStatus.STORED if stored else CaptureStatus.STALE
 
 
@@ -145,6 +197,7 @@ def capture_memory_signals(
     extractor: StructuredExtractor,
     *,
     model: str,
+    arrived_at: datetime | None = None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
 ) -> CaptureStatus:
@@ -156,6 +209,7 @@ def capture_memory_signals(
         extractor,
         prompt_version=facets.prompt_version,
         model=model,
+        arrived_at=arrived_at,
         deadline=deadline,
         repo_factory=repo_factory,
     )
@@ -179,6 +233,7 @@ def retry_capture(
     extractor: StructuredExtractor,
     *,
     model: str,
+    arrived_at: datetime | None,
     deadline: float | None = None,
     repo_factory: Callable[[], Any] | None = None,
 ) -> CaptureStatus:
@@ -188,6 +243,7 @@ def retry_capture(
         extractor,
         prompt_version=SIGNALS_PROMPT_VERSION,
         model=model,
+        arrived_at=arrived_at,
         deadline=deadline,
         repo_factory=repo_factory,
     )

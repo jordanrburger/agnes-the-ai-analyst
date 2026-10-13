@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -320,6 +321,7 @@ class FacetsProcessor:
             return ProcessorResult(items_count=0)
 
         thread_id = next((str(t["sessionId"]) for t in turns if t.get("sessionId")), session_key)
+        arrived_at = datetime.fromtimestamp(session_path.stat().st_mtime, UTC)
 
         # Chat sessions are NOT this driver's corpus, even though they share a
         # directory. `run_processor` exports recently-active chat sessions as
@@ -365,7 +367,12 @@ class FacetsProcessor:
                     _guarded_capture(
                         thread_id,
                         lambda: retry_capture(
-                            record, refs, self._extractor, model=self._model, deadline=_capture_deadline()
+                            record,
+                            refs,
+                            self._extractor,
+                            model=self._model,
+                            arrived_at=arrived_at,
+                            deadline=_capture_deadline(),
                         ),
                     ),
                 )
@@ -396,7 +403,11 @@ class FacetsProcessor:
                 _guarded_capture(
                     record.thread_id,
                     lambda: capture_memory_signals(
-                        facets, self._extractor, model=self._model, deadline=_capture_deadline()
+                        facets,
+                        self._extractor,
+                        model=self._model,
+                        arrived_at=arrived_at,
+                        deadline=_capture_deadline(),
                     ),
                 ),
             )

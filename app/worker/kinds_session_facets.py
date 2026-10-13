@@ -658,7 +658,9 @@ def run_session_facets(payload: dict) -> dict:
             )
         else:
             try:
-                status = capture_memory_signals(result, extractor, model=model, deadline=deadline)
+                status = capture_memory_signals(
+                    result, extractor, model=model, arrived_at=record.conversation_end, deadline=deadline
+                )
             except Exception:
                 logger.exception("memory-signals: capture failed for chat/%s", record.thread_id)
                 status = None
@@ -670,7 +672,14 @@ def run_session_facets(payload: dict) -> dict:
         if deadline - time.monotonic() < MIN_CALL_TIMEOUT_SECONDS:
             return None
         try:
-            status = retry_capture(record, retry_refs[record.thread_id], extractor, model=model, deadline=deadline)
+            status = retry_capture(
+                record,
+                retry_refs[record.thread_id],
+                extractor,
+                model=model,
+                arrived_at=record.conversation_end,
+                deadline=deadline,
+            )
         except Exception:
             logger.exception("memory-signals: capture retry failed for chat/%s", record.thread_id)
             return _RECAPTURED

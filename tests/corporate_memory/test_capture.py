@@ -63,6 +63,7 @@ class FakeRepo:
     def __init__(self, error=None, incomplete_status="pending"):
         self.calls = []
         self.incomplete = []
+        self.personal = []
         self.error = error
         self.incomplete_status = incomplete_status
 
@@ -75,6 +76,10 @@ class FakeRepo:
     def record_incomplete(self, **kwargs):
         self.incomplete.append(kwargs)
         return self.incomplete_status
+
+    def record_personal_signals(self, **kwargs):
+        self.personal.extend(kwargs["rows"])
+        return len(kwargs["rows"])
 
 
 def _record():
@@ -174,7 +179,9 @@ def test_a_retry_rebuilds_the_lessons_from_the_stored_references(memory_on):
         {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2]},
         {"kind": "knowledge_missing", "subject": "where utilisation lives", "turn_ids": [3]},
     ]
-    status = capture_mod.retry_capture(_record(), stored_refs, extractor, model="m", repo_factory=lambda: repo)
+    status = capture_mod.retry_capture(
+        _record(), stored_refs, extractor, model="m", arrived_at=None, repo_factory=lambda: repo
+    )
     assert status is capture_mod.CaptureStatus.STORED
     assert extractor.calls == 1
     assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["user_corrected", "knowledge_missing"]
@@ -213,23 +220,55 @@ def test_a_spent_deadline_keeps_the_previously_stored_set(memory_on):
     assert repo.calls == []
 
 
-def test_a_personal_audience_signal_is_dropped_but_its_sibling_is_kept(memory_on):
+def test_a_personal_signal_is_never_stored_as_an_organisation_signal(memory_on, monkeypatch):
+    from src.corporate_memory.signal_pass import MemorySignalDraft
+
     facets_reply = dict(
         FACETS_REPLY,
         knowledge_signals=[
             {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2]},
             {"kind": "user_taught", "subject": "personal preference", "turn_ids": [2]},
+            {"kind": "user_stated_self", "subject": "user's team", "turn_ids": [0]},
         ],
     )
     personal_reply = dict(SIGNAL_REPLY, audience_hint="personal")
-    extractor = Sequenced(facets_reply, SIGNAL_REPLY, personal_reply)
-    facets = _facets(extractor)
+
+    monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: None)
+    off = Sequenced(facets_reply, SIGNAL_REPLY, personal_reply)
     repo = FakeRepo()
-    status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=lambda: repo)
-    assert status is capture_mod.CaptureStatus.STORED
-    assert len(repo.calls) == 1
-    kinds = [row["signal_kind"] for row in repo.calls[0]["rows"]]
-    assert kinds == ["user_corrected"]
+    capture_mod.capture_memory_signals(_facets(off), off, model="m", repo_factory=lambda: repo)
+    assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["user_corrected"]
+    assert off.calls == 3
+
+    passes, routed = [], []
+
+    def personal_pass(record, ref, ordinal, extractor, *, owner_user_id, timeout_s=None):
+        passes.append((ref.kind, ordinal))
+        return MemorySignalDraft(
+            ordinal,
+            ref.kind,
+            ref.subject,
+            f"note {ordinal}",
+            "q q q",
+            ref.turn_ids,
+            "personal",
+            (),
+            (),
+            owner_user_id=owner_user_id,
+        )
+
+    monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: "u1")
+    monkeypatch.setattr(capture_mod, "run_personal_signal_pass", personal_pass)
+    monkeypatch.setattr(capture_mod, "route_personal", lambda owner: routed.append(owner) or {})
+    on = Sequenced(facets_reply, SIGNAL_REPLY, personal_reply)
+    repo = FakeRepo()
+    capture_mod.capture_memory_signals(
+        _facets(on), on, model="m", arrived_at=datetime.now(UTC), repo_factory=lambda: repo
+    )
+    assert [(row["signal_kind"], row["owner_user_id"]) for row in repo.calls[0]["rows"]] == [("user_corrected", None)]
+    assert [(row["signal_kind"], row["owner_user_id"]) for row in repo.personal] == [("user_stated_self", "u1")]
+    assert passes == [("user_stated_self", 2)]
+    assert routed == ["u1"]
 
 
 def test_a_duckdb_backend_is_a_quiet_no_op(memory_on):
