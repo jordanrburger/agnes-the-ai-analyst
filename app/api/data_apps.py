@@ -2166,8 +2166,6 @@ async def patch_data_app(
     runtime_updates: dict[str, Any] = {}
     runtime_changes: dict[str, Any] = {}
     redeploy_fields: list[str] = []
-    if _runtime_settings_requested(payload):
-        runtime_updates, runtime_changes, redeploy_fields = _plan_runtime_settings(row, payload, user)
 
     from src.repositories import RequiresPostgresBackend, use_pg
 
@@ -2189,13 +2187,17 @@ async def patch_data_app(
     # this request can change either guarded field, re-read the row once the
     # lease is held (Phase 1 must validate the LATEST state, not the one
     # fetched before the lock), and hold it through the write.
-    mutates_guarded_fields = payload.data_identity is not None or payload.data_package_ids is not None
+    mutates_env = payload.env is not None or payload.unset_env is not None
+    mutates_guarded_fields = payload.data_identity is not None or payload.data_package_ids is not None or mutates_env
     op_lease_holder: str | None = None
     if mutates_guarded_fields:
         op_lease_holder = require_op_lease(slug)
         row = repo.get_by_slug(slug) or row
 
     try:
+        if _runtime_settings_requested(payload):
+            runtime_updates, runtime_changes, redeploy_fields = _plan_runtime_settings(row, payload, user)
+
         # --- Phase 1: validate EVERY requested field before writing ANYTHING. ---
         # A mixed body (e.g. {"description": ..., "data_package_ids": ...}) must
         # either apply in full or not at all — interleaving a check with an

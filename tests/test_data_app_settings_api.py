@@ -74,6 +74,18 @@ class TestLiveSettings:
 
 
 class TestEnv:
+    def test_concurrent_env_patch_is_serialized_by_the_op_lease(self, owned, patch):
+        from app.api.data_apps import release_op_lease, try_acquire_op_lease
+
+        acquired, holder = try_acquire_op_lease("sapp")
+        assert acquired
+        try:
+            r = patch("owner", "sapp", {"env": {"A": "1"}})
+            assert r.status_code == 409
+            assert r.json()["detail"] == "operation_in_progress"
+        finally:
+            release_op_lease("sapp", holder)
+
     def test_set_and_unset(self, owned, patch):
         body = patch("owner", "sapp", {"env": {"A": "1", "B": "2"}}).json()
         assert json.loads(body["env"]) == {"A": "1", "B": "2"}
@@ -165,7 +177,7 @@ class TestInstanceDefaultResources:
     def _write_defaults(self, api_env, **defaults):
         import yaml
 
-        import app.instance_config as instance_config
+        from app import instance_config
 
         state = api_env["data_dir"] / "state"
         (state / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True, **defaults}}))
@@ -186,8 +198,8 @@ class TestInstanceDefaultResources:
         assert (body["size"], body["resources"]) == ("custom", {"memory": "3g", "cpus": 1.5})
 
     def test_deploy_spec_gets_the_instance_default(self, owned, api_env):
-        from src.data_apps.spec import build_container_spec
         from app.api.data_apps import _effective_config
+        from src.data_apps.spec import build_container_spec
         from src.repositories import data_apps_repo
 
         self._write_defaults(api_env, default_mem_limit="2g")

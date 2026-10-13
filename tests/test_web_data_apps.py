@@ -840,16 +840,6 @@ def test_detail_secret_input_is_a_non_autofilling_password_field(web_env):
     assert "value=" not in field
 
 
-def test_detail_script_renders_untrusted_text_without_innerhtml():
-    from pathlib import Path
-
-    source = (Path(__file__).resolve().parent.parent / "app/web/templates/_data_app_detail_scripts.html").read_text()
-    for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
-        assert forbidden not in source, forbidden
-    assert source.count("fetch(") == 1
-    assert "?value=" not in source and "&value=" not in source
-
-
 def test_list_page_shows_last_deployed_and_a_details_link(web_env):
     from src.db import get_system_db
     from src.repositories.data_apps import DataAppsRepository

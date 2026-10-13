@@ -98,6 +98,23 @@ def test_a_non_http_endpoint_is_refused(seeded_app):
     assert r.status_code == 422
 
 
+@pytest.mark.parametrize(
+    "endpoint_url",
+    [
+        "http://169.254.169.254",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://[fe80::1]:8333",
+        "http://metadata.google.internal",
+        "http://metadata",
+        "http://user:pass@s3.example.com",
+    ],
+)
+def test_object_store_endpoint_refuses_metadata_and_link_local_targets(seeded_app, endpoint_url):
+    r = _post(seeded_app, {"object_store": {"endpoint_url": endpoint_url}})
+    assert r.status_code == 422, r.text
+    assert "data_apps" not in _overlay()
+
+
 @pytest.mark.parametrize("value", [0, -5, "10", True, 1.5, None])
 def test_limits_must_be_positive_integers(seeded_app, value):
     r = _post(seeded_app, {"files_max_file_bytes": value})

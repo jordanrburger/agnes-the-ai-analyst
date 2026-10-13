@@ -1506,7 +1506,7 @@ def _validate_artifacts_object_store(object_store: Any) -> None:
             detail="artifacts.object_store.endpoint_url must be an http(s):// URL (or empty for the S3 default)",
         )
     if endpoint_url:
-        reason = _artifacts_endpoint_refusal(endpoint_url)
+        reason = _object_store_endpoint_refusal(endpoint_url)
         if reason:
             raise HTTPException(status_code=422, detail=f"artifacts.object_store.endpoint_url {reason}")
 
@@ -1532,7 +1532,7 @@ def _literal_ip(host: str) -> _ipaddress.IPv4Address | _ipaddress.IPv6Address | 
     return address
 
 
-def _artifacts_endpoint_refusal(endpoint_url: str) -> str | None:
+def _object_store_endpoint_refusal(endpoint_url: str) -> str | None:
     try:
         parts = _urlsplit(endpoint_url)
         host = (parts.hostname or "").rstrip(".")
@@ -1739,6 +1739,10 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
     endpoint = (store.get("endpoint_url") or "").strip()
     if endpoint and not endpoint.lower().startswith(("http://", "https://")):
         raise HTTPException(status_code=422, detail="data_apps.object_store.endpoint_url must be an http(s) URL")
+    if endpoint:
+        reason = _object_store_endpoint_refusal(endpoint)
+        if reason:
+            raise HTTPException(status_code=422, detail=f"data_apps.object_store.endpoint_url {reason}")
 
 
 def _validate_voice_switchboard_number(sections: dict[str, dict[str, Any]]) -> None:

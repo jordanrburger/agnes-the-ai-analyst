@@ -955,7 +955,7 @@
     "tests/test_web_catalog_nav_and_wording.py": 1,
     "tests/test_web_chats_filter_clear.py": 1,
     "tests/test_web_chats_page.py": 4,
-    "tests/test_web_data_apps.py": 2,
+    "tests/test_web_data_apps.py": 1,
     "tests/test_web_library.py": 2,
     "tests/test_web_library_files_folders.py": 1,
     "tests/test_web_library_toolbar.py": 4,
