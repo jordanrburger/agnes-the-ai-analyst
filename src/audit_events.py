@@ -317,6 +317,11 @@ CATALOG: dict[str, AuditEvent] = {
     "graph.stats.rebuild": AuditEvent(
         "graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."
     ),
+    "graph.alias_provenance.rebuild": AuditEvent(
+        "graph.alias_provenance.rebuild",
+        "mutation",
+        "Per-document provenance of fact-graph aliases was rebuilt from existing claims.",
+    ),
     "graph.search": AuditEvent("graph.search", "read", "The node graph was searched by type/attribute filters."),
     "graph.neighbors": AuditEvent("graph.neighbors", "read", "The node graph was traversed from one subject."),
     "graph.claims": AuditEvent("graph.claims", "read", "A node/edge subject's readable evidence was read."),

@@ -444,9 +444,17 @@ person's right to read a SharePoint document is based on. It has two values.
   data is older than the limit, are hidden from everyone; the connection's
   *Document permissions* panel shows such a library as *not ready*. Search
   snippets of a collection with audience classes follow the same rule as its
-  previews. Knowledge-graph entity names, Library facets, and the digests
-  and memory built from SharePoint documents are still hidden in this
-  release. The exception is an admin signed in through the browser, or using
+  previews. In the knowledge graph an entity exists for a person only when
+  they can read at least one document it comes from; otherwise it answers
+  like an unknown entity, also when an admin has revealed it. Every name
+  shown for an entity (search, entity pages, Library facets and the entity
+  filter) comes from a document the person can read. Names recorded before
+  this release know only their collection: run `agnes admin graph
+  alias-provenance rebuild` once before switching, so they are matched to
+  their documents; a name it cannot match stays hidden in a collection with
+  SharePoint documents until that document is extracted again (the command
+  reports how many). The digests and memory built from SharePoint documents
+  are still hidden in this release. The exception is an admin signed in through the browser, or using
   a credential with full access, who reads everything; an admin's credential
   limited to the data stack is checked like anyone else's. Documents that did
   not come from SharePoint, such as uploads, stay visible to their usual

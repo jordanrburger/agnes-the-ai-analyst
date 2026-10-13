@@ -6537,6 +6537,22 @@ recomputes the whole graph, an operator decision no analyst query needs.
 
 - /api/admin/graph/stats/rebuild
 
+`POST /api/admin/graph/alias-provenance/rebuild` (admin) records which
+document each existing alias came from (`node_alias_file_sources`), for
+aliases written before alias provenance was kept per document. A document
+gets an alias when it has a claim on the entity (as subject or as an edge
+endpoint) and exactly one of the entity's aliases was established by the
+document's collection; other pairs are counted as `unresolved`. Body
+`{"corpus_ids": [...] | null, "dry_run": false}`; `dry_run` counts without
+writing. Response: `{"collections": n, "rows_written": n, "unresolved": n,
+"dry_run": bool}`. It writes only the provenance table, which the
+`collection` read model never reads; under `sharepoint.read_model:
+document` an alias in a collection holding SharePoint documents is shown
+only through a readable document it came from. CLI: `agnes admin graph
+alias-provenance rebuild [--corpus-id ...] [--dry-run]`; not MCP-exposed.
+
+- /api/admin/graph/alias-provenance/rebuild
+
 ### `/api/connectors` — Connector manifest
 
 - /api/connectors/manifest

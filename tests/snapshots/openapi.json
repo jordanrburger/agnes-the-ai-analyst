@@ -4915,6 +4915,60 @@
         "title": "AiKeyStatus",
         "type": "object"
       },
+      "AliasProvenanceRebuildRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "corpus_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corpus Ids"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          }
+        },
+        "title": "AliasProvenanceRebuildRequest",
+        "type": "object"
+      },
+      "AliasProvenanceRebuildResult": {
+        "properties": {
+          "collections": {
+            "title": "Collections",
+            "type": "integer"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "rows_written": {
+            "title": "Rows Written",
+            "type": "integer"
+          },
+          "unresolved": {
+            "title": "Unresolved",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collections",
+          "rows_written",
+          "unresolved",
+          "dry_run"
+        ],
+        "title": "AliasProvenanceRebuildResult",
+        "type": "object"
+      },
       "AllowanceBody": {
         "properties": {
           "daily_usd": {
@@ -76454,6 +76508,79 @@
         "summary": "Update Grant Requirement",
         "tags": [
           "access"
+        ]
+      }
+    },
+    "/api/admin/graph/alias-provenance/rebuild": {
+      "post": {
+        "description": "Record which document each fact-graph alias came from, for aliases written before\nalias provenance was kept per document. An alias is attributed to a document when it is\nthe only alias of the entity that the document's collection established; the rest are\ncounted as ``unresolved``. Writes only the per-document provenance table, so it changes\nnothing a reader sees under the Collection model. ``dry_run`` counts without writing.\nResponse: ``{\"collections\": n, \"rows_written\": n, \"unresolved\": n, \"dry_run\": bool}``.",
+        "operationId": "alias_provenance_rebuild_api_admin_graph_alias_provenance_rebuild_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AliasProvenanceRebuildRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliasProvenanceRebuildResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Alias Provenance Rebuild",
+        "tags": [
+          "admin"
         ]
       }
     },
