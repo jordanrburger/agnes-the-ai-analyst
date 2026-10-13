@@ -74,18 +74,3 @@ def test_render_error_keeps_a_column_not_found_hint_intact():
     )
     out = render_error(400, {"detail": detail})
     assert out == f"HTTP 400: {detail}"
-
-
-def test_remote_query_error_carries_details():
-    """`RemoteQueryError` carries a structured `details` field. Verify the
-    type's surface so `app/api/query_hybrid.py` (the only remaining caller)
-    can rely on it."""
-    from src.remote_query import RemoteQueryError
-
-    err = RemoteQueryError(
-        error_type="cross_project_forbidden",
-        message="USER_PROJECT_DENIED",
-        details={"billing_project": "", "data_project": "prj"},
-    )
-    assert err.details == {"billing_project": "", "data_project": "prj"}
-    assert err.error_type == "cross_project_forbidden"

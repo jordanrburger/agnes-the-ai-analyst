@@ -20,7 +20,7 @@ import os
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from packaging.version import InvalidVersion, Version
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app import whats_new
 from app.auth.dependencies import get_current_user
@@ -37,10 +37,15 @@ class WhatsNewEntryModel(BaseModel):
     headline: str
     detail: str
     breaking: bool
+    headline_html: str = Field(description="`headline` rendered to HTML by the server's sanitizer.")
+    detail_html: str = Field(
+        description="`detail` rendered to HTML by the server's sanitizer; empty when there is none."
+    )
 
 
 class WhatsNewSectionModel(BaseModel):
     name: str
+    is_removed: bool
     entries: list[WhatsNewEntryModel]
 
 
@@ -53,6 +58,11 @@ class WhatsNewVersionModel(BaseModel):
 
 class WhatsNewResponse(BaseModel):
     running_version: str
+    running_build: str = Field(description="The build stamp of the running version, empty when it carries none.")
+    page: int | None = Field(None, description="The page returned; set only when the request asks for a `page`.")
+    total_pages: int | None = Field(
+        None, description="How many pages the changelog has; set only when the request asks for a `page`."
+    )
     versions: list[WhatsNewVersionModel]
 
 
@@ -97,7 +107,13 @@ def _is_newer_than(version: whats_new.Version, since_key: Version) -> bool:
 
 
 def _serialize_entry(entry: whats_new.Entry) -> WhatsNewEntryModel:
-    return WhatsNewEntryModel(headline=entry.headline_md, detail=entry.detail_md, breaking=entry.breaking)
+    return WhatsNewEntryModel(
+        headline=entry.headline_md,
+        detail=entry.detail_md,
+        breaking=entry.breaking,
+        headline_html=entry.headline_html,
+        detail_html=entry.detail_html,
+    )
 
 
 def _serialize_version(version: whats_new.Version) -> WhatsNewVersionModel:
@@ -106,7 +122,9 @@ def _serialize_version(version: whats_new.Version) -> WhatsNewVersionModel:
         date=version.date,
         is_build=version.is_build,
         sections=[
-            WhatsNewSectionModel(name=section.name, entries=[_serialize_entry(e) for e in section.entries])
+            WhatsNewSectionModel(
+                name=section.name, is_removed=section.is_removed, entries=[_serialize_entry(e) for e in section.entries]
+            )
             for section in version.sections
         ],
     )
@@ -125,6 +143,14 @@ def api_whats_new(
     ),
     since: str | None = Query(
         None, description="Only versions strictly newer than this one (e.g. the version you upgraded from)."
+    ),
+    page: int | None = Query(
+        None,
+        ge=1,
+        description=(
+            "One page of the changelog, as the `/whats-new` page shows it. "
+            "Cannot be combined with `limit` or `since`; past the last page, the last page is returned."
+        ),
     ),
     user: dict = Depends(get_current_user),
 ) -> WhatsNewResponse:
@@ -148,6 +174,13 @@ def api_whats_new(
     A plain ``def`` on purpose: a cache miss parses a multi-megabyte file,
     so FastAPI runs it in the threadpool instead of on the event loop.
     """
+    running = os.environ.get("AGNES_VERSION", "dev")
+    if page is not None:
+        if limit is not None or since is not None:
+            raise HTTPException(status_code=422, detail="'page' cannot be combined with 'limit' or 'since'")
+        versions, total_pages = whats_new.page(page)
+        return _response(running, versions, min(page, total_pages), total_pages)
+
     versions = whats_new.load_versions()
     build = whats_new.load_build()
     if build is not None:
@@ -162,8 +195,17 @@ def api_whats_new(
     if limit is not None:
         versions = versions[:limit]
 
-    running = os.environ.get("AGNES_VERSION", "dev")
+    whats_new.render(versions)
+    return _response(running, versions, None, None)
+
+
+def _response(
+    running: str, versions: list[whats_new.Version], page: int | None, total_pages: int | None
+) -> WhatsNewResponse:
     return WhatsNewResponse(
         running_version=whats_new.base_version(running),
+        running_build=running.partition("+")[2],
+        page=page,
+        total_pages=total_pages,
         versions=[_serialize_version(v) for v in versions],
     )

@@ -9,9 +9,10 @@ import {
   type Column,
   type DetailSection,
   type KpiTile,
+  TimeRange,
 } from '../../patterns'
 import type { AdoptionWindow } from '../admin-adoption/api'
-import { WindowSelect, dayLabel, formatCount, formatUsd } from '../admin-adoption/sections'
+import { WINDOW_OPTIONS, dayLabel, formatCount, formatUsd } from '../admin-adoption/sections'
 import {
   adoptionUserApi,
   type AdoptionUserDay,
@@ -178,7 +179,7 @@ export function adoptionUserSections(
       id: 'overview',
       title: 'This window',
       frame: false,
-      actions: <WindowSelect window={window} onChange={onWindowChange} />,
+      actions: <TimeRange value={window} options={WINDOW_OPTIONS} onChange={onWindowChange} />,
       body: <KpiTiles label="Per-user adoption metrics" tiles={kpiTiles(kpis)} columns={3} />,
     },
     {

@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": false,
-    "title": "Adoption · user",
+    "title": "Adoption \u00b7 user",
     "chrome": "admin",
     "admin": true,
     "entity": "user"
@@ -27,7 +27,10 @@
       ]
     },
     "shared": [
-      "web/src/features/admin-adoption/"
+      {
+        "path": "web/src/features/admin-adoption/",
+        "note": "the KPI tile helpers, number formatters and time-range options the overview page and this page both render; a change there restyles both React heads"
+      }
     ]
   }
 }
