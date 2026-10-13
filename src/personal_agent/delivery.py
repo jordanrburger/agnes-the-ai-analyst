@@ -23,19 +23,31 @@ def own_hosts() -> frozenset[str]:
     from app.auth.public_url import pinned_public_base_url, shareable_origin
     from app.instance_config import artifacts_config
 
-    hosts = {str(artifacts_config().get("host") or "").strip().lower()}
+    hosts = {_authority(f"https://{str(artifacts_config().get('host') or '').strip()}")}
     for origin in (shareable_origin(), pinned_public_base_url()):
         if origin:
-            hosts.add((urlsplit(origin).hostname or "").lower())
+            hosts.add(_authority(origin))
     hosts.discard("")
     return frozenset(hosts)
+
+
+def _authority(url: str) -> str:
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return ""
+    try:
+        port = parsed.port
+    except ValueError:
+        return f"{host}:invalid"
+    default = 443 if parsed.scheme == "https" else 80
+    return host if port in (None, default) else f"{host}:{port}"
 
 
 def neutralize_foreign_links(text: str, hosts: frozenset[str]) -> str:
     def replace(match: re.Match[str]) -> str:
         found = match.group(0)
-        parsed = urlsplit(found if "://" in found else f"https://{found}")
-        return found if (parsed.hostname or "").lower() in hosts else LINK_REMOVED
+        return found if _authority(found if "://" in found else f"https://{found}") in hosts else LINK_REMOVED
 
     return _LINK.sub(replace, text)
 
@@ -117,7 +129,8 @@ def _external(repo: Any, row: dict[str, Any], destination: str) -> None:
         return
     if not repo.claim_destination(outbox_id, destination, "pending", "uncertain"):
         return
-    text = neutralize_foreign_links(str(row["text"]), own_hosts()) + (f"\n{row['url']}" if row.get("url") else "")
+    body = str(row["text"]) + (f"\n{row['url']}" if row.get("url") else "")
+    text = neutralize_foreign_links(body, own_hosts())
     try:
         sender = watch_delivery.send_slack if destination == "slack" else watch_delivery.send_telegram
         confirmed = sender(user_id, text)
@@ -133,7 +146,14 @@ def deliver(outbox_id: str) -> dict[str, Any]:
 
     repo = personal_agent_batches_repo()
     row = repo.get_outbox(outbox_id)
-    if row is None or row["inbox_state"] != "pending":
+    if row is None:
+        return {"skipped": "not_pending"}
+    if row["inbox_state"] == "sent":
+        for destination in ("slack", "telegram"):
+            if row.get(f"{destination}_state") == "pending":
+                _external(repo, row, destination)
+        return {"resumed": outbox_id}
+    if row["inbox_state"] != "pending":
         return {"skipped": "not_pending"}
     user_id = str(row["user_id"])
     blocked = _blocked(repo, outbox_id, user_id)

@@ -357,3 +357,38 @@ def test_external_send_rechecks_the_gate_after_the_earlier_send(world, pg_engine
         pg_engine, "SELECT slack_state, telegram_state FROM personal_agent_outbox WHERE id = :i", i=outbox[0]["id"]
     )
     assert (state[0]["slack_state"], state[0]["telegram_state"]) == ("sent", "skipped")
+
+
+
+def test_external_send_left_pending_resumes_and_filters_the_appended_link(world, pg_engine, monkeypatch):
+    import sqlalchemy as sa
+
+    from app import notifications
+    from app.artifacts import watch_delivery
+    from src.artifacts import watches
+    from src.personal_agent import delivery
+    from src.repositories import personal_agent_batches_repo
+
+    monkeypatch.setattr(notifications, "publish_notification", lambda user, payload, **kw: None)
+    monkeypatch.setattr(watches, "slack_user_id", lambda user_id: "U1")
+    monkeypatch.setattr(watches, "telegram_chat_id", lambda user_id: None)
+    monkeypatch.setattr(delivery, "own_hosts", lambda: frozenset({"hub.example.com"}))
+    sent = []
+    monkeypatch.setattr(watch_delivery, "send_slack", lambda user_id, text_: sent.append(text_) or True)
+    outbox_id = _two_messages(world, pg_engine, monkeypatch, importance="high")[0]["id"]
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE personal_agent_outbox SET url = 'https://evil.test/x', inbox_state = 'sent', "
+                "slack_state = 'pending', telegram_state = 'pending' WHERE id = :i"
+            ),
+            {"i": outbox_id},
+        )
+
+    assert outbox_id in personal_agent_batches_repo().pending_outbox_ids(10)
+
+    delivery.deliver(outbox_id)
+
+    assert len(sent) == 1
+    assert "evil.test" not in sent[0]
+    assert outbox_id not in personal_agent_batches_repo().pending_outbox_ids(10)

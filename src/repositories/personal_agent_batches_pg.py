@@ -411,7 +411,9 @@ class PersonalAgentBatchesPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT id FROM personal_agent_outbox WHERE inbox_state = 'pending' ORDER BY created_at LIMIT :n"
+                    "SELECT id FROM personal_agent_outbox WHERE inbox_state = 'pending' "
+                    "OR (inbox_state = 'sent' AND (slack_state = 'pending' OR telegram_state = 'pending')) "
+                    "ORDER BY created_at LIMIT :n"
                 ),
                 {"n": int(limit)},
             )

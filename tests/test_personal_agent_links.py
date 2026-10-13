@@ -29,3 +29,10 @@ def test_own_hosts_keep_their_links():
     text = "open https://hub.example.com/p/abc and https://agnes.example.com/artifacts, thanks"
 
     assert neutralize_foreign_links(text, HOSTS) == text
+
+
+def test_own_host_on_another_port_is_removed():
+    cleaned = neutralize_foreign_links("see https://hub.example.com:8443/admin now", HOSTS)
+
+    assert ":8443" not in cleaned
+    assert LINK_REMOVED in cleaned
