@@ -27,6 +27,7 @@ import sqlalchemy as sa
 from tests.db_pg._issue_helpers import auth as _auth
 from tests.db_pg._issue_helpers import file_report as _file
 from tests.db_pg._issue_helpers import repo as _repo
+from tests.db_pg._issue_helpers import store_attachment_bytes
 
 pytestmark = pytest.mark.pg_only
 
@@ -37,13 +38,6 @@ T1 = "2026-09-10T13:00:00+00:00"
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 )
-
-
-def _store_bytes(issue_id: str, attachment_id: str, data: bytes) -> str:
-    from app.api.issues import attachment_dir, attachment_rel_path, publish_bytes
-
-    publish_bytes(attachment_dir(issue_id), attachment_id, data)
-    return attachment_rel_path(issue_id, attachment_id)
 
 
 @pytest.fixture(autouse=True)
@@ -105,7 +99,7 @@ def _inbound(client, token, *, fetched: bool = True, ext_ids=("26793",)) -> dict
         repo = _repo()
         for ref in repo.list_pending_attachments(limit=100):
             if ref["issue_id"] == row["id"]:
-                path = _store_bytes(row["id"], ref["external_attachment_id"], PNG)
+                path = store_attachment_bytes(row["id"], ref["external_attachment_id"], PNG)
                 assert repo.mark_attachment_stored(ref["id"], stored_path=path) is True
     return row
 

@@ -1547,14 +1547,14 @@ _MAX_FETCH_BYTES = 50_000_000
 
 
 class _FetchStopped(Exception):
-    def __init__(self, *, stamp: str | None = None, backoff: bool = False) -> None:
+    def __init__(self, *, stamp: str | None = None, backoff: bool = True) -> None:
         super().__init__(stamp)
         self.stamp = stamp
         self.backoff = backoff
 
 
-def _is_count(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
+def _count_is(value: Any, expected: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value == expected
 
 
 def _attachment_get(row: dict[str, Any], offset: int | None) -> dict[str, Any]:
@@ -1575,7 +1575,7 @@ def _attachment_get(row: dict[str, Any], offset: int | None) -> dict[str, Any]:
 
 
 def _decoded_piece(answer: dict[str, Any], attachment_id: str, owed: int) -> bytes:
-    encoded = answer.get("data_base64")
+    encoded: Any = answer.get("data_base64")
     if isinstance(encoded, str) and len(encoded) > (owed + 2) // 3 * 4:
         logger.warning(
             "support attachment %s came back as %d encoded characters with %d bytes owed; will retry",
@@ -1583,51 +1583,32 @@ def _decoded_piece(answer: dict[str, Any], attachment_id: str, owed: int) -> byt
             len(encoded),
             owed,
         )
-        raise _FetchStopped(backoff=True)
-    if isinstance(encoded, str):
-        try:
-            return base64.b64decode(encoded, validate=True)
-        except (ValueError, TypeError):
-            pass
-    logger.warning("support attachment %s came back without decodable bytes; will retry", attachment_id)
-    raise _FetchStopped(backoff=True)
-
-
-def _check_whole_file(data: bytes, attachment_id: str, declared: int) -> None:
-    if len(data) != declared:
-        logger.warning(
-            "support attachment %s declares %d bytes but came back with %d; will retry",
-            attachment_id,
-            declared,
-            len(data),
-        )
-        raise _FetchStopped(backoff=True)
+        raise _FetchStopped()
+    try:
+        return base64.b64decode(encoded, validate=True)
+    except (ValueError, TypeError):
+        logger.warning("support attachment %s came back without decodable bytes; will retry", attachment_id)
+        raise _FetchStopped() from None
 
 
 def _piece_problem(answer: dict[str, Any], piece: bytes, offset: int, declared: int) -> str | None:
     end = offset + len(piece)
     next_offset = answer["next_offset"]
-    if not _is_count(answer.get("offset")) or answer["offset"] != offset:
+    if not _count_is(answer.get("offset"), offset):
         return "the answer is for another offset"
-    if not _is_count(answer.get("size")) or answer["size"] != declared:
+    if not _count_is(answer.get("size"), declared):
         return f"the answer gives a size other than the declared {declared} bytes"
     if end > declared:
         return "the piece runs past the end of the file"
     if next_offset is None:
-        return None if end == declared else f"the last piece ends at {end} of {declared} bytes"
-    if not piece or not _is_count(next_offset) or next_offset != end:
+        return None if end == declared else f"the file ends at {end} of {declared} bytes"
+    if not piece or not _count_is(next_offset, end):
         return "the next offset does not follow the piece"
     return None
 
 
 def _receive_attachment(row: dict[str, Any], out: BinaryIO, declared: int, deadline: float | None) -> int:
     attachment_id = str(row["id"])
-    if declared == 0:
-        data = _decoded_piece(_attachment_get(row, None), attachment_id, declared)
-        _check_whole_file(data, attachment_id, declared)
-        out.write(data)
-        return len(data)
-
     offset = 0
     while True:
         if offset and _near_deadline(deadline):
@@ -1637,29 +1618,20 @@ def _receive_attachment(row: dict[str, Any], out: BinaryIO, declared: int, deadl
                 offset,
                 declared,
             )
-            raise _FetchStopped(backoff=True)
-        answer = _attachment_get(row, offset)
+            raise _FetchStopped()
+        answer = _attachment_get(row, offset if declared else None)
         piece = _decoded_piece(answer, attachment_id, declared - offset)
-        if "next_offset" not in answer:
-            if offset:
-                logger.warning(
-                    "support attachment %s was answered as a whole file after %d bytes in pieces; will retry",
-                    attachment_id,
-                    offset,
-                )
-                raise _FetchStopped(backoff=True)
-            _check_whole_file(piece, attachment_id, declared)
-            out.write(piece)
-            return len(piece)
+        if "next_offset" not in answer or not declared:
+            answer = {"offset": 0, "size": declared, "next_offset": None}
         problem = _piece_problem(answer, piece, offset, declared)
         if problem:
             logger.warning(
-                "support attachment %s refused the piece at offset %d: %s; will retry",
+                "support attachment %s refused the answer at offset %d: %s; will retry",
                 attachment_id,
                 offset,
                 problem,
             )
-            raise _FetchStopped(backoff=True)
+            raise _FetchStopped()
         out.write(piece)
         offset += len(piece)
         if answer["next_offset"] is None:

@@ -23,6 +23,8 @@ import base64
 
 import pytest
 
+from tests.db_pg._issue_helpers import store_attachment_bytes
+
 SECRET = "push-secret-for-tests-" + "x" * 16
 T0 = "2026-09-10T12:00:00+00:00"
 
@@ -81,13 +83,6 @@ def _change(issue_id: str, attachments: list[dict] | None, **over) -> dict:
     }
     change.update(over)
     return change
-
-
-def _store_bytes(issue_id: str, attachment_id: str, data: bytes) -> str:
-    from app.api.issues import attachment_dir, attachment_rel_path, publish_bytes
-
-    publish_bytes(attachment_dir(issue_id), attachment_id, data)
-    return attachment_rel_path(issue_id, attachment_id)
 
 
 def _push(client, changes: list[dict]):
@@ -221,7 +216,7 @@ class TestServe:
 
         repo = issue_reports_repo()
         ref = next(p for p in repo.list_pending_attachments() if p["issue_id"] == row["id"])
-        path = _store_bytes(row["id"], "26793", PNG)
+        path = store_attachment_bytes(row["id"], "26793", PNG)
         repo.mark_attachment_stored(ref["id"], stored_path=path)
         return row
 
@@ -290,7 +285,7 @@ class TestServe:
 
         ref = next(p for p in repo.list_pending_attachments() if p["issue_id"] == theirs["id"])
         repo.mark_attachment_stored(
-            ref["id"], stored_path=_store_bytes(theirs["id"], "26793", PNG)
+            ref["id"], stored_path=store_attachment_bytes(theirs["id"], "26793", PNG)
         )
 
         url = f"/api/issues/{theirs['id']}/attachments/26793"
@@ -315,7 +310,7 @@ class TestServe:
         repo = issue_reports_repo()
         stored = next(p for p in repo.list_pending_attachments() if p["issue_id"] == row["id"])
         repo.mark_attachment_stored(
-            stored["id"], stored_path=_store_bytes(row["id"], "26794", b"<svg/>")
+            stored["id"], stored_path=store_attachment_bytes(row["id"], "26794", b"<svg/>")
         )
 
         got = c.get(f"/api/issues/{row['id']}/attachments/26794", headers=_auth(tok))
@@ -341,7 +336,7 @@ class TestServe:
         repo = issue_reports_repo()
         stored = next(p for p in repo.list_pending_attachments() if p["issue_id"] == row["id"])
         repo.mark_attachment_stored(
-            stored["id"], stored_path=_store_bytes(row["id"], "26795", PNG)
+            stored["id"], stored_path=store_attachment_bytes(row["id"], "26795", PNG)
         )
 
         got = c.get(f"/api/issues/{row['id']}/attachments/26795", headers=_auth(tok))
@@ -715,7 +710,7 @@ class TestStoragePath:
 
         from app.api.issues import attachment_dir
 
-        path = _store_bytes("iss_abc", "26793", PNG)
+        path = store_attachment_bytes("iss_abc", "26793", PNG)
         assert path == "issues/iss_abc/attachments/26793"
         target = attachment_dir("iss_abc")
         assert (target / "26793").read_bytes() == PNG
@@ -726,6 +721,6 @@ class TestStoragePath:
 
         from app.api.issues import attachment_dir
 
-        _store_bytes("iss_abc", "26793", b"old")
-        _store_bytes("iss_abc", "26793", PNG)
+        store_attachment_bytes("iss_abc", "26793", b"old")
+        store_attachment_bytes("iss_abc", "26793", PNG)
         assert (attachment_dir("iss_abc") / "26793").read_bytes() == PNG
