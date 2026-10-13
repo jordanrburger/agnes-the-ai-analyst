@@ -282,11 +282,13 @@ Order: 1 → 2, 3, 4 in parallel → 5, 6 → 7 → 8 → 9 → 10.
      per drive per day, after a `request_delta`) → `sp-delta`; content stream behind → `sp-content-delta`;
   2. `acl_gap_since` set and no walk job live → `sp-acl-walk` (a crashed `410` re-walk is restarted; the walk key
      dedups);
-  3. due reconcile (`reconciled_at + reconcile_interval_hours`) → `sp-reconcile:{cid}:{did}`;
-  4. per connection with a managed drive: `enqueue_membership_refresh(cid)` (same key as the chain, so it folds into
+  3. a set older than `refresh_interval_hours` whose last attempt did not fail within 10 min (`sets_due` in
+     `dispatch_rows`) → `sp-acl-refresh` (due sets, same key as before);
+  4. due reconcile (`reconciled_at + reconcile_interval_hours`) → `sp-reconcile:{cid}:{did}`;
+  5. per connection with a managed drive: `enqueue_membership_refresh(cid)` (same key as the chain, so it folds into
      a live chain and restarts a broken one — issue comment).
 - `sp-reconcile` (light lane, per drive): content catch-up (`request_delta`, `sp-content-delta` with `retry_failed`),
-  `sp-acl-refresh` for sets due at `fetched_at + refresh_interval` with up to 20 % jitter, bind orphans (SharePoint
+  bind orphans (SharePoint
   files of the connection with no binding → `unverified` binding when the item resolves on this drive), then
   `reconciled_at`. One drive's failure does not touch another's.
 - **Test** (concurrency/recovery logic): `tests/db_pg/test_sharepoint_freshness_dispatch_pg.py` — a drive behind
@@ -380,6 +382,10 @@ mode the matrix must equal slice 2's output (no read change). Scenarios:
 8. **Content work joins the tenant limiter through a transport subclass** in `content_delta.py`, not by editing
    `crawler.GraphTransport`; full crawls keep their own throttling until slice 8.
 9. **`sp-reconcile` is a per-drive job** enqueued by the dispatcher, so the 5-minute dispatcher stays cheap.
+11. **The due-set refresh runs from the dispatcher, not the reconcile (e2e F02, agreed 2026-10-13).** With the
+   refresh only on the reconcile, sets went stale when refresh × 1.2 + reconcile ≥ max age, and content stayed hidden
+   for up to a reconcile interval after a Graph outage (F02: 75 min). Now the dispatcher queues it and a failed ACL set
+   or membership user is retried after 10 min (F02: 15 min 52 s).
 10. **Crawler fast path (plan task 9) without crawler edits:** for a managed drive the fast path *is*
    `sp-content-delta`; full crawls, shards and their failed-item replay stay as they are for the reconcile and first
    load. `sp-content-delta`'s own failed items are replayed by the reconcile.
