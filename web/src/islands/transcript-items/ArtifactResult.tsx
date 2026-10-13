@@ -180,18 +180,9 @@ export function ArtifactResult({ artifact, undoable }: Props) {
       )}
       <div className="artifact-result__bar">
         <div className="artifact-result__text">
-          {lifecycle === 'gone' ? (
-            <span className="artifact-result__title">{artifact.title}</span>
-          ) : (
-            <a
-              className="artifact-result__title"
-              href={artifact.url}
-              target="_blank"
-              rel="noopener"
-            >
-              {artifact.title}
-            </a>
-          )}
+          <a className="artifact-result__title" href={artifact.url} target="_blank" rel="noopener">
+            {artifact.title}
+          </a>
           <span className="artifact-result__meta">{meta}</span>
           {error && <span className="artifact-result__error">{error}</span>}
         </div>
