@@ -14,8 +14,6 @@ from datetime import datetime, timedelta, timezone
 import duckdb
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
@@ -31,18 +29,8 @@ def _make_duckdb_repo(tmp_path):
     return UserRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    """Run migrations on the per-test PG engine, then return a PG repo."""
-    from pathlib import Path
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -54,7 +42,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def users_repo(request, tmp_path, pg_engine, monkeypatch):
+def users_repo(request, tmp_path, monkeypatch):
     """Yields ``(repo, raw_conn_or_None, backend)`` for both backends."""
     backend = request.param
     if backend == "duckdb":
@@ -63,7 +51,8 @@ def users_repo(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield repo, None, backend
 
 

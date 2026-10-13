@@ -1,7 +1,7 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { PanelSteps, SidePanel } from '../../patterns'
+import { PanelStepsIndicator, SidePanel } from '../../patterns'
 import { CatalogBrowse, CUSTOM_MCP_HREF, INITIAL_BROWSE, type BrowseState } from './CatalogBrowse'
 import {
   CONNECT_FORM_ID,
@@ -297,7 +297,7 @@ export function CatalogPanel({
     content: (
       <div ref={bodyRef} tabIndex={-1} className="tw:flex tw:flex-col tw:gap-3 tw:pb-4">
         {progress && (
-          <PanelSteps
+          <PanelStepsIndicator
             label="Setup progress"
             steps={progress.steps}
             current={progress.current}

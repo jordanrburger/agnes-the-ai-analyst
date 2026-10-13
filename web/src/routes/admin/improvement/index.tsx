@@ -49,7 +49,11 @@ function ReviewRoute() {
   const view = search.view ?? 'waiting'
   const update = useCallback(
     (patch: ListSearch) =>
-      void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
+      void navigate({
+        resetScroll: false,
+        search: (prev) => ({ ...prev, ...patch }),
+        replace: true,
+      }),
     [navigate],
   )
   const { term, setTerm, selection, setSelection } = useListState(search, update)
@@ -87,6 +91,7 @@ function ReviewRoute() {
           activeId={view}
           onSelect={(id) =>
             void navigate({
+              resetScroll: false,
               search: (prev) => ({
                 ...prev,
                 view: id === 'waiting' ? undefined : (id as ProposalView),

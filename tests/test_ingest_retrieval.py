@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.helpers.read_scope import collection_scope
+
 
 def _seed(slug: str, chunks: list[dict]) -> str:
     from src.repositories import corpus_chunks_repo, corpus_files_repo, file_corpora_repo
@@ -25,9 +27,9 @@ def _seed(slug: str, chunks: list[dict]) -> str:
 def test_search_fail_closed_on_empty_inputs(e2e_env):
     from src.ingest.retrieval import search
 
-    assert search([], "anything") == []
+    assert search(collection_scope([]), "anything") == []
     cid = _seed("rs-empty", [{"ordinal": 0, "text": "hello world"}])
-    assert search([cid], "   ") == []
+    assert search(collection_scope([cid]), "   ") == []
 
 
 def test_search_lexical_ranks_matches(e2e_env):
@@ -40,7 +42,7 @@ def test_search_lexical_ranks_matches(e2e_env):
             {"ordinal": 1, "text": "completely unrelated weather report"},
         ],
     )
-    res = search([cid], "brown fox")
+    res = search(collection_scope([cid]), "brown fox")
     assert res
     assert res[0]["text"].startswith("the quick brown fox")
     assert res[0]["filename"] == "rs-lex.txt"
@@ -54,7 +56,7 @@ def test_search_is_rbac_scoped_to_listed_corpora(e2e_env):
     cid_a = _seed("rs-a", [{"ordinal": 0, "text": "shared keyword apple"}])
     _seed("rs-b", [{"ordinal": 0, "text": "shared keyword apple"}])
     # Only corpus A is granted → corpus B must never appear (fail-closed).
-    res = search([cid_a], "apple")
+    res = search(collection_scope([cid_a]), "apple")
     assert res
     assert all(r["corpus_id"] == cid_a for r in res)
 
@@ -84,7 +86,7 @@ def test_search_hybrid_uses_embeddings(e2e_env, monkeypatch):
             {"ordinal": 1, "text": "delta epsilon zeta network signal", "embedding": [0.0] * 384},
         ],
     )
-    res = search([cid], "network signal")
+    res = search(collection_scope([cid]), "network signal")
     assert res
     assert res[0]["ordinal"] == 0  # lexical tie; cosine picked the aligned vector
 
@@ -126,7 +128,7 @@ def test_search_idf_ranks_distinctive_term_over_common_term(e2e_env):
             ("data4.txt", [{"ordinal": 0, "text": "data export formats"}]),
         ],
     )
-    res = search([cid], "data kubernetes")
+    res = search(collection_scope([cid]), "data kubernetes")
     assert res
     # "kubernetes" is unique to kube.txt (high IDF); "data" is common to the
     # other four files (low IDF) — the distinctive-term match must win.
@@ -147,7 +149,7 @@ def test_search_tiny_corpus_small_margin_is_low_confidence(e2e_env):
             ("b.txt", [{"ordinal": 0, "text": "shared keyword apple"}]),
         ],
     )
-    res = search([cid], "apple")
+    res = search(collection_scope([cid]), "apple")
     assert res
     assert all(r["confidence"] == "low" for r in res)
 
@@ -169,8 +171,8 @@ def test_search_embeddings_absent_tie_is_deterministic(e2e_env, monkeypatch):
     )
     chunk_ids = sorted(c["id"] for c in corpus_chunks_repo().list_for_corpus(cid))
 
-    res1 = retrieval.search([cid], "apple")
-    res2 = retrieval.search([cid], "apple")
+    res1 = retrieval.search(collection_scope([cid]), "apple")
+    res2 = retrieval.search(collection_scope([cid]), "apple")
 
     assert [r["chunk_id"] for r in res1] == chunk_ids
     assert [r["chunk_id"] for r in res2] == chunk_ids
@@ -182,7 +184,7 @@ def test_search_normalization_handles_single_candidate(e2e_env):
     from src.ingest.retrieval import search
 
     cid = _seed("rs-single", [{"ordinal": 0, "text": "hello world"}])
-    res = search([cid], "hello")
+    res = search(collection_scope([cid]), "hello")
     assert res
     assert res[0]["score"] > 0
     assert res[0]["confidence"] == "low"  # a single-file corpus can't discriminate
@@ -227,7 +229,7 @@ def test_search_reports_capped_when_candidates_exceed_the_configured_limit(e2e_e
         "rs-cap",
         [(f"f{i}.txt", [{"ordinal": 0, "text": "shared keyword apple"}]) for i in range(6)],
     )
-    res = retrieval.search([cid], "apple")
+    res = retrieval.search(collection_scope([cid]), "apple")
     assert res
     assert res.capped is True
 
@@ -237,7 +239,7 @@ def test_search_not_capped_when_candidates_are_under_the_limit(e2e_env, monkeypa
 
     monkeypatch.setattr(retrieval, "_max_candidate_chunks", lambda: 100)
     cid = _seed("rs-nocap", [{"ordinal": 0, "text": "shared keyword apple"}])
-    res = retrieval.search([cid], "apple")
+    res = retrieval.search(collection_scope([cid]), "apple")
     assert res
     assert res.capped is False
 
@@ -248,7 +250,7 @@ def test_search_results_equal_plain_lists(e2e_env):
     from src.ingest.retrieval import search
 
     cid = _seed("rs-plain", [{"ordinal": 0, "text": "hello world"}])
-    res = search([cid], "hello")
+    res = search(collection_scope([cid]), "hello")
     assert isinstance(res, list)
     assert res == list(res)
     assert res[0]["chunk_id"]
@@ -295,7 +297,7 @@ def test_search_finds_a_filename_match_with_zero_body_overlap_even_when_capped(e
 
     monkeypatch.setattr(retrieval, "_max_candidate_chunks", lambda: 1)
     cid = _seed_files("rs-fn-cap", [("quarterly-report.md", [{"ordinal": 0, "text": "alpha bravo"}])])
-    res = retrieval.search([cid], "quarterly-report")
+    res = retrieval.search(collection_scope([cid]), "quarterly-report")
     assert res, "the filename fallback must survive a tiny body candidate cap"
     assert res[0]["matched_on"] == "filename"
 
@@ -356,9 +358,9 @@ def test_search_with_meta_shortlists_before_fetching_embeddings(e2e_env, monkeyp
     fetched: list[list[str]] = []
     real = CorpusChunksRepository.list_embeddings_for_ids
 
-    def _spy(self, ids):
+    def _spy(self, scope, ids):
         fetched.append(sorted(ids))
-        return real(self, ids)
+        return real(self, scope, ids)
 
     monkeypatch.setattr(CorpusChunksRepository, "list_embeddings_for_ids", _spy)
     cid = _seed(
@@ -368,7 +370,7 @@ def test_search_with_meta_shortlists_before_fetching_embeddings(e2e_env, monkeyp
             {"ordinal": 1, "text": "delta epsilon zeta network signal", "embedding": [0.0] * 384},
         ],
     )
-    meta = retrieval.search_with_meta([cid], "network signal")
+    meta = retrieval.search_with_meta(collection_scope([cid]), "network signal")
     assert meta["results"]
     assert meta["results"][0]["ordinal"] == 0
     assert meta["truncated"] is False
@@ -400,7 +402,7 @@ def test_search_with_meta_shortlist_excludes_low_lexical_rank_from_vector_rerank
             {"ordinal": 1, "text": "the terms of something else entirely", "embedding": [1.0] + [0.0] * 383},
         ],
     )
-    meta = retrieval.search_with_meta([cid], "shared query terms")
+    meta = retrieval.search_with_meta(collection_scope([cid]), "shared query terms")
     ordinals = {r["ordinal"] for r in meta["results"]}
     assert 1 not in ordinals  # the vector-best candidate never got a chance
 
@@ -418,7 +420,9 @@ def test_search_with_meta_small_corpus_matches_search(e2e_env):
             {"ordinal": 1, "text": "completely unrelated weather report"},
         ],
     )
-    assert search_with_meta([cid], "brown fox")["results"] == search([cid], "brown fox")
+    assert search_with_meta(collection_scope([cid]), "brown fox")["results"] == search(
+        collection_scope([cid]), "brown fox"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -433,7 +437,7 @@ def test_search_with_meta_under_cap_is_not_truncated(e2e_env, monkeypatch):
 
     monkeypatch.setattr(retrieval, "_search_max_chunks", lambda: 10)
     cid = _seed("rs-cap-under", [{"ordinal": i, "text": "kubernetes cluster guide"} for i in range(3)])
-    meta = retrieval.search_with_meta([cid], "kubernetes")
+    meta = retrieval.search_with_meta(collection_scope([cid]), "kubernetes")
     assert meta["truncated"] is False
     assert meta["cap"] is None
 
@@ -454,7 +458,7 @@ def test_search_with_meta_over_cap_is_truncated_and_prefiltered(e2e_env, monkeyp
             {"ordinal": 2, "text": "another kubernetes row about nothing"},
         ],
     )
-    meta = retrieval.search_with_meta([cid], "kubernetes")
+    meta = retrieval.search_with_meta(collection_scope([cid]), "kubernetes")
     assert meta["truncated"] is True
     assert meta["cap"] == 2
     assert meta["results"]
@@ -473,21 +477,21 @@ def test_search_with_meta_cap_is_min_of_both_config_keys(e2e_env, monkeypatch):
 
     monkeypatch.setattr(retrieval, "_max_candidate_chunks", lambda: 1)
     monkeypatch.setattr(retrieval, "_search_max_chunks", lambda: 100)
-    meta = retrieval.search_with_meta([cid], "kubernetes")
+    meta = retrieval.search_with_meta(collection_scope([cid]), "kubernetes")
     assert (meta["truncated"], meta["cap"]) == (True, 1)
 
     monkeypatch.setattr(retrieval, "_max_candidate_chunks", lambda: 100)
     monkeypatch.setattr(retrieval, "_search_max_chunks", lambda: 2)
-    meta = retrieval.search_with_meta([cid], "kubernetes")
+    meta = retrieval.search_with_meta(collection_scope([cid]), "kubernetes")
     assert (meta["truncated"], meta["cap"]) == (True, 2)
 
     monkeypatch.setattr(retrieval, "_max_candidate_chunks", lambda: 100)
     monkeypatch.setattr(retrieval, "_search_max_chunks", lambda: 100)
-    meta = retrieval.search_with_meta([cid], "kubernetes")
+    meta = retrieval.search_with_meta(collection_scope([cid]), "kubernetes")
     assert (meta["truncated"], meta["cap"]) == (False, None)
     # And search()'s list-shaped view of the same signal agrees.
     monkeypatch.setattr(retrieval, "_search_max_chunks", lambda: 2)
-    assert retrieval.search([cid], "kubernetes").capped is True
+    assert retrieval.search(collection_scope([cid]), "kubernetes").capped is True
 
 
 def test_search_with_meta_over_cap_stopword_only_query_raises(e2e_env, monkeypatch):
@@ -505,7 +509,7 @@ def test_search_with_meta_over_cap_stopword_only_query_raises(e2e_env, monkeypat
         ],
     )
     with pytest.raises(retrieval.SearchQueryTooBroad) as excinfo:
-        retrieval.search_with_meta([cid], "the and is")
+        retrieval.search_with_meta(collection_scope([cid]), "the and is")
     assert excinfo.value.cap == 1
     assert excinfo.value.chunk_count == 2
 
@@ -517,7 +521,7 @@ def test_search_with_meta_stopword_only_query_under_cap_is_not_refused(e2e_env, 
 
     monkeypatch.setattr(retrieval, "_search_max_chunks", lambda: 100)
     cid = _seed("rs-cap-broad-small", [{"ordinal": 0, "text": "the kubernetes cluster guide is here"}])
-    meta = retrieval.search_with_meta([cid], "the is")
+    meta = retrieval.search_with_meta(collection_scope([cid]), "the is")
     assert meta["truncated"] is False
 
 
@@ -534,7 +538,7 @@ def test_search_with_meta_over_cap_with_real_terms_never_raises(e2e_env, monkeyp
             {"ordinal": 1, "text": "kubernetes weather report"},
         ],
     )
-    meta = retrieval.search_with_meta([cid], "what is kubernetes")
+    meta = retrieval.search_with_meta(collection_scope([cid]), "what is kubernetes")
     assert meta["truncated"] is True
 
 
@@ -595,7 +599,7 @@ def test_search_does_not_report_every_hit_at_the_same_score(e2e_env):
         ],
     )
 
-    res = search([cid], "riveron scope")
+    res = search(collection_scope([cid]), "riveron scope")
 
     scores = [r["score"] for r in res]
     assert len(set(scores)) > 1, f"every hit scored the same — no ranking signal: {scores}"
@@ -621,7 +625,7 @@ def test_search_still_ranks_a_distinctive_term_over_a_repeated_common_one(e2e_en
         ],
     )
 
-    res = search([cid], "riveron scope")
+    res = search(collection_scope([cid]), "riveron scope")
 
     assert res[0]["ordinal"] == 1, "the chunk with the distinctive term must still lead"
 
@@ -644,7 +648,7 @@ def test_search_with_meta_capped_scan_with_no_match_is_refused_not_empty(e2e_env
     cid = _seed("rs-capped-empty", [{"ordinal": 0, "text": "Riveronium is a compound"}])
 
     with pytest.raises(retrieval.SearchQueryTooBroad) as excinfo:
-        retrieval.search_with_meta([cid], "riveron")
+        retrieval.search_with_meta(collection_scope([cid]), "riveron")
 
     assert excinfo.value.reason == "capped_no_match"
     assert excinfo.value.cap == 1
@@ -666,7 +670,7 @@ def test_search_query_too_broad_reports_which_reason(e2e_env, monkeypatch):
     )
 
     with pytest.raises(retrieval.SearchQueryTooBroad) as excinfo:
-        retrieval.search_with_meta([cid], "the and is")
+        retrieval.search_with_meta(collection_scope([cid]), "the and is")
 
     assert excinfo.value.reason == "no_usable_term"
 
@@ -687,7 +691,7 @@ def test_search_with_meta_says_which_candidate_path_filled_the_cap(e2e_env, monk
         ],
     )
 
-    meta = retrieval.search_with_meta([cid], "kubernetes")
+    meta = retrieval.search_with_meta(collection_scope([cid]), "kubernetes")
 
     assert meta["truncated"] is True
     assert meta["truncated_source"] == "body"
@@ -699,7 +703,7 @@ def test_search_with_meta_reports_no_truncation_source_when_under_cap(e2e_env, m
     monkeypatch.setattr(retrieval, "_search_max_chunks", lambda: 100)
     cid = _seed("rs-trunc-none", [{"ordinal": 0, "text": "kubernetes cluster guide"}])
 
-    meta = retrieval.search_with_meta([cid], "kubernetes")
+    meta = retrieval.search_with_meta(collection_scope([cid]), "kubernetes")
 
     assert (meta["truncated"], meta["truncated_source"]) == (False, None)
 
@@ -717,7 +721,7 @@ def test_search_path_prefix_narrows_to_one_folder(e2e_env):
         ],
     )
 
-    res = search([cid], "statement of work", path_prefix="00_Customers/Riveron/")
+    res = search(collection_scope([cid]), "statement of work", path_prefix="00_Customers/Riveron/")
 
     assert [r["filename"] for r in res] == ["riveron-sow.md"]
 
@@ -735,7 +739,7 @@ def test_search_path_prefix_also_scopes_the_filename_fallback(e2e_env):
         ],
     )
 
-    res = search([cid], "riveron sow", path_prefix="00_Customers/Riveron/")
+    res = search(collection_scope([cid]), "riveron sow", path_prefix="00_Customers/Riveron/")
 
     assert res, "the in-scope file should still be findable by name"
     assert all(r["filename"] == "riveron-sow.md" for r in res)
@@ -754,7 +758,7 @@ def test_search_without_path_prefix_is_unscoped(e2e_env):
         ],
     )
 
-    res = search([cid], "statement of work")
+    res = search(collection_scope([cid]), "statement of work")
 
     assert {r["filename"] for r in res} == {"a.md", "b.md"}
 
@@ -777,7 +781,7 @@ def test_search_with_meta_tokenizes_each_chunk_text_once(e2e_env, monkeypatch):
 
     monkeypatch.setattr(retrieval, "_tokenize", _counting)
 
-    meta = retrieval.search_with_meta([cid], "network latency budget")
+    meta = retrieval.search_with_meta(collection_scope([cid]), "network latency budget")
 
     assert meta["results"]
     assert {t: calls[t] for t in texts} == {t: 1 for t in texts}

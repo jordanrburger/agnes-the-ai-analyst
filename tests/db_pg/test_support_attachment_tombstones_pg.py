@@ -28,6 +28,8 @@ from tests.db_pg._issue_helpers import auth as _auth
 from tests.db_pg._issue_helpers import file_report as _file
 from tests.db_pg._issue_helpers import repo as _repo
 
+pytestmark = pytest.mark.pg_only
+
 SECRET = "push-secret-for-tests-" + "x" * 16
 T0 = "2026-09-10T12:00:00+00:00"
 T1 = "2026-09-10T13:00:00+00:00"

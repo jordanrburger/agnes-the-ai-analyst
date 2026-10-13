@@ -1,0 +1,194 @@
+base_url: https://<your-host>
+
+mode: collection
+
+discovery_persona: p-admin
+
+files:
+  - key: A/a-notes.docx
+  - key: A/move-me.docx
+  - key: A/people-link.docx
+  - key: A/unique.xlsx
+  - key: B/b-deal.docx
+  - key: B/linked.docx
+  - key: B/only-kelvenna.docx
+  - key: C/c-notes.docx
+  - key: <non-sharepoint-upload-filename>
+
+canaries:
+  - text: Lisbon office move
+    visible_to:
+      collection: [p-full, p-a-only, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
+  - text: bonus pool
+    visible_to:
+      collection: [p-full, p-a-only, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
+  - text: Brenmoor Ltd for 41 million
+    visible_to:
+      collection: [p-full, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
+  - text: Kelvenna
+    visible_to:
+      collection: [p-full, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
+  - text: canteen will close
+    visible_to:
+      collection: [p-full, p-a-only, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
+  - text: <a distinctive phrase from the non-SharePoint upload>
+    visible_to:
+      collection: [p-full, p-admin, p-admin-stack]
+      document: [p-full, p-admin, p-admin-stack]
+
+fact_subjects:
+  - id: <subject id of Orvantis Holdings>
+    name: orvantis-holdings
+    type: client
+    visible_to:
+      collection: [p-full, p-a-only, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
+  - id: <subject id of Brenmoor Ltd>
+    name: brenmoor-ltd
+    type: client
+    visible_to:
+      collection: [p-full, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
+  - id: <subject id of Kelvenna Ltd>
+    name: kelvenna-ltd
+    type: client
+    visible_to:
+      collection: [p-full, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
+
+personas:
+  - name: p-full
+    token: env:LEAK_TOKEN_P_FULL
+    expect_files:
+      collection: &every_sharepoint_file_and_upload
+        - A/a-notes.docx
+        - A/move-me.docx
+        - A/people-link.docx
+        - A/unique.xlsx
+        - B/b-deal.docx
+        - B/linked.docx
+        - B/only-kelvenna.docx
+        - C/c-notes.docx
+        - <non-sharepoint-upload-filename>
+      document: &upload_only
+        - <non-sharepoint-upload-filename>
+    expect_collections:
+      collection: [<collection-id-A>, <collection-id-B>, <collection-id-C>, <collection-id-uploads>]
+      document: [<collection-id-A>, <collection-id-B>, <collection-id-C>, <collection-id-uploads>]
+    expect_library_knowledge:
+      collection: 4
+      document: 4
+
+  - name: p-a-only
+    token: env:LEAK_TOKEN_P_A_ONLY
+    expect_files:
+      collection:
+        - A/a-notes.docx
+        - A/move-me.docx
+        - A/people-link.docx
+        - A/unique.xlsx
+        - C/c-notes.docx
+      document: []
+    expect_collections:
+      collection: [<collection-id-A>, <collection-id-C>]
+      document: [<collection-id-A>, <collection-id-C>]
+    expect_library_knowledge:
+      collection: 2
+      document: 2
+
+  - name: p-direct
+    token: env:LEAK_TOKEN_P_DIRECT
+    expect_files:
+      collection: []
+      document: []
+    expect_collections:
+      collection: []
+      document: []
+    expect_library_knowledge:
+      collection: 0
+      document: 0
+
+  - name: p-link
+    token: env:LEAK_TOKEN_P_LINK
+    expect_files:
+      collection: []
+      document: []
+    expect_collections:
+      collection: []
+      document: []
+    expect_library_knowledge:
+      collection: 0
+      document: 0
+
+  - name: p-none
+    token: env:LEAK_TOKEN_P_NONE
+    expect_files:
+      collection: *upload_only
+      document: *upload_only
+    expect_listed:
+      collection: []
+      document: []
+    expect_collections:
+      collection: []
+      document: []
+
+  - name: p-admin
+    token: env:LEAK_TOKEN_P_ADMIN
+    expect_files:
+      collection: *every_sharepoint_file_and_upload
+      document: *every_sharepoint_file_and_upload
+    expect_collections:
+      collection: [<collection-id-A>, <collection-id-B>, <collection-id-C>, <collection-id-uploads>]
+      document: [<collection-id-A>, <collection-id-B>, <collection-id-C>, <collection-id-uploads>]
+    expect_library_knowledge:
+      collection: 4
+      document: 4
+
+  - name: p-nosso
+    token: env:LEAK_TOKEN_P_NOSSO
+    expect_files:
+      collection: []
+      document: []
+    expect_collections:
+      collection: []
+      document: []
+    expect_library_knowledge:
+      collection: 0
+      document: 0
+
+  - name: p-disabled
+    token: env:LEAK_TOKEN_P_DISABLED
+    expect_files:
+      collection:
+        - A/a-notes.docx
+        - A/move-me.docx
+        - A/people-link.docx
+        - A/unique.xlsx
+        - B/b-deal.docx
+        - B/linked.docx
+        - B/only-kelvenna.docx
+        - C/c-notes.docx
+      document: []
+    expect_collections:
+      collection: [<collection-id-A>, <collection-id-B>, <collection-id-C>]
+      document: [<collection-id-A>, <collection-id-B>, <collection-id-C>]
+    expect_library_knowledge:
+      collection: 3
+      document: 3
+
+  - name: p-admin-stack
+    token: env:LEAK_TOKEN_P_ADMIN_STACK
+    expect_files:
+      collection: *every_sharepoint_file_and_upload
+      document: *upload_only
+    expect_collections:
+      collection: [<collection-id-A>, <collection-id-B>, <collection-id-C>, <collection-id-uploads>]
+      document: [<collection-id-A>, <collection-id-B>, <collection-id-C>, <collection-id-uploads>]
+    expect_library_knowledge:
+      collection: 4
+      document: 4

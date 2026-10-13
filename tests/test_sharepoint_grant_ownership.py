@@ -114,6 +114,7 @@ class TestTheClassificationWorksOnBothBackends:
 
         import app.api.access as access_mod
         from app.resource_types import ResourceType, enabled_resource_types
+        from src.sharepoint_access.scope import read_scope_for_user
 
         row = {
             "id": "g-acl",
@@ -157,7 +158,10 @@ class TestTheClassificationWorksOnBothBackends:
         monkeypatch.setattr(access_mod, "enabled_resource_types", lambda: quiet, raising=False)
         monkeypatch.setattr("app.resource_types.enabled_resource_types", lambda: quiet, raising=False)
 
-        payload = access_mod.access_overview(user={"id": "admin1", "email": "admin@x"})
+        payload = access_mod.access_overview(
+            user={"id": "admin1", "email": "admin@x"},
+            scope=read_scope_for_user({"id": "admin1", "email": "admin@x"}),
+        )
         grant = next(g for g in payload["grants"] if g["id"] == "g-acl")
         assert grant["source"] == "sharepoint_acl_sync"
         assert grant["managed_by"] == describe("sharepoint_acl_sync")

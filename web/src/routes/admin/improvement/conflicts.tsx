@@ -43,7 +43,11 @@ function ConflictsRoute() {
   const view = search.view ?? 'open'
   const update = useCallback(
     (patch: ListSearch) =>
-      void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
+      void navigate({
+        resetScroll: false,
+        search: (prev) => ({ ...prev, ...patch }),
+        replace: true,
+      }),
     [navigate],
   )
   const { term, setTerm } = useListState(search, update)
@@ -87,6 +91,7 @@ function ConflictsRoute() {
           activeId={view}
           onSelect={(id) =>
             void navigate({
+              resetScroll: false,
               search: (prev) => ({
                 ...prev,
                 view: id === 'settled' ? ('settled' as const) : undefined,

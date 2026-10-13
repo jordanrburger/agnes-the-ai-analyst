@@ -103,20 +103,22 @@ SVG or a second chart library.
 | Two to four headline numbers (KPI tiles)           | `KpiTiles`                                       |
 | A chart inside a section that already has a title  | `Chart` (bar, line or area, with an empty state) |
 | A chart standing on its own with title and toolbar | `ChartTile`                                      |
+| The time range a dashboard section shows           | `TimeRange` in the section's `actions`           |
 
 ### Actions, menus and dialogs
 
-| Need                                                  | Use                                                                                                                      |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| The page's main action                                | the archetype's `primaryAction`; several things to create become one `New` menu (`PrimaryActionButton` with `menu`)      |
-| Header actions on any page                            | at most one `secondaryAction`, then `primaryAction`, then the ⋯ `menu`; nothing else (the free `actions` slot is frozen) |
-| Secondary and destructive actions on a record         | `DetailPage` header `secondaryAction` + `menu` (`OverflowMenu`); destructive items go in the menu                        |
-| A quiet button in a toolbar                           | `ToolbarButton`                                                                                                          |
-| Confirm a destructive action                          | `ConfirmAction`; on a `FormPage`, its `danger` zone                                                                      |
-| A dialog with a form or several actions               | `DialogShell`                                                                                                            |
-| Show the result of an action (a new token, a summary) | `ResultDialog`                                                                                                           |
-| Edit or inspect a record beside the list              | `SidePanel`                                                                                                              |
-| A multi-step flow                                     | `PanelSteps` (decision D12: grow it, no second stepper)                                                                  |
+| Need                                                                | Use                                                                                                                      |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| The page's main action                                              | the archetype's `primaryAction`; several things to create become one `New` menu (`PrimaryActionButton` with `menu`)      |
+| Header actions on any page                                          | at most one `secondaryAction`, then `primaryAction`, then the ⋯ `menu`; nothing else (the free `actions` slot is frozen) |
+| Secondary and destructive actions on a record                       | `DetailPage` header `secondaryAction` + `menu` (`OverflowMenu`); destructive items go in the menu                        |
+| A quiet button in a toolbar                                         | `ToolbarButton`                                                                                                          |
+| Confirm a destructive action                                        | `ConfirmAction`; on a `FormPage`, its `danger` zone                                                                      |
+| A dialog with a form or several actions                             | `DialogShell`                                                                                                            |
+| Show the result of an action (a new token, a summary)               | `ResultDialog`                                                                                                           |
+| Edit or inspect a record beside the list                            | `SidePanel`                                                                                                              |
+| A multi-step flow in a side panel (back, next, per-step validation) | `PanelSteps` (decision D12: grow it, no second stepper)                                                                  |
+| Step progress for a flow whose steps another state machine drives   | `PanelStepsIndicator`                                                                                                    |
 
 ### Which button style (decision D23)
 
