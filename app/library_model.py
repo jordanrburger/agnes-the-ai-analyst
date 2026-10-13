@@ -2056,7 +2056,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     from app.services.library_grants import granted_plugins, granted_recipes
     from app.services.stack_resolver import StackResolver
 
-    resolver = StackResolver()
+    resolver = StackResolver(memoize_reads=True)
 
     def _granted_ids(rt: str) -> set:
         try:

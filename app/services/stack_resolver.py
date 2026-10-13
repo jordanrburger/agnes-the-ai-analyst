@@ -171,8 +171,9 @@ class StackResolver:
     (``_user_group_ids`` / ``can_access``).
     """
 
-    def __init__(self, conn: Any = None):
+    def __init__(self, conn: Any = None, *, memoize_reads: bool = False):
         self.conn = conn
+        self._memoize_reads = memoize_reads
         self._group_ids_by_user: dict[str, list[str]] = {}
         self._grant_rows: dict[tuple[tuple[str, ...], str], list[dict]] = {}
         self._group_names: dict[str, str] | None = None
@@ -252,17 +253,23 @@ class StackResolver:
     # -- Group + grant lookups (private) -----------------------------------
 
     def _user_group_ids(self, user_id: str) -> list[str]:
+        if not self._memoize_reads:
+            return self._members_repo().list_groups_for_user(user_id)
         if user_id not in self._group_ids_by_user:
             self._group_ids_by_user[user_id] = list(self._members_repo().list_groups_for_user(user_id))
         return list(self._group_ids_by_user[user_id])
 
     def _grants_for_groups(self, group_ids, resource_type: ResourceType) -> list[dict]:
+        if not self._memoize_reads:
+            return self._grants_repo().list_for_groups(list(group_ids), str(resource_type))
         key = (tuple(sorted(group_ids)), str(resource_type))
         if key not in self._grant_rows:
             self._grant_rows[key] = list(self._grants_repo().list_for_groups(list(group_ids), str(resource_type)))
         return self._grant_rows[key]
 
     def _group_name_map(self) -> dict[str, str]:
+        if not self._memoize_reads:
+            return {g["id"]: g.get("name") or g["id"] for g in self._groups_repo().list_all()}
         if self._group_names is None:
             self._group_names = {g["id"]: g.get("name") or g["id"] for g in self._groups_repo().list_all()}
         return self._group_names
