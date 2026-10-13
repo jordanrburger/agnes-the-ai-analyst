@@ -1,7 +1,7 @@
 """retire the seeded engagement-scoped memory domain where nothing uses it
 
-Revision ID: 0275_retire_engagement_domain
-Revises: 0274_agent_memory_client_session
+Revision ID: 0278_retire_engagement_domain
+Revises: 0277_report_actions
 Create Date: 2026-10-12
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0275_retire_engagement_domain"
-down_revision: str | Sequence[str] | None = "0274_agent_memory_client_session"
+revision: str = "0278_retire_engagement_domain"
+down_revision: str | Sequence[str] | None = "0277_report_actions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
