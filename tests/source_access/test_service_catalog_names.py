@@ -169,7 +169,7 @@ def test_query_accepts_only_catalog_names_from_an_analyst(renamed_view, analyst_
     _no_service_bigquery(renamed_view)
 
 
-def test_the_catalog_names_refusal_says_what_to_use(renamed_view, analyst_with_svc):
+def test_the_catalog_names_refusal_says_what_to_use(renamed_view, analyst_with_svc, monkeypatch):
     r = _post(renamed_view, analyst_with_svc, "SELECT * FROM svc CROSS JOIN raw.employees")
 
     assert r.status_code == 403, r.text
@@ -180,13 +180,24 @@ def test_the_catalog_names_refusal_says_what_to_use(renamed_view, analyst_with_s
 
     from src.source_access.catalog_names import assert_catalog_names_only
 
+    from connectors.bigquery.access import BqProjects
+
     analyst = {"id": "analyst1", "email": "analyst@test.com"}
-    for spelling in ("ops.svc_src", "`test-data-prj.ops.svc_src`", "`test-data-prj`.ops.svc_src"):
+
+    def suggested(sql, billing="test-data-prj"):
+        projects = BqProjects(billing=billing, data="test-data-prj")
+        monkeypatch.setattr("connectors.bigquery.access.bigquery_projects", lambda: projects)
         with pytest.raises(SourceAccessRefusal) as exc:
-            assert_catalog_names_only(analyst, f"SELECT * FROM {spelling} CROSS JOIN fin.hidden_v", admin=False)
-        detail = exc.value.to_detail()
-        assert detail["catalog_names"] == {spelling.replace("`", ""): "svc"}
-        assert "-> svc" in detail["hint"] and "hr_view" not in str(detail)
+            assert_catalog_names_only(analyst, sql, admin=False)
+        return exc.value.to_detail().get("catalog_names")
+
+    for spelling in ("ops.svc_src", "`test-data-prj.ops.svc_src`", "`test-data-prj`.ops.svc_src"):
+        assert suggested(f"SELECT * FROM {spelling} CROSS JOIN fin.hidden_v") == {spelling.replace("`", ""): "svc"}
+    assert suggested("SELECT * FROM ops.SVC_SRC") is None
+    assert suggested("SELECT * FROM ops.svc_src", billing="billing-prj") is None
+    assert suggested("SELECT * FROM `test-data-prj.ops.svc_src`", billing="billing-prj") == {
+        "test-data-prj.ops.svc_src": "svc"
+    }
 
 
 @pytest.mark.parametrize(

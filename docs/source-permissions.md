@@ -336,9 +336,10 @@ alone turns a catalog name into a physical BigQuery path. The statement is
 refused `403 passthrough_path_unsupported` (`found` says what was seen, the
 hint says to use the catalog name; when a path the statement writes is the
 physical location of a registered table the caller may read, `catalog_names`
-maps that path to the table's catalog name and the hint lists the pairs, so
-the statement can be rewritten in one step; a table the caller may not read
-is never named) when, outside string literals and comments
+maps that path to the table's catalog name and the hint lists the pairs, up
+to ten, so the statement can be rewritten in one step; the location is
+matched exactly, a two-part path in the project the job runs in, and a table
+the caller may not read is never named) when, outside string literals and comments
 (read by BigQuery's own lexical rules), it contains:
 
 - a backtick, anywhere;

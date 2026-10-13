@@ -302,26 +302,36 @@ def assert_catalog_names_only(user: Any, sql: str, *, admin: bool) -> None:
 
 
 def readable_catalog_names(user: Any, sql: str, *, limit: int = 10) -> dict[str, str]:
+    from connectors.bigquery.access import bigquery_projects, bq_row_target
     from src.rbac import can_access_table
-    from src.source_access.modes import current_snapshot, physical_target
+    from src.source_access.modes import current_snapshot
 
     try:
         entries = table_position_entries(sql)
+        projects = bigquery_projects()
+        job_project = str((projects.billing or projects.data) if projects else "").lower() or None
     except Exception:  # noqa: BLE001
         return {}
     snapshot = current_snapshot()
-    rows = [(physical_target(row, snapshot.default_project), row) for row in snapshot.rows]
+    targets = []
+    for row in snapshot.rows:
+        if (row.get("query_mode") or "") == "materialized":
+            continue
+        dataset, table, project = bq_row_target(dict(row))
+        resolved = str(project or snapshot.default_project or "").lower() or None
+        if dataset and table and resolved:
+            targets.append((resolved, str(dataset), str(table), row))
     names: dict[str, str] = {}
     for _start, _end, parts in entries:
         if not 2 <= len(parts) <= 3 or len(names) >= limit:
             continue
         written = ".".join(parts)
-        project = parts[0].lower() if len(parts) == 3 else None
-        dataset, table = parts[-2].lower(), parts[-1].lower()
-        if written in names or "*" in table:
+        project = parts[0].lower() if len(parts) == 3 else job_project
+        dataset, table = parts[-2], parts[-1]
+        if written in names or project is None or "*" in table:
             continue
-        for target, row in rows:
-            if target is None or target[1:] != (dataset, table) or (project and target[0] not in (None, project)):
+        for target_project, target_dataset, target_table, row in targets:
+            if (target_project, target_dataset, target_table) != (project, dataset, table):
                 continue
             table_id = str(row.get("id") or "")
             if table_id and can_access_table(user, table_id):
