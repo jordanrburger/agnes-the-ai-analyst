@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react'
 import { ArtifactsFiltersPage } from '../../features/artifacts-filters/ArtifactsFiltersPage'
 import {
   nextSearch,
-  onlySelectionChanged,
   type FiltersSearch,
   validateSearch,
 } from '../../features/artifacts-filters/state'
@@ -50,7 +49,7 @@ function ArtifactsFiltersRoute() {
         navigate({
           search: nextSearch(next),
           replace: options?.replace ?? false,
-          resetScroll: !onlySelectionChanged(search, next),
+          resetScroll: false,
         })
       }
     />
