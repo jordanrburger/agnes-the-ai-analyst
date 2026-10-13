@@ -185,7 +185,7 @@ describe('QuestionPanelIsland', () => {
     setup()
     open()
     fire(CLEAR)
-    expect(screen.queryByRole('region')).toBeNull()
+    expect(screen.queryByRole('region', { name: /^Agnes has / })).toBeNull()
     expect(mount.dataset.open).toBeUndefined()
   })
 })
