@@ -26,7 +26,7 @@ the user gets it, and links to where they act.
 
 Per-user channel preferences, routing email/Slack/Telegram through the inbox,
 grouping or digests, live push to the browser, admin broadcast, acting on an
-item inline (approve/decline from the inbox), guaranteed delivery.
+item inline (approve/decline from the inbox; brought in by v2 below), guaranteed delivery.
 
 ## Design
 
@@ -176,3 +176,80 @@ tools (e.g. `artifact_access_request_decide`).
 Read routes and mutations declare their audit posture; mark-read actions are
 cataloged. A user-guide page under `app/user_docs/`, a `GLOSSARY.md` entry
 for **Notification inbox**, a CHANGELOG fragment, `docs/api-reference.md`.
+
+## v2 — Inbox: act without leaving the list (2026-10-07)
+
+v1 kept "acting on an item inline" out of scope. v2 brings it in, the way
+Linear's inbox does it: the list on the left, and the page where the selected
+item is handled on the right. The full plan, with the item-by-item audit of
+where each producer's link points, is the "Agnes Inbox" plan page
+(claude.ai artifact `EUV6vFtXgamo85ZXpe24Js`). Decisions, by the product owner on 2026-10-07:
+
+- The page is renamed **Inbox** and moves to `/inbox`; `/notifications`
+  answers `308` to it with the query kept. The API, CLI and MCP keep their
+  `notifications` names, since what they list are still Notifications.
+- The tabs stay **Needs you** and **Updates**, each with a count (items
+  waiting on you; unread updates).
+- The rail entry keeps its place at the bottom of the sidebar, beside the
+  account menu, and keeps the bell icon, the count and the
+  highlighted / grey / dot rule. Only its name changes.
+- Scope across the effort is the plan's "First release" plus "Next". No
+  snooze, no badge-count settings, no custom Needs-you rules.
+
+### Step 1 — the shell
+
+- **Layout.** List and pane side by side; on a phone the list is the screen
+  and an item opens full screen with Back. The open item, the tab and the type
+  filter live in the URL (`?tab=updates&type=Mention&item=<id>`), so a reload
+  or a link keeps them.
+- **Rows.** Compact, Linear-style: type icon, title (bold with a dot while
+  new), one line of context (type and why you got it; an admin queue's area;
+  a handled item's outcome), time, and a New or Handled chip. Admin queues
+  group apart from your own work in Needs you; Updates group by day.
+- **Filter by type.** One facet over the type labels in
+  `web/src/features/notifications/kinds.ts`, within the active tab. It
+  filters what is loaded; Updates keeps Load more for older pages.
+- **The pane.** One decision, `paneContent()` in
+  `web/src/features/notifications/paneContent.ts`, says what the pane shows:
+  - *native* — the link is same-origin and its path is a React route the
+    server serves (`servedAsSpa` over the bootstrap's route list). The pane
+    mounts a second router over the same route tree with an in-memory history
+    at the link, so the page renders exactly as on its own, with the same API
+    client and query cache. The bootstrap's route list carries each React
+    page's own stylesheets, which the pane loads while the page is open, and
+    the tab title is restored when it closes. A navigation inside it to another path leaves the
+    Inbox for that page in the main window; one to a non-React page is a full
+    navigation, as from any React page.
+  - *summary* — everything else: title, body, why you got it, when, handled
+    state and **Open page**.
+  A hosted page gets **Open full page** (its current location); a summary
+  carries **Open page** itself, so the two never appear together. Both are
+  links, so a modified click opens a new tab. Every pane has close (Back on a
+  phone or a window narrower than 1024px, where the item opens full screen).
+  After any successful action inside the pane the lists refetch.
+- **Keyboard.** ↑/↓ moves through the list and, while the pane is open, the
+  pane follows; Enter opens the highlighted item; → moves focus into the open
+  item; Esc closes the pane. Keys are ignored while typing, inside a dialog or
+  menu, and once the person has clicked or focused into the pane the arrows
+  belong to the hosted page. The open row carries `aria-current` and a polite
+  live region announces what opened.
+- **Layout.** On desktop the Inbox fills the window below the shell: the list
+  and the pane each scroll on their own, so a hosted page scrolling an element
+  into view never moves the list.
+- **Reading.** Opening an item marks it read, once, including when the Inbox
+  opens on a linked item; the row updates at once and only the counts refetch. Opening the Inbox keeps the v1
+  "looked" rule: Needs you counts as seen, the rail number turns grey, and
+  New chips stay until you leave.
+
+### Step 2 — older pages in the pane (separate PR)
+
+A third pane case, *framed*: each notification item gains `frame_url`, set by
+the server from one reviewed per-path framing allowlist (the same list the
+security headers read) to the item's link with `embedded=1`. The pane's order
+becomes native → framed (`frame_url` set) → summary. Framed pages navigate the
+top window for links that leave the item.
+
+### Step 3 — rows, filters and Done (separate PR)
+
+Who caused each notification (stored with new items), the From filter,
+display options and Done on an update.

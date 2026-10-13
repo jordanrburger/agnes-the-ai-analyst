@@ -1,11 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAppToast } from '../../../../components/Toaster'
+import { toast } from '../../../../patterns/toast'
 import { ConfirmAction, IndexPage, IndexSection, type QueryLike } from '../../../../patterns'
 import { mcpToolGrantsApi } from '../../../../features/mcp-tool-grants/api'
 import { ToolSummary } from '../../../../features/mcp-tool-grants/ToolSummary'
-import { groupGrantColumns, matchesFilter } from '../../../../features/mcp-tool-grants/columns'
+import { groupGrantColumns, searchText } from '../../../../features/mcp-tool-grants/columns'
 import type { GroupGrantRow, UserGroup } from '../../../../features/mcp-tool-grants/types'
 
 const SUBTITLE =
@@ -20,7 +20,6 @@ function MCPToolGrantsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => mcpToolGrantsApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const [filter, setFilter] = useState('')
   const [revoking, setRevoking] = useState<UserGroup | null>(null)
   const [writing, setWriting] = useState<readonly string[]>([])
@@ -35,10 +34,10 @@ function MCPToolGrantsRoute() {
 
   useEffect(() => {
     if (toolQuery.error) toast('Failed to load tool: ' + toolQuery.error.message, 'error')
-  }, [toolQuery.error, toast])
+  }, [toolQuery.error])
   useEffect(() => {
     if (groupsQuery.error) toast('Failed to load groups: ' + groupsQuery.error.message, 'error')
-  }, [groupsQuery.error, toast])
+  }, [groupsQuery.error])
 
   const rows: GroupGrantRow[] | undefined = useMemo(() => {
     if (!toolQuery.data || !groupsQuery.data) return undefined
@@ -126,7 +125,7 @@ function MCPToolGrantsRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: 'Agent Experience',
+        eyebrow: 'Agent experience',
         title: tool
           ? `Tool grants · ${tool.exposed_name || tool.original_name || tool.tool_id}`
           : 'Tool grants',
@@ -148,7 +147,7 @@ function MCPToolGrantsRoute() {
             placeholder: 'Filter groups…',
             value: filter,
             onChange: setFilter,
-            matches: matchesFilter,
+            searchText,
           }}
           toolbarLabel="Search user groups"
           body={{

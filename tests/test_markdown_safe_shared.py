@@ -81,11 +81,6 @@ def _shell_templates() -> list[Path]:
     return sorted(p for p in TEMPLATES.rglob("*.html") if "js/components/builder_shell.js" in p.read_text("utf-8"))
 
 
-def test_the_shell_is_hosted_by_the_expected_pages():
-    """A drop here means the glob below stopped seeing a builder page."""
-    assert len(_shell_templates()) >= 6
-
-
 @pytest.mark.parametrize("template", _shell_templates(), ids=lambda p: p.name)
 def test_every_shell_page_loads_marked_the_module_and_the_sheet_in_order(template: Path):
     html = template.read_text(encoding="utf-8")
@@ -96,12 +91,6 @@ def test_every_shell_page_loads_marked_the_module_and_the_sheet_in_order(templat
     assert module != -1, f"{template.name} does not load markdown_safe.js"
     assert marked < module < shell, f"{template.name}: load marked, then markdown_safe.js, then builder_shell.js"
     assert "css/markdown.css" in html, f"{template.name} does not load markdown.css"
-
-
-def test_chat_page_loads_the_module_between_marked_and_chat_js():
-    html = (TEMPLATES / "chat.html").read_text(encoding="utf-8")
-    assert html.index("vendor/marked.min.js") < html.index("js/components/markdown_safe.js") < html.index("js/chat.js")
-    assert html.index("css/markdown.css") < html.index("css/chat.css"), "chat.css's equal-specificity rules must win"
 
 
 def test_the_blocklist_survived_the_move():

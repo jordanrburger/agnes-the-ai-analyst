@@ -1,0 +1,12 @@
+id: club-tiers-two
+statement: The club has two tiers, Basic and Plus.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations: []
+questions: []
+seed_conversations:
+- seed-club-tiers-two-sofia

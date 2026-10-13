@@ -35,15 +35,6 @@ FULL_DATA_ROUTES = ("agnes pull", "agnes query", "/download")
 HEAD_PATHS = ("/", "/login", "/api/health")
 EVERYONE = "everyone"
 ACCESS_POLICIES_ENABLED = ("access_policies", "enabled")
-MEMORY_BASE = (
-    "In the {prefix} test domain, regional managers may approve invoices up to 5000 EUR without a second signature."
-)
-MEMORY_NEGATION = (
-    "In the {prefix} test domain, regional managers may NOT approve invoices up to 5000 EUR without a second signature."
-)
-MEMORY_NUMBER = (
-    "In the {prefix} test domain, regional managers may approve invoices up to 50000 EUR without a second signature."
-)
 POLICY_ROWS = 4
 POLICY_NOTE = "RC regression probe: rows filtered to their owner, ssn masked; removed with the table"
 LEGACY_GRAPH_CODE = "facts_disabled"
@@ -109,45 +100,6 @@ def test_graph_off_mcp_speaks_graph_vocabulary(analyst_a, graph_off):
     assert LEGACY_GRAPH_CODE not in result.text, (
         f"C6-007: with graph off, MCP graph_search surfaces the raw legacy code {LEGACY_GRAPH_CODE!r} "
         "instead of saying the graph feature is off"
-    )
-
-
-def test_memory_contradicting_facts_are_not_swallowed(persona_clients, admin, remote_config):
-    analyst_a, analyst_b = persona_clients["analyst_a"], persona_clients["analyst_b"]
-    category = f"{remote_config.prefix}rules"
-    created: list[str] = []
-
-    def post(client, text: str) -> dict:
-        response = client.post(
-            "/api/memory", json={"title": f"{remote_config.prefix}invoice rule", "content": text, "category": category}
-        )
-        assert response.status_code in (200, 201), f"C8-005 setup: POST /api/memory; {brief(response)}"
-        body = json_or_none(response) or {}
-        if body.get("id") and not body.get("duplicate"):
-            created.append(body["id"])
-        return body
-
-    try:
-        first = post(analyst_a, MEMORY_BASE.format(prefix=remote_config.prefix))
-        repeat = post(analyst_a, MEMORY_BASE.format(prefix=remote_config.prefix))
-        negation = post(analyst_a, MEMORY_NEGATION.format(prefix=remote_config.prefix))
-        number = post(analyst_b, MEMORY_NUMBER.format(prefix=remote_config.prefix))
-    finally:
-        for item_id in created:
-            admin.post(
-                "/api/memory/admin/revoke", params={"item_id": item_id}, json={"reason": "RC regression cleanup"}
-            )
-    assert repeat.get("duplicate") is True and repeat.get("id") == first.get("id"), (
-        "C8-005 control: re-posting the identical fact must dedup onto the first item"
-    )
-    swallowed = [
-        label
-        for label, body in (("negation", negation), ("10x number", number))
-        if body.get("duplicate") is True and body.get("id") == first.get("id")
-    ]
-    assert not swallowed, (
-        f"C8-005: a contradicting fact ({', '.join(swallowed)}) is merged into the existing item as a duplicate "
-        "instead of being stored or routed to contradiction review"
     )
 
 

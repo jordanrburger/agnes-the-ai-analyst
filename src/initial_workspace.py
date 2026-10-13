@@ -837,6 +837,21 @@ def resolve_agent_prompt(agent_row: dict) -> str | None:
         logger.exception("resolve_agent_prompt(%s): binding lookup failed", agent_id)
         return None
 
+    if meta.get("source_mode") == "artifact":
+        from src.voice.instructions import (
+            INSTRUCTIONS_UNAVAILABLE_PERSONA,
+            InstructionsUnavailable,
+            resolve_agent_instructions,
+        )
+
+        try:
+            return resolve_agent_instructions(agent_row).text
+        except InstructionsUnavailable:
+            return INSTRUCTIONS_UNAVAILABLE_PERSONA
+        except Exception:
+            logger.exception("resolve_agent_prompt(%s): artifact instructions failed", agent_id)
+            return INSTRUCTIONS_UNAVAILABLE_PERSONA
+
     if (meta.get("source_mode") or "editor") != "git":
         return None
     rel_path = meta.get("git_path")

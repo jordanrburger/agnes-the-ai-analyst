@@ -94,11 +94,19 @@ def _register_agent_pat_row(owner_id: str, agent_id: str, token: str, token_id: 
     )
 
 
-def _patch_run_one_shot(monkeypatch, *, chat_id="chat-1", answer="hi there", timed_out=False, calls=None, error=None):
+def _patch_run_one_shot(
+    monkeypatch, *, chat_id="chat-1", answer="hi there", timed_out=False, calls=None, error=None, turn_ended=False
+):
     async def _fake_run_one_shot(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
         if calls is not None:
             calls.append({"user_email": user_email, "agent_id": agent_id, "prompt": prompt, "timeout_s": timeout_s})
-        return {"chat_id": chat_id, "answer": answer, "timed_out": timed_out, "error": error}
+        return {
+            "chat_id": chat_id,
+            "answer": answer,
+            "timed_out": timed_out,
+            "turn_ended": turn_ended or not timed_out,
+            "error": error,
+        }
 
     from app.api import agent_runtime
 
@@ -172,7 +180,7 @@ def test_unknown_slug_returns_404(env, monkeypatch):
         headers=_auth(env["owner_token"]),
     )
     assert r.status_code == 404
-    assert r.json()["detail"]["code"] == "agent_not_found"
+    assert r.json()["detail"] == {"code": "agent_not_found"}
 
 
 def test_agent_pat_for_different_agent_returns_403(env, monkeypatch):
@@ -238,7 +246,11 @@ def test_shared_agent_slug_from_list_resolves_for_grantee(env, monkeypatch):
     assert shared_row["mine"] is False
     assert shared_row["slug"] == env["agent_id"]
     assert shared_row["owner_slug"] == "support-bot"
-    own_row = next(a for a in env["client"].get("/api/v1/agents", headers=_auth(env["owner_token"])).json()["data"] if a["id"] == env["agent_id"])
+    own_row = next(
+        a
+        for a in env["client"].get("/api/v1/agents", headers=_auth(env["owner_token"])).json()["data"]
+        if a["id"] == env["agent_id"]
+    )
     assert "owner_slug" not in own_row
 
     r = env["client"].post(
@@ -329,12 +341,31 @@ def test_sync_timeout_degrades_to_background_job(env, monkeypatch):
     assert job["payload_json"]["owner_user_id"] == "owner1"
 
 
-def test_sync_timeout_with_partial_answer_returns_200_not_job(env, monkeypatch):
-    """Review carry-over: `timed_out=True` but the sink already collected an
-    answer before the wait timed out — serve it now (200) instead of
-    degrading to a background job for an answer already in hand."""
+def test_sync_timeout_with_partial_answer_degrades_while_the_turn_runs(env, monkeypatch):
+    _patch_run_one_shot(monkeypatch, chat_id="chat-partial", answer="partial, still writi", timed_out=True)
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "slow one"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 202, r.text
+    from src.repositories import jobs_repo
+
+    job = jobs_repo().get(r.json()["job_id"])
+    assert job["payload_json"]["mode"] == "continue"
+    assert job["payload_json"]["chat_id"] == "chat-partial"
+
+
+def test_sync_timeout_after_the_turn_ended_returns_200_not_job(env, monkeypatch):
     calls = []
-    _patch_run_one_shot(monkeypatch, chat_id="chat-partial", answer="partial but usable", timed_out=True, calls=calls)
+    _patch_run_one_shot(
+        monkeypatch,
+        chat_id="chat-partial",
+        answer="partial but usable",
+        timed_out=True,
+        calls=calls,
+        turn_ended=True,
+    )
     r = env["client"].post(
         "/api/v1/agents/support-bot/responses",
         json={"input": "slow one"},
@@ -363,7 +394,9 @@ def test_sync_concurrency_cap_hit_returns_429(env, monkeypatch):
     from app.chat.manager import ConcurrencyCapHit
 
     async def _boom(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
-        raise ConcurrencyCapHit("user owner@test.com has 3 active sessions; cap = 3")
+        raise ConcurrencyCapHit(
+            "user owner@test.com has 3 active sessions; cap = 3", active=3, cap=3, session_ids=("s1", "s2", "s3")
+        )
 
     from app.api import agent_runtime
 
@@ -376,7 +409,10 @@ def test_sync_concurrency_cap_hit_returns_429(env, monkeypatch):
         headers=_auth(env["owner_token"]),
     )
     assert r.status_code == 429
-    assert r.json()["detail"]["code"] == "concurrency_cap"
+    detail = r.json()["detail"]
+    assert detail["code"] == "concurrency_cap"
+    assert (detail["open"], detail["cap"], detail["sessions"]) == (3, 3, ["s1", "s2", "s3"])
+    assert "Retry-After" not in r.headers
 
 
 # ---------------------------------------------------------------------------
@@ -600,9 +636,7 @@ def test_background_idempotency_replay_returns_the_original_job(env, monkeypatch
 
     from src.repositories import jobs_repo
 
-    queued = [
-        j for j in jobs_repo().list(kind="agent_response") if j["payload_json"].get("prompt") == "do this later"
-    ]
+    queued = [j for j in jobs_repo().list(kind="agent_response") if j["payload_json"].get("prompt") == "do this later"]
     assert len(queued) == 1
 
 
@@ -815,33 +849,89 @@ def test_get_job_concurrency_cap_error_is_structured(env, monkeypatch):
     assert failed_get.json()["error"] == {"code": "concurrency_cap", "message": "cap hit"}
 
 
-def test_agnes_agent_ask_names_a_failed_turns_engine_kind(capsys):
-    """`agnes agent ask` renders a failed background turn by the engine's own
-    kind (the job error's `code`), not a generic `error`."""
-    import pytest as _pytest
-    import typer
+def test_live_message_limit_lowered_during_sandbox_start_returns_422(env, monkeypatch, tmp_path):
+    import copy
 
-    from cli.commands.agent import _render_job_result
+    from app import instance_config
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, get_current_chat_manager, set_current_chat_manager
+    from app.chat.persistence import ChatRepository
+    from app.chat.workdir import WorkdirManager
+    from src.db import get_system_db
+    from tests.chat_fakes import FakeProvider
 
-    job = {"status": "failed", "error": {"code": "run_budget_exhausted", "message": "budget spent"}}
-    with _pytest.raises(typer.Exit):
-        _render_job_result(job, as_json=False)
-    assert "Job failed: run_budget_exhausted: budget spent" in capsys.readouterr().err
+    settings = copy.deepcopy(instance_config.load_instance_config())
+    settings.setdefault("chat", {})["max_message_chars"] = 10
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
+    repo = ChatRepository(get_system_db())
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("instructions")
 
+    class LimitChangingProvider(FakeProvider):
+        async def spawn(self, *, workdir, env, argv):
+            settings["chat"]["max_message_chars"] = 5
+            return await super().spawn(workdir=workdir, env=env, argv=argv)
 
-def test_mcp_error_helper_keeps_a_structured_refusal_message():
-    import httpx
-    import pytest
-
-    from app.api.mcp.foundation_tools import _raise_for_status_with_detail
-
-    request = httpx.Request("GET", "http://x/api/v1/agents")
-    response = httpx.Response(
-        403,
-        json={"detail": {"code": "sandbox_credential_not_allowed", "message": "Ask the person to do it in the web UI."}},
-        request=request,
+    provider = LimitChangingProvider()
+    workdir = WorkdirManager(
+        data_dir=tmp_path / "workdir",
+        repo=repo,
+        bundled_template_dir=bundled,
+        server_url="https://example.invalid",
+        agnes_version="0.1.0",
+        get_marketplace_sha=lambda: "sha",
+        get_template_status=lambda: None,
     )
-    with pytest.raises(httpx.HTTPStatusError) as exc:
-        _raise_for_status_with_detail(response)
-    assert "sandbox_credential_not_allowed" in str(exc.value)
-    assert "web UI" in str(exc.value)
+    manager = ChatManager(
+        provider=provider, workdir_mgr=workdir, repo=repo, config=ChatConfig(enabled=True, provider="docker")
+    )
+    previous = get_current_chat_manager()
+    set_current_chat_manager(manager)
+    try:
+        response = env["client"].post(
+            "/api/v1/agents/support-bot/responses",
+            json={"input": "123456"},
+            headers=_auth(env["owner_token"]),
+        )
+    finally:
+        set_current_chat_manager(previous)
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "message_too_long"
+    assert provider.spawned
+    for session in repo.list_sessions(user_email="owner@test.com", include_archived=True):
+        assert not any(message.role == "user" for message in repo.list_messages(session.id))
+
+
+def test_effective_input_refusal_does_not_reserve_idempotency_key(env, monkeypatch):
+    import copy
+
+    from app import instance_config
+    from src.repositories import idempotency_repo
+
+    settings = copy.deepcopy(instance_config.load_instance_config())
+    settings.setdefault("chat", {})["max_message_chars"] = 5
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
+    response = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "hello", "response_format": {"type": "object", "properties": {"answer": {"type": "string"}}}},
+        headers={**_auth(env["owner_token"]), "Idempotency-Key": "oversized-schema"},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "message_too_long"
+    assert idempotency_repo().get("oversized-schema", "owner1", env["agent_id"]) is None
+
+
+def test_background_message_limit_errors_use_structured_422():
+    import json
+
+    from fastapi import Response
+
+    from app.api.agent_runtime import _durable_sync_response, _serialize_error
+    from app.worker.kinds import TURN_FAILED_ERROR_PREFIX
+
+    for error in ("message_too_long", TURN_FAILED_ERROR_PREFIX + json.dumps({"code": "message_too_long"})):
+        assert _serialize_error(error)["code"] == "message_too_long"
+        status, body = _durable_sync_response({"status": "failed", "error": error}, {}, "request", None, Response())
+        assert status == 422
+        assert body["detail"]["code"] == "message_too_long"

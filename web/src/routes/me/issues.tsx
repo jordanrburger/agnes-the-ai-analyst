@@ -1,9 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAppToast } from '../../components/Toaster'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast } from '../../patterns/toast'
 import { ExclusiveFacetFilter, IndexPage, SidePanel, type ExclusiveFacet } from '../../patterns'
-import { issuesApi } from '../../features/issues/api'
+import { useCommentComposer } from '../../features/issues/useCommentComposer'
+import { DETAIL_REFRESH_MS, issuesApi, LIST_REFRESH_MS } from '../../features/issues/api'
 import { issueColumns } from '../../features/issues/columns'
 import {
   IssueDetailSheetBody,
@@ -33,8 +34,6 @@ const STATUS_FACET: ExclusiveFacet = {
 
 const QUERY_BASE = ['my-issues'] as const
 
-const LIST_REFRESH_MS = 30_000
-
 const ISSUE_REPORTED_EVENT = 'agnes:issue-reported'
 
 type MyIssuesSearch = { report?: string }
@@ -51,15 +50,12 @@ export const Route = createFileRoute('/me/issues')({
 function MyIssuesRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => issuesApi(api), [api])
-  const toast = useAppToast()
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<IssueQueueStatus>('active')
   const { report: openId } = Route.useSearch()
   const navigate = Route.useNavigate()
-  const [draft, setDraft] = useState('')
 
   const openReport = (id: string | null) => {
-    setDraft('')
     void navigate({ search: id ? { report: id } : {}, replace: true })
   }
 
@@ -69,30 +65,35 @@ function MyIssuesRoute() {
     refetchInterval: LIST_REFRESH_MS,
   })
 
+  const refresh = useCallback(
+    () => queryClient.invalidateQueries({ queryKey: QUERY_BASE }),
+    [queryClient],
+  )
+
   useEffect(() => {
-    const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_BASE })
     window.addEventListener(ISSUE_REPORTED_EVENT, refresh)
     return () => window.removeEventListener(ISSUE_REPORTED_EVENT, refresh)
-  }, [queryClient])
+  }, [refresh])
 
   const detail = useQuery({
     queryKey: [...QUERY_BASE, 'detail', openId],
     queryFn: () => client.detail(openId!),
     enabled: openId !== undefined,
+    refetchInterval: DETAIL_REFRESH_MS,
   })
 
-  const comment = useMutation({
-    mutationFn: (body: string) => client.comment(openId!, body),
-    onSuccess: () => {
-      setDraft('')
-      return queryClient.invalidateQueries({ queryKey: QUERY_BASE })
-    },
-    onError: (e: Error) => toast('Comment failed: ' + e.message, 'error'),
+  const composer = useCommentComposer({
+    issueId: openId,
+    postComment: client.comment,
+    onChanged: refresh,
+    toast,
+    repliesClosed: Boolean(detail.data?.external_replies_closed),
+    maxUploadBytes: detail.data?.max_upload_bytes,
   })
 
   useEffect(() => {
     if (issues.error) toast('Failed to load: ' + issues.error.message, 'error')
-  }, [issues.error, toast])
+  }, [issues.error])
 
   const rows = issues.data?.rows
   const showCategory =
@@ -153,10 +154,15 @@ function MyIssuesRoute() {
           detail={detail.data}
           loading={detail.isPending}
           error={detail.isError ? detail.error.message : null}
-          draft={draft}
-          onDraftChange={setDraft}
-          onSubmitComment={() => comment.mutate(draft.trim())}
-          posting={comment.isPending}
+          composer={composer}
+          onReportNew={
+            window.AgnesIssueReport
+              ? () => {
+                  openReport(null)
+                  window.AgnesIssueReport?.open()
+                }
+              : undefined
+          }
         />
       </SidePanel>
     </IndexPage>

@@ -51,11 +51,7 @@ class AgentPrincipal:
     identity of whoever is actually DRIVING this turn — the agent's OWNER
     when they run their own agent, but a different user when the agent was
     shared to them via a ``ResourceType.AGENT`` grant. Kept ALONGSIDE
-    ``owner_user_id``/``owner_email`` (never replacing them): the agent's
-    *authority* (``intersection``, above) still derives from the owner/
-    granter per C2.2's ``resolve_agent_authority`` — only *row-level access
-    policies* (``src/access_policy.py``) bind to the caller, so each user
-    sharing one agent sees their own rows. Default ``None`` for callers that
+    ``owner_user_id``/``owner_email`` (never replacing them). Default ``None`` for callers that
     construct this dataclass without a distinct caller identity (tests, and
     any resolution path predating C2.3); ``src/access_policy.py`` falls back
     to the owner identity in that case, which reproduces the exact pre-C2.3
@@ -76,6 +72,7 @@ class AgentPrincipal:
     intersection: dict[str, frozenset[str]]
     caller_user_id: str | None = None
     caller_email: str | None = None
+    action_mode: bool = False
 
 
 @dataclass(frozen=True)

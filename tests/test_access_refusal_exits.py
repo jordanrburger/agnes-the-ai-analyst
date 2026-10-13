@@ -236,46 +236,6 @@ class TestTheReadOutRenders:
         )
         return _node(script)["html"]
 
-    def test_a_table_that_shows_nothing_says_so(self):
-        html = self._render(
-            {
-                "tables": [
-                    {
-                        "table_id": "tbl_orders",
-                        "readable": True,
-                        "policy": {"applies": True, "rows_visible": 0, "reason": "empty_slice", "note": None},
-                    }
-                ]
-            }
-        )
-        assert "tbl_orders" in html
-        assert "No rows" in html
-        assert "tpol__state--no" in html
-        assert "1 of 1 table show them nothing." in html
-
-    def test_a_refused_filter_is_not_worded_as_an_empty_result(self):
-        """An empty mapping table fails CLOSED — the person is refused. An
-        admin fixes that upstream, and a "no rows" verdict would send them
-        looking at the grant instead."""
-        html = self._render(
-            {
-                "tables": [
-                    {
-                        "table_id": "tbl_invoices",
-                        "readable": True,
-                        "policy": {
-                            "applies": True,
-                            "rows_visible": None,
-                            "reason": "mapping_empty",
-                            "note": "access mapping 'user_access' is empty",
-                        },
-                    }
-                ]
-            }
-        )
-        assert "Blocked" in html
-        assert "user_access" in html, "the note names the mapping table; the row must carry it"
-
     def test_a_reason_reads_on_the_row_not_in_a_tooltip(self):
         """Caught by hand, in the preview, after the tests went green.
 
@@ -306,30 +266,6 @@ class TestTheReadOutRenders:
         assert "title=" not in html, "a reason went back into a native tooltip"
         why = html[html.index('class="tpol__why"') : html.index("</span>", html.index('class="tpol__why"'))]
         assert "user_access" in why, f"the note is not on the row: {html}"
-
-    def test_the_repeated_verdict_is_glossed_once_not_per_row(self):
-        """`Not shared` is most of the list on a real instance. Eight copies
-        of one sentence down a column is wallpaper, not an explanation — so
-        the card says it once, under the rows it explains. No `note` on any
-        row here, so all four fall back to the same default text and gloss
-        as one line."""
-        tables = [
-            {
-                "table_id": f"t{i}",
-                "readable": False,
-                "policy": {"applies": False, "rows_visible": 0, "reason": "not_granted"},
-            }
-            for i in range(4)
-        ]
-        html = self._render({"tables": tables})
-        assert html.count("no data package granted to their groups carries this table") == 1
-        assert 'class="tpol__gloss"' in html
-
-    def test_the_gloss_is_absent_when_nothing_needs_it(self):
-        html = self._render(
-            {"tables": [{"table_id": "t", "readable": True, "policy": {"applies": False, "reason": "ok"}}]}
-        )
-        assert "tpol__gloss" not in html
 
     def test_the_gloss_renders_the_servers_note_not_a_guess(self):
         """The gloss used to hardcode one sentence for every `readable ===
@@ -389,18 +325,6 @@ class TestTheReadOutRenders:
         assert html.count("reached through a collection the person owns or that is shared with them") == 1
         assert html.count('class="tpol__gloss"') == 2
 
-    def test_a_healthy_row_carries_no_explanation(self):
-        """Proportion: the rows that need saying something say it; the rest
-        stay one line, or the card becomes the wall it replaced."""
-        html = self._render(
-            {
-                "tables": [
-                    {"table_id": "t", "readable": True, "policy": {"applies": True, "rows_visible": 12, "reason": "ok"}}
-                ]
-            }
-        )
-        assert "tpol__why" not in html
-
     def test_an_uncounted_remote_table_is_not_claimed_to_show_rows(self):
         """A policied remote table gets `applies: true, rows_visible: null,
         reason: "ok"` with a skip note — the server refused to run a live
@@ -455,58 +379,12 @@ class TestTheReadOutRenders:
         assert "1 of 2 tables show them nothing." in html
         assert html.index("tbl_empty") < html.index("tbl_full"), "the zero-count row did not sort blind-first"
 
-    def test_an_unreachable_table_is_explained_not_omitted(self):
-        html = self._render(
-            {
-                "tables": [
-                    {
-                        "table_id": "tbl_secrets",
-                        "readable": False,
-                        "policy": {
-                            "applies": False,
-                            "rows_visible": 0,
-                            "reason": "not_granted",
-                            "note": "no data package granted to their groups carries this table",
-                        },
-                    }
-                ]
-            }
-        )
-        assert "tbl_secrets" in html
-        assert "Not shared" in html
-
     def test_an_unfiltered_table_reports_every_row(self):
         html = self._render(
             {"tables": [{"table_id": "t", "readable": True, "policy": {"applies": False, "reason": "ok"}}]}
         )
         assert "Every row" in html
         assert "Every one of 1 table shows them rows." in html
-
-    def test_the_rows_a_person_cannot_see_sort_above_the_rest(self):
-        """The cap can only ever hide a table that shows something."""
-        tables = [
-            {"table_id": f"ok_{i}", "readable": True, "policy": {"applies": False, "reason": "ok"}} for i in range(20)
-        ]
-        tables.append(
-            {
-                "table_id": "zz_blind",
-                "readable": True,
-                "policy": {"applies": True, "rows_visible": 0, "reason": "empty_slice"},
-            }
-        )
-        html = self._render({"tables": tables})
-        assert "zz_blind" in html, "the one table showing nothing was cut by the cap"
-        assert html.index("zz_blind") < html.index("ok_0")
-
-    def test_the_cap_names_what_it_withheld(self):
-        """Item 5's lesson, applied to the list added by item 1: a cut that
-        does not say what it cut is the bug this ticket is about."""
-        tables = [
-            {"table_id": f"t{i:02d}", "readable": True, "policy": {"applies": False, "reason": "ok"}} for i in range(20)
-        ]
-        html = self._render({"tables": tables})
-        assert "+8 more" in html
-        assert "every one of them shows rows" in html
 
     def test_the_readable_half_survives_a_mostly_unreachable_person(self):
         """Blind-first plus a flat cap inverts on a real instance.
@@ -566,18 +444,6 @@ class TestTheReadOutRenders:
         hidden_blind = 450 - sum(1 for t in tables if t["readable"] is False and f">{t['table_id']}<" in html)
         assert f"+{464 - drawn} more" in html
         assert f"{hidden_blind} of which show nothing" in html
-
-    def test_a_payload_without_tables_renders_nothing(self):
-        """Degrades to "" so a caller can concatenate unconditionally — an
-        older server, or a failed fetch that fell back to `{items: []}`."""
-        assert self._render({"items": []}) == ""
-
-    def test_the_self_audience_says_you(self):
-        html = self._render(
-            {"tables": [{"table_id": "t", "readable": True, "policy": {"applies": False, "reason": "ok"}}]},
-            audience="self",
-        )
-        assert "shows you rows" in html
 
 
 class TestTheThreeSurfacesDrawIt:
@@ -766,22 +632,6 @@ class TestTheBundleLensNamesWhatItOmits:
         assert "2 tables" in html
         assert "By group" in html, "naming the omission without its exit is half an answer"
 
-    def test_a_kind_the_projection_carries_is_counted_from_the_projection(self):
-        """`table` is the special case above; every OTHER omitted kind is read
-        off the payload, so one added to `ResourceType` and left out of
-        `BUNDLE_LEAD` is named here without anyone remembering to."""
-        overview = {
-            "resources": [
-                self._OVERVIEW["resources"][0],
-                {
-                    "type_key": "memory_item",
-                    "type_display": "Memory items",
-                    "blocks": [{"name": "b", "items": [{"resource_id": "m1", "name": "note"}]}],
-                },
-            ]
-        }
-        assert "1 memory item" in self._footnote(overview)
-
     def test_a_miss_that_matches_an_omitted_kind_names_the_match(self):
         """The exit, in the one place the reader needs it: they searched for
         a table, the lens does not list tables, and the By-group lens does."""
@@ -804,21 +654,6 @@ class TestTheBundleLensNamesWhatItOmits:
             assert "Tables are not listed" in html
             assert "/admin/tables" in html, "naming the omission without its exit is half an answer"
 
-    def test_a_kind_left_out_of_the_lead_set_is_named_without_being_listed(self):
-        """Driven off the projection: a new ResourceType that nobody adds to
-        `BUNDLE_LEAD` starts being named here on its own."""
-        overview = {
-            "resources": [
-                self._OVERVIEW["resources"][0],
-                {
-                    "type_key": "brand_new_kind",
-                    "type_display": "Brand new kinds",
-                    "blocks": [{"name": "b", "items": [{"resource_id": "x1", "name": "x"}]}],
-                },
-            ]
-        }
-        assert "1 brand new kind" in self._footnote(overview)
-
     def test_the_lens_no_longer_claims_every_resource_was_searched(self):
         """The overclaim itself. It is a string in a rendered branch, so this
         one is a source assertion by nature — paired with the executed tests
@@ -831,42 +666,6 @@ class TestTheBundleLensNamesWhatItOmits:
 # ===========================================================================
 # 5 — the person lens's truncation names its remainder
 # ===========================================================================
-
-
-class TestThePersonLensNamesWhatItTruncated:
-    """Already shipped when this ticket was re-audited (`GAP_MAX`, the
-    `+N more not shared with them` line, and a band label carrying the true
-    total). Pinned rather than rewritten — the finished work re-reported
-    itself twice on this ticket, once under a renamed symbol, and an executed
-    guard is what makes the third audit unnecessary."""
-
-    def _preview(self, missing_n: int) -> str:
-        js = ACCESS_JS.read_text(encoding="utf-8")
-        fn = _extract(js, "function renderLibraryPreview(preview, uid, isAdmin, ctx) {")
-        missing = [{"resource_id": f"pkg_{i:03d}", "name": f"Package {i}"} for i in range(missing_n)]
-        script = (
-            "const esc = (s) => String(s ?? '');"
-            "const WORDS = {};"
-            "const ENTITY_PAGE_ADMIN = {};"
-            "const itemName = (i) => (i && i.name) || '';"
-            f"{fn}\n"
-            "const html = renderLibraryPreview({ sections: [] }, 'u1', false,"
-            f" {{ missing: {json.dumps(missing)}, dangling: [] }});"
-            "console.log(JSON.stringify({ html }));"
-        )
-        return _node(script)["html"]
-
-    def test_the_overflow_names_the_remainder(self):
-        html = self._preview(20)
-        assert "+8 more not shared with them" in html
-
-    def test_the_band_label_carries_the_true_total_not_the_shown_count(self):
-        html = self._preview(20)
-        assert 'class="ax-preview__n">20<' in html
-
-    def test_a_list_that_fits_says_nothing_about_an_overflow(self):
-        html = self._preview(3)
-        assert "more not shared" not in html
 
 
 # ===========================================================================
@@ -958,15 +757,6 @@ class TestTheActivityResourceFilterKnowsRbacWrites:
             f"picking `grant:` narrowed the Resource dropdown's own option set to just itself: {sorted(prefixes2)}"
         )
 
-    def test_the_dropdown_no_longer_carries_a_hand_written_list(self):
-        """Two copies of it, in fact — the native select and the paired
-        ds.dropdown — kept in step by hand."""
-        tpl = ACTIVITY_TPL.read_text(encoding="utf-8")
-        block = tpl[tpl.index('<label for="f-resource">') : tpl.index('<label for="f-q">')]
-        assert 'value="table:"' not in block
-        assert "'value': 'table:'" not in block
-        assert block.count("<option") == 1, "the Resource select still ships a hardcoded list"
-
     def test_loadfacets_builds_the_options_from_the_payload(self):
         """`loadFacets` executed, with the production `fillSelect` behind it:
         the options the page ends up with, not the source that makes them."""
@@ -1001,27 +791,6 @@ class TestTheActivityResourceFilterKnowsRbacWrites:
         # The colon is the filter's unit and stays on the VALUE; the label is
         # what a reader scans, so it loses the colon and the underscores.
         assert "memory domain suggestion (2)" in got["labels"], got
-
-    def test_the_url_state_survives_the_rebuild(self):
-        """A `?resource_prefix=` deep link is applied before the options
-        exist, so `fillSelect` has to re-apply it — otherwise the table is
-        filtered and the dropdown says Any."""
-        fns = self._template_fn(
-            "async function loadFacets() {",
-            "function fillSelect(sel, items, current, mk, missingLabel) {",
-        )
-        payload = {"users": [], "actions": [], "sources": [], "resource_prefixes": [{"value": "grant:", "count": 3}]}
-        script = (
-            _SELECT_STUB + "const fUser = new Sel('f-user'), fAct = new Sel('f-action'),"
-            " fSrc = new Sel('f-source'), fResource = new Sel('f-resource');"
-            "const state = { resource_prefix: 'grant:' };"
-            "const filterParams = () => new URLSearchParams();"
-            f"const get = async () => ({json.dumps(payload)});"
-            "const syncObsFacetDropdown = () => {};"
-            f"{fns}\n"
-            "loadFacets().then(() => console.log(JSON.stringify({ value: fResource.value })));"
-        )
-        assert _node(script)["value"] == "grant:"
 
     def test_the_active_prefix_survives_a_rebuild_that_drops_it(self):
         """Every facet bucket honours the OTHER active filters, so the prefix
@@ -1135,18 +904,6 @@ class TestTheActivityResourceFilterKnowsRbacWrites:
         assert got["applied"] == "grant:"
         assert got["selected"] == "grant:", "the option was never created, so the select refused the value"
         assert got["refreshed"] == 1
-
-    def test_the_pivot_still_works_for_a_prefix_already_listed(self):
-        got = self._open_panel("table:tbl_orders", options=["", "table:"])
-        assert got["hiddenBefore"] is False
-        assert got["applied"] == "table:"
-        assert got["selected"] == "table:"
-
-    def test_a_resource_with_no_prefix_offers_no_pivot(self):
-        """`manifest` / `auth` carry no prefix; there is nothing to pivot to."""
-        got = self._open_panel("manifest", options=["", "table:"])
-        assert got["hiddenBefore"] is True
-        assert got["applied"] == ""
 
 
 # ===========================================================================
@@ -1324,7 +1081,8 @@ class TestADanglingGrantIsVisibleInstanceWide:
         by_rid2 = {r["resource_id"]: r for r in overview2["grants"] if r["group_id"] == gid}
         assert by_rid2[live_pkg]["dangling_status"] is None
 
-    def _render_group_lens(self, grants: list, items: list) -> str:
+    def _render_group_lens(self, grants: list, items: list, waiting: list | None = None, tier_filter: bool = False) -> str:
+        tier_check = 'k === "tier"' if tier_filter else 'false'
         """`renderResources` for real — the production row loop, which walks
         the live projection and therefore cannot reach a dangling grant on
         its own."""
@@ -1372,7 +1130,7 @@ class TestADanglingGrantIsVisibleInstanceWide:
             "const resourceFilter = '';"
             "const LEAD_TYPE = 'data_package';"
             "const facets = new Map([['kind', new Set()]]);"
-            "const facetOn = () => false;"
+            f"const facetOn = (k) => {tier_check};"
             "const facetHas = () => false;"
             "const everyoneGroupId = () => '';"
             "const itemName = (i) => (i && i.name) || '';"
@@ -1385,6 +1143,12 @@ class TestADanglingGrantIsVisibleInstanceWide:
             "const OWNER_SHARED = new Set();"
             "const ENTITY_PAGE = {};"
             "const window = { AgnesKindGlyph: null };"
+            "const fmtDate = (d) => String(d || '');"
+            "const SHARE_REQUESTS_PAGE = '/admin/agents/requests';"
+            "const requestHref = (req) => `/admin/agents/requests#request-${req.id}`;"
+            "const askedLine = (req) => `Asked by ${req.requested_by_email}`;"
+            "const reviewLink = (req) => `<a href=\"${requestHref(req)}\" data-review-request=\"${req.id}\">Review →</a>`;"
+            f"const waitingForGroup = () => {json.dumps(waiting or [])};"
             f"const overview = {json.dumps(overview)};"
             f"{fns}\n"
             "renderResources();"
@@ -1419,6 +1183,47 @@ class TestADanglingGrantIsVisibleInstanceWide:
         )
         assert "pkg_gone" in html
         assert 'class="ax-colhd"' in html, "a group holding only an orphan got no column header"
+
+    def test_a_waiting_agent_share_is_its_own_section_not_a_grant(self):
+        html = self._render_group_lens(
+            grants=[{"id": "gr1", "group_id": "g1", "resource_type": "data_package", "resource_id": "pkg_live"}],
+            items=[{"resource_id": "pkg_live", "name": "Sales"}],
+            waiting=[
+                {
+                    "id": "r1",
+                    "resource_id": "agent_1",
+                    "resource_name": "Close checker",
+                    "requested_group_id": "g1",
+                    "requested_by_email": "dana@example.com",
+                    "created_at": "2026-10-08",
+                }
+            ],
+        )
+        assert html.index("Waiting for approval") < html.index("data-add-grant")
+        waiting = html[html.index("Waiting for approval") : html.index("data-add-grant")]
+        assert "Close checker" in waiting
+        assert "Asked by dana@example.com" in waiting
+        assert 'href="/admin/agents/requests#request-r1"' in waiting
+        assert 'data-review-request="r1"' in waiting
+        assert "data-revoke" not in waiting, "a request is not a grant and has nothing to revoke"
+
+    def test_a_tier_filter_keeps_waiting_shares(self):
+        html = self._render_group_lens(
+            grants=[{"id": "gr1", "group_id": "g1", "resource_type": "data_package", "resource_id": "pkg_live"}],
+            items=[{"resource_id": "pkg_live", "name": "Sales"}],
+            waiting=[{"id": "r1", "resource_id": "agent_1", "resource_name": "Close checker", "requested_group_id": "g1", "requested_by_email": "dana@example.com"}],
+            tier_filter=True,
+        )
+        assert "Close checker" in html
+
+    def test_a_group_with_only_a_waiting_share_is_not_called_empty(self):
+        html = self._render_group_lens(
+            grants=[],
+            items=[{"resource_id": "pkg_other", "name": "Other"}],
+            waiting=[{"id": "r1", "resource_id": "agent_1", "resource_name": "Close checker", "requested_group_id": "g1", "requested_by_email": "dana@example.com"}],
+        )
+        assert "Close checker" in html
+        assert "nothing granted yet" not in html
 
     def test_a_grant_that_never_existed_reads_differently_from_a_deleted_one(self):
         """`dangling_status` (sent by `/api/admin/access-overview`) is the

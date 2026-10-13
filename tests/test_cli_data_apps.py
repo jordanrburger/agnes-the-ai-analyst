@@ -1,11 +1,3 @@
-"""CLI tests for `agnes app ...` (hosted data apps, Task 10).
-
-Follows the `tests/test_glossary_cli.py` idiom: patch the module-level
-`api_get`/`api_post`/`api_delete` names inside `cli.commands.data_apps`
-(Typer captured them at import time) with a MagicMock response, then invoke
-through `typer.testing.CliRunner`.
-"""
-
 from __future__ import annotations
 
 from unittest.mock import MagicMock, patch

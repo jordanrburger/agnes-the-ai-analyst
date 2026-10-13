@@ -31,8 +31,8 @@ def collection_env(seeded_app, tmp_path):
         corpus_id, "cf_abcdef12", str(csv_path), "csv", filename="sales.csv", registered_by="analyst1"
     )
     row = table_registry_repo().get(table_id)
-    assert row["name"] == "sales"
-    assert table_id != "sales"
+    assert row["name"] == table_id
+    assert "sales" in row["description"]
 
     users_repo().create(id="u_granted", email="granted@example.com", name="Granted")
     users_repo().create(id="u_other", email="other@example.com", name="Other")
@@ -49,11 +49,6 @@ def collection_env(seeded_app, tmp_path):
         "granted_token": create_access_token("u_granted", "granted@example.com"),
         "other_token": create_access_token("u_other", "other@example.com"),
     }
-
-
-def test_view_name_is_the_registry_id_for_a_collection_row():
-    row = {"id": "collection_c_sales_abc", "name": "sales", "source_type": "collection"}
-    assert view_name_for_registry_row(row) == "collection_c_sales_abc"
 
 
 def test_view_name_is_the_registry_name_for_every_other_row():
@@ -120,9 +115,7 @@ def _attach_policy(env, policy_sql: str):
 @pytest.mark.parametrize("by", ["name", "view"])
 def test_policy_on_collection_table_applies_on_query(collection_env, monkeypatch, by):
     monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
-    policy = (
-        POLICY_BY_NAME if by == "name" else POLICY_BY_NAME.replace("FROM sales", f"FROM {collection_env['table_id']}")
-    )
+    policy = POLICY_BY_NAME.replace("FROM sales", f"FROM {collection_env['table_id']}")
     _attach_policy(collection_env, policy)
     r = _query(collection_env["client"], collection_env["granted_token"], f"SELECT * FROM {collection_env['table_id']}")
     assert r.status_code == 200, r.text
@@ -136,9 +129,7 @@ def test_effective_schema_of_collection_table_hides_policy_excluded_column(colle
     from src.access_policy import effective_schema
 
     monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
-    policy = (
-        POLICY_BY_NAME if by == "name" else POLICY_BY_NAME.replace("FROM sales", f"FROM {collection_env['table_id']}")
-    )
+    policy = POLICY_BY_NAME.replace("FROM sales", f"FROM {collection_env['table_id']}")
     _attach_policy(collection_env, policy)
     columns = effective_schema(collection_env["table_id"], {"id": "u_granted", "email": "granted@example.com"})
     by_name = {c["name"]: c for c in columns}
@@ -148,7 +139,7 @@ def test_effective_schema_of_collection_table_hides_policy_excluded_column(colle
 
 def test_policy_on_collection_table_applies_on_v2_schema(collection_env, monkeypatch):
     monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
-    _attach_policy(collection_env, POLICY_BY_NAME)
+    _attach_policy(collection_env, POLICY_BY_NAME.replace("FROM sales", f"FROM {collection_env['table_id']}"))
     r = collection_env["client"].get(
         f"/api/v2/schema/{collection_env['table_id']}", headers=_auth(collection_env["granted_token"])
     )
@@ -158,9 +149,7 @@ def test_policy_on_collection_table_applies_on_v2_schema(collection_env, monkeyp
 @pytest.mark.parametrize("by", ["name", "view"])
 def test_policy_on_collection_table_applies_on_v2_scan(collection_env, monkeypatch, by):
     monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "true")
-    policy = (
-        POLICY_BY_NAME if by == "name" else POLICY_BY_NAME.replace("FROM sales", f"FROM {collection_env['table_id']}")
-    )
+    policy = POLICY_BY_NAME.replace("FROM sales", f"FROM {collection_env['table_id']}")
     _attach_policy(collection_env, policy)
     r = collection_env["client"].post(
         "/api/v2/scan",
@@ -206,7 +195,7 @@ def test_semantic_binder_resolves_a_collection_table_to_its_view_name(collection
 
 
 def _policy_body(env, by: str) -> str:
-    target = "sales" if by == "name" else env["table_id"]
+    target = env["table_id"]
     return f"SELECT * EXCLUDE (secret) FROM {target} WHERE list_contains($user_groups, unit)"
 
 

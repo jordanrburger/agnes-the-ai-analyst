@@ -8,6 +8,7 @@ Mirrors ``src/repositories/usage.py``. ``INSERT OR IGNORE`` becomes
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
@@ -18,9 +19,12 @@ from sqlalchemy.engine import Engine
 
 from services.session_processors.usage_lib import (
     _MARKETPLACE_30D_TRACKER,
+    _MARKETPLACE_ATTRIBUTION_TRACKER,
+    MARKETPLACE_ATTRIBUTION_VERSION,
     WINDOW_30D_REFRESH_SECONDS,
     _aggregate_events,
 )
+from src.marketplace_item_index import BareNameIndex, load_bare_name_index
 from src.repositories.usage import (
     _configured_bq_data_project,
     _merge_frequency,
@@ -28,6 +32,8 @@ from src.repositories.usage import (
     _registry_identity_keys,
     _slow_actions_from_raw,
 )
+
+logger = logging.getLogger(__name__)
 
 _EVENT_COLS = [
     "id",
@@ -973,7 +979,7 @@ class UsagePgRepository:
                 sa.text(
                     f"""SELECT {",".join(_SESSION_COLS)}, ({_CALLS_SUM}) AS tool_calls_total
                        FROM usage_session_summary WHERE {where_sql}
-                       ORDER BY {col} {direction}
+                       ORDER BY {col} {direction} NULLS LAST, session_file
                        LIMIT :lim OFFSET :off"""
                 ),
                 params,
@@ -1986,6 +1992,10 @@ class UsagePgRepository:
             _insert_events(conn, rows, processor_version)
         return len(rows)
 
+    def replace_session_events(self, session_file: str, rows: list[dict], *, processor_version: int) -> int:
+        with self._engine.begin() as conn:
+            return self.replace_events_in(conn, session_file, rows, processor_version=processor_version)
+
     def replace_events_in(
         self, conn: sa.Connection, session_file: str, rows: list[dict], *, processor_version: int
     ) -> int:
@@ -2264,6 +2274,53 @@ class UsagePgRepository:
         flea_plugins = {synthetic for synthetic, ent_type in flea_entities.items() if ent_type == "plugin"}
         return curated_plugins, flea_entities, flea_plugins
 
+    def _bare_name_index(self) -> BareNameIndex | None:
+        try:
+            with self._engine.connect() as conn:
+                curated = [
+                    (r[0], r[1], r[2])
+                    for r in conn.execute(
+                        sa.text("SELECT marketplace_id, name, raw FROM marketplace_plugins")
+                    ).fetchall()
+                ]
+                flea = [
+                    (r[0], r[1], r[2])
+                    for r in conn.execute(
+                        sa.text(
+                            "SELECT id, synthetic_name, type FROM store_entities WHERE visibility_status='approved'"
+                        )
+                    ).fetchall()
+                ]
+        except Exception:
+            logger.warning("usage rollup: marketplace registry unreadable, bare names stay unattributed", exc_info=True)
+            return None
+        return load_bare_name_index(curated, flea)
+
+    def _attribution_upgrade_due(self, conn) -> bool:
+        row = conn.execute(
+            sa.text(
+                "SELECT items_extracted FROM session_processor_state "
+                "WHERE processor_name = :p AND session_file = '__rollup__'"
+            ),
+            {"p": _MARKETPLACE_ATTRIBUTION_TRACKER},
+        ).fetchone()
+        return row is None or row[0] is None or row[0] < MARKETPLACE_ATTRIBUTION_VERSION
+
+    def _mark_attribution_upgraded(self, conn) -> None:
+        conn.execute(
+            sa.text(
+                """
+                INSERT INTO session_processor_state
+                    (processor_name, session_file, username, processed_at, items_extracted)
+                VALUES (:p, '__rollup__', 'system', :now, :v)
+                ON CONFLICT (processor_name, session_file) DO UPDATE SET
+                    processed_at = EXCLUDED.processed_at,
+                    items_extracted = EXCLUDED.items_extracted
+                """
+            ),
+            {"p": _MARKETPLACE_ATTRIBUTION_TRACKER, "now": datetime.now(UTC), "v": MARKETPLACE_ATTRIBUTION_VERSION},
+        )
+
     def _last_30d_due(self, conn) -> bool:
         row = conn.execute(
             sa.text(
@@ -2298,7 +2355,14 @@ class UsagePgRepository:
         )
 
     def _rebuild_window(
-        self, conn, period_label: str, cutoff_day, curated_plugins: set, flea_entities: dict, flea_plugins: set
+        self,
+        conn,
+        period_label: str,
+        cutoff_day,
+        curated_plugins: set,
+        flea_entities: dict,
+        flea_plugins: set,
+        bare_index: BareNameIndex | None = None,
     ) -> None:
         events = conn.execute(
             sa.text(
@@ -2317,7 +2381,9 @@ class UsagePgRepository:
             ),
             {"cutoff": cutoff_day},
         ).fetchall()
-        buckets = _aggregate_events(events, curated_plugins, flea_entities, flea_plugins, group_by_day=False)
+        buckets = _aggregate_events(
+            events, curated_plugins, flea_entities, flea_plugins, group_by_day=False, bare_index=bare_index
+        )
         conn.execute(
             sa.text("DELETE FROM usage_marketplace_item_window WHERE period_label = :pl"),
             {"pl": period_label},
@@ -2345,7 +2411,9 @@ class UsagePgRepository:
                 ],
             )
 
-    def rebuild_rollups(self, *, since_day: date | None = None, force_30d: bool = False) -> None:
+    def rebuild_rollups(
+        self, *, since_day: date | None = None, force_30d: bool = False, upgrade_attribution: bool = False
+    ) -> None:
         """PG mirror of UsageRepository.rebuild_rollups — identical semantics,
         one transaction via ``engine.begin()``.
 
@@ -2354,7 +2422,17 @@ class UsagePgRepository:
         1.5.4-only PRIMARY KEY index assertion bug, not a general SQL
         anti-pattern. Postgres has no equivalent issue with this pattern.
         """
+        bare_index = self._bare_name_index()
         with self._engine.begin() as conn:
+            stamp_attribution = (
+                upgrade_attribution
+                and bare_index is not None
+                and bare_index.complete
+                and self._attribution_upgrade_due(conn)
+            )
+            if stamp_attribution:
+                since_day = None
+                force_30d = True
             if since_day is None:
                 row = conn.execute(
                     sa.text("SELECT MIN(CAST((occurred_at AT TIME ZONE 'UTC') AS DATE)) FROM usage_events")
@@ -2407,7 +2485,7 @@ class UsagePgRepository:
                 {"since": since_day},
             ).fetchall()
             daily_buckets = _aggregate_events(
-                daily_events, curated_plugins, flea_entities, flea_plugins, group_by_day=True
+                daily_events, curated_plugins, flea_entities, flea_plugins, group_by_day=True, bare_index=bare_index
             )
             conn.execute(sa.text("DELETE FROM usage_marketplace_item_daily WHERE day >= :since"), {"since": since_day})
             if daily_buckets:
@@ -2436,13 +2514,18 @@ class UsagePgRepository:
 
             # ---- usage_marketplace_item_window period_label='last_7d' (full) ----
             cutoff_7d = (datetime.now(UTC) - timedelta(days=7)).date()
-            self._rebuild_window(conn, "last_7d", cutoff_7d, curated_plugins, flea_entities, flea_plugins)
+            self._rebuild_window(conn, "last_7d", cutoff_7d, curated_plugins, flea_entities, flea_plugins, bare_index)
 
             # ---- usage_marketplace_item_window period_label='last_30d' (hourly) ----
             if do_30d:
                 cutoff_30d = (datetime.now(UTC) - timedelta(days=30)).date()
-                self._rebuild_window(conn, "last_30d", cutoff_30d, curated_plugins, flea_entities, flea_plugins)
+                self._rebuild_window(
+                    conn, "last_30d", cutoff_30d, curated_plugins, flea_entities, flea_plugins, bare_index
+                )
                 self._mark_last_30d_refreshed(conn)
+
+            if stamp_attribution:
+                self._mark_attribution_upgraded(conn)
 
 
 def _decode_props(raw) -> dict:

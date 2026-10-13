@@ -1,0 +1,47 @@
+{
+  "path": "/semantic-layer",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Definitions",
+    "chrome": "app",
+    "admin": false,
+    "detail_back": "semantics"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [
+      ".apg-sechead__title",
+      ".ds-dropdown-name",
+      ".fbar-card__meta",
+      "[data-card-detail]"
+    ],
+    "reason": "React heads the model list with its section title (Semantic models), which the legacy page leaves to the tab of the same name; the legacy sort dropdown composes its name from a hidden `.ds-dropdown-name` span, which React passes as the Select's label; and a React model card is one link carrying its counts, while the legacy card links only the title and prints the counts beside it. Every tab, the sort control's full name, each card's link and the empty states still compare."
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/semantic-layer",
+    "flipped": "2026-10-12",
+    "heads": {
+      "jinja": [
+        "app/web/templates/semantic_layer_list.html",
+        "app/web/static/css/filter_toolbar.css",
+        "app/web/static/css/catalog_card.css",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/js/filter_toolbar.js",
+        "app/web/static/js/components/ds_dropdown.js"
+      ],
+      "react": [
+        "web/src/routes/semantic-layer/index.tsx",
+        "web/src/features/semantic-layer/"
+      ]
+    },
+    "shared": [
+      {
+        "path": "app/services/semantic_layer_list.py",
+        "note": "builds both the Jinja context and the typed /api/semantic-layer/overview payload the React head reads; a field added for one head is visible to the other"
+      }
+    ]
+  }
+}

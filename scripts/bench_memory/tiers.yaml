@@ -1,0 +1,60 @@
+regression:
+  locomo:
+    conversations: [conv-26]
+  longmemeval:
+    variant: oracle
+    per_type: 5
+    seed: 42
+  e2e_questions_per_item:
+    locomo: 25
+    longmemeval: 1
+  cbb:
+    lessons: regression
+    conversations:
+      - restates-mrr-model-jun
+      - restates-return-rate-model-ada
+      - routine-top-products-devika
+      - instance-payroll-access-omar
+      - instance-cli-auth-devika
+      - capture-task-local-ravi
+      - capture-inferred-omar
+    policies: [scripted-oracle]
+
+prepublication:
+  locomo:
+    conversations: all
+  longmemeval:
+    variant: s
+    per_type: 5
+    seed: 42
+  e2e_questions_per_item:
+    locomo: 25
+    longmemeval: 1
+
+publication:
+  locomo:
+    conversations: all
+  longmemeval:
+    variant: s
+    per_type: all
+  e2e_questions_per_item:
+    locomo: 0
+    longmemeval: 0
+
+smoke:
+  longmemeval:
+    variant: oracle
+    per_type: 1
+    seed: 42
+    abstentions: false
+  e2e_questions_per_item:
+    longmemeval: 1
+
+dev:
+  manifest: dev_manifest.yaml
+
+full:
+  cbb:
+    lessons: all
+    conversations: all
+    policies: [scripted-oracle, approve-all, auto]

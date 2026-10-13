@@ -89,7 +89,7 @@ body.ag-building .idx > footer { display: none; }
    six of them stacked read as a form from 2012; a lighter rule with the card
    lifted a millimetre off the surface says "card" without outlining it. */
 .ag-sec { background: var(--ds-surface); border: 1px solid var(--ds-border-light);
-  border-radius: 14px; margin-bottom: 14px; overflow: hidden;
+  border-radius: var(--ds-radius-card); margin-bottom: 14px; overflow: hidden;
   box-shadow: var(--ds-shadow-sm); }
 /* …but `overflow: hidden` clips an absolutely-positioned child as readily as
    it clips a corner, and the Category dropdown opens inside this card: it was
@@ -160,6 +160,9 @@ body.ag-building .idx > footer { display: none; }
 .ag-row-name { font-size: 14px; font-weight: 600; color: var(--ds-text-primary); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ag-row-desc { font-size: 12.5px; color: var(--ds-text-secondary); margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ag-row-meta { font-size: 12px; color: var(--ds-text-muted); margin-left: 4px; }
+.ag-row-desc--warn { color: var(--ds-accent-danger-ink); }
+.ag-withheld { margin: 2px 0 0; padding-left: 18px; display: block; -webkit-line-clamp: unset; overflow: visible; }
+.ag-row-meta--warn { color: var(--ds-accent-danger-ink); font-weight: 600; }
 .ag-kind { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; border-radius: var(--ds-radius-pill); padding: 1px 8px; }
 .ag-kind--data { background: var(--ds-kind-data-soft); color: var(--ds-kind-data); }
 .ag-kind--memory { background: var(--ds-kind-memory-soft); color: var(--ds-kind-memory); }
@@ -230,7 +233,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-pick-head > div { flex: 1; min-width: 0; }
 .ag-pick-head p.sub { margin: 4px 0 0; }
 .ag-pick-x { flex-shrink: 0; border: none; background: none; font: inherit; font-size: 15px; color: var(--ds-text-muted); cursor: pointer; padding: 2px 6px; border-radius: 6px; }
-.ag-pick-x:hover, .ag-pick-x:focus-visible { color: var(--ds-text-primary); background: var(--ds-surface-sunken); }
+.ag-pick-x:hover, .ag-pick-x:focus-visible { color: var(--ds-text-primary); background: var(--ds-state-hover); }
 /* The Filter button, its faceted menu and the applied-filter chips are the
    Library's own components (filter_toolbar.css) driven by the Library's own
    engine; this only seats them in the modal. The button is a flex item of the
@@ -260,7 +263,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-pick-rows .ag-row { cursor: pointer; border-radius: 10px; padding-left: 10px; padding-right: 10px;
   margin-left: -10px; margin-right: -10px; width: calc(100% + 20px);
   transition: background var(--ds-motion-fast) var(--ds-ease-standard); }
-.ag-pick-rows .ag-row:hover { background: var(--ds-surface-dim); }
+.ag-pick-rows .ag-row:hover { background: var(--ds-state-hover); }
 .ag-kind--unknown { color: var(--ds-text-muted); background: var(--ds-surface-sunken); }
 /* Standing guidance attached to a field — an aside, not an alert.
    As a filled box it was a THIRD grey: a sunken slab on a white section card
@@ -530,7 +533,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 }
 .ag-chips .ag-chip:hover {
   border-color: var(--ds-primary);
-  background: color-mix(in srgb, var(--ds-primary) 6%, var(--ds-surface));
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 .ag-chips .ag-chip:focus-visible {
@@ -600,7 +603,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
   transition: background var(--ds-motion-fast) var(--ds-ease-standard),
               color var(--ds-motion-fast) var(--ds-ease-standard); }
 .ag-attach svg { width: 17px; height: 17px; display: block; }
-.ag-attach:hover { background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
+.ag-attach:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
 .ag-attach:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 .ag-attach[disabled] { opacity: 0.4; cursor: default; }
 .ag-attach[disabled]:hover { background: none; color: var(--ds-text-muted); }
@@ -623,7 +626,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-attached-rm { flex-shrink: 0; width: 24px; height: 24px; border: none; background: none;
   border-radius: var(--ds-radius-pill); color: var(--ds-text-muted); font-size: 17px; line-height: 1;
   cursor: pointer; display: grid; place-items: center; }
-.ag-attached-rm:hover { background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
+.ag-attached-rm:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
 .ag-attached-rm:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 
 /* The chat pane while a file is over it. Mirrors `#sk-drop.is-dragover` on
@@ -716,7 +719,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-offer-x { flex-shrink: 0; width: 24px; height: 24px; border: none; background: none;
   border-radius: var(--ds-radius-pill); color: var(--ds-text-muted); font-size: 17px; line-height: 1;
   cursor: pointer; display: grid; place-items: center; }
-.ag-offer-x:hover { background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
+.ag-offer-x:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
 .ag-offer-x:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 
 /* The page's own account of a turn, under the message it belongs to. Muted
@@ -1034,7 +1037,15 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
 .ag-q-other { flex: 1 1 160px; min-width: 120px; font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--ds-border); background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
 .ag-q-other:focus { outline: none; border-color: var(--ds-primary); }
 .ag-q-acts { display: flex; gap: 8px; margin-top: 12px; }
+.ag-appr-question { font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--ds-text-primary); margin-bottom: 6px; }
+.ag-appr .cc-btn--danger { background: var(--ds-accent-danger-ink); border-color: var(--ds-accent-danger-ink); color: var(--ds-text-inverse); }
+.ag-appr .cc-btn--danger:hover { background: color-mix(in srgb, var(--ds-accent-danger-ink) 88%, black); border-color: color-mix(in srgb, var(--ds-accent-danger-ink) 88%, black); }
 .ag-appr-cmd { font-family: var(--ds-font-mono); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--ds-surface-sunken); color: var(--ds-text-secondary); max-height: 160px; overflow: auto; }
+/* An artifact tool's readable card (TEAG-374): the shared body
+   (approval_preview.css) under the head, the raw command one click away. */
+.ag-appr-details { margin-top: 8px; font-size: 12px; color: var(--ds-text-muted); }
+.ag-appr-details summary { cursor: pointer; }
+.ag-appr-details .ag-appr-cmd { margin-top: 6px; }
 
 /* "Allow the tool it needed": the tool the run was refused, marked in the
    approvals list, and the one line above the list saying why it is marked. */

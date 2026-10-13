@@ -1986,9 +1986,10 @@ def _ontology_models() -> List[Dict[str, Any]]:
     §11: "No customer vocabulary ever enters Agnes code").
     """
     from src.repositories import semantic_model_repo
+    from src.semantic.effective import effective_rows
 
     out: List[Dict[str, Any]] = []
-    for row in semantic_model_repo().list_all():
+    for row in effective_rows(semantic_model_repo().list_all()):
         document = row.get("document_json")
         if isinstance(document, str):
             try:

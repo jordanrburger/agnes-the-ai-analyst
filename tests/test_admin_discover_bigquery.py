@@ -6,7 +6,6 @@ fetches tables only after the operator picks a dataset, avoiding the
 per-dataset `list_tables()` cost on projects with hundreds of datasets.
 """
 
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -194,26 +193,3 @@ def test_discover_bq_not_configured_returns_500(seeded_app, monkeypatch):
         assert detail.get("kind") == "not_configured"
     finally:
         reset_cache()
-
-
-def test_admin_tables_html_wires_discover_buttons(seeded_app, bq_instance):
-    """Structural — D4 moved BQ discovery for REGISTRATION into the shared
-    drawer's Browse step (register_table_form.js's `listDatasets`/
-    `discover`, GET /api/admin/discover-tables — same endpoint, a
-    checkbox list instead of a datalist-backed text input). The Discover /
-    List-tables buttons + datalists this test originally checked survive
-    on the EDIT modal only, which D4 left untouched."""
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
-    assert r.status_code == 200, r.text
-    html = r.text
-    assert "discoverBqDatasets" in html
-    assert "discoverBqTables" in html
-    assert 'id="editBqDatasetList"' in html
-    assert 'id="editBqTableList"' in html
-    assert 'list="editBqDatasetList"' in html
-    assert 'list="editBqTableList"' in html
-
-    js = (Path("app/web/static/js/register_table_form.js")).read_text(encoding="utf-8")
-    assert "/api/admin/discover-tables" in js

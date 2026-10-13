@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import duckdb
+
+from src.repositories.agents_pg import scope_without_caller
+
+_DEFAULT_SEED_LOCK = threading.Lock()
 
 _UPDATABLE = frozenset(
     {
@@ -217,7 +222,7 @@ class AgentsRepository:
 
         Used by the ``/admin/access`` AGENT grant projection (see
         ``app/resource_types.py``) so an admin can see and correct agent
-        grants that owners usually write through the Library's Share action.
+        grants.
         """
         sql = "SELECT * FROM agents WHERE deleted_at IS NULL ORDER BY name"
         params: List[Any] = []
@@ -347,6 +352,10 @@ class AgentsRepository:
         was always meant to be ``'ready'``, and touching the timestamp would
         reshuffle a recency-ordered list for an edit the owner never made.
         """
+        with _DEFAULT_SEED_LOCK:
+            return self._get_or_create_default_unlocked(owner_user_id)
+
+    def _get_or_create_default_unlocked(self, owner_user_id: str) -> Dict[str, Any]:
         row = self.conn.execute(
             "SELECT * FROM agents WHERE owner_user_id = ? AND is_default AND deleted_at IS NULL",
             [owner_user_id],
@@ -473,6 +482,34 @@ class AgentsRepository:
             [session_id],
         ).fetchall()
         return self._rows_to_dicts(rows)
+
+    def scrub_scope_snapshot_caller(self, user_id: str) -> int:
+        if not user_id:
+            return 0
+        rows = self.conn.execute(
+            "SELECT id, effective_scope FROM agent_scope_snapshots WHERE strpos(effective_scope, ?) > 0",
+            [user_id],
+        ).fetchall()
+        scrubbed = [(row[0], scope_without_caller(row[1], user_id)) for row in rows]
+        scrubbed = [(id_, scope) for id_, scope in scrubbed if scope is not None]
+        for id_, scope in scrubbed:
+            self.conn.execute("UPDATE agent_scope_snapshots SET effective_scope = ? WHERE id = ?", [scope, id_])
+        return len(scrubbed)
+
+    def scrub_scope_snapshot_sessions(self, session_ids: List[str]) -> int:
+        wanted = [s for s in dict.fromkeys(session_ids) if s]
+        if not wanted:
+            return 0
+        placeholders = ", ".join("?" for _ in wanted)
+        rows = self.conn.execute(
+            f"SELECT id, effective_scope FROM agent_scope_snapshots WHERE session_id IN ({placeholders})",
+            wanted,
+        ).fetchall()
+        scrubbed = [(row[0], scope_without_caller(row[1])) for row in rows]
+        scrubbed = [(id_, scope) for id_, scope in scrubbed if scope is not None]
+        for id_, scope in scrubbed:
+            self.conn.execute("UPDATE agent_scope_snapshots SET effective_scope = ? WHERE id = ?", [scope, id_])
+        return len(scrubbed)
 
     def prune_scope_snapshots_older_than(self, days: int) -> int:
         """Delete ``agent_scope_snapshots`` rows older than ``days``, by

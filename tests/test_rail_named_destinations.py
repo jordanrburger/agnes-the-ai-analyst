@@ -548,19 +548,6 @@ class TestFlatRailLayout:
         assert rail.count('class="rail-divider"') == 1
         assert rail.index('id="nav-artefacts"') < rail.index('class="rail-divider"') < rail.index('id="nav-activity"')
 
-    @pytest.mark.usefixtures("_named_on")
-    def test_on_divider_and_bottom_pinning_are_styled(self):
-        from pathlib import Path
-
-        css = Path("app/web/static/css/rail.css").read_text()
-        flat_bottom = css.split(".rail.rail-flat .rail-nav-browse {", 1)[1].split("}", 1)[0]
-        assert "border-top: 1px solid var(--ds-border)" in flat_bottom
-        # Admin follows Activity center as a row of the same group: no divider
-        # of its own, no bottom pinning (the foot keeps that).
-        flat_admin = css.split(".rail.rail-flat .rail-admin {", 1)[1].split("}", 1)[0]
-        assert "border-top: 0" in flat_admin
-        assert "margin-top: auto" not in flat_admin
-
     def test_off_keeps_the_list_and_the_folding_chats_row(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
         _enable_chat(seeded_app, monkeypatch)
@@ -591,18 +578,6 @@ class TestFlatRailWithoutChat:
         assert 'id="nav-agents"' not in text
         assert text.index('id="rail-search-trigger"') < text.index('class="rail-nav rail-nav-browse"')
         assert "data-first-zone" not in text
-
-    def test_recipes_anchor_exists_for_the_section_redirect(self):
-        # `/library?section=recipe` → `/data-packages#recipes`; the fragment needs a target.
-        lib = Path("app/web/templates/library.html").read_text(encoding="utf-8")
-        assert "{% if sec.key == 'recipe' %} id=\"recipes\"{% else %}" in lib
-
-    def test_data_packages_empty_state_speaks_to_the_admin(self):
-        from app.web.browse_destinations import DATA_PACKAGES
-
-        assert DATA_PACKAGES.empty_body_admin.startswith("You are the admin here")
-        assert DATA_PACKAGES.empty_actions[0]["href"] == "/admin/data-sources"
-        assert DATA_PACKAGES.empty_actions[0]["admin_only"] is True
 
 
 class TestTourSwitchStamp:
@@ -636,7 +611,7 @@ class TestAuditFollowUps:
         text = _get(seeded_app, "/memory").text
         assert "You are the admin here" in text
         assert "Ask on your team channel" not in text
-        assert ">Create memory</a>" in text
+        assert ">Open corporate memory</a>" in text
 
     def test_library_add_menu_has_no_empty_heading(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_DATA_APPS_ENABLED", raising=False)

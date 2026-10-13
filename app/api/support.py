@@ -422,12 +422,16 @@ def _change(raw: Any) -> dict[str, Any]:
     comments = raw.get("comments", [])
     if not isinstance(comments, list):
         raise _Invalid("comments must be a list")
+    replies_closed = raw.get("replies_closed", False)
+    if not isinstance(replies_closed, bool):
+        raise _Invalid("replies_closed must be a boolean")
     return {
         "issue_id": _text(raw.get("issue_id"), "issue_id", max_length=_MAX_ID),
         "external_key": _canonical_key(_text(raw.get("issue_key"), "issue_key", required=False, max_length=_MAX_ID)),
         "status": status,
         "external_category": _text(raw.get("category"), "category", required=False, max_length=_MAX_NAME),
         "external_updated_at": _timestamp(raw.get("updated_at"), "updated_at"),
+        "external_replies_closed": replies_closed,
         "comments": [_comment(c) for c in comments],
         "removed_attachments": _removed_attachments(raw.get("removed_attachments")),
     }
@@ -494,6 +498,7 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
 
     repo = issue_reports_repo()
     applied = stale = unknown = conflicts = comments_added = attachments_added = attachments_removed = 0
+    support_replies: dict[str, str] = {}
     for change in changes:
         try:
             result = repo.apply_external_change(**change)
@@ -528,6 +533,8 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             applied += 1
             comments_added += result["comments_added"]
             attachments_added += result["attachments_added"]
+            if result["last_new_support_comment_id"]:
+                support_replies[change["issue_id"]] = result["last_new_support_comment_id"]
         elif result["reason"] == "unknown_issue":
             unknown += 1
         else:
@@ -554,6 +561,11 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             "attachments_removed": attachments_removed,
         },
     )
+
+    if support_replies:
+        from app.services.issue_reply_notify import notify_support_replies
+
+        background.add_task(notify_support_replies, support_replies)
 
     if attachments_added:
         # **After the response, never inside it.** The push is 200 once the

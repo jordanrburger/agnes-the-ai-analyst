@@ -69,11 +69,23 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
         "usage_telemetry",
         "chat",
         "download_mode",
+        "external_access",
         "object_store",
         "limits",
+        "reports",
     }
+    assert fields["external_access"]["kind"] == "select"
+    assert fields["external_access"]["options"] == ["allow", "deny"]
+    assert fields["external_access"]["default"] == "allow"
+    assert fields["external_access"]["env_locked"] is False
     assert set(fields["object_store"]["fields"]) == {"endpoint_url", "region"}
-    assert set(fields["limits"]["fields"]) == {"form_response_max_bytes"}
+    assert set(fields["limits"]["fields"]) == {
+        "form_response_max_bytes",
+        "max_filtered_runs_per_hour",
+        "max_filtered_runs_per_identity_per_hour",
+        "max_filtered_cache_bytes_per_artifact",
+        "viewer_results_per_query",
+    }
     assert set(fields["chat"]["fields"]) == {"enabled", "selection_images"}
     assert fields["chat"]["fields"]["enabled"]["default"] is False
     assert fields["chat"]["fields"]["selection_images"]["kind"] == "int"
@@ -145,17 +157,47 @@ def test_saving_usage_telemetry_resumes_a_paused_flush(seeded_app, monkeypatch):
 @pytest.mark.parametrize(
     "patch",
     [
-        {"usage_telemetry": {"enabled": "yes"}},
-        {"usage_telemetry": {"endpoint": "http://collector.example.com/v1/logs"}},
-        {"usage_telemetry": {"endpoint": 42}},
-        {"usage_telemetry": {"scope": "everything"}},
-        {"usage_telemetry": {"include_identity": "on"}},
-        {"usage_telemetry": {"events": "no"}},
-        {"usage_telemetry": {"unknown_key": 1}},
-        {"usage_telemetry": None},
+        pytest.param({"usage_telemetry": {"enabled": "yes"}}, id="usage_telemetry-0"),
+        pytest.param({"usage_telemetry": {"endpoint": "http://collector.example.com/v1/logs"}}, id="usage_telemetry-1"),
+        pytest.param({"usage_telemetry": {"endpoint": 42}}, id="usage_telemetry-2"),
+        pytest.param({"usage_telemetry": {"scope": "everything"}}, id="usage_telemetry-3"),
+        pytest.param({"usage_telemetry": {"include_identity": "on"}}, id="usage_telemetry-4"),
+        pytest.param({"usage_telemetry": {"events": "no"}}, id="usage_telemetry-5"),
+        pytest.param({"usage_telemetry": {"unknown_key": 1}}, id="usage_telemetry-6"),
+        pytest.param({"usage_telemetry": None}, id="usage_telemetry-7"),
+        pytest.param({"status_bars": {"expiry_warning_days": -1}}, id="status_bars-0"),
+        pytest.param({"status_bars": {"expiry_warning_days": "seven"}}, id="status_bars-1"),
+        pytest.param({"status_bars": {"expiry_warning_days": 7.5}}, id="status_bars-2"),
+        pytest.param({"status_bars": {"draft": "always"}}, id="status_bars-3"),
+        pytest.param({"status_bars": {"unknown_key": 1}}, id="status_bars-4"),
+        pytest.param({"status_bars": None}, id="status_bars-5"),
+        pytest.param({"expiry_reminders": {"default_days": 0}}, id="expiry_reminders-0"),
+        pytest.param({"expiry_reminders": {"default_days": 366}}, id="expiry_reminders-1"),
+        pytest.param({"expiry_reminders": {"default_days": "seven"}}, id="expiry_reminders-2"),
+        pytest.param({"expiry_reminders": {"default_days": 7.5}}, id="expiry_reminders-3"),
+        pytest.param({"expiry_reminders": {"enforce": "yes"}}, id="expiry_reminders-4"),
+        pytest.param({"expiry_reminders": {"unknown_key": 1}}, id="expiry_reminders-5"),
+        pytest.param({"expiry_reminders": None}, id="expiry_reminders-6"),
+        pytest.param({"chat": {"enabled": "yes"}}, id="chat-0"),
+        pytest.param({"chat": {"enabled": 1}}, id="chat-1"),
+        pytest.param({"chat": {"agent_id": "x"}}, id="chat-2"),
+        pytest.param({"chat": None}, id="chat-3"),
+        pytest.param({"chat": True}, id="chat-4"),
+        pytest.param({"chat": {"selection_images": -1}}, id="chat-5"),
+        pytest.param({"chat": {"selection_images": 0}}, id="chat-6"),
+        pytest.param({"chat": {"selection_images": 4}}, id="chat-7"),
+        pytest.param({"chat": {"selection_images": "3"}}, id="chat-8"),
+        pytest.param({"chat": {"selection_images": True}}, id="chat-9"),
+        pytest.param({"chat": {"selection_images": 1.5}}, id="chat-10"),
+        pytest.param({"limits": {"max_html_bytes": 1}}, id="limits-0"),
+        pytest.param({"limits": {"form_response_max_bytes": 10}}, id="limits-1"),
+        pytest.param({"limits": {"form_response_max_bytes": 204801}}, id="limits-2"),
+        pytest.param({"limits": {"form_response_max_bytes": "4096"}}, id="limits-3"),
+        pytest.param({"limits": {"form_response_max_bytes": True}}, id="limits-4"),
+        pytest.param({"limits": None}, id="limits-5"),
     ],
 )
-def test_an_invalid_usage_telemetry_value_is_refused_and_nothing_is_written(seeded_app, patch):
+def test_an_invalid_artifacts_value_is_refused_and_nothing_is_written(seeded_app, patch):
     r = _post(seeded_app, patch)
     assert r.status_code == 422, r.text
     assert "artifacts" not in _overlay(seeded_app)
@@ -170,23 +212,6 @@ def test_usage_telemetry_endpoint_may_be_cleared_with_an_empty_string(seeded_app
     assert artifacts_config()["usage_telemetry"]["endpoint"] == ""
 
 
-@pytest.mark.parametrize(
-    "patch",
-    [
-        {"status_bars": {"expiry_warning_days": -1}},
-        {"status_bars": {"expiry_warning_days": "seven"}},
-        {"status_bars": {"expiry_warning_days": 7.5}},
-        {"status_bars": {"draft": "always"}},
-        {"status_bars": {"unknown_key": 1}},
-        {"status_bars": None},
-    ],
-)
-def test_an_invalid_status_bars_value_is_refused_and_nothing_is_written(seeded_app, patch):
-    r = _post(seeded_app, patch)
-    assert r.status_code == 422, r.text
-    assert "artifacts" not in _overlay(seeded_app)
-
-
 def test_a_saved_expiry_reminders_setting_is_used_by_the_next_call_without_a_restart(seeded_app):
     from app.instance_config import artifacts_config
 
@@ -197,24 +222,6 @@ def test_a_saved_expiry_reminders_setting_is_used_by_the_next_call_without_a_res
     assert cfg["expiry_reminders_default_days"] == 30
     assert cfg["expiry_reminders_enforce"] is True
     assert _overlay(seeded_app)["artifacts"]["expiry_reminders"] == {"default_days": 30, "enforce": True}
-
-
-@pytest.mark.parametrize(
-    "patch",
-    [
-        {"expiry_reminders": {"default_days": 0}},
-        {"expiry_reminders": {"default_days": 366}},
-        {"expiry_reminders": {"default_days": "seven"}},
-        {"expiry_reminders": {"default_days": 7.5}},
-        {"expiry_reminders": {"enforce": "yes"}},
-        {"expiry_reminders": {"unknown_key": 1}},
-        {"expiry_reminders": None},
-    ],
-)
-def test_an_invalid_expiry_reminders_value_is_refused_and_nothing_is_written(seeded_app, patch):
-    r = _post(seeded_app, patch)
-    assert r.status_code == 422, r.text
-    assert "artifacts" not in _overlay(seeded_app)
 
 
 def test_a_saved_chat_switch_is_used_by_the_next_call_without_a_restart(seeded_app):
@@ -233,28 +240,6 @@ def test_a_saved_chat_switch_is_used_by_the_next_call_without_a_restart(seeded_a
     assert artifact_chat_enabled() is False
 
 
-@pytest.mark.parametrize(
-    "patch",
-    [
-        {"chat": {"enabled": "yes"}},
-        {"chat": {"enabled": 1}},
-        {"chat": {"agent_id": "x"}},
-        {"chat": None},
-        {"chat": True},
-        {"chat": {"selection_images": -1}},
-        {"chat": {"selection_images": 0}},
-        {"chat": {"selection_images": 4}},
-        {"chat": {"selection_images": "3"}},
-        {"chat": {"selection_images": True}},
-        {"chat": {"selection_images": 1.5}},
-    ],
-)
-def test_an_invalid_chat_value_is_refused_and_nothing_is_written(seeded_app, patch):
-    r = _post(seeded_app, patch)
-    assert r.status_code == 422, r.text
-    assert "artifacts" not in _overlay(seeded_app)
-
-
 def test_a_saved_selection_image_limit_is_used_by_the_next_call_without_a_restart(seeded_app):
     from app.instance_config import artifact_chat_selection_images
 
@@ -266,18 +251,6 @@ def test_a_saved_selection_image_limit_is_used_by_the_next_call_without_a_restar
     assert _post(seeded_app, {"chat": {"selection_images": 2}}).status_code == 200
     assert artifact_chat_selection_images() == 2
     assert _overlay(seeded_app)["artifacts"]["chat"] == {"selection_images": 2}
-
-
-@pytest.mark.parametrize(("stored", "expected"), [(2, 2), (0, 1), (9, 3), (-4, 1), ("two", 3), (True, 3), (None, 3)])
-def test_the_selection_image_limit_reads_clamped(monkeypatch, stored, expected):
-    from app import instance_config
-
-    monkeypatch.setattr(
-        instance_config,
-        "get_value",
-        lambda *keys, default=None: stored if keys == ("artifacts", "chat", "selection_images") else default,
-    )
-    assert instance_config.artifact_chat_selection_images() == expected
 
 
 def test_a_saved_model_is_used_by_the_next_check_without_a_restart(seeded_app):
@@ -303,7 +276,6 @@ def test_an_empty_model_falls_back_to_the_ai_model(seeded_app):
     [
         {"enabled": True},
         {"host": "hub.example.com"},
-        {"external_access": "deny"},
         {"code_review": {"enabled": False}},
         {"code_review": {"timeout_seconds": 5}},
     ],
@@ -436,6 +408,7 @@ def test_the_form_gets_only_the_editable_leaf_of_a_populated_section(seeded_app)
         "expiry_reminders": {"default_days": 21, "enforce": True},
         "usage_telemetry": _POPULATED["usage_telemetry"],
         "chat": {"enabled": True},
+        "external_access": "allow",
         "object_store": {"region": "auto"},
     }
 
@@ -469,6 +442,7 @@ def test_an_export_of_a_populated_section_applies_back_cleanly(seeded_app):
         "expiry_reminders": {"default_days": 21, "enforce": True},
         "usage_telemetry": _POPULATED["usage_telemetry"],
         "chat": {"enabled": True},
+        "external_access": "allow",
         "object_store": {"region": "auto"},
     }
     r = c.post("/api/admin/server-config", json={"sections": exported}, headers=_auth(token))
@@ -535,18 +509,99 @@ def test_a_saved_form_response_cap_is_used_by_the_next_call_without_a_restart(se
     assert _overlay(seeded_app)["artifacts"]["limits"] == {"form_response_max_bytes": 4096}
 
 
-@pytest.mark.parametrize(
-    "patch",
-    [
-        {"limits": {"max_html_bytes": 1}},
-        {"limits": {"form_response_max_bytes": 10}},
-        {"limits": {"form_response_max_bytes": 204801}},
-        {"limits": {"form_response_max_bytes": "4096"}},
-        {"limits": {"form_response_max_bytes": True}},
-        {"limits": None},
-    ],
-)
-def test_other_limits_and_invalid_caps_are_refused(seeded_app, patch):
-    r = _post(seeded_app, patch)
+@pytest.fixture
+def _no_external_access_pin(monkeypatch):
+    monkeypatch.delenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", raising=False)
+
+
+def test_turning_public_links_off_persists_and_is_live(seeded_app, _no_external_access_pin):
+    from app.instance_config import artifacts_config
+
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    assert artifacts_config()["external_access"] == "allow"
+    r = _post(seeded_app, {"external_access": "deny"})
+    assert r.status_code == 200, r.text
+    assert artifacts_config()["external_access"] == "deny"
+    assert _overlay(seeded_app)["artifacts"]["external_access"] == "deny"
+    shown = c.get("/api/admin/server-config", headers=_auth(token)).json()["sections"]["artifacts"]
+    assert shown["external_access"] == "deny"
+    exported = c.get("/api/admin/server-config/overlay", headers=_auth(token)).json()["sections"]
+    assert exported["artifacts"]["external_access"] == "deny"
+
+
+def test_saving_another_artifacts_setting_keeps_deny(seeded_app, _no_external_access_pin):
+    c = seeded_app["client"]
+    token = seeded_app["admin_token"]
+    assert _post(seeded_app, {"external_access": "deny"}).status_code == 200
+    shown = c.get("/api/admin/server-config", headers=_auth(token)).json()["sections"]["artifacts"]
+    shown.setdefault("status_bars", {})["draft"] = "full"
+    r = _post(seeded_app, shown)
+    assert r.status_code == 200, r.text
+    on_disk = _overlay(seeded_app)["artifacts"]
+    assert on_disk["external_access"] == "deny"
+    assert on_disk["status_bars"]["draft"] == "full"
+
+
+def test_switching_back_to_allow_restores_public_links(seeded_app, _no_external_access_pin):
+    from app.instance_config import artifacts_config
+
+    assert _post(seeded_app, {"external_access": "deny"}).status_code == 200
+    assert _post(seeded_app, {"external_access": "allow"}).status_code == 200
+    assert artifacts_config()["external_access"] == "allow"
+
+
+@pytest.mark.parametrize("bad", ["Deny", "", "public", True, 1, None])
+def test_an_invalid_external_access_value_is_refused_and_nothing_is_written(seeded_app, bad):
+    r = _post(seeded_app, {"external_access": bad})
     assert r.status_code == 422, r.text
     assert "artifacts" not in _overlay(seeded_app)
+
+
+def test_a_pinned_external_access_is_shown_locked_and_refuses_a_save(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    c = seeded_app["client"]
+    r = c.get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"]))
+    spec = r.json()["known_fields"]["artifacts"]["external_access"]
+    assert spec["env_locked"] is True
+    assert spec["env_var"] == "AGNES_ARTIFACTS_EXTERNAL_ACCESS"
+    assert spec["default"] == "deny"
+    refused = _post(seeded_app, {"external_access": "allow"})
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    assert detail["error"] == "field_locked_by_deployment"
+    assert detail["field"] == "external_access"
+    assert "artifacts" not in _overlay(seeded_app)
+
+
+def test_an_invalid_env_value_does_not_pin_the_field(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "maybe")
+    r = seeded_app["client"].get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"]))
+    spec = r.json()["known_fields"]["artifacts"]["external_access"]
+    assert spec["env_locked"] is False
+    assert spec["default"] == "allow"
+    assert _post(seeded_app, {"external_access": "deny"}).status_code == 200
+
+
+def test_a_save_without_external_access_is_not_refused_while_it_is_pinned(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    assert _post(seeded_app, {"status_bars": {"draft": "full"}}).status_code == 200
+
+
+def test_a_pinned_external_access_is_shown_as_the_section_value(seeded_app, monkeypatch):
+    _seed_overlay(seeded_app, {"external_access": "allow"})
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    body = seeded_app["client"].get("/api/admin/server-config", headers=_auth(seeded_app["admin_token"])).json()
+    assert body["sections"]["artifacts"]["external_access"] == "deny"
+    assert body["known_fields"]["artifacts"]["external_access"]["env_locked"] is True
+
+
+def test_a_pinned_value_is_not_written_into_the_exported_overlay(seeded_app, monkeypatch):
+    _seed_overlay(seeded_app, {"external_access": "allow"})
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "deny")
+    exported = (
+        seeded_app["client"]
+        .get("/api/admin/server-config/overlay", headers=_auth(seeded_app["admin_token"]))
+        .json()["sections"]
+    )
+    assert exported["artifacts"]["external_access"] == "allow"

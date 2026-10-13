@@ -23,6 +23,7 @@ tell the user Artifacts is not turned on for this instance; do not retry.
 | this file | always first: surfaces, publishing, access, versions, safety |
 | `references/visualizations.md` | the document has a chart, map, table widget, 3D scene, formula or diagram |
 | `references/design-systems.md` | the user names a brand or design system, or the artifact already carries one |
+| `references/components.md` | the document shows live KPIs, tables, charts or data provenance (`<agnes-kpi>` and friends); `references/report-example.md` is a complete worked report |
 | `references/tools.md` | you need the exact MCP tool, CLI command or REST route for an operation, or the full settings list |
 | `references/reader-host.md` | you read an artifact over HTTP (export, raw, source, meta), handle a password, or call the reader host directly |
 | `references/notifications.md` | readership, change webhooks, or watching an artifact for changes |
@@ -345,8 +346,8 @@ name people only if the user asked for it.
 ## Lifecycle
 
 - **Final.** `artifact_settings(id, status="final")` freezes it: no new
-  versions, comments, replies, version deletes or head changes. Reading,
-  export, settings, sharing and comment moderation still work, and an
+  versions, version deletes or head changes. Reading, export, comments,
+  replies, settings, sharing and comment moderation still work, and an
   Editor may reopen it with `status="draft"` when the user asks. A final
   artifact may carry a validity date and reminders:
   `artifact_settings(id, status="final", expires_at="2026-12-31", expiry_reminder_days=7)`.

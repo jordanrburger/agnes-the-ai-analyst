@@ -58,8 +58,9 @@ from app.chat.artifact_chat import is_artifact_bound
 from app.chat.config import ChatConfig
 from app.chat.turn_context import read_turn, started_no_later_than
 from src.audit_helpers import log_safe
+from src.corporate_memory.explicit_capture import organization_capture_available, prepare_statement
 from src.memory_note_flags import CONTACT_DETAILS, note_flags
-from src.repositories import RequiresPostgresBackend, agent_memories_repo, use_pg
+from src.repositories import RequiresPostgresBackend, agent_memories_repo, memory_signals_repo, use_pg
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,13 @@ class RememberBody(BaseModel):
         if not v or not v.strip():
             raise ValueError("content must be non-empty")
         return v
+
+
+def may_replace(target: dict[str, Any], agent: dict[str, Any], user_id: str) -> bool:
+    if str(user_id) == str(agent.get("owner_user_id")):
+        return True
+    writer = target.get("written_by_user_id")
+    return writer is not None and str(writer) == str(user_id)
 
 
 def _err(status_code: int, code: str) -> HTTPException:
@@ -136,6 +144,14 @@ def _audit(
 MEMORY_ORIGINS = frozenset({"stated", "observed"})
 MEMORY_SCOPES = ("personal", "organization")
 MAX_MEMORY_REASON_CHARS = 200
+ORGANIZATION_SCOPE = "organization"
+QUEUED_FOR_REVIEW = "queued_for_review"
+
+
+def enqueue_direct_improvement() -> bool:
+    from app.worker.kinds_corporate_memory import enqueue_direct_improvement as enqueue
+
+    return enqueue()
 
 
 def current_memory_config() -> ChatConfig:
@@ -161,19 +177,82 @@ class MemoryWriteRefused(Exception):
         self.hint = hint
 
 
+def _capture_unconfirmed(
+    *,
+    user_id: str,
+    agent: dict[str, Any],
+    session_id: str,
+    content: str,
+    cfg: ChatConfig,
+    refuse: Any,
+) -> dict[str, Any]:
+    signals = memory_signals_repo()
+    since = datetime.now(UTC) - timedelta(hours=1)
+    recent = signals.count_direct_since(origin="explicit_capture", user_id=user_id, since=since)
+    if recent >= cfg.agent_memory_writes_per_hour:
+        raise refuse(429, "memory_rate_limited")
+    prepared = prepare_statement(content)
+    captured_at = datetime.now(UTC)
+    turn = read_turn(session_id)
+    attribute_turn = turn is not None and turn.is_open() is True and started_no_later_than(turn, captured_at)
+    signal = signals.record_direct(
+        origin="explicit_capture",
+        source="chat",
+        thread_id=session_id,
+        user_id=user_id,
+        subject=prepared.subject,
+        statement=prepared.statement,
+        pii_findings=prepared.pii_findings,
+        confirmed_by_user=False,
+        turn_id=turn.turn_id if attribute_turn else None,
+        capture_id=str(uuid4()),
+    )
+    enqueue_direct_improvement()
+    _audit(
+        action="agent.memory.write",
+        result=f"success:{QUEUED_FOR_REVIEW}",
+        user_id=user_id,
+        agent_id=agent["id"],
+        session_id=session_id,
+        extra={
+            "scope": ORGANIZATION_SCOPE,
+            "signal_id": signal["id"],
+            "content_length": len(content),
+            "directive_flags": len(prepared.directive_findings),
+            "pii_findings": len(prepared.pii_findings),
+        },
+    )
+    return {
+        "id": signal["id"],
+        "status": QUEUED_FOR_REVIEW,
+        "replaces": None,
+        "flags": note_flags(content),
+        "scope": ORGANIZATION_SCOPE,
+    }
+
+
 def write_memory(
     *,
     user_id: str,
     agent: dict[str, Any] | None,
     session: Any,
-    session_id: str,
+    session_id: str | None,
     content: str,
     cfg: ChatConfig,
     origin: str | None = None,
     reason: str | None = None,
     replaces: str | None = None,
     scope: str | None = None,
+    confirm_line: bool = False,
+    client: str | None = None,
+    client_session_id: str | None = None,
+    surface: str | None = None,
 ) -> dict[str, Any]:
+    audit_session_id = session_id or ""
+    provenance: dict[str, Any] = {"client": client, "client_session_id": client_session_id} if client else {}
+    if surface:
+        provenance["surface"] = surface
+
     def refuse(
         status_code: int, code: str, *, hint: str | None = None, extra: dict[str, Any] | None = None
     ) -> MemoryWriteRefused:
@@ -182,8 +261,8 @@ def write_memory(
             result=f"denied:{code}",
             user_id=user_id,
             agent_id=agent["id"] if agent is not None else None,
-            session_id=session_id,
-            extra={"content_length": len(content or ""), **(extra or {})},
+            session_id=audit_session_id,
+            extra={"content_length": len(content or ""), **provenance, **(extra or {})},
         )
         return MemoryWriteRefused(status_code, code, hint)
 
@@ -195,7 +274,7 @@ def write_memory(
             result="denied:companion_session",
             user_id=user_id,
             agent_id=agent["id"],
-            session_id=session_id,
+            session_id=audit_session_id,
         )
         raise MemoryWriteRefused(403, "companion_memory_writes_disabled")
     mode = agent.get("memory_write_mode") or "propose"
@@ -211,10 +290,19 @@ def write_memory(
         raise refuse(400, "invalid_origin")
     if scope is not None and scope not in MEMORY_SCOPES:
         raise refuse(400, "invalid_scope")
-    if scope == "organization":
-        raise refuse(
-            501, "organization_scope_unavailable", hint="saving a note for everyone is not available yet"
-        )
+    if scope == ORGANIZATION_SCOPE:
+        if not organization_capture_available():
+            raise refuse(
+                501,
+                "organization_scope_unavailable",
+                hint="suggesting a fact for everyone is not turned on on this instance",
+            )
+        if origin not in (None, "stated") or (replaces or "").strip():
+            raise refuse(400, "invalid_organization_note")
+        if not confirm_line:
+            return _capture_unconfirmed(
+                user_id=user_id, agent=agent, session_id=audit_session_id, content=content, cfg=cfg, refuse=refuse
+            )
     note_reason = (reason or "").strip() or None
     if note_reason is not None and len(note_reason) > MAX_MEMORY_REASON_CHARS:
         raise refuse(400, "reason_too_long")
@@ -227,7 +315,12 @@ def write_memory(
     repo = agent_memories_repo()
     if replaced is not None:
         target = repo.get(replaced)
-        if target is None or target["agent_id"] != agent["id"] or target["status"] != "active":
+        if (
+            target is None
+            or target["agent_id"] != agent["id"]
+            or target["status"] != "active"
+            or not may_replace(target, agent, user_id)
+        ):
             raise refuse(404, "replaced_memory_not_found")
 
     since = datetime.now(UTC) - timedelta(hours=1)
@@ -236,23 +329,26 @@ def write_memory(
     if repo.count_pending(agent["id"]) >= cfg.agent_memory_max_pending:
         raise refuse(429, "memory_pending_full")
 
-    status = "active" if mode == "auto" else "pending"
+    status = "pending" if scope == ORGANIZATION_SCOPE or mode != "auto" else "active"
     memory_id = str(uuid4())
     write_started_at = datetime.now(UTC)
-    turn = read_turn(session_id)
+    turn = read_turn(session_id) if session_id else None
     attribute_turn = turn is not None and turn.is_open() is True and started_no_later_than(turn, write_started_at)
     repo.create(
         id=memory_id,
         agent_id=agent["id"],
         owner_user_id=agent["owner_user_id"],
         content=content,
-        source_session_id=session_id,
+        source_session_id=session_id or None,
         status=status,
         source_turn_id=turn.turn_id if attribute_turn else None,
         source_message_id=turn.message_id if attribute_turn else None,
         origin=origin,
         reason=note_reason,
         replaces_id=replaced,
+        written_by_user_id=user_id,
+        client=client,
+        client_session_id=client_session_id,
     )
     flags = note_flags(content)
     _audit(
@@ -260,16 +356,25 @@ def write_memory(
         result=f"success:{status}",
         user_id=user_id,
         agent_id=agent["id"],
-        session_id=session_id,
+        session_id=audit_session_id,
         extra={
             "memory_id": memory_id,
             "status": status,
+            "scope": scope or "personal",
             "content_length": len(content),
             "turn_id": turn.turn_id if attribute_turn else None,
             "directive_flags": sum(1 for flag in flags if flag["kind"] != CONTACT_DETAILS),
+            **provenance,
         },
     )
-    return {"id": memory_id, "status": status, "replaces": replaced, "flags": flags}
+    return {
+        "id": memory_id,
+        "status": status,
+        "replaces": replaced,
+        "flags": flags,
+        "scope": scope or "personal",
+        **provenance,
+    }
 
 
 @router.post("/sessions/{session_id}/memories", status_code=201)
@@ -279,6 +384,15 @@ async def remember(
     request: Request,
     principal: SessionRuntimePrincipal = Depends(require_session_principal),
 ) -> dict[str, Any]:
+    """Write a note into the calling session's memory notebook.
+
+    Returns `{"id", "status"}`. With the default personal scope `status` is
+    `pending` or `active`, following the notebook's write mode. With
+    `scope: organization` the fact is recorded as an unconfirmed signal for a
+    reviewer and `status` is `queued_for_review`; it answers `501
+    organization_scope_unavailable` while corporate memory or session analysis
+    is off, or the instance runs on the DuckDB backend.
+    """
     calling_session_id = getattr(request.state, "chat_session_id", None)
     if calling_session_id is not None and calling_session_id != session_id:
         _audit(

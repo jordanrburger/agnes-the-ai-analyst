@@ -220,25 +220,35 @@ def _bare_tool_name(tool: str) -> str | None:
     return name
 
 
-def _result_json(result: Any) -> dict[str, Any]:
-    """The tool's result as a dict, when it is one (or serialises one).
+def _json_object(text: str) -> dict[str, Any]:
+    text = text.strip()
+    if not text.startswith("{"):
+        return {}
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
-    The native runner joins the MCP server's content blocks into one text —
-    the JSON the tool returned — and the kai engine forwards the output as
-    a string or JSON-dumps it. Anything that is not an object answers `{}`:
-    the fields read out of it are all optional.
-    """
-    if isinstance(result, dict):
-        return result
+
+def _text_of_blocks(blocks: Any) -> str:
+    if not isinstance(blocks, list):
+        return ""
+    return "".join(b["text"] for b in blocks if isinstance(b, dict) and isinstance(b.get("text"), str))
+
+
+def _result_json(result: Any) -> dict[str, Any]:
     if isinstance(result, str):
-        text = result.strip()
-        if text.startswith("{"):
-            try:
-                parsed = json.loads(text)
-            except ValueError:
-                return {}
-            return parsed if isinstance(parsed, dict) else {}
-    return {}
+        return _json_object(result)
+    if isinstance(result, list):
+        return _json_object(_text_of_blocks(result))
+    if not isinstance(result, dict):
+        return {}
+    structured = result.get("structuredContent")
+    if isinstance(structured, dict):
+        return structured
+    unwrapped = _json_object(_text_of_blocks(result.get("content")))
+    return unwrapped or result
 
 
 def _int_or_none(value: Any) -> int | None:
@@ -344,6 +354,7 @@ _CLI_VALUE_OPTIONS = frozenset(
         "--version",
         "--offset",
         "--limit",
+        "--max-chars",
         "--body",
         "--thread",
         "--quote",
@@ -547,6 +558,10 @@ def artifact_refs_in_calls(tool_calls: Iterable[Any] | None) -> set[str]:
     return refs
 
 
+def read_uses(uses: Iterable[ArtifactUse]) -> list[ArtifactUse]:
+    return [u for u in uses if u.role in (ROLE_READ, ROLE_QUERIED)]
+
+
 def has_artifact_uses(parts: Any) -> bool:
     """Whether :func:`artifact_uses` would find anything — the guard both
     call sites use before paying for a repository lookup. Cheaper than the
@@ -668,6 +683,9 @@ def _artifact_claim(res: dict[str, Any], *, version: int | None, query: str | No
     }
 
 
+_PROSE_TITLE_MIN = 12
+
+
 def attach_artifact_sources(
     sources: dict[str, Any],
     parts: Any,
@@ -675,6 +693,11 @@ def attach_artifact_sources(
     *,
     resolver: Resolver | None = None,
     cache: ArtifactResolver | None = None,
+    user_text: str | None = None,
+    prior_parts: Iterable[Any] | None = None,
+    prior_uses: Iterable[ArtifactUse] | None = None,
+    content: str | None = None,
+    subject_ref: str | None = None,
 ) -> dict[str, Any]:
     """Append the artifacts this turn READ to a serialized verdict's claims.
 
@@ -700,10 +723,16 @@ def attach_artifact_sources(
     place; a no-op (no lookup) when the turn neither read an artifact nor
     declared one, so the common turn costs nothing.
     """
+    from app.chat.artifact_selection import grounded_target_of
+
     reads = [u for u in artifact_uses(parts) if u.role in (ROLE_READ, ROLE_QUERIED)]
     claims = list(sources.get("claims") or [])
     declared = [c for c in claims if c.get("kind") == "artifact"]
-    if not reads and not declared:
+    selected = grounded_target_of(user_text)
+    prior_reads = (
+        list(prior_uses) if prior_uses is not None else read_uses(u for p in (prior_parts or ()) for u in artifact_uses(p))
+    )
+    if not reads and not declared and selected is None and not prior_reads:
         return sources
     resolve = cache or ArtifactResolver(user, resolver)
     by_artifact: dict[str, dict[str, Any]] = {}
@@ -713,13 +742,51 @@ def attach_artifact_sources(
     # but not here (review on #3017).
     versions: dict[str, int | None] = {}
     queries: dict[str, dict[str, str | None]] = {}
+    current_read_refs = {u.ref for u in reads if u.role == ROLE_READ}
+    current_read_aids: set[str] = set()
     for use in reads:
+        known = resolve(use.ref) if use.role == ROLE_READ else None
+        if known and known.get("artifact_id"):
+            current_read_aids.add(known["artifact_id"])
+    answer = (content or "").lower()
+    declared_refs = {str(c.get("ref") or "").strip().lower() for c in declared}
+
+    title_owners: dict[str, set[str]] = {}
+    for use in [*prior_reads, *reads]:
+        known = resolve(use.ref)
+        if known and known.get("artifact_id") and isinstance(known.get("title"), str):
+            title_owners.setdefault(known["title"].strip().lower(), set()).add(known["artifact_id"])
+
+    def mentioned(res: dict[str, Any]) -> bool:
+        for key in ("artifact_id", "share_id", "title"):
+            value = res.get(key)
+            if not isinstance(value, str) or not value.strip():
+                continue
+            token = value.strip().lower()
+            if token in declared_refs:
+                return True
+            if key == "title":
+                if len(title_owners.get(token, ())) > 1:
+                    continue
+                if f"[{token}](" in answer:
+                    return True
+                if len(token) >= _PROSE_TITLE_MIN and re.search(rf"(?<!\w){re.escape(token)}(?!\w)", answer):
+                    return True
+            elif re.search(rf"(?<![a-z0-9_-]){re.escape(token)}(?![a-z0-9_-])", answer):
+                return True
+        return False
+
+    for use, is_prior in [*((u, True) for u in prior_reads), *((u, False) for u in reads)]:
         res = resolve(use.ref)
         if res is None or not res.get("artifact_id"):
+            continue
+        if is_prior and use.ref not in current_read_refs and not mentioned(res):
             continue
         aid = res["artifact_id"]
         by_artifact.setdefault(aid, res)
         if use.role == ROLE_READ:
+            if is_prior and aid in current_read_aids:
+                continue
             seen = versions.get(aid)
             if use.version is not None and (seen is None or use.version > seen):
                 versions[aid] = use.version
@@ -731,6 +798,15 @@ def attach_artifact_sources(
             # a call that reported none leaves the last known time alone.
             if use.refreshed_at is not None or use.query not in per_query:
                 per_query[use.query] = use.refreshed_at
+
+    if selected is not None:
+        selected_ref, selected_version = selected
+        res = resolve(selected_ref or subject_ref or "")
+        if res is not None and res.get("artifact_id"):
+            aid = res["artifact_id"]
+            by_artifact.setdefault(aid, res)
+            if versions.get(aid) is None:
+                versions[aid] = selected_version
 
     derived: list[dict] = []
     for aid, res in by_artifact.items():
@@ -756,6 +832,8 @@ def attach_artifact_sources(
         res = resolve(ref)
         if res is None or not res.get("artifact_id"):
             continue  # not the viewer's to see — never show the model's id
+        if res["artifact_id"] in by_artifact:
+            continue
         kept.append(
             {
                 **_artifact_claim(res, version=None, query=None, refreshed_at=None),
@@ -848,7 +926,10 @@ def conversation_artifacts(
     for aid in order:
         row = rows[aid]
         roles = [r for r in _ROLE_ORDER if r in row["_roles"]]
-        if row["version"] is None:
+        published_unnumbered = ROLE_NEW_VERSION in row["_roles"] and row["new_version"] is None
+        if row["version"] is None or (
+            published_unnumbered and row["_head"] is not None and row["_head"] > row["version"]
+        ):
             row["version"] = row["_head"]
         out.append(
             {
@@ -859,6 +940,7 @@ def conversation_artifacts(
                 "version": row["version"],
                 "roles": roles,
                 "new_version": row["new_version"],
+                "head_version": row["_head"],
                 "comment_url": row["comment_url"],
             }
         )
@@ -884,5 +966,6 @@ __all__ = [
     "drop_artifact_claims",
     "has_artifact_uses",
     "resolve_artifact",
+    "read_uses",
     "strip_prior_parts",
 ]

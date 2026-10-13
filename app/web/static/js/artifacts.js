@@ -1,16 +1,6 @@
 /* =====================================================================
  * artifacts.js — the Artifacts web section (plan Task 11).
  *
- * Three pages share this one file (guarded by element presence, the same
- * convention chat.js/library.js use for their multi-purpose scripts):
- *
- *   - /artifacts                — "New artifact" modal
- *   - /artifacts/design-systems — "New design system" modal
- *   - /artifacts/{id}              — every detail-page action: the compare
- *                                    modal, data panel, access analytics,
- *                                    (webhooks/watches: js/artifact_watch.js),
- *                                    comments (write / mark addressed)
- *
  * Every write is a `fetch` against the REST API (`credentials:
  * "same-origin"` — Origin-gated, no CSRF token needed) built in
  * `app/api/artifacts.py` / `app/api/artifact_comments.py` /
@@ -226,87 +216,6 @@
         showErr(errEl, "Could not create the Artifact: " + (e && e.message ? e.message : e));
       } finally {
         setBusy(submitBtn, false, "Publish");
-      }
-    });
-  })();
-
-  // ── /artifacts/design-systems — "New design system" ─────────────────
-  (function newDesignSystemDialog() {
-    const modal = $("ds-new-modal");
-    if (!modal) return;
-
-    const openBtn = $("ds-new-btn");
-    const cancelBtn = $("ds-new-cancel");
-    const submitBtn = $("ds-new-submit");
-    const errEl = $("ds-new-err");
-    const slugInput = $("ds-new-slug");
-    const nameInput = $("ds-new-name");
-    const descInput = $("ds-new-description");
-
-    function reset() {
-      clearErr(errEl);
-      slugInput.value = "";
-      nameInput.value = "";
-      descInput.value = "";
-      setBusy(submitBtn, false, "Create");
-    }
-
-    if (openBtn) openBtn.addEventListener("click", function () { reset(); openModal(modal); const aiCopy = $("ds-new-ai-copy"); if (aiCopy) aiCopy.focus(); });
-    if (cancelBtn) cancelBtn.addEventListener("click", function () { closeModal(modal); });
-    modal.addEventListener("click", function (e) { if (e.target === modal) closeModal(modal); });
-
-    if (submitBtn) submitBtn.addEventListener("click", async function () {
-      clearErr(errEl);
-      const slug = slugInput.value.trim();
-      const name = nameInput.value.trim();
-      if (!slug || !name) { showErr(errEl, "Slug and name are both required."); return; }
-      setBusy(submitBtn, true, "Creating…");
-      try {
-        const res = await postJSON("/api/design-systems", {
-          slug: slug, name: name, description: descInput.value.trim() || null,
-        });
-        if (!res.ok) { showErr(errEl, await errorMessage(res, "Could not create the design system")); return; }
-        window.location.reload();
-      } catch (e) {
-        showErr(errEl, "Could not create the design system: " + (e && e.message ? e.message : e));
-      } finally {
-        setBusy(submitBtn, false, "Create");
-      }
-    });
-  })();
-
-  // ── /artifacts/design-systems — "Import the starter design systems" ──
-  // Admin-only one-shot (`POST /api/admin/design-systems/import-examples`);
-  // the button is rendered only while some of the shipped systems are
-  // missing, and the endpoint is idempotent anyway, so a double click can
-  // never duplicate anything.
-  (function importExampleDesignSystems() {
-    const btn = $("ds-import-examples");
-    if (!btn) return;
-    btn.addEventListener("click", async function () {
-      setBusy(btn, true, "Importing…");
-      try {
-        const res = await postJSON("/api/admin/design-systems/import-examples", {});
-        if (!res.ok) {
-          await window.alertModal(await errorMessage(res, "Could not import the starter design systems"));
-          return;
-        }
-        const body = await res.json();
-        const added = (body.imported || []).length;
-        const upgraded = (body.upgraded || []).length;
-        const conflicts = (body.conflicts || []).length;
-        const parts = [];
-        if (added) parts.push("imported " + added);
-        if (upgraded) parts.push("updated " + upgraded);
-        if (conflicts) parts.push(conflicts + " left alone because they were changed");
-        toast("success", parts.length
-          ? "Starter design systems: " + parts.join(", ")
-          : "Every starter design system was already current");
-        window.location.reload();
-      } catch (e) {
-        await window.alertModal("Could not import the starter design systems: " + (e && e.message ? e.message : e));
-      } finally {
-        setBusy(btn, false, "Import the starter design systems");
       }
     });
   })();
@@ -1129,7 +1038,7 @@
         tr.dataset.accessGroup = target.id;
         tr.dataset.accessName = target.name;
         const name = cell(String(target.name));
-        name.appendChild(el("span", "pd-sub", "added — saved with Save access"));
+        name.appendChild(el("span", "pd-sub", "added — not saved yet, click Save access"));
         tr.appendChild(name);
         tr.appendChild(cell("—", "num pd-access__members"));
         const wrap = el("span", "fbar-select");
@@ -1238,7 +1147,7 @@
         return peopleTbody ? Array.prototype.slice.call(peopleTbody.querySelectorAll("tr[data-people-user]")) : [];
       }
       function syncPeopleEmpty() { if (peopleEmptyRow) peopleEmptyRow.hidden = peopleRows().length > 0; }
-      function onPeopleChanged() { peopleDirty = true; markDirty(); syncPeopleEmpty(); }
+      function onPeopleChanged() { peopleDirty = true; markDirty(); syncPeopleEmpty(); refreshPeopleOptions(); }
       function wirePersonRow(tr) {
         const sel = tr.querySelector("[data-people-level]");
         if (sel) sel.addEventListener("change", onPeopleChanged);
@@ -1261,11 +1170,24 @@
       });
 
       function personLabel(p) { return p.name ? p.name + " <" + p.email + ">" : p.email; }
+      function presentPeople() {
+        return new Set(peopleRows().map(function (tr) { return tr.dataset.peopleUser; }));
+      }
+      function listedEmail(query) {
+        const q = query.trim().toLowerCase();
+        const match = peopleRows().map(function (tr) { return tr.dataset.peopleEmail || ""; }).filter(function (email) {
+          const e = email.toLowerCase();
+          return e && (q === e || q.endsWith("<" + e + ">"));
+        });
+        return match.length ? match[0] : null;
+      }
 
       function refreshPeopleOptions() {
         if (!peopleOptions) return;
         peopleOptions.replaceChildren();
+        const present = presentPeople();
         peopleResults.forEach(function (p) {
+          if (present.has(p.user_id)) return;
           const opt = document.createElement("option");
           opt.value = personLabel(p);
           peopleOptions.appendChild(opt);
@@ -1306,7 +1228,7 @@
       function findPerson(query) {
         const q = query.trim();
         if (!q) return null;
-        const present = new Set(peopleRows().map(function (tr) { return tr.dataset.peopleUser; }));
+        const present = presentPeople();
         const open = peopleResults.filter(function (p) { return !present.has(p.user_id); });
         const exact = open.filter(function (p) { return personLabel(p) === q || p.email.toLowerCase() === q.toLowerCase(); });
         return exact.length ? exact[0] : null;
@@ -1318,8 +1240,8 @@
         tr.dataset.peopleUser = target.user_id;
         tr.dataset.peopleEmail = target.email;
         const name = cell(String(target.name || target.email), "pd-people-name");
-        if (target.name) name.appendChild(el("span", "pd-sub", target.email + " — added, saved with Save access"));
-        else name.appendChild(el("span", "pd-sub", "added — saved with Save access"));
+        if (target.name) name.appendChild(el("span", "pd-sub", target.email + " — added, not saved yet, click Save access"));
+        else name.appendChild(el("span", "pd-sub", "added — not saved yet, click Save access"));
         tr.appendChild(name);
         const wrap = el("span", "fbar-select");
         const sel = document.createElement("select");
@@ -1346,6 +1268,11 @@
         const typed = peopleAddInput.value.trim();
         if (!typed) { peopleAddInput.focus(); return; }
         const target = findPerson(typed);
+        const listed = target ? null : listedEmail(typed);
+        if (listed) {
+          showErr(peopleErrEl, listed + " already has access to this artifact.");
+          return;
+        }
         if (!target) {
           showErr(peopleErrEl, "No person matches “" + typed + "”. Type at least 2 characters and pick one from the list.");
           return;
@@ -1548,6 +1475,7 @@
       const identitySel = $("pd-data-identity");
       const identityWrap = $("pd-data-identity-wrap");
       const audienceEl = $("pd-data-identity-audience");
+      const readsEl = $("pd-data-identity-reads");
       const cadenceSel = $("pd-data-cadence");
       const remoteCheck = $("pd-data-remote");
       const saveBtn = $("pd-data-save");
@@ -1584,6 +1512,14 @@
         audienceEl.textContent = opt && opt.value
           ? (groups ? "May serve readers in: " + groups : "This account may not serve any group yet.")
           : "Pick the account the numbers are fetched with.";
+        if (readsEl) {
+          const unreadable = opt && opt.value ? opt.dataset.unreadable : "";
+          readsEl.hidden = !unreadable;
+          readsEl.textContent = unreadable
+            ? "This account cannot read " + unreadable + ", which your queries use. An admin has to give it access "
+              + "before it can fetch these numbers, or pick another account."
+            : "";
+        }
       }
       if (identitySel) identitySel.addEventListener("change", showAudience);
       showAudience();

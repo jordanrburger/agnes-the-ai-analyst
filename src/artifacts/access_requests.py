@@ -25,6 +25,10 @@ DECLINE_COOLDOWN = timedelta(days=7)
 REQUEST_LEVEL = "read"
 PENDING_RENOTIFY_AFTER = timedelta(days=7)
 LIST_SCAN_PAGE = 200
+ARTIFACT_BINNED = "Artifact moved to the bin"
+ARTIFACT_DELETED = "Artifact deleted"
+NO_LONGER_NEEDED = "No longer needed"
+ALREADY_HAD_ACCESS = "They already had access"
 
 
 class RequestState(str, Enum):
@@ -132,12 +136,14 @@ def create_request(share_id: str, user: Any, message: str, *, notify: bool = Tru
     artifacts = _artifacts()
     uid = str(user["id"])
     created: dict | None = None
+    replaced: str | None = None
     with artifacts.engine.begin() as conn:
         existing = repo.pending_for(artifact["id"], uid, conn=conn)
         if existing is not None and not _stale(existing):
             return existing, False
         if existing is not None:
             repo.transition(conn, existing["id"], to="cancelled", decided_by=None)
+            replaced = existing["id"]
         if _within_cooldown(repo.latest_for(artifact["id"], uid, status="declined", conn=conn)):
             raise RequestDeclinedRecently(
                 "this request was declined recently", hint="you can ask again after a few days"
@@ -151,6 +157,8 @@ def create_request(share_id: str, user: Any, message: str, *, notify: bool = Tru
             if existing is None:
                 raise RequestClosed("the request could not be created, try again")
             return existing, False
+    if replaced:
+        resolve_owner_notice(replaced)
     if notify:
         _notify_owner_of(created)
     return created, True
@@ -160,6 +168,116 @@ def _notify_owner_of(row: dict) -> None:
     from src.artifacts import access_request_notify
 
     access_request_notify.notify_owner(row["id"])
+
+
+_OUTCOME = {
+    "approved": "Approved by {who}",
+    "declined": "Declined by {who}",
+    "resolved": ALREADY_HAD_ACCESS,
+    "cancelled": NO_LONGER_NEEDED,
+}
+
+
+def _decider_name(decider: Any) -> str:
+    if not decider:
+        return "someone"
+    return str(decider.get("name") or decider.get("email") or "someone")
+
+
+def resolve_owner_notice(request_id: str, decider: Any = None) -> None:
+    from app.notifications import resolve_notifications
+
+    outcome = None
+    by_user_id = None
+    try:
+        row = _repo().get(request_id)
+        template = _OUTCOME.get(str(row.get("status"))) if row else None
+        if decider is None and row and row.get("decided_by"):
+            from src.repositories import users_repo
+
+            decider = users_repo().get_by_id(row["decided_by"])
+        outcome = template.format(who=_decider_name(decider)) if template else None
+        if decider and decider.get("id") is not None:
+            by_user_id = str(decider["id"])
+    except Exception:
+        logger.warning("access-request: could not describe how %s ended", request_id, exc_info=True)
+    resolve_notifications(f"access_request:{request_id}:created", outcome, by_user_id=by_user_id)
+
+
+def _notice_key(request_id: str) -> str:
+    return f"access_request:{request_id}:created"
+
+
+def _stranded_reason(artifact: dict | None, requester: dict | None) -> str | None:
+    if artifact is None:
+        return ARTIFACT_DELETED
+    if artifact.get("status") == "trashed":
+        return ARTIFACT_BINNED
+    if requester is None or requester.get("active") is False:
+        return NO_LONGER_NEEDED
+    if _has_access(artifact, requester):
+        return ALREADY_HAD_ACCESS
+    return None
+
+
+def reconcile_open_notices(*, artifact_id: str | None = None, requester_user_id: str | None = None) -> int:
+    from app.notifications import resolve_notifications
+    from src.repositories import RequiresPostgresBackend, users_repo
+
+    closed = 0
+    try:
+        artifacts = _artifacts()
+        users = users_repo()
+        after = None
+        while True:
+            rows = _repo().with_open_notice(artifact_id=artifact_id, requester_user_id=requester_user_id, after=after)
+            for row in rows:
+                if row["status"] != "pending":
+                    resolve_owner_notice(row["id"])
+                    closed += 1
+                    continue
+                reason = _stranded_reason(artifacts.get(row["artifact_id"]), users.get_by_id(row["requester_user_id"]))
+                if reason is not None:
+                    resolve_notifications(_notice_key(row["id"]), reason)
+                    closed += 1
+            if len(rows) < 500:
+                break
+            after = (rows[-1]["created_at"], rows[-1]["id"])
+    except RequiresPostgresBackend:
+        return 0
+    except Exception:
+        logger.warning("access-request: could not reconcile open notices", exc_info=True)
+    return closed
+
+
+def pending_request_ids(artifact_id: str) -> list[str]:
+    try:
+        return [row["id"] for row in _repo().pending_in_scope(artifact_id=artifact_id)]
+    except Exception:
+        logger.warning("access-request: could not list pending requests for %s", artifact_id, exc_info=True)
+        return []
+
+
+def resolve_notices_for_gone_artifact(artifact_id: str, reason: str, request_ids: list[str] | None = None) -> None:
+    from app.notifications import resolve_notifications
+
+    ids = request_ids if request_ids is not None else pending_request_ids(artifact_id)
+    for request_id in ids:
+        resolve_notifications(_notice_key(request_id), reason)
+
+
+def rearm_notices_after_restore(artifact_id: str) -> None:
+    from app.notifications import reopen_notification
+
+    try:
+        artifact = _artifacts().get(artifact_id)
+        if artifact is None:
+            return
+        for row in _repo().pending_in_scope(artifact_id=artifact_id):
+            if _effective_pending(row, artifact):
+                reopen_notification(_notice_key(row["id"]), ARTIFACT_BINNED)
+    except Exception:
+        logger.warning("access-request: could not re-arm notices for artifact %s", artifact_id, exc_info=True)
 
 
 def _notify_requester_declined(row: dict) -> None:
@@ -264,6 +382,7 @@ def _close(request_id: str, to: str, decider: Any) -> dict:
     with _artifacts().engine.begin() as conn:
         if not repo.transition(conn, request_id, to=to, decided_by=str(decider["id"])):
             raise RequestClosed("this request was already answered")
+    resolve_owner_notice(request_id, decider)
     return repo.get(request_id)
 
 
@@ -334,6 +453,7 @@ def approve(request_id: str, decider: Any) -> dict:
             _close(request_id, "cancelled", decider)
             raise RequestClosed("this request is no longer open") from exc
         raise _as_artifact_error(exc) from exc
+    resolve_owner_notice(request_id, decider)
     updated = repo.get(request_id)
     try:
         from src.artifacts.share_notify import notify_new_grantees

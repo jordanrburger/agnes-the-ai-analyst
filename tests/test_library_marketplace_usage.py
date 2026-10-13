@@ -74,7 +74,7 @@ def test_marketplace_rows_show_usage_in_table_and_grid(seeded_app, monkeypatch, 
     assert 'data-usage="3 active · 42 calls · 0 installed"' in page
     assert 'data-usage="No usage yet"' in page
     # Table view: a Usage column with the same sentence in the row's cell.
-    assert '<th scope="col" title="Last 30 days">Usage</th>' in page
+    assert '<th scope="col" class="lib-cell-usage" title="Last 30 days">Usage</th>' in page
     assert '<span class="lib-usage">3 active · 42 calls · 0 installed</span>' in page
     # Grid view projects the card from the row and prints the usage line.
     assert "row.dataset.usage" in page

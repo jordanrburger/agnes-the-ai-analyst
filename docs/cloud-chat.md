@@ -182,8 +182,17 @@ settings:
 ## Cost & limits
 
 Per-user defaults (the three per-sender limits are editable under
-"Chat access" in `/admin/server-config`; they are read once at startup, so a
-save applies after the app process restarts):
+"Chat access" in `/admin/server-config`; the spend cap and the message rate
+are read once at startup, so a save of those applies after the app process
+restarts, while `chat.concurrency_per_user` applies to the next new
+conversation — see below). A person sees their own standing against the
+concurrency limit as `conversations: {running, limit}` on `GET /api/me`, as
+the `Conversations: 2/5 running` line of `agnes status`, and in the structured
+`429 concurrency_cap` body (`open`, `cap`, `sessions`) every surface answers
+with — web chat, `POST /api/v1/agents/{slug}/sessions`, `/responses` and
+`POST /api/v1/sessions/{id}/messages` alike. The cap has no reset clock, so
+that 429 carries no `Retry-After`; a slot frees when one of the counted
+conversations finishes its turn or is deleted:
 
 | Setting | Default |
 |---|---|
@@ -249,12 +258,31 @@ is never lost), then holds the session alive for a linger window
 during the linger window, the session is **paused** — `docker pause`
 (SIGSTOP, process memory preserved while the daemon lives) under the
 docker provider; bookkeeping only under kai-agent, where the engine keeps
-the transcript and parks its own sandbox.
+the transcript and parks its own sandbox. The exception is an API session
+(an agent run, a schedule, `agnes chat <slug>`): pausing, killing or destroying it
+asks the engine to end its sandbox (`DELETE /api/chat/{id}/sandbox`), so a
+batch of one-shot runs does not hold a paused sandbox each for the
+retention window. A later turn on that session gets a fresh sandbox; the
+transcript stays in the engine.
 
 When the user reconnects (web or Slack), Agnes **resumes** the paused
 session — unpause + reattach under docker, a fresh engine connection by
 chat id under kai-agent — and any in-progress turn output is replayed to
 the new WebSocket so mid-turn reconnects are seamless.
+
+**Silent sockets.** A socket can stay `OPEN` in the browser after the path to
+the server has gone (a half-open TCP connection after a network change or a
+laptop sleep), so no `close` event ever starts that reconnect. The page sends
+`{type: "ping"}` when the socket opens and every 20 s; both conversation
+routes answer that socket with an unsequenced
+`{type: "pong", turn_in_flight}` from `ChatManager.is_turn_in_flight`. A ping
+left unanswered for 45 s (90 s while a turn is in flight and the socket has
+not delivered a frame yet) means the socket is dead. Two pongs in a row saying
+no turn is in flight, while the page still shows one running and has no send
+waiting for its `user_message_ack`, mean the socket is alive but the page
+missed the turn's end. Either way the page drops the socket and runs the
+ordinary reconnect, whose ticket, `ready` frame and history check bring the
+transcript and the working state back in line.
 
 **Active-time cap.** `chat.max_session_seconds` counts only time the
 session is ACTIVE (not the wall-clock including paused intervals), so
@@ -393,6 +421,37 @@ only when its `$schema` is one it recognises — Claude Code
 `https://json.schemastore.org/claude-code-settings.json`; an operator's own
 template must do the same (or carry no `$schema` at all).
 
+Two platform rails are merged into that file on every engine workspace,
+whatever template it comes from, override mode included (TEAG-375, #3613):
+
+- **The turn's request survives compaction.** A `UserPromptSubmit` hook
+  records the user's last five messages, keyed by the SDK session, in
+  `~/.claude/agnes-turn-requests/` (directory `0700`, files `0600`, beside the
+  CLI's own transcripts, which hold the same text). A `SessionStart` hook with
+  matcher `compact` adds them back to the compacted context, verbatim and
+  oldest first, as a JSON array of strings, with a line telling the agent to
+  keep following the request. Keeping several messages is what lets a
+  "continue" after a paused answer still carry the request it continues; the
+  JSON encoding is what stops a message from closing its own quoting and
+  reading as platform text. Both hooks run `.claude/hooks/agnes_turn_request.py`
+  (source: `app/chat/turn_request_hook.py`). Without it a long answer kept
+  `CLAUDE.md` across compaction but lost the user's own steps, output format and
+  launch values, and ended early or in the wrong shape. The re-added text is
+  capped at 9,000 characters, under Claude Code's 10,000-character limit on
+  hook context: older messages are dropped first, and a newest message that is
+  still too long is cut and says so.
+- **Subagents and shell commands stay in the foreground.**
+  `env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` is set to `"1"`, replacing any
+  value the template gives. A chat turn ends when the main agent ends it, and
+  nothing reopens it when a background task finishes, so background work was
+  thrown away ("two deeper document sweeps are still running in the
+  background"). The engine sets the same variable for every spawn from
+  keboola/ui#9445 onward; the workspace copy covers engine builds older than
+  that.
+
+An operator template whose `settings.json` is not a JSON object is shipped
+untouched, as for plugin hooks, and gets neither rail.
+
 Delivery is gated by `chat.bootstrap_marketplace` (the
 `chat_bootstrap_marketplace` switch), **on** by default. Turning it off also
 removes marketplace entries from the slash menu — the menu never offers what
@@ -406,11 +465,14 @@ install offline, and therefore possible.
 
 ### Corporate memory in a chat session
 
-A knowledge item that is approved, marked **required** and whose domain is
-granted to one of the caller's groups reaches their session as
-`.claude/rules/km_<id>.md`, with the optional (approved) tier rolled up into
-`km_approved.md` — the directory Claude Code loads at session start. The
-selection is the body of `GET /api/memory/bundle`
+The memory items that reach the caller (an active item whose audience
+includes them and that sits in a memory domain granted to them, see
+[`corporate-memory-v2.md`](corporate-memory-v2.md) → *Delivery (M3)*) reach
+their session as `.claude/rules/km_approved.md`, the core set within the
+bundle's token budget — the directory Claude Code loads at session start.
+There is no Required tier and no per-item `km_<id>.md` any more, and while
+`corporate_memory_v2` is off nothing is written. The selection is the body
+of `GET /api/memory/bundle`
 (`app.api.memory.build_agent_bundle`), so a sandbox never receives an item the
 caller's own `agnes pull` would not, and the rendering is the module
 `agnes pull` renders through (`src/memory_rules.py`), so a note reads
@@ -427,7 +489,7 @@ not write, so a revoked item leaves the sandbox. Co-drive sessions get none
 answer for a session several people drive) and reach the library through the
 intersection-gated `knowledge_search`. Before #2293 neither provider delivered
 these files at all — `agnes pull` was the only writer, and the sandbox is told
-never to run it, so "required" was inert on the surface most users are on.
+never to run it.
 
 ### Data overview
 
@@ -520,7 +582,28 @@ mode `auto` nothing asks; the line reads "Remembered" with a Remove
 (`{"action": "archive"}`). The composer's notebook button sets `memory_off`
 when the first message creates the session.
 
-The tool and the REST route also take `scope`: `personal` (the default) saves the note for the user, and `organization` is reserved for suggesting it to everyone and is refused with `organization_scope_unavailable` until that ships.
+The tool and the REST route also take `scope`: `personal` (the default) saves the note for the user, and `organization` proposes a fact for everyone: with the confirm line the user chooses **Save for me** or **Suggest for everyone**, which queues it for review; through the REST route it is queued for review directly. It is refused with `organization_scope_unavailable` while corporate memory is off or the backend is DuckDB.
+
+The same notebook is reachable from a laptop (#4235). A Claude Code or Codex
+session holds a personal access token, not a chat session, so `remember`
+over the hosted MCP resolves such a caller to their default agent
+(`app/chat/user_memory.py::_local_caller`), and `POST /api/me/memory/notes`
+with `agnes memory notes add|suggest` do the same over REST
+(`app/api/me_memory.py`, which accepts the stack-surface PAT `agnes auth
+login` stores). There is no line: the person answered yes in their terminal,
+so a `personal` note is written and approved in one call (`active`) and an
+`organization` fact is written and suggested at once (`suggested`). The note
+records `client` and `client_session_id` (Postgres-only columns, migration
+`0274`): the laptop session the note came from, verified against
+`client_sessions` when telemetry already knows it. The rendered workspace
+`CLAUDE.md` carries the recipe (ask once, write only after a yes, repeat the
+undo line) when user memory is available on the instance. An admin's
+workspace-prompt override (`/admin/workspace-prompt`) replaces the shipped
+template wholesale, so an instance that overrides it adds the section
+itself; the live default on that page shows the text to copy. Only a
+person's own credential writes: a session or a personal PAT whose scope is
+one a person signs in with (`require_person_credential`), never a service
+account, a sandbox or a connector token.
 
 Two ways to be without it: the user's default agent in
 `memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
@@ -650,9 +733,20 @@ callback and never reaches a person. The runner therefore re-runs
 the workspace hook from an SDK in-process PreToolUse hook
 (`ApprovalGate` in `app/chat/runner.py`): an `ask` verdict suspends the
 tool call, emits an `approval_request` frame (web chat renders an
-Allow once / Allow for session / Deny card; co-drive participants may
+card that asks the request as a question, with an outcome-named allow
+button and a decline button (no session-wide approval); co-drive participants may
 answer too), and resolves to allow or deny from the user's
-`approval_decision`. No answer within `chat.approval_timeout_seconds`
+`approval_decision`. Two artifact writes are answered `allow` by the manager
+without drawing a card (`app/chat/approval_policy.py`): `artifact_create`
+when the artifact stays instance-only, and `artifact_update` on an
+instance-only artifact the session's own user owns and has not shared with
+anyone (no `everyone` audience, no group or person grants). The chat then shows the
+result inline with Open and Undo. Before each user message reaches the
+runner, the manager checks the artifacts this conversation created or
+updated (`app/chat/artifact_state_notes.py`) and prepends a one-time note
+when one was moved to the trash or restored since the agent was last told;
+the note is not persisted and not shown in the transcript. Artifact conversations, agent-API runs and
+narrowed identities keep every card. No answer within `chat.approval_timeout_seconds`
 (default 300), a Stop, or the operator kill-switch (`chat.approvals_enabled:
 false`, which the manager passes to the sandbox as `AGNES_APPROVALS=off`) all
 resolve to deny. Set it in `instance.yaml`, not in the server's own
@@ -1161,7 +1255,13 @@ Requirements and semantics:
   sandbox infrastructure and credentials, `HOST_BROKER_MCP_URL` for the
   instance's MCP tool surface (paired with `kai.broker_mcp_enabled`, see
   `docs/feature-flags.md`). `ANTHROPIC_API_KEY` on the Agnes server is still
-  required: the engine's LLM traffic rides `/api/broker/anthropic`.
+  required: the engine's LLM traffic rides `/api/broker/anthropic`. The chat
+  model is the engine's `LLM_MODEL_NAME` (Agnes ships `claude-opus-5-5`; the
+  `customer-instance` module writes it from `kai_agent_model`, and an
+  `LLM_MODEL_NAME` entry in `kai_agent_env` overrides it). Unset, the engine's
+  own older default wins; the `/admin/server-config` overview shows the model
+  the last chat turn ran on and warns when it is outside
+  `connectors/llm/factory.py::CURRENT_CLAUDE_MODELS`.
 - **`HOST_BROKER_GIT_URL=<server>/api/broker/git`** is the engine's `git`
   egress upstream (the git broker for agents — see
   [`agent-credentials.md`](agent-credentials.md#git-broker)). The
@@ -1282,12 +1382,34 @@ The provider translates each engine SSE event into at most one runner frame.
 |---|---|
 | (turn accepted, before the `POST /api/chat`) | `activity`, `kind: "starting"` |
 | `start` | `activity`, `kind: "thinking"` |
-| `text-delta` | `token` |
+| `text-delta` | `token`; the engine's own compaction status lines are phases instead: `*Compacting conversation...*` is `activity`, `kind: "compacting"`, and `*Conversation compacted.*` is `activity`, `kind: "thinking"` |
 | `tool-input-start` | `activity`, `kind: "tool_input"`, `tool`, `tool_use_id`; nothing when the event names no tool |
 | `tool-input-available` | `tool_call` |
 | `tool-approval-request` | `approval_request`, or `question_request` for `AskUserQuestion` |
 | `tool-output-available`, `tool-output-error` | `tool_result` |
 | `error` | `error` |
+| `message-metadata` with `pausedReason: "turn-budget"` | nothing at once; when the turn ends, its `assistant_message` carries `interrupted_reason: "turn_paused"` and `interrupted_message` (and is sent even when the turn said nothing), followed by an `error` frame `{kind: "turn_paused", message, resumable: true}` and then `done` |
+
+**A turn the engine paused for spend.** The engine's per-turn spend fuse
+stops a turn that has used an unusually large amount of AI in one go: the
+calls still in flight come back as `tool-output-error` "Paused to prevent
+runaway spend", it sends `message-metadata` with `pausedReason:
+"turn-budget"`, retires the SDK process (which also stops any compaction and
+background subagents it had running) and closes the stream with no `error`
+event. The next message to the chat resumes the turn. The provider ends such
+a turn on a `turn_paused` error frame, so it is the last thing every surface
+shows: the web chat renders it as a warning with a **Continue** button, Slack
+as a `:warning:` reply, the AG-UI stream as a terminal `RUN_ERROR` with
+`code: "turn_paused"`. The manager reads `interrupted_reason` off the answer
+frame before it closes the turn, so the turn span, the turn outcome and an
+agent run all record the turn as failed with `turn_paused` rather than as a
+success. It persists the answer as the turn's one assistant row, under the
+executing turn's id, with the `{interrupted: true, reason: "turn_paused"}`
+marker ahead of its tool calls, even when the answer is empty; a reload
+renders the notice under the answer. A turn bound to an agent job writes that
+row through the job protocol like any answer, with an `error` outcome of kind
+`turn_paused` whose message is `interrupted_message`. Any other
+`message-metadata` is ignored.
 
 Dropped on purpose:
 
@@ -1312,6 +1434,7 @@ Dropped on purpose:
 | `starting` | the turn is handed to the engine, the agent is not running it yet (a cold session's sandbox boot, or the engine's turn preparation) | "Getting the agent ready…" | "Getting the agent ready…" |
 | `thinking` | the agent or the model is working | "Thinking…" | "Thinking…" |
 | `tool_input` | the model is writing a tool call's arguments; `tool` names the tool | the tool card's generic headline, such as "Running a command…"; "Thinking…" for a call that never becomes a card (`AskUserQuestion`, the data-app preview tools) | "Running *tool*…" |
+| `compacting` | the engine is compacting the conversation's context | "Compacting the conversation…" | "Compacting the conversation…" |
 
 On `/chat` the label sits beside the waiting dots and fades in only when the
 wait outlasts about a second. A `tool_input` frame also seals a streaming text
@@ -1345,6 +1468,67 @@ sandbox image on the Agnes host. Two backends, one engine:
 |---|---|---|
 | `e2b` (engine default) | an E2B microVM, rented per chat | `E2B_API_KEY`, a public origin the sandbox can reach |
 | `docker` (this section) | a container of `KAI_SANDBOX_IMAGE` on this host, driven through `apps-runner` | `--profile apps`, the sandbox image, a shared gateway key |
+
+**The `e2b` backend needs the engine's sandbox template in the key's team.**
+E2B templates are private to a team, and the engine image names the one it was
+built against (`E2B_TEMPLATE_ALIAS`, `kai-agent:` plus a hash of its
+`template.ts`); a team without that tag answers the first sandbox turn with
+`404: template 'kai-agent' not found`. On a `customer-instance` VM whose
+`kai_sandbox_backend` is `e2b`, the startup script pulls the engine image and
+runs its own `npm run e2b:build:prod` in a one-off engine container, with the
+engine's env, before it starts the engine. Every boot -- a new engine image, a
+reboot after the key changed -- so builds the tag the image asks for against
+the team of the engine's `E2B_API_KEY` and `E2B_DOMAIN`; on a new VM that
+happens before the engine serves its first chat, while on a reboot Docker has
+already restarted the previous engine container, which serves until the script
+recreates it. The build skips a tag that already exists, delays the engine by
+a few minutes when it does build, and only warns on failure, as it does when
+the key is not an `e2b_` key yet: the engine starts either way. Keboola's
+Kubernetes chart runs the same script as a pre-upgrade hook. On a hand-run
+compose deployment, run it in the engine container whenever its image changes.
+
+**The E2B key lives in the Agnes vault, not in Secret Manager.** An admin
+enters it in Server config under **Chat sandboxes — E2B API key**; Agnes stores
+it in its secrets vault (`kai/e2b_api_key`) and never returns it. Every boot of
+a `customer-instance` VM reads it from the vault with
+`/opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh boot` and writes it into the engine's env before the
+engine image is pulled, so the template build above runs against it. After
+entering or changing the key, the operator applies it with
+`sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply` (or reboots the
+VM): it rebuilds the template unless the engine env sets `SANDBOX_BACKEND_DEFAULT=keboola` (the docker sandbox backend) and recreates only the
+engine container. When that template build fails, `apply` exits 1 with
+`the E2B sandbox template build failed; the engine was not recreated — fix the
+cause and run apply again` and leaves the running engine untouched; the env
+file already holds the new key and domain, so a reboot would start the engine
+with them. The recreate interrupts the turns in flight: Docker stops the
+engine after 10 s, so a long turn ends without the engine's restart notice.
+The same panel holds the **E2B domain** (`kai.e2b_domain` in the writable
+instance config overlay, not the vault). The whole E2B handoff, key and
+domain alike, needs the Postgres app-state backend: on DuckDB both saves answer
+`501 requires_postgres_backend`. The boot and `apply` write the domain as
+`E2B_DOMAIN` into the same managed block, which the boot appends after the
+deployment's `kai_agent_env`, so it wins over an `E2B_DOMAIN` set there. The
+domain is one of the two E2B endpoints, `e2b.dev` or `e2b-juliett.dev` (EU);
+any other value is refused, because the engine sends the key to that host.
+"Not set here" (empty) leaves the deployment's `E2B_DOMAIN` in place, else
+E2B's default `e2b.dev`. The key must belong to a team on that domain;
+otherwise the first sandbox turn answers 401.
+Change the key outside working hours. A key from a different E2B team cannot
+reach the sandboxes created under the old one, so chats whose sandbox lives in
+the old team lose it. Without a key, the boot writes the placeholder
+`E2B_API_KEY=not-configured`: the engine starts and chat works, but every E2B
+sandbox turn fails until a key is entered and applied. The boot writes the same
+placeholder when it cannot read the vault or the image has no sync helper; if
+E2B sandbox turns fail after a reboot while Server config shows the key as set,
+run the apply command again. The vault key requires the Postgres app-state
+backend (the module's `postgres_image`): on a DuckDB-backed instance the
+in-container CLI cannot open the database while the app holds it, so `apply` and
+the boot read fail and the engine runs with the placeholder. The
+`kai_agent_e2b_key_secret`
+module input is retired; a non-empty value fails the plan. An existing VM keeps
+its startup script (`ignore_changes` on `metadata_startup_script`) and loses
+access to the Secret Manager secret on this module version, so moving an
+instance to it must replace the VM in the same apply (bump `vm_revision`).
 
 Why bother: no third-party cloud in the loop (single-tenant deployments), no
 per-call internet hop between engine and sandbox, and a container start
@@ -1437,7 +1621,8 @@ already harvested into the Files panel, but neither is copied back into the
 fresh sandbox the next turn builds from the workspace template. This is why
 `KAI_SANDBOX_PAUSED_MAX_AGE_S` stays at 14 days: shortening it would lose the
 same files with no memory pressure to justify it, and the stop above already
-releases the memory. The cap is not a memory budget: up to an hour after their
+releases the memory. API sessions do not wait for it: Agnes ends their
+sandbox when it pauses the session (see *Session lifecycle*). The cap is not a memory budget: up to an hour after their
 last turn, 20 paused sandboxes at `KAI_SANDBOX_MEM_LIMIT=1g` can still hold
 20 GB, so size it against the host.
 
@@ -1869,6 +2054,101 @@ Workspace Prompt, RBAC-filtered marketplace components, the agent
 persona/memories when the session is bound to an agent, and the chat
 profile's persona and skill when it has one) — never from the
 user's on-host workspace tree.
+
+## Durable turns
+
+`features.chat_durable_turns` (default off, Postgres only, live) makes a web
+chat turn a recorded thing instead of an in-memory one. See
+[`feature-flags.md`](feature-flags.md).
+
+- **Ownership.** `chat_owner` holds, per chat, the gateway that may run it, an
+  ownership generation that only grows, a lease, and the quiesce flag. A
+  gateway acquires ownership when it makes a session live; acquisition is
+  refused while another gateway's lease is live (`503 chat_owned_elsewhere`),
+  and every acquisition bumps the generation. The lease (`chat.durable_turn_lease_seconds`, default 120) is renewed on the
+  reaper tick and by every dispatch; finished turn records are deleted after
+  `chat.durable_turn_retention_days` (default 30) by an hourly sweep. A gateway whose renewal finds another
+  generation is fenced: it stops its session locally and every later write of
+  its is refused by the generation check.
+- **Turns.** `chat_turns` has three independent groups per delivered user
+  message. Execution (`reserved`, `delivered`, `ambiguous`, `ended`,
+  `quiesced`) advances to `ended` only at that turn's own `done`, so an answer
+  persisted before `done` leaves the turn `delivered`. The outcome
+  (`completed`, `failed`, `interrupted`, `not_answered`) is set once, in the
+  same transaction as its transcript row. Evidence (`unknown`, `unverified`,
+  `verified`) only ever rises. Sequence numbers are reserved under the
+  session's stdin lock immediately before the write, so they follow stdin
+  order. Turns that belong to an agent job keep their own bookkeeping and get
+  no row.
+- **Recovery.** A new owner (or the same gateway when it shuts down) recovers
+  turns that no longer have a live runner in three steps, holding and renewing
+  ownership throughout. Quiesce: set `quiesce_generation` and
+  `quiesce_sandbox_id`, which makes every gateway refuse dispatch. Stop: destroy
+  exactly that sandbox by id and verify (the K1 teardown, so it also covers a
+  session that was already paused and has no live handle). Recover: a separate
+  transaction authorized for the new owner, matching the old generation and
+  that sandbox, marks every non-ended turn `quiesced` with `verified` evidence,
+  writes an `interrupted` outcome plus a transcript row only for turns that
+  have no outcome, and clears the quiesce flag and the session's sandbox
+  reference. The reference is kept until the stop is verified. When the stop
+  cannot be verified the conversation answers `503 chat_turn_quiescing` and the
+  next attach starts over from the persisted sandbox id.
+- **Fencing.** Every turn write takes a shared lock on the ownership row and
+  checks owner and generation under it; dispatch extends the lease under the
+  exclusive lock, and recovery additionally needs a live lease. A renewal that
+  keeps failing past the lease fences the session. A database failure while
+  recording an outcome drops the write instead of falling back to an unfenced
+  transcript append, and a crash respawn interrupts the unfinished turn
+  through the same recovery instead of redelivering it. The session cleanup
+  (reference clearing) runs before ownership is released.
+- **kai-agent.** The provider cannot verify termination. It declares
+  `isolates_turns_on_new_handle` (proven by a test that a fresh handle never
+  yields frames of a message the previous handle started), and only then does
+  recovery proceed after an unverified stop: turns are `quiesced` with
+  `unverified` evidence and the next turn runs on a fresh handle.
+- **Shutdown.** With the switch on, a deploy does not pause a session that has
+  an unfinished turn. The quiesce flag is set first, then the runner is stopped
+  and the sandbox verified gone, and only then is the turn closed with its
+  partial output as the interrupted answer; nothing is replayed.
+  Idle sessions and sessions parked with no unfinished turn keep today's pause.
+  If the drain budget runs out first, the quiesce flag and the sandbox
+  reference stay and the next owner finishes the recovery.
+- **Stop.** `POST /api/chat/sessions/{chat_id}/turns/cancel` is a thin adapter
+  onto the same verified-stop machinery as the agent-run cancel, not a second
+  lifecycle. It records a stop request on each named turn (and flags the turn's
+  chat `agent_runs` row in the same transaction), then signals the executing
+  turn with its turn id through a signal-only path: one targeted cancel frame to the runner, no `cancelled` broadcast and no transcript row, so retries repeat nothing and the page keeps showing the answer as running until proof. The request is `requested` and stays so until the turn's
+  evidence reaches `verified` after the request: its `done` with executor-end
+  proof, a dispatch refused before the write, or a verified termination of its
+  sandbox. Confirmation is its own write-once timestamp and never rewrites the
+  outcome, so an answer persisted before `done` stays `completed` and the stop is
+  confirmed later. A provider that cannot verify termination (kai-agent) never
+  confirms from a teardown; only an engine-reported executor end does. The
+  scheduled sweep re-signals an unconfirmed request three times with backoff and
+  then escalates, only through the quiesce barrier: in one transaction it checks
+  that the request is unresolved, that the target is the executing turn by
+  execution state, that this gateway owns the chat (or acquires it when the lease
+  lapsed), and that the session's sandbox is the one recorded when the turn was
+  dispatched. A teardown that could not be verified leaves the session dead but protected from cleanup, and the next sweep resumes the same pending quiesce for that sandbox and turn without a browser reconnect; the session is removed under the same lock that ran the teardown. Turn-end harvesting is quiesced and outputs are harvested before the sandbox is destroyed, as for a session delete. The budget is bounded: an in-flight harvest gets the larger share, and if it still has not finished it is cancelled (its gate released) with a warning, so files it had not uploaded yet are lost by design rather than letting a slow harvest delay the teardown. Known limitation: after a stop is exhausted without proof that the sandbox stopped, the reaper does nothing to that session. It stays registered and protected with its sandbox, one warning is logged per session, and the sandbox remains until the user reconnects (the pending quiesce is processed first) or the gateway restarts; reclaiming it from the reaper needs a fenced sandbox-identity design and is tracked as a follow-up. After a verified teardown the handle is released without a second provider call. A request that nothing could act on for an hour reports `unconfirmed` too, and an explicit new Stop on a turn that is still executing starts a fresh bounded cycle. The sweep is bounded (six attempts that actually delivered a signal or escalation: three signals, then escalation attempts; a sweep that could not resolve the owner spends none), after which the request reports `unconfirmed` ("Stop not confirmed"), keeps the outcome and can still be confirmed by later verified evidence; an ended turn is never escalated into a sandbox that may be idle or reused. A pending quiesce for the same sandbox is adopted by whichever owner holds the chat now, after the target and sandbox are re-checked. Late `done` frames that name an already-ended turn upgrade its evidence by turn id; such a frame is always consumed, never counted as the executing turn's completion, and its write is retried a few times in the background. Any check failing leaves the request `requested` and destroys
+  nothing, so a delayed escalation can never reach a later turn or a replacement
+  sandbox. A queued target is never escalated; the runner drops it unstarted.
+  Turns of the destroyed sandbox that were delivered behind the target end as
+  `interrupted` (`stopped_with_previous`), turns never written to the runner as
+  `not_answered`, and the target as `stopped` unless it already has an outcome.
+- **Reading.** `GET /api/chat/sessions/{chat_id}/status?turn_ids=a,b` returns,
+  next to the running indicator, every pending turn and the turns asked for,
+  so a page can learn how a turn it showed ended.
+- **Stop without durable turns.** A conversation durable turns do not track
+  stops over its socket: `{type: "cancel"}` cancels whatever turn runs, and the
+  server answers that socket with an unsequenced `cancel_result` frame naming
+  `ChatManager.cancel`'s outcome (`delivered`, `published`, `no_runner`, …).
+  Both web Stops pass `running_only`: a session whose runner owes no `done`
+  answers `not_running` and gets no `cancelled` frame or transcript row.
+  When the socket is not open, or neither `cancel_result` nor the turn's end
+  arrives within five seconds, the page posts `turns/cancel` with an empty
+  `turn_ids`, which sends the same untargeted cancel from the server and reports
+  its `signal`. The page always shows the result: "Stop sent", "Nothing is
+  running to stop" or "Stop not confirmed".
 
 ## Known limitations (v1)
 

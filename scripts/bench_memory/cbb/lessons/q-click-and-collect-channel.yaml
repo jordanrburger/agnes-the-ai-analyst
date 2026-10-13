@@ -1,0 +1,14 @@
+id: q-click-and-collect-channel
+statement: 'Open question: is a click-and-collect order a store sale or an online sale?'
+audience: company
+route: open_question
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: click-collect-missing-sofia
+  user: sofia@outfitters.example
+  at: '2026-04-01T11:00:00Z'
+  kind: knowledge_missing
+questions: []

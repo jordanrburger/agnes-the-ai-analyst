@@ -282,7 +282,6 @@ _FOUNDATION_MCP_SERVER_NAME = "agnes-foundation"
 
 _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
     {
-        "activity",
         "agent_attention",
         "agent_builder_propose",
         "agent_job_file_download",
@@ -290,8 +289,12 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "agent_job_get",
         "agent_list",
         "agent_run_get",
+        "agent_run_transcript",
         "agent_runs",
         "agent_schedules",
+        "agent_session_file_download",
+        "agent_session_files",
+        "agent_tools",
         "agent_usage",
         "agnes_data_app_close",
         "agnes_data_app_credentials",
@@ -300,6 +303,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_comment_get",
         "artifact_comments",
         "artifact_data",
+        "artifact_actions",
         "artifact_decisions",
         "artifact_diff",
         "artifact_facets",
@@ -310,12 +314,16 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_read",
         "artifact_reads",
         "artifact_share_get",
+        "artifact_starter_get",
         "artifact_tag_list",
         "artifact_versions",
         "artifact_watch_channel_list",
         "artifact_watch_list",
         "artifact_webhook_list",
         "catalog",
+        "certified_queries_list",
+        "certified_query_get",
+        "certification_request_suggest",
         "chat_skills",
         "chat_suggestions",
         "collection_file_read",
@@ -348,11 +356,9 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "graph_neighbors",
         "graph_search",
         "graph_type_map",
-        "issue_queue_list",
         "knowledge_search",
         "library_list",
         "library_show",
-        "list_contributed_skills",
         "list_my_issues",
         "marketplace_detail",
         "marketplace_search",
@@ -361,13 +367,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "notifications_list",
         "query",
         "schema",
-        "semantic_feedback_list",
-        "semantic_layer_health",
-        "semantic_model_coverage",
         "semantic_model_get",
         "semantic_model_search",
-        "semantic_mutes_list",
-        "semantic_source_list",
         "server_info",
         "skills",
         "source_credentials_status",
@@ -394,6 +395,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "wallet_reconciliation",
         "wallet_spend_trend",
         "wallet_my_purchases",
+        "wallet_funding",
         "wallet_status",
         "wallet_top_spend",
         "whoami",
@@ -998,21 +1000,6 @@ class _ApprovalCopy:
 
 
 def _action_copy(advice: str) -> _ApprovalCopy:
-    """Copy for a class that gates an ACTION — a command, an MCP tool, an
-    unclassified builtin.
-
-    The three share every string but the closing advice, which is the only
-    thing that differs between "run this command yourself" and "do this in
-    a session you can answer from". Reproduced byte-for-byte from the four
-    outcome branches these templates replaced, and pinned there by
-    ``tests/test_chat_approval_gate.py::test_action_copy_is_unchanged``.
-
-    The timeout wording says "stop", not "carry on", deliberately: the
-    request was never seen, so the tool did not run and nothing downstream
-    of it can be assumed. Without it the model read a bare "timed out" as
-    a transient failure and either retried the same call on its next cycle
-    or proceeded as though the action had happened.
-    """
     return _ApprovalCopy(
         denied="The user denied this action: {reason}",
         timeout=(
@@ -2101,6 +2088,57 @@ async def _wait_workspace_ready() -> bool:
     return False
 
 
+_ACTION_MODE_ENV = "AGNES_ACTION_MODE"
+
+_ACTION_MODE_DISALLOWED_TOOLS = [
+    "Bash",
+    "BashOutput",
+    "KillShell",
+    "Read",
+    "Write",
+    "Edit",
+    "MultiEdit",
+    "NotebookEdit",
+    "Glob",
+    "Grep",
+    "WebFetch",
+    "WebSearch",
+    "Task",
+    "Agent",
+    "Skill",
+    "SlashCommand",
+    "TodoWrite",
+    "AskUserQuestion",
+    "ExitPlanMode",
+]
+
+
+def _action_mode_active() -> bool:
+    return os.environ.get(_ACTION_MODE_ENV, "").strip() == "1"
+
+
+def _action_mode_tool_allowed(tool_name: object) -> bool:
+    return isinstance(tool_name, str) and tool_name.startswith(f"mcp__{_AGNES_MCP_SERVER_NAME}__")
+
+
+def _action_mode_options(mcp_servers: dict) -> dict:
+    agnes_server = mcp_servers.get(_AGNES_MCP_SERVER_NAME)
+    return {
+        "tools": [],
+        "strict_mcp_config": True,
+        "setting_sources": [],
+        "disallowed_tools": list(_ACTION_MODE_DISALLOWED_TOOLS),
+        "mcp_servers": {_AGNES_MCP_SERVER_NAME: agnes_server} if agnes_server else {},
+    }
+
+
+async def _action_mode_hook(input_data, tool_use_id, context):
+    tool_name = (input_data or {}).get("tool_name") if isinstance(input_data, dict) else None
+    if _action_mode_tool_allowed(tool_name):
+        return {}
+    return _hook_output("deny", "This session only has the tools of its action; this one is not available.")
+
+
 def _agnes_mcp_servers() -> dict:
     """Build the ``mcp_servers`` config that connects the sandbox agent to the
     Agnes MCP stdio server (``agnes mcp``).
@@ -2153,6 +2191,8 @@ def _agnes_mcp_servers() -> dict:
         # ``user`` home the manager seeds into the runner process).
         "HOME": os.environ.get("HOME", "/home/user"),
     }
+    if _action_mode_active():
+        env[_ACTION_MODE_ENV] = "1"
     if session_id := os.environ.get("AGNES_SESSION_ID", "").strip():
         env["AGNES_SESSION_ID"] = session_id
     servers: dict = {
@@ -2319,12 +2359,16 @@ _WALLET_UNDELIVERED_NOTE = (
 )
 PAID_FETCH_GUIDANCE = (
     "Quote first: call with quote_only true to get the merchant's price, payee and network without paying "
-    "anything; a resource that is not behind a paywall comes back unpaid either way. If the merchant "
+    "anything; a quote needs no max_amount_usd (omit it or send 0) and is refused with the same per-purchase "
+    "cap code the purchase would get. A resource that is not behind a paywall comes back unpaid either way. "
+    "If the merchant "
     "documents a free preview of the answer, use that before buying. Any call without quote_only can pay, "
     "whatever the URL looks like. A refusal returns `error` naming the reason (no mandate, mandate or "
     "allowance exhausted, merchant blocked, over your max amount, ...) so you can pick another path; do not "
     "retry a refusal unchanged. Every result carries an idempotency_key: to retry or re-read a purchase, "
-    "call again with the same key and the same request, never as a new purchase."
+    "call again with the same key and the same request, never as a new purchase. The one exception is a "
+    "`purchase_released` refusal: it confirms the purchase was released before payment, so a new key is safe. "
+    "Never switch keys after an ambiguous failure (a lost answer, a timeout, an unavailable error)."
 )
 _PAID_FETCH_DESCRIPTION = (
     "Fetch an HTTPS URL and, if the merchant asks for an x402 payment (HTTP 402), pay it in USDC from the "
@@ -2337,7 +2381,8 @@ _PAID_FETCH_DESCRIPTION = (
 )
 _WALLET_STATUS_DESCRIPTION = (
     "Show this run's Spending Mandate: its task, remaining and outstanding USD, and recent Wallet Purchases "
-    "with their states. Free; call it before buying to check what you can still spend."
+    "with their states, and the wallet's network with `funds` real (mainnet, real money) or test. Free; call it "
+    "before buying to check what you can still spend."
 )
 _WALLET_DISCOVER_DESCRIPTION = (
     "Search the public x402 discovery catalog for paid HTTP services the Agent Wallet can pay (its network, "
@@ -2359,7 +2404,10 @@ _PAID_FETCH_SCHEMA = {
     "properties": {
         "url": {"type": "string", "description": "HTTPS URL to fetch"},
         "method": {"type": "string", "description": "HTTP method, default GET"},
-        "max_amount_usd": {"type": "string", "description": 'Most you will pay for this request, e.g. "0.25"'},
+        "max_amount_usd": {
+            "type": "string",
+            "description": 'Most you will pay for this request, e.g. "0.25"; required to buy, omit it for a quote_only call',
+        },
         "purpose": {
             "type": "string",
             "description": "An honest explanation, in your own words, of how this purchase contributes to the mandate's task; call wallet_status first to read the task",
@@ -2373,7 +2421,7 @@ _PAID_FETCH_SCHEMA = {
             "description": "true: return the merchant's price and terms without paying; default false",
         },
     },
-    "required": ["url", "max_amount_usd", "purpose", "expected_deliverable"],
+    "required": ["url", "purpose", "expected_deliverable"],
 }
 
 
@@ -2474,7 +2522,9 @@ _BUY_ACCESS_DESCRIPTION = (
     "Agent Wallet, within the Spending Mandate your user gave this run; there is no approval prompt, the mandate is "
     "the approval. The credential stays in Agnes and is never shown to you. Quote first with quote_only true. Once "
     "bought, call the Merchant's tools (apify_search_actors, apify_call_actor, ...) directly. A refusal returns "
-    "`error` naming the reason; retry with the same idempotency_key, never as a new purchase."
+    "`error` naming the reason; retry with the same idempotency_key, never as a new purchase. A same-key retry of a "
+    "failed buy returns the access; when its `purchase_state` is `released`, the purchase was released before payment "
+    "and a new key is safe. Never switch keys after an ambiguous failure."
 )
 _BUY_ACCESS_SCHEMA = {
     "type": "object",
@@ -2602,6 +2652,7 @@ def _wallet_body_for_model(raw: str | None) -> dict:
 def present_purchase(status: int | None, data: dict, idempotency_key: str) -> dict:
     if status != 200:
         return {**wallet_error(status, data), "idempotency_key": idempotency_key}
+    funding = {"funding": data["funding"]} if data.get("funding") else {}
     if data.get("quoted"):
         return {
             "quoted": True,
@@ -2613,6 +2664,7 @@ def present_purchase(status: int | None, data: dict, idempotency_key: str) -> di
             "asset": data.get("asset"),
             "resource": data.get("resource"),
             "idempotency_key": idempotency_key,
+            **funding,
         }
     delivered = bool(data.get("delivered"))
     out = {
@@ -2626,6 +2678,7 @@ def present_purchase(status: int | None, data: dict, idempotency_key: str) -> di
         "headers": data.get("headers") or {},
         "truncated": bool(data.get("truncated")),
         "idempotency_key": idempotency_key,
+        **funding,
         **_wallet_body_for_model(data.get("body_base64")),
     }
     refusal = data.get("refusal")
@@ -3613,6 +3666,130 @@ def _max_turns_from_env() -> int | None:
     return value if value > 0 else None
 
 
+_TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "stopped", "killed"})
+_PROMPT_TOO_LONG_MARKER = "prompt is too long"
+
+
+def _str_or_none(value) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _int_or_none(value) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _context_exhausted(stop_reason: str | None, errors) -> bool:
+    if stop_reason == "model_context_window_exceeded":
+        return True
+    if isinstance(errors, list | tuple):
+        return any(isinstance(e, str) and _PROMPT_TOO_LONG_MARKER in e.lower() for e in errors)
+    return False
+
+
+class RunFacts:
+    def __init__(self) -> None:
+        self.pending_tasks: dict[str, str] = {}
+        self._turn_id: str | None = None
+        self._seq = 0
+        self._compactions = 0
+        self.local_cause: str | None = None
+        self._result: dict | None = None
+        self._unattributed_result = False
+        self.stream_abandoned = False
+
+    def begin_turn(self, turn_id: str | None) -> None:
+        self._turn_id = turn_id if isinstance(turn_id, str) and turn_id else None
+        self._seq = 0
+        self._compactions = 0
+        self.local_cause = None
+        self._result = None
+        self._unattributed_result = False
+        self.stream_abandoned = False
+
+    def note_cause(self, cause: str) -> None:
+        if self.local_cause is None:
+            self.local_cause = cause
+
+    def _next_seq(self) -> int:
+        self._seq += 1
+        return self._seq
+
+    def observe_system(self, msg) -> None:
+        subtype = getattr(msg, "subtype", None)
+        data = getattr(msg, "data", None)
+        data = data if isinstance(data, dict) else {}
+        if subtype == "compact_boundary":
+            self._compactions += 1
+            if self._turn_id:
+                _emit(
+                    {
+                        "type": "run_progress",
+                        "engine": "claude-code",
+                        "turn_id": self._turn_id,
+                        "seq": self._next_seq(),
+                        "compactions": self._compactions,
+                    }
+                )
+            return
+        task_id = getattr(msg, "task_id", None) or data.get("task_id")
+        if not isinstance(task_id, str) or not task_id:
+            return
+        if subtype == "task_started":
+            self.pending_tasks[task_id] = "running"
+        elif subtype == "task_notification":
+            status = getattr(msg, "status", None) or data.get("status")
+            if status in _TERMINAL_TASK_STATUSES:
+                self.pending_tasks.pop(task_id, None)
+        elif subtype == "task_updated":
+            patch = getattr(msg, "patch", None) or data.get("patch")
+            status = patch.get("status") if isinstance(patch, dict) else None
+            if status in _TERMINAL_TASK_STATUSES:
+                self.pending_tasks.pop(task_id, None)
+
+    def observe_result(self, msg) -> None:
+        if self._result is not None:
+            return
+        origin = getattr(msg, "origin", None)
+        kind = origin.get("kind") if isinstance(origin, dict) else getattr(origin, "kind", None)
+        if kind not in (None, "human"):
+            self._unattributed_result = True
+            return
+        stop_reason = _str_or_none(getattr(msg, "stop_reason", None))
+        self._result = {
+            "result_subtype": _str_or_none(getattr(msg, "subtype", None)),
+            "stop_reason": stop_reason,
+            "terminal_reason": _str_or_none(getattr(msg, "terminal_reason", None)),
+            "num_turns": _int_or_none(getattr(msg, "num_turns", None)),
+            "is_error": getattr(msg, "is_error", None) if isinstance(getattr(msg, "is_error", None), bool) else None,
+            "api_error_status": _int_or_none(getattr(msg, "api_error_status", None)),
+            "context_exhausted": _context_exhausted(stop_reason, getattr(msg, "errors", None)),
+        }
+
+    def emit_end(self, *, crashed: bool = False, stream_broken: bool = False) -> None:
+        if not self._turn_id:
+            return
+        facts: dict = {
+            "local_cause": "turn_crashed" if crashed else self.local_cause,
+            "terminal_observed": self._result is not None and not crashed,
+            "result_attributed": not self._unattributed_result,
+            "background_tasks_pending": len(self.pending_tasks),
+            "compactions_complete": not (crashed or stream_broken or self.stream_abandoned),
+        }
+        if self._result is not None:
+            facts.update(self._result)
+        _emit(
+            {
+                "type": "run_end",
+                "engine": "claude-code",
+                "turn_id": self._turn_id,
+                "seq": self._next_seq(),
+                "final": True,
+                "compactions": self._compactions,
+                "facts": facts,
+            }
+        )
+
+
 async def _real_agent_loop(
     queue: asyncio.Queue[dict],
     workdir: Path,
@@ -3706,19 +3883,22 @@ async def _real_agent_loop(
     # `create_sdk_mcp_server`/`tool` — degrade to no delegation capability
     # rather than crash the runner (same posture as the HookMatcher/
     # can_use_tool feature probes above).
-    delegation_server = _delegation_mcp_server()
+    delegation_server = None if _action_mode_active() else _delegation_mcp_server()
     if delegation_server is not None:
         mcp_servers = {**mcp_servers, "agnes-delegation": delegation_server}
-    wallet_server = _wallet_mcp_server()
+    wallet_server = None if _action_mode_active() else _wallet_mcp_server()
     if wallet_server is not None:
         mcp_servers = {**mcp_servers, _WALLET_MCP_SERVER_NAME: wallet_server}
     _guard_reserved_mcp_servers(workdir)
+    action_mode = _action_mode_active()
     options_kwargs: dict = dict(
         permission_mode="bypassPermissions",
         cwd=str(workdir),
         setting_sources=["user", "project", "local"],
         mcp_servers=mcp_servers,
     )
+    if action_mode:
+        options_kwargs.update(_action_mode_options(_agnes_mcp_servers()))
     # Approval gate (SDK in-process PreToolUse hook). HookMatcher AND the
     # ClaudeAgentOptions.hooks field must both exist — an older sandbox
     # image (its :latest tag is mutable, outside the wheel's pin) could
@@ -3748,6 +3928,17 @@ async def _real_agent_loop(
             )
         else:
             options_kwargs["hooks"] = {"PreToolUse": _build_pretool_matchers(gate, HookMatcher)}
+    if action_mode:
+        try:
+            from claude_agent_sdk import HookMatcher as _ActionHookMatcher  # type: ignore[attr-defined]
+        except ImportError:
+            _ActionHookMatcher = None
+        if not _hooks_supported or _ActionHookMatcher is None:
+            raise RuntimeError("action mode needs an SDK that can register a PreToolUse hook")
+        hooks = options_kwargs.setdefault("hooks", {})
+        hooks["PreToolUse"] = [_ActionHookMatcher(matcher=None, hooks=[_action_mode_hook])] + list(
+            hooks.get("PreToolUse", [])
+        )
     _can_use_tool_supported = "can_use_tool" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {})
     if question_gate is not None:
         try:
@@ -3882,6 +4073,7 @@ async def _real_agent_loop(
         turn_active = False
         running_turn_id: str | None = None
         dropped_turn_ids: set[str] = set()
+        facts = RunFacts()
 
         def _cancel_action(cancel: dict) -> str:
             """What a ``cancel`` frame does: ``interrupt`` the executing turn,
@@ -3971,6 +4163,7 @@ async def _real_agent_loop(
             text = frame.get("text", "")
             running_turn_id = frame.get("turn_id")
             turn_active = True
+            facts.begin_turn(running_turn_id)
 
             await client.query(text)
 
@@ -3986,7 +4179,13 @@ async def _real_agent_loop(
             if stop_signal is not None:
                 stop_signal.reset()
             turn_task = asyncio.create_task(
-                _consume_turn(client, tool_calls_per_turn=tool_calls_per_turn, gate=gate, question_gate=question_gate)
+                _consume_turn(
+                    client,
+                    tool_calls_per_turn=tool_calls_per_turn,
+                    gate=gate,
+                    question_gate=question_gate,
+                    facts=facts,
+                )
             )
             interrupted_this_turn = False
             # Woken when a gate gives up on an absent user — the first
@@ -4008,6 +4207,7 @@ async def _real_agent_loop(
                         # Stop does, rather than let the model spend the rest
                         # of it acting on answers it made up.
                         stop_task = None
+                        facts.note_cause("human_input_timeout")
                         if gate is not None:
                             gate.cancel_all()
                         if question_gate is not None:
@@ -4055,6 +4255,7 @@ async def _real_agent_loop(
                             if question_gate is not None:
                                 question_gate.cancel_all()
                             interrupted_this_turn = True
+                            facts.note_cause("cancel_requested")
                             await _interrupt(client)
                         elif mid.get("type") == "approval_decision":
                             # Mid-turn is the normal case: the tool call is
@@ -4094,8 +4295,14 @@ async def _real_agent_loop(
                     file=sys.stderr,
                     flush=True,
                 )
+                facts.emit_end(stream_broken=True)
             else:
-                await turn_task  # propagate a crashed turn (outer handler emits error frame)
+                try:
+                    await turn_task
+                except Exception:
+                    facts.emit_end(crashed=True)
+                    raise
+                facts.emit_end()
             # `done` is emitted here, not inside `_consume_turn`, so it never
             # fires ahead of a genuine crash: `await turn_task` above raises
             # before reaching this line, and the manager's `error` frame
@@ -4114,6 +4321,7 @@ async def _consume_turn(
     tool_calls_per_turn: int = 50,
     gate: ApprovalGate | None = None,
     question_gate: QuestionGate | None = None,
+    facts: RunFacts | None = None,
 ) -> None:
     """Drain one turn's ``receive_response()`` stream into outbound frames.
 
@@ -4292,6 +4500,8 @@ async def _consume_turn(
                         "model": model,
                     }
                 )
+            if facts is not None:
+                facts.stream_abandoned = True
             _emit(
                 {
                     "type": "error",
@@ -4434,7 +4644,13 @@ async def _consume_turn(
                     flush=True,
                 )
 
+        elif isinstance(msg, SystemMessage):
+            if facts is not None:
+                facts.observe_system(msg)
+
         elif isinstance(msg, ResultMessage):
+            if facts is not None:
+                facts.observe_result(msg)
             if msg.usage:
                 tokens_in = msg.usage.get("input_tokens", tokens_in)
                 tokens_out = msg.usage.get("output_tokens", tokens_out)

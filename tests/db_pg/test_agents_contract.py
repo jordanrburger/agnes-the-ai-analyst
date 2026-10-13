@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -221,6 +222,22 @@ def test_the_seeded_default_is_ready_not_a_draft(repo):
     assert repo.get_or_create_default("u1")["status"] == "ready"
 
 
+def test_concurrent_first_touches_seed_one_default(repo):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    barrier = threading.Barrier(6, timeout=10)
+
+    def touch():
+        barrier.wait()
+        return repo.get_or_create_default("u1")["id"]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        ids = set(pool.map(lambda _: touch(), range(6)))
+    assert len(ids) == 1
+    assert [a["id"] for a in repo.list_for_user("u1") if a.get("is_default")] == list(ids)
+
+
 def test_a_pre_existing_draft_default_is_promoted_on_first_touch(repo):
     """Instances seeded before the fix carry `status='draft'` on their
     default. The DuckDB migration ladder is frozen (A3) and a PG-only Alembic
@@ -433,6 +450,24 @@ def test_scope_snapshot_roundtrip(repo):
     repo.record_scope_snapshot(id="s1", session_id="c1", agent_id="a1", effective_scope='{"tables": ["t1"]}')
     snaps = repo.list_scope_snapshots("c1")
     assert len(snaps) == 1 and snaps[0]["effective_scope"] == '{"tables": ["t1"]}'
+
+
+def test_scrub_scope_snapshot_forgets_only_the_named_caller_or_sessions(repo):
+    repo.record_scope_snapshot(
+        id="s1", session_id="c1", agent_id="a1", effective_scope='{"caller_user_id": "u1", "caller_authority": {}}'
+    )
+    repo.record_scope_snapshot(id="s2", session_id="c2", agent_id="a1", effective_scope='{"caller_user_id": "u10"}')
+    repo.record_scope_snapshot(id="s3", session_id="c3", agent_id="a1", effective_scope="not json u1")
+
+    assert repo.scrub_scope_snapshot_caller("u1") == 1
+
+    assert json.loads(repo.list_scope_snapshots("c1")[0]["effective_scope"]) == {}
+    assert json.loads(repo.list_scope_snapshots("c2")[0]["effective_scope"]) == {"caller_user_id": "u10"}
+    assert repo.list_scope_snapshots("c3")[0]["effective_scope"] == "not json u1"
+
+    assert repo.scrub_scope_snapshot_sessions(["c2", "c3"]) == 1
+    assert json.loads(repo.list_scope_snapshots("c2")[0]["effective_scope"]) == {}
+    assert repo.list_scope_snapshots("c3")[0]["effective_scope"] == "not json u1"
 
 
 def test_agent_for_scope_item_finds_the_binding_holder(repo):

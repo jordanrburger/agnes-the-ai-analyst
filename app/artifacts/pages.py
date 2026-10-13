@@ -36,11 +36,12 @@ from __future__ import annotations
 
 import base64
 import html
+import json
 import mimetypes
 import re
 from collections.abc import Sequence
 from pathlib import Path
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlencode
 
 #: The design system, as one inline block. Colours are declared as custom
 #: properties (never as a raw hex in a ``background:``), so the dark block only
@@ -221,6 +222,21 @@ _VERSIONS_CSS = """
   overflow-wrap: anywhere; }
 .vrow-links { margin-top: .55rem; display: flex; flex-wrap: wrap; gap: .9rem;
   font-family: var(--font-mono); font-size: .78rem; }
+"""
+
+_NUMBERS_CSS = """
+.num { background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: .9rem 1rem; margin-bottom: .8rem; }
+.num h2 { margin: 0 0 .4rem; font-family: var(--font-mono); font-size: 1rem; }
+.num dl { display: grid; grid-template-columns: max-content 1fr; gap: .15rem .9rem;
+  margin: .5rem 0; font-size: .85rem; }
+.num dt { color: var(--muted); font-family: var(--font-mono); font-size: .74rem; }
+.num dd { margin: 0; overflow-wrap: anywhere; }
+.num table { border-collapse: collapse; font-size: .8rem; margin: .5rem 0; }
+.num th, .num td { border: 1px solid var(--line); padding: .2rem .5rem; text-align: left; }
+.num pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono);
+  font-size: .76rem; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 8px; padding: .7rem; }
 """
 
 _GALLERY_CSS = """
@@ -476,7 +492,7 @@ def ai_hint_comment(share_id: str) -> str:
         f"in their Agnes profile, {PAT_PAGE_PATH} on the main Agnes site), or use the "
         "Agnes MCP server (artifact_* tools) or the `agnes artifact` CLI. Rules: read "
         "the metadata, versions and comments before writing; send ONE consolidated "
-        'document comment; stop once the status is "final". -->\n'
+        "document comment; stop once the author closes commenting or says the review is over. -->\n"
     )
 
 
@@ -740,6 +756,7 @@ def reader_menu_script_tag(
     hidden: Sequence[str] = (),
     manage_url: str | None = None,
     brand: str | None = None,
+    numbers: bool = False,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -844,10 +861,12 @@ def reader_menu_script_tag(
         attrs += f' data-manage="{html.escape(manage_url, quote=True)}"'
     if brand:
         attrs += f' data-brand="{html.escape(brand, quote=True)}"'
+    if numbers:
+        attrs += ' data-numbers="1"'
     return attrs + "></script>"
 
 
-def ask_page_path(ref: str) -> str:
+def ask_page_path(ref: str, version: int | None = None) -> str:
     """The main-origin path of the "Ask Agnes" companion page for the
     artifact addressed as ``ref`` — ``/artifacts/<ref>/ask``.
 
@@ -859,7 +878,8 @@ def ask_page_path(ref: str) -> str:
     link cuts the companion off with the link — percent-encoded so no ref
     can add a path segment.
     """
-    return f"/artifacts/{quote(str(ref), safe='')}/ask"
+    path = f"/artifacts/{quote(str(ref), safe='')}/ask"
+    return path if version is None else f"{path}?v={int(version)}"
 
 
 def _html_attr(name: str, value: str) -> str:
@@ -1180,6 +1200,201 @@ def versions_page(
 <a href="/llms.txt">for agents</a></footer>
 </main>
 {note}""",
+    )
+
+
+_NUMBERS_CAUSES: dict[str, tuple[str, bool]] = {
+    "sql_entry": ("This number comes from the author's own SQL, and no one has certified it.", True),
+    "data_too_old": (
+        "The data behind this number is older than its approval allows. Refresh the numbers in the document,"
+        " then check again.",
+        False,
+    ),
+    "remote_table": (
+        "This number reads a remote table, which cannot be verified. Ask the author to base it on a synced table.",
+        False,
+    ),
+    "truncated": (
+        "The result was cut at the row limit, so it cannot be verified. Ask the author to narrow the query.",
+        False,
+    ),
+    "check_missing": (
+        "The daily check of this certified query has not run yet. Its owner is notified when a check fails.",
+        False,
+    ),
+    "check_mismatch": (
+        "The daily check of this certified query no longer matches its reference answer. The query's owner"
+        " has to fix or recertify it; contact them, requesting certification again does not help.",
+        False,
+    ),
+    "check_error": (
+        "The daily check of this certified query failed to run. The query's owner has to fix or recertify it;"
+        " contact them, requesting certification again does not help.",
+        False,
+    ),
+    "check_overdue": (
+        "The daily check of this certified query is overdue. The query's owner has to get it running again;"
+        " contact them, requesting certification again does not help.",
+        False,
+    ),
+    "feature_disabled": ("Verified numbers are turned off on this instance.", False),
+    "approval_revoked": ("The approval this number relied on was withdrawn.", True),
+    "definition_changed": ("The definition changed after it was approved.", True),
+    "certification_revoked": ("The certification this number relied on was withdrawn.", True),
+    "certification_superseded": (
+        "The query was certified again. Ask the author to publish a new version to pin the new certification.",
+        False,
+    ),
+}
+_NUMBERS_CAUSE_DEFAULT = ("Agnes cannot trace where the data behind this number comes from.", True)
+
+
+def _numbers_request_href(item: dict, request: dict) -> str:
+    verification = item["verification"]
+    params = {"artifact": request["artifact_id"], "query": str(item.get("name") or "")}
+    if request.get("version"):
+        params["version"] = str(request["version"])
+    result_id = item.get("result_id") or verification.get("result_id")
+    if result_id:
+        params["result"] = str(result_id)
+    return f"{request['origin']}/metric-catalog/requests/new?{urlencode(params)}"
+
+
+def _numbers_next_step(item: dict, request: dict | None) -> str:
+    verification = item["verification"]
+    if item.get("pending") or verification["status"] in ("verified", "verified_narrowed"):
+        return ""
+    if item.get("error") and verification.get("reason") in (None, "provenance_unknown"):
+        return ""
+    text, can_request = _NUMBERS_CAUSES.get(str(verification.get("reason") or ""), _NUMBERS_CAUSE_DEFAULT)
+    link = ""
+    if can_request and request and request.get("origin") and request.get("artifact_id"):
+        href = html.escape(_numbers_request_href(item, request), quote=True)
+        link = f' <a class="primary" href="{href}" rel="noopener">Request certification</a>'
+    return f'<p class="empty">Why it is not verified: {html.escape(text)}{link}</p>'
+
+
+def _numbers_cell(value: object) -> str:
+    return html.escape("" if value is None else str(value)[:200])
+
+
+def _numbers_item(item: dict, request: dict | None = None) -> str:
+    verification = item["verification"]
+    status = str(verification["status"])
+    reason = verification.get("reason")
+    label = f"{status} \u00b7 {reason}" if reason else status
+    note = ""
+    if item.get("pending"):
+        label = "pending"
+    elif status == "verified_narrowed":
+        viewer = item.get("mode") == "viewer"
+        label = "Verified calculation \u00b7 your data" if viewer else "Verified calculation \u00b7 shared data"
+        note = (
+            "Uses an approved calculation on data your access permits; rows or columns may be restricted."
+            if viewer
+            else "Uses an approved calculation on shared data; rows or columns may be restricted."
+        )
+    if verification.get("kind") == "certified_query":
+        origin = [
+            (
+                "Certified query",
+                html.escape(
+                    str(verification.get("certified_query_title") or verification.get("certified_query_slug") or "")
+                ),
+            ),
+            ("Certified by", html.escape(str(verification.get("certified_by_email") or "unknown"))),
+            ("Daily check", html.escape(str(verification.get("check_health") or "none"))),
+            ("Last check", html.escape(str(verification.get("last_check_at") or "never"))),
+        ]
+    else:
+        origin = [
+            ("Metric", _numbers_metric(item, verification)),
+            ("Approved by", html.escape(str(verification.get("approved_by_email") or "unknown"))),
+        ]
+    facts = [
+        *origin,
+        ("Data as of", html.escape(str(verification.get("data_as_of") or "unknown"))),
+        ("Valid until", html.escape(str(verification.get("expires_at") or "not applicable"))),
+        ("Checked at", html.escape(str(verification.get("checked_at") or ""))),
+        ("Result id", html.escape(str(verification.get("result_id") or "none"))),
+    ]
+    if item.get("filters"):
+        facts.insert(1, ("Filters", html.escape(json.dumps(item["filters"], sort_keys=True, default=str))))
+    rows = "".join(f"<dt>{html.escape(k)}</dt><dd>{v}</dd>" for k, v in facts)
+    values = ""
+    if item.get("rows"):
+        head = "".join(f"<th>{_numbers_cell(c)}</th>" for c in item["columns"])
+        body = "".join("<tr>" + "".join(f"<td>{_numbers_cell(v)}</td>" for v in row) + "</tr>" for row in item["rows"])
+        more = ""
+        if item.get("total_rows", 0) > len(item["rows"]):
+            more = f'<p class="empty">first {len(item["rows"])} of {int(item["total_rows"])} rows</p>'
+        values = f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>{more}"
+    elif item.get("error"):
+        values = f'<p class="empty">{html.escape(str(item["error"]))}</p>'
+    detail = item.get("detail")
+    sql = ""
+    if detail:
+        tables = ", ".join(html.escape(str(d.get("table_id"))) for d in detail.get("dependencies") or [])
+        sql = (
+            f"<details><summary>How it was computed</summary><dl><dt>Reads</dt><dd>{tables}</dd></dl>"
+            f"<pre>{html.escape(str(detail.get('compiled_sql') or ''))}</pre></details>"
+        )
+    kind = "head" if status in ("verified", "verified_narrowed") else ""
+    origin_note = ""
+    if item.get("pending"):
+        values = '<p class="empty">Not computed yet. Open the document to run its queries, then check again.</p>'
+    elif item.get("mode") == "viewer":
+        stamp = html.escape(str(item.get("refreshed_at") or "unknown"))
+        lead = "This result" if item.get("exact") else "Your latest result"
+        origin_note = f'<p class="empty">{lead}, computed {stamp}.</p>'
+    note_html = f'<p class="empty">{html.escape(note)}</p>' if note else ""
+    next_step = _numbers_next_step(item, request)
+    return (
+        f'<section class="num"><h2>{html.escape(str(item["name"]))}</h2>'
+        f'<div class="hero-meta">{_badge(label, kind)}</div>{note_html}{next_step}{origin_note}'
+        f"<dl>{rows}</dl>{values}{sql}</section>"
+    )
+
+
+def _numbers_metric(item: dict, verification: dict) -> str:
+    metric_id = verification.get("metric_id")
+    if not metric_id:
+        return "none: this number comes from the author's own SQL"
+    name = html.escape(str(verification.get("metric_name") or metric_id))
+    href = item.get("metric_href")
+    if href:
+        return f'<a href="{html.escape(href, quote=True)}" rel="noopener">{name}</a>'
+    return name
+
+
+def numbers_page(
+    share_id: str,
+    title: str,
+    items: list[dict],
+    *,
+    base_url: str = "",
+    brand: str = "Agnes",
+    request: dict | None = None,
+) -> str:
+    safe_id = html.escape(share_id, quote=True)
+    safe_brand = html.escape(brand)
+    body = (
+        "".join(_numbers_item(item, request) for item in items)
+        or '<p class="empty">This document shows no live numbers.</p>'
+    )
+    return _page(
+        f"Check the numbers \u2014 {title}",
+        _NUMBERS_CSS,
+        f"""<main>
+<h1>Check the numbers</h1>
+<p class="lead">{html.escape(title)} &middot; <code>{safe_id}</code></p>
+<p class="lead">This page is written by {safe_brand}, not by the document's author. A number is
+<strong>verified</strong> only when it comes from a metric approved by its owner, from data
+{safe_brand} can trace and that is still fresh enough.</p>
+{body}
+<div class="hero-links"><a class="primary" href="/p/{safe_id}">back to the document</a></div>
+<footer><span>{safe_brand} &middot; Artifacts</span></footer>
+</main>""",
     )
 
 
@@ -1596,8 +1811,6 @@ def design_system_page(meta: dict, version_numbers: list[int], selected: int, sr
 
 __all__ = [
     "DEFAULT_FAVICON",
-    "favicon_file",
-    "favicon_link",
     "DOCUMENT_HELP",
     "HELP_DOCUMENTS",
     "READER_MENU_LABEL",
@@ -1609,6 +1822,9 @@ __all__ = [
     "design_system_page",
     "design_systems_page",
     "embed_gate_page",
+    "favicon_file",
+    "favicon_link",
+    "numbers_page",
     "present_script_tag",
     "read_notice_script_tag",
     "reader_menu_script_tag",

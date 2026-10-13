@@ -21,7 +21,6 @@ import json
 from textwrap import fill
 from typing import Any
 
-
 # Keys that hold long human-readable text — wrap separately so the line
 # break is at a word boundary, not mid-key.
 _WRAP_KEYS = ("hint", "suggestion")
@@ -41,6 +40,8 @@ _PRIORITY_KEYS = (
     "tables",
     "current",
     "limit",
+    "open",
+    "cap",
     "retry_after_seconds",
 )
 
@@ -85,10 +86,24 @@ _ACCESS_POLICY_HINTS: dict[str, str] = {
 }
 
 
+def _absolute_connect_url(url: object) -> object:
+    if not isinstance(url, str) or not url.startswith("/") or url.startswith("//"):
+        return url
+    try:
+        from cli.config import resolve_server_url
+
+        base = resolve_server_url()
+    except Exception:  # noqa: BLE001
+        return url
+    return f"{base}{url}" if base else url
+
+
 def _with_source_access_hint(detail: dict) -> dict:
     reason = detail.get("reason")
     conn = detail.get("connection") or "bigquery"
     if reason in ("credential_missing", "credential_expired"):
+        if detail.get("connect_url"):
+            detail = {**detail, "connect_url": _absolute_connect_url(detail["connect_url"])}
         step = f"Run `agnes sources connect {conn}`"
         if detail.get("connect_url"):
             step += f" or open {detail['connect_url']}"
@@ -101,6 +116,20 @@ def _with_source_access_hint(detail: dict) -> dict:
         base = detail.get("hint")
         return {**detail, "hint": f"{base} {step}" if base else step}
     return detail
+
+
+def _with_conversation_cap_hint(detail: dict) -> dict:
+    if detail.get("kind") != "concurrency_cap" and detail.get("code") != "concurrency_cap":
+        return detail
+    open_count, cap = detail.get("open"), detail.get("cap")
+    usage = f"{open_count} of {cap} conversations are running" if open_count is not None and cap else None
+    step = (
+        "The limit is per person and shared by the web chat, Slack, the CLI and the agent API. "
+        "Wait for one of your conversations to finish, or delete one "
+        "(agnes chat sessions / agnes chat sessions delete <id>); "
+        "`agnes status` shows how many you have running."
+    )
+    return {**detail, "hint": f"{usage}. {step}" if usage else step}
 
 
 def _with_access_policy_hint(detail: dict) -> dict:
@@ -214,6 +243,19 @@ def credential_refusal_text(detail: Any, web_path: str | None = None) -> str | N
     return "\n".join(lines)
 
 
+AGENT_NOT_FOUND_ACCESS_HINT = (
+    "If you expected this agent to be available, ask your admin to check your access to the agent and to chat. "
+    "This error does not establish whether the agent exists."
+)
+
+
+def agent_not_found_access_hint(status_code: int, body: Any) -> str | None:
+    detail = _detail_dict(body)
+    if status_code == 404 and detail is not None and detail.get("code") == "agent_not_found":
+        return AGENT_NOT_FOUND_ACCESS_HINT
+    return None
+
+
 def _detail_dict(body: Any) -> dict | None:
     """Return ``body['detail']`` when it's a dict, else None."""
     if isinstance(body, dict):
@@ -232,7 +274,7 @@ def _format_dict(status_code: int, detail: dict) -> str:
     other must still appear in the key/value section so its value isn't
     silently dropped. Devin Review iter #4 caught this.
     """
-    detail = _with_source_access_hint(_with_access_policy_hint(detail))
+    detail = _with_conversation_cap_hint(_with_source_access_hint(_with_access_policy_hint(detail)))
     label_key = next(
         (k for k in ("kind", "reason", "code") if detail.get(k)),
         None,
@@ -264,12 +306,14 @@ def _format_dict(status_code: int, detail: dict) -> str:
 
     # Wrap keys last — they're the long human-readable explanation
     for key in _WRAP_KEYS:
-        if key in detail and detail[key]:
+        if detail.get(key):
             wrapped = fill(
                 str(detail[key]),
                 width=80,
                 initial_indent=f"  {key}: ",
                 subsequent_indent="    ",
+                break_long_words=False,
+                break_on_hyphens=False,
             )
             lines.append(wrapped)
     return "\n".join(lines)

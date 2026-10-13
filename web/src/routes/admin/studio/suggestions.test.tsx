@@ -26,26 +26,10 @@ function json(body: unknown, status = 200) {
   })
 }
 
-// The page reports through the shared legacy toast (`window.appToast`, from
-// app.js), which the SPA shell loads but the test DOM does not — the stub
-// renders the message and records its kind so the assertions stay textual.
-const toasts: { msg: string; kind?: string }[] = []
-
 beforeEach(() => {
   handlers.clear()
   calls.length = 0
-  toasts.length = 0
   window.localStorage.clear()
-  // testing-library's cleanup unmounts the render root, not what the stub
-  // appended to <body>, so a previous test's toast would match twice.
-  document.querySelectorAll('[data-test-toast]').forEach((el) => el.remove())
-  vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-    toasts.push(opts)
-    const el = document.createElement('div')
-    el.dataset.testToast = ''
-    el.textContent = opts.msg
-    document.body.appendChild(el)
-  })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
@@ -79,7 +63,7 @@ const APPROVED_ONE = {
   created_resource_id: 'd1',
 }
 
-function mount(overrides: Record<string, Handler> = {}) {
+function mount(overrides: Record<string, Handler> = {}, path = PILOT) {
   handlers.set('GET /api/admin/authoring-suggestions', (req) => {
     const status = new URL(req.url).searchParams.get('status')
     if (status === 'approved') return json([APPROVED_ONE])
@@ -98,7 +82,7 @@ function mount(overrides: Record<string, Handler> = {}) {
     route: PILOT,
     routes: [{ path: PILOT, spa: true }],
   }
-  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   return render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -119,6 +103,60 @@ describe('StudioSuggestionsPage', () => {
     expect(screen.getByText(/"name": "Local tools"/)).toBeInTheDocument()
     expect(within(rowOf('mcp')).getByRole('button', { name: 'Approve' })).toBeInTheDocument()
     expect(within(rowOf('mcp')).getByRole('button', { name: 'Reject' })).toBeInTheDocument()
+  })
+
+  it('highlights and scrolls to the suggestion a notification opened', async () => {
+    const scrolled = vi.fn()
+    Element.prototype.scrollIntoView = scrolled
+    mount(
+      {
+        'GET /api/admin/authoring-suggestions': () =>
+          json([PENDING_ONE, { ...PENDING_ONE, id: 's3', domain: 'data-package' }]),
+      },
+      PILOT + '?suggestion=s3',
+    )
+    const target = (await screen.findByText('data-package')).closest('tr') as HTMLElement
+    expect(target).toHaveClass('index-row--target')
+    expect(rowOf('mcp')).not.toHaveClass('index-row--target')
+    await waitFor(() => expect(scrolled).toHaveBeenCalled())
+    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('switches to the tab that holds a suggestion that was already handled', async () => {
+    mount({}, PILOT + '?suggestion=s2')
+    await screen.findByText('corporate-memory')
+    await waitFor(() =>
+      expect(screen.getByRole('radio', { name: 'Approved' })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      ),
+    )
+    expect(rowOf('corporate-memory')).toHaveClass('index-row--target')
+  })
+
+  it('lets the admin go back to pending after landing on a handled suggestion', async () => {
+    mount({}, PILOT + '?suggestion=s2')
+    await waitFor(() =>
+      expect(screen.getByRole('radio', { name: 'Approved' })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      ),
+    )
+    await userEvent.click(screen.getByRole('radio', { name: 'Pending' }))
+    await screen.findByText('mcp')
+    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('stays on pending when the suggestion cannot be found anywhere', async () => {
+    mount({}, PILOT + '?suggestion=missing')
+    await screen.findByText('mcp')
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.path === '/api/admin/authoring-suggestions').length,
+      ).toBeGreaterThanOrEqual(3),
+    )
+    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'true')
+    expect(document.querySelector('.index-row--target')).toBeNull()
   })
 
   it('switches tabs and refetches by status', async () => {
@@ -201,23 +239,6 @@ describe('StudioSuggestionsPage', () => {
     await screen.findByText(/Failed:/)
   })
 
-  it('runs memory mining, reports the result and resets to the pending tab', async () => {
-    mount()
-    await screen.findByText('mcp')
-    await userEvent.click(screen.getByRole('radio', { name: 'Approved' }))
-    await screen.findByText('corporate-memory')
-    handlers.set('POST /api/admin/memory-mining/run', () =>
-      json({ created: ['s3'], skipped_pii: 1, skipped_existing: 0, authors: 2 }),
-    )
-    await userEvent.click(screen.getByRole('button', { name: 'Run memory mining' }))
-    await screen.findByText('Mining run: 1 candidate(s), 1 skipped (PII)')
-    expect(toasts.at(-1)).toEqual({
-      msg: 'Mining run: 1 candidate(s), 1 skipped (PII)',
-      kind: 'success',
-    })
-    expect(screen.getByRole('radio', { name: 'Pending' })).toHaveAttribute('aria-checked', 'true')
-  })
-
   it('switches to the cards view with the same actions and remembers it', async () => {
     mount()
     await screen.findByText('mcp')
@@ -231,6 +252,17 @@ describe('StudioSuggestionsPage', () => {
     await userEvent.click(within(card).getByRole('button', { name: 'Approve' }))
     await screen.findByText('Approved: s1')
     expect(window.localStorage.getItem('agnes.indexView:studio-suggestions')).toBe('cards')
+  })
+
+  it('caps and scrolls a long payload in both the table and the cards view', async () => {
+    mount()
+    const payload = await screen.findByText(/"name": "Local tools"/)
+    expect(payload).toHaveStyle({ maxHeight: '320px', overflow: 'auto' })
+    await userEvent.click(screen.getByRole('radio', { name: 'Cards view' }))
+    expect(screen.getByText(/"name": "Local tools"/)).toHaveStyle({
+      maxHeight: '320px',
+      overflow: 'auto',
+    })
   })
 
   it('shows the instance brand in the eyebrow, like the legacy page', async () => {

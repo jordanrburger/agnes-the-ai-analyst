@@ -1,5 +1,12 @@
-import { Badge } from '@keboola/design'
-import { FactList, IndexBody, RowActions, type Column, type DetailSection } from '../../patterns'
+import { Badge, Button } from '@keboola/design'
+import {
+  IndexBody,
+  Note,
+  type Column,
+  type DetailSection,
+  type PageHeaderFact,
+  type PageHeaderProps,
+} from '../../patterns'
 import type { SourceDetail, SourceTool } from './types'
 
 type BadgeColor = 'green-inverse' | 'orange-inverse' | 'red' | 'gray-inverse'
@@ -25,32 +32,33 @@ function toolStatus(tool: SourceTool): Status {
 
 interface SignInState {
   status: Status
-  text: string
+  hint: string
   action: string
-  tone?: 'primary'
+  primary: boolean
 }
 
 function signInState(source: SourceDetail): SignInState {
   if (source.state === 'connected') {
     return {
       status: { label: 'Connected', color: 'green-inverse' },
-      text: 'Your agents use this connection as you.',
+      hint: 'Your agents use this connection as you.',
       action: 'Manage your sign-in',
+      primary: false,
     }
   }
   if (source.state === 'expired') {
     return {
       status: { label: 'Sign-in expired', color: 'orange-inverse' },
-      text: 'Your agents cannot use this connection until you sign in again.',
+      hint: 'Your agents cannot use this connection until you sign in again.',
       action: 'Sign in again',
-      tone: 'primary',
+      primary: true,
     }
   }
   return {
     status: { label: 'Sign in needed', color: 'orange-inverse' },
-    text: 'Your agents cannot use this connection until you sign in.',
+    hint: 'Your agents cannot use this connection until you sign in.',
     action: 'Sign in',
-    tone: 'primary',
+    primary: true,
   }
 }
 
@@ -74,61 +82,86 @@ const TOOL_COLUMNS: Column<SourceTool>[] = [
   },
 ]
 
-function signInSection(source: SourceDetail): DetailSection {
+const SIGN_IN_HREF = '/me/connections'
+
+export function headerSignIn(
+  source: SourceDetail,
+): Pick<PageHeaderProps, 'status' | 'primaryAction' | 'secondaryAction'> {
+  if (source.scope !== 'per_user') return {}
   const state = signInState(source)
+  const status = { label: state.status.label, color: state.status.color }
+  if (state.primary) {
+    return {
+      status,
+      primaryAction: (
+        <Button asChild>
+          <a href={SIGN_IN_HREF}>{state.action}</a>
+        </Button>
+      ),
+    }
+  }
   return {
-    id: 'conn-signin',
-    title: 'Your sign-in',
-    meta: <StatusBadge status={state.status} />,
-    actions: (
-      <RowActions actions={[{ label: state.action, href: '/me/connections', tone: state.tone }]} />
+    status,
+    secondaryAction: (
+      <Button asChild variant="secondary">
+        <a href={SIGN_IN_HREF}>{state.action}</a>
+      </Button>
     ),
-    body: <p>{state.text}</p>,
   }
 }
 
-export function mainSections(source: SourceDetail): DetailSection[] {
-  const blocked = source.tools.filter((t) => !t.allowed).length
-  const tools: DetailSection = {
-    id: 'conn-tools',
-    title: 'Tools',
-    body: (
-      <IndexBody
-        columns={TOOL_COLUMNS}
-        rows={source.tools}
-        rowKey={(tool) => tool.name}
-        state={source.tools.length > 0 ? 'ready' : 'empty'}
-        messages={{ loading: 'Loading tools…', empty: 'This connection offers no tools.' }}
-      />
-    ),
-    footer:
-      blocked > 0
-        ? 'Your agents cannot call a tool marked “Writes not allowed”. It changes data, and an admin has not allowed writes for any of your groups.'
-        : undefined,
-  }
-  return source.scope === 'per_user' ? [signInSection(source), tools] : [tools]
+export function connectionSubtitle(source: SourceDetail): string {
+  if (source.scope !== 'per_user')
+    return 'An external system your agents can use. Your workspace is signed in for everyone.'
+  if (source.state === 'connected')
+    return 'An external system your agents can use. It runs on your own sign-in.'
+  return `An external system your agents can use. ${signInState(source).hint}`
 }
 
-export function asideSections(source: SourceDetail): DetailSection[] {
-  const personal = source.scope === 'per_user'
+export function headerFacts(source: SourceDetail): PageHeaderFact[] {
   const count = source.tools.filter((t) => t.allowed).length
   const writes = source.tools.filter((t) => t.allowed && t.mutating).length
   const blocked = source.tools.filter((t) => !t.allowed).length
   return [
+    { label: 'Tools', value: count },
+    { label: 'Can change data', value: writes || 'None' },
+    ...(blocked > 0 ? [{ label: 'Writes not allowed', value: blocked }] : []),
+  ]
+}
+
+export function connectionNotes(source: SourceDetail) {
+  if (!source.tools.some((t) => !t.allowed)) return null
+  return (
+    <Note tone="warn" id="conn-blocked">
+      Your agents cannot call a tool marked “Writes not allowed”. It changes data, and an admin has
+      not allowed writes for any of your groups.
+    </Note>
+  )
+}
+
+export function mainSections(source: SourceDetail): DetailSection[] {
+  return [
     {
-      id: 'conn-facts',
-      title: 'Facts',
+      id: 'conn-tools',
+      title: 'Tools',
       body: (
-        <FactList
-          facts={[
-            { label: 'Sign-in', value: personal ? 'Your own' : 'Shared by your workspace' },
-            { label: 'Tools', value: count },
-            { label: 'Can change data', value: writes || 'None' },
-            ...(blocked > 0 ? [{ label: 'Writes not allowed', value: blocked }] : []),
-          ]}
+        <IndexBody
+          columns={TOOL_COLUMNS}
+          rows={source.tools}
+          rowKey={(tool) => tool.name}
+          state={source.tools.length > 0 ? 'ready' : 'empty'}
+          messages={{
+            loading: 'Loading tools…',
+            empty: 'This connection offers no tools yet. An admin adds them in MCP sources.',
+          }}
         />
       ),
     },
+  ]
+}
+
+export function asideSections(): DetailSection[] {
+  return [
     {
       id: 'conn-access',
       title: 'Access',

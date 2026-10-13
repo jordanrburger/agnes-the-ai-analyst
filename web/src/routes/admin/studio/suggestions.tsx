@@ -1,9 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAppToast } from '../../../components/Toaster'
+import { toast } from '../../../patterns/toast'
 import { ExclusiveFacetFilter, IndexPage, type ExclusiveFacet } from '../../../patterns'
 import { studioSuggestionsApi } from '../../../features/studio-suggestions/api'
+import {
+  locateHandledStatus,
+  suggestionRowClassName,
+} from '../../../features/studio-suggestions/target'
 import {
   SUGGESTION_COLUMNS,
   suggestionCard,
@@ -14,10 +18,6 @@ import type {
   SuggestionStatus,
 } from '../../../features/studio-suggestions/types'
 
-// Built and tested but not yet flipped (web/spa-routes.json keeps this path
-// `spa: false`; the Jinja twin — app/web/templates/admin_studio_suggestions.html
-// — still serves production). Legacy strings ported verbatim from
-// app/web/static/js/studio_suggestions.js and the template's own copy.
 const SUBJECT =
   'Proposals submitted by non-admins from the authoring studio. Approve or reject each.'
 
@@ -41,17 +41,22 @@ const without = (targets: readonly string[], one: string) => {
   return at < 0 ? targets : [...targets.slice(0, at), ...targets.slice(at + 1)]
 }
 
+function validateSearch(raw: Record<string, unknown>): { suggestion?: string } {
+  return typeof raw.suggestion === 'string' && raw.suggestion !== ''
+    ? { suggestion: raw.suggestion }
+    : {}
+}
+
 export const Route = createFileRoute('/admin/studio/suggestions')({
+  validateSearch,
   component: StudioSuggestionsRoute,
 })
 
 function StudioSuggestionsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => studioSuggestionsApi(api), [api])
+  const { suggestion: targetId = '' } = Route.useSearch()
   const queryClient = useQueryClient()
-  // The Jinja twin reports through the global `window.appToast`, not a page
-  // `.toast-stack` of its own — so this page does too.
-  const toast = useAppToast()
   const [status, setStatus] = useState<SuggestionStatus>('pending')
   // One entry per write in flight, so approving one row does not disable
   // another's buttons — React Query's own `isPending` reports only the most
@@ -65,9 +70,33 @@ function StudioSuggestionsRoute() {
     queryFn: () => client.list(status),
   })
 
+  const missingFromPending =
+    Boolean(targetId) &&
+    status === 'pending' &&
+    Boolean(suggestions.data) &&
+    !suggestions.data?.some((s) => s.id === targetId)
+  const located = useQuery({
+    queryKey: [...QUERY_BASE, 'locate', targetId],
+    queryFn: () => locateHandledStatus(client.list, targetId),
+    enabled: missingFromPending,
+  })
+  const appliedTarget = useRef('')
+  useEffect(() => {
+    if (!located.data || appliedTarget.current === targetId) return
+    appliedTarget.current = targetId
+    setStatus(located.data)
+  }, [located.data, targetId])
+
+  useEffect(() => {
+    if (!targetId || !suggestions.data?.some((s) => s.id === targetId)) return
+    document
+      .querySelector('.index-row--target, .index-card--target')
+      ?.scrollIntoView?.({ block: 'center' })
+  }, [targetId, suggestions.data])
+
   useEffect(() => {
     if (suggestions.error) toast('Failed to load: ' + suggestions.error.message, 'error')
-  }, [suggestions.error, toast])
+  }, [suggestions.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_BASE })
 
@@ -93,21 +122,6 @@ function StudioSuggestionsRoute() {
     onError: (e: Error) => toast(`Failed: ${e.message}`, 'error'),
   })
 
-  // The legacy runner also resets the toolbar to "pending" once it finishes —
-  // that is where a newly-created suggestion lands.
-  const runMining = useMutation({
-    mutationFn: () => client.runMining(),
-    onSuccess: (result) => {
-      toast(
-        `Mining run: ${result.created.length} candidate(s), ${result.skipped_pii} skipped (PII)`,
-        'success',
-      )
-      setStatus('pending')
-      return invalidate()
-    },
-    onError: (e: Error) => toast(`Mining failed: ${e.message}`, 'error'),
-  })
-
   return (
     <IndexPage
       header={{
@@ -123,17 +137,6 @@ function StudioSuggestionsRoute() {
         />
       }
       cards={{ card: suggestionCard, storageKey: 'studio-suggestions' }}
-      primaryAction={{
-        label: 'Run memory mining',
-        // `PrimaryAction` has no disabled affordance (see IndexPage.tsx); the
-        // legacy button disables itself for the run's duration
-        // (`runBtn.disabled = true` in studio_suggestions.js) — guarded here
-        // instead, so a second click while one run is in flight is a no-op
-        // rather than a second concurrent mining run.
-        onClick: () => {
-          if (!runMining.isPending) runMining.mutate()
-        },
-      }}
       query={{
         data: suggestions.data,
         isPending: suggestions.isPending,
@@ -143,6 +146,7 @@ function StudioSuggestionsRoute() {
       body={{
         columns: SUGGESTION_COLUMNS,
         rowKey: (s) => s.id,
+        rowClassName: (s) => suggestionRowClassName(s, targetId),
         rowActions: (s) =>
           suggestionRowActions(
             s,

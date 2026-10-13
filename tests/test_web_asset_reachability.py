@@ -3,8 +3,7 @@
 The 2026-09-23 liveness census found three orphaned web files that survived
 for months because nothing enforced reachability. This guard is the coarse
 version of the census method: a file is "reachable" when its basename
-appears in at least one OTHER file of the corpus (Python under app/, src/,
-services/; templates; static JS/CSS). ``tests/`` is deliberately NOT part of
+appears in at least one OTHER file of the corpus. ``tests/`` is deliberately NOT part of
 the corpus — a test that asserts a file is *absent* must not count as a
 reference (that is exactly how ``metric_modal.js`` survived).
 
@@ -45,6 +44,7 @@ CORPUS_GLOBS = (
     (WEB / "templates", "**/*.html"),
     (WEB / "static" / "js", "**/*.js"),
     (WEB / "static" / "css", "**/*.css"),
+    (REPO_ROOT / "web" / "pages", "*.json"),
 )
 SKIP_PARTS = frozenset({"vendor", "spa"})
 
@@ -123,7 +123,7 @@ def test_every_web_asset_is_named_somewhere(corpus_text: dict[Path, str]) -> Non
         if not any(name in text for other, text in corpus_text.items() if other != asset):
             offenders.append(rel)
     assert not offenders, (
-        "Unreferenced web assets (nothing under app/, src/, services/ or app/web names them "
+        "Unreferenced web assets (nothing under app/, src/, services/, app/web or web/pages names them "
         "outside a comment):\n  - "
         + "\n  - ".join(offenders)
         + "\nEither delete the file, reference it, or — if its name is built at runtime — add it to "

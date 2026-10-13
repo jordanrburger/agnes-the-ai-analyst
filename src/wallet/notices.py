@@ -5,6 +5,7 @@ import logging
 from datetime import datetime
 from typing import Any, Literal
 
+from src.notification_wording import one_line, row_body, short_date
 from src.wallet.access_adapters import ADAPTERS
 from src.wallet.attention import MUTABLE_NOTICE_KINDS, URGENT_NOTICE_KINDS
 from src.wallet.units import atomic_to_usd
@@ -12,12 +13,6 @@ from src.wallet.units import atomic_to_usd
 logger = logging.getLogger(__name__)
 
 GRANT_RECIPIENTS: dict[str, Any] = {"grant": "wallet"}
-INBOX_NEUTRAL_BODIES: dict[str, str] = {
-    "wallet.scan_halted": (
-        "Reconciliation stopped. Nothing is released and new Wallet Purchases are refused until it resumes;"
-        " open the Agent Wallet for the details."
-    ),
-}
 WALLET_GRANT_ID = "default"
 WALLET_NOTICE_GRANT_IDS = (WALLET_GRANT_ID, "finance-investigate", "finance-read")
 DELIVERY_BATCH = 100
@@ -129,6 +124,17 @@ def render(kind: str, payload: dict[str, Any]) -> tuple[str, str]:
             "Unexplained Agent Wallet outflow",
             f"{_usd(payload, 'amount_atomic')} USD left the Agent Wallet without a matching Wallet Purchase.",
         )
+    if kind == "wallet.balance_shortfall":
+        return (
+            "Balance Shortfall",
+            (
+                f"{_usd(payload, 'shortfall_atomic')} USDC below the amount Agnes can account for."
+                f" Ledger {_usd(payload, 'ledger_atomic')} USDC, signed Wallet Purchases"
+                f" {_usd(payload, 'signed_atomic')} USDC, observed chain balance"
+                f" {_usd(payload, 'chain_balance_atomic')} USDC at block {payload.get('block_number', '?')}."
+                " This is a lower bound, not a proven loss: review the unexplained outflows and the key holders."
+            ),
+        )
     if kind == "wallet.low_balance":
         return (
             "Agent Wallet balance is low",
@@ -202,6 +208,69 @@ def _with_agent_name(kind: str, payload: dict[str, Any]) -> dict[str, Any]:
     return {**payload, "agent_name": agent["name"]} if agent and agent.get("name") else payload
 
 
+def _merchant_name(payload: dict[str, Any]) -> str:
+    key = str(payload.get("adapter") or "")
+    adapter = ADAPTERS.get(key)
+    return adapter.display_name if adapter else one_line(key) or "Purchased Access"
+
+
+def _payee_name(payload: dict[str, Any]) -> str:
+    origin = payload.get("merchant_origin") or payload.get("origin")
+    return one_line(origin) if isinstance(origin, str) and origin else "Wallet Purchase"
+
+
+def _expiry_day(payload: dict[str, Any]) -> str | None:
+    value = payload.get("expires_at")
+    try:
+        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return short_date(parsed)
+
+
+def render_inbox_row(kind: str, payload: dict[str, Any] | None) -> tuple[str, str]:
+    payload = _with_agent_name(kind, payload or {})
+    wallet = "Agent Wallet"
+    if kind in ACCESS_NOTICE_KINDS:
+        name = _merchant_name(payload)
+        ref = f"#{str(payload['access_id'])[:8]}" if payload.get("access_id") else None
+        paid = f"{_usd(payload, 'amount_atomic')} USD"
+        rows = {
+            "access.delivery_unrecoverable": row_body("Paid, not delivered", paid),
+            "access.delivery_recovered": "Delivered after all",
+            "access.provisioning_failed": row_body("Paid, setup failed", paid),
+            "access.expiring": row_body("Expires soon", _expiry_day(payload)),
+            "access.expired": "Expired",
+            "access.low_balance": row_body("Balance low", f"{_usd(payload, 'balance_atomic')} USD left"),
+        }
+        return name, row_body(rows[kind], ref)
+    if kind == "purchase.unresolved":
+        return _payee_name(payload), row_body("Purchase unresolved", f"{_usd(payload, 'amount_atomic')} USD")
+    if kind == "purchase.canceled":
+        return _payee_name(payload), row_body("Payment canceled", f"{_usd(payload, 'amount_atomic')} USD")
+    if kind == "wallet.topup":
+        return wallet, row_body("Topped up", f"{_usd(payload, 'amount_atomic')} USD")
+    if kind == "wallet.outflow_unexplained":
+        return wallet, row_body("Unexplained outflow", f"{_usd(payload, 'amount_atomic')} USD")
+    if kind == "wallet.low_balance":
+        return wallet, row_body(
+            "Balance low", f"{_usd(payload, 'balance_atomic')} of {_usd(payload, 'threshold_atomic')} USD"
+        )
+    if kind == "wallet.balance_shortfall":
+        return wallet, row_body("Balance shortfall", f"{_usd(payload, 'shortfall_atomic')} USD")
+    if kind == "wallet.scan_halted":
+        return wallet, "Reconciliation halted"
+    if kind == "wallet.rpc_mismatch":
+        return wallet, row_body("RPC on the wrong chain", payload.get("network"))
+    if kind in ("allowance.80", "allowance.100"):
+        event = "80% used" if kind == "allowance.80" else "Fully used"
+        return "Spending Allowance", row_body(event, payload.get("window"))
+    if kind == "merchant.new":
+        agent = payload.get("agent_name") or payload.get("agent_id")
+        return _payee_name(payload), row_body("New Merchant paid", agent)
+    return wallet, "Needs attention"
+
+
 def render_notice(kind: str, payload: dict[str, Any] | None) -> tuple[str, str]:
     return render(kind, _with_agent_name(kind, payload or {}))
 
@@ -209,6 +278,7 @@ def render_notice(kind: str, payload: dict[str, Any] | None) -> tuple[str, str]:
 def _grant_holders() -> dict[str, dict[str, Any]]:
     from src.db import SYSTEM_ADMIN_GROUP
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+    from src.service_accounts import is_system_identity
 
     group_ids = {
         g["group_id"]
@@ -221,7 +291,7 @@ def _grant_holders() -> dict[str, dict[str, Any]]:
     holders: dict[str, dict[str, Any]] = {}
     for group_id in group_ids:
         for member in user_group_members_repo().list_members_for_group(group_id):
-            if member.get("active") is False:
+            if member.get("active") is False or is_system_identity(member):
                 continue
             holders[member["id"]] = {"id": member["id"], "email": member.get("email")}
     return holders
@@ -261,6 +331,7 @@ def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]])
     from src.artifacts.share_notify import send_user_email
 
     title, message = render_notice(notice["kind"], notice["payload"])
+    row_title, row_text = render_inbox_row(notice["kind"], notice["payload"])
     complete = True
     delivered = set(notice.get("delivered_to") or [])
     emailed = set(notice.get("emailed_to") or [])
@@ -279,7 +350,9 @@ def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]])
                 try:
                     repo.record_notice_delivery(notice["id"], user["id"])
                 except Exception:
-                    logger.exception("wallet notice %s skip for user %s could not be recorded", notice["id"], user["id"])
+                    logger.exception(
+                        "wallet notice %s skip for user %s could not be recorded", notice["id"], user["id"]
+                    )
                     complete = False
             continue
         if user["id"] not in delivered:
@@ -288,9 +361,9 @@ def _send(repo: Any, notice: dict[str, Any], holders: dict[str, dict[str, Any]])
                     user["id"],
                     {
                         "kind": notice["kind"],
-                        "title": title,
-                        "message": message,
-                        "body": INBOX_NEUTRAL_BODIES.get(notice["kind"], message),
+                        "title": row_title,
+                        "message": row_text,
+                        "body": row_text,
                         "url": "/wallet",
                         "event_key": f"wallet_notice:{notice['id']}",
                         "target_type": "wallet_notice",

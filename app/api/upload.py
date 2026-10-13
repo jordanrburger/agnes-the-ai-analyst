@@ -10,17 +10,18 @@ import uuid
 import zlib
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, UploadFile, File
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.auth.dependencies import get_current_user
 from app.auth.rate_limit import limiter as _rate_limiter
+from app.instance_config import local_md_max_bytes
 from app.utils import get_data_dir as _get_data_dir
 from app.utils import local_md_filename as _local_md_filename
 from app.utils import uploaded_local_md_dir as _uploaded_local_md_dir
 from services.session_pipeline.runner import process_single_session
 from src.audit_helpers import client_kind_from_user, log_safe
-
 from src.repositories import (
     audit_repo,
 )
@@ -29,6 +30,36 @@ from src.session_purge import purge_session_files
 logger = logging.getLogger(__name__)
 
 _FILENAME_RE = re.compile(r"^[A-Za-z0-9._\-]{1,200}$")
+_BOOKKEEPING_TYPES = frozenset(
+    {
+        "agent-name",
+        "ai-title",
+        "atis-latch",
+        "bridge-session",
+        "cost-state",
+        "custom-title",
+        "file-history-snapshot",
+        "last-prompt",
+        "mode",
+        "permission-mode",
+        "summary",
+    }
+)
+
+
+def _holds_no_conversation(path: Path) -> bool:
+    with path.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                return False
+            if not isinstance(entry, dict) or entry.get("type") not in _BOOKKEEPING_TYPES:
+                return False
+    return True
+
 
 router = APIRouter(prefix="/api/upload", tags=["upload"])
 
@@ -62,7 +93,7 @@ async def _stream_to_temp(file: UploadFile) -> tuple[tempfile.NamedTemporaryFile
         tmp.flush()
     except HTTPException:
         raise
-    except Exception:
+    except BaseException:
         tmp.close()
         Path(tmp.name).unlink(missing_ok=True)
         raise
@@ -176,6 +207,9 @@ async def upload_session(
         tmp, size = await _stream_to_temp(file)
     try:
         tmp.close()
+        if not target.exists() and await run_in_threadpool(_holds_no_conversation, Path(tmp.name)):
+            Path(tmp.name).unlink(missing_ok=True)
+            return {"status": "ok", "filename": filename, "size": size, "skipped": "no_conversation"}
         shutil.move(tmp.name, str(target))
     except Exception:
         Path(tmp.name).unlink(missing_ok=True)
@@ -285,6 +319,13 @@ async def upload_local_md(
     user: dict = Depends(get_current_user),
 ):
     """Upload CLAUDE.local.md content for corporate memory processing."""
+    limit = local_md_max_bytes()
+    size = len(request.content.encode("utf-8"))
+    if size > limit:
+        raise HTTPException(
+            status_code=422,
+            detail={"error": "local_md_too_large", "max_bytes": limit, "bytes": size},
+        )
     user_email = user["email"]
     md_dir = _uploaded_local_md_dir()
     md_dir.mkdir(parents=True, exist_ok=True)
@@ -295,18 +336,17 @@ async def upload_local_md(
     # (or the directory) written here.
     target = md_dir / _local_md_filename(user_email)
     target.write_text(request.content, encoding="utf-8")
-    # NEVER the content — only its byte length enters the audit record.
     log_safe(
         user_id=user.get("id"),
         action="local_md.upload",
-        params={"bytes": len(request.content)},
+        params={"bytes": size},
         result="success",
         client_kind=client_kind_from_user(user),
     )
     return {
         "status": "ok",
         "user": user_email,
-        "size": len(request.content),
+        "size": size,
     }
 
 

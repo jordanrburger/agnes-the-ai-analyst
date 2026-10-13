@@ -1,0 +1,851 @@
+(function () {
+  "use strict";
+
+  if (window.AgnesComponents) { return; }
+
+  var CONTRACT_VERSION = 1;
+  var TABLE_ROW_LIMIT = 200;
+  var MAX_TIMEOUT_MS = 2147483647;
+  var DEFAULT_AT_RISK = 0.05;
+  var DEFAULT_OFF_TRACK = 0.10;
+  var OPTIONS_LIMIT = 200;
+  var NOT_APPLICABLE = { filter_not_allowed: true, not_filterable: true, time_range_not_allowed: true };
+  var LIMIT_CODES = {
+    budget_exhausted: true,
+    filtered_runs_quota_exhausted: true,
+    refresh_quota_exhausted: true,
+    filtered_cache_full: true
+  };
+  var NUMERIC_STRING = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
+
+  var registry = [];
+  var waiting = [];
+  var inflight = new Map();
+  var subscribed = false;
+  var listening = false;
+  var expiryTimer = null;
+  var expiryAt = 0;
+
+  var STYLE = [
+    "agnes-filter,agnes-time-filter{display:inline-block;margin:0 1rem 1rem 0;font-family:var(--agnes-font,var(--ds-font-body,inherit));color:var(--agnes-text,var(--ds-text,inherit))}",
+    "agnes-filter[hidden],agnes-time-filter[hidden]{display:none}",
+    ".agnes-filter-box{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem}",
+    ".agnes-filter-box label{display:flex;flex-direction:column;gap:.2rem;font-size:.85em;color:var(--agnes-muted,var(--ds-muted,#667085))}",
+    "agnes-kpi,agnes-table,agnes-chart,agnes-provenance{display:block;box-sizing:border-box;min-width:min(100%,var(--agnes-component-min,10rem));max-width:100%;font-family:var(--agnes-font,var(--ds-font-body,inherit));color:var(--agnes-text,var(--ds-text,inherit))}",
+    ".agnes-card{border:1px solid var(--agnes-border,var(--ds-border,#d0d5dd));border-radius:var(--agnes-radius,var(--ds-radius,8px));background:var(--agnes-surface,var(--ds-surface,transparent));padding:var(--agnes-pad,1rem)}",
+    ".agnes-label{font-size:.85em;color:var(--agnes-muted,var(--ds-muted,#667085))}",
+    ".agnes-value{font-size:var(--agnes-value-size,clamp(1.35em,4vw,2em));font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;word-break:keep-all;overflow-wrap:normal}",
+    ".agnes-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--agnes-grid-min,14rem)),1fr));gap:var(--agnes-grid-gap,1rem);margin-bottom:var(--agnes-grid-gap,1rem)}",
+    ".agnes-delta,.agnes-note{font-size:.85em;color:var(--agnes-muted,var(--ds-muted,#667085))}",
+    ".agnes-badges{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.5rem}",
+    ".agnes-badge{display:inline-block;font-size:.75em;padding:.1rem .5rem;border-radius:999px;border:1px solid currentColor}",
+    ".agnes-status-on-track{color:var(--agnes-ok,#067647)}",
+    ".agnes-status-at-risk{color:var(--agnes-warn,#b54708)}",
+    ".agnes-status-off-track{color:var(--agnes-bad,#b42318)}",
+    ".agnes-status-unknown{color:var(--agnes-muted,var(--ds-muted,#667085))}",
+    ".agnes-chip-verified{color:var(--agnes-verified,#175cd3);border-style:double;border-width:3px}",
+    ".agnes-chip-verified-narrowed{color:var(--agnes-verified,#175cd3);border-style:solid;border-width:2px}",
+    ".agnes-chip-unverified{color:var(--agnes-muted,var(--ds-muted,#667085));border-style:dashed}",
+    ".agnes-chip-lapsed{color:var(--agnes-warn,#b54708);border-style:dashed}",
+    "agnes-table{overflow-x:auto}",
+    "agnes-table table{border-collapse:collapse;width:100%}",
+    "agnes-table th,agnes-table td{padding:.35rem .6rem;border-bottom:1px solid var(--agnes-border,var(--ds-border,#d0d5dd));text-align:left}",
+    "agnes-table th.agnes-num,agnes-table td.agnes-num{text-align:right;font-variant-numeric:tabular-nums}",
+    ".agnes-chart-box{position:relative;height:var(--agnes-chart-height,320px);width:100%;max-width:100%;min-width:0;overflow:hidden}",
+    ".agnes-chart-box canvas{max-width:100%}",
+    "agnes-provenance dl{margin:0;display:grid;grid-template-columns:max-content 1fr;gap:.2rem .8rem}",
+    "agnes-provenance dt{color:var(--agnes-muted,var(--ds-muted,#667085))}",
+    "agnes-provenance dd{margin:0}"
+  ].join("\n");
+
+  function installStyle() {
+    if (document.getElementById("agnes-components-style")) { return; }
+    var style = document.createElement("style");
+    style.id = "agnes-components-style";
+    style.textContent = STYLE;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function node(tag, className, text) {
+    var el = document.createElement(tag);
+    if (className) { el.className = className; }
+    if (text !== undefined && text !== null) { el.textContent = String(text); }
+    return el;
+  }
+
+  function attr(el, name) {
+    var value = el.getAttribute(name);
+    return value === null ? "" : value.trim();
+  }
+
+  function csv(value) {
+    if (!value) { return []; }
+    return value.split(",").map(function (part) { return part.trim(); });
+  }
+
+  function toNumber(value) {
+    if (typeof value === "number") { return isFinite(value) ? value : null; }
+    if (typeof value === "string" && NUMERIC_STRING.test(value.trim())) {
+      var parsed = Number(value);
+      return isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  }
+
+  function optionalNumber(text) {
+    if (text === "") { return { present: false, value: null, valid: true }; }
+    var parsed = toNumber(text);
+    return { present: true, value: parsed, valid: parsed !== null };
+  }
+
+  function thresholdOf(el, name, fallback) {
+    var text = attr(el, name);
+    if (text === "") { return fallback; }
+    var parsed = toNumber(text);
+    return parsed === null ? NaN : parsed;
+  }
+
+  function formatNumber(value, format, unit) {
+    try {
+      if (format === "percent") {
+        return new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 }).format(value);
+      }
+      if (format === "currency" && /^[A-Za-z]{3}$/.test(unit)) {
+        return new Intl.NumberFormat(undefined, { style: "currency", currency: unit.toUpperCase() }).format(value);
+      }
+      return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value);
+    } catch (err) {
+      return String(value);
+    }
+  }
+
+  function displayValue(value, format, unit) {
+    var text = formatNumber(value, format, unit);
+    var suffix = unit && format !== "currency" && format !== "percent" ? " " + unit : "";
+    return text + suffix;
+  }
+
+  function formatTime(iso) {
+    var parsed = iso ? new Date(iso) : null;
+    if (!parsed || isNaN(parsed.getTime())) { return "unknown"; }
+    return parsed.toLocaleString();
+  }
+
+  function canonical(selection) {
+    if (!selection) { return ""; }
+    var dims = Object.keys(selection.filters).sort();
+    if (!dims.length && !selection.range) { return ""; }
+    return JSON.stringify({
+      f: dims.map(function (dim) { return [dim, selection.filters[dim].slice().sort()]; }),
+      r: selection.range || null
+    });
+  }
+
+  function runOptions(selection) {
+    var options = {};
+    if (Object.keys(selection.filters).length) { options.filters = selection.filters; }
+    if (selection.range) { options.time_range = selection.range; }
+    return options;
+  }
+
+  function failure(error, filtered, explained) {
+    var code = (error && error.code) || null;
+    var reason = "Data unavailable";
+    if (filtered) {
+      if (explained) {
+        reason = explained;
+      } else if (NOT_APPLICABLE[code]) {
+        reason = "Filter not applicable";
+      } else if (LIMIT_CODES[code]) {
+        reason = "Filter limit reached, try again later";
+      } else if (code === "time_range_outside_entry") {
+        reason = "Selected period is outside this report's period";
+      } else {
+        reason = "Filtered numbers are unavailable";
+      }
+    }
+    return {
+      ok: false, columns: [], rows: [], truncated: false, verification: null, refreshedAt: null,
+      reason: reason, filtered: !!filtered, notApplicable: !!NOT_APPLICABLE[code], echo: null, resultId: null
+    };
+  }
+
+  function describeSelection(selection, echo) {
+    if (!selection || !echo) { return ""; }
+    var parts = [];
+    Object.keys(selection.filters).sort().forEach(function (dim) {
+      var values = echo.filters && echo.filters[dim];
+      if (Array.isArray(values)) {
+        parts.push(dim + ": " + (values.length ? values.join(", ") : "no matching values"));
+      }
+    });
+    if (selection.range && echo.time_range) {
+      parts.push("period: " + echo.time_range.from + " to " + echo.time_range.to);
+    }
+    return parts.join("; ");
+  }
+
+  function normalise(body) {
+    if (!body || !Array.isArray(body.columns)) {
+      return { ok: false, columns: [], rows: [], truncated: false, verification: null, refreshedAt: null, reason: "Data unavailable" };
+    }
+    return {
+      echo: body.filters_echo || null,
+      resultId: body.filters_echo ? body.result_id || null : null,
+      ok: true,
+      columns: body.columns.map(function (column) {
+        return column && typeof column === "object" ? String(column.name) : String(column);
+      }),
+      rows: Array.isArray(body.rows) ? body.rows : [],
+      truncated: !!body.truncated,
+      verification: body.verification || null,
+      refreshedAt: body.refreshed_at || null,
+      reason: null
+    };
+  }
+
+  function titleCase(dim) {
+    var text = String(dim).replace(/[_-]+/g, " ").trim();
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  function refusalText(subject, reason) {
+    if (reason === "owner_disallowed") { return subject + " filtering is disabled by the metric owner"; }
+    if (reason === "entry_not_opted_in") { return "This report does not offer " + subject + " filtering for this number"; }
+    return "This number does not support " + subject + " filtering";
+  }
+
+  function selectionRefused(name, selection) {
+    var entry = typeof window.Agnes.query === "function" ? window.Agnes.query(name) : null;
+    if (!entry || !Array.isArray(entry.reader_filters)) { return ""; }
+    var reasons = entry.reader_filter_reasons || {};
+    var dims = Object.keys(selection.filters);
+    for (var i = 0; i < dims.length; i++) {
+      if (entry.reader_filters.indexOf(dims[i]) < 0) {
+        return refusalText(titleCase(dims[i]), reasons[dims[i]] || "not_a_contract_dimension");
+      }
+    }
+    if (selection.range && !entry.reader_time_range) {
+      return refusalText("Period", entry.reader_time_range_reason || "not_a_contract_dimension");
+    }
+    return "";
+  }
+
+  function fetchQuery(name, selection) {
+    if (!name) { return Promise.resolve(normalise(null)); }
+    var canon = canonical(selection);
+    var refusal = canon ? selectionRefused(name, selection) : "";
+    if (refusal) {
+      var refused = failure({ code: "filter_not_allowed" }, true, refusal);
+      return Promise.resolve(refused);
+    }
+    var key = canon ? name + "\u0000" + canon : name;
+    if (!inflight.has(key)) {
+      var pending = new Promise(function (resolve) {
+        try {
+          if (canon && typeof window.Agnes.run !== "function") {
+            resolve(failure(null, true));
+            return;
+          }
+          var request = canon ? window.Agnes.run(name, runOptions(selection)) : window.Agnes.data(name);
+          request.then(
+            function (body) { resolve(normalise(body)); },
+            function (error) { resolve(canon ? failure(error, true) : normalise(null)); }
+          );
+        } catch (err) {
+          resolve(canon ? failure(err, true) : normalise(null));
+        }
+      });
+      var release = function () {
+        if (inflight.get(key) === pending) { inflight.delete(key); }
+      };
+      pending.then(release, release);
+      inflight.set(key, pending);
+    }
+    return inflight.get(key);
+  }
+
+  function singleNumber(result, column, subject) {
+    if (!result.ok) { return { value: null, reason: result.reason }; }
+    var index = column ? result.columns.indexOf(column) : -1;
+    if (index < 0) { return { value: null, reason: subject + " column is missing" }; }
+    if (result.truncated) { return { value: null, reason: "Result is truncated" }; }
+    if (result.rows.length === 0) { return { value: null, reason: "Query returned no rows" }; }
+    if (result.rows.length > 1) { return { value: null, reason: "Query returned more than one row" }; }
+    var value = toNumber(result.rows[0][index]);
+    if (value === null) { return { value: null, reason: subject + " is not a number" }; }
+    return { value: value, reason: null };
+  }
+
+  function computeStatus(value, target, direction, atRisk, offTrack) {
+    var unknown = { key: "unknown", text: "Unknown", delta: null };
+    if (value === null || target === null || !(target > 0)) { return unknown; }
+    if (!(atRisk > 0) || !(offTrack > atRisk)) { return unknown; }
+    var delta = (value - target) / target;
+    var shortfall = direction === "lower" ? delta : -delta;
+    var key = shortfall < atRisk ? "on-track" : shortfall < offTrack ? "at-risk" : "off-track";
+    var text = key === "on-track" ? "On track" : key === "at-risk" ? "At risk" : "Off track";
+    return { key: key, text: text, delta: delta };
+  }
+
+  function verificationExpired(verification) {
+    var expires = verification && verification.expires_at ? Date.parse(verification.expires_at) : NaN;
+    return !isNaN(expires) && expires <= Date.now();
+  }
+
+  var NARROWED_NOTE = "Uses an approved calculation on data your access permits; rows or columns may be restricted.";
+
+  function isVerifiedStatus(status) { return status === "verified" || status === "verified_narrowed"; }
+
+  function chipFor(verification) {
+    var status = verification && verification.status;
+    if (isVerifiedStatus(status) && verificationExpired(verification)) { return { key: "lapsed", text: "Lapsed" }; }
+    if (status === "verified") { return { key: "verified", text: "Verified number" }; }
+    if (status === "verified_narrowed") {
+      var viewer = verification.data_mode === "viewer";
+      return {
+        key: "verified-narrowed",
+        text: viewer ? "Verified calculation \u00b7 your data" : "Verified calculation \u00b7 shared data",
+        note: viewer ? NARROWED_NOTE : "Uses an approved calculation on shared data; rows or columns may be restricted."
+      };
+    }
+    if (status === "lapsed") { return { key: "lapsed", text: "Lapsed" }; }
+    return { key: "unverified", text: "Not verified" };
+  }
+
+  function refreshAll() {
+    registry.slice().forEach(function (el) { el.update(); });
+  }
+
+  function scheduleExpiry(verification) {
+    var expires = verification && isVerifiedStatus(verification.status) && verification.expires_at
+      ? Date.parse(verification.expires_at) : NaN;
+    if (isNaN(expires) || expires <= Date.now()) { return; }
+    if (expiryTimer && expiryAt <= expires) { return; }
+    if (expiryTimer) { window.clearTimeout(expiryTimer); }
+    expiryAt = expires;
+    expiryTimer = window.setTimeout(function () {
+      expiryTimer = null;
+      expiryAt = 0;
+      registry.slice().forEach(function (el) { el.redraw(); });
+      inflight = new Map();
+      refreshAll();
+    }, Math.min(expires - Date.now() + 250, MAX_TIMEOUT_MS));
+  }
+
+  function subscribe() {
+    if (subscribed) { return; }
+    subscribed = true;
+    window.Agnes.components = window.AgnesComponents;
+    var initial = true;
+    window.Agnes.onData(function () {
+      if (initial) { return; }
+      inflight = new Map();
+      refreshAll();
+    });
+    initial = false;
+  }
+
+  function agnesReady() {
+    return !!(window.Agnes && typeof window.Agnes.onData === "function" && typeof window.Agnes.data === "function");
+  }
+
+  function settleWaiting() {
+    var batch = waiting;
+    waiting = [];
+    var ready = agnesReady();
+    if (ready) { subscribe(); }
+    batch.forEach(function (done) { done(ready); });
+  }
+
+  function whenReady() {
+    if (agnesReady()) {
+      subscribe();
+      return Promise.resolve(true);
+    }
+    if (document.readyState !== "loading") { return Promise.resolve(false); }
+    return new Promise(function (resolve) {
+      waiting.push(resolve);
+      if (listening) { return; }
+      listening = true;
+      document.addEventListener("agnes:data", settleWaiting, { once: true });
+      document.addEventListener("DOMContentLoaded", settleWaiting, { once: true });
+    });
+  }
+
+  function errorCard(result) {
+    var card = node("div", "agnes-card");
+    card.appendChild(node("div", "agnes-note", result.reason));
+    return card;
+  }
+
+  function pendingCard(selection) {
+    var card = node("div", "agnes-card");
+    var parts = Object.keys(selection.filters).sort().map(function (dim) {
+      return dim + ": " + selection.filters[dim].join(", ");
+    });
+    if (selection.range) { parts.push("period: " + JSON.stringify(selection.range)); }
+    card.appendChild(node("div", "agnes-note", parts.length ? "Updating for " + parts.join("; ") : "Updating"));
+    return card;
+  }
+
+  function decorate(el, results) {
+    var card = el.firstChild;
+    if (!card) { return; }
+    var text = describeSelection(el._shownSelection, results[0].echo);
+    if (text) { card.appendChild(node("div", "agnes-note", "Filtered by " + text)); }
+    var literalTarget = el._shownKey && el.tagName === "AGNES-KPI" && attr(el, "target") !== "";
+    if (literalTarget || results.some(function (result, i) { return i > 0 && result.unaffected; })) {
+      card.appendChild(node("div", "agnes-note", "Target unaffected by filter"));
+    }
+  }
+
+  function define(tag, queryNames, render, teardown) {
+    function draw(el, results) {
+      if (results[0].filtered && !results[0].ok) {
+        if (teardown) { teardown(el); }
+        replace(el, errorCard(results[0]));
+        return;
+      }
+      render(el, results);
+      decorate(el, results);
+    }
+
+    window.customElements.define(tag, class extends HTMLElement {
+      connectedCallback() {
+        installStyle();
+        if (registry.indexOf(this) < 0) { registry.push(this); }
+        this.update();
+      }
+
+      disconnectedCallback() {
+        var index = registry.indexOf(this);
+        if (index >= 0) { registry.splice(index, 1); }
+        if (teardown) { teardown(this); }
+      }
+
+      selection() {
+        if (!this._selection) { this._selection = { filters: {}, range: null }; }
+        return this._selection;
+      }
+
+      applyFilter(dimension, values) {
+        if (values && values.length) { this.selection().filters[dimension] = values.slice(); } else { delete this.selection().filters[dimension]; }
+        this.update();
+      }
+
+      applyRange(range) {
+        this.selection().range = range || null;
+        this.update();
+      }
+
+      resetSelection() {
+        this._selection = null;
+        this.update();
+      }
+
+      update() {
+        var self = this;
+        var ticket = (this._ticket || 0) + 1;
+        this._ticket = ticket;
+        var boundQuery = attr(this, "query").slice(0, 64);
+        if (boundQuery) { this.setAttribute("data-agnes-query", boundQuery); }
+        var requested = this._selection
+          ? { filters: JSON.parse(JSON.stringify(this._selection.filters)), range: this._selection.range }
+          : null;
+        var key = canonical(requested);
+        if (key !== (this._shownKey || "")) {
+          this._results = null;
+          this._rendered = true;
+          if (teardown) { teardown(this); }
+          replace(this, pendingCard(requested || { filters: {}, range: null }));
+          this.setAttribute("aria-busy", "true");
+        } else if (!this._rendered) {
+          this.setAttribute("aria-busy", "true");
+        }
+        whenReady().then(function (available) {
+          var names = queryNames(self);
+          if (!available) { return names.map(function () { return normalise(null); }); }
+          return Promise.all(names.map(function (name, i) {
+            return fetchQuery(name, requested).then(function (result) {
+              if (i === 0 || !result.notApplicable) { return result; }
+              return fetchQuery(name, null).then(function (plain) {
+                return Object.assign({}, plain, { unaffected: true });
+              });
+            });
+          }));
+        }).then(function (results) {
+          if (self._ticket !== ticket || registry.indexOf(self) < 0) { return; }
+          self._rendered = true;
+          self._results = results;
+          self._shownKey = key;
+          self._shownSelection = requested;
+          self.removeAttribute("aria-busy");
+          draw(self, results);
+        });
+      }
+
+      redraw() {
+        if (this._results) { draw(this, this._results); }
+      }
+    });
+  }
+
+  function replace(el, child) {
+    while (el.firstChild) { el.removeChild(el.firstChild); }
+    el.appendChild(child);
+  }
+
+  function renderKpi(el, results) {
+    var valueResult = results[0];
+    var format = attr(el, "format");
+    var unit = attr(el, "unit");
+    var direction = attr(el, "direction") === "lower" ? "lower" : "higher";
+    var literal = optionalNumber(attr(el, "target"));
+    var targetQuery = attr(el, "target-query");
+    var atRisk = thresholdOf(el, "at-risk", DEFAULT_AT_RISK);
+    var offTrack = thresholdOf(el, "off-track", DEFAULT_OFF_TRACK);
+
+    var measured = singleNumber(valueResult, attr(el, "value"), "Value");
+    var hasTarget = literal.present || !!targetQuery;
+    var target = null;
+    var reason = measured.reason;
+    if (literal.present && targetQuery) {
+      reason = "Target and target-query are mutually exclusive";
+    } else if (literal.present) {
+      if (literal.valid) { target = literal.value; } else if (!reason) { reason = "Target is not a number"; }
+    } else if (targetQuery) {
+      var resolved = singleNumber(results[1], attr(el, "target-value"), "Target");
+      target = resolved.value;
+      if (!reason) { reason = resolved.reason; }
+    }
+    if (hasTarget && !reason && !(target > 0)) { reason = "Target must be greater than zero"; }
+    if (hasTarget && !reason && !(atRisk > 0 && offTrack > atRisk)) { reason = "Thresholds are invalid"; }
+
+    var card = node("div", "agnes-card");
+    var label = attr(el, "label");
+    if (label) { card.appendChild(node("div", "agnes-label", label)); }
+    card.appendChild(node("div", "agnes-value", measured.value === null ? "—" : displayValue(measured.value, format, unit)));
+
+    var badges = node("div", "agnes-badges");
+    if (hasTarget) {
+      var status = reason
+        ? computeStatus(null, null, direction, 0, 0)
+        : computeStatus(measured.value, target, direction, atRisk, offTrack);
+      if (status.delta !== null) {
+        var sign = status.delta > 0 ? "+" : "";
+        card.appendChild(node("div", "agnes-delta",
+          sign + (status.delta * 100).toFixed(1) + "% vs target " + displayValue(target, format, unit)));
+      }
+      var statusBadge = node("span", "agnes-badge agnes-status-" + status.key, status.text);
+      statusBadge.title = "Assessment against the author's target, not a verification";
+      badges.appendChild(statusBadge);
+    }
+    if (reason) { card.appendChild(node("div", "agnes-note", reason)); }
+    var chip = chipFor(valueResult.verification);
+    var chipBadge = node("span", "agnes-badge agnes-chip-" + chip.key, chip.text);
+    chipBadge.title = chip.note || "Whether the number comes from an approved metric";
+    badges.appendChild(chipBadge);
+    card.appendChild(badges);
+    replace(el, card);
+    scheduleExpiry(valueResult.verification);
+  }
+
+  function renderTable(el, results) {
+    var result = results[0];
+    var wrap = node("div", "agnes-card");
+    if (!result.ok) {
+      wrap.appendChild(node("div", "agnes-note", result.reason));
+      replace(el, wrap);
+      return;
+    }
+    var requested = csv(attr(el, "columns"));
+    var columns = requested.length ? requested : result.columns;
+    var labels = csv(attr(el, "labels"));
+    var indexes = columns.map(function (column) { return result.columns.indexOf(column); });
+    var keyIndex = attr(el, "key") ? result.columns.indexOf(attr(el, "key")) : -1;
+    var shown = result.rows.slice(0, TABLE_ROW_LIMIT);
+    var numeric = indexes.map(function (index) {
+      return index >= 0 && shown.length > 0 && shown.every(function (row) {
+        return row[index] === null || row[index] === undefined || toNumber(row[index]) !== null;
+      });
+    });
+    var table = node("table");
+    var head = node("tr");
+    columns.forEach(function (column, i) {
+      head.appendChild(node("th", numeric[i] ? "agnes-num" : "", labels[i] || column));
+    });
+    var thead = node("thead");
+    thead.appendChild(head);
+    table.appendChild(thead);
+    var body = node("tbody");
+    shown.forEach(function (row) {
+      var tr = node("tr");
+      var rowKey = keyIndex >= 0 && row[keyIndex] !== null && row[keyIndex] !== undefined ? String(row[keyIndex]) : "";
+      if (rowKey && rowKey.length <= 200) { tr.setAttribute("data-agnes-key", rowKey); }
+      indexes.forEach(function (index, i) {
+        var raw = index >= 0 ? row[index] : null;
+        var text = raw === null || raw === undefined ? "" : numeric[i] ? formatNumber(toNumber(raw), "number", "") : String(raw);
+        tr.appendChild(node("td", numeric[i] ? "agnes-num" : "", text));
+      });
+      body.appendChild(tr);
+    });
+    table.appendChild(body);
+    wrap.appendChild(table);
+    if (result.rows.length > TABLE_ROW_LIMIT) {
+      wrap.appendChild(node("div", "agnes-note", "Showing the first " + TABLE_ROW_LIMIT + " of " + result.rows.length + " rows"));
+    }
+    if (result.truncated) {
+      wrap.appendChild(node("div", "agnes-note", "Truncated: the query has more rows than were returned"));
+    }
+    replace(el, wrap);
+  }
+
+  function chartColor(i) {
+    var value = window.getComputedStyle(document.documentElement).getPropertyValue("--ds-chart-" + (i + 1)).trim();
+    if (value) { return value; }
+    var fallback = ["#175cd3", "#067647", "#b54708", "#7a5af8", "#b42318", "#0e9384"];
+    return fallback[i % fallback.length];
+  }
+
+  function destroyChart(el) {
+    if (el._chart) { el._chart.destroy(); el._chart = null; }
+  }
+
+  function renderChart(el, results) {
+    destroyChart(el);
+    var result = results[0];
+    var wrap = node("div", "agnes-card");
+    var type = attr(el, "type") === "bar" ? "bar" : "line";
+    var seriesColumn = attr(el, "series");
+    var xi = result.columns.indexOf(attr(el, "x"));
+    var yi = result.columns.indexOf(attr(el, "y"));
+    var si = seriesColumn ? result.columns.indexOf(seriesColumn) : -1;
+    if (!result.ok || xi < 0 || yi < 0 || (seriesColumn && si < 0)) {
+      wrap.appendChild(node("div", "agnes-note", result.ok ? "Chart columns are missing from the result" : result.reason));
+      replace(el, wrap);
+      return;
+    }
+    if (typeof window.Chart !== "function") {
+      wrap.appendChild(node("div", "agnes-note", "The chart library is not loaded"));
+      replace(el, wrap);
+      return;
+    }
+    var labels = [];
+    var seriesNames = [];
+    var cells = {};
+    result.rows.forEach(function (row) {
+      var x = String(row[xi]);
+      var s = si >= 0 ? String(row[si]) : attr(el, "y");
+      if (labels.indexOf(x) < 0) { labels.push(x); }
+      if (seriesNames.indexOf(s) < 0) { seriesNames.push(s); }
+      cells[s + "\u0000" + x] = toNumber(row[yi]);
+    });
+    var datasets = seriesNames.map(function (name, i) {
+      return {
+        label: name,
+        data: labels.map(function (x) {
+          var cell = cells[name + "\u0000" + x];
+          return cell === undefined ? null : cell;
+        }),
+        borderColor: chartColor(i),
+        backgroundColor: chartColor(i)
+      };
+    });
+    var box = node("div", "agnes-chart-box");
+    var canvas = node("canvas");
+    box.appendChild(canvas);
+    wrap.appendChild(box);
+    if (result.truncated) {
+      wrap.appendChild(node("div", "agnes-note", "Truncated: the query has more rows than were returned"));
+    }
+    replace(el, wrap);
+    el._chart = new window.Chart(canvas, {
+      type: type,
+      data: { labels: labels, datasets: datasets },
+      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: seriesNames.length > 1 } } }
+    });
+  }
+
+  function renderProvenance(el, results) {
+    var result = results[0];
+    var verification = result.verification;
+    var chip = chipFor(verification);
+    var list = node("dl");
+    function row(term, detail) {
+      list.appendChild(node("dt", null, term));
+      list.appendChild(node("dd", null, detail));
+    }
+    row("Data as of", formatTime(verification && verification.data_as_of ? verification.data_as_of : result.refreshedAt));
+    row("Status", chip.text + (verification && verification.reason ? " (" + String(verification.reason).replace(/_/g, " ") + ")" : ""));
+    if (verification && isVerifiedStatus(verification.status)) {
+      if (verification.metric_name) { row("Metric", verification.metric_name); }
+      if (verification.approved_by_email) { row("Approved by", verification.approved_by_email); }
+    }
+    var wrap = node("div", "agnes-card");
+    wrap.appendChild(list);
+    var share = window.Agnes && window.Agnes.share;
+    var numbersOn = !!(window.Agnes && typeof window.Agnes.freshness === "function" && window.Agnes.freshness().numbers);
+    if (chip.note) { wrap.appendChild(node("div", "agnes-note", chip.note)); }
+    if (share && numbersOn) {
+      var link = node("a", null, "Check numbers");
+      var resultId = result.resultId && /^[A-Za-z0-9_-]{1,64}$/.test(result.resultId) ? result.resultId : "";
+      link.href = "/p/" + encodeURIComponent(share) + "/numbers" + (resultId ? "?result=" + encodeURIComponent(resultId) : "");
+      if (window.parent === window) {
+        link.target = "_top";
+      } else if (inDock()) {
+        link.target = "_top";
+        link.addEventListener("click", function (event) {
+          event.preventDefault();
+          window.parent.postMessage({ type: "open-numbers", result: resultId || null }, "*");
+        });
+      } else {
+        link.target = "_blank";
+        link.rel = "noopener";
+      }
+      var line = node("div", "agnes-note");
+      line.appendChild(link);
+      wrap.appendChild(line);
+    }
+    replace(el, wrap);
+    scheduleExpiry(verification);
+  }
+
+  function inDock() {
+    try { return new URLSearchParams(window.location.search).get("ask") === "1"; } catch (err) { return false; }
+  }
+
+  function queryOf(el) { return [attr(el, "query")]; }
+
+  function targetsOf(el) {
+    return csv(attr(el, "for")).map(function (id) { return document.getElementById(id); }).filter(function (target) {
+      return target && typeof target.applyFilter === "function";
+    });
+  }
+
+  function filterBox(el, labelText, control, onReset, note) {
+    var box = node("div", "agnes-filter-box");
+    var label = node("label");
+    label.appendChild(node("span", null, labelText));
+    label.appendChild(control);
+    box.appendChild(label);
+    var reset = node("button", null, "Reset");
+    reset.type = "button";
+    reset.addEventListener("click", onReset);
+    box.appendChild(reset);
+    if (note) { box.appendChild(node("span", "agnes-note", note)); }
+    replace(el, box);
+  }
+
+  function optionValues(result, column) {
+    var index = result.columns.indexOf(column);
+    if (!result.ok || index < 0) { return { values: [], note: "Options unavailable" }; }
+    if (result.truncated || result.rows.length > OPTIONS_LIMIT) { return { values: [], note: "Too many options" }; }
+    var values = [];
+    result.rows.forEach(function (row) {
+      var value = row[index];
+      if (value !== null && value !== undefined && values.indexOf(value) < 0) { values.push(value); }
+    });
+    return { values: values, note: null };
+  }
+
+  window.customElements.define("agnes-filter", class extends HTMLElement {
+    connectedCallback() {
+      installStyle();
+      var self = this;
+      var optionsQuery = attr(this, "options-query");
+      if (!optionsQuery) {
+        this.build(csv(attr(this, "options")).filter(Boolean), null);
+        return;
+      }
+      this.build([], "Loading options");
+      whenReady().then(function (available) {
+        return available ? fetchQuery(optionsQuery, null) : normalise(null);
+      }).then(function (result) {
+        if (!self.isConnected) { return; }
+        var found = optionValues(result, attr(self, "options-column"));
+        self.build(found.values, found.note);
+      });
+    }
+
+    build(values, note) {
+      var self = this;
+      var dimension = attr(this, "dimension");
+      var multiple = this.hasAttribute("multiple");
+      var select = node("select");
+      select.multiple = multiple;
+      if (!multiple) {
+        var all = node("option", null, "All");
+        all.value = "";
+        select.appendChild(all);
+      }
+      values.forEach(function (value, i) {
+        var option = node("option", null, value);
+        option.value = String(i);
+        select.appendChild(option);
+      });
+      select.disabled = !dimension || !values.length;
+      function emit() {
+        var picked = [];
+        Array.prototype.forEach.call(select.selectedOptions, function (option) {
+          if (option.value !== "") { picked.push(values[Number(option.value)]); }
+        });
+        targetsOf(self).forEach(function (target) { target.applyFilter(dimension, picked); });
+      }
+      select.addEventListener("change", emit);
+      filterBox(this, attr(this, "label") || dimension, select, function () {
+        Array.prototype.forEach.call(select.options, function (option) { option.selected = !multiple && option.value === ""; });
+        emit();
+      }, dimension ? note : "dimension is required");
+    }
+  });
+
+  function anyTargetAllowsRange(el) {
+    var entry = typeof window.Agnes.query === "function" ? window.Agnes.query : null;
+    if (!entry) { return true; }
+    return targetsOf(el).some(function (target) {
+      var info = entry(target.getAttribute("query"));
+      return !info || !Array.isArray(info.reader_filters) || info.reader_time_range;
+    });
+  }
+
+  window.customElements.define("agnes-time-filter", class extends HTMLElement {
+    connectedCallback() {
+      installStyle();
+      var self = this;
+      var visibility = function () {
+        self.hidden = !anyTargetAllowsRange(self);
+      };
+      whenReady().then(visibility);
+      document.addEventListener("agnes:data", visibility);
+      var days = csv(attr(this, "presets") || "7,30,90").map(Number).filter(function (n) {
+        return n > 0 && n <= 3650 && Math.floor(n) === n;
+      });
+      var select = node("select");
+      var all = node("option", null, "Report period");
+      all.value = "";
+      select.appendChild(all);
+      days.forEach(function (n) {
+        var option = node("option", null, "Last " + n + " days");
+        option.value = String(n);
+        select.appendChild(option);
+      });
+      function emit() {
+        var range = select.value ? { last_days: Number(select.value) } : null;
+        targetsOf(self).forEach(function (target) { target.applyRange(range); });
+      }
+      select.addEventListener("change", emit);
+      filterBox(this, attr(this, "label") || "Period", select, function () {
+        select.value = "";
+        emit();
+      }, null);
+    }
+  });
+
+  window.AgnesComponents = { version: CONTRACT_VERSION };
+
+  define("agnes-kpi", function (el) { return [attr(el, "query"), attr(el, "target-query")]; }, renderKpi);
+  define("agnes-table", queryOf, renderTable);
+  define("agnes-chart", queryOf, renderChart, destroyChart);
+  define("agnes-provenance", queryOf, renderProvenance);
+})();

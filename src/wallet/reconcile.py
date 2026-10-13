@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -9,15 +10,30 @@ from functools import partial
 from typing import Any
 
 from app.instance_config import get_value
-from src.repositories import wallet_repo
+from src.repositories import RequiresPostgresBackend, wallet_finance_repo, wallet_repo
 from src.repositories.wallet_pg import JournalEntry, NoticeDraft
 from src.wallet.attention import ScanFailure
-from src.wallet.chain import Block, ChainClient, ChainEvent, ChainRangeRefused, ChainUnavailable
+from src.wallet.chain import (
+    Block,
+    ChainBudgetExhausted,
+    ChainClient,
+    ChainEvent,
+    ChainRangeRefused,
+    ChainRateLimited,
+    ChainUnavailable,
+)
 from src.wallet.limits import day_bounds, month_bounds
 from src.wallet.merchants import canonical_origin
 from src.wallet.notice_recovery import resolve_recovered, sweep_recovered
 from src.wallet.notices import GRANT_RECIPIENTS, deliver_pending
 from src.wallet.refusals import Refusal, WalletRefused
+from src.wallet.shortfall import (
+    BalanceObservation,
+    observe_balance,
+    physical_balances,
+    shortfall_dedupe_key,
+    shortfall_payload,
+)
 from src.wallet.units import usd_to_atomic
 
 logger = logging.getLogger(__name__)
@@ -26,6 +42,8 @@ MAX_SCAN_BLOCKS = 500
 MAX_SCAN_ROUNDS = 10
 MAX_LOG_WINDOWS_PER_RUN = 20
 MAX_DATED_BLOCKS = 100
+MAX_RECEIPT_BLOCKS_PER_RUN = 60
+RECEIPT_RUN_SECONDS = 35.0
 ASSUMED_BLOCK_SECONDS = 2
 KEEP_PACE_BLOCKS_PER_RUN = 2 * 60 // ASSUMED_BLOCK_SECONDS
 CLOCK_SKEW_MARGIN_S = 300
@@ -42,6 +60,30 @@ class ReconcileReport:
     notices_enqueued: int = 0
     notices_delivered: int = 0
     failures: list[dict[str, str]] = field(default_factory=list)
+
+
+@dataclass
+class _Run:
+    clock: Callable[[], float]
+    started: float
+    blocks_left: int = MAX_RECEIPT_BLOCKS_PER_RUN
+    receipt_networks: set[str] = field(default_factory=set)
+    ceilings: dict[str, Block] = field(default_factory=dict)
+    limits: dict[str, ChainRateLimited] = field(default_factory=dict)
+
+    def use_receipts(self, network: str, ceiling: Block, limited: ChainRateLimited) -> None:
+        self.receipt_networks.add(network)
+        self.ceilings.setdefault(network, ceiling)
+        self.limits.setdefault(network, limited)
+
+    def remaining(self) -> float:
+        return RECEIPT_RUN_SECONDS - (self.clock() - self.started)
+
+    def start_block(self) -> bool:
+        if self.blocks_left <= 0 or self.remaining() <= 0:
+            return False
+        self.blocks_left -= 1
+        return True
 
 
 class _Halted(Exception):
@@ -64,15 +106,19 @@ class _ScanFailed(Exception):
         self.block_hash = block_hash
 
 
-def reconcile_once(now: datetime, chain_for: Callable[[str], ChainClient]) -> ReconcileReport:
+def reconcile_once(
+    now: datetime, chain_for: Callable[[str], ChainClient], clock: Callable[[], float] = time.monotonic
+) -> ReconcileReport:
     repo = wallet_repo()
+    run = _Run(clock=clock, started=clock())
     report = ReconcileReport()
+    chains: dict[str, ChainClient] = {}
+    _balance_shortfalls(repo, chains, chain_for, now, report)
     lease_s = int(get_value("wallet", "reserved_lease_seconds", default=60))
     report.released += repo.release_stale_reserved(now, lease_s)
-    chains: dict[str, ChainClient] = {}
     for wallet in repo.wallets_to_scan():
         try:
-            _reconcile_wallet(repo, chains, chain_for, wallet, now, report)
+            _reconcile_wallet(repo, chains, chain_for, wallet, now, report, run)
         except _Halted:
             report.halted_wallets += 1
         except _ScanFailed as failed:
@@ -104,9 +150,64 @@ def reconcile_once(now: datetime, chain_for: Callable[[str], ChainClient]) -> Re
     return report
 
 
+def _balance_shortfalls(
+    repo: Any,
+    chains: dict[str, ChainClient],
+    chain_for: Callable[[str], ChainClient],
+    now: datetime,
+    report: ReconcileReport,
+) -> None:
+    def cached(network: str) -> ChainClient:
+        if network not in chains:
+            chains[network] = chain_for(network)
+        return chains[network]
+
+    try:
+        balances = physical_balances(repo.wallets_to_scan())
+        finance = wallet_finance_repo()
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("wallet-reconcile: preparing the balance check failed")
+        report.failures.append({"wallet_id": "", "error": "balance_check_failed"})
+        return
+    for wallet in balances:
+        try:
+            observation = observe_balance(wallet, cached, partial(finance.finance_snapshot, wallet["id"], now), now)
+            if observation.status == "shortfall":
+                draft = NoticeDraft(
+                    shortfall_dedupe_key(observation.network, observation.address),
+                    "wallet.balance_shortfall",
+                    GRANT_RECIPIENTS,
+                    shortfall_payload(observation),
+                )
+                if repo.upsert_open_notice(draft):
+                    report.notices_enqueued += 1
+            elif observation.status == "ok" and not _older_than_incident(repo, observation):
+                resolve_recovered(
+                    repo,
+                    "wallet.balance_shortfall",
+                    {"network": observation.network, "address": observation.address},
+                    "The balance deficit is now accounted for in the ledger; review unexplained outflows if any.",
+                )
+        except Exception:
+            logger.exception("wallet-reconcile: balance check of wallet %s failed", wallet["id"])
+            report.failures.append({"wallet_id": wallet["id"], "error": "balance_check_failed"})
+
+
+def _older_than_incident(repo: Any, observation: BalanceObservation) -> bool:
+    payload = repo.open_notice_payload(shortfall_dedupe_key(observation.network, observation.address))
+    if payload is None:
+        return False
+    seen = payload.get("block_number")
+    return isinstance(seen, int) and (observation.block_number is None or observation.block_number < seen)
+
+
 def _failure_code(exc: Exception) -> ScanFailure:
     if isinstance(exc, ProviderCapacityInsufficient):
         return "provider_capacity_insufficient"
+    if isinstance(exc, ChainRateLimited):
+        return "provider_rate_limited"
     if isinstance(exc, ChainRangeRefused):
         return "provider_refused_range"
     if isinstance(exc, ChainUnavailable):
@@ -118,7 +219,8 @@ def _failure_code(exc: Exception) -> ScanFailure:
 
 def _record_failure(repo: Any, wallet_id: str, code: ScanFailure, now: datetime, failed: _ScanFailed) -> None:
     try:
-        repo.record_scan_failure(wallet_id, code, now, failed.block, failed.block_hash)
+        detail = failed.error.display if isinstance(failed.error, ChainUnavailable) else None
+        repo.record_scan_failure(wallet_id, code, now, failed.block, failed.block_hash, detail)
     except Exception:
         logger.warning("wallet-reconcile: could not record the scan failure of wallet %s", wallet_id, exc_info=True)
 
@@ -141,6 +243,7 @@ def _reconcile_wallet(
     wallet: dict[str, Any],
     now: datetime,
     report: ReconcileReport,
+    run: _Run,
 ) -> None:
     if wallet["scan_halted_reason"]:
         raise _Halted()
@@ -160,7 +263,7 @@ def _reconcile_wallet(
         )
         cursor, initialized = _cursor(repo, chain, wallet, report)
         position[0] = cursor
-        cursor, scan_error = _scan(repo, chain, wallet, cursor, now, report, initialized=initialized)
+        cursor, scan_error = _scan(repo, chain, wallet, cursor, now, report, run, initialized=initialized)
         position[0] = cursor
     except (_Halted, ScanContended):
         raise
@@ -246,23 +349,31 @@ def _scan(
     cursor: Block,
     now: datetime,
     report: ReconcileReport,
+    run: _Run,
     *,
     initialized: bool,
 ) -> tuple[Block, Exception | None]:
-    finalized = chain.finalized_block()
+    network = wallet["network"]
+    finalized = run.ceilings[network] if network in run.receipt_networks else chain.finalized_block()
     if (
         cursor.number >= finalized.number
         and not initialized
         and not repo.mark_scan_checked(wallet["id"], cursor.number, cursor.hash, now)
     ):
         raise ScanContended("scan cursor moved concurrently")
+    if network in run.receipt_networks:
+        return _scan_receipts(repo, chain, wallet, cursor, finalized, now, report, run)
     budget = _WindowBudget(MAX_LOG_WINDOWS_PER_RUN)
     span = MAX_SCAN_BLOCKS
     for _ in range(MAX_SCAN_ROUNDS):
         if cursor.number >= finalized.number:
             break
         try:
-            reach = _events_within_reach(chain, wallet, cursor.number, finalized.number, span, budget)
+            try:
+                reach = _events_within_reach(chain, wallet, cursor.number, finalized.number, span, budget)
+            except ChainRateLimited as limited:
+                run.use_receipts(network, finalized, limited)
+                return _scan_receipts(repo, chain, wallet, cursor, finalized, now, report, run)
             if reach is None:
                 break
             span, to_number, events = reach
@@ -273,9 +384,7 @@ def _scan(
         except ChainUnavailable as exc:
             return cursor, exc
         try:
-            cursor = _ingest(
-                repo, wallet, cursor, to_block, events, now, report
-            )
+            cursor = _ingest(repo, wallet, cursor, to_block, events, now, report)
         except ScanContended:
             raise
         except Exception as exc:
@@ -283,6 +392,46 @@ def _scan(
             return cursor, exc
     if budget.refused and cursor.number < finalized.number and span * MAX_SCAN_ROUNDS < KEEP_PACE_BLOCKS_PER_RUN:
         return cursor, ProviderCapacityInsufficient(f"provider accepts at most {span} block(s) per query")
+    return cursor, None
+
+
+def _scan_receipts(
+    repo: Any,
+    chain: ChainClient,
+    wallet: dict[str, Any],
+    cursor: Block,
+    finalized: Block,
+    now: datetime,
+    report: ReconcileReport,
+    run: _Run,
+) -> tuple[Block, Exception | None]:
+    scanned = 0
+    while cursor.number < finalized.number:
+        if not run.start_block():
+            if scanned == 0:
+                return cursor, run.limits.get(wallet["network"])
+            break
+        number = cursor.number + 1
+        try:
+            block, events = chain.receipt_events(
+                wallet["asset"], wallet["address"], number, expected_parent=cursor.hash, remaining=run.remaining
+            )
+            if number == finalized.number and block.hash.lower() != finalized.hash.lower():
+                raise ChainUnavailable(f"block {number} is not the finalized block")
+        except ChainBudgetExhausted:
+            if scanned == 0:
+                return cursor, run.limits.get(wallet["network"])
+            break
+        except ChainUnavailable as exc:
+            return cursor, exc
+        try:
+            cursor = _ingest(repo, wallet, cursor, block, events, now, report)
+        except ScanContended:
+            raise
+        except Exception as exc:
+            logger.exception("wallet-reconcile: ingesting block %s of wallet %s failed", number, wallet["id"])
+            return cursor, exc
+        scanned += 1
     return cursor, None
 
 
@@ -431,6 +580,8 @@ def _resolve_signed(
                 report.released += 1
             continue
         alert_at = (purchase.get("signed_at") or purchase["reserved_at"]) + alert_after
+        if purchase["valid_before"] is not None:
+            alert_at = max(alert_at, purchase["valid_before"])
         if (
             now > alert_at
             and cursor.timestamp >= alert_at.timestamp()

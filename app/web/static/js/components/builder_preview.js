@@ -76,6 +76,7 @@
                 the row object; this record means "on the socket, not yet
                 acknowledged" and lives on the state. */
              pending: null,
+             ran: [],
              get busy() { return this.phase !== null; } };
   }
 
@@ -90,6 +91,7 @@
     thinking: 'Thinking…',
     processing: 'Thinking…',
     tool_input: function (tool) { return 'Running ' + bareTool(tool) + '…'; },
+    compacting: 'Compacting the conversation…',
   };
   function bareTool(tool) { return String(tool || 'a tool').split('__').pop(); }
   function phaseLabel(phase) {
@@ -100,6 +102,19 @@
     if (phase.kind === 'tool') return 'Running ' + bareTool(phase.tool) + '…';
     var label = PHASE_LABELS[phase.kind];
     return typeof label === 'function' ? label(phase.tool) : label;
+  }
+  function activityTrail(ran) {
+    var counts = new Map();
+    (ran || []).forEach(function (call) { counts.set(call.tool, (counts.get(call.tool) || 0) + 1); });
+    if (!counts.size) return '';
+    var sameBare = new Map();
+    counts.forEach(function (n, tool) { var b = bareTool(tool); sameBare.set(b, (sameBare.get(b) || 0) + 1); });
+    var names = [];
+    counts.forEach(function (n, tool) {
+      var name = sameBare.get(bareTool(tool)) > 1 ? String(tool) : bareTool(tool);
+      names.push(n > 1 ? name + ' ×' + n : name);
+    });
+    return 'ran ' + names.join(', ');
   }
 
   /* Opaque per-submit id, the same role as the web chat's `client_msg_id`:
@@ -154,7 +169,10 @@
      otherwise: the failures are the engine's and read the same either way.
      `extra` is the rest of a structured refusal, when there is one — the
      concurrency cap's `open`/`cap` counts. */
-  function errorCopy(raw, kind, noun, extra) {
+  function errorCopy(raw, kind, noun, extra, readOnly) {
+    /* A reader who does not own the thing being previewed has no work to be
+       reassured about: the "saved" sentences are only true for an author. */
+    var kept = readOnly ? '' : ' Your work is saved either way.';
     var who = noun || 'The preview';
     var again = who === 'The preview' ? 'the preview' : 'it';
     var msg = String(raw == null ? '' : raw).trim();
@@ -175,7 +193,7 @@
     }
     if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
       return who + ' needs a chat engine, and none is configured on this instance — ' +
-        'an admin sets one up. Your work is saved either way.';
+        'an admin sets one up.' + kept;
     }
     // Chat switched off, or not granted to this person's groups. The server
     // answers `chat_disabled` with an operator-facing hint naming a config key
@@ -184,12 +202,11 @@
     // the top of the page (see its `page_notice` pair); this keeps the two
     // saying it the same way, since Preview is the action a draft card offers.
     if (/chat_disabled/i.test(k)) {
-      return 'Web chat is switched off on this instance, so nothing can answer here yet — ' +
-        'an admin turns it on. Your work is saved either way.';
+      return 'Web chat is off on this instance. Nobody can talk to agents here until an admin turns it on.' + kept;
     }
     if (/chat_access_denied/i.test(both)) {
       return 'Web chat is granted per group and none of yours has it, so the preview ' +
-        'cannot run. Ask an admin to add you to a group that has chat. Your work is saved.';
+        'cannot run. Ask an admin to add you to a group that has chat.' + (readOnly ? '' : ' Your work is saved.');
     }
     /* Its `hint` names the user by email and is written for a log
        (app/api/chat.py), so it is never what the reader sees. The counts are
@@ -272,6 +289,7 @@
 
   function create(opts) {
     var state = blankState();
+    var answered = null;
     var resolveSlug = opts.resolveSlug;
     /* What `resolveSlug` is doing, in the page's words — only the page knows:
        /agents saves the working copy first, /skills points a scratch agent at
@@ -304,7 +322,17 @@
     var onUpdate = opts.onUpdate || function () {};
     /* The one writer of `phase`, always followed by a repaint. */
     function setPhase(p) { state.phase = p; onUpdate(); }
+    function reopenAnswered(frame, kind) {
+      state.question = Object.assign({}, answered, {
+        refusal: errorCopy(frame.message, kind, opts.noun, frame, isReadOnly()),
+      });
+      answered = null;
+      onUpdate();
+    }
     var label = opts.label || 'preview';
+    /* `readOnly` (bool or fn): the reader is not the author, so error copy
+       must not promise their work is saved. */
+    function isReadOnly() { return typeof opts.readOnly === 'function' ? !!opts.readOnly() : !!opts.readOnly; }
     /* `sessionKey`, when given, decides on its own when a session is
        reusable — instead of the slug + extras key below. The builder
        conversation sends its whole unsaved draft as a session extra, and a
@@ -370,6 +398,7 @@
       if (state.busy) cancel();
       closeSocket();
       state = blankState();
+      answered = null;
     }
 
     /* The author's "start over": a reset, and the abandoned session is
@@ -504,7 +533,7 @@
                      translation as an engine error: its `hint` can be a log
                      line — the concurrency cap's names the user by email. */
                   var e = new Error(d.kind
-                    ? errorCopy(d.hint, d.kind, opts.noun, d)
+                    ? errorCopy(d.hint, d.kind, opts.noun, d, isReadOnly())
                     : (d.hint || (r.status === 403 || r.status === 401
                       ? 'Chat is not enabled on your account — an admin grants it to your group.'
                       : 'Could not start a preview session (HTTP ' + r.status + ').')));
@@ -566,7 +595,11 @@
                 var k = state.phase && state.phase.kind;
                 if (k === 'starting' || k === 'tool' || k === 'tool_input') setPhase({ kind: 'thinking' }); else onUpdate();
               } else if (frame.type === 'tool_result') {
-                if (state.phase && state.phase.kind === 'tool') setPhase({ kind: 'thinking' });
+                var callId = frame.tool_use_id || frame.id || null;
+                if (!callId || !state.ran.some(function (call) { return call.id === callId; })) {
+                  state.ran.push({ id: callId, tool: frame.tool });
+                }
+                if (state.phase && state.phase.kind === 'tool') setPhase({ kind: 'thinking' }); else onUpdate();
               } else if (frame.type === 'assistant_message') {
                 var raw = frame.content || state.stream || '';
                 if (onAssistant) {
@@ -629,9 +662,14 @@
                   state.question = frame; onUpdate();
                 }
               } else if (frame.type === 'question_resolved') {
+                if (answered && answered.request_id === frame.request_id) answered = null;
                 if (state.question && state.question.request_id === frame.request_id) {
                   state.question = null; onUpdate();
                 }
+              } else if (frame.type === 'question_answer_refused') {
+                if (answered && answered.request_id === frame.request_id) reopenAnswered(frame, frame.reason);
+              } else if (frame.type === 'error' && answered && /^concurrency_cap$/i.test(String(frame.kind || ''))) {
+                reopenAnswered(frame, frame.kind);
               } else if (frame.type === 'approval_request') {
                 if (frame.request_id) { state.approval = frame; onUpdate(); }
               } else if (frame.type === 'approval_resolved') {
@@ -643,7 +681,7 @@
                 // for whoever has devtools open, and the pane no longer needs
                 // them to.
                 console.error(label + ': preview engine error', frame);
-                state.err = errorCopy(frame.message, frame.kind, opts.noun, frame);
+                state.err = errorCopy(frame.message, frame.kind, opts.noun, frame, isReadOnly());
                 state.errKind = String(frame.kind || '');
                 /* The gate's word that the sender's DAILY limit is spent. The
                    page's Boundaries readout is a page-load snapshot, so it
@@ -681,7 +719,7 @@
                 var keep = msgless && state.err &&
                   (explained || (/^sender_limit/i.test(reason) && PRE_PERSIST_KINDS.test(String(state.errKind || ''))));
                 if (!keep) {
-                  state.err = errorCopy(frame.message, reason, opts.noun, frame);
+                  state.err = errorCopy(frame.message, reason, opts.noun, frame, isReadOnly());
                   state.errKind = reason;
                 }
                 state.stream = ''; state.phase = null;
@@ -798,7 +836,7 @@
       var own = state;
       var row = { role: 'user', text: text, pending: true };
       state.msgs.push(row);
-      state.draft = ''; state.err = null; state.errKind = null; state.stream = '';
+      state.draft = ''; state.err = null; state.errKind = null; state.stream = ''; state.ran = [];
       setPhase({ kind: 'resolving', label: resolveLabel });
       return new Promise(function (resolve, reject) {
         function unsent(e) {
@@ -869,7 +907,7 @@
        second answer. */
     function answerQuestion(requestId, payload) {
       var ok = sendFrame(Object.assign({ type: 'question_answer', request_id: requestId }, payload || {}));
-      if (ok) { state.question = null; onUpdate(); }
+      if (ok) { answered = state.question; state.question = null; onUpdate(); }
       return ok;
     }
     function decideApproval(requestId, decision) {
@@ -939,4 +977,5 @@
   window.BuilderPreview = create;
   window.BuilderPreview.errorCopy = errorCopy;
   window.BuilderPreview.phaseLabel = phaseLabel;
+  window.BuilderPreview.activityTrail = activityTrail;
 })(window);

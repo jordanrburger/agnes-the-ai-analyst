@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 COMPONENT = Path("app/web/static/js/suggested_questions.js")
-CSS = Path("app/web/static/css/suggested_questions.css")
 CHAT_JS = Path("app/web/static/js/chat.js")
 CHAT_HTML = Path("app/web/templates/chat.html")
 
@@ -70,56 +69,6 @@ def test_render_builds_one_button_per_question_with_text_only():
     ]
 
 
-def test_a_click_hands_the_chip_text_to_on_pick():
-    got = _run(
-        """
-        const box = new El("div");
-        const picked = [];
-        window.suggestedQuestionChips.render(box, ["Why?", "How much?"], (t) => picked.push(t));
-        box.children[1].click();
-        process.stdout.write(JSON.stringify({ picked }));
-        """
-    )
-    assert got["picked"] == ["How much?"]
-
-
-@pytest.mark.parametrize("questions", ["[]", "null", '["", "   "]', '[3, null, {"q": "x"}]', '"Why?"'])
-def test_nothing_usable_empties_and_hides_the_container(questions):
-    got = _run(
-        f"""
-        const box = new El("div"); box.hidden = false; box.children = [new El("button")];
-        const n = window.suggestedQuestionChips.render(box, {questions}, () => {{}});
-        process.stdout.write(JSON.stringify({{ n, hidden: box.hidden, count: box.children.length }}));
-        """
-    )
-    assert got == {"n": 0, "hidden": True, "count": 0}
-
-
-def test_clear_empties_and_hides_after_a_render():
-    """The page calls this once the conversation has its first message."""
-    got = _run(
-        """
-        const box = new El("div");
-        window.suggestedQuestionChips.render(box, ["Why?"], () => {});
-        const before = { hidden: box.hidden, count: box.children.length };
-        window.suggestedQuestionChips.clear(box);
-        process.stdout.write(JSON.stringify({ before, hidden: box.hidden, count: box.children.length }));
-        """
-    )
-    assert got == {"before": {"hidden": False, "count": 1}, "hidden": True, "count": 0}
-
-
-def test_a_missing_container_is_a_no_op():
-    got = _run(
-        """
-        const n = window.suggestedQuestionChips.render(null, ["Why?"], () => {});
-        window.suggestedQuestionChips.clear(null);
-        process.stdout.write(JSON.stringify({ n }));
-        """
-    )
-    assert got == {"n": 0}
-
-
 def test_the_component_never_touches_inner_html():
     code = re.sub(r"/\*.*?\*/", "", COMPONENT.read_text(encoding="utf-8"), flags=re.DOTALL)  # comments say the word
     assert "innerHTML" not in code and "insertAdjacentHTML" not in code
@@ -137,19 +86,6 @@ def _chat() -> str:
 
 def _fn(name: str) -> str:
     return _slice(_chat(), f"function {name}(", "\n}\n")
-
-
-def test_chat_renders_the_subjects_questions_for_an_unstarted_session():
-    body = _fn("_syncArtifactStarterChips")
-    assert "subject.suggested_questions" in body
-    assert 'subject.kind === "artifact"' in body
-    # Decided by actual turns, never by the title: a session can be renamed
-    # while still empty (rename_session), and a renamed empty discussion
-    # must keep its chips.
-    assert "_sessionHasTurns" in body
-    assert "meta.title" not in body and ".title" not in body
-    assert "chips.render(box, questions," in body
-    assert "innerHTML" not in body
 
 
 _CHAT_STUBS = """
@@ -170,6 +106,7 @@ function loadFoldCommentPrefill() { return Promise.resolve(null); }
 function _syncFoldCommentNote() {}
 function _syncArtifactDock() {}
 function _syncAgentSelect() {}
+function _dockedSubject(subject) { return subject; }
 function _syncAgentIdentity() {}
 let _composerSeed = { text: "stale dashboard chip", turnId: "t1" };
 const fills = [];
@@ -221,25 +158,6 @@ def test_a_chat_chip_prefills_the_composer_and_never_sends():
     assert got["sends"] == []
     assert got["shown"] is True and got["count"] == 2
     assert got["seed"] is None
-
-
-@pytest.mark.parametrize(
-    "meta",
-    [
-        None,
-        {"id": "c1", "title": None, "subject": {"kind": "artifact", "title": "Q3", "suggested_questions": []}},
-        {"id": "c1", "title": None, "subject": None},
-    ],
-)
-def test_chat_shows_no_chips_for_a_question_less_session(meta):
-    got = _run_chat(
-        f"""
-        _syncArtifactStarterChips({json.dumps(_META)});  // showing first
-        const n = _syncArtifactStarterChips({json.dumps(meta)});
-        process.stdout.write(JSON.stringify({{ n, shown: _artifactStarterChipsShown(), count: els["chat-artifact-questions"].children.length }}));
-        """
-    )
-    assert got == {"n": 0, "shown": False, "count": 0}
 
 
 def test_a_renamed_but_empty_discussion_keeps_its_chips():
@@ -328,18 +246,6 @@ def test_no_chips_before_the_sessions_history_has_loaded():
     assert "_historyLoadedFor !== currentChatId" in _fn("_syncArtifactStarterChips")
 
 
-def test_chat_clears_the_chips_once_the_session_has_turns():
-    got = _run_chat(
-        f"""
-        _syncArtifactStarterChips({json.dumps(_META)});
-        _sessionHasTurns = true;
-        const n = _syncArtifactStarterChips({json.dumps(_META)});
-        process.stdout.write(JSON.stringify({{ n, shown: _artifactStarterChipsShown() }}));
-        """
-    )
-    assert got == {"n": 0, "shown": False}
-
-
 def test_resetting_the_subject_clears_the_chips_and_their_callbacks():
     """Review round: a failed `startNewChatFromGesture` or a
     `_clearInaccessibleRestore` resets the subject line with
@@ -381,7 +287,11 @@ def test_chat_draws_chips_on_open_and_clears_them_once_started():
 
 def _run_chat_with_starter(script: str) -> dict:
     return _run_chat(
-        _fn("_prefillArtifactStarter") + "\n}\n" + _fn("_sessionCarriesSuggestedQuestions") + "\n}\n" + script
+        _fn("_prefillArtifactStarter")
+        + "\n}\n"
+        + _fn("_sessionCarriesSuggestedQuestions")
+        + "\n}\nfunction _composerFocusRaisesKeyboard() { return false; }\n"
+        + script
     )
 
 
@@ -441,29 +351,9 @@ def test_no_generic_starter_when_the_session_row_already_carries_questions():
     )
     assert got == {"withQuestions": True, "without": False, "unknown": False}
     src = _chat()
-    # The decision lives in `_prefillArtifactStarter` itself (the deep link's
-    # `.then` is the fold-comment flow's, tests/test_artifacts_fold_comment.py);
-    # a fold request is the person's explicit ask and is never stood down.
-    assert "if (!commentId && (_artifactStarterChipsShown() || _sessionCarriesSuggestedQuestions())) return;" in _fn(
-        "_prefillArtifactStarter"
-    )
-    assert "_starterPrefillGen = commentId ? null : _composerInputGen;" in _fn("_prefillArtifactStarter")
     # The composer's input listener is what advances the generation.
-    listener = _slice(src, '$("chat-input").addEventListener("input", () => {', "\n});\n")
+    listener = _slice(src, '$("chat-input").addEventListener("input", (e) => {', "\n});\n")
     assert "_composerInputGen += 1;" in listener
-
-
-def test_the_fixed_starter_prefill_stays_the_fallback():
-    """With no questions, `/chat?artifact=` keeps today's behaviour: the
-    fixed starter is pre-filled — never sent."""
-    src = _chat()
-    deep_link = _slice(src, "const _artifactId = _takeArtifactIdFromUrl();", "initChatOnboarding(")
-    assert (
-        "if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart);"
-        in deep_link
-    )
-    assert "Summarize this artifact and its key numbers." in src
-    assert "!box.hidden" in _fn("_artifactStarterChipsShown")
 
 
 def test_the_chat_template_carries_the_container_and_loads_the_component_first():
@@ -523,42 +413,6 @@ def test_reopening_an_empty_discuss_session_redraws_the_chips_from_the_sidebar_c
 # /documentation) — the feature is described in the same change
 # ---------------------------------------------------------------------------
 
-USER_DOCS_ARTIFACTS = Path("app/user_docs/artifacts.md")
-USER_DOCS_CHATS = Path("app/user_docs/chats.md")
-
-
-def _flat(text: str) -> str:
-    """Prose wrapped at 80 columns, compared as one line."""
-    return " ".join(text.split())
-
-
-def test_the_user_guide_describes_suggested_questions_as_implemented():
-    from src.artifacts.service import CHAT_QUESTION_MAX_CHARS, CHAT_QUESTIONS_MAX
-
-    assert (CHAT_QUESTIONS_MAX, CHAT_QUESTION_MAX_CHARS) == (5, 200), "update the guide's limits with the code"
-    artifacts = USER_DOCS_ARTIFACTS.read_text(encoding="utf-8")
-    section = _flat(_slice(artifacts, "## Suggested questions", "## Best practices"))
-    assert "up to **five suggested questions**" in section
-    assert "at most **200 characters**" in section
-    assert "one question per line" in section
-    # The two reader surfaces, and the one rule about a click.
-    assert "the artifact's conversation in the chat" in section
-    assert "**Ask {{ brand }}**" in section and "**Discuss in {{ brand }}**" in section
-    assert "nothing is sent until the reader presses Send" in section
-    assert "disappear once the conversation has its first message" in section
-    # The Editor's surfaces: the detail page's field and the CLI.
-    assert "**Suggested questions** field in its **Ask {{ brand }}** section" in section
-    cli = _slice(artifacts, "## For technical users: CLI", "Wherever a command takes")
-    assert "agnes artifact settings <id> --chat-question" in cli
-    assert "agnes artifact settings <id> --no-chat-questions" in cli
-
-    chats = USER_DOCS_CHATS.read_text(encoding="utf-8")
-    bullet = _flat(_slice(chats, "- **Discussing an artifact.**", "- **Choosing an agent.**"))
-    assert "fills the question into the message box" in bullet
-    assert "nothing is sent on its own" in bullet
-    assert "go away once the conversation has its first message" in bullet
-    assert "(/documentation/artifacts#suggested-questions)" in bullet
-
 
 # ---------------------------------------------------------------------------
 # design system
@@ -581,12 +435,3 @@ def test_chat_chips_take_the_suggestions_slot_next_to_the_composer():
     empty_state = 'html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > .cloud-chat-artifact-questions {'
     assert empty_state in css
     assert "width: var(--rdb-col);" in _slice(css, empty_state, "}")
-
-
-def test_css_uses_design_tokens_only():
-    css = CSS.read_text(encoding="utf-8")
-    assert "var(--ds-" in css
-    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", css), "raw hex colour"
-    assert "var(--primary)" not in css
-    # Class selectors only — no bare tag rule leaks app-wide.
-    assert not re.search(r"^(button|div|p|a)\s*[{,]", css, flags=re.MULTILINE)

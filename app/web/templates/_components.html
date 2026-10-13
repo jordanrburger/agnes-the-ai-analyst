@@ -22,9 +22,6 @@
 {# ─────────────────────────────────────────────────────────────────────
    Button — `.btn` family + size + icon-only + special-case Google.
 
-   Variants: 'primary' (green CTA) | 'secondary' (transparent + border)
-             'ghost' (no border) | 'danger' (red destructive)
-             'google' (OAuth brand fidelity — bypasses variant rules)
    Size:     None (default) | 'sm'
    Render:   <button> by default; renders <a> when `href` is set.
    Body:     `label` argument OR (preferred for icon buttons) a
@@ -32,7 +29,7 @@
 
    Examples:
        {{ ds.button('Save changes') }}
-       {{ ds.button('Cancel', variant='secondary') }}
+       {{ ds.button('Cancel', variant='ghost') }}
        {{ ds.button('Delete', variant='danger', size='sm') }}
        {{ ds.button(label='Add group', variant='primary',
                     href='/admin/access') }}
@@ -49,6 +46,7 @@
   {%- if icon_only %}{%- set _ = classes.append('btn--icon') -%}{%- endif -%}
   {%- if klass %}{%- set _ = classes.append(klass) -%}{%- endif -%}
   {%- set class_str = classes | join(' ') -%}
+  {%- if attrs %}{%- set _ = ds_button_reject_owned_attrs(attrs) -%}{%- endif -%}
   {%- if href and disabled -%}
     {#- A disabled LINK is wrapped, and its `attrs` go on the wrapper.
         `aria-disabled` is advisory on an anchor, so `.btn[aria-disabled]`

@@ -7,6 +7,10 @@
    thirteen of those names collide with legacy ones of a different format. */
 @import '@keboola/design/styles/compiled';
 
+[data-theme='dark'] :is(#agnes-spa, [data-agnes-spa-portal]) {
+  --skeleton: var(--border);
+}
+
 .spa-missing {
   padding: 1rem;
   color: var(--ds-danger, var(--ds-text));
@@ -15,4 +19,15 @@
 #agnes-spa button:not(:disabled),
 [data-agnes-spa-portal] button:not(:disabled) {
   cursor: pointer;
+}
+
+@layer base {
+  :where(#agnes-spa, [data-agnes-spa-portal]) a {
+    color: var(--ds-primary);
+  }
+}
+
+:where(#agnes-spa, [data-agnes-spa-portal]) .tw\:prose {
+  --tw-prose-links: var(--ds-primary);
+  --tw-prose-invert-links: var(--ds-primary);
 }

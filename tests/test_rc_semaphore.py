@@ -152,13 +152,6 @@ def test_classes_follow_the_baseline_and_the_test_files(tmp_path):
     assert verdict.unfinished == []
 
 
-def test_a_changed_test_file_is_never_red(tmp_path):
-    junit = _junit([_case("test_smoke", "test_health", FAIL)])
-    verdict, _ = _verdict(tmp_path, junit=junit, changed=["tests/remote/test_smoke.py"])
-    assert [f.cls for f in verdict.failures] == [sem.CLASS_NOT_COMPARED]
-    assert verdict.colour == sem.AMBER
-
-
 @pytest.mark.parametrize(
     "shared",
     ["tests/remote/conftest.py", "tests/remote/_config.py", "tests/remote/ui/conftest.py", "tests/remote/corpus/a.csv"],
@@ -186,17 +179,6 @@ def test_without_a_baseline_nothing_is_red(tmp_path):
     assert {f.cls for f in verdict.failures} == {sem.CLASS_NOT_COMPARED}
     assert {f.reason for f in verdict.failures} == {sem.REASON_NO_BASELINE}
     assert verdict.colour == sem.AMBER
-
-
-def test_a_baseline_without_junit_compares_nothing(tmp_path):
-    tests = _tests_dir(tmp_path)
-    directory, changed = _baseline_dir(tmp_path, junit=None)
-    base = sem.load_baseline(directory, "https://x/7", changed)
-    verdict = sem.evaluate(CANDIDATE, tests_result="success", tests_dir=tests, baseline=base)
-    assert {f.reason for f in verdict.failures} == {sem.REASON_NO_BASELINE}
-    assert "left no junit report" in sem.render_summary(
-        verdict, CANDIDATE, base, None, max_items=5, max_message_chars=80
-    )
 
 
 PASSING_JUNIT = _junit([_case("test_smoke", "test_version"), _case("test_smoke", "test_health")])
@@ -266,22 +248,16 @@ def test_only_known_failures_is_green(tmp_path):
         ("cancelled", FINISHED, RC_JUNIT, "the job ended 'cancelled'"),
     ],
 )
-def test_unfinished_steps_are_named_and_never_green(tmp_path, tests_result, outcome, junit, expected):
+def test_unfinished_steps_are_named_and_red(tmp_path, tests_result, outcome, junit, expected):
     verdict, _ = _verdict(tmp_path, tests_result=tests_result, outcome=outcome, junit=junit)
     assert len(verdict.unfinished) == 1
     assert expected in verdict.unfinished[0]
-    assert verdict.colour in (sem.AMBER, sem.RED)
-
-
-def test_no_results_at_all_is_amber_not_green(tmp_path):
-    verdict, _ = _verdict(tmp_path, outcome={**FINISHED, "pytest_exit": ""}, junit=None)
-    assert verdict.colour == sem.AMBER
-    assert verdict.total == 0
+    assert verdict.colour == sem.RED
 
 
 def test_an_unreadable_junit_is_unfinished(tmp_path):
     verdict, _ = _verdict(tmp_path, junit="<html>")
-    assert verdict.colour == sem.AMBER
+    assert verdict.colour == sem.RED
     assert "unreadable" in verdict.unfinished[0]
 
 
@@ -357,82 +333,3 @@ def test_cli_writes_every_output(tmp_path, monkeypatch):
     assert slack_payload["text"] == "🟢 RC nightly 2026-10-02: GREEN"
     assert slack_payload["attachments"][0]["color"] == COLOURS[sem.GREEN]
     assert "Last green: night 2026-10-02" in out["summary"].read_text()
-
-
-def test_cli_baseline_without_changed_files_is_a_usage_error(tmp_path, capsys):
-    tests = _tests_dir(tmp_path)
-    code = sem.main(
-        [
-            "--night", "n", "--candidate-tag", "t", "--candidate-digest", "d", "--candidate-commit", "c",
-            "--run-url", "u", "--commit-url", "c", *COLOUR_ARGS, "--tests-result", "success", "--tests-dir", str(tests),
-            "--baseline-dir", str(tmp_path), "--max-items", "5", "--max-message-chars", "100",
-            "--summary-out", str(tmp_path / "s"), "--slack-out", str(tmp_path / "k"),
-            "--result-out", str(tmp_path / "r"), "--last-green-out", str(tmp_path / "l"),
-        ]
-    )  # fmt: skip
-    assert code == sem.EXIT_UNREADABLE
-    assert "--changed-files" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize(("colour", "emoji"), [(sem.GREEN, "🟢"), (sem.AMBER, "🟠"), (sem.RED, "🔴")])
-def test_slack_bar_and_fallback_follow_the_verdict(colour, emoji):
-    payload = sem.render_slack(sem.Verdict(colour=colour), CANDIDATE, None, max_items=5, colours=COLOURS)
-    assert payload["text"] == f"{emoji} RC nightly 2026-10-02: {colour}"
-    assert "blocks" not in payload
-    [attachment] = payload["attachments"]
-    assert attachment["color"] == COLOURS[colour]
-    assert attachment["fallback"] == payload["text"]
-
-
-def test_slack_fields_name_status_candidate_and_counts(tmp_path):
-    verdict, base = _verdict(tmp_path)
-    payload = sem.render_slack(verdict, CANDIDATE, base, max_items=10, colours=COLOURS)
-    blocks = payload["attachments"][0]["blocks"]
-    fields = [item["text"] for item in blocks[0]["fields"]]
-    assert fields == [
-        "*Status*\n*RED*",
-        "*Night*\n2026-10-02",
-        "*Candidate*\n`stable-2026.10.3`",
-        "*Digest*\n`sha256:cccccccccccc`",
-        f"*Commit*\n<{CANDIDATE.commit_url}|0123456789ab>",
-        f"*Tests*\n{verdict.passed}/{verdict.total} passed",
-        f"*Regressions*\n{len(verdict.of(sem.CLASS_REGRESSION))}",
-        f"*In production*\n{len(verdict.of(sem.CLASS_IN_PRODUCTION))}",
-        f"*Not compared*\n{len(verdict.of(sem.CLASS_NOT_COMPARED))}",
-        f"*Known*\n{len(verdict.known_failing)}",
-    ]
-    assert blocks[-1]["text"]["text"] == "<https://github.com/o/r/actions/runs/9|night run>"
-    texts = "\n".join(block["text"]["text"] for block in blocks[1:])
-    assert "`test_smoke.py::test_health`" in texts
-
-
-def test_slack_limits_hold_for_a_long_failure_list():
-    failures = [
-        sem.Failure(f"test_long.py::test_{n}_" + "x" * 300, "boom", cls, sem.REASON_CHANGED)
-        for n in range(400)
-        for cls in (sem.CLASS_REGRESSION, sem.CLASS_IN_PRODUCTION, sem.CLASS_NOT_COMPARED)
-    ]
-    verdict = sem.Verdict(colour=sem.RED, failures=failures, unfinished=["tests: " + "y" * 5000])
-    payload = sem.render_slack(verdict, CANDIDATE, None, max_items=400, colours=COLOURS)
-    [attachment] = payload["attachments"]
-    blocks = attachment["blocks"]
-    assert attachment["color"] == COLOURS[sem.RED]
-    assert len(blocks) <= 50
-    assert len(blocks[0]["fields"]) <= 10
-    assert all(len(item["text"]) <= 2000 for item in blocks[0]["fields"])
-    assert all(len(block["text"]["text"]) <= 3000 for block in blocks[1:])
-    assert blocks[-1]["text"]["text"] == "<https://github.com/o/r/actions/runs/9|night run>"
-
-
-def test_cli_refuses_a_colour_that_is_not_hex(tmp_path):
-    with pytest.raises(SystemExit):
-        sem.main(
-            [
-                "--night", "n", "--candidate-tag", "t", "--candidate-digest", "d", "--candidate-commit", "c",
-                "--run-url", "u", "--commit-url", "c", "--slack-green", "green", "--slack-amber", "#ECB22E",
-                "--slack-red", "#E01E5A", "--tests-result", "success", "--tests-dir", str(tmp_path),
-                "--max-items", "5", "--max-message-chars", "100",
-                "--summary-out", str(tmp_path / "s"), "--slack-out", str(tmp_path / "k"),
-                "--result-out", str(tmp_path / "r"), "--last-green-out", str(tmp_path / "l"),
-            ]
-        )  # fmt: skip

@@ -98,6 +98,7 @@ from app.resource_types import ResourceType
 from src.agent_credentials import agent_has_git_credential
 from src.audit_helpers import log_safe
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
+from src.service_accounts import is_system_identity
 from src.source_access.session_origin import origin_for_request
 
 if TYPE_CHECKING:
@@ -538,7 +539,11 @@ def _require_session_credential(request: Request) -> dict[str, Any]:
     from src.repositories import users_repo
 
     owner = users_repo().get_by_email(session.user_email)
-    if owner is None or not can_access(str(owner["id"]), ResourceType.CHAT.value, "chat"):
+    if (
+        owner is None
+        or owner.get("active", True) is False
+        or not (is_system_identity(owner) or can_access(str(owner["id"]), ResourceType.CHAT.value, "chat"))
+    ):
         raise HTTPException(status_code=403, detail="chat_access_revoked")
     # Carried on the row so `/workspace` renders this caller's prompt without a
     # second read of the session it just proved exists — and, more to the
@@ -894,11 +899,10 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
     # agent-session path, and so does an all-'all' agent whose session user is
     # not its owner (Slack channel binding: the turn must carry the OWNER-
     # derived AgentPrincipal, not the mentioner's own authority).
-    agent_scoped = False
-    if agent is not None:
-        from src.agent_scope_intersection import agent_is_passthrough
+    from app.auth.run_identity import KAI_ENGINE, NATIVE_FOUNDATION, run_shape
 
-        agent_scoped = not agent_is_passthrough(agent) or str(user["id"]) != str(agent.get("owner_user_id"))
+    shape = run_shape(agent, user["id"], NATIVE_FOUNDATION if native_sandbox else KAI_ENGINE)
+    agent_scoped = shape.agent_session
     kind = "agent" if agent_scoped else "owner"
     if native_sandbox:
         kind = f"native-{kind}"
@@ -919,7 +923,7 @@ def _mint_mcp_access_token(session_id: str, *, native_sandbox: bool = False) -> 
         subject = f"agent-session:{session_id}"
     else:
         extra_claims = {"scope": "mcp-oauth", "chat_session_id": session_id}
-        if native_sandbox:
+        if shape.admin_gate_closed:
             extra_claims = {"scope": "chat", "chat_session_id": session_id, ADMIN_GATE_CLOSED_CLAIM: True}
         token = create_access_token(
             user_id=user["id"],
@@ -1325,6 +1329,7 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
     surface = session.surface
     try:
         from app.chat import agent_profile
+        from app.chat.toolset_snapshot import snapshot_for_session
         from src.repositories import agents_repo
 
         agent = agents_repo().get_by_id(agent_id)
@@ -1337,11 +1342,12 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
             surface=surface,
             advertise_memory_write=False,
             user_email=getattr(session, "user_email", None),
+            toolset=snapshot_for_session(session, agent),
         )
         if profile is not None:
             members[_WORKSPACE_PROMPT_ARCNAME] = profile.claude_md.encode("utf-8")
             members[f".claude/skills/{profile.skill_name}/SKILL.md"] = profile.skill_body.encode("utf-8")
-        memories = agent_profile.render_memories(agent)
+        memories = agent_profile.render_memories(agent, agent_profile.memory_reader_ids(session))
         if memories:
             members[_AGENT_MEMORY_ARCNAME] = memories.encode("utf-8")
         return members
@@ -1446,8 +1452,12 @@ def _memory_rule_members(
     if not user_email:
         return {}
 
-    from app.chat.memory_rules import RULES_SUBDIR, render_memory_rule_files
+    from app.chat.memory_rules import RULES_SUBDIR, render_check_session_rules, render_memory_rule_files
     from app.chat.session_identity import content_principal, narrows_the_caller
+
+    check_files = render_check_session_rules(session)
+    if check_files is not None:
+        return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in check_files.items()}
 
     principal = None
     if getattr(session, "agent_id", None):
@@ -1468,6 +1478,10 @@ def _memory_rule_members(
         conn=conn,
         now=getattr(session, "started_at", None),
     )
+    if files:
+        from app.chat.memory_rules import record_session_memory_delivery
+
+        record_session_memory_delivery(session, owner=owner)
     return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in (files or {}).items()}
 
 
@@ -1605,11 +1619,17 @@ def _as_utc(moment: datetime) -> datetime:
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
 
 
-def _active_notes_in_budget(agent_id: str, as_of: datetime | None) -> list[dict[str, Any]]:
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
+def _active_notes_in_budget(agent: dict[str, Any], session: Any) -> list[dict[str, Any]]:
+    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, memory_reader_ids, memory_visible_to, select_in_budget
     from src.repositories import agent_memories_repo
 
-    notes = agent_memories_repo().list_active(agent_id)
+    readers = memory_reader_ids(session)
+    notes = [
+        note
+        for note in agent_memories_repo().list_active(agent["id"])
+        if memory_visible_to(note, agent.get("owner_user_id"), readers)
+    ]
+    as_of = getattr(session, "started_at", None)
     if as_of is not None:
         cutoff = _as_utc(as_of)
         notes = [note for note in notes if note.get("activated_at") is None or _as_utc(note["activated_at"]) <= cutoff]
@@ -1643,7 +1663,10 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
     try:
         from app.chat.user_memory_rules import render_user_memory_rules
 
-        text = render_user_memory_rules(_active_notes_in_budget(agent["id"], getattr(session, "started_at", None)))
+        text = render_user_memory_rules(
+            _active_notes_in_budget(agent, session),
+            write_mode=agent.get("memory_write_mode") or "propose",
+        )
     except Exception:
         logger.exception("kai workspace: user memory rule file failed")
         return {}
@@ -1721,6 +1744,18 @@ _SETTINGS_ARCNAME = ".claude/settings.json"
 
 #: Project-scope MCP config inside the shipped tree.
 _MCP_ARCNAME = ".mcp.json"
+
+_TURN_REQUEST_HOOK_SOURCE = Path(__file__).resolve().parents[1] / "chat" / "turn_request_hook.py"
+_TURN_REQUEST_HOOK_ARCNAME = ".claude/hooks/agnes_turn_request.py"
+_ENGINE_RAIL_ENV = {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
+
+
+def _engine_rail_hooks() -> dict[str, list[dict[str, Any]]]:
+    command = {"type": "command", "command": f'python3 "$CLAUDE_PROJECT_DIR/{_TURN_REQUEST_HOOK_ARCNAME}"'}
+    return {
+        "UserPromptSubmit": [{"hooks": [command]}],
+        "SessionStart": [{"matcher": "compact", "hooks": [command]}],
+    }
 
 
 def _marketplace_identity(session: Any, owner: dict[str, Any] | None) -> Any:
@@ -2139,6 +2174,10 @@ def _build_workspace_archive_once(
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: dict[str, Any] = dict(hooks)
+    for event, groups in _engine_rail_hooks().items():
+        existing = settings_additions.get(event)
+        settings_additions[event] = [*(existing if isinstance(existing, list) else []), *groups]
+    synthesized[_TURN_REQUEST_HOOK_ARCNAME] = _TURN_REQUEST_HOOK_SOURCE.read_bytes()
     executable_members: frozenset[str] = frozenset()
     if plugin_roots is not None and plugin_roots.members:
         from app.chat.marketplace_payload import plugin_path_hooks
@@ -2163,6 +2202,10 @@ def _build_workspace_archive_once(
         merged = _merged_json_member(template_file.read_bytes() if template_file is not None else None, key, additions)
         if merged is not None:
             synthesized[arcname] = merged
+    if (settings_with_hooks := synthesized.get(_SETTINGS_ARCNAME)) is not None:
+        with_env = _merged_json_member(settings_with_hooks, "env", _ENGINE_RAIL_ENV)
+        if with_env is not None:
+            synthesized[_SETTINGS_ARCNAME] = with_env
     if mcp_servers:
         # A project `.mcp.json` server is untrusted-by-default: the CLI parks it
         # at "Pending approval (run `claude` to approve)" until a human says yes,
@@ -2266,7 +2309,8 @@ def _build_workspace_archive_once(
     # how many members the engine must list, how many bytes it must move — are
     # logged per fetch rather than left to be guessed at from a stopwatch.
     logger.info(
-        "kai workspace archive built: members=%d bytes=%d in %d ms",
+        "kai workspace archive built: session=%s members=%d bytes=%d in %d ms",
+        str(getattr(session, "id", "") or "")[:12],
         members,
         len(archive),
         int((time.monotonic() - started) * 1000),
@@ -2309,7 +2353,8 @@ def _build_workspace_archive(
                 sandbox_uploads.clear_archive_uploads(str(getattr(session, "id", "") or ""))
             continue
         logger.info(
-            "kai workspace archive verified: attempt=%d bytes=%d sha256=%s",
+            "kai workspace archive verified: session=%s attempt=%d bytes=%d sha256=%s",
+            str(getattr(session, "id", "") or "")[:12],
             attempt,
             len(archive),
             hashlib.sha256(archive).hexdigest()[:16],

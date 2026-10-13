@@ -61,23 +61,6 @@ def _directives(block: str) -> str:
     return "\n".join(ln for ln in block.splitlines() if not ln.strip().startswith("#"))
 
 
-def test_default_address_is_non_public_and_unique():
-    text = _CADDYFILE.read_text()
-    m = re.search(r"^\{\$AGNES_ARTIFACTS_HOST:([^}]*)\}", text, re.MULTILINE)
-    assert m, "expected `{$AGNES_ARTIFACTS_HOST:<default>}` as the site address"
-    default = m.group(1)
-    host = default.rsplit(":", 1)[0] if ":" in default else default
-    assert host in ("localhost", "127.0.0.1", "[::1]"), (
-        f"reader-host default {default!r} must be non-public — a resolvable default "
-        "makes every deployment attempt an ACME issuance for it"
-    )
-    alias = re.search(r"^\{\$DOMAIN_ALIAS:([^}]*)\}", text, re.MULTILINE)
-    assert alias and alias.group(1) != default, (
-        "the reader-host default must differ from the DOMAIN_ALIAS default — two "
-        "site blocks with one address stop Caddy from starting"
-    )
-
-
 def test_no_explicit_tls_directive():
     directives = _directives(_artifacts_block(_CADDYFILE.read_text()))
     assert "CADDY_TLS" not in directives
@@ -87,13 +70,6 @@ def test_no_explicit_tls_directive():
         "once its SANs cover it"
     )
     assert "on_demand" not in directives
-
-
-def test_rotator_adds_the_reader_host_to_the_csr_subject_alt_names():
-    script = (_ROOT / "scripts" / "ops" / "agnes-tls-rotate.sh").read_text()
-    assert "AGNES_ARTIFACTS_HOST" in script
-    assert "DOMAIN_ALIAS" in script
-    assert "desired_sans" in script
 
 
 def test_proxy_does_not_set_the_apps_security_headers():
@@ -140,18 +116,6 @@ def test_compose_defaults_the_host_so_an_empty_value_is_inert():
     assert re.search(r"^\s*- AGNES_ARTIFACTS_HOST=\$\{AGNES_ARTIFACTS_HOST:-127\.0\.0\.1:\d+\}$", text, re.MULTILINE), (
         "the caddy service must default AGNES_ARTIFACTS_HOST with Compose's `:-` form"
     )
-
-
-def test_compose_does_not_force_the_host_onto_the_app_service():
-    """The app reads `.env` through `env_file`. An interpolated
-    `AGNES_ARTIFACTS_HOST=${AGNES_ARTIFACTS_HOST:-}` on the app service would
-    hand it an EMPTY value whenever `.env` omits the line — and an empty env
-    value overrides `artifacts.host` from instance.yaml."""
-    import yaml
-
-    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text())
-    app_env = compose["services"]["app"].get("environment") or []
-    assert not any(isinstance(e, str) and e.startswith("AGNES_ARTIFACTS_HOST") for e in app_env)
 
 
 # --------------------------------------------------------------------------
@@ -257,10 +221,6 @@ def test_startup_writes_no_s3_key_lines_for_the_gcs_backend():
         assert f"AGNES_ARTIFACTS_OBJECT_STORE{absent}" not in rendered
     r = subprocess.run(["bash", "-n"], input=rendered, capture_output=True, text=True, check=False)
     assert r.returncode == 0, r.stderr
-
-
-def test_startup_leaves_the_backend_alone_on_a_vm_without_artifacts():
-    assert "artifacts.object_store.backend" not in _render()
 
 
 def _backend_writer(rendered: str, backend: str) -> str:

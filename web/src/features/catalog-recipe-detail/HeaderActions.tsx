@@ -1,0 +1,37 @@
+import { Button, ClipboardButton, TooltipProvider } from '@keboola/design'
+import { SparklesIcon } from '@keboola/design/icons'
+import { chatHref, type PageHeaderProps } from '../../patterns'
+
+export interface HeaderActionsProps {
+  recipeTitle: string
+  brand: string
+  sql?: string | null
+  canChat: boolean
+}
+
+export function headerActions({
+  recipeTitle,
+  brand,
+  sql,
+  canChat,
+}: HeaderActionsProps): Pick<PageHeaderProps, 'primaryAction' | 'secondaryAction'> {
+  const ask = `Walk me through the ${recipeTitle} recipe and adapt it to my data.`
+  return {
+    secondaryAction:
+      canChat && sql ? (
+        <Button asChild variant="secondary">
+          <a className="page-header__action-button" href={chatHref(ask)}>
+            <SparklesIcon className="tw:size-4" aria-hidden="true" />
+            Adapt with {brand}
+          </a>
+        </Button>
+      ) : undefined,
+    primaryAction: sql ? (
+      <TooltipProvider>
+        <ClipboardButton text={sql} variant="primary" tooltip="Copy SQL">
+          Copy SQL
+        </ClipboardButton>
+      </TooltipProvider>
+    ) : undefined,
+  }
+}

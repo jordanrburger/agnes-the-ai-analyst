@@ -1,0 +1,103 @@
+import { useLocation, useRouteContext } from '@tanstack/react-router'
+import { useEffect, useMemo, useRef } from 'react'
+import { toast } from '../../patterns/toast'
+import { Note, StateView } from '../../patterns'
+import { adminAgentsApi } from '../admin-agents/api'
+import type { ShareDecision } from '../admin-agents/types'
+import { useAgentInventory, useShareRequests, type ShareRequestFilter } from './api'
+import { RequestList } from './RequestList'
+import { useRequestReview } from './useRequestReview'
+
+function setLinkHash(hash: string) {
+  const { pathname, search } = window.location
+  if (window.location.hash !== hash)
+    window.history.replaceState(window.history.state, '', `${pathname}${search}${hash}`)
+}
+
+export interface ShareRequestDecisionsProps extends ShareRequestFilter {
+  /** Called after a request was approved or declined (not on a failed save). */
+  onDecided?: (requestId: string, decision: ShareDecision) => void
+}
+
+/** The admin's list of agent share requests waiting for a decision: one row
+    per request, and a review panel where it is approved or declined. A
+    `#request-<id>` in the URL opens the review of that request. Must render
+    inside the app router (it reads the API client from the root route
+    context). */
+export function ShareRequestDecisions({
+  agentId,
+  requestedBy,
+  onDecided,
+}: ShareRequestDecisionsProps) {
+  const { api } = useRouteContext({ from: '__root__' })
+  const client = useMemo(() => adminAgentsApi(api), [api])
+  const { hash } = useLocation()
+  const targetId = hash.startsWith('request-') ? hash.slice('request-'.length) : ''
+
+  const inventory = useAgentInventory(client)
+  const { requests } = useShareRequests(inventory.data?.rows, { agentId, requestedBy })
+  const { openId, setOpenId, open, panel, dialogs } = useRequestReview({
+    client,
+    requests,
+    onDecided,
+  })
+
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (openId) {
+      wasOpen.current = true
+      setLinkHash(`#request-${openId}`)
+    } else if (wasOpen.current) {
+      wasOpen.current = false
+      setLinkHash('')
+    }
+  }, [openId])
+
+  // A `#request-<id>` link opens that request's review once, when the list is
+  // there; a request somebody already decided says so.
+  const openedFor = useRef('')
+  useEffect(() => {
+    if (!targetId || !inventory.data || openedFor.current === targetId) return
+    openedFor.current = targetId
+    if (requests.some((r) => r.request.request_id === targetId)) setOpenId(targetId)
+    else toast('That request was already decided or withdrawn.')
+  }, [targetId, inventory.data, requests, setOpenId])
+
+  // The open request left the list (decided elsewhere, withdrawn): close.
+  useEffect(() => {
+    if (openId && inventory.data && !open) setOpenId(null)
+  }, [openId, inventory.data, open, setOpenId])
+
+  const unreadable = inventory.data?.pending_total === null
+
+  let body
+  if (inventory.isPending) {
+    body = <StateView state="loading" message="Loading requests…" />
+  } else if (inventory.isError) {
+    body = <StateView state="failed" message={`Failed to load: ${inventory.error.message}`} />
+  } else if (unreadable) {
+    body = (
+      <Note tone="warn" id="adm-req-unreadable">
+        Agent share requests couldn’t be loaded, so they aren’t shown. Reload to try again.
+      </Note>
+    )
+  } else if (requests.length === 0) {
+    body = <StateView state="empty" message="Nothing is waiting for you." />
+  } else {
+    body = (
+      <RequestList
+        items={requests}
+        openId={openId}
+        onOpen={(item) => setOpenId(item.request.request_id)}
+      />
+    )
+  }
+
+  return (
+    <>
+      {body}
+      {dialogs}
+      {panel}
+    </>
+  )
+}

@@ -1,0 +1,5 @@
+conversation: kb-duplicate-supplier-lena
+cases:
+- instance_state
+seed_items: []
+expected: []

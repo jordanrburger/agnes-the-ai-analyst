@@ -1,7 +1,7 @@
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, Note } from '../../patterns'
 import { mcpSourcesApi } from '../../features/mcp-sources/api'
 import { CATALOG_QUERY_KEY, CatalogPanel } from '../../features/mcp-sources/CatalogPanel'
@@ -9,7 +9,7 @@ import { duplicateNames } from '../../features/mcp-sources/duplicates'
 import { EmptyMessage } from '../../features/mcp-sources/EmptyMessage'
 import {
   MCP_SOURCE_COLUMNS,
-  matchesFilter,
+  searchText,
   mcpSourceRowActions,
 } from '../../features/mcp-sources/columns'
 import type { MCPSource } from '../../features/mcp-sources/types'
@@ -48,7 +48,6 @@ function MCPSourcesRoute() {
   const router = useRouter()
   const openedInApp = useRef(false)
   const connecting = validateSearch(Route.useSearch()).add === 1
-  const { toasts, toast } = useToasts()
   const [filter, setFilter] = useState('')
   const [deleting, setDeleting] = useState<MCPSource | null>(null)
   // One entry per write in flight, so a second row's toggle or delete is not
@@ -66,7 +65,7 @@ function MCPSourcesRoute() {
 
   useEffect(() => {
     if (sources.error) toast('Failed to load sources: ' + sources.error.message, 'error')
-  }, [sources.error, toast])
+  }, [sources.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
   const refreshAfterConnect = () =>
@@ -117,7 +116,7 @@ function MCPSourcesRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: 'Agent Experience',
+        eyebrow: 'Agent experience',
         title: 'MCP sources',
         subtitle: SUBTITLE_PREFIX + brand + SUBTITLE_SUFFIX,
       }}
@@ -142,7 +141,7 @@ function MCPSourcesRoute() {
         placeholder: 'Filter by name, transport, or URL…',
         value: filter,
         onChange: setFilter,
-        matches: matchesFilter,
+        searchText,
       }}
       primaryAction={
         sources.isPending || sources.data?.length === 0
@@ -185,7 +184,6 @@ function MCPSourcesRoute() {
         notify={toast}
         onChanged={refreshAfterConnect}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

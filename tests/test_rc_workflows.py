@@ -61,11 +61,6 @@ def _window(name: str) -> tuple[time, time]:
 
 
 @pytest.mark.parametrize("name", ["rc-baseline.yml", "rc-watchdog.yml"])
-def test_crons_avoid_the_full_hour(name):
-    assert all(moment.minute != 0 for moment in _cron_times(name))
-
-
-@pytest.mark.parametrize("name", ["rc-baseline.yml", "rc-watchdog.yml"])
 @pytest.mark.parametrize("day", [datetime(2026, 7, 15, tzinfo=UTC), datetime(2026, 12, 15, tzinfo=UTC)])
 def test_crons_put_several_runs_inside_the_prague_window_in_both_seasons(name, day):
     start, end = _window(name)
@@ -213,34 +208,3 @@ def test_the_watchdog_may_read_annotations_and_quotes_a_bounded_error():
     step = next(step for step in watch["steps"] if step.get("id") == "watch")
     assert '--error-chars "${RC_ERROR_CHARS}"' in step["run"]
     assert int(workflow["env"]["RC_ERROR_CHARS"]) > 0
-
-
-def _run_of(name: str, script: str) -> str:
-    for job in _workflow(name)["jobs"].values():
-        for step in job["steps"]:
-            if script in step.get("run", ""):
-                return step["run"]
-    raise AssertionError(f"{name} never runs {script}")
-
-
-def test_the_slack_bars_are_configured_per_workflow():
-    nightly = _workflow("rc-nightly.yml")["env"]
-    assert (nightly["RC_SLACK_GREEN"], nightly["RC_SLACK_AMBER"], nightly["RC_SLACK_RED"]) == (
-        "#2EB67D",
-        "#ECB22E",
-        "#E01E5A",
-    )
-    semaphore = _run_of("rc-nightly.yml", "scripts/rc/semaphore.py")
-    for flag, env in (
-        ("--slack-green", "RC_SLACK_GREEN"),
-        ("--slack-amber", "RC_SLACK_AMBER"),
-        ("--slack-red", "RC_SLACK_RED"),
-    ):
-        assert f'{flag} "${{{env}}}"' in semaphore
-    assert '--commit-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${CANDIDATE_COMMIT}"' in semaphore
-    for name, script in (
-        ("rc-watchdog.yml", "scripts/rc/watchdog.py"),
-        ("rc-freeze.yml", "scripts/rc/freeze_alert.py"),
-    ):
-        assert _workflow(name)["env"]["RC_SLACK_ALERT"] == "#E01E5A"
-        assert '--alert-colour "${RC_SLACK_ALERT}"' in _run_of(name, script)

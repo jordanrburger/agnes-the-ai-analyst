@@ -14,8 +14,6 @@ distribution mirror, and the api-role write conversions) map onto:
   the body behind ``POST /api/marketplaces/sync-all``.
 - ``session-collector``  (LIGHT) — wraps ``services.session_collector.collector.run``,
   the body behind ``POST /api/admin/run-session-collector``.
-- ``corporate-memory``   (LIGHT) — wraps ``services.corporate_memory.collector.collect_all``,
-  the body behind ``POST /api/admin/run-corporate-memory``.
 - ``jira-refresh``       (HEAVY) — wraps ``SyncOrchestrator().rebuild_source("jira")``,
   previously called inline from the Jira webhook's incremental-transform
   path (``connectors/jira/service.py:trigger_incremental_transform``).
@@ -166,22 +164,6 @@ distribution mirror, and the api-role write conversions) map onto:
   makes an accidental/scheduled claim on an instance that hasn't turned the
   feature on harmless, identical to ``ducklake-maintenance``'s and
   ``corpus-extraction``'s no-op postures above.
-- ``sharepoint-subtree-sweep`` (LIGHT) — 2026-08-30 plan, Task 7. Walks each
-  mirrored scope's folder tree, probing ``hasUniqueRoleAssignments`` per
-  folder, to find and exclude broken-inheritance subtrees (spec §3(b),
-  §6.2) — a full pass over a large library is MULTI-HOUR (§6.2's cost
-  model), but that bounds the SWEEP, not its lease (see the "Lease/retry
-  tuning" note below): it gets the same small, heartbeat-protected lease
-  (``AGNES_SP_SWEEP_LEASE_S``) as every other long-running kind, plus
-  NO automatic retry, same "an operator looks at a failed multi-hour run"
-  rationale as ``corpus-extraction`` above. The walk/probe/persist body
-  lives entirely in ``connectors.sharepoint.acl_sync.run_subtree_sweep``
-  (own ``sharepoint.enabled`` gate, own per-connection cadence
-  self-guard) — this kind's handler is a thin delegate. Registered
-  UNCONDITIONALLY, same no-op posture as ``sharepoint-acl-sync`` above. Its
-  output (each mirrored scope's ``excluded_subtrees``) is read straight off
-  the connection's scope rows by the built-in crawler, which HONORS the
-  exclusions itself.
 - ``sharepoint-facts-extraction`` (EXTRACTION — shares ``corpus-extraction``'s
   lane) — run one fact-extraction pass over a connection's ALREADY-INDEXED
   corpus, without a crawl. Before this kind existed, ``maybe_run_after_crawl``
@@ -285,7 +267,17 @@ import time
 from datetime import UTC
 from typing import Any
 
-from app.worker.registry import AGENT_LANE, EXTRACTION_LANE, HEAVY_LANE, JOB_KINDS, LIGHT_LANE, JobKind, register_kind
+from app.worker.registry import (
+    AGENT_LANE,
+    EXTRACTION_LANE,
+    HEAVY_LANE,
+    INTERACTIVE_LANE,
+    JOB_KINDS,
+    LIGHT_LANE,
+    ClaimContext,
+    JobKind,
+    register_kind,
+)
 from src.anonymization_key import ANONYMIZATION_HMAC_KEY_ENV_DEFAULT
 from src.anonymization_key import AnonymizationKeyError as _AnonymizationKeyError
 from src.audit_helpers import log_safe
@@ -564,46 +556,6 @@ def _run_session_collector(payload: dict) -> None:
     from services.session_collector import collector
 
     collector.run(dry_run=False, verbose=False)
-
-
-def _run_corporate_memory(payload: dict) -> None:
-    """Wrap ``services.corporate_memory.collector.collect_all`` — the
-    body behind ``POST /api/admin/run-corporate-memory``. Called with
-    the same ``dry_run=False`` default as that endpoint.
-
-    issue #1971 Part 3: ``collect_all``'s return value used to be discarded
-    entirely here — the scheduled collector ran every night with no durable
-    trace of what it did. Now its stats feed one ``memory_detection_runs``
-    row via the best-effort writer (never raises; degrades to a warning log
-    line on a DuckDB-backed instance, where the table doesn't exist). The
-    collector consults no editable policy (issue #1971 Part 2 left its
-    structurally different prompt on the built-in default), so
-    ``policy_text`` is omitted — the row's ``policy_fingerprint`` is
-    ``NULL``, distinct from an empty-but-real policy.
-    """
-    from datetime import datetime
-
-    from services.corporate_memory.collector import collect_all
-    from src.memory_detection_logging import record_detection_run
-
-    started_at = datetime.now(UTC)
-    stats = collect_all(dry_run=False) or {}
-    errors = stats.get("errors") or []
-    record_detection_run(
-        source="claude_local_md",
-        started_at=started_at,
-        finished_at=datetime.now(UTC),
-        sessions_scanned=stats.get("users_scanned", 0),
-        items_proposed=stats.get("items_extracted", 0),
-        items_filtered=stats.get("items_filtered", 0),
-        items_inserted=stats.get("items_db_inserted", 0),
-        # The collector's LLM path proposes no scope label — Part 2 left it
-        # on its built-in prompt (structurally incompatible output schema),
-        # so nothing here is ever routed to the engagement-scoped domain.
-        items_routed_side_domain=0,
-        dry_run=False,
-        error="; ".join(str(e) for e in errors) if errors else None,
-    )
 
 
 def _run_jira_refresh(payload: dict) -> None:
@@ -1142,6 +1094,7 @@ def _withdraw_mirrored_parquet(store: Any, key: str) -> bool:
 
 
 _DEFAULT_AGENT_RESPONSE_JOB_TIMEOUT_S = 1800
+_AGENT_RUN_START_LEASE_S = 120
 
 #: Prefix marking a `_run_agent_response` failure as a concurrency-cap hit —
 #: see the handler's `except ConcurrencyCapHit` branch below. Duplicated
@@ -1179,6 +1132,37 @@ EVALUATOR_UNAVAILABLE_ERROR_PREFIX = "evaluator_unavailable: "
 
 MANDATE_REFUSED_ERROR_PREFIX = "mandate_refused: "
 
+JOB_CREATED_AT_PAYLOAD_KEY = "_job_created_at"
+
+JOB_ID_PAYLOAD_KEY = "_job_id"
+
+
+def _legacy_run_bind(payload: dict) -> dict:
+    from src.repositories import use_pg
+
+    if not use_pg():
+        return {}
+    from src.repositories import agent_runs_repo
+    from src.repositories.agent_runs_pg import BIND_MISSING, RunDispatchRefused
+
+    runs = agent_runs_repo()
+    job_id = payload.get(JOB_ID_PAYLOAD_KEY)
+    run_id = payload.get("run_id")
+    if not run_id and job_id:
+        row = runs.get_by_job_id(job_id)
+        run_id = row["id"] if row else None
+    if not run_id:
+        raise RunDispatchRefused(BIND_MISSING)
+
+    def bind(chat_id: str, turn_id: str) -> str:
+        return runs.bind_dispatch(run_id, chat_id, turn_id, job_id=job_id)
+
+    return {"bind_run": bind, "run_id": run_id}
+
+
+def _dispatch_refused_error(exc: Any) -> str:
+    return f"{TURN_FAILED_ERROR_PREFIX}{json.dumps({'code': exc.code, 'message': str(exc), 'session_id': None})}"
+
 
 def _agent_response_job_timeout_seconds() -> int:
     raw = os.environ.get("AGNES_AGENT_RESPONSE_JOB_TIMEOUT_S")
@@ -1188,19 +1172,6 @@ def _agent_response_job_timeout_seconds() -> int:
         return max(int(raw), 1)
     except ValueError:
         return _DEFAULT_AGENT_RESPONSE_JOB_TIMEOUT_S
-
-
-def _carry_unattended_denials(out: dict, run_result: dict) -> None:
-    """Carry ``run_result``'s unattended-denial count/tool (if any) onto the
-    job's own result dict, so ``app/chat/agent_run_close.py`` can demote an
-    otherwise-``succeeded`` run to ``needs_attention``
-    (``src.agent_runs.unattended_denial_outcome``). A no-op when there were
-    none, matching every other optional key on this dict.
-    """
-    denials = run_result.get("unattended_denials")
-    if denials:
-        out["unattended_denials"] = denials
-        out["unattended_denied_tool"] = run_result.get("unattended_denied_tool")
 
 
 def _agent_response_origin(payload: dict) -> str | None:
@@ -1236,6 +1207,7 @@ def _run_agent_response(payload: dict) -> dict:
         raise RuntimeError("agent_response: chat is disabled on this worker process")
 
     from app.chat.headless import await_completion, run_one_shot
+    from src.repositories.agent_runs_pg import RunDispatchRefused
     from src.wallet.mandates import MandateRefused
 
     timeout_s = _agent_response_job_timeout_seconds()
@@ -1247,8 +1219,11 @@ def _run_agent_response(payload: dict) -> dict:
             timeout_s=timeout_s,
             agent_id=payload.get("agent_id"),
             owner_user_id=payload.get("owner_user_id"),
+            expected_turn_id=payload.get("expected_turn_id"),
         )
     else:
+        from app.chat.agent_start_deadline import start_deadline_guard
+
         mandate_kwargs: dict = {}
         if payload.get("mandate") is not None:
             from src.wallet.mandates import MandateSpec
@@ -1257,6 +1232,10 @@ def _run_agent_response(payload: dict) -> dict:
                 "mandate": MandateSpec(**payload["mandate"]),
                 "mandate_id": payload.get("mandate_id"),
             }
+        try:
+            bind_kwargs = _legacy_run_bind(payload)
+        except RunDispatchRefused as exc:
+            raise RuntimeError(_dispatch_refused_error(exc)) from exc
         coro = run_one_shot(
             manager,
             user_email=payload["owner_email"],
@@ -1265,7 +1244,9 @@ def _run_agent_response(payload: dict) -> dict:
             timeout_s=timeout_s,
             owner_user_id=payload.get("owner_user_id"),
             origin=_agent_response_origin(payload),
+            start_guard=start_deadline_guard(payload.get(JOB_CREATED_AT_PAYLOAD_KEY)),
             **mandate_kwargs,
+            **bind_kwargs,
         )
     # `run_coroutine_threadsafe` schedules onto the loop the live
     # ChatManager actually runs on (this handler itself executes in a
@@ -1291,107 +1272,45 @@ def _run_agent_response(payload: dict) -> dict:
         # below) means this finalizes straight to `'failed'`, no retry loop.
         raise RuntimeError(f"{CONCURRENCY_CAP_ERROR_PREFIX}{exc}") from exc
     except MandateRefused as exc:
-        refusal = {"code": exc.code, "message": str(exc)}
-        raise RuntimeError(f"{MANDATE_REFUSED_ERROR_PREFIX}{json.dumps(refusal)}") from exc
+        from app.chat.agent_outcome import mandate_refused_error
+
+        raise RuntimeError(mandate_refused_error(exc)) from exc
+    except RunDispatchRefused as exc:
+        raise RuntimeError(_dispatch_refused_error(exc)) from exc
 
     _flush_usage_accumulator()
 
+    from app.chat import agent_outcome
     from app.chat.agent_usage import usage_for_session
 
     usage = usage_for_session(payload.get("agent_id"), run_result["chat_id"])
-
-    # V1b Task 7 / C13: a background or sync-timeout-degraded run that
-    # requested structured output is validated here too — the sync path
-    # (`app/api/agent_runtime.py`) only validates when it itself produced
-    # the final answer; a run that degraded to this job (or was
-    # `background: true` from the start) never passes back through that
-    # code, so this is the only place its answer is ever checked. On
-    # failure, raise with `SCHEMA_VALIDATION_ERROR_PREFIX` + a JSON body
-    # carrying the same fields the sync path's 422 does (`session_id`,
-    # `usage`, `raw_answer`) — the run already spent tokens, so this must
-    # not be a bare error string with no way to recover the answer.
-    # `retry_in_seconds=None` on this kind means a validation failure
-    # finalizes straight to `'failed'`, matching C13 ("the job goes failed
-    # with the same structured error").
     response_format = payload.get("response_format")
-    # A turn that ended on an `error` frame with no answer failed in the
-    # engine (refused, runner crashed, a budget cap). Report THAT error —
-    # validating its empty answer against the schema would misreport it as
-    # `schema_validation_failed` and lose the reason.
-    turn_failed = bool(run_result.get("error")) and not run_result["answer"]
-    if response_format is not None and not run_result["timed_out"] and not turn_failed:
-        # Validation applies to FINAL answers only. A timed-out leg's
-        # answer is empty/partial by definition — validating it would fail
-        # the job as schema_validation_failed and misreport a healthy
-        # long-running turn (see the bounded-wait-leg contract below);
-        # the caller continues the wait and the FINAL leg gets validated.
-        from app.chat.structured_output import EvaluatorUnavailable, validate
+    check = (
+        agent_outcome.check_answer(run_result["answer"], response_format)
+        if agent_outcome.needs_check(run_result, response_format)
+        else None
+    )
+    status, result, error = agent_outcome.job_terms(agent_outcome.classify(run_result, usage, response_format, check))
+    completion = run_result.get("completion")
+    if status == "failed":
+        raise agent_outcome.AgentRunFailed(str(error), answer=run_result.get("answer"), completion=completion)
+    toolset = _toolset_for_run(payload, run_result["chat_id"])
+    return agent_outcome.AgentRunResult({**(result or {}), **toolset}, completion=completion)
 
-        try:
-            ok, parsed, validation_error = validate(run_result["answer"], response_format)
-        except EvaluatorUnavailable as exc:
-            # The evaluator itself failed, after its own retries: a service fault, not a verdict
-            # on the schema. The job still fails (this kind does not retry: a retry would re-run
-            # the paid turn), but under its own code and with the answer, the session and the
-            # usage in the body, so the caller keeps everything the turn produced.
-            error_payload = {
-                "code": "evaluator_unavailable",
-                "message": f"the answer could not be checked against the schema: {exc}",
-                "session_id": run_result["chat_id"],
-                "usage": usage,
-                "raw_answer": run_result["answer"],
-            }
-            raise RuntimeError(f"{EVALUATOR_UNAVAILABLE_ERROR_PREFIX}{json.dumps(error_payload)}") from exc
-        if not ok:
-            error_payload = {
-                "code": "schema_validation_failed",
-                "message": validation_error,
-                "session_id": run_result["chat_id"],
-                "usage": usage,
-                "raw_answer": run_result["answer"],
-            }
-            raise RuntimeError(f"{SCHEMA_VALIDATION_ERROR_PREFIX}{json.dumps(error_payload)}")
-        schema_out = {
-            "answer": run_result["answer"],
-            "session_id": run_result["chat_id"],
-            "usage": usage,
-            "timed_out": run_result["timed_out"],
-            "parsed": parsed,
-        }
-        _carry_unattended_denials(schema_out, run_result)
-        return schema_out
 
-    # A `timed_out: true` result (possibly with an EMPTY `answer`) still
-    # COMPLETES the job — deliberately. The job bounds one WAIT leg, not
-    # the turn: the turn keeps running server-side on `session_id`, and
-    # the caller distinguishes "done" from "still generating" by the
-    # `timed_out` flag, then either re-polls the session or enqueues
-    # another continue leg. Failing the job here would misreport a
-    # healthy long-running turn as an error (and with retries disabled
-    # on this kind, would dead-end it).
-    out = {
-        "answer": run_result["answer"],
-        "session_id": run_result["chat_id"],
-        "usage": usage,
-        "timed_out": run_result["timed_out"],
-    }
-    # A turn that ended on an `error` frame (engine refused it, runner
-    # crashed, a budget cap) with no answer FAILS the job — with a JSON body
-    # carrying the session and usage, so nothing the turn spent is lost
-    # (`app/chat/agent_run_close.py` files the run from it) and every surface
-    # that reads the job's status or its webhook sees the failure.
-    if turn_failed:
-        turn_error = run_result["error"] if isinstance(run_result["error"], dict) else {}
-        kind = str(turn_error.get("kind") or "turn_failed")
-        error_payload = {
-            "code": kind,
-            "message": str(turn_error.get("message") or kind),
-            "session_id": run_result["chat_id"],
-            "usage": usage,
-        }
-        raise RuntimeError(f"{TURN_FAILED_ERROR_PREFIX}{json.dumps(error_payload)}")
-    _carry_unattended_denials(out, run_result)
-    return out
+def _toolset_for_run(payload: dict, chat_id: str) -> dict:
+    from app.chat.toolset_snapshot import snapshot_for_chat
+    from src.agent_tool_preflight import failed_snapshot
+    from src.repositories import agents_repo
+
+    try:
+        agent = agents_repo().get_by_id(payload.get("agent_id")) if payload.get("agent_id") else None
+        return snapshot_for_chat(chat_id, agent, payload.get("owner_user_id"), "api") or {}
+    except Exception:
+        logger.warning(
+            "could not read the tool snapshot of the run of agent %s", payload.get("agent_id"), exc_info=True
+        )
+        return failed_snapshot("api")
 
 
 def _flush_usage_accumulator() -> None:
@@ -1613,7 +1532,7 @@ def _run_artifacts_reserved_expire(payload: dict) -> dict:
     )
     try:
         result.update(prune_counters(repo=repo))
-    except Exception:  # noqa: BLE001 - the expiry above already committed; record it regardless
+    except Exception:
         logger.warning("artifacts-reserved-expire: counter prune failed; retrying on the next run", exc_info=True)
         result["counters_error"] = True
     log_safe(
@@ -1735,6 +1654,8 @@ def _run_artifacts_refresh(payload: dict) -> dict:
             artifact,
             actor_user_id=payload.get("requested_by"),
             by_principal=bool(payload.get("requested_by_principal")),
+            only=payload.get("only"),
+            auto=bool(payload.get("auto")),
         )
         log_safe(
             user_id=payload.get("requested_by"),
@@ -1744,13 +1665,29 @@ def _run_artifacts_refresh(payload: dict) -> dict:
             result="success",
             client_kind="scheduler",
         )
-        return result
     finally:
         if held_by_us is not None:
             try:
                 coordination().lease_release(lease_name, held_by_us)
             except CoordinationUnavailable:
                 pass
+    moved_to = result.get("head_moved_to") if isinstance(result, dict) else None
+    if moved_to is not None:
+        current = artifacts_repo().get(artifact_id)
+        if current is not None and current.get("status") != "trashed":
+            live_data_service().enqueue_initial_run(
+                current,
+                payload.get("requested_by"),
+                by_principal=bool(payload.get("requested_by_principal")),
+                for_head=int(moved_to),
+            )
+    return result
+
+
+def _run_artifacts_filtered_run(payload: dict) -> dict:
+    from src.artifacts.filtered_runs import filtered_runs
+
+    return filtered_runs().run_job(payload)
 
 
 #: Wall-clock budget for one ``knowledge-packaging`` run (TCRD-296 synthesis
@@ -1961,6 +1898,28 @@ def _run_corpus_extraction_shard(payload: dict) -> dict:
     return run_shard_crawl(payload)
 
 
+def _run_sharepoint_folder_reindex(payload: dict) -> dict:
+    from app.instance_config import feature_enabled
+
+    if not feature_enabled("sharepoint", "enabled", env_var="AGNES_SHAREPOINT_ENABLED", default=False):
+        raise RuntimeError("sharepoint-folder-reindex: sharepoint.enabled is false — refusing to run")
+
+    from app.auth.access import can_access_collection
+    from connectors.sharepoint.folder_reindex import run_folder_reindex
+    from src.agent_scope_intersection import resolve_caller_authority
+
+    agent_id = payload.get("requested_by_agent")
+    if agent_id:
+        allowed = resolve_caller_authority(str(agent_id), payload.get("requested_by_caller")).get(
+            "collection", frozenset()
+        )
+        return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed)
+    requested_by = str(payload["requested_by"])
+    return run_folder_reindex(
+        payload, can_access=lambda collection_id: can_access_collection(requested_by, collection_id)
+    )
+
+
 def _run_sharepoint_acl_sync(payload: dict) -> dict:
     """Thin delegate to ``connectors.sharepoint.acl_sync.run_acl_sync`` — the
     sync body (read → classify → resolve → diff → write, per-connection
@@ -1974,14 +1933,8 @@ def _run_sharepoint_acl_sync(payload: dict) -> dict:
 
 
 def _run_sharepoint_subtree_sweep(payload: dict) -> dict:
-    """Thin delegate to ``connectors.sharepoint.acl_sync.run_subtree_sweep``
-    — the walk/probe/persist body (broken-inheritance subtree detection,
-    2026-08-30 plan, Task 7) lives entirely in that module; this handler
-    imports and calls it and does not reimplement any of its logic, same as
-    every other kind in this file."""
-    from connectors.sharepoint.acl_sync import run_subtree_sweep
-
-    return run_subtree_sweep(payload)
+    logger.info("sharepoint-subtree-sweep job skipped: the subtree sweep is retired")
+    return {"skipped": "subtree_sweep_retired"}
 
 
 def _run_sharepoint_facts_extraction(payload: dict) -> dict:
@@ -2095,12 +2048,28 @@ def _run_session_facets(payload: dict) -> dict:
     return run_session_facets(payload)
 
 
-def _run_next_action_mining(payload: dict) -> dict:
-    """``next-action-mining`` (spec 2026-09-16 §3) — lazy import, same
-    posture as ``_run_session_facets``."""
-    from app.worker.kinds_next_action_mining import run_next_action_mining
+def _run_chat_upload_pdf_convert(payload: dict) -> dict:
+    from app.worker.kinds_chat_pdf_convert import run_chat_upload_pdf_convert
 
-    return run_next_action_mining(payload)
+    return run_chat_upload_pdf_convert(payload)
+
+
+def _run_corporate_memory_improve(payload: dict) -> dict:
+    from app.worker.kinds_corporate_memory import run_corporate_memory_improve
+
+    return run_corporate_memory_improve(payload)
+
+
+def _run_corporate_memory_checks(payload: dict) -> dict:
+    from app.worker.kinds_memory_checks import run_corporate_memory_checks
+
+    return run_corporate_memory_checks(payload)
+
+
+def _run_corporate_memory_rechecks(payload: dict) -> dict:
+    from app.worker.kinds_memory_rechecks import run_corporate_memory_rechecks
+
+    return run_corporate_memory_rechecks(payload)
 
 
 def _run_session_topics_assign(payload: dict) -> dict:
@@ -2160,10 +2129,17 @@ def _payload_for_handler(job: dict) -> dict:
     payload = job.get("payload_json") or {}
     if job.get("kind") in _INJECT_JOB_ID_KINDS and isinstance(payload, dict) and not payload.get("job_id"):
         return {**payload, "job_id": job.get("id")}
+    if job.get("kind") in ("agent_response", "agent_run") and isinstance(payload, dict):
+        enriched = {**payload}
+        if job.get("created_at") is not None:
+            enriched[JOB_CREATED_AT_PAYLOAD_KEY] = job["created_at"]
+        if job.get("kind") == "agent_response" and job.get("id"):
+            enriched[JOB_ID_PAYLOAD_KEY] = job["id"]
+        return enriched
     return payload
 
 
-def dispatch_job(job: dict) -> dict | None:
+def dispatch_job(job: dict) -> Any:
     """THE single dispatch-level entry point for running one claimed job's
     handler (F2b — audit-full-coverage plan, Task 4). Looks ``job["kind"]``
     up in the process-wide ``JOB_KINDS`` registry, runs its handler, and
@@ -2190,7 +2166,10 @@ def dispatch_job(job: dict) -> dict | None:
     kind = JOB_KINDS[job["kind"]]
     t0 = time.monotonic()
     try:
-        result = kind.handler(_payload_for_handler(job))
+        if kind.takes_claim:
+            result = kind.handler(_payload_for_handler(job), ClaimContext(job["id"], job["lease_token"]))
+        else:
+            result = kind.handler(_payload_for_handler(job))
     except Exception as exc:
         log_safe(
             user_id=None,
@@ -2227,16 +2206,58 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_certified_queries_check(payload: dict) -> dict:
+    from app.worker.kinds_certified_query_checks import run_certified_queries_check
+
+    return run_certified_queries_check(payload)
+
+
 def _run_wallet_reconcile(payload: dict) -> dict:
     from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
 
     return run_wallet_reconcile(payload)
 
 
+def _run_admin_queue_notifications(payload: dict) -> dict:
+    from app.services.admin_queue_notify import run_admin_queue_notifications
+
+    return run_admin_queue_notifications(payload)
+
+
+def _run_sharepoint_crawl_watch(payload: dict) -> dict:
+    from app.services.sharepoint_crawl_watch import run_sharepoint_crawl_watch
+
+    return run_sharepoint_crawl_watch(payload)
+
+
 def _run_agent_job_deliveries(payload: dict) -> dict:
     from app.worker.kinds_agent_job_deliveries import run_agent_job_deliveries
 
     return run_agent_job_deliveries(payload)
+
+
+def _run_agent_run(payload: dict, claim: ClaimContext) -> Any:
+    from app.worker.kinds_agent_run import start_agent_run
+
+    return start_agent_run(payload, claim)
+
+
+def _run_agent_job_sweep(payload: dict) -> dict:
+    from app.worker.kinds_agent_run import run_agent_job_sweep
+
+    return run_agent_job_sweep(payload)
+
+
+def _run_voice_call_post(payload: dict) -> dict:
+    from app.worker.kinds_voice import run_voice_call_post
+
+    return run_voice_call_post(payload)
+
+
+def _run_voice_call_sweep(payload: dict) -> dict:
+    from app.worker.kinds_voice import run_voice_call_sweep
+
+    return run_voice_call_sweep(payload)
 
 
 def _run_wallet_catalog_sync(payload: dict) -> dict:
@@ -2268,6 +2289,30 @@ def _run_support_sync(payload: dict) -> dict | None:
     from app.worker.kinds_support_sync import run_support_sync
 
     return run_support_sync(payload)
+
+
+def _run_report_action_start(payload: dict) -> dict:
+    import asyncio
+
+    from app.chat.manager import get_current_chat_loop, get_current_chat_manager
+    from src.artifacts.action_runs import start_run
+
+    from src.artifacts.action_runs import settle_failed_start
+
+    manager = get_current_chat_manager()
+    loop = get_current_chat_loop()
+    try:
+        if manager is None or loop is None:
+            raise RuntimeError("report-action-start: chat is disabled on this worker process")
+        future = asyncio.run_coroutine_threadsafe(start_run(manager, payload["run_id"]), loop)
+        try:
+            return {"outcome": future.result(timeout=300)}
+        except BaseException:
+            future.cancel()
+            raise
+    except BaseException:
+        settle_failed_start(payload["run_id"])
+        raise
 
 
 def register_all_kinds() -> None:
@@ -2343,15 +2388,6 @@ def register_all_kinds() -> None:
         JobKind(
             name="session-collector",
             handler=_run_session_collector,
-            lane=LIGHT_LANE,
-            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
-            retry_in_seconds=300,
-        )
-    )
-    register_kind(
-        JobKind(
-            name="corporate-memory",
-            handler=_run_corporate_memory,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
@@ -2559,6 +2595,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifacts-filtered-run",
+            handler=_run_artifacts_filtered_run,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifact-mention-deliver",
             handler=_run_artifact_mention_deliver,
             lane=LIGHT_LANE,
@@ -2581,6 +2626,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="certified-queries-check",
+            handler=_run_certified_queries_check,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="wallet-reconcile",
             handler=_run_wallet_reconcile,
             lane=LIGHT_LANE,
@@ -2590,8 +2644,53 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="admin-queue-notifications",
+            handler=_run_admin_queue_notifications,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sharepoint-crawl-watch",
+            handler=_run_sharepoint_crawl_watch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="agent-job-deliveries",
             handler=_run_agent_job_deliveries,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="agent-job-sweep",
+            handler=_run_agent_job_sweep,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="voice-call-post",
+            handler=_run_voice_call_post,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="voice-call-sweep",
+            handler=_run_voice_call_sweep,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -2679,6 +2778,16 @@ def register_all_kinds() -> None:
             retry_in_seconds=None,
             # ...UNLESS the raised exception is a TRANSIENT infrastructure
             # fault (TCRD-296 C.11) — see `_TRANSIENT_INGEST_RETRY_S`.
+            transient_retry_in_seconds=_TRANSIENT_INGEST_RETRY_S,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sharepoint-folder-reindex",
+            handler=_run_sharepoint_folder_reindex,
+            lane=INTERACTIVE_LANE,
+            lease_seconds=_DEFAULT_EXTRACTION_LEASE_S,
+            retry_in_seconds=None,
             transient_retry_in_seconds=_TRANSIENT_INGEST_RETRY_S,
         )
     )
@@ -2786,6 +2895,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="chat-upload-pdf-convert",
+            handler=_run_chat_upload_pdf_convert,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
             name="client-session-projection",
             handler=_run_client_session_projection,
             lane=LIGHT_LANE,
@@ -2795,10 +2913,8 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
-            # spec 2026-09-16 §3: deterministic, no LLM; the handler no-ops on
-            # a DuckDB-backed instance, so registering unconditionally is safe.
-            name="next-action-mining",
-            handler=_run_next_action_mining,
+            name="corporate-memory-improve",
+            handler=_run_corporate_memory_improve,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
@@ -2851,6 +2967,15 @@ def register_all_kinds() -> None:
     if get_current_chat_manager() is not None:
         register_kind(
             JobKind(
+                name="report-action-start",
+                handler=_run_report_action_start,
+                lane=AGENT_LANE,
+                lease_seconds=420,
+                retry_in_seconds=None,
+            )
+        )
+        register_kind(
+            JobKind(
                 name="agent_response",
                 handler=_run_agent_response,
                 lane=AGENT_LANE,
@@ -2868,6 +2993,34 @@ def register_all_kinds() -> None:
                 # via `GET /api/v1/jobs/{id}` and can re-POST if they want a
                 # fresh attempt.
                 retry_in_seconds=None,
+            )
+        )
+        register_kind(
+            JobKind(
+                name="agent_run",
+                handler=_run_agent_run,
+                lane=AGENT_LANE,
+                lease_seconds=_AGENT_RUN_START_LEASE_S,
+                retry_in_seconds=None,
+                takes_claim=True,
+            )
+        )
+        register_kind(
+            JobKind(
+                name="corporate-memory-check",
+                handler=_run_corporate_memory_checks,
+                lane=AGENT_LANE,
+                lease_seconds=900,
+                retry_in_seconds=600,
+            )
+        )
+        register_kind(
+            JobKind(
+                name="corporate-memory-recheck",
+                handler=_run_corporate_memory_rechecks,
+                lane=AGENT_LANE,
+                lease_seconds=900,
+                retry_in_seconds=600,
             )
         )
     else:

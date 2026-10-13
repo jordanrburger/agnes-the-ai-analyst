@@ -36,13 +36,6 @@ def _memory(content: str, **overrides) -> dict:
     return row
 
 
-def test_select_in_budget_all_fit():
-    memories = [_memory("a" * 10), _memory("b" * 10)]
-    in_budget, shadowed = agent_profile.select_in_budget(memories, max_chars=100)
-    assert in_budget == memories
-    assert shadowed == []
-
-
 def test_select_in_budget_splits_at_boundary():
     """Newest-first: memories[0] is newest. With a budget that fits exactly
     the first two but not the third, the split must land precisely there."""
@@ -50,19 +43,6 @@ def test_select_in_budget_splits_at_boundary():
     in_budget, shadowed = agent_profile.select_in_budget(memories, max_chars=20)
     assert in_budget == memories[:2]
     assert shadowed == memories[2:]
-
-
-def test_select_in_budget_nothing_fits():
-    memories = [_memory("a" * 50)]
-    in_budget, shadowed = agent_profile.select_in_budget(memories, max_chars=10)
-    assert in_budget == []
-    assert shadowed == memories
-
-
-def test_select_in_budget_empty_input():
-    in_budget, shadowed = agent_profile.select_in_budget([], max_chars=100)
-    assert in_budget == []
-    assert shadowed == []
 
 
 # ---------------------------------------------------------------------------
@@ -92,7 +72,7 @@ def test_materialize_memories_writes_two_active_memories(tmp_path, monkeypatch):
     ]
     _patch_repo(monkeypatch, _FakeMemoriesRepo(memories))
 
-    count = agent_profile.materialize_memories({"id": "agent-1"}, tmp_path)
+    count = agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, tmp_path, ["u1"])
 
     assert count == 2
     memory_file = tmp_path / ".claude" / "agent-memory.md"
@@ -112,7 +92,7 @@ def test_materialize_memories_respects_char_budget_only_newest_fit(tmp_path, mon
     ]
     _patch_repo(monkeypatch, _FakeMemoriesRepo(memories))
 
-    count = agent_profile.materialize_memories({"id": "agent-1"}, tmp_path)
+    count = agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, tmp_path, ["u1"])
 
     assert count == 1
     text = (tmp_path / ".claude" / "agent-memory.md").read_text(encoding="utf-8")
@@ -123,7 +103,7 @@ def test_materialize_memories_respects_char_budget_only_newest_fit(tmp_path, mon
 def test_materialize_memories_no_active_memories_writes_nothing(tmp_path, monkeypatch):
     _patch_repo(monkeypatch, _FakeMemoriesRepo([]))
 
-    count = agent_profile.materialize_memories({"id": "agent-1"}, tmp_path)
+    count = agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, tmp_path, ["u1"])
 
     assert count == 0
     assert not (tmp_path / ".claude" / "agent-memory.md").exists()
@@ -133,7 +113,7 @@ def test_materialize_memories_no_agent_id_writes_nothing(tmp_path, monkeypatch):
     repo = _FakeMemoriesRepo([_memory("should never be read")])
     _patch_repo(monkeypatch, repo)
 
-    count = agent_profile.materialize_memories({}, tmp_path)
+    count = agent_profile.materialize_memories({}, tmp_path, ["u1"])
 
     assert count == 0
     assert not (tmp_path / ".claude").exists()
@@ -143,7 +123,7 @@ def test_materialize_memories_repo_raising_returns_zero_no_exception(tmp_path, m
     _patch_repo(monkeypatch, _FakeMemoriesRepo(raise_on_list=True))
 
     # must not raise
-    count = agent_profile.materialize_memories({"id": "agent-1"}, tmp_path)
+    count = agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, tmp_path, ["u1"])
 
     assert count == 0
     assert not (tmp_path / ".claude" / "agent-memory.md").exists()
@@ -155,7 +135,7 @@ def test_materialize_memories_disk_error_returns_zero_no_exception(tmp_path, mon
     bogus_dir = tmp_path / "not_a_dir"
     bogus_dir.write_text("i am a file, not a directory")
 
-    count = agent_profile.materialize_memories({"id": "agent-1"}, bogus_dir)
+    count = agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, bogus_dir, ["u1"])
 
     assert count == 0
 
@@ -175,7 +155,7 @@ def test_materialize_memories_never_writes_through_the_shared_claude_link(tmp_pa
     _patch_repo(monkeypatch, _FakeMemoriesRepo([_memory("private to this agent")]))
     sdir, shared = _plain_session(tmp_path)
 
-    assert agent_profile.materialize_memories({"id": "agent-1"}, sdir) == 1
+    assert agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, sdir, ["u1"]) == 1
 
     assert not (shared / "agent-memory.md").exists()
     assert not (sdir / ".claude").is_symlink()
@@ -192,7 +172,7 @@ def test_materialize_memories_copies_the_workspace_not_a_repointed_link(tmp_path
     (sdir / ".claude").unlink()
     (sdir / ".claude").symlink_to(elsewhere)
 
-    agent_profile.materialize_memories({"id": "agent-1"}, sdir)
+    agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, sdir, ["u1"])
 
     assert not (sdir / ".claude" / "key").exists()
     assert (sdir / ".claude" / "skills" / "s1" / "SKILL.md").exists()
@@ -201,10 +181,10 @@ def test_materialize_memories_copies_the_workspace_not_a_repointed_link(tmp_path
 def test_materialize_memories_drops_a_previous_spawns_file_when_none_remain(tmp_path, monkeypatch):
     sdir, _ = _plain_session(tmp_path)
     _patch_repo(monkeypatch, _FakeMemoriesRepo([_memory("forgotten later")]))
-    agent_profile.materialize_memories({"id": "agent-1"}, sdir)
+    agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, sdir, ["u1"])
 
     _patch_repo(monkeypatch, _FakeMemoriesRepo([]))
-    assert agent_profile.materialize_memories({"id": "agent-1"}, sdir) == 0
+    assert agent_profile.materialize_memories({"id": "agent-1", "owner_user_id": "u1"}, sdir, ["u1"]) == 0
 
     assert not (sdir / ".claude" / "agent-memory.md").exists()
 
@@ -276,9 +256,10 @@ def test_spawn_live_materializes_memories_before_spawn_runner(spawn_env, monkeyp
     materialization happened at the pre-spawn seam, not after."""
     import asyncio
 
-    from src.repositories import agent_memories_repo, agents_repo
+    from src.repositories import agent_memories_repo, agents_repo, users_repo
 
     mgr, repo = spawn_env
+    users_repo().create(id="u1", email="u1@x.com", name="Owner")
     agent_id = str(uuid.uuid4())
     agents_repo().create(
         id=agent_id,

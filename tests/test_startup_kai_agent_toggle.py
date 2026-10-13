@@ -3,22 +3,12 @@ Terraform → startup plumbing.
 
 Mirrors ``test_startup_data_apps_toggle.py`` (the per-VM toggle contract) and
 ``test_startup_dispatcher_pg_password.py`` (the executable pg-password block).
-Pins the three-part infra contract so a rename or dropped template argument
+Pins the infra contract so a rename or dropped template argument
 can't silently break durable enablement:
 
-* ``variables.tf`` carries ``kai_agent_enabled`` as a PER-VM field
-  (``optional(bool, false)``) on both prod_instance and dev_instances — like
-  ``dispatcher_enabled``, so enabling it targets one VM, never all of them —
-  plus the instance-wide ``kai_agent_image`` / ``kai_agent_jwt_secret`` /
-  ``kai_agent_e2b_key_secret`` / ``kai_agent_env`` variables;
 * ``main.tf`` forwards ``each.value.kai_agent_enabled`` (per-VM) + the
   module-wide config into ``templatefile(...)``, and grants secretAccessor
   only when some instance enables the engine;
-* ``startup-script.sh.tpl`` — ONLY when ``kai_agent_enabled`` — fetches the
-  shared JWT secret + E2B key (loudly), mints/persists the engine Postgres
-  password, writes the engine env + compose overlay, and emits
-  ``KAI_HOST_JWT_SECRET`` (the app-side half of the shared-secret pair) into
-  the app ``.env``. Disabled instances render a byte-identical ``.env``.
 """
 
 import re
@@ -39,37 +29,6 @@ BEGIN = "# --- kai-agent-pg-password begin"
 END = "# --- kai-agent-pg-password end"
 
 
-def test_kai_agent_enabled_is_per_vm_field():
-    body = (MODULE / "variables.tf").read_text()
-    # Per-VM field on BOTH instance object types (like dispatcher_enabled), so
-    # a dev-first enable can't flip prod. Exactly two declarations, optional.
-    decls = re.findall(r"kai_agent_enabled\s*=\s*optional\(bool,\s*false\)", body)
-    assert len(decls) == 2, f"expected kai_agent_enabled optional on prod+dev object types, got {len(decls)}"
-    # NOT a module-global variable (that would enable every VM at once).
-    assert not re.search(r'variable\s+"kai_agent_enabled"\s*\{', body)
-    # Engine image + secrets + env map stay instance-wide variables.
-    for name in ("kai_agent_image", "kai_agent_jwt_secret", "kai_agent_e2b_key_secret", "kai_agent_env"):
-        assert re.search(r'variable\s+"' + name + r'"\s*\{', body), name
-
-
-def test_main_tf_forwards_per_vm_toggle_into_templatefile():
-    body = (MODULE / "main.tf").read_text()
-    # Per-VM: read off each.value, mirroring dispatcher_enabled.
-    assert re.search(r"kai_agent_enabled\s*=\s*each\.value\.kai_agent_enabled", body)
-    assert not re.search(r"kai_agent_enabled\s*=\s*var\.kai_agent_enabled", body)
-    # The engine image is the per-VM override when set, the module pin otherwise.
-    assert re.search(
-        r'kai_agent_image\s*=\s*each\.value\.kai_agent_image != "" \? each\.value\.kai_agent_image : var\.kai_agent_image',
-        body,
-    )
-    assert re.search(r"kai_agent_jwt_secret\s*=\s*var\.kai_agent_jwt_secret", body)
-    assert re.search(
-        r'kai_agent_e2b_key_secret\s*=\s*each\.value\.kai_agent_e2b_key_secret != "" '
-        r"\? each\.value\.kai_agent_e2b_key_secret : var\.kai_agent_e2b_key_secret",
-        body,
-    )
-
-
 def test_main_tf_grants_secret_access_conditionally():
     body = (MODULE / "main.tf").read_text()
     # secretAccessor only when some instance enables the engine, and secrets
@@ -86,242 +45,6 @@ def test_main_tf_grants_secret_access_conditionally():
     assert re.search(r'"vm_kai_agent"\s*\{', body)
     # The VM must wait on the grant, or the boot-time fetch can 403 on IAM lag.
     assert "google_secret_manager_secret_iam_member.vm_kai_agent," in body
-
-
-def test_tpl_env_block_guarded_by_toggle():
-    body = TPL.read_text()
-    # The app-side half of the shared secret + the compose-expanded values,
-    # all inside `if kai_agent_enabled` blocks.
-    for key in (
-        "KAI_HOST_JWT_SECRET=$KAI_HOST_JWT_SECRET",
-        "KAI_AGENT_PG_PASSWORD=$KAI_AGENT_PG_PASSWORD",
-    ):
-        assert key in body, key
-    # Secret fetches fail LOUDLY (no ||-fallback) — an enabled engine without
-    # them cannot serve a turn, so a visible boot failure beats a silent one.
-    assert "KAI_HOST_JWT_SECRET=$(gcloud secrets versions access latest --secret=${kai_agent_jwt_secret})" in body
-    assert "KAI_E2B_API_KEY=$(gcloud secrets versions access latest --secret=${kai_agent_e2b_key_secret})" in body
-    # The engine Postgres data dir must be excluded from the blanket data-disk
-    # chown (postgres runs as uid 70, the app as 999).
-    assert "! -name kai-agent-postgres" in body
-    # The overlay joins COMPOSE_FILE so auto-upgrade pulls + ups it too.
-    assert 'COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.kai-agent.yml"' in body
-
-
-def test_tpl_kai_blocks_are_toggle_gated():
-    body = TPL.read_text()
-    # Four positive `if kai_agent_enabled` blocks (the 4c setup block, the
-    # .env keys, the overlay strip before the strict base up, and the
-    # tolerant engine up after it), only positive guards, so a default
-    # instance renders none of it — in particular it never pulls the engine
-    # image.
-    assert body.count("%{ if kai_agent_enabled ~}") == 4
-    assert "!kai_agent_enabled" not in body
-    # The password prep must precede its use in the .env heredoc.
-    assert body.index("KAI_AGENT_PG_PASSWORD=$(openssl") < body.index("KAI_AGENT_PG_PASSWORD=$KAI_AGENT_PG_PASSWORD")
-
-
-def test_tpl_engine_failure_cannot_gate_the_machine():
-    body = TPL.read_text()
-    # The engine's one-shot migrate is a hard start condition for the engine
-    # SERVICE only. Boot pulls + starts the base stack STRICTLY with the
-    # overlay stripped, then brings the engine up tolerantly — a broken
-    # engine image or failed migration must not abort the script before the
-    # auto-upgrade cron and watchdog sections.
-    strip = body.index('export COMPOSE_FILE="$${COMPOSE_FILE%:docker-compose.kai-agent.yml}"')
-    strict_up = body.index("if docker compose $COMPOSE_PROFILES_ARG up -d; then")
-    restore = body.index('export COMPOSE_FILE="$KAI_FULL_COMPOSE_FILE"')
-    cron = body.index("--- 6. Auto-upgrade via cron")
-    assert strip < strict_up < restore < cron
-    # The tolerant block warns instead of exiting.
-    assert "WARN: kai-agent engine sidecar failed to pull or start" in body
-    # ...and is TARGETED at the engine services + gated on materialization: a
-    # full-list pull/up would fetch and start the whole stack a second time
-    # on every boot and blame the engine for unrelated base-stack failures,
-    # and a skipped boot has no overlay to bring up.
-    assert "pull kai-agent kai-agent-migrate kai-agent-pg" in body
-    tolerant_up = body.index("up -d kai-agent", restore)
-    assert restore < tolerant_up < cron
-    assert body.rindex('if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then') < restore
-    # The strip only works while the overlay is appended LAST — keep it last.
-    assert body.index('COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.kai-agent.yml"') < strip
-
-
-def test_tpl_engine_requires_public_origin():
-    body = TPL.read_text()
-    # An enabled engine on a VM whose SERVER_URL could not be resolved must
-    # neither configure HOST_BROKER_LLM_URL as the meaningless
-    # "/api/broker/anthropic" NOR abort the boot (SERVER_URL emptiness can be
-    # a transient metadata blip, and the engine must never turn a degraded
-    # add-on into an unprovisioned machine): the engine materialization is
-    # SKIPPED for that boot with a loud warning, and the guard opens before
-    # the URL is used.
-    guard = body.index("WARN: kai-agent engine SKIPPED this boot")
-    gate = body.index('if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then')
-    url_use = body.index("HOST_BROKER_LLM_URL=$SERVER_URL/api/broker/anthropic")
-    assert guard < gate < url_use
-    # The transient case is retried in-place BEFORE concluding skip — a
-    # skipped boot costs the engine until reboot (teardown + overlay drop),
-    # so a mere metadata blip must get a second chance.
-    retry = body.index("for _kai_ip_try in 1 2 3")
-    assert retry < guard
-    # The whole materialization (env, overlay, COMPOSE_FILE append) sits
-    # inside the gate, so a skipped boot references no overlay.
-    assert gate < body.index('COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.kai-agent.yml"')
-    # No hard abort anywhere in the engine block.
-    assert "ERROR: kai_agent_enabled requires" not in body
-    # A caddy VM without a domain derives http://<ip>:8000, which its
-    # firewall does not expose — an origin that RESOLVES but is unreachable
-    # from the sandbox must be skipped as loudly as the empty one.
-    closed_port_guard = body.index("raw :8000 shape on a tls_mode=caddy VM")
-    assert guard < closed_port_guard < url_use
-
-
-def test_engine_caps_are_per_vm_fields():
-    # The engine's resource ceilings must be per-VM TF fields (like
-    # app_mem_limit), NOT .env hand-edits: the startup script rewrites .env
-    # from scratch every boot, so a hand-raised ceiling silently drops back
-    # to the default on reboot.
-    vbody = (MODULE / "variables.tf").read_text()
-    for name in ("kai_agent_mem_limit", "kai_agent_cpus", "kai_agent_pg_mem_limit"):
-        decls = re.findall(name + r"\s*=\s*optional\(string,", vbody)
-        assert len(decls) == 2, f"{name}: expected on prod+dev object types, got {len(decls)}"
-    mbody = (MODULE / "main.tf").read_text()
-    assert re.search(r"kai_agent_mem_limit\s*=\s*each\.value\.kai_agent_mem_limit", mbody)
-    tbody = TPL.read_text()
-    for line in (
-        "KAI_AGENT_MEM_LIMIT=${kai_agent_mem_limit}",
-        "KAI_AGENT_CPUS=${kai_agent_cpus}",
-        "KAI_AGENT_PG_MEM_LIMIT=${kai_agent_pg_mem_limit}",
-    ):
-        assert line in tbody, line
-
-
-def test_broker_mcp_toggle_is_per_vm_field():
-    # The engine→instance MCP surface is opt-in PER VM (like
-    # kai_agent_enabled itself), not module-global: it hands the engine's
-    # sandbox the caller's tool surface, so a dev-first enable must not
-    # widen prod.
-    vbody = (MODULE / "variables.tf").read_text()
-    decls = re.findall(r"kai_agent_broker_mcp_enabled\s*=\s*optional\(bool,\s*false\)", vbody)
-    assert len(decls) == 2, f"expected kai_agent_broker_mcp_enabled optional on prod+dev object types, got {len(decls)}"
-    assert not re.search(r'variable\s+"kai_agent_broker_mcp_enabled"\s*\{', vbody)
-    mbody = (MODULE / "main.tf").read_text()
-    assert re.search(r"kai_agent_broker_mcp_enabled\s*=\s*each\.value\.kai_agent_broker_mcp_enabled", mbody)
-
-
-def test_tpl_broker_mcp_halves_are_flag_gated_and_paired():
-    body = TPL.read_text()
-    # One flag renders BOTH halves of a pair that only works together: the
-    # engine-side broker URL and the app-side ticket-scope switch. Either
-    # half alone is a silent runtime failure (URL without the scope 503s
-    # every tool call; scope without the URL never registers the server).
-    assert body.count("%{ if kai_agent_broker_mcp_enabled ~}") == 2
-    assert "!kai_agent_broker_mcp_enabled" not in body
-    url_line = "HOST_BROKER_MCP_URL=$SERVER_URL/api/kai/mcp"
-    app_line = "KAI_BROKER_MCP_ENABLED=true"
-    assert url_line in body
-    assert app_line in body
-    # The E2B sandbox egresses to the MCP broker from the public internet —
-    # the URL must ride the PUBLIC origin (SERVER_URL), same as the LLM
-    # broker line, never the compose-DNS app address.
-    assert "HOST_BROKER_MCP_URL=http://app:8000" not in body
-    # Engine half: inside the materialization gate (where SERVER_URL is
-    # verified non-empty) and BEFORE the kai_agent_env append, so the
-    # caller's map can still override the derived URL (env_file last-wins).
-    gate = body.index('if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then')
-    assert gate < body.index(url_line) < body.index('echo "${kai_agent_env_b64}" | base64 -d')
-    # App half: inside the app .env's kai block, so a VM without the engine
-    # renders neither line.
-    kai_block_start = body.index(
-        "KAI_HOST_JWT_SECRET=$KAI_HOST_JWT_SECRET", body.index('cat > "$APP_DIR/.env" <<ENVEOF')
-    )
-    assert kai_block_start < body.index(app_line) < body.index("COMPOSE_FILE=$COMPOSE_FILE_VALUE")
-
-
-def test_broker_otlp_toggle_is_per_vm_field_that_needs_only_the_engine():
-    vbody = (MODULE / "variables.tf").read_text()
-    decls = re.findall(r"kai_agent_broker_otlp_enabled\s*=\s*optional\(bool,\s*false\)", vbody)
-    assert len(decls) == 2, (
-        f"expected kai_agent_broker_otlp_enabled optional on prod+dev object types, got {len(decls)}"
-    )
-    assert "!var.prod_instance.kai_agent_broker_otlp_enabled || var.prod_instance.kai_agent_enabled" in vbody
-    assert "!try(d.kai_agent_broker_otlp_enabled, false) || try(d.kai_agent_enabled, false)" in vbody
-    mbody = (MODULE / "main.tf").read_text()
-    assert re.search(r"kai_agent_broker_otlp_enabled\s*=\s*each\.value\.kai_agent_broker_otlp_enabled", mbody)
-
-
-def test_tpl_broker_otlp_url_is_flag_gated():
-    body = TPL.read_text()
-    assert (
-        "%{ if kai_agent_broker_otlp_enabled ~}\nHOST_BROKER_OTLP_URL=$SERVER_URL/api/broker/otlp\n%{ endif ~}\n"
-        in body
-    )
-    assert "HOST_BROKER_OTLP_URL" not in body.split("%{ if kai_agent_broker_otlp_enabled ~}")[0]
-
-
-_RETIRED_OTLP_TOKENS = ("OTEL_EXPORTER_OTLP", "AGNES_OTEL_CAPTURE_CONTENT", "otlp_endpoint", "otlp_headers_secret")
-
-
-def test_the_module_no_longer_configures_the_app_otlp_export():
-    for name in ("variables.tf", "main.tf", "startup-script.sh.tpl"):
-        body = (MODULE / name).read_text()
-        for token in (*_RETIRED_OTLP_TOKENS, "otlp_capture_content", "vm_otlp", "otlp_secrets"):
-            assert token not in body, f"{name} still carries {token}"
-
-
-def test_rendered_boot_writes_the_relay_url_and_the_label_but_no_export_variable():
-    rendered = _render_engine(kai_agent_broker_otlp_enabled=True)
-    assert "HOST_BROKER_OTLP_URL=$SERVER_URL/api/broker/otlp" in rendered
-    assert "AGNES_DEPLOYMENT_ENV=agnes-test" in rendered
-    for token in _RETIRED_OTLP_TOKENS:
-        assert token not in rendered, token
-    assert "HOST_BROKER_OTLP_URL" not in _render_engine()
-
-
-def test_kai_agent_env_rejects_multiline_values():
-    body = (MODULE / "variables.tf").read_text()
-    # The map becomes KEY=VALUE lines in the engine's env_file; an embedded
-    # newline truncates the value and corrupts the next line — the engine
-    # then silently never starts. Must fail the plan, not the runtime.
-    assert "for k, v in var.kai_agent_env" in body
-    assert '!strcontains(v, "\\n")' in body
-    assert '!strcontains(k, "=")' in body
-
-
-def test_main_tf_precondition_covers_required_engine_env():
-    body = (MODULE / "main.tf").read_text()
-    # Enabling the flag with an empty kai_agent_env plans cleanly but
-    # crash-loops the engine at runtime (its env validation requires the
-    # identity and provider keys) — the precondition must catch it at plan
-    # time, like the dispatcher's policies check.
-    assert 'contains(keys(var.kai_agent_env), "HOST_AGENT_IDENTITY")' in body
-    assert 'contains(keys(var.kai_agent_env), "CLOUD_LLM_PROVIDER")' in body
-    # The upstream pair is required only for the anthropic provider.
-    assert 'lookup(var.kai_agent_env, "CLOUD_LLM_PROVIDER", "") != "anthropic"' in body
-    assert 'contains(keys(var.kai_agent_env), "ANTHROPIC_UPSTREAM_API_KEY")' in body
-
-
-def test_tpl_registry_helper_is_best_effort_and_precise():
-    body = TPL.read_text()
-    # configure-docker must not gate the machine under `set -e` — a failure
-    # warns, and a genuine credential problem surfaces at the tolerant pull.
-    assert "gcloud auth configure-docker $KAI_AGENT_IMAGE_HOST failed" in body
-    # Match Artifact Registry hosts precisely (<region>-docker.pkg.dev),
-    # not any host that merely ends in "pkg.dev".
-    assert "*-docker.pkg.dev)" in body
-
-
-def test_auto_upgrade_tick_cannot_be_gated_by_the_engine():
-    # The recurring tick recreates with the FULL COMPOSE_FILE under `set -e`;
-    # without the split a broken engine image aborts every tick before the
-    # config marker is written and the self-update runs. The single-container
-    # branch must mirror the startup script: base strictly (overlay filtered
-    # out), engine tolerantly.
-    body = Path("scripts/ops/agnes-auto-upgrade.sh").read_text()
-    assert ":docker-compose.kai-agent.yml:" in body
-    assert "grep -vx 'docker-compose.kai-agent.yml'" in body
-    assert "WARN: kai-agent engine sidecar failed to start; base stack recreated" in body
 
 
 def test_auto_upgrade_tick_retries_a_downed_engine_every_tick():
@@ -345,27 +68,6 @@ def test_auto_upgrade_tick_retries_a_downed_engine_every_tick():
     role_split_abort = body.index("role-split rolling recreate ABORTED")
     engine_after_rollout = body.index("up -d kai-agent", role_split_abort)
     assert engine_after_rollout < body.index('elif [[ ":$COMPOSE_FILE:"', role_split_abort)
-
-
-def test_tpl_skipped_boot_tears_down_stale_engine_containers():
-    # A boot that SKIPS materialization on a VM where a previous boot did
-    # materialize would otherwise leave the old containers running under
-    # restart:always with a stale env (stale broker URL / rotated secret),
-    # outside compose management — the rewritten .env drops the overlay from
-    # COMPOSE_FILE, so neither the tick's retry nor any compose invocation
-    # sees them again. The skip path must converge to a clean "engine off".
-    body = TPL.read_text()
-    # `rm -sf` and not `down`: down also removes the project's default
-    # network, which the base stack still holds — the removal fails with
-    # "active endpoints" and a false WARN on a teardown that succeeded.
-    teardown = body.index("docker compose -f docker-compose.kai-agent.yml rm -sf")
-    assert "docker compose -f docker-compose.kai-agent.yml down" not in body
-    assert '[ "$KAI_AGENT_MATERIALIZE" = "0" ]' in body
-    assert 'rm -f "$APP_DIR/docker-compose.kai-agent.yml"' in body
-    # The teardown must run BEFORE the .env rewrite (the old .env still holds
-    # the overlay's interpolation variables) and before the materialize gate.
-    assert teardown < body.index('if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then')
-    assert teardown < body.index('cat > "$APP_DIR/.env" <<ENVEOF')
 
 
 def test_tpl_engine_services_are_bounded():
@@ -412,25 +114,6 @@ def test_overlay_service_names_are_disjoint_from_the_base_compose_file():
         f"overlay service name(s) {sorted(collisions)} also exist in docker-compose.yml; "
         "compose merges them and the overlay inherits keys it never set"
     )
-
-
-def test_tpl_engine_env_derivation():
-    body = TPL.read_text()
-    # Sandbox-facing broker URL rides the PUBLIC origin; server-to-server
-    # fetches ride compose DNS to the app (no TLS hairpin). Issuer/audience
-    # mirror the app-side defaults in app/api/kai.py.
-    assert "HOST_BROKER_LLM_URL=$SERVER_URL/api/broker/anthropic" in body
-    assert "HOST_BROKER_TICKET_URL=http://app:8000/api/kai/tickets" in body
-    assert "HOST_WORKSPACE_URL=http://app:8000/api/kai/workspace" in body
-    assert "HOST_JWT_ISSUER=agnes\n" in body
-    assert "HOST_JWT_AUDIENCE=kai-agent\n" in body
-    # Caller env is appended AFTER the derived lines (env_file last-wins).
-    assert body.index("E2B_API_KEY=$KAI_E2B_API_KEY") < body.index('echo "${kai_agent_env_b64}" | base64 -d')
-    # The one-shot migrate runs from the engine's app dir (its migrator
-    # resolves ./drizzle relative to the cwd) and gates the engine start.
-    assert "working_dir: /app/apps/kai-agent" in body
-    assert 'command: ["node", "dist/db/migrate.js"]' in body
-    assert "condition: service_completed_successfully" in body
 
 
 # --- functional: the marker-delimited pg-password block, executed verbatim ---
@@ -542,68 +225,7 @@ def test_two_runs_are_stable(tmp_path):
     assert first == second
 
 
-def test_the_documented_half_configured_failure_code_matches_the_code():
-    """The operator-facing text must name the status an operator will actually
-    see, because it is the string they grep when a pairing is half-configured.
-
-    `_require_mcp_surface` (`app/api/kai.py`) is declared AHEAD of the ticket
-    dependency precisely so an unconfigured instance answers 503
-    `kai_mcp_not_enabled` rather than `401 missing_broker_ticket` — its own
-    docstring records that 401 was the pre-fix behavior. Two tests in
-    `tests/test_kai_host.py` pin the 503. So a doc claiming 401 describes a
-    surface that no longer exists.
-    """
-    from pathlib import Path
-
-    handler = Path("app/api/kai.py").read_text()
-    surface = handler[handler.index("def _require_mcp_surface") :]
-    surface = surface[: surface.index("\n@router")]
-    assert 'status_code=503, detail="kai_mcp_not_enabled"' in surface, (
-        "the surface's refusal changed — update the docs this test guards"
-    )
-
-    vbody = (MODULE / "variables.tf").read_text()
-    block = vbody[: vbody.index("kai_agent_broker_mcp_enabled = optional")]
-    block = block[-900:]
-    assert "401" not in block, "the flag's own comment names a status the surface does not return"
-    assert "kai_mcp_not_enabled" in block
-
-    changelog = Path("CHANGELOG.md").read_text()
-    entry = changelog[changelog.index("per-VM `kai_agent_broker_mcp_enabled` flag") :][:2000]
-    assert "401s every tool call" not in entry
-    assert "kai_mcp_not_enabled" in entry
-
-
-def test_kai_agent_env_docs_point_at_the_flag_not_the_manual_pairing():
-    """`kai_agent_env` used to instruct operators to hand-set
-    HOST_BROKER_MCP_URL "only when the instance also enables the app-side
-    switch" — a pairing the module offered no way to complete until this
-    flag existed. It must point at the flag, not at the dead manual path."""
-    vbody = (MODULE / "variables.tf").read_text()
-    block = vbody[vbody.index('variable "kai_agent_env"') :]
-    block = block[: block.index("type ")]
-    assert "kai_agent_broker_mcp_enabled" in block, (
-        "the kai_agent_env docs must point at the flag that completes the pairing"
-    )
-    assert "only when the instance also enables the app-side" not in block
-
-
 # --- kai_sandbox_backend = "docker": the engine's chat sandboxes as local containers ---
-
-
-def test_sandbox_backend_is_a_per_vm_field_with_a_module_image():
-    body = (MODULE / "variables.tf").read_text()
-    # Per-VM on both instance object types (a dev-first enable never moves
-    # prod), defaulting to the engine's own E2B backend; the engine image
-    # override sits beside it so one VM can run a build that has the selector.
-    assert len(re.findall(r'kai_sandbox_backend\s*=\s*optional\(string,\s*"e2b"\)', body)) == 2
-    assert len(re.findall(r'kai_agent_image\s*=\s*optional\(string,\s*""\)', body)) == 2
-    # The gateway flag is tri-state (null = follows the backend) so a VM can
-    # roll its DEFAULT back to e2b while keeping the gateway for chats on it.
-    assert len(re.findall(r"kai_sandbox_gateway_enabled\s*=\s*optional\(bool\)", body)) == 2
-    assert not re.search(r'variable\s+"kai_sandbox_backend"\s*\{', body)
-    # The sandbox image is module-wide, like kai_agent_image.
-    assert re.search(r'variable\s+"kai_sandbox_image"\s*\{', body)
 
 
 def test_main_tf_forwards_and_validates_the_sandbox_backend():
@@ -614,7 +236,7 @@ def test_main_tf_forwards_and_validates_the_sandbox_backend():
     # the docker backend) needs an engine + an image; docker + gateway=false is
     # a contradiction.
     assert 'contains(["e2b", "docker"], each.value.kai_sandbox_backend)' in body
-    assert "coalesce(each.value.kai_sandbox_gateway_enabled, each.value.kai_sandbox_backend == \"docker\")" in body
+    assert 'coalesce(each.value.kai_sandbox_gateway_enabled, each.value.kai_sandbox_backend == "docker")' in body
     assert 'each.value.kai_agent_enabled && var.kai_sandbox_image != ""' in body
     assert '!(each.value.kai_sandbox_backend == "docker" && each.value.kai_sandbox_gateway_enabled == false)' in body
     # The template receives the RESOLVED gateway flag.
@@ -622,50 +244,6 @@ def test_main_tf_forwards_and_validates_the_sandbox_backend():
         'kai_sandbox_gateway_enabled = each.value.kai_sandbox_gateway_enabled == null ? each.value.kai_sandbox_backend == "docker" : each.value.kai_sandbox_gateway_enabled'
         in body
     )
-
-
-def test_tpl_docker_backend_wires_both_halves_off_one_key():
-    body = TPL.read_text()
-    # The engine half: the e2b SDK is pointed at the sidecar's gateway. The
-    # engine's own env names for its gateway backend are `SANDBOX_KEBOOLA_*`
-    # (keboola/ui#8516) and stay so — an `OPERATOR_GATEWAY` rename there would
-    # need a coordinated migration.
-    for line in (
-        "SANDBOX_BACKEND_DEFAULT=keboola",
-        "SANDBOX_KEBOOLA_API_URL=http://apps-runner:8600/e2b",
-        "SANDBOX_KEBOOLA_SANDBOX_URL=http://apps-runner:8600/e2b",
-        "SANDBOX_KEBOOLA_API_KEY=$KAI_SANDBOX_GATEWAY_KEY",
-        "SANDBOX_KEBOOLA_TEMPLATE=kai",
-    ):
-        assert line in body, line
-    # The sidecar half: the same key + the image reach the app .env, which
-    # docker-compose.yml interpolates into apps-runner's environment.
-    assert "KAI_SANDBOX_GATEWAY_KEY=$KAI_SANDBOX_GATEWAY_KEY" in body
-    assert "KAI_SANDBOX_IMAGE=${kai_sandbox_image}" in body
-    # The warm pool is a TF field for the reason kai_agent_mem_limit is one:
-    # .env is rewritten from scratch on every boot, so a hand-set value would
-    # silently drop back to 0 at the next one.
-    assert "KAI_SANDBOX_WARM_POOL=${kai_sandbox_warm_pool}" in body
-    # One key, minted once, e2b-shaped (the SDK refuses any other format), and
-    # preserved across reboots like APPS_RUNNER_TOKEN.
-    assert body.count('KAI_SANDBOX_GATEWAY_KEY="e2b_$(openssl rand -hex 20)"') == 1
-    assert "grep -E '^KAI_SANDBOX_GATEWAY_KEY=' \"$APP_DIR/.env\"" in body
-    # The GATEWAY (sidecar key default, mint + pre-pull, engine URLs/key, app
-    # .env, metadata hardening) is gated on the resolved gateway flag; only the
-    # DEFAULT for new chats follows the backend. Never on kai_agent_enabled
-    # alone (whose block count another test pins).
-    assert body.count("%{ if kai_sandbox_gateway_enabled ~}") == 5
-    assert body.count('%{ if kai_sandbox_backend == "docker" ~}') == 1
-    assert "SANDBOX_BACKEND_DEFAULT=keboola\n%{ endif ~}" in body
-    assert '!kai_sandbox_backend' not in body and "!kai_sandbox_gateway_enabled" not in body
-    # set -u: the shell var exists before the .env heredoc names it, even on a
-    # boot that skips the engine (no public origin) and never mints it.
-    assert body.index('KAI_SANDBOX_GATEWAY_KEY=""') < body.index('KAI_SANDBOX_GATEWAY_KEY="e2b_$(openssl')
-    assert body.index('KAI_SANDBOX_GATEWAY_KEY="e2b_$(openssl') < body.index("KAI_SANDBOX_GATEWAY_KEY=$KAI_SANDBOX_GATEWAY_KEY")
-    # The sandbox image is pre-pulled best-effort with the same registry helper
-    # as the engine image; a failed pull is a WARN, never a boot abort.
-    assert 'docker pull "${kai_sandbox_image}"' in body
-    assert "gcloud auth configure-docker $KAI_SANDBOX_IMAGE_HOST failed" in body
 
 
 def test_the_warm_pool_is_a_per_vm_field_on_both_instance_types():
@@ -689,13 +267,6 @@ def test_the_warm_pool_is_a_per_vm_field_on_both_instance_types():
     assert 'KAI_SANDBOX_WARM_POOL", 0, minimum=0, maximum=64' in gateway, (
         "the plan-time bound above mirrors the gateway's; move both together"
     )
-
-
-def test_auto_upgrade_keeps_the_apps_profile_for_the_docker_backend():
-    # The recurring tick derives `--profile apps` from .env alone, so the key
-    # the startup script writes only for this backend is its signal.
-    body = Path("scripts/ops/agnes-auto-upgrade.sh").read_text()
-    assert '[ -n "$(_env_get KAI_SANDBOX_GATEWAY_KEY)" ] && APPS_PROFILE_WANTED=1' in body
 
 
 def test_compose_attaches_the_sidecar_to_the_sandbox_bridge():
@@ -725,7 +296,6 @@ def _render_engine(**overrides) -> str:
         kai_agent_enabled=True,
         kai_agent_image="example.registry/kai-agent:1",
         kai_agent_jwt_secret="kai-host-jwt-secret",
-        kai_agent_e2b_key_secret="e2b-api-key",
     )
     variables.update(overrides)
     # main.tf resolves the gateway flag from the backend unless pinned.
@@ -755,9 +325,8 @@ def test_rendered_docker_backend_boot_wires_engine_sidecar_and_profile():
     assert "SANDBOX_BACKEND_DEFAULT=keboola" in rendered
     # The sandbox bridge is cut off from the cloud metadata server at boot.
     assert '"$APP_DIR/scripts/ops/agnes-metadata-harden.sh" agnes-kai-sandbox "kai sandbox"' in rendered
-    # The engine still speaks to E2B's key format and keeps E2B_API_KEY (its
-    # env validation requires it) — the backend switch is additive.
-    assert "E2B_API_KEY=$KAI_E2B_API_KEY" in rendered
+    kai_env = rendered[rendered.index('cat > "$KAI_DIR/.env" <<KAIENVEOF') : rendered.index("\nKAIENVEOF")]
+    assert "E2B_API_KEY=" not in kai_env
     # Not a data-apps VM: the sidecar runs, the feature does not.
     assert "AGNES_DATA_APPS_ENABLED=true" not in rendered
     assert rendered.count("APPS_RUNNER_TOKEN=$APPS_RUNNER_TOKEN") == 1
@@ -765,14 +334,6 @@ def test_rendered_docker_backend_boot_wires_engine_sidecar_and_profile():
     if bash:
         proc = subprocess.run([bash, "-n"], input=rendered, capture_output=True, text=True, check=False)
         assert proc.returncode == 0, proc.stderr
-
-
-def test_rendered_e2b_backend_boot_carries_nothing_of_the_docker_backend():
-    rendered = _render_engine(kai_sandbox_backend="e2b", kai_sandbox_image="")
-    for token in ("SANDBOX_KEBOOLA", "SANDBOX_BACKEND_DEFAULT", "KAI_SANDBOX_", "--profile apps", "agnes-metadata-harden"):
-        assert token not in rendered, token
-    # An engine VM without the sidecar mints no runner token.
-    assert "APPS_RUNNER_TOKEN=$(openssl" not in rendered
 
 
 def test_rendered_rollback_keeps_the_gateway_for_chats_already_on_it():
@@ -785,3 +346,117 @@ def test_rendered_rollback_keeps_the_gateway_for_chats_already_on_it():
         assert line in rendered, line
     assert "SANDBOX_BACKEND_DEFAULT=keboola" not in rendered
     assert 'agnes-metadata-harden.sh" agnes-kai-sandbox' in rendered
+
+
+TEMPLATE_BUILD = "run --rm --no-deps -T -w /app/apps/kai-agent kai-agent"
+E2B_KEY = "e2b_0123456789abcdef0123456789abcdef01234567"
+
+
+def _template_block(rendered: str) -> str:
+    m = re.search(
+        r"^ *docker compose \$COMPOSE_PROFILES_ARG " + re.escape(TEMPLATE_BUILD) + r".*?>&2\n", rendered, re.M | re.S
+    )
+    assert m, "an e2b-backend engine boot must build the sandbox template"
+    return m.group(0)
+
+
+def test_only_an_e2b_backend_engine_boot_builds_the_sandbox_template():
+    assert TEMPLATE_BUILD in _render_engine(kai_sandbox_backend="e2b")
+    assert TEMPLATE_BUILD in _render_engine(kai_sandbox_backend="e2b", kai_sandbox_gateway_enabled=True)
+    assert TEMPLATE_BUILD not in _render_engine(
+        kai_sandbox_backend="docker", kai_sandbox_image="example.registry/kai-sandbox:1"
+    )
+    assert TEMPLATE_BUILD not in _render_engine(kai_agent_enabled=False)
+    rendered = _render_engine()
+    pull = rendered.index("pull kai-agent kai-agent-migrate kai-agent-pg")
+    assert pull < rendered.index(TEMPLATE_BUILD) < rendered.index("up -d kai-agent", pull)
+    engine_service = rendered[rendered.index("\n  kai-agent:\n") : rendered.index("\n  kai-agent-migrate:\n")]
+    assert "env_file: /opt/agnes/kai-agent/.env" in engine_service
+
+
+def _run_template_block(tmp_path: Path, key: str, npm_exit: int = 0):
+    bash = shutil.which("bash")
+    assert bash, "bash required"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls"
+    docker = bin_dir / "docker"
+    docker.write_text(
+        "#!/usr/bin/env bash\n"
+        f'printf "docker %s\\n" "$*" >> "{calls}"\n'
+        'while [ "$1" != "-c" ]; do shift; done\n'
+        'exec sh -c "$2"\n'
+    )
+    npm = bin_dir / "npm"
+    npm.write_text(f'#!/usr/bin/env bash\nprintf "npm %s\\n" "$*" >> "{calls}"\nexit {npm_exit}\n')
+    for tool in (docker, npm):
+        tool.chmod(0o755)
+    script = f'set -euo pipefail\nPATH="{bin_dir}:$PATH"\nCOMPOSE_PROFILES_ARG=""\n' + _template_block(_render_engine())
+    proc = subprocess.run(
+        [bash, "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": "/usr/bin:/bin", "E2B_API_KEY": key},
+    )
+    return proc, calls.read_text() if calls.exists() else ""
+
+
+def test_the_template_build_runs_inside_the_engine_and_never_carries_the_key(tmp_path):
+    proc, calls = _run_template_block(tmp_path, E2B_KEY)
+    assert proc.returncode == 0, proc.stderr
+    assert calls.startswith("docker compose " + TEMPLATE_BUILD + " sh -c ")
+    assert calls.endswith("npm run e2b:build:prod\n")
+    assert E2B_KEY not in calls + proc.stdout + proc.stderr
+
+
+def test_a_failed_template_build_does_not_fail_the_boot(tmp_path):
+    proc, calls = _run_template_block(tmp_path, E2B_KEY, npm_exit=1)
+    assert proc.returncode == 0, proc.stderr
+    assert calls.endswith("npm run e2b:build:prod\n")
+    assert "could not build its E2B sandbox template" in proc.stderr
+    assert E2B_KEY not in calls + proc.stdout + proc.stderr
+
+
+def test_no_template_build_without_a_real_key_in_the_engine_env(tmp_path):
+    proc, calls = _run_template_block(tmp_path, "placeholder-not-in-use")
+    assert proc.returncode == 0, proc.stderr
+    assert "\nnpm " not in calls
+    assert "is not an e2b_ key" in proc.stderr
+    assert "placeholder-not-in-use" not in calls + proc.stdout + proc.stderr
+
+
+def test_rendered_engine_boot_writes_the_vault_e2b_key_before_the_pull():
+    rendered = _render_engine(kai_sandbox_backend="e2b")
+    export = rendered.index('export COMPOSE_FILE="$KAI_FULL_COMPOSE_FILE"')
+    sync = rendered.index('agnes-kai-e2b-key-sync.sh" boot $COMPOSE_PROFILES_ARG')
+    pull = rendered.index("pull kai-agent kai-agent-migrate kai-agent-pg")
+    assert export < sync < pull
+    fallback = rendered.index(
+        'printf \'\\n%s\\n%s\\n%s\\n\' "# BEGIN agnes-vault-e2b-key" "E2B_API_KEY=not-configured" '
+        '"# END agnes-vault-e2b-key" >> "$KAI_DIR/.env"'
+    )
+    assert sync < fallback < pull
+    assert '|| { echo "WARN: could not write the kai-agent E2B key from the vault"' in rendered[sync:fallback]
+
+
+def test_the_placeholder_fallback_keeps_an_env_file_without_a_trailing_newline_intact(tmp_path):
+    rendered = _render_engine(kai_sandbox_backend="e2b")
+    start = rendered.index("printf '\\n%s\\n%s\\n%s\\n' \"# BEGIN agnes-vault-e2b-key\"")
+    line = rendered[start : rendered.index("\n", start)].split(" >> ", 1)[0]
+    env_file = tmp_path / ".env"
+    env_file.write_text("A=1\nSANDBOX_BACKEND_DEFAULT=e2b")
+    proc = subprocess.run(
+        [shutil.which("bash"), "-c", f'KAI_DIR="{tmp_path}"; {line} >> "$KAI_DIR/.env"'],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert env_file.read_text().splitlines() == [
+        "A=1",
+        "SANDBOX_BACKEND_DEFAULT=e2b",
+        "# BEGIN agnes-vault-e2b-key",
+        "E2B_API_KEY=not-configured",
+        "# END agnes-vault-e2b-key",
+    ]

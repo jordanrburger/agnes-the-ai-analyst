@@ -1,10 +1,10 @@
-import { Badge } from '@keboola/design'
+import { Badge, ButtonInline } from '@keboola/design'
 import { RowActions, type Column, type Facet, type RowAction } from '../../patterns'
 import type { AdminAgentRow } from './types'
 
 const OWNER_FACET: Record<AdminAgentRow['owner_state'], string> = {
   active: 'Active',
-  deactivated: 'Left',
+  deactivated: 'Deactivated',
   missing: 'Account gone',
   system: 'System',
   unknown: 'Unknown',
@@ -12,6 +12,8 @@ const OWNER_FACET: Record<AdminAgentRow['owner_state'], string> = {
 
 export const LEAVER_FACET_KEY = 'leaver'
 export const LEAVER_FACET_VALUE = 'Left behind only'
+export const WAITING_FACET_KEY = 'waiting'
+export const WAITING_FACET_VALUE = 'Only these'
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
@@ -22,11 +24,8 @@ export function isLeftBehind(row: AdminAgentRow): boolean {
   return departed && (!row.is_default || row.live_tokens > 0)
 }
 
-export function matchesAgent(row: AdminAgentRow, term: string): boolean {
-  const haystack = [row.name, row.role, row.owner_name ?? '', row.owner_email ?? '', row.slug ?? '']
-    .join(' ')
-    .toLowerCase()
-  return haystack.includes(term.trim().toLowerCase())
+export function agentSearchText(row: AdminAgentRow): string[] {
+  return [row.name, row.role, row.owner_name ?? '', row.owner_email ?? '', row.slug ?? '']
 }
 
 export const AGENT_FACETS: Facet<AdminAgentRow>[] = [
@@ -55,6 +54,11 @@ export const AGENT_FACETS: Facet<AdminAgentRow>[] = [
     key: LEAVER_FACET_KEY,
     label: 'Left behind',
     values: (r) => (isLeftBehind(r) ? [LEAVER_FACET_VALUE] : []),
+  },
+  {
+    key: WAITING_FACET_KEY,
+    label: 'Waiting for approval',
+    values: (r) => (r.pending_shares.length > 0 ? [WAITING_FACET_VALUE] : []),
   },
 ]
 
@@ -104,11 +108,19 @@ function RoleLine({ row }: { row: AdminAgentRow }) {
   )
 }
 
-function AgentCell({ row }: { row: AdminAgentRow }) {
+function AgentCell({ row, onOpen }: { row: AdminAgentRow; onOpen: (row: AdminAgentRow) => void }) {
   return (
     <>
       <div>
-        <strong>{row.name}</strong> <StatusPill row={row} />
+        <ButtonInline
+          type="button"
+          className="tw:font-semibold"
+          aria-label={`Open “${row.name}”`}
+          onClick={() => onOpen(row)}
+        >
+          {row.name}
+        </ButtonInline>{' '}
+        <StatusPill row={row} />
       </div>
       <RoleLine row={row} />
     </>
@@ -158,7 +170,7 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
           color="orange-inverse"
           title="Deactivated account — its agents, tokens and shares stay until an admin acts"
         >
-          Left
+          Deactivated
         </Badge>
       )}
       {row.owner_state === 'system' && (
@@ -188,6 +200,12 @@ function ReachCell({ row }: { row: AdminAgentRow }) {
     )
   }
   const { knowledge, plugins } = row.reach
+  const open = [
+    row.reach.tables_mode,
+    row.reach.plugins_mode,
+    row.reach.connections_mode,
+    row.reach.memory_mode,
+  ].filter((m) => m === 'all').length
   return (
     <>
       <span title="The owner narrowed this agent — a scope mode is pinned or something is attached; the agent reaches that subset of the owner's access">
@@ -196,7 +214,12 @@ function ReachCell({ row }: { row: AdminAgentRow }) {
       {knowledge || plugins ? (
         <small>
           {' · '}
-          {plural(knowledge, 'source', 'sources')}, {plural(plugins, 'tool', 'tools')}
+          {plural(knowledge, 'source', 'sources')},{' '}
+          {plural(plugins, 'skill or connection', 'skills and connections')}
+        </small>
+      ) : open > 0 ? (
+        <small title="Some areas use everything the owner can reach; nothing is attached in the others">
+          {' · open areas, nothing attached'}
         </small>
       ) : (
         <small title="A scope mode is pinned to a selection and nothing has been selected — on that axis the agent reaches nothing">
@@ -207,11 +230,43 @@ function ReachCell({ row }: { row: AdminAgentRow }) {
   )
 }
 
+/** A compact marker that requests wait for this agent — they are decided on
+    the Requests tab, not here. Links to the first one. */
+function SharePendingChip({ row }: { row: AdminAgentRow }) {
+  const [first] = row.pending_shares
+  if (!first) return null
+  const n = row.pending_shares.length
+  return (
+    <div className="tw:mt-1">
+      <a
+        href={`/admin/agents/requests#request-${first.request_id}`}
+        title={`${n} ${n === 1 ? 'request' : 'requests'} to share this agent ${n === 1 ? 'is' : 'are'} waiting on the Requests tab`}
+      >
+        <Badge variant="pill" color="orange-inverse">
+          Share pending
+        </Badge>
+      </a>
+    </div>
+  )
+}
+
 function WhoCell({ row }: { row: AdminAgentRow }) {
+  const blocks = <SharePendingChip row={row} />
   if (!row.shares_known) {
-    return <small title="The grants table could not be read">Unknown</small>
+    return (
+      <>
+        <small title="The grants table could not be read">Unknown</small>
+        {blocks}
+      </>
+    )
   }
-  if (row.shares.length === 0) return <small>Owner only</small>
+  if (row.shares.length === 0)
+    return (
+      <>
+        <small>Owner only</small>
+        {blocks}
+      </>
+    )
   const names = row.shares.map((s) => s.group ?? '')
   return (
     <>
@@ -219,10 +274,11 @@ function WhoCell({ row }: { row: AdminAgentRow }) {
         {row.shares.length === 1 ? names[0] : `${row.shares.length} groups`}
       </a>{' '}
       {row.owner_state === 'deactivated' && (
-        <small title="A shared agent answers on its owner's access; with the owner deactivated every session on it is refused until the account is reactivated or the agent is deleted">
+        <small title="A shared agent depends on its owner's account; with the owner deactivated every session on it is refused until the account is reactivated or the agent is deleted">
           {' · paused while the owner is deactivated'}
         </small>
       )}
+      {blocks}
     </>
   )
 }
@@ -245,37 +301,44 @@ function TokensCell({ row }: { row: AdminAgentRow }) {
   return <small>0</small>
 }
 
-export const AGENT_COLUMNS: Column<AdminAgentRow>[] = [
-  {
-    id: 'agent',
-    header: 'Agent',
-    cell: (r) => <AgentCell row={r} />,
-  },
-  {
-    id: 'owner',
-    header: 'Owner',
-    headTitle: 'The person whose access this agent runs on',
-    cell: (r) => <OwnerCell row={r} />,
-  },
-  {
-    id: 'reach',
-    header: 'Reach',
-    headTitle: "How much of the owner's access the agent can reach",
-    cell: (r) => <ReachCell row={r} />,
-  },
-  {
-    id: 'who',
-    header: 'Who can use it',
-    headTitle: "Groups granted this agent — they use it on the owner's access",
-    cell: (r) => <WhoCell row={r} />,
-  },
-  {
-    id: 'tokens',
-    header: 'Tokens',
-    headTitle: 'Agent tokens still live for this agent',
-    cell: (r) => <TokensCell row={r} />,
-  },
-]
+export interface AgentColumnHandlers {
+  onOpen: (row: AdminAgentRow) => void
+}
+
+export function agentColumns(h: AgentColumnHandlers): Column<AdminAgentRow>[] {
+  return [
+    {
+      id: 'agent',
+      header: 'Agent',
+      cell: (r) => <AgentCell row={r} onOpen={h.onOpen} />,
+    },
+    {
+      id: 'owner',
+      header: 'Owner',
+      headTitle: 'The person whose access this agent runs on',
+      cell: (r) => <OwnerCell row={r} />,
+    },
+    {
+      id: 'reach',
+      header: 'Reach',
+      headTitle: "How much of the owner's access the agent can reach",
+      cell: (r) => <ReachCell row={r} />,
+    },
+    {
+      id: 'who',
+      header: 'Who can use it',
+      headTitle:
+        "Groups granted this agent — each member uses it with their own access, limited to the agent's",
+      cell: (r) => <WhoCell row={r} />,
+    },
+    {
+      id: 'tokens',
+      header: 'Tokens',
+      headTitle: 'Agent tokens still live for this agent',
+      cell: (r) => <TokensCell row={r} />,
+    },
+  ]
+}
 
 export interface AgentActionHandlers {
   onRevoke: (row: AdminAgentRow) => void
@@ -338,3 +401,6 @@ export function leaverText(count: number, tokens: number) {
     </>
   )
 }
+
+export const PENDING_UNREADABLE_TEXT =
+  "Share requests couldn't be loaded, so waiting requests aren't shown. Reload to try again."

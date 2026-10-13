@@ -42,7 +42,11 @@ each person run `agnes telemetry enable`.
   the server reads the resource attribute `agnes.user` and the owner is
   `claimed`. Both Claude Code and Codex were confirmed to send it (2026-10-06).
   A claimed owner is replaced when the person's own token or an upload arrives.
-- Without that attribute the session is `unassigned` until an admin assigns the
+- Without that attribute the server falls back to the e-mail the client puts
+  on its own events (`user.email`; for Claude Code that is the e-mail of the
+  Claude account the person signed in with). When it matches an active Agnes
+  account, the owner is `claimed` the same way.
+- Without either, the session is `unassigned` until an admin assigns the
   client identity it arrived with:
 
   ```bash
@@ -53,7 +57,13 @@ each person run `agnes telemetry enable`.
   ```
 
   Assigning moves the identity's existing sessions to that account.
-- Only `agnes.user` is read. There is no device attribute.
+- Only `agnes.user` and `user.email` are read. There is no device attribute.
+- **Claude desktop app, Code tab.** The desktop app starts its bundled Claude
+  Code with its own `OTEL_SERVICE_NAME=claude-code-desktop` and
+  `OTEL_RESOURCE_ATTRIBUTES`, and settings cannot override either (measured on
+  2026-10-08). The server accepts `claude-code-desktop` as Claude Code, but an
+  `agnes.user` set through managed settings never arrives from the Code tab,
+  so those sessions are attributed through `user.email` or by an admin.
 
 ## Claude Code: machine-wide settings
 
@@ -111,7 +121,8 @@ export OTEL_RESOURCE_ATTRIBUTES="agnes.user=person@example.com"
 
 or generate a managed file per user that adds
 `"OTEL_RESOURCE_ATTRIBUTES": "agnes.user=person@example.com"` to the `env`
-block. Without it, sessions are `unassigned` (see above).
+block. Without it, sessions fall back to `user.email` and otherwise stay
+`unassigned` (see above).
 
 ### Per-person token, helper variant
 
@@ -125,7 +136,25 @@ never in the file:
 `agnes telemetry headers` prints the stored token as a JSON header and is what
 `agnes telemetry enable` writes into the user's own `~/.claude/settings.json`.
 The person must have run `agnes telemetry enable` (or have a token stored by
-other means) for the helper to answer.
+other means) for the helper to answer. On a managed machine, `agnes onboard
+--telemetry` does that right after sign-in. The helper answers whenever a server
+is configured and the stored token belongs to it: the telemetry token is its own
+credential, so it keeps working after the CLI login expires. It refuses, printing
+`{}`, only when no token is stored or the stored token belongs to another server.
+An explicit `agnes auth logout` is different from an expired login: it revokes
+the stored telemetry token on the server and, once the server confirms (or says
+it is already gone), deletes the local record, leaving the client settings in
+place, so the helper then refuses with "No telemetry token stored. Run: agnes
+telemetry enable". If the revoke cannot be confirmed, or the record belongs to
+another server, the record is kept (logout warns; `agnes telemetry disable`
+retries) and the helper keeps answering.
+
+For unattended installs, `agnes onboard --json --yes` never prompts in the
+terminal (the optional auto-mode trust declaration is skipped and reported as the
+`marketplace-trust` step; when a sign-in is needed the browser flow still opens
+and waits up to the login timeout; `--no-browser` with no credential prints the URL and waits, and with a
+rejected saved token it exits 1) and `--login-timeout <seconds>` (30 to 3600, default 180) widens the
+browser sign-in wait for slow first logins.
 
 ## Codex: machine-wide configuration
 

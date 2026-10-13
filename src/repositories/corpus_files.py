@@ -188,6 +188,14 @@ class CorpusFilesRepository:
         row = self.conn.execute(f"SELECT COUNT(*) FROM corpus_files WHERE {where_sql}", params).fetchone()
         return int(row[0]) if row else 0
 
+    def count_under_folder(self, corpus_id: str, folder: str, *, cap: int) -> int:
+        row = self.conn.execute(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM corpus_files "
+            "WHERE corpus_id = ? AND LOWER(path) LIKE LOWER(?) ESCAPE '\\' LIMIT ?) AS under_folder",
+            [corpus_id, f"{self._escape_like(folder)}/%", cap],
+        ).fetchone()
+        return int(row[0]) if row else 0
+
     def count_by_storage_path(self, corpus_id: str, storage_path: str) -> int:
         """How many rows in this corpus reference ``storage_path``.
 
@@ -217,6 +225,21 @@ class CorpusFilesRepository:
         """
         rows = self.conn.execute("SELECT corpus_id, COUNT(*) FROM corpus_files GROUP BY corpus_id").fetchall()
         return {r[0]: int(r[1]) for r in rows}
+
+    def list_for_corpora(self, corpus_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+        ids = [str(c) for c in dict.fromkeys(corpus_ids) if c]
+        out: dict[str, list[dict[str, Any]]] = {c: [] for c in ids}
+        if not ids:
+            return out
+        rows = self.conn.execute(
+            f"SELECT {self._SELECT} FROM corpus_files WHERE list_contains(?, corpus_id) "
+            f"ORDER BY corpus_id, {self._ORDER_SQL['oldest']}",
+            [ids],
+        ).fetchall()
+        for r in rows:
+            row = self._decode_row(dict(zip(self._COLS, r)))
+            out[str(row["corpus_id"])].append(row)
+        return out
 
     def search_across_corpora(self, q: str, *, limit: int = 50) -> list[dict[str, Any]]:
         """Files across EVERY corpus whose filename or path matches ``q``.

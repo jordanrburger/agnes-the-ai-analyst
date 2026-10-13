@@ -77,6 +77,7 @@ from app.auth.data_app_viewer import can_view_data_app, derive_viewer_secret
 from app.auth.dependencies import (
     _get_db,
     get_current_user,
+    is_chat_session_credential,
     reject_keboola_header_credential,
     revocable_credential_id,
 )
@@ -106,7 +107,7 @@ from src.data_apps.spec import (
     build_config_json,
     build_container_spec,
 )
-from src.repositories import access_token_repo, audit_repo, data_apps_repo, users_repo
+from src.repositories import access_token_repo, audit_repo, data_apps_repo, use_pg, users_repo
 
 logger = logging.getLogger(__name__)
 
@@ -1102,6 +1103,13 @@ def _mint_git_credential(row: dict, *, parent_token_id: str | None = None) -> st
     return _clone_url_with_credential(base, jwt_token, slug)
 
 
+def _git_url_for_caller(row: dict, request: Request) -> str:
+    if is_chat_session_credential(request):
+        _require_owner_can_author(row)
+        return f"$AGNES_SERVER_BASE/data-apps.git/{row['slug']}"
+    return _mint_git_credential(row, parent_token_id=revocable_credential_id(request))
+
+
 def _clone_url_with_credential(base: str, jwt_token: str, slug: str) -> str:
     """`<scheme>://agnes:<jwt>@<host>/data-apps.git/<slug>`.
 
@@ -1784,6 +1792,33 @@ async def _redeploy_for_data_identity_locked(row: dict) -> dict:
     return {"triggered": True, "ok": True}
 
 
+async def _propagate_data_identity_to_drafts(repo, parent: dict, data_identity: str) -> list[dict]:
+    outcomes: list[dict] = []
+    for draft in repo.list_drafts(parent["id"]):
+        draft_slug = draft["slug"]
+        acquired, holder = try_acquire_op_lease(draft_slug)
+        if not acquired:
+            outcomes.append(
+                {
+                    "slug": draft_slug,
+                    "redeploy": {"triggered": False, "detail": "busy"},
+                    "data_identity": data_identity_of(draft),
+                }
+            )
+            continue
+        try:
+            repo.set_data_identity(draft_slug, data_identity)
+            fresh = repo.get_by_slug(draft_slug) or draft
+            if fresh.get("state") in REACHABLE_STATES:
+                result = await _redeploy_for_data_identity_locked(fresh)
+            else:
+                result = {"triggered": False}
+        finally:
+            release_op_lease(draft_slug, holder)
+        outcomes.append({"slug": draft_slug, "redeploy": result})
+    return outcomes
+
+
 @router.patch("/{slug}", response_model=DataAppPatchOut, response_model_exclude_unset=True)
 async def patch_data_app(
     slug: str,
@@ -1812,8 +1847,10 @@ async def patch_data_app(
     so on DuckDB the repo raises ``RequiresPostgresBackend`` → 501 before
     anything else is touched. A reachable app is redeployed synchronously
     (see ``_redeploy_for_data_identity_locked``); the response carries the outcome
-    under ``redeploy``. Drafts stay ``owner`` (400 ``draft_has_no_data_
-    identity``); linked apps have no container (400, after authz so the
+    under ``redeploy``. A draft follows its parent app's identity: it is
+    set on the parent and propagated to every draft (their outcomes are
+    under ``redeploy.drafts``), and a direct PATCH on a draft is refused
+    (400 ``draft_has_no_data_identity``); linked apps have no container (400, after authz so the
     distinct code never leaks an app's kind to a caller who'd get 403).
 
     **data_package_ids** (**linked and external-hosted apps only**, issue
@@ -1899,6 +1936,7 @@ async def patch_data_app(
             if not use_pg():
                 raise RequiresPostgresBackend("data_app.data_package_ids")
 
+        confirmed_risks: dict[str, Any] = {}
         if payload.data_identity is not None or payload.data_package_ids is not None:
             # Re-check the exact risks `_guard_data_app_broad_share`
             # (`app/api/sharing.py`) guards at share-time: setting EITHER field
@@ -1908,7 +1946,7 @@ async def patch_data_app(
             # field was set — states the sharing endpoint never sees again
             # (issue #2554 — the sharing-time-only check has this exact gap).
             from app.services.library_sharing import current_share_group_ids
-            from src.data_apps.packages import missing_package_grants
+            from src.data_apps.packages import missing_package_grants, packages_with_row_policy
 
             previous_package_ids = declared_package_ids_of(row)
             effective_identity = payload.data_identity if payload.data_identity is not None else previous_identity
@@ -1928,22 +1966,35 @@ async def patch_data_app(
                 else []
             )
             mutation_widens_owner_risk = identity_newly_becomes_owner or bool(newly_added_package_ids)
-            if (
-                mutation_widens_owner_risk
-                and not payload.confirm_broad_share
-                and broad_share_risk(effective_package_ids, effective_identity, share_group_ids)
+            linked_app = row.get("repo_mode") == "linked"
+            if mutation_widens_owner_risk and broad_share_risk(
+                effective_package_ids, effective_identity, share_group_ids
             ):
-                raise HTTPException(
-                    status_code=409,
-                    detail=broad_share_confirmation_detail(
-                        effective_package_ids,
-                        "This app is already shared broadly, and this update would leave it in "
-                        "'owner' data identity with data packages declared: every viewer will see "
-                        f"the OWNER's own row-level slice of {', '.join(effective_package_ids)}, not "
-                        "their own.",
-                        " Resend with confirm_broad_share=true to proceed anyway.",
-                    ),
-                )
+                if not payload.confirm_broad_share:
+                    if linked_app:
+                        lead = (
+                            "This app is already shared broadly, and this update declares data "
+                            f"package(s) {', '.join(effective_package_ids)}."
+                        )
+                    else:
+                        lead = (
+                            "This app is already shared broadly, and this update would leave it in "
+                            "'owner' data identity with data packages declared: every viewer will see "
+                            f"the OWNER's own row-level slice of {', '.join(effective_package_ids)}, not "
+                            "their own."
+                        )
+                    raise HTTPException(
+                        status_code=409,
+                        detail=broad_share_confirmation_detail(
+                            effective_package_ids,
+                            lead,
+                            " Resend with confirm_broad_share=true to proceed anyway.",
+                            linked=linked_app,
+                        ),
+                    )
+                confirmed_risks["rls_package_ids"] = packages_with_row_policy(effective_package_ids)
+                confirmed_risks["data_package_ids"] = effective_package_ids
+                confirmed_risks["group_ids"] = share_group_ids
             # The missing-grant check is identity-independent (an app queries
             # real package tables in either mode) and only cares about PACKAGES
             # newly declared by this mutation, not the full resulting list — a
@@ -1953,6 +2004,10 @@ async def patch_data_app(
             # #2599, round 5).
             if newly_added_package_ids:
                 missing = missing_package_grants(newly_added_package_ids, share_group_ids)
+                if payload.confirm_broad_share and missing:
+                    confirmed_risks["missing_package_grants"] = sorted(missing)
+                    confirmed_risks["data_package_ids"] = effective_package_ids
+                    confirmed_risks["group_ids"] = share_group_ids
                 if not payload.confirm_broad_share and missing:
                     raise HTTPException(
                         status_code=409,
@@ -1982,12 +2037,20 @@ async def patch_data_app(
             if payload.data_identity != previous_identity:
                 repo.set_data_identity(slug, payload.data_identity)  # RequiresPostgresBackend -> 501 on DuckDB
                 redeploy = await _redeploy_for_data_identity_locked(repo.get_by_slug(slug) or row)
+                draft_outcomes = await _propagate_data_identity_to_drafts(repo, row, payload.data_identity)
+                if draft_outcomes:
+                    redeploy = {**redeploy, "drafts": draft_outcomes}
                 _audit(
                     conn,
                     user["id"],
                     "data_app.data_identity_changed",
                     f"data_app:{slug}",
-                    {"from": previous_identity, "to": payload.data_identity, "redeploy": redeploy},
+                    {
+                        "from": previous_identity,
+                        "to": payload.data_identity,
+                        "redeploy": redeploy,
+                        "drafts": [outcome["slug"] for outcome in draft_outcomes],
+                    },
                 )
             else:
                 redeploy = {"triggered": False}
@@ -2004,6 +2067,20 @@ async def patch_data_app(
                 "data_app.set_data_package_ids",
                 f"data_app:{slug}",
                 {"count": len(payload.data_package_ids)},
+            )
+
+        if confirmed_risks:
+            _audit(
+                conn,
+                user["id"],
+                "data_app.broad_share_confirmed",
+                f"data_app:{slug}",
+                {
+                    "data_package_ids": confirmed_risks["data_package_ids"],
+                    "group_ids": confirmed_risks["group_ids"],
+                    "rls_package_ids": confirmed_risks.get("rls_package_ids", []),
+                    "missing_package_grants": confirmed_risks.get("missing_package_grants", []),
+                },
             )
     finally:
         if op_lease_holder is not None:
@@ -2283,7 +2360,7 @@ async def deploy_data_app(
                 else (resolve_ref(slug, "main") or resolve_ref(slug, "HEAD"))
             )
             if check_mode != "off" and target_sha:
-                deploy_check_result = check_git_ref(slug, target_sha, secret_names=())
+                deploy_check_result = await run_in_threadpool(check_git_ref, slug, target_sha, secret_names=())
                 _audit(
                     conn,
                     user["id"],
@@ -2406,6 +2483,10 @@ async def mint_git_credential(
 ):
     """Mint the app owner's 24-hour `data-app-git:<slug>` push credential.
 
+    A chat-session caller gets the credential-free relay URL
+    (`$AGNES_SERVER_BASE/data-apps.git/<slug>`) and nothing is minted, so no
+    push token reaches the conversation transcript.
+
     Deliberately gated by `get_current_user`, NOT `require_session_token`:
     `agnes app git-credential` authenticates with the PAT `agnes login` wrote
     (`cli/config.py::get_token`), and the same is true of this route's MCP
@@ -2431,7 +2512,7 @@ async def mint_git_credential(
     # to callers who would otherwise get a plain 403 (Devin Review on #1116).
     _reject_linked(row)
     try:
-        url = await run_in_threadpool(_mint_git_credential, row, parent_token_id=revocable_credential_id(request))
+        url = await run_in_threadpool(_git_url_for_caller, row, request)
     except OwnerNotFoundError:
         raise HTTPException(status_code=500, detail="owner_not_found")
     _audit(conn, user["id"], "data_app.git_credential", f"data_app:{slug}", {})
@@ -2512,6 +2593,9 @@ async def create_draft(
     (``_mint_git_credential(parent)``), since that's the repo the branch —
     and thus any push — actually lives in.
 
+    The draft starts with its parent's data identity and follows later changes
+    to it (``patch_data_app``).
+
     Ordering is deliberate: the registry row is inserted BEFORE the git
     branch is created. Doing it the other way round would leave an orphaned
     branch on the parent's repo whenever ``create_draft`` hits a slug
@@ -2552,6 +2636,9 @@ async def create_draft(
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")
 
+    if use_pg():
+        repo.set_data_identity(draft_slug, data_identity_of(parent))
+
     from src.data_apps.git_repos import delete_branch, ensure_branch
 
     try:
@@ -2574,9 +2661,7 @@ async def create_draft(
         # own credential, exactly as `mint_git_credential` does it: this route
         # hands back the same 24-hour token and must not be the one surface
         # that forgets the binding.
-        git_url = await run_in_threadpool(
-            _mint_git_credential, parent, parent_token_id=revocable_credential_id(request)
-        )
+        git_url = await run_in_threadpool(_git_url_for_caller, parent, request)
     except OwnerNotFoundError:
         # Same rollback contract as the two failure paths above — a failed
         # create-draft call must never leave the row or the branch behind,

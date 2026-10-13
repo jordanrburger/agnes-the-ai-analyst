@@ -93,21 +93,53 @@ task_success_confidence rather than guessing.
 Respond with valid JSON matching the provided schema and nothing else."""
 
 KNOWLEDGE_SIGNALS_SECTION = """Every transcript line starts with a turn marker such as [t3]. Also record
-knowledge_signals: the moments where knowledge about the user's organisation
-or data moved. Use these kinds:
-- user_taught: the user supplied a fact, definition, rule or source of truth
-  about their organisation or data that the assistant did not have.
-- user_corrected: the user said the assistant's answer or assumption was wrong
-  and said what is right.
-- agent_discovered: the assistant found an authoritative answer only after a
-  long search, so the next person would benefit from being told.
-- knowledge_missing: the conversation failed because organisational knowledge
-  the assistant needed was missing.
-For each, give a short PII-free subject naming what the knowledge is about, for
-example "definition of active customer", and the turn numbers where it occurs.
-Record each distinct piece of knowledge once, at most five. Most conversations
-carry none: leave the list empty. Preferences about how the assistant should
-write or format are not organisational knowledge."""
+knowledge_signals: the moments where the conversation shows something about the
+user's organization or its data that a later conversation, with a different
+person asking a different question, would answer better for knowing. Use these
+kinds:
+- user_taught: the user stated a fact, definition, rule or source of truth
+  about their organization or data that the assistant did not have. The user's
+  own words must carry it.
+- user_corrected: the assistant said or used something about the organization
+  or its data, and the user said it was wrong and said what is right.
+- source_gap: the assistant found that what is written down about the data (a
+  semantic model, metric definition, glossary entry, skill or table
+  description) is wrong, out of date, or silent about something the answer
+  depended on. For example: a column holds a placeholder value instead of
+  being empty, a field does not tag records the way its name suggests, two
+  tables name the same thing differently, or the data contradicts a figure in
+  a glossary entry.
+- knowledge_missing: the assistant could not answer well because the
+  organization has not decided or written down something it needed.
+
+None of these is a knowledge signal:
+- anything the assistant read from a semantic model, metric, glossary, skill
+  or its own instructions and used as written: it is already known;
+- the state of this workspace or of the assistant's tools: which tables are
+  registered or synced, what the user may access, which connectors or
+  documents exist, settings, errors, or how the assistant's own commands work;
+- what a document collection, knowledge base or fact graph the assistant
+  searched contains, lacks or gets wrong: a figure no document records, a
+  duplicate or unlinked entity, two notes that disagree;
+- how an app, tool, pipeline or outside service behaves when the assistant
+  used it, including a bug the conversation ran into. A rule the user states
+  about how the organization's own data arrives or is processed, such as
+  invoices being booked a day late, is still a signal;
+- the results of this conversation's analysis: counts, totals, rankings, or
+  findings about particular records;
+- one-off details of a single deal or project, such as its fee, a date or who
+  signs it;
+- an assumption, guess or workaround of the assistant's that the user did not
+  confirm, such as a likely cause of an odd number;
+- a refused request or a missing permission;
+- preferences about how the assistant should write or format.
+
+For each signal give a short PII-free subject naming what the knowledge is
+about, for example "definition of active customer", and the turn numbers where
+it occurs. For knowledge_missing, write the subject as the open question, for
+example "do trainee hours count toward utilization?". Record each piece of
+knowledge once, at most five. Most conversations carry none: leave the list
+empty."""
 
 _RESPONSE_CONTRACT = "Respond with valid JSON matching the provided schema and nothing else."
 
@@ -189,6 +221,14 @@ def facet_schema(*, knowledge_signals: bool) -> dict:
     return {**FACET_SCHEMA, "properties": properties, "required": list(properties)}
 
 
+def transcript_for_extraction(record: ConversationRecord, *, knowledge_signals: bool) -> tuple[str, bool]:
+    transcript = render_marked_transcript(record.messages) if knowledge_signals else (record.transcript or "")
+    truncated = len(transcript) > MAX_TRANSCRIPT_CHARS
+    if truncated:
+        transcript = clip_transcript(transcript)
+    return transcript, truncated
+
+
 def build_prompt(
     record: ConversationRecord, deterministic: DeterministicFacets, *, knowledge_signals: bool = False
 ) -> str:
@@ -198,10 +238,7 @@ def build_prompt(
     show — recorded error status, tool statistics, conversation shape. It
     never carries an instruction.
     """
-    transcript = render_marked_transcript(record.messages) if knowledge_signals else (record.transcript or "")
-    truncated = len(transcript) > MAX_TRANSCRIPT_CHARS
-    if truncated:
-        transcript = clip_transcript(transcript)
+    transcript, truncated = transcript_for_extraction(record, knowledge_signals=knowledge_signals)
 
     lines = [
         "Conversation metadata (recorded by the platform, not by the assistant):",

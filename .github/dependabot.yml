@@ -28,6 +28,8 @@ updates:
       # dependabot re-proposes lifting the cap every week (PR #953).
       - dependency-name: "fastapi"
         versions: [">=0.137"]
+      - dependency-name: "filelock"
+        versions: [">=3.30"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -40,4 +42,20 @@ updates:
       - "dependencies"
     groups:
       github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: "docker"
+    directories:
+      - "/"
+      - "/app/initial_workspace_default/docker-sandbox"
+      - "/tests/e2e"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    cooldown:
+      default-days: 7
+    labels:
+      - "dependencies"
+    groups:
+      docker-base-images:
         patterns: ["*"]

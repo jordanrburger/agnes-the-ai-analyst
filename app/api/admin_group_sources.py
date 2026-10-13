@@ -29,6 +29,12 @@ _HINTS = {
     "too_many_groups": "The user is in more groups than can be read. Remove the user from some groups in Okta.",
     "user_not_found": "No Okta user has this login. The Okta login must equal the account's email.",
     "ambiguous_login": "More than one Okta user has this login.",
+    "group_forbidden": "Okta refused to list this group's members. Ask the Okta admin to add the group to the app's allowed groups.",
+    "group_listing_forbidden": "Okta refused to list groups. Ask the Okta admin to allow okta.groups.read for the app, or enter the group IDs to read.",
+    "no_groups_found": "No Okta group matched the group prefix. Check the prefix, or enter the group IDs to read.",
+    "bad_prefix": "The group prefix is empty or contains quotes, backslashes or control characters.",
+    "group_not_found": "Okta has no group with this ID.",
+    "too_many_members": "The group has more members than can be read.",
 }
 
 
@@ -36,6 +42,8 @@ class OktaConfigBody(BaseModel):
     domain: str
     client_id: str
     group_prefix: str = ""
+    groups: list[str] | None = None
+    membership_mode: str | None = None
 
 
 class OktaTestBody(BaseModel):
@@ -47,6 +55,8 @@ class OktaSourceStatus(BaseModel):
     domain: str
     client_id: str
     group_prefix: str
+    groups: list[str]
+    membership_mode: str
     key_present: bool
     public_jwk: dict[str, str] | None
     vault_ready: bool
@@ -68,6 +78,14 @@ class OktaTestGroup(BaseModel):
     mirrored: bool
 
 
+class OktaGroupReport(BaseModel):
+    id: str
+    name: str
+    member_count: int
+    error_code: str
+    hint: str
+
+
 class OktaTestResult(BaseModel):
     ok: bool
     enabled: bool
@@ -76,6 +94,10 @@ class OktaTestResult(BaseModel):
     okta_user_id: str
     login: str
     groups: list[OktaTestGroup]
+    group_reports: list[OktaGroupReport] = []
+    discovery_path: str = ""
+    listing_error_code: str = ""
+    listing_hint: str = ""
 
 
 class OktaStateBody(BaseModel):
@@ -108,7 +130,7 @@ def _repo():
     return group_sync_state_repo()
 
 
-def _it_request(public_jwk: dict | None) -> str:
+def _it_request(public_jwk: dict | None, group_centric: bool = False) -> str:
     import json
 
     key_text = json.dumps(public_jwk, indent=2) if public_jwk else "(generate a key first)"
@@ -117,8 +139,12 @@ def _it_request(public_jwk: dict | None) -> str:
         "1. Applications > Create App Integration > API Services.\n"
         "2. Client authentication: Public key / Private key. Add key, then paste this public key:\n"
         f"{key_text}\n"
-        "3. Okta API Scopes tab: grant okta.users.read.\n"
-        "4. Admin roles tab: assign Read-only Administrator. Send back the Client ID.\n"
+        + (
+            "3. Okta API Scopes tab: grant okta.groups.read (read-only, limited to the groups Agnes may read). Send back the Client ID.\n"
+            if group_centric
+            else "3. Okta API Scopes tab: grant okta.users.read.\n"
+            "4. Admin roles tab: assign Read-only Administrator. Send back the Client ID.\n"
+        )
     )
 
 
@@ -135,16 +161,18 @@ def _status() -> OktaSourceStatus:
         domain=cfg.domain,
         client_id=cfg.client_id,
         group_prefix=cfg.group_prefix,
+        groups=list(cfg.groups),
+        membership_mode=cfg.membership_mode,
         key_present=bool(signing_key),
         public_jwk=public,
         vault_ready=can_store_secrets(),
-        it_request=_it_request(public),
+        it_request=_it_request(public, cfg.group_centric),
         okta_memberships=repo.membership_count(okta.SOURCE),
         **stats,
     )
 
 
-def _write(values: dict[str, Any]) -> None:
+def _write(values: dict[str, Any], source: str = "okta") -> None:
     from app.api.admin import _overlay_write_lock, _write_overlay_sections
     from app.instance_config import reset_cache
     from app.secrets import _state_dir
@@ -153,7 +181,7 @@ def _write(values: dict[str, Any]) -> None:
     config_path.parent.mkdir(parents=True, exist_ok=True)
     with _overlay_write_lock:
         reset_cache()
-        _write_overlay_sections(config_path, {okta_config.SECTION: {"okta": values}})
+        _write_overlay_sections(config_path, {okta_config.SECTION: {source: values}})
         reset_cache()
 
 
@@ -166,6 +194,19 @@ def _probe_result(result: okta.ProbeResult, *, enabled: bool) -> OktaTestResult:
         okta_user_id=result.okta_user_id,
         login=result.login,
         groups=[OktaTestGroup(id=g.id, name=g.name, type=g.type, mirrored=g.mirrored) for g in result.groups],
+        group_reports=[
+            OktaGroupReport(
+                id=r.id,
+                name=r.name,
+                member_count=r.member_count,
+                error_code=r.error_code,
+                hint=_HINTS.get(r.error_code, ""),
+            )
+            for r in result.group_reports
+        ],
+        discovery_path=result.discovery_path,
+        listing_error_code=result.listing_error,
+        listing_hint=_HINTS.get(result.listing_error, ""),
     )
 
 
@@ -179,7 +220,7 @@ def get_okta_source(user: dict = Depends(require_admin)) -> OktaSourceStatus:
 
 @router.put("/config", response_model=OktaSourceStatus)
 def put_okta_config(body: OktaConfigBody, user: dict = Depends(require_admin)) -> OktaSourceStatus:
-    """Save the Okta domain, client ID and group prefix. Changing the domain or client ID turns the source off."""
+    """Save the Okta domain, client ID, group prefix, membership mode and optional fallback group IDs. Changing the domain, client ID, mode or group IDs turns the source off. Mode `group` discovers groups by prefix and reads their members; `user` (the default) reads each user's groups. Omitted `groups` and `membership_mode` stay as they are."""
     _repo()
     domain = body.domain.strip()
     problem = okta_config.domain_error(domain)
@@ -188,6 +229,27 @@ def put_okta_config(body: OktaConfigBody, user: dict = Depends(require_admin)) -
     client_id = body.client_id.strip()
     current = okta_config.load()
     values: dict[str, Any] = {"domain": domain, "client_id": client_id, "group_prefix": body.group_prefix.strip()}
+    prefix_problem = okta_config.prefix_error(values["group_prefix"])
+    if prefix_problem and (body.membership_mode or current.membership_mode) == "group":
+        raise HTTPException(status_code=422, detail=f"group_prefix: {prefix_problem}")
+    if body.membership_mode is not None:
+        if body.membership_mode not in okta_config.MEMBERSHIP_MODES:
+            raise HTTPException(status_code=422, detail="membership_mode: must be 'user' or 'group'")
+        values["membership_mode"] = body.membership_mode
+        if body.membership_mode != current.membership_mode:
+            values["enabled"] = False
+    if body.groups is not None:
+        groups = okta_config.parse_groups(body.groups)
+        problem = okta_config.groups_error(groups)
+        if problem:
+            raise HTTPException(status_code=422, detail=f"groups: {problem}")
+        values["groups"] = list(groups)
+        if groups != current.groups:
+            values["enabled"] = False
+    if values.get("membership_mode", current.membership_mode) == "group" and not (
+        values["group_prefix"] or values.get("groups", list(current.groups))
+    ):
+        raise HTTPException(status_code=422, detail="membership_mode: group mode needs a group prefix or group IDs")
     if (domain, client_id) != (current.domain, current.client_id):
         values["enabled"] = False
     _write(values)
@@ -195,7 +257,12 @@ def put_okta_config(body: OktaConfigBody, user: dict = Depends(require_admin)) -
         user_id=user["id"],
         action="group_source.config_update",
         resource=RESOURCE,
-        params={"domain": domain, "client_id": client_id, "group_prefix": values["group_prefix"]},
+        params={
+            "domain": domain,
+            "client_id": client_id,
+            "group_prefix": values["group_prefix"],
+            "groups": values.get("groups", list(current.groups)),
+        },
     )
     return _status()
 
@@ -272,7 +339,9 @@ def _turn_off(user: dict) -> OktaStateResult:
 
 @router.put("/state", response_model=OktaStateResult)
 @_rate_limiter.limit("20/hour")
-def set_okta_source_state(request: Request, body: OktaStateBody, user: dict = Depends(require_admin)) -> OktaStateResult:
+def set_okta_source_state(
+    request: Request, body: OktaStateBody, user: dict = Depends(require_admin)
+) -> OktaStateResult:
     """Turn the source on or off. On runs the test for the caller's own login and enables only if it passes; off removes every membership the source wrote, groups and their grants stay."""
     _repo()
     return _turn_on(user) if body.enabled else _turn_off(user)

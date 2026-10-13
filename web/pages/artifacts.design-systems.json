@@ -1,0 +1,9 @@
+{
+  "path": "/artifacts/design-systems",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Permanent (308) alias for /artifacts?view=design-systems; no page of its own. /artifacts is gated directly.",
+    "redirectOnly": true
+  }
+}

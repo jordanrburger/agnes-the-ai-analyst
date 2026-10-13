@@ -330,6 +330,9 @@ def get_current_user(
             # caller, so nothing changes when no ticket is active.
             user = _maybe_view_as(user, conn) or user
             _attach_admin_flag(user, conn)
+            from app.auth.pat_resolver import _stash_payload
+
+            _stash_payload(request, {"typ": "session"})
             return _stash_user(request, user)
         # Fall through to normal auth if seed missing — surfaces the bug
         # instead of hiding it.
@@ -671,6 +674,18 @@ def revocable_credential_id(request: Request) -> Optional[str]:
     return payload.get("jti") or None
 
 
+def is_chat_session_credential(request: Request) -> bool:
+    token = bearer_token(request.headers.get("authorization", ""))
+    if not token:
+        token = request.cookies.get("access_token")
+    if not token:
+        return False
+    from app.auth.jwt import verify_token
+
+    payload = verify_token(token) or {}
+    return bool(payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") == "chat")
+
+
 def require_session_token(request: Request, user: dict = Depends(get_current_user)) -> dict:
     """Like get_current_user but rejects every non-interactive token kind —
     for endpoints that must not be callable via a long-lived service or CI
@@ -751,10 +766,7 @@ def _surface_refusal(surface: str, payload: dict) -> dict:
 
 def require_session_or_user_pat(*, allow_stack_surface: bool = False):
     """Factory for a dependency like ``require_session_token``, but ALSO
-    accepting a user PAT (``typ="pat"``) — for READ-ONLY agent-management
-    endpoints only. Mutating agent-management routes
-    (create/update/delete/scope/token issuance/memory writes) keep using
-    ``require_session_token`` unchanged.
+    accepting a user PAT (``typ="pat"``).
 
     Motivation: ``agnes agent list`` — the very command `agnes chat`'s own
     error text points a caller at — must work for a normally-logged-in
@@ -903,7 +915,7 @@ def require_human_credential(request: Request, user: dict = Depends(get_current_
 _PERSON_PAT_SCOPES = frozenset({"cli-login", "general", "bootstrap-analyst"})
 
 
-def _is_person_token_payload(payload: dict | None) -> bool:
+def is_person_token_payload(payload: dict | None) -> bool:
     if not payload:
         return False
     scope = payload.get("scope")
@@ -919,7 +931,7 @@ def require_person_credential(request: Request, user: dict = Depends(get_current
     from src.service_accounts import is_person
 
     payload = getattr(request.state, "token_payload", None)
-    if isinstance(user, PRINCIPAL_TYPES) or not is_person(user) or not _is_person_token_payload(payload):
+    if isinstance(user, PRINCIPAL_TYPES) or not is_person(user) or not is_person_token_payload(payload):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This endpoint requires a signed-in person's session or their own personal access token",

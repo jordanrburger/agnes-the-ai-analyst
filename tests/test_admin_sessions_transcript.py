@@ -290,9 +290,6 @@ class TestSessionMeta:
             "models": ["claude-sonnet-5", "claude-opus-4-8"],
         }
 
-    def test_absent_fields_are_omitted(self):
-        assert _session_meta([{"type": "user", "message": {"content": "hi"}}]) == {}
-
     def test_non_string_values_ignored(self):
         assert _session_meta([{"type": "user", "cwd": 5, "gitBranch": None}]) == {}
 

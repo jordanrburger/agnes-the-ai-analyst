@@ -1,0 +1,50 @@
+{
+  "path": "/admin/mcp-sources/{source_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "MCP source",
+    "chrome": "admin",
+    "admin": true,
+    "entity": "admin_mcp_source"
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/admin/mcp-sources/{source_id}",
+    "flipped": "2026-10-12",
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_mcp_source_detail.html",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/css/icon_btn.css"
+      ],
+      "react": [
+        "web/src/routes/admin/mcp-sources_.$source_id.tsx",
+        "web/src/features/mcp-source-detail/"
+      ]
+    },
+    "shared": []
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [
+      ".page-header",
+      ".src-back",
+      "#src-status-strip",
+      ".src-group-label",
+      "#test-btn",
+      ".src-card-head a[href$=\"/edit\"]",
+      "#cfg-summary",
+      "#configuration .pattern-facts",
+      "#registered-count",
+      "#registered-tools .pattern-section__meta",
+      ".mode-pill",
+      "#registered-tools tbody td:nth-child(3)",
+      "#discover-actions",
+      "button[data-act=\"materialize\"][disabled]"
+    ],
+    "seed": "mcp-source",
+    "reason": "Both heads show the same record; the masked parts differ in layout only. The React header is the PageHeader pattern: back link, eyebrow, title, subtitle, the status and auth facts, and the Test connection and Edit in builder actions. The legacy page shows the same things in its own hero, its back link (.src-back), the status strip (#src-status-strip) and the Configuration card's Test connection and Edit in builder buttons. The Connection/Tools group labels (.src-group-label) become section titles in React. The configuration facts come from the legacy #cfg-summary table and, in React, from the Configuration section's fact list, which reads as label/value pairs instead of fused table cells. The registered-tool count reads \"N tool(s)\" in #registered-count and \"N tool\" in the section count. The mode cell is upper-cased by CSS text-transform on the legacy .mode-pill. Only legacy has #discover-actions, which shows \"Save selected tools\" before any discovery because of a duplicate display style (a legacy defect React does not copy). Only legacy has a disabled \"Materialize now\" on every non-materialize tool, which React leaves out of the row menu."
+  }
+}

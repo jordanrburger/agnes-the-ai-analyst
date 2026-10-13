@@ -1,13 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage } from '../../patterns'
 import { digestsApi } from '../../features/knowledge-digests/api'
 import {
   digestRowActions,
   DIGEST_COLUMNS,
-  matchesFilter,
+  searchText,
 } from '../../features/knowledge-digests/columns'
 import { EditDigestModal } from '../../features/knowledge-digests/EditDigestModal'
 import type {
@@ -16,16 +16,11 @@ import type {
   DigestPreview,
 } from '../../features/knowledge-digests/types'
 
-// The Jinja twin sets the same sentence with `<slug>` escaped, since its hero renders the
-// subtitle through `| safe`; here JSX escapes it.
 const SUBTITLE =
   'Admin-defined digest documents the scheduler regenerates with an LLM whenever their source collections change. Delivered to analysts as .claude/rules/ka_<slug>.md on agnes pull.'
 
 const QUERY_KEY = ['knowledge-digests'] as const
 
-// What a request in flight writes to — the digest, never the form that asked.
-// Every create shares one slot: an unsaved digest has no id to tell two of them
-// apart, and the legacy page guards them together too.
 const saveTarget = (target: DigestDetail | null) => 'save:' + (target?.id ?? 'new')
 const deleteTarget = (id: string) => 'delete:' + id
 const without = (targets: readonly string[], one: string) => {
@@ -48,7 +43,6 @@ function KnowledgeDigestsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => digestsApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const [filter, setFilter] = useState('')
   const [editOpen, setEditOpen] = useState(false)
   const [editing, setEditing] = useState<DigestDetail | null>(null)
@@ -78,10 +72,10 @@ function KnowledgeDigestsRoute() {
   useEffect(() => {
     if (collections.error)
       toast('Failed to load collections: ' + collections.error.message, 'error')
-  }, [collections.error, toast])
+  }, [collections.error])
   useEffect(() => {
     if (digests.error) toast('Failed to load digests: ' + digests.error.message, 'error')
-  }, [digests.error, toast])
+  }, [digests.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
@@ -186,7 +180,7 @@ function KnowledgeDigestsRoute() {
 
   return (
     <IndexPage
-      header={{ eyebrow: 'Agent Experience', title: 'Knowledge digests', subtitle: SUBTITLE }}
+      header={{ eyebrow: 'Agent experience', title: 'Knowledge digests', subtitle: SUBTITLE }}
       intro={
         <p className="kd-pointer">
           Access to a digest's content is granted like any other resource — grants are managed on
@@ -204,7 +198,7 @@ function KnowledgeDigestsRoute() {
         placeholder: 'Filter by slug or title…',
         value: filter,
         onChange: setFilter,
-        matches: matchesFilter,
+        searchText,
       }}
       primaryAction={{ label: '+ New digest', onClick: openCreate }}
       body={{
@@ -247,7 +241,6 @@ function KnowledgeDigestsRoute() {
         onCancel={closeConfirm}
         onConfirm={() => deleting && remove.mutate(deleting.id)}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

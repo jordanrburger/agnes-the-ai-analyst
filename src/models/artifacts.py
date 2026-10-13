@@ -167,6 +167,9 @@ class Artifact(Base):
     # Validated by ``ArtifactsService.update_settings``, offered as one-click
     # chips on the Ask page and in a Discuss conversation.
     chat_suggested_questions: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    cover_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cover_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
+    cover_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -215,6 +218,7 @@ class ArtifactVersion(Base):
     # old one without any extra bookkeeping.
     queries_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     queries_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    queries_metrics: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
     # -- wave 3 (migration ``0152``) -- a summary and keywords per version,
     # used for search and shown for the head version in the list and on the
     # detail page. Bounds and normalization live in
@@ -239,6 +243,10 @@ class ArtifactVersion(Base):
     # many re-runs since ``code_review_rerun_window_at`` (admins are not counted).
     code_review_reruns: Mapped[int | None] = mapped_column(Integer, nullable=True)
     code_review_rerun_window_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    actions: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
+    actions_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    cover_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    cover_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
     reserved_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -481,6 +489,19 @@ class ArtifactDataSnapshot(Base):
     #: of what produces the data retires it in the same write.
     data_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     source_bases: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
+    result_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    evidence: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
+
+class ArtifactMetricUsage(Base):
+    __tablename__ = "artifact_metric_usage"
+
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    query_name: Mapped[str] = mapped_column(String, primary_key=True)
+    metric_id: Mapped[str] = mapped_column(String, nullable=False)
+    approval_id: Mapped[str] = mapped_column(String, nullable=False)
+
+    __table_args__ = (Index("ix_artifact_metric_usage_metric_id", "metric_id"),)
 
 
 class ArtifactRead(Base):
@@ -831,4 +852,73 @@ class ArtifactLink(Base):
         UniqueConstraint("source_artifact_id", "target_artifact_id", "kind", name="uq_artifact_links_edge"),
         Index("ix_artifact_links_source", "source_artifact_id"),
         Index("ix_artifact_links_target", "target_artifact_id"),
+    )
+
+
+REPORT_ACTION_RUN_STATUSES: tuple[str, ...] = (
+    "prepared",
+    "running",
+    "succeeded",
+    "failed",
+    "unknown",
+    "cancelled",
+    "expired",
+)
+
+
+class ReportActionRun(Base):
+    __tablename__ = "report_action_runs"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=False)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    action_id: Mapped[str] = mapped_column(String, nullable=False)
+    actions_hash: Mapped[str] = mapped_column(String, nullable=False)
+    agent_id: Mapped[str] = mapped_column(String, nullable=False)
+    template_fingerprint: Mapped[str] = mapped_column(String, nullable=False)
+    reader_user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    scope_mode: Mapped[str] = mapped_column(String, nullable=False)
+    scope_key: Mapped[str] = mapped_column(String, nullable=False)
+    frozen_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    payload_hash: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'prepared'"))
+    session_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    external_link: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String, nullable=True)
+    prepared_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('prepared', 'running', 'succeeded', 'failed', 'unknown', 'cancelled', 'expired')",
+            name="ck_report_action_runs_status",
+        ),
+        CheckConstraint("scope_mode IN ('viewer', 'shared')", name="ck_report_action_runs_scope_mode"),
+        Index("ix_report_action_runs_session", "session_id"),
+        Index("ix_report_action_runs_reader", "reader_user_id", "created_at"),
+        Index(
+            "uq_report_action_runs_prepared",
+            "artifact_id",
+            "version_number",
+            "action_id",
+            "reader_user_id",
+            unique=True,
+            postgresql_where=text("status = 'prepared'"),
+        ),
+        Index(
+            "uq_report_action_runs_reserved",
+            "artifact_id",
+            "version_number",
+            "action_id",
+            "scope_key",
+            unique=True,
+            postgresql_where=text("status IN ('running', 'succeeded', 'unknown')"),
+        ),
     )

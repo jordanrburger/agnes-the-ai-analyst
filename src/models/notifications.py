@@ -13,7 +13,19 @@ class Notification(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "event_key", name="uq_notifications_user_event"),
         Index("idx_notifications_user_created", "user_id", text("created_at DESC"), text("id DESC")),
-        Index("idx_notifications_user_unread", "user_id", postgresql_where=text("read_at IS NULL")),
+        Index(
+            "idx_notifications_user_unread",
+            "user_id",
+            postgresql_where=text("read_at IS NULL AND resolved_at IS NULL"),
+        ),
+        Index("idx_notifications_event_key", "event_key"),
+        Index(
+            "idx_notifications_target",
+            "kind",
+            "target_type",
+            "target_id",
+            postgresql_where=text("resolved_at IS NULL"),
+        ),
         Index("idx_notifications_created", "created_at"),
     )
 
@@ -28,3 +40,13 @@ class Notification(Base):
     event_key: Mapped[str] = mapped_column(String, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
+    resolved_by: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class NotificationInboxSeen(Base):
+    __tablename__ = "notification_inbox_seen"
+
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

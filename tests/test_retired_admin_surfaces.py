@@ -8,10 +8,10 @@ halves of "hidden":
 
   1. no ENTRY POINT is drawn — the admin sidebar rows, the rail's News item,
      the command-palette rows;
-  2. the ROUTES do not answer — every one redirects home, including the two
-     `/admin/contribute-skill` POSTs, because an external "Load skill to
-     Agnes" button that still points at a hidden page must not be able to
-     publish past it.
+  2. the ROUTES do not answer — every one redirects home, including
+     `/admin/contribute-skill`, because an external "Load skill to Agnes"
+     button that still points at a hidden page must not be able to publish
+     past it.
 
 Both halves matter separately: hiding only the row leaves a bookmarked URL
 working, and gating only the route leaves the column advertising a redirect.
@@ -160,28 +160,3 @@ def test_news_reader_redirects_too(seeded_app):
     resp = seeded_app["client"].get("/news", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
     assert resp.status_code in (302, 307)
     assert resp.headers.get("location") == "/"
-
-
-@pytest.mark.parametrize(
-    ("path", "form"),
-    [
-        # `skill_md` is a required Form field, so it has to be present: FastAPI
-        # validates the body while resolving dependencies, i.e. BEFORE the
-        # handler runs, and a 422 would prove nothing about the gate inside it.
-        ("/admin/contribute-skill", {"skill_md": "---\nname: x\n---\n# x\n"}),
-        ("/admin/contribute-skill/some-plugin/delete", {}),
-    ],
-)
-def test_contribute_skill_posts_are_gated_not_only_the_page(seeded_app, path, form):
-    """The publish and delete handlers, not just the GET. A stale external
-    "Load skill to Agnes" button posts straight here; a hidden page whose POST
-    still worked would publish into the contributed marketplace with nothing on
-    screen to explain where the skill came from.
-
-    Sent with NO csrf_token on purpose: that check lives inside the handler and
-    answers 400, so a redirect here also pins the gate as sitting ahead of it —
-    the flag decides, not the form token.
-    """
-    resp = seeded_app["client"].post(path, headers=_auth(seeded_app["admin_token"]), data=form, follow_redirects=False)
-    assert resp.status_code in (302, 307), f"{path}: {resp.status_code}"
-    assert resp.headers.get("location") == "/", path

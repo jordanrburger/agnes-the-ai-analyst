@@ -29,7 +29,8 @@ import logging
 import shutil
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,6 +44,7 @@ from src.repositories import (
     RequiresPostgresBackend,
     data_app_tables_repo,
     data_apps_repo,
+    data_packages_repo,
     sync_state_repo,
     table_registry_repo,
     view_ownership_repo,
@@ -53,6 +55,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "QuotaExceeded",
     "TableIdTaken",
+    "TableInDataPackages",
     "TableLimits",
     "TableNotDeclared",
     "TooFragmented",
@@ -72,6 +75,13 @@ class TableNotDeclared(Exception):
     def __init__(self, table: str) -> None:
         self.table = table
         super().__init__(f"table not declared: {table!r}")
+
+
+class TableInDataPackages(Exception):
+    def __init__(self, table: str, packages: list[dict]) -> None:
+        self.table = table
+        self.packages = packages
+        super().__init__(f"table is a member of data packages: {table!r}")
 
 
 class TableIdTaken(Exception):
@@ -214,11 +224,17 @@ def _pending_dir() -> Path:
     return _extracts_dir() / _PENDING_DIR_NAME
 
 
-def _mark_rebuild_pending(source_name: str) -> None:
+_APPEND_MARKER = "append"
+
+
+def _mark_rebuild_pending(source_name: str, origin: str = "") -> None:
     try:
         d = _pending_dir()
         d.mkdir(parents=True, exist_ok=True)
-        (d / source_name).touch()
+        marker = d / source_name
+        if origin and marker.exists():
+            return
+        marker.write_text(origin)
     except OSError as exc:  # pragma: no cover - a marker is best-effort bookkeeping
         logger.warning("could not record pending rebuild for %s: %s", source_name, exc)
 
@@ -232,6 +248,12 @@ def _clear_rebuild_pending(source_name: str | None = None) -> None:
     targets = [d / source_name] if source_name else list(d.iterdir())
     for path in targets:
         path.unlink(missing_ok=True)
+
+
+def _clear_append_pending(source_name: str) -> None:
+    marker = _pending_dir() / source_name
+    if marker.is_file() and marker.read_text() == _APPEND_MARKER:
+        marker.unlink(missing_ok=True)
 
 
 def pending_rebuild_sources() -> list[str]:
@@ -332,6 +354,7 @@ _last_rebuild_at: dict[str, float] = {}
 #: stay invisible on DuckLake until unrelated work happens to rebuild the
 #: source. One timer per source coalesces every suppressed append in the window.
 _pending_rebuild: dict[str, threading.Timer] = {}
+_appended_tables: dict[str, set[str]] = {}
 #: Consecutive failed append-triggered rebuilds per source (see
 #: `_rebuild_for_append`); cleared by the first success or a later append.
 _rebuild_failures: dict[str, int] = {}
@@ -354,22 +377,32 @@ _TABLES_FILE = "agnes-config/tables.json"
 _TABLES_FILE_MAX_BYTES = 262144
 
 
-def _maybe_schedule_rebuild_for_append(source_name: str) -> None:
-    """Ducklake-only: trigger `rebuild_source` at most once per source per
-    `_DEBOUNCE_INTERVAL_S`.
-
-    On the legacy analytics backend `append_rows` deliberately triggers NO
-    rebuild at all (the inner `union_by_name=true` view already picks up a
-    new part on the next query, see `tables_store`'s module docstring) — a
-    per-append rebuild would be pure overhead. DuckLake's catalog needs an
-    explicit refresh to see a new part, so a bounded-frequency trigger here
-    keeps a burst of appends from re-running the (comparatively expensive)
-    rebuild on every single one.
-    """
-    from src.analytics_backend import analytics_backend
-
-    if analytics_backend() != "ducklake":
+@contextmanager
+def table_membership_guard(table_id: str) -> Iterator[None]:
+    try:
+        decl = data_app_tables_repo().get_by_view_name(table_id)
+    except RequiresPostgresBackend:
+        decl = None
+    if decl is None:
+        yield
         return
+    with tables_store.table_lock(_source_dir(decl["source_name"]), decl["view_name"]):
+        yield
+
+
+def _invalidate_schema_caches(view: str) -> None:
+    from app.api.v2_catalog import invalidate_for_table
+
+    try:
+        invalidate_for_table(view)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("schema cache invalidation for %s failed: %s", view, exc)
+
+
+def _maybe_schedule_rebuild_for_append(source_name: str, table_name: str | None = None) -> None:
+    if table_name is not None:
+        with _debounce_lock:
+            _appended_tables.setdefault(source_name, set()).add(table_name)
     now = time.monotonic()
     with _debounce_lock:
         last = _last_rebuild_at.get(source_name, 0.0)
@@ -406,6 +439,28 @@ def _arm_deferred_rebuild_locked(source_name: str, delay_s: float) -> None:
         timer.start()
 
 
+def _refresh_after_append(source_name: str) -> bool:
+    from src.analytics_backend import analytics_backend
+
+    with _debounce_lock:
+        appended = _appended_tables.pop(source_name, None)
+    if analytics_backend() == "ducklake":
+        return _rebuild_and_track(source_name)
+    try:
+        from src.orchestrator import SyncOrchestrator
+
+        SyncOrchestrator().refresh_source_sync_state(source_name, appended)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("provenance refresh after data-app append on %s failed: %s", source_name, exc)
+        with _debounce_lock:
+            if appended is not None:
+                _appended_tables.setdefault(source_name, set()).update(appended)
+        _mark_rebuild_pending(source_name, _APPEND_MARKER)
+        return False
+    _clear_append_pending(source_name)
+    return True
+
+
 def _rebuild_for_append(source_name: str) -> None:
     """Run the append-triggered rebuild and, if it FAILS, keep the work pending.
 
@@ -417,7 +472,7 @@ def _rebuild_for_append(source_name: str) -> None:
     broken rebuild is logged loudly once rather than retried forever; a
     later append starts a fresh attempt budget.
     """
-    ok = _rebuild_and_track(source_name)
+    ok = _refresh_after_append(source_name)
     with _debounce_lock:
         if ok:
             _rebuild_failures.pop(source_name, None)
@@ -587,6 +642,7 @@ def declare_table(
                 rebuild_ok = _rebuild_and_track(source)
             created = False
 
+    _invalidate_schema_caches(view)
     log_safe(
         user_id=actor_id,
         action="data_app.table_declare",
@@ -776,7 +832,7 @@ def append_rows(
             size_bytes=tables_store.dir_size_bytes(source_dir, view),
         )
 
-    _maybe_schedule_rebuild_for_append(source)
+    _maybe_schedule_rebuild_for_append(source, view)
 
     _audit_append(app_row, table, n=n, size=size, via=via, submitted_by=submitted_by, actor_id=actor_id, replayed=False)
     return {"table": view, "rows_written": n, "part": filename, "replayed": False}
@@ -839,6 +895,10 @@ def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
         # already won.
         if repo.get(decl["id"]) is None:
             raise TableNotDeclared(table)
+        packages = data_packages_repo()
+        member_of = [p for p in packages.list_packages_of_table(view) if packages.get(p["id"])]
+        if member_of:
+            raise TableInDataPackages(table, member_of)
         empty = tables_store.drop_table(source_dir, view)
         counts = table_registry_repo().unregister(view)
         sync_state_repo().clear_for_table(view)
@@ -1030,7 +1090,7 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
         # refuse the deploy (that would be a much bigger behavior change),
         # so at minimum make it visible in the audit trail (issue #2554).
         from src.data_apps.identity import data_identity_of
-        from src.data_apps.packages import broad_share_risk, missing_package_grants
+        from src.data_apps.packages import broad_share_risk, missing_package_grants, packages_with_row_policy
 
         try:
             # Same computation as `app.services.library_sharing.current_
@@ -1043,11 +1103,19 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
         except Exception:  # noqa: BLE001 - a missing grant lookup shouldn't fail the deploy
             group_ids = []
         if broad_share_risk(data_package_ids, data_identity_of(app_row), group_ids):
+            try:
+                rls_package_ids = packages_with_row_policy(data_package_ids)
+            except Exception:  # noqa: BLE001
+                rls_package_ids = []
             log_safe(
                 user_id=actor_id,
                 action="data_app.broad_share_risk_on_deploy",
                 resource=f"data_app:{app_row['slug']}",
-                params={"data_package_ids": data_package_ids, "group_ids": group_ids},
+                params={
+                    "data_package_ids": data_package_ids,
+                    "group_ids": group_ids,
+                    "rls_package_ids": rls_package_ids,
+                },
             )
         # Independent of identity (an app queries real package tables either
         # way — `missing_package_grants`'s own docstring): a viewer-mode app

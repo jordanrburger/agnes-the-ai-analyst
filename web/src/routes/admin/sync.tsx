@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { sectionTabsFor } from '../../bootstrap'
 import { IndexPage, IndexSection, SectionTabs } from '../../patterns'
-import { SYNC_COLUMNS, matchesFilter, syncRowActions } from '../../features/sync/columns'
+import { SYNC_COLUMNS, searchText, syncRowActions } from '../../features/sync/columns'
 import { SyncNotice } from '../../features/sync/SyncNotice'
 import { TriggerSyncButton } from '../../features/sync/TriggerSyncButton'
 import { useSyncPage } from '../../features/sync/useSyncPage'
@@ -69,7 +69,7 @@ function AdminSyncRoute() {
             placeholder: 'Filter tables…',
             value: filter,
             onChange: setFilter,
-            matches: matchesFilter,
+            searchText,
           }}
           count={{ noun: 'table' }}
           body={{

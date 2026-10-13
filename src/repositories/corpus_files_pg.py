@@ -213,6 +213,19 @@ class CorpusFilesPgRepository:
             )
         return int(row["n"]) if row else 0
 
+    def count_under_folder(self, corpus_id: str, folder: str, *, cap: int) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(*) FROM (SELECT 1 FROM corpus_files "
+                        "WHERE corpus_id = :corpus_id AND LOWER(path) LIKE LOWER(:prefix) ESCAPE '\\' "
+                        "LIMIT :cap) AS under_folder"
+                    ),
+                    {"corpus_id": corpus_id, "prefix": f"{self._escape_like(folder)}/%", "cap": cap},
+                ).scalar_one()
+            )
+
     def count_by_storage_path(self, corpus_id: str, storage_path: str) -> int:
         """How many rows in this corpus reference ``storage_path``.
 
@@ -241,6 +254,28 @@ class CorpusFilesPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text("SELECT corpus_id, COUNT(*) AS n FROM corpus_files GROUP BY corpus_id")).all()
         return {r[0]: int(r[1]) for r in rows}
+
+    def list_for_corpora(self, corpus_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+        ids = [str(c) for c in dict.fromkeys(corpus_ids) if c]
+        out: dict[str, list[dict[str, Any]]] = {c: [] for c in ids}
+        if not ids:
+            return out
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM corpus_files WHERE corpus_id = ANY(:ids) "
+                        f"ORDER BY corpus_id, {self._ORDER_SQL['oldest']}"
+                    ),
+                    {"ids": ids},
+                )
+                .mappings()
+                .all()
+            )
+        for r in rows:
+            row = self._decode_row(dict(r))
+            out[str(row["corpus_id"])].append(row)
+        return out
 
     def search_across_corpora(self, q: str, *, limit: int = 50) -> list[dict[str, Any]]:
         """Mirrors the DuckDB sibling — see its docstring."""

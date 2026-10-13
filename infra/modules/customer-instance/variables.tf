@@ -199,8 +199,7 @@ variable "prod_instance" {
     # module-level kai_agent_image. Lets one VM run a newer engine build than
     # the rest — e.g. a build that has the sandbox-backend selector — without
     # moving every VM in the deployment at once.
-    kai_agent_image          = optional(string, "")
-    kai_agent_e2b_key_secret = optional(string, "")
+    kai_agent_image = optional(string, "")
     # Engine container resource ceilings, written to /opt/agnes/.env like
     # app_mem_limit above — per-VM TF fields and not .env hand-edits, because
     # the startup script rewrites .env from scratch on every boot and a
@@ -562,7 +561,6 @@ variable "dev_instances" {
     kai_sandbox_gateway_enabled = optional(bool)
     kai_sandbox_warm_pool       = optional(number, 0)
     kai_agent_image             = optional(string, "")
-    kai_agent_e2b_key_secret    = optional(string, "")
     # Engine resource ceilings — see prod_instance; same defaults, same
     # "must be on the type" rule.
     kai_agent_mem_limit    = optional(string, "2g")
@@ -1396,15 +1394,13 @@ variable "kai_agent_jwt_secret" {
 }
 
 variable "kai_agent_e2b_key_secret" {
-  description = <<-EOT
-    Secret Manager secret name holding the E2B API key the engine spawns its
-    sandboxes with (the engine's E2B_API_KEY — may name the same secret the
-    app's own cloud chat uses via runtime_secret_env). Module grants the VM SA
-    secretAccessor; fetch fails loudly at boot when the engine is enabled.
-    Required when any instance enables the engine.
-  EOT
+  description = "RETIRED — the kai-agent E2B key is entered in Agnes server config and stored in the app's secrets vault. Must stay empty."
   type        = string
   default     = ""
+  validation {
+    condition     = var.kai_agent_e2b_key_secret == ""
+    error_message = "kai_agent_e2b_key_secret is retired: enter the E2B key in Agnes server config (Chat sandbox E2B key) and stop passing this input."
+  }
 }
 
 variable "kai_sandbox_image" {
@@ -1424,6 +1420,41 @@ variable "kai_sandbox_image" {
   default     = ""
 }
 
+variable "kai_agent_model" {
+  description = <<-EOT
+    Model id the kai-agent turn engine runs chat turns on, written to the
+    engine's env file as LLM_MODEL_NAME before kai_agent_env is appended. The
+    engine falls back to a schema default of its own when the variable is
+    unset, and that default lags the current Claude generation, so the module
+    always writes one. Keep the default equal to the first entry of
+    connectors/llm/factory.py::CURRENT_CLAUDE_MODELS; /admin/server-config
+    warns when the last chat turn ran on a model outside that list.
+    Per-deployment override: set LLM_MODEL_NAME in kai_agent_env.
+  EOT
+  type        = string
+  default     = "claude-opus-5-5"
+
+  validation {
+    condition     = trimspace(var.kai_agent_model) != "" && !strcontains(var.kai_agent_model, "\n")
+    error_message = "kai_agent_model must be a single-line, non-empty model id: it becomes the engine's LLM_MODEL_NAME line, and an empty value hands the choice back to the engine's own, older default."
+  }
+}
+
+variable "kai_agent_utility_model" {
+  description = <<-EOT
+    Cheap-tier model id for the engine's side tasks, written as
+    TITLE_MODEL_NAME and SUGGESTIONS_MODEL_NAME (chat titles and follow-up
+    suggestions). Same override rule as kai_agent_model.
+  EOT
+  type        = string
+  default     = "claude-haiku-4-5"
+
+  validation {
+    condition     = trimspace(var.kai_agent_utility_model) != "" && !strcontains(var.kai_agent_utility_model, "\n")
+    error_message = "kai_agent_utility_model must be a single-line, non-empty model id: it becomes the engine's TITLE_MODEL_NAME and SUGGESTIONS_MODEL_NAME lines."
+  }
+}
+
 variable "kai_agent_env" {
   description = <<-EOT
     Extra environment for the engine container, written verbatim into its env
@@ -1434,15 +1465,21 @@ variable "kai_agent_env" {
     state and on the VM in plaintext.
 
     The module derives HOST_MODULE/HOST_JWT_*/HOST_BROKER_LLM_URL/HOST_BROKER_GIT_URL/
-    HOST_BROKER_TICKET_URL/HOST_WORKSPACE_URL/POSTGRES_URL/E2B_API_KEY; the
-    engine additionally requires from this map at minimum:
+    HOST_BROKER_TICKET_URL/HOST_WORKSPACE_URL/POSTGRES_URL. E2B_API_KEY (or,
+    without a key, the placeholder not-configured) comes from the Agnes vault
+    in a managed block the boot appends AFTER this map, so it wins over any
+    entry here; the same block carries E2B_DOMAIN (e2b.dev or e2b-juliett.dev)
+    when an admin picks one in Server config, which then wins over an
+    E2B_DOMAIN entry here. The engine additionally requires from this map at minimum:
       HOST_AGENT_IDENTITY  — the agent's persona line (host copy)
       CLOUD_LLM_PROVIDER   — "anthropic" for a broker-fronted engine, plus its
       ANTHROPIC_UPSTREAM_URL / ANTHROPIC_UPSTREAM_API_KEY — required by the
         engine's env validation even though the jwt host path never reads
         them (all LLM traffic transits the Agnes broker); placeholders are
         fine and expected.
-    Optional extras: LLM_MODEL_NAME, LOG_LEVEL, ...
+    Optional extras: LOG_LEVEL, ... An LLM_MODEL_NAME / TITLE_MODEL_NAME /
+    SUGGESTIONS_MODEL_NAME entry here overrides the module's kai_agent_model /
+    kai_agent_utility_model for this deployment.
 
     HOST_BROKER_MCP_URL is normally NOT set here: the per-VM
     kai_agent_broker_mcp_enabled flag derives it from this instance's own

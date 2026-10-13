@@ -167,7 +167,7 @@ def _service(repo, merchant, account, *, signer=None):
 def _spender():
     from src.wallet.service import Spender
 
-    return Spender(agent_id="a1", session_id="s1", funding_user_id="u1")
+    return Spender(agent_id="a1", session_id="s1", spender_user_id="u1")
 
 
 def _fingerprint(amount=USD, groups=()):
@@ -182,7 +182,7 @@ def _open(access_repo, key):
     cred, created = access_repo.open_operation(
         adapter="apify",
         buying_agent_id="a1",
-        funding_user_id="u1",
+        manager_user_id="u1",
         idempotency_key=key,
         fingerprint=_fingerprint(),
         amount_atomic=USD,
@@ -456,6 +456,54 @@ def test_redeliver_settled_only_with_settled_replay(repo, access_repo, world, ac
     assert len(merchant.requests) == sent + 1
 
 
+def test_redeliver_after_the_mandate_is_revoked_sends_nothing_and_stays_signed(repo, access_repo, world, account):
+    merchant = AccessMerchant()
+    signer = CountingSigner(account)
+    outcome, cred, _, _ = _undelivered(repo, access_repo, account, merchant, signer)
+    repo.revoke_mandate(world["mandate"]["id"], "u1")
+    sent = len(merchant.requests)
+    capture = Capture(repo)
+
+    again = _run(
+        _service(repo, merchant, account, signer=signer).redeliver(
+            outcome.purchase_id, capture, operation_token=cred["operation_token"]
+        )
+    )
+
+    assert again.refusal is Refusal.no_active_mandate
+    assert len(merchant.requests) == sent
+    assert capture.calls == []
+    row = repo.get_purchase(outcome.purchase_id)
+    assert (row["state"], row["refusal"]) == ("signed", None)
+
+
+def test_redeliver_settled_still_recovers_a_paid_result_after_revoke(repo, access_repo, world, account, monkeypatch):
+    from types import MappingProxyType
+
+    from src.wallet import access_adapters
+
+    merchant = AccessMerchant()
+    signer = CountingSigner(account)
+    outcome, cred, _, _ = _undelivered(repo, access_repo, account, merchant, signer)
+    assert repo.mark_settled(outcome.purchase_id, uuid.uuid4().hex, SETTLE_TX, 100)
+    repo.revoke_mandate(world["mandate"]["id"], "u1")
+    replayable = dataclasses.replace(access_adapters.APIFY, settled_replay=True)
+    monkeypatch.setattr(access_adapters, "ADAPTERS", MappingProxyType({"apify": replayable}))
+    sent = len(merchant.requests)
+    capture = Capture(repo)
+
+    again = _run(
+        _service(repo, merchant, account, signer=signer).redeliver_settled(
+            outcome.purchase_id, capture, operation_token=cred["operation_token"]
+        )
+    )
+
+    assert again.status == 201
+    assert again.refusal is None
+    assert len(merchant.requests) == sent + 1
+    assert [c[1] for c in capture.calls] == [201]
+
+
 def test_access_purchase_runs_inside_containment(repo, access_repo, world, account, caplog):
     caplog.set_level(logging.DEBUG)
     for name in ("httpcore", "httpx", "src"):
@@ -487,7 +535,7 @@ def _open_second(access_repo, key):
     cred, created = access_repo.open_operation(
         adapter="apify",
         buying_agent_id="a1",
-        funding_user_id="u1",
+        manager_user_id="u1",
         idempotency_key=key,
         fingerprint=_fingerprint(groups=["g2"]),
         amount_atomic=USD,

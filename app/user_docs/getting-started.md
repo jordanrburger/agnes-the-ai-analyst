@@ -33,7 +33,7 @@ A few things make it different from a general-purpose chatbot:
 ### 1. Sign in
 
 Open your organization's {{ brand }} address and sign in with the method
-your organization set up — for example your work Google or Microsoft
+your organization set up — for example your work Google, Microsoft or Okta
 account, or a link sent to your email. If you are not sure which to use, ask
 whoever invited you.
 
@@ -145,7 +145,7 @@ opens the API guide and reference in a new tab. **Exit admin** at the top
 returns you to the page you came from. On a computer the admin navigation
 always stays at full width so every section and page keeps its name; if you
 collapsed the navigation, it is collapsed again when you exit admin. A number
-beside an admin page, such as Submissions or Corporate memory, counts the items
+beside an admin page, such as Submissions or Issue reports, counts the items
 waiting for an admin's decision there, and a closed section shows the total of
 its pages.
 

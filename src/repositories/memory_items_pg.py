@@ -1,0 +1,463 @@
+from __future__ import annotations
+
+import secrets
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Connection, Engine
+
+from src.models.improvement_proposals import ImprovementProposalEvidence
+from src.models.knowledge import MemoryDomain
+from src.models.memory_items import (
+    MemoryItem,
+    MemoryItemDismissal,
+    MemoryItemDomain,
+    MemoryItemRevision,
+    MemoryItemUsage,
+)
+from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, NOTE_THREAD_PREFIX
+
+ITEM_ACTIVE = "active"
+ITEM_RETIRED = "retired"
+VERIFICATION_VERIFIED = "verified"
+VERIFICATION_UNVERIFIED = "unverified"
+VERIFICATION_FAILING = "failing"
+_OPEN_PROPOSAL_STATUSES = "('drafted', 'evaluating', 'unverified', 'verified')"
+_DUE_FOR_RECHECK = sa.text(
+    "SELECT i.id, i.current_revision AS revision, r.audience, i.recheck_requested_at IS NOT NULL AS requested "
+    "FROM memory_items i JOIN memory_item_revisions r ON r.item_id = i.id AND r.revision = i.current_revision "
+    "WHERE i.status = 'active' "
+    "AND EXISTS (SELECT 1 FROM memory_checks c WHERE c.item_id = i.id AND c.status = 'active') "
+    "AND (i.recheck_requested_at IS NOT NULL OR (:interval > 0 AND "
+    "COALESCE(i.last_checked_at, i.updated_at) < CAST(:now AS timestamptz) - make_interval(days => :interval))) "
+    "ORDER BY (i.recheck_requested_at IS NULL), COALESCE(i.last_checked_at, i.updated_at), i.id LIMIT :limit"
+)
+_CHAT_CONVERSATIONS = sa.text(
+    "SELECT f.source, f.thread_id, f.task_succeeded, a.topic_id, "
+    "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
+    "AS attributed "
+    "FROM session_facets f "
+    "LEFT JOIN session_topic_assignments a ON a.run_id = :run_id AND a.source = f.source "
+    "AND a.thread_id = f.thread_id "
+    "WHERE f.source = 'chat' AND f.conversation_end >= :since AND f.conversation_end < :until"
+)
+_STALE_WHERE = (
+    "i.status = 'active' AND i.updated_at < :cutoff "
+    "AND NOT EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.item_id = i.id AND u.first_seen_at >= :cutoff) "
+    "AND NOT EXISTS (SELECT 1 FROM memory_check_evaluations e WHERE e.item_id = i.id AND e.trigger = 'recheck' "
+    "AND e.status = 'verified' AND e.finished_at >= :cutoff) "
+    "AND NOT EXISTS (SELECT 1 FROM improvement_proposals p WHERE p.target_kind = 'memory' AND p.target_id = i.id "
+    f"AND p.action = 'retire' AND (p.status IN {_OPEN_PROPOSAL_STATUSES} OR p.created_at >= :cutoff))"
+)
+_STALE_CANDIDATES = sa.text(
+    f"SELECT i.id, i.current_revision AS revision FROM memory_items i WHERE {_STALE_WHERE} "
+    "ORDER BY i.updated_at, i.id LIMIT :limit"
+)
+_STILL_STALE = sa.text(f"SELECT 1 FROM memory_items i WHERE i.id = :item_id AND {_STALE_WHERE}")
+
+
+def new_item_id() -> str:
+    return "mem_" + secrets.token_hex(8)
+
+
+def _revision_id() -> str:
+    return "mrev_" + secrets.token_hex(8)
+
+
+class MemoryItemsPgRepository:
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+        self._items = MemoryItem.__table__
+        self._revisions = MemoryItemRevision.__table__
+        self._domains = MemoryItemDomain.__table__
+        self._domain_rows = MemoryDomain.__table__
+        self._dismissals = MemoryItemDismissal.__table__
+
+    @contextmanager
+    def transaction(self) -> Iterator[Connection]:
+        with self._engine.begin() as conn:
+            yield conn
+
+    @contextmanager
+    def _conn(self, conn: Connection | None) -> Iterator[Connection]:
+        if conn is not None:
+            yield conn
+            return
+        with self._engine.begin() as own:
+            yield own
+
+    def _check_domains(self, conn: Connection, domain_ids: Sequence[str]) -> list[str]:
+        wanted = list(dict.fromkeys(domain_ids))
+        if not wanted:
+            return []
+        found = {
+            row[0]
+            for row in conn.execute(
+                sa.select(self._domain_rows.c.id).where(
+                    self._domain_rows.c.id.in_(wanted), self._domain_rows.c.deleted_at.is_(None)
+                )
+            )
+        }
+        missing = [d for d in wanted if d not in found]
+        if missing:
+            raise ValueError(f"unknown_domain:{','.join(missing)}")
+        return wanted
+
+    def _set_domains(self, conn: Connection, item_id: str, domain_ids: list[str]) -> None:
+        conn.execute(sa.delete(self._domains).where(self._domains.c.item_id == item_id))
+        for domain_id in domain_ids:
+            conn.execute(sa.insert(self._domains).values(item_id=item_id, domain_id=domain_id))
+
+    def _insert_revision(self, conn: Connection, item_id: str, revision: int, **fields: Any) -> None:
+        conn.execute(sa.insert(self._revisions).values(id=_revision_id(), item_id=item_id, revision=revision, **fields))
+
+    def create_item(
+        self,
+        *,
+        item_id: str,
+        title: str,
+        statement: str,
+        entities: Sequence[str] | None,
+        audience: str,
+        domain_ids: Sequence[str],
+        provenance: str,
+        proposal_id: str | None,
+        created_by: str | None,
+        legacy_required: bool = False,
+        conn: Connection | None = None,
+    ) -> dict:
+        with self._conn(conn) as c:
+            domains = self._check_domains(c, domain_ids)
+            c.execute(
+                sa.insert(self._items).values(
+                    id=item_id,
+                    status=ITEM_ACTIVE,
+                    current_revision=1,
+                    provenance=provenance,
+                    legacy_required=legacy_required,
+                )
+            )
+            self._insert_revision(
+                c,
+                item_id,
+                1,
+                title=title,
+                statement=statement,
+                entities=list(entities or []),
+                audience=audience,
+                domain_ids=domains,
+                proposal_id=proposal_id,
+                created_by=created_by,
+            )
+            self._set_domains(c, item_id, domains)
+            return self._get(c, item_id)
+
+    def add_revision(
+        self,
+        item_id: str,
+        *,
+        title: str,
+        statement: str,
+        entities: Sequence[str] | None,
+        audience: str,
+        domain_ids: Sequence[str],
+        proposal_id: str | None,
+        created_by: str | None,
+        conn: Connection | None = None,
+    ) -> dict:
+        with self._conn(conn) as c:
+            row = c.execute(
+                sa.select(self._items.c.current_revision, self._items.c.status)
+                .where(self._items.c.id == item_id)
+                .with_for_update()
+            ).first()
+            if row is None or row.status != ITEM_ACTIVE:
+                raise LookupError(item_id)
+            domains = self._check_domains(c, domain_ids)
+            revision = row.current_revision + 1
+            self._insert_revision(
+                c,
+                item_id,
+                revision,
+                title=title,
+                statement=statement,
+                entities=list(entities or []),
+                audience=audience,
+                domain_ids=domains,
+                proposal_id=proposal_id,
+                created_by=created_by,
+            )
+            c.execute(
+                sa.update(self._items)
+                .where(self._items.c.id == item_id)
+                .values(current_revision=revision, updated_at=sa.func.now())
+            )
+            self._set_domains(c, item_id, domains)
+            return self._get(c, item_id)
+
+    def retire(self, item_id: str, *, conn: Connection | None = None) -> bool:
+        with self._conn(conn) as c:
+            result = c.execute(
+                sa.update(self._items)
+                .where(self._items.c.id == item_id, self._items.c.status == ITEM_ACTIVE)
+                .values(status=ITEM_RETIRED, retired_at=sa.func.now(), updated_at=sa.func.now())
+            )
+            return bool(result.rowcount)
+
+    def lock_items(self, item_ids: Sequence[str], *, conn: Connection) -> dict[str, str]:
+        wanted = sorted(set(item_ids))
+        if not wanted:
+            return {}
+        rows = conn.execute(
+            sa.select(self._items.c.id, self._items.c.status)
+            .where(self._items.c.id.in_(wanted))
+            .order_by(self._items.c.id)
+            .with_for_update()
+        )
+        return {row.id: row.status for row in rows}
+
+    def domain_ids_for(self, item_ids: Sequence[str], *, conn: Connection) -> dict[str, list[str]]:
+        return self._domain_map(conn, list(dict.fromkeys(item_ids)))
+
+    def _select_current(self) -> sa.Select:
+        items, revisions = self._items, self._revisions
+        return sa.select(
+            items.c.id,
+            items.c.status,
+            items.c.provenance,
+            items.c.verification,
+            items.c.legacy_required,
+            items.c.current_revision.label("revision"),
+            items.c.created_at,
+            items.c.updated_at,
+            items.c.retired_at,
+            items.c.recheck_requested_at,
+            items.c.last_checked_at,
+            revisions.c.title,
+            revisions.c.statement,
+            revisions.c.entities,
+            revisions.c.audience,
+            revisions.c.proposal_id,
+        ).join(
+            revisions,
+            sa.and_(revisions.c.item_id == items.c.id, revisions.c.revision == items.c.current_revision),
+        )
+
+    def _domain_map(self, conn: Connection, item_ids: Sequence[str]) -> dict[str, list[str]]:
+        if not item_ids:
+            return {}
+        out: dict[str, list[str]] = {item_id: [] for item_id in item_ids}
+        for item_id, domain_id in conn.execute(
+            sa.select(self._domains.c.item_id, self._domains.c.domain_id)
+            .where(self._domains.c.item_id.in_(list(item_ids)))
+            .order_by(self._domains.c.domain_id)
+        ):
+            out[item_id].append(domain_id)
+        return out
+
+    def _rows(self, conn: Connection, stmt: sa.Select) -> list[dict]:
+        rows = [dict(r._mapping) for r in conn.execute(stmt)]
+        domains = self._domain_map(conn, [r["id"] for r in rows])
+        for row in rows:
+            row["domain_ids"] = domains.get(row["id"], [])
+            row["entities"] = list(row.get("entities") or [])
+        return rows
+
+    def _get(self, conn: Connection, item_id: str) -> dict | None:
+        rows = self._rows(conn, self._select_current().where(self._items.c.id == item_id))
+        return rows[0] if rows else None
+
+    def get(self, item_id: str, *, conn: Connection | None = None) -> dict | None:
+        if conn is not None:
+            return self._get(conn, item_id)
+        with self._engine.connect() as own:
+            return self._get(own, item_id)
+
+    def list_revisions(self, item_id: str, *, conn: Connection | None = None) -> list[dict]:
+        revisions = self._revisions
+        stmt = sa.select(revisions).where(revisions.c.item_id == item_id).order_by(revisions.c.revision)
+        if conn is not None:
+            return [{**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in conn.execute(stmt)]
+        with self._engine.connect() as own:
+            return [{**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in own.execute(stmt)]
+
+    def active_ids_from_proposals(self, proposal_ids: Sequence[str], *, conn: Connection) -> list[str]:
+        wanted = list(dict.fromkeys(proposal_ids))
+        if not wanted:
+            return []
+        items, revisions = self._items, self._revisions
+        stmt = (
+            sa.select(sa.distinct(items.c.id))
+            .join(revisions, revisions.c.item_id == items.c.id)
+            .where(revisions.c.proposal_id.in_(wanted), items.c.status == ITEM_ACTIVE)
+            .order_by(items.c.id)
+        )
+        return [row[0] for row in conn.execute(stmt)]
+
+    def list_items(
+        self, *, status: str | None = None, domain_id: str | None = None, limit: int | None = 50
+    ) -> list[dict]:
+        stmt = self._select_current().order_by(self._items.c.updated_at.desc(), self._items.c.id).limit(limit)
+        if status is not None:
+            stmt = stmt.where(self._items.c.status == status)
+        if domain_id is not None:
+            stmt = stmt.where(
+                self._items.c.id.in_(sa.select(self._domains.c.item_id).where(self._domains.c.domain_id == domain_id))
+            )
+        with self._engine.connect() as conn:
+            return self._rows(conn, stmt)
+
+    def existing_ids(self, item_ids: Sequence[str]) -> set[str]:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return set()
+        with self._engine.connect() as conn:
+            return {r[0] for r in conn.execute(sa.select(self._items.c.id).where(self._items.c.id.in_(wanted)))}
+
+    def count(self) -> int:
+        with self._engine.connect() as conn:
+            return int(conn.execute(sa.select(sa.func.count()).select_from(self._items)).scalar() or 0)
+
+    def list_active_for_delivery(self) -> list[dict]:
+        stmt = self._select_current().where(self._items.c.status == ITEM_ACTIVE).order_by(self._items.c.id)
+        with self._engine.connect() as conn:
+            return self._rows(conn, stmt)
+
+    def support_counts(self, item_ids: Sequence[str]) -> dict[str, int]:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return {}
+        revisions = self._revisions
+        evidence = ImprovementProposalEvidence.__table__
+        stmt = (
+            sa.select(revisions.c.item_id, sa.func.count(sa.distinct(evidence.c.user_id)))
+            .join(evidence, evidence.c.proposal_id == revisions.c.proposal_id)
+            .where(
+                revisions.c.item_id.in_(wanted),
+                evidence.c.user_id.is_not(None),
+                evidence.c.withdrawn_at.is_(None),
+            )
+            .group_by(revisions.c.item_id)
+        )
+        with self._engine.connect() as conn:
+            return {item_id: int(count) for item_id, count in conn.execute(stmt)}
+
+    def request_recheck(self, item_ids: Sequence[str]) -> int:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return 0
+        items = self._items
+        with self._engine.begin() as conn:
+            return conn.execute(
+                sa.update(items)
+                .where(items.c.id.in_(wanted), items.c.status == ITEM_ACTIVE)
+                .values(recheck_requested_at=sa.func.now())
+            ).rowcount
+
+    def due_for_recheck(self, *, interval_days: int, limit: int, now: datetime) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(_DUE_FOR_RECHECK, {"interval": int(interval_days), "now": now, "limit": limit})
+            return [dict(r._mapping) for r in rows]
+
+    def mark_checked(
+        self,
+        item_id: str,
+        *,
+        verification: str | None,
+        now: datetime,
+        requested_before: datetime | None = None,
+        revision: int | None = None,
+    ) -> bool:
+        requested = self._items.c.recheck_requested_at
+        cutoff = requested_before or now
+        values: dict[str, Any] = {
+            "last_checked_at": now,
+            "recheck_requested_at": sa.case((requested <= cutoff, sa.null()), else_=requested),
+        }
+        if verification is not None:
+            values["verification"] = verification
+        stmt = sa.update(self._items).where(self._items.c.id == item_id).values(**values)
+        if revision is not None:
+            stmt = stmt.where(self._items.c.current_revision == revision)
+        with self._engine.begin() as conn:
+            return bool(conn.execute(stmt).rowcount)
+
+    def set_verification(self, item_id: str, verification: str, *, conn: Connection) -> None:
+        conn.execute(sa.update(self._items).where(self._items.c.id == item_id).values(verification=verification))
+
+    def still_stale(self, item_id: str, *, stale_after_days: int, now: datetime, conn: Connection) -> bool:
+        cutoff = now - timedelta(days=stale_after_days)
+        return conn.execute(_STILL_STALE, {"item_id": item_id, "cutoff": cutoff}).first() is not None
+
+    def stale_candidates(self, *, stale_after_days: int, limit: int, now: datetime) -> list[dict]:
+        cutoff = now - timedelta(days=stale_after_days)
+        with self._engine.connect() as conn:
+            rows = conn.execute(_STALE_CANDIDATES, {"cutoff": cutoff, "limit": limit})
+            return [dict(r._mapping) for r in rows]
+
+    def delivered_count(self, *, since: datetime, until: datetime) -> int:
+        usage = MemoryItemUsage.__table__
+        stmt = sa.select(sa.func.count(sa.distinct(usage.c.item_id))).where(
+            usage.c.kind == "delivered", usage.c.first_seen_at >= since, usage.c.first_seen_at < until
+        )
+        with self._engine.connect() as conn:
+            return int(conn.execute(stmt).scalar() or 0)
+
+    def chat_conversations(self, *, since: datetime, until: datetime, run_id: str | None) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(_CHAT_CONVERSATIONS, {"since": since, "until": until, "run_id": run_id})
+            return [dict(r._mapping) for r in rows]
+
+    def conversation_counts(self, item_ids: Sequence[str]) -> dict[str, int]:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return {}
+        revisions = self._revisions
+        evidence = ImprovementProposalEvidence.__table__
+        conversations = sa.func.count(sa.distinct(sa.tuple_(evidence.c.source, evidence.c.thread_id)))
+        stmt = (
+            sa.select(revisions.c.item_id, conversations)
+            .join(evidence, evidence.c.proposal_id == revisions.c.proposal_id)
+            .where(
+                revisions.c.item_id.in_(wanted),
+                evidence.c.thread_id.is_not(None),
+                sa.or_(
+                    evidence.c.source.is_(None),
+                    evidence.c.source.not_in([ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE]),
+                ),
+                evidence.c.thread_id.not_like(f"{NOTE_THREAD_PREFIX}%"),
+                evidence.c.withdrawn_at.is_(None),
+            )
+            .group_by(revisions.c.item_id)
+        )
+        with self._engine.connect() as conn:
+            return {item_id: int(count) for item_id, count in conn.execute(stmt)}
+
+    def dismiss(self, user_id: str, item_id: str) -> bool:
+        stmt = pg_insert(self._dismissals).values(user_id=user_id, item_id=item_id).on_conflict_do_nothing()
+        with self._engine.begin() as conn:
+            return bool(conn.execute(stmt).rowcount)
+
+    def restore(self, user_id: str, item_id: str) -> bool:
+        dismissals = self._dismissals
+        stmt = sa.delete(dismissals).where(dismissals.c.user_id == user_id, dismissals.c.item_id == item_id)
+        with self._engine.begin() as conn:
+            return bool(conn.execute(stmt).rowcount)
+
+    def dismissed_ids_for(self, user_ids: Sequence[str]) -> frozenset[str]:
+        people = sorted({u for u in user_ids if u})
+        if not people:
+            return frozenset()
+        dismissals = self._dismissals
+        stmt = (
+            sa.select(dismissals.c.item_id)
+            .where(dismissals.c.user_id.in_(people))
+            .group_by(dismissals.c.item_id)
+            .having(sa.func.count(sa.distinct(dismissals.c.user_id)) == len(people))
+        )
+        with self._engine.connect() as conn:
+            return frozenset(row[0] for row in conn.execute(stmt))

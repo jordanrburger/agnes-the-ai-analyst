@@ -18,7 +18,7 @@
 #   - the user workspace — bind-mounted, not copied.
 #   - firewall rules — egress policy is the Docker network
 #     (`chat.docker_egress_mode`) plus the workspace PreToolUse hook.
-FROM python:3.13-slim
+FROM python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c
 
 # Marks the filesystem contract below. Bump when the contract changes so an
 # operator can tell a stale image from a current one:
@@ -134,7 +134,7 @@ RUN pip install --no-cache-dir \
     "PyJWT>=2.13.0" \
     "typer>=0.12.0" \
     "rich>=13.0.0" \
-    "filelock>=3.13,<5" \
+    "filelock>=3.13,<3.30" \
     "pyarrow>=12.0.0" \
     "pandas>=2.0.0" \
     "numpy>=1.24.0" \

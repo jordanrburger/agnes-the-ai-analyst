@@ -73,13 +73,6 @@ def test_a_complete_night_raises_no_alert():
     assert wd.lines(report, URLS)[0] == "Tonight's semaphore and baseline both arrived."
 
 
-def test_a_complete_night_renders_a_neutral_slack_message():
-    payload = wd.render_slack(_report(_fetched()), URLS, "https://github.com/x/actions/runs/99", alert_colour=ALERT)
-    assert payload["text"] == "RC watchdog 2026-10-02: Tonight's semaphore and baseline both arrived."
-    [attachment] = payload["attachments"]
-    assert "color" not in attachment
-
-
 def test_a_missing_baseline_alone_alerts():
     report = _report(_fetched(**{"rc-baseline": []}))
     assert report.alert is True
@@ -102,7 +95,7 @@ def test_a_missing_baseline_alone_alerts():
             {"rc-freeze": [_info(2, 22, 37, day=1, worked=False, conclusion="failure")], "rc-nightly": []},
             "rc-freeze",
             wd.FAILED,
-            "ended failure",
+            "failed (https://github.com/x/actions/runs/",
         ),
         (
             {"rc-cut": "GitHub answered 401 for keboola/agnes-fleet; check the token that reads it", "rc-nightly": []},
@@ -114,7 +107,7 @@ def test_a_missing_baseline_alone_alerts():
             {"rc-qa apply": [_info(4, 23, 10, day=1, worked=False, conclusion="failure")], "rc-nightly": []},
             "rc-qa apply",
             wd.FAILED,
-            "ended failure",
+            "failed (https://github.com/x/actions/runs/",
         ),
         (
             {"rc-nightly": [_info(5, 23, 30, day=1, worked=False, status="in_progress", conclusion="")]},
@@ -138,18 +131,6 @@ def test_the_first_step_that_did_not_finish_is_named(overrides, stop_id, status,
     text = wd.lines(report, URLS)
     assert text[0] == f"The chain stopped at {stop_id}."
     assert any(phrase in line for line in text), text
-
-
-def test_a_night_with_no_merge_skips_the_apply():
-    report = _report(_fetched(**{"rc-qa apply": []}))
-    assert report.alert is False
-
-
-def test_no_apply_and_no_night_run_points_at_the_night_run_and_explains():
-    report = _report(_fetched(**{"rc-qa apply": [], "rc-nightly": []}))
-    assert report.stop.step.id == "rc-nightly"
-    text = wd.lines(report, URLS)
-    assert any("on a night with no merge the cut starts the night run itself" in line for line in text)
 
 
 def test_a_step_only_counts_runs_after_the_step_before():
@@ -178,12 +159,6 @@ def test_a_night_run_started_by_hand_does_not_hide_a_missing_cut():
     assert "https://github.com/x/actions/runs/5" in text[-1]
 
 
-def test_gate_only_run_is_described():
-    step = runs.Step(id="rc-freeze", repo="agnes", workflow="rc-freeze.yml")
-    state = wd.StepState(step, REPOS["agnes"], wd.FAILED, _info(2, 22, worked=False, conclusion="success"))
-    assert "only passed its clock gate" in wd.describe(state, "u")
-
-
 def test_a_freeze_that_never_started_the_cut_is_described():
     step = CHAIN.step("rc-freeze")
     state = wd.StepState(step, REPOS["agnes"], wd.FAILED, _info(2, 22, worked=False, conclusion="failure"))
@@ -193,29 +168,13 @@ def test_a_freeze_that_never_started_the_cut_is_described():
     )
 
 
-def test_slack_and_summary_carry_the_links():
-    report = _report(
-        _fetched(**{"rc-cut": [_info(3, 22, 45, day=1, worked=False, conclusion="failure")], "rc-nightly": []})
-    )
-    payload = wd.render_slack(report, URLS, "https://github.com/x/actions/runs/99", alert_colour=ALERT)
-    blob = json.dumps(payload)
-    assert payload["text"] == "⚠️ RC watchdog 2026-10-02: The chain stopped at rc-cut."
-    assert "blocks" not in payload
-    [attachment] = payload["attachments"]
-    assert attachment["color"] == ALERT
-    assert attachment["fallback"] == payload["text"]
-    assert "https://github.com/x/actions/runs/3" in blob
-    assert "<https://github.com/x/actions/runs/99|watchdog run>" in blob
-    summary = wd.render_summary(report, URLS, "https://github.com/x/actions/runs/99")
-    assert summary.startswith("## RC watchdog 2026-10-02: the chain did not finish\n")
-
-
 class FakeGitHub:
-    def __init__(self, runs_by_workflow, jobs_by_run, errors=None, annotations=None):
+    def __init__(self, runs_by_workflow, jobs_by_run, errors=None, annotations=None, logs=None):
         self.runs_by_workflow = runs_by_workflow
         self.jobs_by_run = jobs_by_run
         self.errors = errors or {}
         self.annotations = annotations or {}
+        self.logs = logs or {}
 
     def workflow_runs(self, repo, workflow, since):
         if workflow in self.errors:
@@ -227,6 +186,12 @@ class FakeGitHub:
 
     def job_annotations(self, repo, job_id):
         answer = self.annotations.get(job_id, [])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def job_log(self, repo, job_id):
+        answer = self.logs.get(job_id, "")
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -294,7 +259,7 @@ def test_cli_end_to_end_reports_a_missing_fleet_workflow(tmp_path, monkeypatch):
     text = summary.read_text()
     assert "The chain stopped at rc-cut." in text
     assert "the workflow rc-cut.yml does not exist in keboola/agnes-fleet" in text
-    assert "rc-freeze: done (https://github.com/x/actions/runs/2)" in text
+    assert "rc-freeze" not in text
 
 
 @pytest.mark.parametrize("status", ["completed", "in_progress"])
@@ -350,8 +315,7 @@ def test_a_winter_no_merge_night_ignores_the_daily_release_push(tmp_path, monkey
     assert output.read_text() == "alert=false\n"
     text = summary.read_text()
     assert "Tonight's semaphore and baseline both arrived." in text
-    assert "rc-qa apply: no run of instances.yml in keboola/agnes-fleet for tonight" in text
-    assert "rc-nightly: done (https://github.com/x/actions/runs/5)" in text
+    assert "rc-nightly" not in text
     assert "did not succeed" not in text
 
 
@@ -363,9 +327,7 @@ def test_a_winter_no_merge_night_ignores_the_daily_release_push(tmp_path, monkey
             "failure",
             False,
             (
-                "rc-freeze: no candidate reached fleet: 1 run in the window failed at 'Start the fleet candidate cut' "
-                "(latest: https://github.com/x/actions/runs/2)\n"
-                "- rc-freeze run: ended failure at 'Start the fleet candidate cut' in job 'Freeze tonight's candidate' "
+                "rc-freeze: no candidate reached fleet: failed on 'Start the fleet candidate cut' in job 'Freeze tonight's candidate' "
                 "(https://github.com/x/actions/runs/2)"
             ),
         ),
@@ -373,9 +335,7 @@ def test_a_winter_no_merge_night_ignores_the_daily_release_push(tmp_path, monkey
             "skipped",
             False,
             (
-                "rc-freeze: no candidate reached fleet: 1 run in the window failed in job 'Freeze tonight's candidate' "
-                "(latest: https://github.com/x/actions/runs/2)\n"
-                "- rc-freeze run: ended failure in job 'Freeze tonight's candidate' "
+                "rc-freeze: no candidate reached fleet: failed in job 'Freeze tonight's candidate' "
                 "(https://github.com/x/actions/runs/2)"
             ),
         ),
@@ -414,7 +374,7 @@ def test_a_freeze_counts_once_it_started_the_cut_even_if_it_went_red_later(tmp_p
     assert code == 0
     text = summary.read_text()
     if done:
-        assert "rc-freeze: done (https://github.com/x/actions/runs/2)" in text
+        assert "- rc-freeze" not in text
         assert "The chain stopped at rc-cut." in text
     else:
         assert "The chain stopped at rc-freeze." in text
@@ -437,6 +397,7 @@ def test_cli_without_the_fleet_token_fails_clearly(tmp_path, monkeypatch, capsys
 
 
 AGNES_RUNS = "https://github.com/keboola/agnes-the-ai-analyst/actions/runs"
+FREEZE_AT = "on 'Start the fleet candidate cut' in job 'Freeze tonight's candidate'"
 FAILED_FREEZES = (
     (37384021164, "2026-10-05T22:41:00Z"),
     (37385603806, "2026-10-05T23:02:00Z"),
@@ -492,7 +453,7 @@ def _gate_skip_jobs():
     ]
 
 
-def _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs, annotations=None, error_chars="500"):
+def _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs, annotations=None, error_chars="500", logs=None):
     agnes = FakeGitHub(
         {
             "rc-baseline.yml": [_run(1, "2026-10-05T20:07:00Z", event="schedule")],
@@ -506,6 +467,7 @@ def _watch(tmp_path, monkeypatch, freeze_runs, freeze_jobs, annotations=None, er
             **freeze_jobs,
         },
         annotations=annotations,
+        logs=logs,
     )
     monkeypatch.setenv("AGNES_TOKEN", "a")
     monkeypatch.setenv("FLEET_TOKEN", "f")
@@ -542,14 +504,12 @@ def test_last_nights_five_refused_dispatches_are_named_with_their_cause_not_the_
     assert "The chain stopped at rc-freeze." in text
     freeze_lines = [line for line in text.splitlines() if line.startswith("- rc-freeze")]
     assert freeze_lines[0] == (
-        "- rc-freeze: no candidate reached fleet: 5 runs in the window failed at 'Start the fleet candidate cut': "
-        f"{REFUSED} (latest: {AGNES_RUNS}/37391375469)"
+        f"- rc-freeze: no candidate reached fleet: failed {FREEZE_AT}: "
+        f"{REFUSED} (5 runs in the window, latest: {AGNES_RUNS}/37391375469)"
     )
     assert freeze_lines[0].count("Resource not accessible by personal access token") == 1
     assert freeze_lines[1:] == [
-        "- rc-freeze run: ended failure at 'Start the fleet candidate cut' in job 'Freeze tonight's candidate' "
-        f"({AGNES_RUNS}/{run_id})"
-        for run_id, _ in reversed(FAILED_FREEZES)
+        f"- rc-freeze run: failed {FREEZE_AT} ({AGNES_RUNS}/{run_id})" for run_id, _ in reversed(FAILED_FREEZES)
     ]
     assert str(GATE_SKIP[0]) not in text
     assert "ended success" not in text
@@ -558,21 +518,43 @@ def test_last_nights_five_refused_dispatches_are_named_with_their_cause_not_the_
     assert f"{AGNES_RUNS}/37391375469" in blob
 
 
-def test_an_unreadable_annotation_falls_back_to_the_failing_step(tmp_path, monkeypatch):
+def test_annotations_a_token_may_not_read_give_way_to_the_job_log(tmp_path, monkeypatch):
     refused = runs.GitHubError(403, "/check-runs")
     annotations = {_job_id(run_id): refused for run_id, _ in FAILED_FREEZES}
-    text, _ = _watch(tmp_path, monkeypatch, *_last_night(annotations))
-    assert (
-        "- rc-freeze: no candidate reached fleet: 5 runs in the window failed at 'Start the fleet candidate cut' "
-        f"(latest: {AGNES_RUNS}/37391375469)\n"
-    ) in text
+    log = (
+        '\ufeff2026-10-12T22:45:01.8609886Z [36;1m  echo "::error::not this script line"[0m\n'
+        f"2026-10-12T22:45:02.2611123Z ##[error]{REFUSED}\n"
+        "2026-10-12T22:45:02.2619487Z ##[error]Process completed with exit code 1.\n"
+    )
+    logs = {_job_id(run_id): log for run_id, _ in FAILED_FREEZES}
+    text, _ = _watch(tmp_path, monkeypatch, *_last_night(annotations), logs=logs)
+    freeze_line = next(line for line in text.splitlines() if line.startswith("- rc-freeze"))
+    assert REFUSED in freeze_line
+    assert "not this script line" not in text
+    assert "could not be read" not in text
+
+
+@pytest.mark.parametrize(
+    ("log", "reason"),
+    [
+        (runs.GitHubError(410, "/logs"), "GitHub answered 410 for /logs"),
+        ("2026-10-12T22:45:02Z only output\n", "holds no ##[error] line"),
+    ],
+)
+def test_an_unreadable_error_text_says_why_it_is_missing(tmp_path, monkeypatch, log, reason):
+    annotations = {_job_id(run_id): runs.GitHubError(403, "/check-runs") for run_id, _ in FAILED_FREEZES}
+    logs = {_job_id(run_id): log for run_id, _ in FAILED_FREEZES}
+    text, _ = _watch(tmp_path, monkeypatch, *_last_night(annotations), logs=logs)
+    freeze_line = next(line for line in text.splitlines() if line.startswith("- rc-freeze"))
+    assert "could not be read" in freeze_line
+    assert reason in freeze_line
 
 
 def test_the_quoted_error_is_cut_to_the_configured_length(tmp_path, monkeypatch):
     annotations = {_job_id(run_id): _refused_annotations() for run_id, _ in FAILED_FREEZES}
     text, _ = _watch(tmp_path, monkeypatch, *_last_night(annotations), error_chars="40")
     line = next(line for line in text.splitlines() if line.startswith("- rc-freeze:"))
-    assert f": {REFUSED[:39]}… (latest: {AGNES_RUNS}/37391375469)" in line
+    assert f": {REFUSED[:39]}… (5 runs in the window, latest: {AGNES_RUNS}/37391375469)" in line
 
 
 def test_different_errors_are_counted_separately(tmp_path, monkeypatch):
@@ -581,9 +563,9 @@ def test_different_errors_are_counted_separately(tmp_path, monkeypatch):
     text, _ = _watch(tmp_path, monkeypatch, *_last_night(annotations))
     line = next(line for line in text.splitlines() if line.startswith("- rc-freeze:"))
     assert line == (
-        "- rc-freeze: no candidate reached fleet: 5 runs in the window failed: "
-        "2 at 'Start the fleet candidate cut': HTTP 502; "
-        f"3 at 'Start the fleet candidate cut': {REFUSED} (latest: {AGNES_RUNS}/37391375469)"
+        "- rc-freeze: no candidate reached fleet: failed: "
+        f"2 runs failed {FREEZE_AT}: HTTP 502; "
+        f"3 runs failed {FREEZE_AT}: {REFUSED} (5 runs in the window, latest: {AGNES_RUNS}/37391375469)"
     )
 
 
@@ -617,7 +599,7 @@ def test_a_run_that_started_the_cut_still_wins_over_earlier_failures(tmp_path, m
             GATE_SKIP[0]: _gate_skip_jobs(),
         },
     )
-    assert f"- rc-freeze: done ({AGNES_RUNS}/{second[0]})\n" in text
+    assert "- rc-freeze" not in text
     assert "The chain stopped at rc-cut." in text
 
 

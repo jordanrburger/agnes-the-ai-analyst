@@ -53,7 +53,7 @@ call replaces the whole audience list, it never adds to it.
 
 ``set-identity`` sets which identity the app's own server-side data calls run
 as (``owner`` — the creator, today's default — or ``viewer`` — the caller
-currently loading the app), and redeploys the app when it's already running.
+currently loading the app), and redeploys the app when it's already running. A draft inherits its parent app's data identity when it is created and follows later changes to it.
 Postgres-backed instances only (A3 PG-first ratchet) — a DuckDB-backed
 instance answers a typed 501, surfaced as a friendly message.
 
@@ -179,6 +179,9 @@ _ERROR_MESSAGES = {
         "This table has too many parquet parts even after compaction — try again shortly or ask an admin to compact it."
     ),
     "service_token_cannot_delete": "A data app's own service token cannot delete its tables — use an owner/Admin credential.",
+    "table_in_data_packages": (
+        "This table is a member of one or more data packages — remove it from them first (a package manager can)."
+    ),
     "invalid_viewer_assertion": "The viewer_assertion could not be verified.",
     # Data package declaration (issue #2554).
     "hosted_app_data_package_ids_via_deploy": (
@@ -1172,6 +1175,9 @@ def _table_fail(resp) -> None:
             typer.echo(f"  conflict: {c.get('name')} {c.get('existing_type')} -> {c.get('requested_type')}", err=True)
         for r in detail.get("removals", []):
             typer.echo(f"  removed column: {r}", err=True)
+    elif code == "table_in_data_packages":
+        for pkg in detail.get("packages", []):
+            typer.echo(f"  package: {pkg.get('name')} ({pkg.get('slug')})", err=True)
     elif code == "row_cast_failed":
         typer.echo(f"  row {detail.get('row_index')}, column {detail.get('column')}: {detail.get('message')}", err=True)
     elif code in ("too_many_columns", "too_many_rows"):

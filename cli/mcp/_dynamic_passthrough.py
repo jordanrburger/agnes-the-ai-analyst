@@ -24,11 +24,14 @@ import keyword
 import logging
 import re
 import sys
+from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, ToolAnnotations
 
 from cli.v2_client import V2ClientError, api_get_json, api_post_json
+from src.mcp_tool_shape import transport_schema_code
+from src.mcp_tooling import passthrough_tool_result
 
 logger = logging.getLogger(__name__)
 
@@ -61,24 +64,34 @@ def _make_rest_passthrough_callable(
     HTTP REST rather than a direct ``connectors.mcp.client.call_tool_async``
     — the CLI runs on the analyst's laptop and has no DuckDB access.
     """
-    props: Dict[str, Dict[str, Any]] = (input_schema or {}).get("properties") or {}
-    required = set((input_schema or {}).get("required") or [])
+    schema = input_schema or {}
+    props = schema.get("properties")
+    raw_required = schema.get("required")
+    if props is None:
+        props = {}
+    if raw_required is None:
+        raw_required = []
+    if not isinstance(props, dict):
+        raise TypeError("input_schema.properties must be an object")
+    if not isinstance(raw_required, list) or not all(isinstance(n, str) for n in raw_required):
+        raise TypeError("input_schema.required must be a list of strings")
+    required = set(raw_required)
     safe_props = [name for name in props if _safe_ident(name)]
     fallback_kwargs = len(safe_props) != len(props)
 
-    def _forward(args: Dict[str, Any]) -> str:
+    def _forward(args: Dict[str, Any]) -> CallToolResult:
         payload = {"arguments": {k: v for k, v in args.items() if v is not None}}
         resp = api_post_json(f"/api/mcp/passthrough/tools/{tool_id}/call", payload)
         if resp.get("is_error"):
             raise RuntimeError(f"upstream error: {str(resp.get('text', ''))[:300]}")
-        return resp.get("text", "")
+        return passthrough_tool_result(resp.get("text", ""), resp.get("data"))
 
     # Empty schema (no props) must fall through to the synthesized
     # parameterless ``def _passthrough():`` below — only genuine
     # non-identifier prop names take the **kwargs wrapper. (FastMCP renders
     # **kwargs as a required field, which breaks no-arg calls.)
     if fallback_kwargs:
-        def _wrap(**kwargs: Any) -> str:
+        def _wrap(**kwargs: Any) -> CallToolResult:
             return _forward(kwargs)
 
         _wrap.__name__ = tool_id.replace(".", "_")
@@ -114,6 +127,68 @@ def _make_rest_passthrough_callable(
     return fn
 
 
+@dataclass(frozen=True)
+class PassthroughRegistration:
+    registered: Dict[str, str] = field(default_factory=dict)
+    rejected: Dict[str, str] = field(default_factory=dict)
+
+
+def client_tool_name(tool: Dict[str, Any]) -> str:
+    return f"{tool.get('source_name', 'src')}.{tool['exposed_name']}"
+
+
+def register_passthrough_rows(mcp_instance, tools: List[Dict[str, Any]]) -> PassthroughRegistration:
+    registered: Dict[str, str] = {}
+    rejected: Dict[str, str] = {}
+    for tool in tools:
+        tool_id = tool.get("tool_id")
+        exposed_name = tool.get("exposed_name")
+        if not tool_id or not exposed_name:
+            continue
+        client_exposed = client_tool_name(tool)
+        if client_exposed in registered:
+            rejected[tool_id] = "name_collision"
+            continue
+        raw_schema = tool.get("input_schema")
+        schema_code = transport_schema_code(raw_schema)
+        if schema_code:
+            rejected[tool_id] = schema_code
+            print(f"[agnes mcp] skipped passthrough tool {client_exposed}: {schema_code}", file=sys.stderr)
+            continue
+        input_schema = raw_schema if isinstance(raw_schema, dict) else None
+        description = tool.get("description") or (
+            f"Passthrough to {tool.get('source_name', tool_id)}.{exposed_name}"
+        )
+        try:
+            fn = _make_rest_passthrough_callable(tool_id, input_schema)
+            mcp_instance.add_tool(
+                fn,
+                name=client_exposed,
+                description=description,
+                annotations=passthrough_annotations(tool.get("mutating", True)),
+            )
+            registered_tool = mcp_instance._tool_manager.get_tool(client_exposed)
+            if registered_tool is None:
+                raise RuntimeError("the tool is not in the registry after add_tool")
+        except Exception as exc:
+            logger.warning("could not register passthrough tool %s: %s", client_exposed, exc)
+            print(
+                f"[agnes mcp] skipped passthrough tool {client_exposed}: {exc}",
+                file=sys.stderr,
+            )
+            rejected[tool_id] = "registration_failed"
+            continue
+
+        if input_schema:
+            try:
+                registered_tool.parameters = input_schema
+            except Exception:
+                pass
+
+        registered[client_exposed] = tool_id
+    return PassthroughRegistration(registered=registered, rejected=rejected)
+
+
 def register_passthrough_tools(mcp_instance) -> List[str]:
     """Best-effort registration of passthrough tools on the stdio MCP server.
 
@@ -124,8 +199,6 @@ def register_passthrough_tools(mcp_instance) -> List[str]:
     try:
         tools = api_get_json("/api/mcp/passthrough/tools")
     except V2ClientError as exc:
-        # 404 = server doesn't have the passthrough router yet (pre-Phase 2
-        # image), 401/403 = no/invalid PAT — both fine, fall through.
         logger.info("passthrough list unavailable: %s", exc)
         print(f"[agnes mcp] passthrough tools unavailable: {exc}", file=sys.stderr)
         return []
@@ -137,48 +210,9 @@ def register_passthrough_tools(mcp_instance) -> List[str]:
     if not isinstance(tools, list):
         return []
 
-    registered: List[str] = []
-    for tool in tools:
-        tool_id = tool.get("tool_id")
-        exposed_name = tool.get("exposed_name")
-        if not tool_id or not exposed_name:
-            continue
-        input_schema = tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else None
-        description = tool.get("description") or (
-            f"Passthrough to {tool.get('source_name', tool_id)}.{exposed_name}"
-        )
-        fn = _make_rest_passthrough_callable(tool_id, input_schema)
-        # Namespace the exposed_name with source so two upstream servers
-        # exposing identically-named tools (e.g. both have "search") don't
-        # collide. mcp_http.py uses raw exposed_name; the cowork stdio
-        # surface is a fresh process so we can be stricter here.
-        client_exposed = f"{tool.get('source_name', 'src')}.{exposed_name}"
-        try:
-            mcp_instance.add_tool(
-                fn,
-                name=client_exposed,
-                description=description,
-                # Same readOnlyHint the server transports derive from the
-                # row's `mutating` flag (issue #2161) — a client that
-                # auto-approves reads needs it here too, and a server that
-                # predates the `mutating` field in this listing yields a
-                # tool that asks, never one that runs unasked.
-                annotations=passthrough_annotations(tool.get("mutating", True)),
-            )
-        except Exception as exc:
-            logger.warning("could not register passthrough tool %s: %s", client_exposed, exc)
-            continue
-
-        if input_schema:
-            registered_tool = mcp_instance._tool_manager.get_tool(client_exposed)
-            if registered_tool is not None:
-                try:
-                    registered_tool.parameters = input_schema
-                except Exception:
-                    pass
-
-        registered.append(client_exposed)
-
+    registered = list(
+        register_passthrough_rows(mcp_instance, [t for t in tools if isinstance(t, dict)]).registered
+    )
     if registered:
         print(
             f"[agnes mcp] registered {len(registered)} passthrough tools: "

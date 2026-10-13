@@ -438,6 +438,28 @@
     });
   }
 
+  function publishBarHeight(rail) {
+    if (!rail) return;
+    var narrow = window.matchMedia("(max-width: 1024px)");
+    var root = document.documentElement;
+    function publish() {
+      if (rail.classList.contains("is-nav-open")) return;
+      if (narrow.matches) {
+        var height = rail.getBoundingClientRect().height;
+        var top = parseFloat(getComputedStyle(rail).top) || 0;
+        root.style.setProperty("--rail-bar-h", height + "px");
+        root.style.setProperty("--rail-bar-bottom", top + height + "px");
+      } else {
+        root.style.removeProperty("--rail-bar-h");
+        root.style.removeProperty("--rail-bar-bottom");
+      }
+    }
+    publish();
+    if (typeof ResizeObserver === "function") new ResizeObserver(publish).observe(rail, { box: "border-box" });
+    if (narrow.addEventListener) narrow.addEventListener("change", publish);
+    else if (narrow.addListener) narrow.addListener(publish);
+  }
+
   function wirePhoneMenu(rail) {
     var toggle = document.getElementById("rail-collapse-toggle");
     if (!toggle || !rail) return;
@@ -447,7 +469,7 @@
       if (open) document.documentElement.style.setProperty("--rail-bar-h", rail.offsetHeight + "px");
       rail.classList.toggle("is-nav-open", open);
       toggle.setAttribute("aria-expanded", open ? "true" : "false");
-      toggle.setAttribute("aria-label", open ? "Close menu" : toggle.classList.contains("has-unread") ? "Menu — unread notifications" : "Menu");
+      toggle.setAttribute("aria-label", open ? "Close menu" : toggle.classList.contains("has-unread") ? "Menu — new notifications" : "Menu");
       if (!open) closeAll();
     }
     var onWidthChange = function (e) {
@@ -495,6 +517,7 @@
     document.addEventListener("keydown", startNewChat);
     var rail = document.querySelector("nav.rail");
     wirePhoneMenu(rail);
+    publishBarHeight(rail);
     if (rail) {
       syncCollapsedNames(rail);
       new MutationObserver(function () { syncCollapsedNames(rail); })
@@ -620,9 +643,99 @@
     });
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
+  var UNREAD_REFRESH_MS = 60000;
+
+  function cappedCount(n) {
+    return n < 100 ? String(n) : "99+";
+  }
+
+  function bellLabel(c) {
+    var parts = [];
+    if (c.needs_you > 0) {
+      parts.push(cappedCount(c.needs_you) + " need you");
+      if (c.needs_you_new > 0) parts.push(cappedCount(c.needs_you_new) + " new");
+    }
+    if (c.updates_unread > 0) parts.push(c.updates_unread + (c.updates_unread === 1 ? " unread update" : " unread updates"));
+    return parts.length ? "Inbox — " + parts.join(", ") : "Inbox";
+  }
+
+  function marker(row, doc, attr, className) {
+    var el = row.querySelector("[" + attr + '="notifications"]');
+    if (!el) {
+      el = doc.createElement("span");
+      el.setAttribute(attr, "notifications");
+      el.setAttribute("aria-hidden", "true");
+      var dot = attr === "data-rail-badge" ? row.querySelector('[data-rail-dot="notifications"]') : null;
+      row.insertBefore(el, dot);
+    }
+    el.className = className;
+    return el;
+  }
+
+  function syncUnreadBadge(counts, doc) {
+    var c = {
+      needs_you: counts.needs_you || 0,
+      needs_you_new: counts.needs_you_new || 0,
+      updates_unread: counts.updates_unread || 0,
+    };
+    var news = c.needs_you_new > 0 || c.updates_unread > 0;
+    var menu = doc.getElementById("rail-collapse-toggle");
+    if (menu) {
+      menu.classList.toggle("has-unread", news);
+      menu.classList.toggle("is-quiet", news && c.needs_you_new === 0);
+      if (menu.getAttribute("aria-expanded") !== "true") {
+        menu.setAttribute("aria-label", news ? "Menu — new notifications" : "Menu");
+      }
+    }
+    var row = doc.getElementById("nav-notifications");
+    if (!row) return;
+    row.setAttribute("aria-label", bellLabel(c));
+    if (c.needs_you > 0) {
+      var badgeClass = (c.needs_you_new > 0 ? "rail-i-attn" : "rail-i-attn is-quiet") + (c.needs_you > 99 ? " is-wide" : "");
+      var badge = marker(row, doc, "data-rail-badge", badgeClass);
+      badge.textContent = cappedCount(c.needs_you);
+    } else {
+      var oldBadge = row.querySelector('[data-rail-badge="notifications"]');
+      if (oldBadge) oldBadge.remove();
+    }
+    if (c.updates_unread > 0) {
+      marker(row, doc, "data-rail-dot", "rail-i-dot");
+    } else {
+      var oldDot = row.querySelector('[data-rail-dot="notifications"]');
+      if (oldDot) oldDot.remove();
+    }
+  }
+
+  function wireUnreadRefresh(win, doc) {
+    if (!doc.getElementById("nav-notifications")) return;
+    var inFlight = false;
+    function refresh() {
+      if (inFlight || doc.visibilityState === "hidden") return;
+      inFlight = true;
+      win.fetch("/api/notifications/unread-count", { credentials: "same-origin", headers: { Accept: "application/json" } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (body) {
+          if (body && typeof body.needs_you === "number") syncUnreadBadge(body, doc);
+        })
+        .catch(function () {})
+        .then(function () { inFlight = false; });
+    }
+    doc.addEventListener("visibilitychange", refresh);
+    win.addEventListener("focus", refresh);
+    win.addEventListener("pageshow", function (e) { if (e && e.persisted) refresh(); });
+    win.setInterval(refresh, UNREAD_REFRESH_MS);
+  }
+
+  window.AgnesRailUnread = { sync: syncUnreadBadge, wire: wireUnreadRefresh, label: bellLabel };
+
+  function start() {
     init();
+    wireUnreadRefresh(window, document);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start);
+  } else {
+    start();
   }
 })();

@@ -294,6 +294,43 @@ class TestGrants:
         assert r.json()["grants"] == {"added": 0, "updated": 1, "removed": 0}
         assert _grants()["create_issue"] == {sales: False}
 
+    def test_changing_the_groups_keeps_a_per_tool_write_opt_in(self, pg, upstream):
+        from src.repositories import tool_registry_repo
+
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        ops = _group("Ops")
+        c, token = pg["client"], pg["admin_token"]
+        c.put(_url(), json={"group_ids": [sales]}, headers=_h(token))
+        tool_registry_repo().add_grant(f"{SOURCE_ID}__create_issue", sales, allow_mutating=True)
+        r = c.put(_url(), json={"group_ids": [sales, ops]}, headers=_h(token))
+        assert r.json()["grants"]["updated"] == 0
+        assert _grants()["create_issue"] == {sales: True, ops: False}
+
+    def test_a_write_grant_on_a_tool_that_turned_read_only_is_closed(self, pg, upstream):
+        from src.repositories import tool_registry_repo
+
+        _seed_source(scope="shared")
+        sales = _group("Sales", "analyst1")
+        ops = _group("Ops")
+        c, token = pg["client"], pg["admin_token"]
+        c.put(_url(), json={"group_ids": [sales], "allow_writes": True}, headers=_h(token))
+        repo = tool_registry_repo()
+        tool = repo.get(f"{SOURCE_ID}__create_issue")
+        kept = (
+            "tool_id",
+            "source_id",
+            "original_name",
+            "exposed_name",
+            "mode",
+            "input_schema",
+            "description",
+            "enabled",
+        )
+        repo.upsert(**{k: tool[k] for k in kept}, mutating=False)
+        c.put(_url(), json={"group_ids": [sales, ops], "allow_writes": True}, headers=_h(token))
+        assert _grants()["create_issue"] == {sales: False, ops: False}
+
     def test_narrowing_the_groups_takes_their_tool_grants_away(self, pg, upstream):
         _seed_source(scope="shared")
         sales = _group("Sales", "analyst1")
@@ -477,6 +514,79 @@ class TestMemberVisibility:
         assert r.status_code == 200, r.text
         names = {t["exposed_name"] for t in r.json()}
         assert {"search_issues", "create_issue"} <= names
+
+
+class TestOAuthSharedByDefault:
+    def _post(self, c, **extra):
+        return c.post(
+            "/api/admin/mcp-sources",
+            json={
+                "name": "tracker_oauth",
+                "transport": "http",
+                "url": "https://mcp.example.com/mcp",
+                "auth_method": "oauth",
+                "scope": "per_user",
+                **extra,
+            },
+            headers=_h(self.admin),
+        )
+
+    def _create(self, c, **extra) -> str:
+        r = self._post(c, **extra)
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    def _join_everyone(self) -> str:
+        from src.repositories import user_group_members_repo, user_groups_repo
+
+        everyone = user_groups_repo().get_by_name("Everyone")["id"]
+        user_group_members_repo().add_member("analyst1", everyone, source="system", added_by="system")
+        return everyone
+
+    def test_a_member_sees_the_new_source_and_gets_its_read_tools(self, pg):
+        pytest.importorskip("mcp", reason="mcp SDK not installed")
+        c, self.admin, member = pg["client"], pg["admin_token"], _h(pg["analyst_token"])
+        everyone = self._join_everyone()
+        source_id = self._create(c)
+
+        r = c.get("/api/me/connections", headers=member)
+        assert r.status_code == 200, r.text
+        assert source_id in {s["id"] for s in r.json()["sources"]}
+
+        for name, mutating in (("search_issues", False), ("create_issue", True)):
+            r = c.post(
+                "/api/admin/mcp-tools",
+                json={
+                    "tool_id": f"{source_id}__{name}",
+                    "source_id": source_id,
+                    "original_name": name,
+                    "exposed_name": name,
+                    "mode": "passthrough",
+                    "mutating": mutating,
+                },
+                headers=_h(self.admin),
+            )
+            assert r.status_code == 201, r.text
+        assert _grants(source_id) == {"search_issues": {everyone: False}, "create_issue": {everyone: False}}
+        r = c.get("/api/mcp/passthrough/tools", headers=member)
+        assert r.status_code == 200, r.text
+        assert "search_issues" in {t["exposed_name"] for t in r.json()}
+
+    def test_groups_chosen_at_registration_replace_everyone(self, pg):
+        pytest.importorskip("mcp", reason="mcp SDK not installed")
+        from src.repositories import mcp_sources_repo
+
+        c, self.admin = pg["client"], pg["admin_token"]
+        self._join_everyone()
+        r = self._post(c, member_access_group_ids=["no-such-group"])
+        assert r.status_code == 404, r.text
+        assert mcp_sources_repo().get_by_name("tracker_oauth") is None
+
+        ops = _group("Ops")
+        source_id = self._create(c, member_access_group_ids=[ops])
+        assert _source_grant_groups(source_id) == {ops}
+        r = c.get("/api/me/connections", headers=_h(pg["analyst_token"]))
+        assert source_id not in {s["id"] for s in r.json()["sources"]}
 
 
 class TestOAuthConnect:

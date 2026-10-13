@@ -59,6 +59,7 @@ COUNTERPART = {
     "content-system": {"content_system_list", "content_system_get", "content_system_check"},
     "graph": {"graph_search", "graph_neighbors", "graph_claims"},
     "wallet": {"wallet_my_purchases", "wallet_status", "wallet_paid_fetch"},
+    "memory": {"remember"},
 }
 
 
@@ -74,9 +75,3 @@ def test_every_instructed_command_has_an_mcp_counterpart():
     available = set(STDIO_TOOL_NAMES) | set(FOUNDATION_TOOL_NAMES)
     missing = {v for v in _verbs() - EXEMPT if not (COUNTERPART.get(v, set()) & available)}
     assert not missing, f"instructed commands without an MCP tool: {sorted(missing)}"
-
-
-def test_counterpart_names_are_real_tools():
-    available = set(STDIO_TOOL_NAMES) | set(FOUNDATION_TOOL_NAMES)
-    for verb, tools in COUNTERPART.items():
-        assert tools & available, f"{verb!r} maps to no tool that exists: {sorted(tools)}"

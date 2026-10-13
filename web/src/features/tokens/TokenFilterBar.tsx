@@ -6,6 +6,7 @@ import {
   type ExclusiveFacetOptionTone,
 } from '../../patterns'
 import { computeStatus } from './status'
+import { FILTER_BAR } from './styles'
 import type { AdminToken, TokenSort, TokenStatusFilter } from './types'
 
 const SR_ONLY: CSSProperties = {
@@ -86,16 +87,17 @@ export function TokenFilterBar({
   const currentSortLabel = SORT_OPTIONS.find((o) => o.value === sortValue)?.label ?? ''
 
   return (
-    <div className="tok-filterbar">
+    <div className="tok-filterbar" style={FILTER_BAR}>
       <ExclusiveFacetFilter
         variant="cards"
+        compact
         facet={statusFacet}
         value={status}
         onChange={(next) => onStatusChange(next as TokenStatusFilter)}
       />
       <span style={SR_ONLY}>Sort tokens</span>
       <Select
-        className="tok-sort-select"
+        className="tok-sort-select tw:w-52 tw:shrink-0"
         aria-label={currentSortLabel ? `Sort tokens ${currentSortLabel}` : 'Sort tokens'}
         sizing="medium"
         items={SORT_OPTIONS}

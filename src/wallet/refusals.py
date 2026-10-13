@@ -48,6 +48,8 @@ class Refusal(StrEnum):
     invalid_sharing = "invalid_sharing"
     nothing_to_reprovision = "nothing_to_reprovision"
     access_tool_not_testable = "access_tool_not_testable"
+    run_cancelled = "run_cancelled"
+    authorization_ceiling_invalid = "authorization_ceiling_invalid"
 
 
 class WalletRefused(Exception):
@@ -55,3 +57,6 @@ class WalletRefused(Exception):
         super().__init__(f"{code.value}: {detail}" if detail else code.value)
         self.code = code
         self.detail = detail
+
+
+NO_BUDGET_DETAIL = "No budget for your runs. Create your own in Spending or ask the agent owner to share."

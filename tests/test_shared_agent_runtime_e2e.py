@@ -153,6 +153,9 @@ def shared_agent_env(e2e_env, mock_extract_factory, shared_app, monkeypatch):
     from tests.conftest import grant_table_via_package
 
     pkg_id = grant_table_via_package(conn, table_id, "admin1", group_name="c23-e2e-pkg")
+    UserGroupMembersRepository(conn).add_member(
+        "grantee1", groups.get_by_name("c23-e2e-pkg")["id"], source="admin", added_by="admin1"
+    )
 
     from src.repositories import agents_repo
 
@@ -221,8 +224,6 @@ class TestSharedAgentRuntimeSessionCreation:
             json={"surface": "web", "agent_slug": env["agent_id"]},
             headers=_auth(env["grantee_token"]),
         )
-        if resp.status_code in (403, 503):
-            pytest.skip(f"chat unavailable in this environment ({resp.status_code})")
         assert resp.status_code == 201, resp.text
         assert resp.json()["agent_id"] == env["agent_id"]
 
@@ -234,11 +235,12 @@ class TestSharedAgentRuntimeSessionCreation:
     def test_a_stranger_outside_the_shared_group_still_gets_404(self, shared_agent_env):
         """Control: sharing to ONE group must not open the agent to every
         authenticated user."""
-        from src.repositories.users import UserRepository
+        from src.db import SYSTEM_EVERYONE_GROUP
+        from src.repositories import user_group_members_repo, user_groups_repo, users_repo
 
-        conn = get_system_db()
-        UserRepository(conn).create(id="stranger1", email="stranger@test.com", name="Stranger")
-        conn.close()
+        users_repo().create(id="stranger1", email="stranger@test.com", name="Stranger")
+        everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+        user_group_members_repo().add_member("stranger1", everyone["id"], source="system_seed")
         stranger_token = create_access_token("stranger1", "stranger@test.com")
 
         env = shared_agent_env

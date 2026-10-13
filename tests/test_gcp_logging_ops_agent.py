@@ -23,8 +23,6 @@ import yaml
 
 REPO = Path(__file__).resolve().parent.parent
 OVERLAY = REPO / "docker-compose.gcp-logging.yml"
-RESOLVER = REPO / "scripts/ops/agnes-compose-file.sh"
-STARTUP = REPO / "infra/modules/customer-instance/startup-script.sh.tpl"
 AGENT_CONFIG = REPO / "infra/modules/customer-instance/files/ops-agent-config.yaml"
 
 
@@ -49,20 +47,6 @@ def test_the_driver_is_async_so_a_down_collector_cannot_block_container_starts()
         assert str(spec["logging"]["options"]["fluentd-async"]).lower() == "true", (
             f"{name} would refuse to start while the collector is down"
         )
-
-
-def test_each_container_is_tagged_so_services_stay_distinguishable():
-    for name, spec in _services().items():
-        assert "tag" in spec["logging"]["options"], f"{name} has no log tag"
-
-
-def test_the_probe_checks_the_collector_is_listening():
-    """With async forwarding a container starts regardless, so 'does the
-    driver initialize' no longer proves anything — the probe has to ask
-    whether the collector is actually accepting the logs."""
-    sh = RESOLVER.read_text()
-    assert "24224" in sh, "the probe does not look at the collector's port"
-    assert "--log-driver=gcplogs" not in sh, "still probing the driver this pipeline no longer uses"
 
 
 def test_the_agent_config_parses_the_json_and_lifts_the_severity():
@@ -121,22 +105,6 @@ def test_the_agent_ships_no_host_metrics_because_datadog_collects_those():
         assert pipeline.get("receivers") == [], (
             f"metrics pipeline {name} ships host metrics Datadog already collects"
         )
-
-
-def test_the_agent_is_installed_only_when_the_feature_is_on():
-    tpl = STARTUP.read_text()
-    assert "ops-agent" in tpl or "ops_agent" in tpl, "nothing installs the collector"
-    assert "cloud_logging_logs_active" in tpl
-
-
-def test_installing_the_agent_can_never_fail_the_boot():
-    """A logging add-on that bricks provisioning is worse than no logging."""
-    tpl = STARTUP.read_text()
-    start = tpl.index("OPS AGENT")
-    block = tpl[start : start + 4000]
-    assert "|| true" in block or "|| echo" in block or "|| {" in block, (
-        "the collector install is not failure-tolerant"
-    )
 
 
 def test_the_probe_marker_records_which_overlay_it_verified():

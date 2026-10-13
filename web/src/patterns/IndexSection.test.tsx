@@ -38,7 +38,7 @@ function Harness({
         placeholder: 'Search packages…',
         value: term,
         onChange: setTerm,
-        matches: (r, t) => r.name.toLowerCase().includes(t.toLowerCase()),
+        searchText: (r) => [r.name, r.shared],
       }}
       facets={{
         label: 'Filter data packages',
@@ -95,13 +95,52 @@ describe('IndexSection', () => {
     expect(screen.getByText('1 of 2 packages')).toBeTruthy()
   })
 
+  it('list-quick-filter: ignores case and accents and requires every word', () => {
+    const accented: Row[] = [
+      { id: '1', name: 'Sdílené tržby', shared: 'Shared' },
+      { id: '2', name: 'Soukromé tržby', shared: 'Not shared' },
+    ]
+    render(<Harness data={accented} />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'SDILENE trzby' } })
+    expect(screen.getByText('Sdílené tržby')).toBeTruthy()
+    expect(screen.queryByText('Soukromé tržby')).toBeNull()
+    expect(screen.getByText('1 of 2 packages')).toBeTruthy()
+  })
+
+  it('list-quick-filter: searches every field the row names, then shows all once cleared', () => {
+    render(<Harness />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'churn not' } })
+    expect(screen.queryByText('Revenue')).toBeNull()
+    expect(screen.getByText('Churn')).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
+    expect(screen.getByText('Revenue')).toBeTruthy()
+    expect(screen.getByText('2 packages')).toBeTruthy()
+  })
+
+  it('list-quick-filter: leaves a server-searched section to its query', () => {
+    render(
+      <IndexSection<Row>
+        title="Data Packages"
+        query={ok(rows)}
+        search={{ label: 'Search data packages', value: 'zzz', onChange: () => {}, server: true }}
+        body={{
+          columns: [{ id: 'name', header: 'Package', cell: (r) => r.name }],
+          rowKey: (r) => r.id,
+          messages: { loading: '', empty: '', nothingFound: 'Nothing', failed: '' },
+        }}
+      />,
+    )
+    expect(screen.getByText('Revenue')).toBeTruthy()
+    expect(screen.queryByText('Nothing')).toBeNull()
+  })
+
   it('shows nothing-found when facets leave no rows', () => {
     render(<Harness data={[rows[0]!]} />)
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
     expect(screen.getByText('No packages match these filters.')).toBeTruthy()
   })
 
-  it('keeps the head but swaps toolbar and table for the empty state', () => {
+  it('empty-collection-hides-controls: keeps the head but swaps toolbar and table for the empty state', () => {
     render(<Harness data={[]} />)
     expect(screen.getByRole('heading', { name: 'Data Packages' })).toBeTruthy()
     expect(screen.getByRole('link', { name: '+ New package' })).toBeTruthy()
@@ -136,5 +175,68 @@ describe('IndexSection', () => {
     expect(container.querySelector('table')!.className).toBe('data-table adp-table')
     expect(container.querySelector('colgroup > col.adp-col--pkg')).toBeTruthy()
     expect(container.querySelector('th.adp-cell--pkg')).toBeTruthy()
+  })
+})
+
+function ServerHarness() {
+  const [term, setTerm] = useState('')
+  const [onlyShared, setOnlyShared] = useState(false)
+  const served = rows.filter(
+    (r) =>
+      r.name.toLowerCase().includes(term.trim().toLowerCase()) &&
+      (!onlyShared || r.shared === 'Shared'),
+  )
+  return (
+    <IndexSection<Row>
+      title="People"
+      query={ok(served)}
+      search={{ label: 'Search people', value: term, onChange: setTerm, server: true }}
+      filter={{
+        control: (
+          <button type="button" onClick={() => setOnlyShared((v) => !v)}>
+            Shared only
+          </button>
+        ),
+        active: onlyShared,
+      }}
+      count={{ text: <b>{`${served.length} shown`}</b> }}
+      empty={<p>No people yet</p>}
+      body={{
+        columns: [{ id: 'name', header: 'Name', cell: (r) => r.name }],
+        rowKey: (r) => r.id,
+        messages: { loading: 'Loading…', empty: 'None', nothingFound: `No matches for "${term}"` },
+      }}
+    />
+  )
+}
+
+describe('IndexSection with server-side narrowing', () => {
+  it('renders the page-supplied count text and the filter control', () => {
+    render(<ServerHarness />)
+    expect(screen.getByText('2 shown')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Shared only' })).toBeTruthy()
+  })
+
+  it('empty-collection-hides-controls: keeps the toolbar and shows nothing-found when a server search returns no rows', () => {
+    render(<ServerHarness />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
+    expect(screen.getByRole('searchbox', { name: 'Search people' })).toBeTruthy()
+    expect(screen.getByText('No matches for "zzz"')).toBeTruthy()
+    expect(screen.queryByText('No people yet')).toBeNull()
+  })
+
+  it('does not filter rows the server already narrowed', () => {
+    render(<ServerHarness />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rev' } })
+    expect(screen.getByText('Revenue')).toBeTruthy()
+    expect(screen.getByText('1 shown')).toBeTruthy()
+  })
+
+  it('empty-collection-hides-controls: treats an active filter as a narrowing, not an empty list', () => {
+    render(<ServerHarness />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'churn' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Shared only' }))
+    expect(screen.getByRole('button', { name: 'Shared only' })).toBeTruthy()
+    expect(screen.queryByText('No people yet')).toBeNull()
   })
 })

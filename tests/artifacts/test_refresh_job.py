@@ -10,8 +10,6 @@ coordination lease + not-found/trashed skip.
 
 from __future__ import annotations
 
-import pytest
-
 from app.coordination.memory import MemoryCoordinationBackend
 from app.worker.kinds import _run_artifacts_refresh, register_all_kinds
 from app.worker.registry import JOB_KINDS, LIGHT_LANE
@@ -23,39 +21,6 @@ def test_artifacts_refresh_is_registered_on_the_light_lane():
     kind = JOB_KINDS["artifacts-refresh"]
     assert kind.lane is LIGHT_LANE
     assert kind.handler is _run_artifacts_refresh
-
-
-def test_missing_artifact_id_raises():
-    with pytest.raises(RuntimeError):
-        _run_artifacts_refresh({})
-
-
-def test_handler_skips_when_artifact_not_found(monkeypatch):
-    backend = MemoryCoordinationBackend()
-    monkeypatch.setattr("app.coordination.factory.coordination", lambda: backend)
-
-    class _EmptyRepo:
-        def get(self, artifact_id):
-            return None
-
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _EmptyRepo())
-
-    out = _run_artifacts_refresh({"artifact_id": "does-not-exist", "requested_by": "u1", "generation": 1})
-    assert out == {"skipped": "not_found"}
-
-
-def test_handler_skips_a_trashed_artifact(monkeypatch):
-    backend = MemoryCoordinationBackend()
-    monkeypatch.setattr("app.coordination.factory.coordination", lambda: backend)
-
-    class _TrashedRepo:
-        def get(self, artifact_id):
-            return {"id": artifact_id, "status": "trashed"}
-
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _TrashedRepo())
-
-    out = _run_artifacts_refresh({"artifact_id": "p1", "requested_by": "u1", "generation": 1})
-    assert out == {"skipped": "not_found"}
 
 
 def test_handler_skips_when_lease_already_held(monkeypatch):
@@ -91,7 +56,7 @@ def test_handler_runs_refresh_shared_and_releases_the_lease(monkeypatch):
         def __init__(self):
             self.calls = []
 
-        def refresh_shared(self, pub, *, actor_user_id, by_principal=False):
+        def refresh_shared(self, pub, *, actor_user_id, by_principal=False, only=None, auto=False):
             self.calls.append((pub["id"], actor_user_id, by_principal))
             return {"generation": 2, "refreshed": True}
 
@@ -106,6 +71,36 @@ def test_handler_runs_refresh_shared_and_releases_the_lease(monkeypatch):
     assert fake.calls[-1] == ("p1", "u1", True)
     # The lease was released — a second call can acquire it again.
     assert backend.lease_acquire("artifacts-refresh:p1", "someone-else", ttl_s=10) is True
+
+
+def test_handler_queues_a_successor_when_the_head_moved_under_the_run(monkeypatch):
+    backend = MemoryCoordinationBackend()
+    monkeypatch.setattr("app.coordination.factory.coordination", lambda: backend)
+
+    mode = {"value": "shared"}
+
+    class _Repo:
+        def get(self, artifact_id):
+            return {"id": "p1", "status": "draft", "data_mode": mode["value"]}
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo())
+    queued = []
+
+    class _FakeLiveData:
+        def refresh_shared(self, pub, **_kw):
+            return {"refreshed": False, "superseded": True, "head_moved_to": 4}
+
+        def enqueue_initial_run(self, artifact, actor, **kw):
+            if artifact.get("data_mode") != "shared":
+                return None
+            queued.append((artifact["id"], actor, kw))
+
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: _FakeLiveData())
+    _run_artifacts_refresh({"artifact_id": "p1", "requested_by": "u1", "requested_by_principal": True})
+    assert queued == [("p1", "u1", {"by_principal": True, "for_head": 4})]
+    mode["value"] = "viewer"
+    _run_artifacts_refresh({"artifact_id": "p1", "requested_by": "u1"})
+    assert len(queued) == 1
 
 
 def test_the_lease_covers_the_whole_sequential_query_budget(monkeypatch):

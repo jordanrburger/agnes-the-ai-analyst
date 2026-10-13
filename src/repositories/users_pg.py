@@ -39,18 +39,18 @@ class UsersPgRepository:
         return {r[0]: r[1] for r in rows}
 
     def get_info_by_ids(self, user_ids: List[str]) -> Dict[str, Dict[str, Any]]:
-        """Bulk map ``user_id → {'email', 'name'}`` for the given ids (PG sibling
+        """Bulk map ``user_id → {'email', 'name', 'active'}`` for the given ids (PG sibling
         of the DuckDB ``get_info_by_ids``). Missing rows are absent; empty input
         → ``{}``. Wider sibling of ``get_by_ids`` (id → email only)."""
         ids = list(user_ids)
         if not ids:
             return {}
-        stmt = sa.text("SELECT id, email, name FROM users WHERE id IN :ids").bindparams(
+        stmt = sa.text("SELECT id, email, name, active FROM users WHERE id IN :ids").bindparams(
             sa.bindparam("ids", expanding=True)
         )
         with self._engine.connect() as conn:
             rows = conn.execute(stmt, {"ids": ids}).all()
-        return {r[0]: {"email": r[1], "name": r[2]} for r in rows}
+        return {r[0]: {"email": r[1], "name": r[2], "active": r[3] is not False} for r in rows}
 
     def get_by_email(self, email: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -160,11 +160,14 @@ class UsersPgRepository:
         limit: int = 10,
         search: Optional[str] = None,
         group_id: Optional[str] = None,
+        active: Optional[bool] = None,
     ) -> List[Dict[str, Any]]:
         """The N most recently registered users (``created_at`` DESC),
-        optionally narrowed by ``search`` (email OR name, case-insensitive)
-        and/or ``group_id`` membership. Mirrors DuckDB
+        optionally narrowed by ``search`` (email OR name; case and accent
+        insensitive, every term must match, any order), ``group_id``
+        membership and ``active`` state, all before ``limit``. Mirrors DuckDB
         ``UserRepository.search_recent``."""
+        from src.repositories.users import filter_people
         from src.service_accounts import SYSTEM_IDENTITY_KIND
 
         # A service account belongs here — the picker is how an admin grants
@@ -172,25 +175,32 @@ class UsersPgRepository:
         # plumbing, and adding it to a group is only ever a mistake (#2256).
         clauses: List[str] = ["u.kind IS DISTINCT FROM :system_kind"]
         params: Dict[str, Any] = {"limit": limit, "system_kind": SYSTEM_IDENTITY_KIND}
-        if search:
-            clauses.append("(u.email ILIKE :search OR u.name ILIKE :search)")
-            params["search"] = f"%{search}%"
+        if active is not None:
+            clauses.append("COALESCE(u.active, TRUE) = :active")
+            params["active"] = active
         if group_id:
             clauses.append(
                 "EXISTS (SELECT 1 FROM user_group_members m WHERE m.user_id = u.id AND m.group_id = :group_id)"
             )
             params["group_id"] = group_id
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        order = "ORDER BY u.created_at DESC NULLS LAST, u.email"
         with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        f"SELECT u.* FROM users u{where} ORDER BY u.created_at DESC NULLS LAST, u.email LIMIT :limit"
+            if search:
+                narrow = conn.execute(sa.text(f"SELECT u.id, u.name, u.email FROM users u{where} {order}"), params)
+                ids = [row["id"] for row in filter_people([dict(r) for r in narrow.mappings()], search)[:limit]]
+                if not ids:
+                    return []
+                full = conn.execute(
+                    sa.text("SELECT u.* FROM users u WHERE u.id IN :ids").bindparams(
+                        sa.bindparam("ids", expanding=True)
                     ),
-                    params,
+                    {"ids": ids},
                 )
-                .mappings()
-                .all()
+                by_id = {r["id"]: dict(r) for r in full.mappings()}
+                return [by_id[i] for i in ids if i in by_id]
+            rows = (
+                conn.execute(sa.text(f"SELECT u.* FROM users u{where} {order} LIMIT :limit"), params).mappings().all()
             )
         return [dict(r) for r in rows]
 
@@ -352,6 +362,32 @@ class UsersPgRepository:
             ).fetchone()
         return row[0] if row else None
 
+    def consume_setup_token(
+        self, *, email: str, token: str, cutoff, password_hash: str, name: str | None = None
+    ) -> str | None:
+        name_clause = ", name = :name" if name else ""
+        params = {
+            "ph": password_hash,
+            "now": datetime.now(timezone.utc),
+            "email": email,
+            "token": token,
+            "cutoff": cutoff,
+        }
+        if name:
+            params["name"] = name
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                sa.text(
+                    "UPDATE users SET password_hash = :ph, setup_token = NULL, setup_token_created = NULL, "
+                    f"must_change_password = FALSE, updated_at = :now{name_clause} "
+                    "WHERE lower(email) = lower(:email) AND setup_token = :token "
+                    "AND setup_token_created IS NOT NULL AND setup_token_created >= :cutoff "
+                    "AND active = TRUE RETURNING id"
+                ),
+                params,
+            ).fetchone()
+        return row[0] if row else None
+
     def count_admins(self, active_only: bool = True) -> int:
         sql = """
             SELECT COUNT(DISTINCT u.id)
@@ -403,6 +439,19 @@ class UsersPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("DELETE FROM user_group_members WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )
+            conn.execute(
+                sa.text(
+                    "DELETE FROM voice_call_transcript_chunks WHERE call_id IN "
+                    "(SELECT id FROM voice_calls WHERE caller_user_id = :user_id)"
+                ),
+                {"user_id": user_id},
+            )
+            conn.execute(
+                sa.text(
+                    "UPDATE voice_calls SET caller_user_id = NULL, caller_number = NULL WHERE caller_user_id = :user_id"
+                ),
                 {"user_id": user_id},
             )
             conn.execute(

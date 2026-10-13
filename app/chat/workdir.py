@@ -47,14 +47,6 @@ UPLOADS_OBJECTS_DIRNAME = ".objects"
 UPLOAD_STORAGE_FLAT = "flat"
 UPLOAD_STORAGE_BY_ID = "by_id"
 
-#: Workspace entries ``prepare_session_dir`` symlinks into a session dir
-#: (``CLAUDE.local.md`` only when ``include_personal_override``). "scaffolds"
-#: carries the data-apps starter templates the agnes-data-apps-extras skill
-#: copies from (wave 3C) — without it the sandbox's /work has no scaffolds/
-#: and the skill's very first ``cp -R scaffolds/...`` step fails. Co-sessions
-#: deliberately get no workspace symlinks (see prepare_ephemeral_session_dir),
-#: so app scaffolding is a solo-session capability.
-#:
 #: ``uploads`` is what the user hands IN — a pasted screenshot, a CSV from the
 #: "+" menu. Without the link the endpoint's own hint ("available in your next
 #: chat sandbox session") was not true of any path the agent could name: the
@@ -101,6 +93,7 @@ _FEATURE_GATED_SKILLS = {
     "artifact-content-systems": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "artifact-publisher": ("artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     "agent-wallet": ("wallet", "enabled", "", False),
+    "dataapp-development": ("data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
 }
 
 
@@ -1194,6 +1187,39 @@ class WorkdirManager:
                 src = src_root / plug
                 if src.exists():
                     shutil.copytree(src, root / ".claude" / "skills" / plug, dirs_exist_ok=True)
+        return root
+
+    def existing_action_session_dir(self, chat_id: str) -> Path | None:
+        _contained_session_dir(self._data_dir / "action_sessions", chat_id)
+        base = self._data_dir / "action_sessions"
+        root = base / chat_id
+        if root.is_symlink() or not root.is_dir():
+            return None
+        real_base = base.resolve()
+        if root.resolve().parent != real_base:
+            return None
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            for name in dirnames + filenames:
+                entry = Path(dirpath) / name
+                if entry.is_symlink():
+                    return None
+                if entry.is_file() and entry.stat().st_nlink > 1:
+                    return None
+        return root
+
+    def prepare_action_session_dir(self, chat_id: str, claude_md: str) -> Path:
+        import shutil
+
+        _contained_session_dir(self._data_dir / "action_sessions", chat_id)
+        root = self._data_dir / "action_sessions" / chat_id
+        if root.exists() or root.is_symlink():
+            if root.is_symlink():
+                root.unlink()
+            else:
+                shutil.rmtree(root)
+        (root / ".claude").mkdir(parents=True)
+        (root / "work").mkdir()
+        (root / "CLAUDE.md").write_text(claude_md, encoding="utf-8")
         return root
 
     def purge_user(self, user_email: str) -> int:

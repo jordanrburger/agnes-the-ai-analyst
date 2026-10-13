@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../../../components/Toaster'
+import { toast } from '../../../../patterns/toast'
 import { IndexPage } from '../../../../patterns'
 import { storeSubmissionsApi } from '../../../../features/store-submissions/api'
 import { submissionColumns, type SortKey } from '../../../../features/store-submissions/columns'
@@ -12,7 +12,8 @@ import {
   type SubmissionsFilters,
 } from '../../../../features/store-submissions/types'
 
-const SUBTITLE = 'Plugin / skill / agent submissions awaiting review.'
+const SUBTITLE =
+  'Plugins, skills and agent templates awaiting review. Requests to share an agent are under Agents → Requests.'
 
 type SubmissionsSearch = Partial<SubmissionsFilters>
 
@@ -56,7 +57,6 @@ export const Route = createFileRoute('/admin/store/submissions/')({
 function StoreSubmissionsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => storeSubmissionsApi(api), [api])
-  const { toasts, toast } = useToasts()
   const navigate = Route.useNavigate()
   const filters: SubmissionsFilters = { ...DEFAULT_FILTERS, ...validateSearch(Route.useSearch()) }
 
@@ -67,7 +67,7 @@ function StoreSubmissionsRoute() {
 
   useEffect(() => {
     if (submissions.error) toast('Failed to load: ' + submissions.error.message, 'error')
-  }, [submissions.error, toast])
+  }, [submissions.error])
 
   const setFilters = (patch: Partial<SubmissionsFilters>, resetPage = true) => {
     void navigate({
@@ -95,7 +95,7 @@ function StoreSubmissionsRoute() {
   return (
     <IndexPage
       header={{
-        eyebrow: 'Agent Experience',
+        eyebrow: 'Agent experience',
         title: 'Submissions',
         subtitle: SUBTITLE,
         actions: (
@@ -145,8 +145,6 @@ function StoreSubmissionsRoute() {
           failed: submissions.error ? 'Failed to load: ' + submissions.error.message : undefined,
         },
       }}
-    >
-      <ToastStack toasts={toasts} />
-    </IndexPage>
+    ></IndexPage>
   )
 }

@@ -1,5 +1,6 @@
 """Tests for SyncOrchestrator."""
 
+import logging
 import os
 from pathlib import Path
 
@@ -1070,7 +1071,7 @@ class TestFilesystemFallbackMasterViews:
         bq_tables = result.get("bigquery", [])
         assert "deleted_table" not in bq_tables, f"orphan parquet must NOT resurrect as a master view; got {bq_tables}"
 
-    def test_filesystem_fallback_no_data_dir_is_safe(self, setup_env):
+    def test_filesystem_fallback_no_data_dir_is_safe(self, setup_env, caplog):
         """Sources without a `<extract_dir>/data/` directory (e.g. the
         BigQuery extractor in remote-only mode pre-#160) must not crash
         the fallback scan."""
@@ -1089,8 +1090,12 @@ class TestFilesystemFallbackMasterViews:
         conn.close()
 
         orch = SyncOrchestrator(analytics_db_path=setup_env["analytics_db"])
-        # Must not crash.
-        orch.rebuild()
+        with caplog.at_level(logging.ERROR, logger="src.orchestrator"):
+            result = orch.rebuild()
+
+        assert result.get("bigquery", []) == []
+        assert "bigquery" not in orch.last_rebuild_errors
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR and "bigquery" in r.getMessage()]
 
 
 class TestMigrateToBackend:
@@ -1178,3 +1183,104 @@ class TestMigrateToBackend:
             assert calls == ["ducklake", "legacy"]
         finally:
             ab.reset_analytics_backend_cache()
+
+
+@pytest.mark.parametrize("backend", ["legacy", "ducklake"])
+def test_sr_l12_remote_view_failure_is_reported_and_recovers(setup_env, backend):
+    from src.orchestrator import SyncOrchestrator
+    from src.repositories import sync_state_repo, table_registry_repo
+
+    source = "remote_fixture"
+    name = "remote_sales"
+    table_registry_repo().register(id="remote_id", name=name, source_type=source, query_mode="remote")
+    _create_mock_extract(setup_env["extracts_dir"], source, [{"name": name, "query_mode": "remote"}])
+    orch = SyncOrchestrator(analytics_db_path=setup_env["analytics_db"])
+    conn = duckdb.connect(":memory:")
+    try:
+        if backend == "ducklake":
+            conn.execute("ATTACH ':memory:' AS lake")
+            target = "lake.main.remote_sales"
+            orch._ingest_source_ducklake(conn, source, setup_env["extracts_dir"] / source / "extract.duckdb")
+        else:
+            target = "remote_sales"
+        conn.execute(f"CREATE TABLE {target} (id VARCHAR)")
+        if backend == "ducklake":
+            orch._sync_ducklake_remote_views(conn, setup_env["extracts_dir"], only_source=source, claimed_pairs=None)
+        else:
+            orch._attach_and_create_views(
+                conn, source, str(setup_env["extracts_dir"] / source / "extract.duckdb"), passthrough_views=set()
+            )
+        state = sync_state_repo().get_table_state("remote_id")
+        assert state["status"] == "error"
+        assert state["error"]
+        assert f"{source}.{name}" in orch.last_rebuild_errors
+
+        conn.execute(f"DROP TABLE {target}")
+        orch.last_rebuild_errors = {}
+        if backend == "ducklake":
+            orch._ingest_source_ducklake(conn, source, setup_env["extracts_dir"] / source / "extract.duckdb")
+            orch._sync_ducklake_remote_views(conn, setup_env["extracts_dir"], only_source=source, claimed_pairs=None)
+        else:
+            conn.execute(f"DETACH {source}")
+            orch._attach_and_create_views(
+                conn, source, str(setup_env["extracts_dir"] / source / "extract.duckdb"), passthrough_views=set()
+            )
+        assert orch.last_rebuild_errors == {}
+        assert sync_state_repo().get_table_state("remote_id")["status"] == "ok"
+        assert conn.execute(f"SELECT COUNT(*) FROM {target}").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_sr_l12_state_write_failure_does_not_skip_later_remote_views(setup_env):
+    from src.db import get_system_db
+    from src.orchestrator import SyncOrchestrator
+    from src.repositories import table_registry_repo
+
+    source = "remote_fixture"
+    for name in ("broken_orders", "healthy_customers"):
+        table_registry_repo().register(id=name, name=name, source_type=source, query_mode="remote")
+    _create_mock_extract(
+        setup_env["extracts_dir"],
+        source,
+        [{"name": "broken_orders", "query_mode": "remote"}, {"name": "healthy_customers", "query_mode": "remote"}],
+    )
+    state_conn = get_system_db()
+    schema = state_conn.execute("SELECT sql FROM duckdb_tables() WHERE table_name = 'sync_state'").fetchone()[0]
+    close_at = schema.rfind(")")
+    state_conn.execute("ALTER TABLE sync_state RENAME TO original_sync_state")
+    state_conn.execute(schema[:close_at] + ", CHECK (status <> 'error')" + schema[close_at:])
+    orch = SyncOrchestrator(analytics_db_path=setup_env["analytics_db"])
+    conn = duckdb.connect(":memory:")
+    try:
+        conn.execute("ATTACH ':memory:' AS lake")
+        conn.execute("CREATE TABLE lake.main.broken_orders (id VARCHAR)")
+        orch._sync_ducklake_remote_views(conn, setup_env["extracts_dir"], only_source=source, claimed_pairs=None)
+        assert f"{source}.broken_orders" in orch.last_rebuild_errors
+        assert conn.execute("SELECT COUNT(*) FROM lake.main.healthy_customers").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_sr_l12_pass_failure_marks_only_rebuilt_source(setup_env):
+    from src.orchestrator import SyncOrchestrator
+    from src.repositories import sync_state_repo, table_registry_repo
+
+    orch = SyncOrchestrator(analytics_db_path=setup_env["analytics_db"])
+    conn = duckdb.connect(":memory:")
+    try:
+        conn.execute("ATTACH ':memory:' AS lake")
+        for source, name in (("target_source", "orders"), ("other_source", "customers")):
+            table_registry_repo().register(id=name, name=name, source_type=source, query_mode="remote")
+            _create_mock_extract(setup_env["extracts_dir"], source, [{"name": name, "query_mode": "remote"}])
+            orch._ingest_source_ducklake(conn, source, setup_env["extracts_dir"] / source / "extract.duckdb")
+        invalid_directory = setup_env["data_dir"] / "not_a_directory"
+        invalid_directory.write_text("not a directory")
+        with pytest.raises(NotADirectoryError):
+            orch._sync_ducklake_remote_views(conn, invalid_directory, only_source="target_source", claimed_pairs=None)
+        assert sync_state_repo().get_table_state("orders")["status"] == "error"
+        assert sync_state_repo().get_table_state("customers")["status"] == "ok"
+        assert "target_source.orders" in orch.last_rebuild_errors
+        assert "other_source.customers" not in orch.last_rebuild_errors
+    finally:
+        conn.close()

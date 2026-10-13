@@ -14,23 +14,6 @@ opaque, short-lived ticket (``src/repositories/ticket.py``). These routes:
   the broker call (``request.app``) via ``httpx.ASGITransport``. This keeps
   every access-control check (RBAC, admin gates, resource grants) exactly as
   live as a direct call — the broker adds no privilege of its own.
-
-Ticket scope ("main" vs "mcp") must match the route: a ticket minted for one
-CLI cannot be replayed against the other's route. Admin-*mutation* paths
-(``/api/admin/*`` and any route gated by ``require_admin``) are hard-rejected —
-the broker only ever re-authenticates the interactive-parity flows (catalog
-reads, queries, MCP tool calls), never privileged admin writes, regardless of
-the resolved identity's own grants. Read-only (``GET``/``HEAD``) admin routes
-ARE replayed for ``main``-scoped tickets only (the CLI's leg — the MCP
-subprocess's narrower ticket keeps the full refusal), switchable via
-``chat.broker_admin_reads`` (default on): the
-replay runs under the ticket's resolved identity and the route's own
-``require_admin`` still decides live — a non-admin caller (or an
-``AgentPrincipal``, which ``require_admin`` hard-denies) gets the route's own
-403, and the broker never adds privilege. Every secret-shaped value on those
-GET surfaces is masked server-side (``GET /api/admin/server-config`` redacts
-via ``_public_view``), and the repo-wide "never mutate on GET" invariant is
-what makes the method the correct read/write boundary here.
 """
 
 from __future__ import annotations
@@ -92,6 +75,7 @@ from src.observability import otel as _otel
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import LlmCallRecord, build_record
 from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_export_response, scrub_logs, scrub_traces
+from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -121,13 +105,6 @@ _SSE_EDGE_BYTES = 64 * 1024
 
 router = APIRouter(prefix="/api/broker", tags=["broker"])
 
-# Admin mutations are never brokered — the broker replays only the
-# interactive-parity surface (catalog/query/MCP), never admin writes,
-# regardless of the resolved identity's own grants. The `/api/admin/` prefix
-# is only a fast-path; the authoritative gate is `_route_requires_admin`,
-# which catches every `Depends(require_admin)` route wherever it lives
-# (e.g. `/api/users/*`, `/auth/admin/tokens/*`) — a bare path-prefix check
-# missed those (Devin/agnes-review on #846, §11).
 _ADMIN_PATH_PREFIX = "/api/admin/"
 
 #: Read-only methods a brokered admin route may be replayed with. Safe as the
@@ -618,6 +595,11 @@ def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
         raise HTTPException(status_code=401, detail="ticket_scope_mismatch")
 
 
+_ACTION_MODE_PATH = re.compile(
+    r"^/api/mcp/passthrough/(?:tools|tools/[^/]+/call|sources/[^/]+)$",
+)
+
+
 def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> str:
     """Mint the JWT the replayed request runs under, for the ticket's session.
 
@@ -664,7 +646,7 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
             # deleted/missing agent must not silently regain the owner's
             # full authority via the plain-identity fall-through below.
             raise HTTPException(status_code=401, detail="ticket_agent_not_found")
-        if not agent_is_passthrough(agent):
+        if is_action_mode_session(session) or not agent_is_passthrough(agent):
             # Anything that is not an explicit all-'all' agent — including a
             # misconfigured/unknown mode value — takes the enforced
             # agent-session path; the resolver rebuilds the intersection
@@ -727,6 +709,18 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     # The gate decides on the SAME canonical path the dispatch will use
     # (``target.path`` is exactly ``request.url.path`` at replay time).
     match_path = target.path
+
+    session_row = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
+    if is_action_mode_session(session_row) and not (
+        row.get("scope") == "mcp" and method in ("GET", "POST") and _ACTION_MODE_PATH.match(match_path)
+    ):
+        log_safe(
+            action="broker_action_mode_path_rejected",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
 
     # Admin mutations are never brokered — refuse before touching identity,
     # regardless of whether the resolved identity is itself an admin. The
@@ -893,6 +887,8 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
     ``require_admin`` route closed to it.
     """
     _require_scope(row, "foundation_mcp")
+    if is_action_mode_session(await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))):
+        raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
     if not foundation_mcp_enabled():
         raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
     from app.api import kai as kai_host
@@ -1242,7 +1238,7 @@ def _completion_context(
     """
     return LlmCallContext(
         workload=turn.workload if turn else "chat",
-        purpose="completion",
+        purpose=turn.purpose if turn and turn.purpose else "completion",
         session_id=row.get("session_id"),
         turn_id=turn.turn_id if turn else None,
         user_id=caller_user_id or (turn.user_id if turn else None),

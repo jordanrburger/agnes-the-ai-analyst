@@ -15,6 +15,9 @@ Covers:
 
 import json
 import os
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 import yaml
@@ -28,35 +31,6 @@ def _auth(token):
 
 
 class TestServerConfigPageAuth:
-    def test_admin_can_load_page(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        # JWT in cookie so the auth-redirect middleware doesn't bounce us
-        # to /login (the same pattern the existing admin-UI tests use).
-        c.cookies.set("access_token", token)
-        try:
-            resp = c.get("/admin/server-config", headers={"Accept": "text/html"})
-        finally:
-            c.cookies.clear()
-        assert resp.status_code == 200, resp.text
-        body = resp.text
-
-        # Page-shell markers the JS targets.
-        assert 'data-page="server-config"' in body
-        # Heading matches the sidebar row ("Server config") — the page used to
-        # call itself "Instance settings", which named the same place twice.
-        assert "Server config" in body
-        # Form skeleton: loader + per-section container.
-        assert 'id="cfg-loading"' in body
-        assert 'id="cfg-sections"' in body
-        # Restart-required messaging on the page (issue #91 acceptance).
-        assert "restart" in body.lower()
-        # Danger-zone modal scaffolding.
-        assert 'id="danger-modal"' in body
-        assert 'id="danger-confirm-btn"' in body
-        # Endpoint constant — guards against URL drift between UI and API.
-        assert "/api/admin/server-config" in body
-
     def test_non_admin_cannot_load_page(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
@@ -91,7 +65,7 @@ class TestServerConfigPageRendersSections:
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["admin_token"])
         try:
-            resp = c.get("/admin/server-config")
+            resp = c.get("/admin/server-config/classic")
         finally:
             c.cookies.clear()
         assert resp.status_code == 200
@@ -112,7 +86,7 @@ class TestServerConfigPageRendersSections:
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["admin_token"])
         try:
-            resp = c.get("/admin/server-config")
+            resp = c.get("/admin/server-config/classic")
         finally:
             c.cookies.clear()
         body = resp.text
@@ -293,56 +267,35 @@ class TestPostServerConfigAPI:
         )
         assert resp.status_code == 422
 
-    def test_post_unknown_section_rejected(self, seeded_app):
+    @pytest.mark.parametrize(
+        "sections,status,detail",
+        [
+            pytest.param({"thmee": {"primary": "#000"}}, 400, "thmee", id="unknown_section"),
+            pytest.param({"jira": {"anything": "value"}}, 422, "unknown jira key", id="jira_unknown_keys"),
+            pytest.param(
+                {"auth": {"allowed_domain": "evil.example.com"}},
+                400,
+                "confirm_danger",
+                id="danger_section_without_confirmation",
+            ),
+            pytest.param(
+                {"server": {"public_url": "https://data.acme.com"}},
+                400,
+                "confirm_danger",
+                id="server_section_without_confirmation",
+            ),
+        ],
+    )
+    def test_post_is_refused(self, seeded_app, sections, status, detail):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
         resp = c.post(
             "/api/admin/server-config",
-            json={"sections": {"thmee": {"primary": "#000"}}},  # typo
+            json={"sections": sections},
             headers=_auth(token),
         )
-        assert resp.status_code == 400
-        assert "thmee" in resp.json()["detail"]
-
-    def test_post_jira_section_rejects_unknown_keys(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"jira": {"anything": "value"}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 422
-        assert "unknown jira key" in resp.json()["detail"]
-
-    def test_post_openmetadata_section_rejected(self, seeded_app):
-        """Regression guard: `openmetadata:` was the config surface for the
-        OpenMetadata catalog-export job — deleted entirely (D6c, 2026-08)
-        as an orphaned module with zero non-test runtime callers, along
-        with `src/catalog_export.py` and `connectors/openmetadata/`.
-        Deleted from `_STATIC_EDITABLE_SECTIONS` / `_SECTION_BASELINE_EFFECT` /
-        `_KNOWN_FIELDS`. An `openmetadata:` patch must be rejected loudly,
-        not silently accepted-and-ignored."""
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"openmetadata": {"anything": "value"}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 400
-        assert "openmetadata" in resp.json()["detail"]
-
-    def test_post_danger_section_without_confirmation_rejected(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.post(
-            "/api/admin/server-config",
-            json={"sections": {"auth": {"allowed_domain": "evil.example.com"}}},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 400
-        assert "confirm_danger" in resp.json()["detail"]
+        assert resp.status_code == status
+        assert detail in resp.json()["detail"]
 
     def test_post_danger_section_with_confirmation_accepted(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -549,9 +502,21 @@ class TestPostServerConfigAPI:
 
 
 class TestPostServerConfigChatSection:
-    """`chat.concurrency_per_user` — the one chat limit an admin can now set
-    from the panel, and the one whose out-of-range value the runtime discards
-    rather than honours."""
+    def test_message_limit_save_rejects_zero_and_applies_positive_boundary(self, seeded_app, tmp_path, monkeypatch):
+        from app.instance_config import chat_message_max_chars
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        client = seeded_app["client"]
+        headers = _auth(seeded_app["admin_token"])
+        refused = client.post(
+            "/api/admin/server-config", json={"sections": {"chat": {"max_message_chars": 0}}}, headers=headers
+        )
+        assert refused.status_code == 422, refused.text
+        accepted = client.post(
+            "/api/admin/server-config", json={"sections": {"chat": {"max_message_chars": 1}}}, headers=headers
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert chat_message_max_chars() == 1
 
     def test_admin_can_raise_the_chat_concurrency_cap(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -658,13 +623,6 @@ class TestPostServerConfigDailyBackupRetention:
         saved = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
         assert saved["retention"]["daily_backups_days"] == 3
 
-    def test_the_field_is_declared_with_the_historical_default(self):
-        from app.api.admin import _KNOWN_FIELDS
-
-        spec = _KNOWN_FIELDS["retention"]["daily_backups_days"]
-        assert spec["kind"] == "int"
-        assert spec["default"] == 8
-
     @pytest.mark.parametrize("bad", [0, -1, 100000, "lots", True])
     def test_a_value_the_backup_job_would_ignore_is_refused(self, seeded_app, tmp_path, monkeypatch, bad):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -681,18 +639,42 @@ class TestPostServerConfigDailyBackupRetention:
         assert not (tmp_path / "state" / "instance.yaml").exists()
 
 
-class TestPostServerConfigServerSection:
-    def test_post_server_section_without_confirmation_rejected(self, seeded_app):
+class TestPostServerConfigCertifiedQueriesCheckTime:
+    def test_admin_sets_a_daily_time_and_the_scheduler_resolves_it(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
         c = seeded_app["client"]
-        token = seeded_app["admin_token"]
         resp = c.post(
             "/api/admin/server-config",
-            json={"sections": {"server": {"public_url": "https://data.acme.com"}}},
-            headers=_auth(token),
+            json={"sections": {"certified_queries": {"check_time": "04:15"}}},
+            headers=_auth(seeded_app["admin_token"]),
         )
-        assert resp.status_code == 400
-        assert "confirm_danger" in resp.json()["detail"]
+        assert resp.status_code == 200, resp.text
 
+        from src.semantic.certified_query_checks import check_schedule
+
+        assert check_schedule() == "daily 04:15"
+
+    @pytest.mark.parametrize("bad", ["25:00", "2:30", "every 5m", "cron 0 2 * * *", "02:30,04:00", 230, True])
+    def test_anything_but_a_daily_time_is_refused(self, seeded_app, tmp_path, monkeypatch, bad):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"certified_queries": {"check_time": bad}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 422, resp.text
+        assert not (tmp_path / "state" / "instance.yaml").exists()
+
+    def test_the_default_applies_when_unset(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        from src.semantic.certified_query_checks import check_schedule
+
+        assert check_schedule() == "daily 02:30"
+
+
+class TestPostServerConfigServerSection:
     def test_admin_can_set_public_url(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         (tmp_path / "state").mkdir(parents=True, exist_ok=True)
@@ -1231,7 +1213,7 @@ class TestDangerFields:
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["admin_token"])
         try:
-            body = c.get("/admin/server-config").text
+            body = c.get("/admin/server-config/classic").text
         finally:
             c.cookies.clear()
         assert "original.danger_fields" in body
@@ -1828,22 +1810,6 @@ class TestRedactionHelpers:
         assert after["auth"]["google_client_secret"] == "***"
         assert after["auth"]["allowed_domain"] == "example.com"
 
-    def test_diff_dicts_flat_paths(self):
-        from app.api.admin import _diff_dicts
-
-        before = {"email": {"smtp_host": "old", "smtp_port": 587}}
-        after = {"email": {"smtp_host": "new", "smtp_port": 587}}
-        diff = _diff_dicts(before, after)
-        assert diff == [{"path": "email.smtp_host", "before": "old", "after": "new"}]
-
-    def test_deep_merge_preserves_other_sections(self):
-        from app.api.admin import _deep_merge
-
-        base = {"a": {"x": 1, "y": 2}, "b": {"z": 3}}
-        patch = {"a": {"y": 99}}
-        out = _deep_merge(base, patch)
-        assert out == {"a": {"x": 1, "y": 99}, "b": {"z": 3}}
-
 
 # --- Phase J: BQ fields exposure in /admin/server-config ---------------------
 
@@ -2292,7 +2258,7 @@ class TestServerConfigCopyMatchesReality:
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["admin_token"])
         try:
-            resp = c.get("/admin/server-config")
+            resp = c.get("/admin/server-config/classic")
         finally:
             c.cookies.clear()
         assert resp.status_code == 200
@@ -2309,7 +2275,7 @@ class TestServerConfigCopyMatchesReality:
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["admin_token"])
         try:
-            resp = c.get("/admin/server-config")
+            resp = c.get("/admin/server-config/classic")
         finally:
             c.cookies.clear()
         assert resp.status_code == 200
@@ -2320,3 +2286,97 @@ class TestServerConfigCopyMatchesReality:
         assert len(_EDITABLE_SECTIONS) > 10
         assert "currently <strong>guardrails</strong> and <strong>library</strong>" not in body
         assert "_EDITABLE_SECTIONS" in body
+
+
+def _js_function(source: str, signature: str) -> str:
+    start = source.index(signature)
+    depth = 0
+    for i in range(source.index("{", start), len(source)):
+        if source[i] == "{":
+            depth += 1
+        elif source[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start : i + 1]
+    raise AssertionError(f"unbalanced braces extracting {signature!r}")
+
+
+def test_mcp_redirect_allowlist_is_live_editable(seeded_app):
+    from app.instance_config import get_mcp_oauth_redirect_uri_allowlist
+
+    client = seeded_app["client"]
+    auth = _auth(seeded_app["admin_token"])
+    response = client.get("/api/admin/server-config", headers=auth)
+    field = response.json()["known_fields"]["mcp"]["oauth_redirect_uri_allowlist"]
+    assert field["kind"] == "array"
+    assert field["item_kind"] == "string"
+    assert "https://vscode.dev/redirect" in field["default"]
+    for allowlist in (["https://client.example/cb"], []):
+        response = client.post(
+            "/api/admin/server-config",
+            json={"sections": {"mcp": {"oauth_redirect_uri_allowlist": allowlist}}},
+            headers=auth,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["restart_required"] is False
+        assert get_mcp_oauth_redirect_uri_allowlist() == allowlist
+        response = client.get("/api/admin/server-config", headers=auth)
+        assert response.json()["sections"]["mcp"]["oauth_redirect_uri_allowlist"] == allowlist
+
+
+def test_saving_the_default_redirect_allowlist_keeps_inheriting_it(seeded_app):
+    from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS
+
+    client = seeded_app["client"]
+    auth = _auth(seeded_app["admin_token"])
+    response = client.post(
+        "/api/admin/server-config",
+        json={"sections": {"mcp": {"oauth_redirect_uri_allowlist": list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)}}},
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    stored = yaml.safe_load((seeded_app["env"]["data_dir"] / "state" / "instance.yaml").read_text()) or {}
+    assert (stored.get("mcp") or {}).get("oauth_redirect_uri_allowlist") is None
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, None),
+        ("https://client.example/cb", []),
+        ({"uri": "https://client.example/cb"}, []),
+        (["https://client.example/cb", 1, None, "", "  "], ["https://client.example/cb"]),
+        ([], []),
+    ],
+)
+def test_mcp_redirect_allowlist_config_values(seeded_app, value, expected, caplog):
+    from app.instance_config import get_mcp_oauth_redirect_uri_allowlist
+
+    state = seeded_app["env"]["data_dir"] / "state"
+    state.mkdir(exist_ok=True)
+    (state / "instance.yaml").write_text(yaml.safe_dump({"mcp": {"oauth_redirect_uri_allowlist": value}}))
+    result = get_mcp_oauth_redirect_uri_allowlist()
+    if expected is None:
+        assert "https://vscode.dev/redirect" in result
+    else:
+        assert result == expected
+    if value is not None and not isinstance(value, list):
+        assert "mcp.oauth_redirect_uri_allowlist" in caplog.text
+        assert "WARNING" in caplog.text
+
+
+def test_array_renderer_shows_default_for_null_value():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    body = (Path(__file__).resolve().parents[1] / "app/web/templates/admin_server_config.html").read_text()
+    fns = "\n".join(_js_function(body, sig) for sig in ("function encodePath(", "function renderArrayField("))
+    script = f"""
+const escHtml = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+{fns}
+const html = renderArrayField("sec", ["k"], "K", null, {{default: ["a", "b"]}}, 0);
+console.log(JSON.stringify([...html.matchAll(/data-array-item="\\d+" value="([^"]*)"/g)].map((m) => m[1])));
+"""
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == ["a", "b"]

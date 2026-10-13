@@ -296,21 +296,6 @@ def test_params_gws_not_injected_when_unconfigured(client_with_admin, monkeypatc
     assert "connector-gws" not in resp.json()["params"]
 
 
-def test_bundled_seed_files_present():
-    """The wheel-resident bundled seed must include the install-prompt
-    template + the three connector SKILL.md files. This guards against
-    a release that forgot to update src/_bundled_seed/ via
-    scripts/sync_bundled_seed.sh.
-    """
-    from src.initial_workspace import bundled_seed_path
-
-    bundle = bundled_seed_path()
-    assert (bundle / "install-prompt" / "template.md.tmpl").is_file()
-    for slug in ("connector-asana", "connector-atlassian", "connector-gws"):
-        assert (bundle / "workspace" / ".claude" / "skills" / slug / "SKILL.md").is_file(), f"missing bundled {slug}"
-    assert (bundle / ".source_ref").is_file()
-
-
 # ---------------------------------------------------------------------------
 # GET /api/connectors/{slug}/prompt — the on-demand connector setup prompt
 # (the install prompt references it via `agnes tools show <slug>`

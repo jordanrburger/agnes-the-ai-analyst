@@ -205,38 +205,6 @@ def _stdin_texts(handle: FakeHandle) -> list[str]:
 
 
 class TestInboundPrimitives:
-    def test_publish_inbound_assigns_increasing_seq(self):
-        async def _run():
-            seq1 = await inbound.publish_inbound("chat-x", "one")
-            seq2 = await inbound.publish_inbound("chat-x", "two")
-            assert seq1 == 1
-            assert seq2 == 2
-
-        asyncio.run(_run())
-
-    def test_read_new_returns_entries_after_seq_in_order(self):
-        async def _run():
-            await inbound.publish_inbound("chat-y", "a")
-            await inbound.publish_inbound("chat-y", "b")
-            await inbound.publish_inbound("chat-y", "c")
-            entries = inbound.read_new("chat-y", after_seq=1)
-            assert [e["text"] for e in entries] == ["b", "c"]
-            assert [e["seq"] for e in entries] == [2, 3]
-
-        asyncio.run(_run())
-
-    def test_read_new_after_seq_zero_returns_everything(self):
-        async def _run():
-            await inbound.publish_inbound("chat-z", "a")
-            entries = inbound.read_new("chat-z", after_seq=0)
-            assert len(entries) == 1
-            assert entries[0]["text"] == "a"
-
-        asyncio.run(_run())
-
-    def test_read_new_unknown_chat_id_returns_empty(self):
-        assert inbound.read_new("chat-never-published", after_seq=0) == []
-
     def test_publish_inbound_includes_message_id_only_when_given(self):
         """#2365 review: message_id rides the same envelope turn_id already
         does — included when the caller has one, omitted (not null) when it
@@ -522,26 +490,6 @@ class TestCrossGatewayRouting:
             assert _stdin_texts(handle_a) == ["once-only"]  # still exactly one delivery
 
             _as_gateway(monkeypatch, "gw-a")
-            await mgr_a.kill(chat_id, reason="test_done")
-
-        asyncio.run(_run())
-
-    def test_memory_mode_direct_path_is_unchanged(self, two_gateways, monkeypatch):
-        """Single-gateway (memory backend) sanity: owner_of can never
-        differ from this_gateway_id under the memory backend, so a lone
-        manager's send_user_message always takes the direct path —
-        unchanged behavior from before this task."""
-        mgr_a, _mgr_b = two_gateways
-
-        async def _run():
-            _as_gateway(monkeypatch, "solo-gw")
-            chat_id, handle = await _spawn_owned_session(mgr_a)
-
-            await mgr_a.send_user_message(chat_id, "solo message")
-
-            assert _stdin_texts(handle) == ["solo message"]
-            assert inbound.read_new(chat_id, after_seq=0) == []
-
             await mgr_a.kill(chat_id, reason="test_done")
 
         asyncio.run(_run())

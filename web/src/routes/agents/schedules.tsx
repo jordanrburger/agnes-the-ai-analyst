@@ -1,13 +1,13 @@
 import { createFileRoute, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, Note, SectionTabs, SidePanel, StateView } from '../../patterns'
 import { agentSchedulesApi } from '../../features/agent-schedules/api'
 import {
   scheduleRowActions,
   SCHEDULE_COLUMNS,
-  matchesFilter,
+  searchText,
 } from '../../features/agent-schedules/columns'
 import {
   applyAgentSelection,
@@ -57,7 +57,6 @@ function AgentSchedulesRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => agentSchedulesApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
 
   const [filter, setFilter] = useState('')
   const navigate = Route.useNavigate()
@@ -88,7 +87,7 @@ function AgentSchedulesRoute() {
 
   useEffect(() => {
     if (owner.error) toast('Failed to load schedules: ' + owner.error.message, 'error')
-  }, [owner.error, toast])
+  }, [owner.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
@@ -209,7 +208,6 @@ function AgentSchedulesRoute() {
               action={{
                 label: 'Reconnect',
                 href: lapsed.length === 1 ? lapsed[0].href : '/me/connections',
-                variant: 'primary',
               }}
             >
               {lapsed.length === 1
@@ -246,7 +244,7 @@ function AgentSchedulesRoute() {
         placeholder: 'Search by name, agent or prompt…',
         value: filter,
         onChange: setFilter,
-        matches: matchesFilter,
+        searchText,
       }}
       filter={
         all.length === 0 ? null : (
@@ -298,7 +296,7 @@ function AgentSchedulesRoute() {
         title={openRunsFor?.name ?? ''}
         subtitle={openRunsFor?.prompt ?? undefined}
       >
-        {runs.isPending ? <div>Loading…</div> : null}
+        {runs.isPending ? <StateView state="loading" message="Loading run history…" /> : null}
         {runs.isError ? <div>Failed to load run history.</div> : null}
         {runs.data && runs.data.older.length > 0 ? (
           <>
@@ -326,7 +324,6 @@ function AgentSchedulesRoute() {
         onCancel={closeConfirm}
         onConfirm={() => deleting && remove.mutate(deleting)}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

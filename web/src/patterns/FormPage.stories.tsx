@@ -11,12 +11,14 @@ import {
   SERVER_ERROR,
   type PackageSettings,
 } from './fixtures/archetypes'
-import { FormPage, type FormSection, type FormValues } from './FormPage'
+import { FormPage, type FormSection, type FormValues, type TestResult } from './FormPage'
 
 interface PackageSettingsPageProps {
   query: QueryLike<PackageSettings>
   onSaveGeneral: (values: FormValues) => Promise<unknown>
   onSaveSync: (values: FormValues) => Promise<unknown>
+  onSaveWarehouse: (values: FormValues) => Promise<unknown>
+  onTestWarehouse: (values: FormValues) => Promise<TestResult>
   onArchive: () => Promise<unknown>
 }
 
@@ -24,6 +26,8 @@ function PackageSettingsPage({
   query,
   onSaveGeneral,
   onSaveSync,
+  onSaveWarehouse,
+  onTestWarehouse,
   onArchive,
 }: PackageSettingsPageProps) {
   return (
@@ -42,7 +46,16 @@ function PackageSettingsPage({
           description: 'How the package appears in the catalog.',
           fields: [
             { kind: 'text', name: 'name', label: 'Name', required: true },
-            { kind: 'multiline', name: 'description', label: 'Description' },
+            {
+              kind: 'multiline',
+              name: 'description',
+              label: 'Description',
+              minRows: 4,
+              action: {
+                label: 'Use template',
+                run: () => Promise.resolve('Shared dashboards for the analytics team.'),
+              },
+            },
             {
               kind: 'text',
               name: 'contact',
@@ -82,6 +95,45 @@ function PackageSettingsPage({
           submitLabel: 'Save sync settings',
           onSubmit: onSaveSync,
         },
+        {
+          id: 'warehouse',
+          title: 'Warehouse connection',
+          description: 'Credentials the server uses to refresh this package.',
+          badges: <span>Token stored</span>,
+          intro: <p>Analysts never see these values.</p>,
+          fields: [
+            { kind: 'readonly', name: 'project', label: 'Project', value: 'analytics-prod' },
+            {
+              kind: 'select',
+              name: 'region',
+              label: 'Region',
+              options: [
+                { value: 'eu', label: 'Europe' },
+                { value: 'us', label: 'United States' },
+              ],
+            },
+            { kind: 'secret', name: 'token', label: 'Access token', state: 'set' },
+            {
+              kind: 'secret',
+              name: 'serviceAccount',
+              label: 'Service account JSON',
+              state: 'unset',
+              input: 'multiline',
+              placeholder: '{"type": "service_account", ...}',
+            },
+            {
+              kind: 'secret',
+              name: 'signingKey',
+              label: 'Signing key',
+              state: 'pinned',
+              pinned: 'Set on the server by the operator',
+            },
+          ],
+          values: { region: 'eu' },
+          submitLabel: 'Save connection',
+          test: { label: 'Test connection', run: onTestWarehouse },
+          onSubmit: onSaveWarehouse,
+        },
       ]}
       danger={(s) => [
         {
@@ -102,6 +154,87 @@ function PackageSettingsPage({
   )
 }
 
+const saveSource = fn((_values: FormValues) => Promise.resolve())
+
+function SourceSettingsPage() {
+  return (
+    <FormPage<PackageSettings>
+      query={loaded(PACKAGE_SETTINGS)}
+      header={() => ({ eyebrow: 'MCP source', title: 'Edit source' })}
+      sections={(): FormSection[] => [
+        {
+          id: 'source',
+          title: 'Source',
+          description: 'How Agnes reaches the server.',
+          fields: [
+            {
+              kind: 'text',
+              name: 'slug',
+              label: 'Slug',
+              required: true,
+              maxLength: 64,
+              pattern: {
+                regex: '^[a-z][a-z0-9-]{0,63}$',
+                message: 'Start with a letter; use lowercase letters, digits and dashes.',
+              },
+              help: (values) => `Tools appear as mcp__${String(values.slug ?? '')}__<tool>.`,
+            },
+            { kind: 'multiline', name: 'summary', label: 'Summary', maxLength: 280, minRows: 3 },
+            {
+              kind: 'select',
+              name: 'transport',
+              label: 'Transport',
+              options: [
+                { value: 'stdio', label: 'Local process (stdio)' },
+                { value: 'http', label: 'Streamable HTTP' },
+                { value: 'sse', label: 'Server-sent events' },
+              ],
+            },
+            {
+              kind: 'text',
+              name: 'command',
+              label: 'Command',
+              visibleWhen: (values) => values.transport === 'stdio',
+            },
+            {
+              kind: 'text',
+              name: 'args',
+              label: 'Arguments',
+              visibleWhen: (values) => values.transport === 'stdio',
+            },
+            {
+              kind: 'text',
+              name: 'url',
+              label: 'URL',
+              placeholder: 'https://mcp.example.com',
+              visibleWhen: (values) => values.transport === 'http' || values.transport === 'sse',
+            },
+            {
+              kind: 'file',
+              name: 'icon',
+              label: 'Icon',
+              accept: { 'image/png': ['.png'], 'image/svg+xml': ['.svg'] },
+              maxSize: 512 * 1024,
+              current: 'warehouse.png',
+            },
+          ],
+          values: {
+            slug: 'warehouse',
+            summary: 'Read-only access to the analytics warehouse.',
+            transport: 'stdio',
+            command: 'npx',
+            args: '-y @example/warehouse-mcp',
+            url: '',
+          },
+          onSubmit: saveSource,
+        },
+      ]}
+      loading={<StateView state="loading" message="Loading source…" />}
+      failed={<StateView state="failed" message="Could not load the source." />}
+    />
+  )
+}
+
 const meta = {
   title: 'Archetypes/FormPage',
   component: PackageSettingsPage,
@@ -110,6 +243,8 @@ const meta = {
     query: loaded(PACKAGE_SETTINGS),
     onSaveGeneral: fn(() => Promise.resolve()),
     onSaveSync: fn(() => Promise.resolve()),
+    onSaveWarehouse: fn(() => Promise.resolve()),
+    onTestWarehouse: fn(() => Promise.resolve({ ok: true, message: 'Connected in 412 ms' })),
     onArchive: fn(() => Promise.resolve()),
   },
 } satisfies Meta<typeof PackageSettingsPage>
@@ -168,5 +303,74 @@ export const DangerConfirmOpen: Story = {
     await userEvent.click(canvas.getByRole('button', { name: 'Archive' }))
     const dialog = await canvas.findByRole('dialog', { name: 'Archive Sales orders?' })
     await waitFor(() => expect(dialog).toHaveClass('is-open'))
+  },
+}
+
+export const SecretSaved: Story = {
+  play: async ({ canvasElement, args }) => {
+    const warehouse = within(
+      within(canvasElement).getByRole('form', { name: 'Warehouse connection' }),
+    )
+    const token = warehouse.getByLabelText(/^Access token/)
+    await userEvent.type(token, 'new-token')
+    await userEvent.click(warehouse.getByRole('button', { name: 'Save connection' }))
+    await waitFor(() =>
+      expect(args.onSaveWarehouse).toHaveBeenCalledWith({ region: 'eu', token: 'new-token' }),
+    )
+    await waitFor(() => expect(token).toHaveValue(''))
+  },
+}
+
+export const ConnectionTested: Story = {
+  play: async ({ canvasElement }) => {
+    const warehouse = within(
+      within(canvasElement).getByRole('form', { name: 'Warehouse connection' }),
+    )
+    await userEvent.click(warehouse.getByRole('button', { name: 'Test connection' }))
+    await expect(await warehouse.findByRole('status')).toHaveTextContent('Connected in 412 ms')
+  },
+}
+
+export const FieldBehaviours: Story = {
+  render: () => <SourceSettingsPage />,
+  play: async ({ canvasElement }) => {
+    const source = within(within(canvasElement).getByRole('form', { name: 'Source' }))
+    const slug = source.getByRole('textbox', { name: /^Slug/ })
+    await userEvent.type(slug, '-eu')
+    await expect(source.getByText('12 / 64')).toBeVisible()
+    await expect(source.getByText('Tools appear as mcp__warehouse-eu__<tool>.')).toBeVisible()
+    await userEvent.click(source.getByRole('combobox', { name: /Transport/ }))
+    await userEvent.click(
+      await within(canvasElement.ownerDocument.body).findByRole('option', {
+        name: 'Streamable HTTP',
+      }),
+    )
+    const afterSelect = userEvent.setup({ pointerEventsCheck: 0 })
+    const url = await source.findByLabelText(/^URL/)
+    await expect(source.queryByLabelText(/^Command/)).toBeNull()
+    await afterSelect.type(url, 'https://mcp.example.com')
+    await afterSelect.click(source.getByRole('button', { name: 'Save', hidden: true }))
+    await waitFor(() =>
+      expect(saveSource).toHaveBeenCalledWith({
+        slug: 'warehouse-eu',
+        summary: 'Read-only access to the analytics warehouse.',
+        transport: 'http',
+        url: 'https://mcp.example.com',
+      }),
+    )
+  },
+}
+
+export const FieldLimitExceeded: Story = {
+  render: () => <SourceSettingsPage />,
+  play: async ({ canvasElement }) => {
+    const source = within(within(canvasElement).getByRole('form', { name: 'Source' }))
+    const slug = source.getByRole('textbox', { name: /^Slug/ })
+    await userEvent.clear(slug)
+    await userEvent.type(slug, 'Warehouse')
+    await userEvent.tab()
+    await expect(
+      await source.findByText('Start with a letter; use lowercase letters, digits and dashes.'),
+    ).toBeVisible()
   },
 }

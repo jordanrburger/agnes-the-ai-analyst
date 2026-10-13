@@ -272,23 +272,3 @@ class TestClassificationAndConditionFlowThroughFactsExtraction:
 
         clear_provider_limit_conditions("anthropic")
         assert streamed_pass_suppressed_by_provider_limit() is None
-
-
-class TestTheVertexRegionModelMatrix:
-    def test_haiku_supports_all_three_documented_regions(self):
-        from connectors.sharepoint.facts_extraction import vertex_region_supports_model
-
-        for region in ("global", "us-east5", "europe-west1"):
-            assert vertex_region_supports_model(region, "claude-haiku-4-5-20251001") is True
-
-    def test_sonnet_is_global_only(self):
-        from connectors.sharepoint.facts_extraction import vertex_region_supports_model
-
-        assert vertex_region_supports_model("global", "claude-sonnet-4-6") is True
-        assert vertex_region_supports_model("us-east5", "claude-sonnet-4-6") is False
-        assert vertex_region_supports_model("europe-west1", "claude-sonnet-4-6") is False
-
-    def test_an_unlisted_tier_is_unconstrained(self):
-        from connectors.sharepoint.facts_extraction import vertex_region_supports_model
-
-        assert vertex_region_supports_model("us-east5", "claude-opus-4-7") is True

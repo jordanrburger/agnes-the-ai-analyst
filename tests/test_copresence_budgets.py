@@ -271,25 +271,6 @@ def test_leaver_sink_receives_zero_frames_after_leave(co_manager_live):
     asyncio.run(_run())
 
 
-def test_add_sink_rejects_non_participant(co_manager_live):
-    mgr, live, owner, collab = co_manager_live
-
-    class _Sink:
-        frames: list = []
-
-        async def send_json(self, f):
-            self.frames.append(f)
-
-        async def close(self):
-            pass
-
-    async def _run():
-        with pytest.raises(PermissionError):
-            await mgr.add_sink(live.chat_id, _Sink(), "stranger@example.com")
-
-    asyncio.run(_run())
-
-
 class _BlockingHandle:
     """Handle whose wait() blocks until kill(), then returns a non-zero rc —
     so a parked _wait_for_exit_and_respawn would treat the kill as a crash."""

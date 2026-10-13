@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect } from 'react'
-import { containmentSection } from '../../../features/wallet/purchase-detail/PurchaseContainment'
+import { usePurchaseControls } from '../../../features/wallet/purchase-detail/PurchaseContainment'
 import {
   purchaseDetailApi,
   purchaseDetailKeys,
@@ -9,6 +9,8 @@ import {
 } from '../../../features/wallet/purchase-detail/api'
 import {
   mainSections,
+  purchaseStatus,
+  purchaseSubtitle,
   purchaseTitle,
   summarySection,
 } from '../../../features/wallet/purchase-detail/sections'
@@ -29,6 +31,8 @@ function WalletPurchaseRoute() {
     queryFn: () => purchaseDetailApi(api).get(purchase_id),
   })
 
+  const controls = usePurchaseControls(query.data, canControl)
+
   useEffect(() => {
     if (query.data)
       document.title = `${purchaseTitle(query.data)} — Agent Wallet — ${bootstrap.instance.name}`
@@ -38,23 +42,21 @@ function WalletPurchaseRoute() {
     <DetailPage<PurchaseDetail>
       query={query}
       header={(purchase) => ({
-        ...shell.header,
-        eyebrow: 'Wallet Purchase',
+        eyebrow: 'Purchase',
         title: purchaseTitle(purchase),
+        subtitle: purchaseSubtitle(purchase),
+        status: purchaseStatus(purchase),
+        menu: controls.menu,
         back: { href: '/wallet/purchases', label: 'Purchases' },
       })}
       notes={() => shell.notice}
       sections={mainSections}
-      aside={(purchase) =>
-        canControl
-          ? [summarySection(purchase), containmentSection(purchase)]
-          : [summarySection(purchase)]
-      }
-      loading={<StateView state="loading" message="Loading purchase…" />}
+      aside={(purchase) => [summarySection(purchase)]}
+      loading="Loading purchase…"
       failed={<StateView state="failed" message="Failed to load this purchase." />}
       notFound={<StateView state="not_found" message="This purchase does not exist" />}
     >
-      {shell.toasts}
+      {controls.dialogs}
     </DetailPage>
   )
 }

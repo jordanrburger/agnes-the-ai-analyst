@@ -34,21 +34,214 @@ import logging
 import os
 from datetime import datetime
 from pathlib import Path
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 
 from app.auth.dependencies import _get_db, get_current_user
 from app.services import usage_stats
+from app.switches import switch_value
 from src.repositories import (
     audit_repo,
     session_processor_state_repo,
     users_repo,
 )
+from src.session_telemetry.stored import owned_stored_keys
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/me/stats", tags=["me"])
+
+
+class SelfSessionRow(BaseModel):
+    session_file: str
+    session_id: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+    active_seconds: float | None = None
+    wall_seconds: float | None = None
+    user_messages: int | None = None
+    tool_calls: int | None = None
+    tool_errors: int | None = None
+    mcp_calls: int | None = None
+    subagent_dispatches: int | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cache_read_tokens: int | None = None
+    cache_creation_tokens: int | None = None
+    tokens_total: int
+    primary_model: str | None = None
+    processed: bool
+    pipeline_status: Literal["pending", "processed", "extracted"]
+    items_extracted: int | None = None
+    download_url: str | None = None
+
+
+class SelfSessionsResponse(BaseModel):
+    total: int
+    offset: int
+    limit: int
+    rows: list[SelfSessionRow]
+
+
+class TokenDay(BaseModel):
+    day: str
+    input: int
+    output: int
+    cache_read: int
+    cache_creation: int
+    sessions: int
+    total: int
+
+
+class TokenModelRow(BaseModel):
+    model: str | None = None
+    input: int
+    output: int
+    cache_read: int
+    cache_creation: int
+    total: int
+    sessions: int | None = None
+    turns: int | None = None
+    grain: Literal["session", "turn"] | None = None
+    cost_usd: float | None = None
+    cost_label: str | None = None
+
+
+class TokenTopSession(BaseModel):
+    session_file: str
+    session_id: str | None = None
+    started_at: str | None = None
+    primary_model: str | None = None
+    input: int
+    output: int
+    cache_read: int
+    cache_creation: int
+    total: int
+    cost_usd: float | None = None
+
+
+class TokenTotals(BaseModel):
+    input: int
+    output: int
+    cache_read: int
+    cache_creation: int
+    total: int
+    sessions: int
+    cost_usd: float | None = None
+    cost_complete: bool | None = None
+
+
+class SelfTokensResponse(BaseModel):
+    days: int
+    daily: list[TokenDay]
+    by_model: list[TokenModelRow]
+    top_sessions: list[TokenTopSession]
+    totals: TokenTotals
+
+
+class AuditEventRow(BaseModel):
+    id: str | None = None
+    timestamp: str | None = None
+    action: str | None = None
+    resource: str | None = None
+    result: str | None = None
+    duration_ms: int | None = None
+    params: Any = None
+    client_kind: str | None = None
+
+
+class AuditCursor(BaseModel):
+    timestamp: str | None = None
+    id: str | None = None
+
+
+class SelfAuditResponse(BaseModel):
+    limit: int
+    rows: list[AuditEventRow]
+    next_cursor: AuditCursor | None = None
+
+
+class SelfSyncResponse(SelfAuditResponse):
+    last_pull_at: str | None = None
+
+
+class ActivityDay(BaseModel):
+    day: str
+    label: str
+    sessions: int
+    prompts: int
+
+
+class ActivityCount(BaseModel):
+    name: str
+    count: int
+
+
+class ActivityMilestone(BaseModel):
+    threshold: int
+    state: Literal["reached", "remaining", "too_far"]
+    remaining: int | None = None
+
+
+class ActivityPrompts(BaseModel):
+    total: int
+    prompted_sessions: int
+    per_session: float | None = None
+
+
+class ActivityStrip(BaseModel):
+    days: int
+    range_label: str
+    active_days: int
+    sessions: int
+    pending_sessions: int
+    daily: list[ActivityDay]
+    daily_available: bool
+    tools_explored: int
+    top_tools: list[ActivityCount]
+    top_resources: list[ActivityCount]
+    tools_per_session: float | None = None
+    distinct_resources: int
+    resources_sampled: bool
+    milestones: list[ActivityMilestone]
+    prompts: ActivityPrompts
+
+
+class LeaderboardRow(BaseModel):
+    rank: int
+    display_name: str
+    team_label: str
+    active_days: int
+    sessions: int
+    is_me: bool
+
+
+class LeaderboardTeam(BaseModel):
+    name: str
+    display_name: str
+    initials: str
+    members: int
+    active_members: int
+    avg_active_days: float
+    participation_pct: int
+
+
+class ActivityLeaderboard(BaseModel):
+    state: Literal["unavailable", "empty", "ready"]
+    rows: list[LeaderboardRow]
+    top_count: int | None = None
+    teams: list[LeaderboardTeam]
+
+
+class ActivitySummaryResponse(BaseModel):
+    days: int
+    period_days_choices: list[int]
+    last_session_upload_at: str | None = None
+    strip: ActivityStrip
+    leaderboard: ActivityLeaderboard | None = None
 
 
 def _uploaded_sessions_dir(user_id: str) -> Path:
@@ -96,7 +289,7 @@ def _on_or_after(value, since: datetime | None) -> bool:
     return value >= since
 
 
-@router.get("/sessions")
+@router.get("/sessions", response_model=SelfSessionsResponse)
 def list_self_sessions(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -192,20 +385,6 @@ def list_self_sessions(
             state_map = {}
     _enrich_pipeline_status(all_rows, user_id, state_map)
 
-    # --- Enrich with download URLs for uploaded JSONL ---
-    uploaded_dir = _uploaded_sessions_dir(user_id)
-    uploaded_names: set[str] = set()
-    if uploaded_dir.is_dir():
-        uploaded_names = {p.name for p in uploaded_dir.glob("*.jsonl")}
-    for row in all_rows:
-        # Basename — processed rows carry the pipeline's dir-prefixed
-        # session_file, which would never match the uploaded-file names.
-        fname = Path(row.get("session_file", "")).name
-        if fname in uploaded_names:
-            row["download_url"] = f"/profile/sessions/{fname}"
-        else:
-            row["download_url"] = None
-
     since = _since(days)
     if since is not None:
         all_rows = [r for r in all_rows if _on_or_after(r.get("started_at"), since)]
@@ -215,11 +394,68 @@ def list_self_sessions(
     )
     total = len(all_rows)
     page = all_rows[offset : offset + limit]
+    uploaded_dir = _uploaded_sessions_dir(user_id)
+    uploaded_names: set[str] = set()
+    if uploaded_dir.is_dir():
+        uploaded_names = {p.name for p in uploaded_dir.glob("*.jsonl") if ".." not in p.name}
+    stored_keys: set[str] = set()
+    if switch_value("telemetry_session_download"):
+        stored_keys = owned_stored_keys(
+            (
+                r.get("session_file", "")
+                for r in page
+                if Path(r.get("session_file", "")).name not in uploaded_names
+                and Path(r.get("session_file", "")).parent.name in ("telemetry", user_id)
+            ),
+            user_id,
+        )
+    for row in page:
+        fname = Path(row.get("session_file", "")).name
+        if fname in uploaded_names or row.get("session_file") in stored_keys:
+            row["download_url"] = f"/profile/sessions/{fname}"
+        else:
+            row["download_url"] = None
+
     return {
         "total": total,
         "offset": offset,
         "limit": limit,
         "rows": page,
+    }
+
+
+@router.get("/summary", response_model=ActivitySummaryResponse)
+def get_activity_summary(
+    days: str | None = Query(None, description="Period in days; one of 7, 30 or 90, anything else falls back to 30"),
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """The Activity center's header for the caller: the "Your activity" strip
+    (active days, sessions, daily rhythm, tools, data, milestones, prompts),
+    the switch-gated community leaderboard (``null`` when the switch is off),
+    and the time of the caller's last ``agnes push`` session upload. A
+    leaderboard that names other people is audited as
+    ``usage.leaderboard_view``."""
+    from app.services.activity_summary import (
+        PERIOD_DAYS_CHOICES,
+        build_activity_leaderboard,
+        build_activity_strip,
+        last_session_upload_at,
+        record_leaderboard_view,
+        resolve_period_days,
+    )
+
+    period_days = resolve_period_days(days)
+    user_id: str = user["id"]
+    strip = build_activity_strip(user_id, period_days, username=(user.get("email") or "").split("@")[0] or None)
+    leaderboard = build_activity_leaderboard(user_id, period_days)
+    record_leaderboard_view(user_id, period_days, leaderboard)
+    stamp = last_session_upload_at(user_id)
+    return {
+        "days": period_days,
+        "period_days_choices": list(PERIOD_DAYS_CHOICES),
+        "last_session_upload_at": stamp.isoformat() if hasattr(stamp, "isoformat") else stamp,
+        "strip": strip,
+        "leaderboard": leaderboard,
     }
 
 
@@ -259,7 +495,7 @@ def _enrich_pipeline_status(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/tokens")
+@router.get("/tokens", response_model=SelfTokensResponse)
 def get_tokens(
     days: int = Query(30, ge=1, le=365),
     user: dict = Depends(get_current_user),
@@ -298,7 +534,7 @@ def get_tokens(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/queries")
+@router.get("/queries", response_model=SelfAuditResponse)
 def list_self_queries(
     limit: int = Query(50, ge=1, le=200),
     cursor_ts: datetime | None = None,
@@ -331,7 +567,7 @@ def list_self_queries(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/sync")
+@router.get("/sync", response_model=SelfSyncResponse)
 def list_self_sync_activity(
     limit: int = Query(50, ge=1, le=200),
     cursor_ts: datetime | None = None,

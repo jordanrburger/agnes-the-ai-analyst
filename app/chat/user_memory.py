@@ -4,6 +4,7 @@ import logging
 from typing import Any
 
 from src.audit_helpers import log_safe
+from src.corporate_memory.explicit_capture import organization_capture_available
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +82,23 @@ def _agent(agent_id: str) -> dict[str, Any] | None:
     return agents_repo().get_by_id(agent_id)
 
 
+_ORGANIZATION_MESSAGE = (
+    "Proposed for everyone. The user sees it under your answer and chooses: suggest it for everyone, "
+    "which queues it for review, or save it for themselves. Nothing is saved or shared until they choose; "
+    "tell them it will be queued for review, never that it is saved or known to everyone."
+)
+
+_OUTCOME_MESSAGES = {
+    "active": (
+        "Saved. The note is active and applies from the user's next conversation; "
+        "no approval is needed and the user can remove it from their notes page."
+    ),
+    "pending": (
+        "Proposed. The user sees it under your answer and decides; nothing is saved until they approve it."
+    ),
+}
+
+
 def _write(**kwargs: Any) -> dict[str, Any]:
     from app.api.agent_memory import current_memory_config, write_memory
 
@@ -118,6 +136,8 @@ def _resolve_caller(authorization: str) -> tuple[dict[str, Any] | None, str | No
     if not chat_user_memory_available():
         return None, "memory_unavailable", {}
     claims = _token_claims(authorization)
+    if not claims:
+        return _local_caller(authorization)
     session_id, subject = claims.get("chat_session_id"), claims.get("sub")
     if not session_id or not subject or claims.get("typ") not in (None, "session"):
         return None, "not_a_chat_session", claims
@@ -135,10 +155,96 @@ def _resolve_caller(authorization: str) -> tuple[dict[str, Any] | None, str | No
     return {"user_id": str(subject), "session_id": str(session_id), "session": session, "agent": agent}, None, claims
 
 
+def _local_caller(authorization: str) -> tuple[dict[str, Any] | None, str | None, dict[str, Any]]:
+    from app.auth.jwt import verify_token
+    from app.auth.pat_resolver import resolve_token_to_user
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    token = (authorization or "").removeprefix("Bearer ").strip()
+    if not token:
+        return None, "not_a_chat_session", {}
+    try:
+        claims = verify_token(token) or {}
+        if claims.get("typ") != "pat":
+            return None, "not_a_chat_session", claims
+        user, _reason = resolve_token_to_user(None, token)
+    except Exception:
+        logger.exception("chat user memory: personal token could not be verified")
+        return None, "not_a_chat_session", {}
+    if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or str(user.get("id")) != str(claims.get("sub")):
+        return None, "not_a_chat_session", claims
+    if (user.get("credential_surface") or "all") not in ("all", "stack"):
+        return None, "not_a_chat_session", claims
+    from app.auth.dependencies import is_person_token_payload
+    from src.service_accounts import is_person
+
+    if not is_person(user) or not is_person_token_payload(claims):
+        return None, "not_a_chat_session", claims
+    user_id = str(user["id"])
+    if not _may_chat(user_id):
+        return None, "chat_not_granted", claims
+    caller = {
+        "user_id": user_id,
+        "session_id": None,
+        "session": None,
+        "agent": _default_agent_of(user_id),
+        "user": user,
+        "local": True,
+    }
+    return caller, None, claims
+
+
+_LOCAL_SAVED_MESSAGE = (
+    "Saved. The note is active and applies from the user's next conversation; they take it back with "
+    "`agnes memory notes remove {id}` or on their notes page."
+)
+
+_LOCAL_SUGGESTED_MESSAGE = (
+    "Suggested for everyone. It is queued for a reviewer and nothing uses it until they approve it; "
+    "tell the user it is queued for review, never that it is saved or known to everyone."
+)
+
+
+def _remember_from_local(
+    caller: dict[str, Any],
+    *,
+    content: str,
+    origin: str,
+    reason: str,
+    replaces: str,
+    scope: str,
+    client: str,
+    client_session_id: str,
+) -> dict[str, Any]:
+    from app.api.agent_memory import MemoryWriteRefused
+    from app.api.me_memory import write_personal_note
+
+    try:
+        written = write_personal_note(
+            user=caller["user"],
+            content=content,
+            scope=(scope or "").strip() or "personal",
+            origin=(origin or "").strip() or "stated",
+            reason=(reason or "").strip() or None,
+            replaces=(replaces or "").strip() or None,
+            client=(client or "").strip() or None,
+            client_session_id=(client_session_id or "").strip() or None,
+            surface="mcp",
+        )
+    except MemoryWriteRefused as exc:
+        return {"ok": False, "code": exc.code}
+    message = (
+        _LOCAL_SUGGESTED_MESSAGE if written["status"] == "suggested" else _LOCAL_SAVED_MESSAGE.format(id=written["id"])
+    )
+    return {"ok": True, **written, "can_suggest": organization_capture_available(), "message": message}
+
+
 def caller_may_remember(authorization: str) -> bool:
     try:
         caller, _code, _claims = _resolve_caller(authorization)
-        return caller is not None and memory_on_for(caller["session"], caller["agent"])
+        if caller is None:
+            return False
+        return caller["agent"] is None or memory_on_for(caller["session"], caller["agent"])
     except Exception:
         logger.exception("chat user memory: could not decide whether to list the tool; hiding it")
         return False
@@ -152,6 +258,8 @@ def remember_from_chat(
     reason: str = "",
     replaces: str = "",
     scope: str = "personal",
+    client: str = "",
+    client_session_id: str = "",
 ) -> dict[str, Any]:
     from app.api.agent_memory import MemoryWriteRefused
 
@@ -159,6 +267,17 @@ def remember_from_chat(
     if caller is None:
         _audit_refusal(str(code), claims)
         return {"ok": False, "code": code}
+    if caller.get("local"):
+        return _remember_from_local(
+            caller,
+            content=content,
+            origin=origin,
+            reason=reason,
+            replaces=replaces,
+            scope=scope,
+            client=client,
+            client_session_id=client_session_id,
+        )
     agent = caller["agent"]
     try:
         written = _write(
@@ -171,10 +290,19 @@ def remember_from_chat(
             reason=(reason or "").strip() or None,
             replaces=(replaces or "").strip() or None,
             scope=(scope or "").strip() or None,
+            confirm_line=True,
         )
     except MemoryWriteRefused as exc:
         return {"ok": False, "code": exc.code}
-    return {"ok": True, **written, "agent_id": agent["id"]}
+    message = _ORGANIZATION_MESSAGE if written.get("scope") == "organization" else _OUTCOME_MESSAGES[written["status"]]
+    return {
+        "ok": True,
+        **written,
+        "scope": written.get("scope") or "personal",
+        "can_suggest": organization_capture_available(),
+        "agent_id": agent["id"],
+        "message": message,
+    }
 
 
 def _default_agent_of(user_id: str) -> dict[str, Any] | None:

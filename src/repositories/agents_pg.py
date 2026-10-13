@@ -8,6 +8,7 @@ Mirrors ``src/repositories/agents.py`` (the DuckDB impl) on the
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import uuid4
@@ -208,7 +209,7 @@ class AgentsPgRepository:
 
         Used by the ``/admin/access`` AGENT grant projection (see
         ``app/resource_types.py``) so an admin can see and correct agent
-        grants that owners usually write through the Library's Share action.
+        grants.
         """
         sql = "SELECT * FROM agents WHERE deleted_at IS NULL ORDER BY name"
         params: Dict[str, Any] = {}
@@ -295,65 +296,76 @@ class AgentsPgRepository:
         on first touch instead of by a migration step.
         """
         with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text(
-                        "SELECT * FROM agents "
-                        "WHERE owner_user_id = :owner_user_id AND is_default AND deleted_at IS NULL"
-                    ),
-                    {"owner_user_id": owner_user_id},
-                )
-                .mappings()
-                .first()
+            live = self._live_default_on(conn, owner_user_id)
+        if live and live.get("status") == "ready":
+            return live
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                {"key": f"agents.default:{owner_user_id}"},
             )
-        if row:
-            existing = dict(row)
+            return self._seed_default_on(conn, owner_user_id)
+
+    def _live_default_on(self, conn: Any, owner_user_id: str) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text("SELECT * FROM agents WHERE owner_user_id = :owner AND is_default AND deleted_at IS NULL"),
+                {"owner": owner_user_id},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
+    def _seed_default_on(self, conn: Any, owner_user_id: str) -> dict[str, Any]:
+        existing = self._live_default_on(conn, owner_user_id)
+        if existing:
             if (existing.get("status") or "") != "ready":
-                with self._engine.begin() as conn:
-                    conn.execute(
-                        sa.text("UPDATE agents SET status = 'ready' WHERE id = :id"),
-                        {"id": existing["id"]},
-                    )
+                conn.execute(sa.text("UPDATE agents SET status = 'ready' WHERE id = :id"), {"id": existing["id"]})
                 existing["status"] = "ready"
             return existing
-
-        with self._engine.begin() as conn:
-            stale = conn.execute(
-                sa.text(
-                    "SELECT id FROM agents WHERE owner_user_id = :owner_user_id "
-                    "AND is_default AND deleted_at IS NOT NULL "
-                    "ORDER BY deleted_at DESC LIMIT 1"
-                ),
-                {"owner_user_id": owner_user_id},
-            ).first()
-            if stale:
-                conn.execute(
-                    sa.text(
-                        "UPDATE agents SET deleted_at = NULL, is_default = TRUE, "
-                        "status = 'ready', updated_at = :updated_at WHERE id = :id"
-                    ),
-                    {"updated_at": datetime.now(timezone.utc), "id": stale[0]},
-                )
+        stale = conn.execute(
+            sa.text(
+                "SELECT id FROM agents WHERE owner_user_id = :owner "
+                "AND is_default AND deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT 1"
+            ),
+            {"owner": owner_user_id},
+        ).first()
+        now = datetime.now(timezone.utc)
         if stale:
-            return self.get_by_id(stale[0])  # type: ignore[return-value]
-
-        agent_id = str(uuid4())
-        self.create(
-            id=agent_id,
-            owner_user_id=owner_user_id,
-            name="Default",
-            slug=self._free_default_slug(owner_user_id),
-            plugins_mode="all",
-            connections_mode="all",
-            tables_mode="all",
-            memory_mode="all",
-            memory_write_mode="propose",
-            is_default=True,
-            status="ready",
-        )
-        result = self.get_by_id(agent_id)
-        assert result is not None
-        return result
+            agent_id = stale[0]
+            conn.execute(
+                sa.text(
+                    "UPDATE agents SET deleted_at = NULL, is_default = TRUE, "
+                    "status = 'ready', updated_at = :now WHERE id = :id"
+                ),
+                {"now": now, "id": agent_id},
+            )
+        else:
+            agent_id = str(uuid4())
+            taken = {
+                r[0]
+                for r in conn.execute(
+                    sa.text("SELECT slug FROM agents WHERE owner_user_id = :owner AND slug LIKE 'default%'"),
+                    {"owner": owner_user_id},
+                ).all()
+            }
+            slug = next(
+                (c for c in ["default", *(f"default-{n}" for n in range(2, 1000))] if c not in taken),
+                f"default-{uuid4().hex[:8]}",
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agents (id, owner_user_id, name, slug, plugins_mode, connections_mode, "
+                    "tables_mode, memory_mode, memory_write_mode, is_default, role, tone, greeting, knowledge, "
+                    "plugins, surfaces, status, created_at, updated_at) VALUES (:id, :owner, 'Default', :slug, "
+                    "'all', 'all', 'all', 'all', 'propose', TRUE, '', 'concise', '', '[]', '[]', '{}', 'ready', "
+                    ":now, :now)"
+                ),
+                {"id": agent_id, "owner": owner_user_id, "slug": slug, "now": now},
+            )
+        row = conn.execute(sa.text("SELECT * FROM agents WHERE id = :id"), {"id": agent_id}).mappings().first()
+        return dict(row)
 
     def set_scope(
         self,
@@ -507,6 +519,43 @@ class AgentsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def scrub_scope_snapshot_caller(self, user_id: str) -> int:
+        if not user_id:
+            return 0
+        with self._engine.begin() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, effective_scope FROM agent_scope_snapshots WHERE strpos(effective_scope, :uid) > 0"
+                ),
+                {"uid": user_id},
+            ).all()
+            scrubbed = [(row[0], scope_without_caller(row[1], user_id)) for row in rows]
+            scrubbed = [(id_, scope) for id_, scope in scrubbed if scope is not None]
+            for id_, scope in scrubbed:
+                conn.execute(
+                    sa.text("UPDATE agent_scope_snapshots SET effective_scope = :scope WHERE id = :id"),
+                    {"scope": scope, "id": id_},
+                )
+        return len(scrubbed)
+
+    def scrub_scope_snapshot_sessions(self, session_ids: List[str]) -> int:
+        wanted = [s for s in dict.fromkeys(session_ids) if s]
+        if not wanted:
+            return 0
+        with self._engine.begin() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id, effective_scope FROM agent_scope_snapshots WHERE session_id = ANY(:ids)"),
+                {"ids": wanted},
+            ).all()
+            scrubbed = [(row[0], scope_without_caller(row[1])) for row in rows]
+            scrubbed = [(id_, scope) for id_, scope in scrubbed if scope is not None]
+            for id_, scope in scrubbed:
+                conn.execute(
+                    sa.text("UPDATE agent_scope_snapshots SET effective_scope = :scope WHERE id = :id"),
+                    {"scope": scope, "id": id_},
+                )
+        return len(scrubbed)
+
     def prune_scope_snapshots_older_than(self, days: int) -> int:
         """Mirrors ``AgentsRepository.prune_scope_snapshots_older_than``."""
         with self._engine.begin() as conn:
@@ -519,3 +568,17 @@ class AgentsPgRepository:
                 {"days": days},
             ).all()
         return len(rows)
+
+
+def scope_without_caller(effective_scope: str, user_id: Optional[str] = None) -> Optional[str]:
+    try:
+        scope = json.loads(effective_scope)
+    except ValueError:
+        return None
+    if not isinstance(scope, dict) or "caller_user_id" not in scope:
+        return None
+    if user_id is not None and scope["caller_user_id"] != user_id:
+        return None
+    del scope["caller_user_id"]
+    scope.pop("caller_authority", None)
+    return json.dumps(scope, sort_keys=True)

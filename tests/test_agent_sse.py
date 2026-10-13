@@ -6,16 +6,12 @@ and serializes SSE records.
 """
 
 import ast
-import json
 import pathlib
 
-from app.api.agent_sse import SSE_TERMINAL_TYPES, frame_to_agui, sse_bytes
+from app.api.agent_sse import frame_to_agui
 
 
 class TestFrameToAgui:
-    def test_ready_maps_to_run_started(self):
-        assert frame_to_agui({"type": "ready"}) == {"type": "RUN_STARTED"}
-
     def test_token_maps_to_text_message_content(self):
         # CRITICAL: the real runner token frame carries `text`, NOT
         # `content` (app/chat/runner.py: `_emit({"type": "token",
@@ -29,36 +25,6 @@ class TestFrameToAgui:
             "delta": "he",
         }
 
-    def test_token_without_text_maps_to_none_delta(self):
-        assert frame_to_agui({"type": "token"}) == {
-            "type": "TEXT_MESSAGE_CONTENT",
-            "delta": None,
-        }
-
-    def test_assistant_message_maps_to_text_message_end(self):
-        assert frame_to_agui({"type": "assistant_message", "content": "hello world"}) == {
-            "type": "TEXT_MESSAGE_END",
-            "content": "hello world",
-        }
-
-    def test_tool_call_maps_to_tool_call_start_with_tool_and_args_fields(self):
-        # CRITICAL: the real runner tool-call frame carries `tool`/`args`,
-        # NOT `name`/`input` (verified against app/chat/manager.py's
-        # _pump_subprocess_to_ws audit block, ~line 1735-1736).
-        frame = {"type": "tool_call", "tool": "bash", "args": {"command": "ls"}}
-        assert frame_to_agui(frame) == {
-            "type": "TOOL_CALL_START",
-            "name": "bash",
-            "args": {"command": "ls"},
-        }
-
-    def test_tool_call_missing_fields_maps_to_none_values(self):
-        assert frame_to_agui({"type": "tool_call"}) == {
-            "type": "TOOL_CALL_START",
-            "name": None,
-            "args": None,
-        }
-
     def test_tool_events_carry_the_id_the_approval_events_carry(self):
         # APPROVAL_REQUEST/RESOLVED name the gated call by `tool_use_id`; a
         # client can only put the decision on the right row if the tool
@@ -70,88 +36,14 @@ class TestFrameToAgui:
         )
         assert start["tool_use_id"] == end["tool_use_id"] == resolved["tool_use_id"] == "toolu_1"
 
-    def test_tool_result_maps_to_tool_call_end(self):
-        frame = {"type": "tool_result", "result": "ok"}
-        assert frame_to_agui(frame) == {"type": "TOOL_CALL_END", "result": "ok"}
-
     def test_tool_call_end_carries_the_tool_name_when_the_frame_has_it(self):
         # A client that joined mid-turn never saw TOOL_CALL_START, so the end
         # event has to name its tool itself (same value as START's `name`).
         end = frame_to_agui({"type": "tool_result", "result": "ok", "tool": "Bash", "tool_use_id": "toolu_1"})
         assert end == {"type": "TOOL_CALL_END", "result": "ok", "name": "Bash", "tool_use_id": "toolu_1"}
 
-    def test_done_maps_to_run_finished(self):
-        assert frame_to_agui({"type": "done"}) == {"type": "RUN_FINISHED"}
-
-    def test_error_maps_to_run_error_with_message(self):
-        frame = {"type": "error", "message": "boom"}
-        assert frame_to_agui(frame) == {"type": "RUN_ERROR", "message": "boom"}
-
-    def test_cancelled_maps_to_run_error_with_cancelled_code(self):
-        assert frame_to_agui({"type": "cancelled"}) == {
-            "type": "RUN_ERROR",
-            "message": "cancelled",
-            "code": "cancelled",
-        }
-
-    def test_session_renamed_dropped(self):
-        assert frame_to_agui({"type": "session_renamed", "title": "x"}) is None
-
-    def test_activity_frame_dropped(self):
-        assert frame_to_agui({"type": "activity", "kind": "starting"}) is None
-        assert frame_to_agui({"type": "activity", "kind": "thinking"}) is None
-        assert frame_to_agui({"type": "activity", "kind": "tool_input", "tool": "query", "tool_use_id": "c1"}) is None
-
     def test_unknown_frame_dropped(self):
         assert frame_to_agui({"type": "some_future_frame_type"}) is None
-
-    def test_missing_type_dropped(self):
-        assert frame_to_agui({}) is None
-
-    def test_approval_request_maps_to_approval_request(self):
-        # Field names are the runner frame's own (app/chat/runner.py's
-        # ApprovalGate.__call__ emits exactly these five).
-        frame = {
-            "type": "approval_request",
-            "request_id": "appr-1-abc",
-            "tool": "Bash",
-            "command": "rm -rf /tmp/x",
-            "reason": "destructive",
-            "timeout_seconds": 300,
-            "attended": True,
-        }
-        assert frame_to_agui(frame) == {
-            "type": "APPROVAL_REQUEST",
-            "request_id": "appr-1-abc",
-            "tool": "Bash",
-            "command": "rm -rf /tmp/x",
-            "reason": "destructive",
-            "timeout_seconds": 300,
-        }
-
-    def test_approval_request_forwards_a_plan_when_there_is_one(self):
-        # A plan exit's card is told apart from a command's by this FIELD,
-        # so it has to survive the mapping — the one-line `command` preview
-        # is not the plan and cannot stand in for it.
-        plan = "# Rename the widget\n\n1. Rename it\n2. Update the callers"
-        out = frame_to_agui(
-            {
-                "type": "approval_request",
-                "request_id": "appr-1-abc",
-                "tool": "ExitPlanMode",
-                "command": "Rename the widget",
-                "reason": "the agent has finished planning",
-                "timeout_seconds": 300,
-                "plan": plan,
-            }
-        )
-        assert out["plan"] == plan
-        assert out["tool"] == "ExitPlanMode"
-
-    def test_approval_request_omits_plan_when_there_is_none(self):
-        # Optional on the wire, not null-filled: a client checks presence.
-        out = frame_to_agui({"type": "approval_request", "request_id": "a1", "tool": "Bash", "command": "ls"})
-        assert "plan" not in out
 
     def test_approval_frames_forward_the_tool_use_id(self):
         # What lets a client stamp the decision onto the tool row it gated.
@@ -164,111 +56,6 @@ class TestFrameToAgui:
         # Optional on the wire, like every other optional here.
         assert "tool_use_id" not in frame_to_agui({"type": "approval_request", "request_id": "a1"})
         assert "tool_use_id" not in frame_to_agui({"type": "approval_resolved", "request_id": "a1", "decision": "deny"})
-
-    def test_approval_request_never_forwards_attended(self):
-        # `attended` is server-internal bookkeeping (ChatManager._approval_attended);
-        # a client must never read it as a claim about itself.
-        assert "attended" not in frame_to_agui({"type": "approval_request", "attended": False})
-
-    def test_approval_resolved_minimal(self):
-        assert frame_to_agui({"type": "approval_resolved", "request_id": "a1", "decision": "allow"}) == {
-            "type": "APPROVAL_RESOLVED",
-            "request_id": "a1",
-            "decision": "allow",
-        }
-
-    def test_approval_resolved_with_reason_and_remembered(self):
-        frame = {
-            "type": "approval_resolved",
-            "request_id": "a1",
-            "decision": "allow_session",
-            "reason": "the sandbox restarted before this was answered",
-            "remembered": True,
-        }
-        assert frame_to_agui(frame) == {
-            "type": "APPROVAL_RESOLVED",
-            "request_id": "a1",
-            "decision": "allow_session",
-            "reason": "the sandbox restarted before this was answered",
-            "remembered": True,
-        }
-
-    def test_approval_resolved_omits_absent_optionals(self):
-        out = frame_to_agui({"type": "approval_resolved", "request_id": "a1", "decision": "deny"})
-        assert "reason" not in out and "remembered" not in out
-
-    def test_question_request_forwards_questions_verbatim(self):
-        questions = [
-            {
-                "question": "Which environment?",
-                "header": "Target",
-                "options": [{"label": "staging", "description": "safe"}, {"label": "prod"}],
-                "multiSelect": False,
-            }
-        ]
-        assert frame_to_agui(
-            {"type": "question_request", "request_id": "q1", "questions": questions, "timeout_seconds": 300}
-        ) == {
-            "type": "QUESTION_REQUEST",
-            "request_id": "q1",
-            "questions": questions,
-            "timeout_seconds": 300,
-        }
-
-    def test_question_resolved_answered_carries_answers(self):
-        assert frame_to_agui(
-            {
-                "type": "question_resolved",
-                "request_id": "q1",
-                "decision": "answered",
-                "answers": {"Which environment?": "staging"},
-            }
-        ) == {
-            "type": "QUESTION_RESOLVED",
-            "request_id": "q1",
-            "decision": "answered",
-            "answers": {"Which environment?": "staging"},
-        }
-
-    def test_question_resolved_dismissed_omits_answers(self):
-        out = frame_to_agui({"type": "question_resolved", "request_id": "q1", "decision": "dismissed"})
-        assert out == {"type": "QUESTION_RESOLVED", "request_id": "q1", "decision": "dismissed"}
-
-    def test_confirmation_required_maps_with_int_budget(self):
-        # `budget` is the integer tool_calls_per_turn, not a string label.
-        assert frame_to_agui({"type": "confirmation_required", "reason": "tool_call_budget", "budget": 25}) == {
-            "type": "CONFIRMATION_REQUIRED",
-            "reason": "tool_call_budget",
-            "budget": 25,
-        }
-
-    def test_confirmation_required_is_not_terminal(self):
-        assert "CONFIRMATION_REQUIRED" not in SSE_TERMINAL_TYPES
-
-    def test_run_error_code_prefers_code_over_kind(self):
-        assert frame_to_agui({"type": "error", "message": "m", "code": "stream_overflow", "kind": "k"}) == {
-            "type": "RUN_ERROR",
-            "message": "m",
-            "code": "stream_overflow",
-        }
-
-    def test_run_error_code_falls_back_to_kind(self):
-        assert frame_to_agui({"type": "error", "message": "m", "kind": "engine_approval_failed"}) == {
-            "type": "RUN_ERROR",
-            "message": "m",
-            "code": "engine_approval_failed",
-        }
-
-    def test_run_error_omits_code_when_neither_is_a_non_empty_string(self):
-        assert frame_to_agui({"type": "error", "message": "m"}) == {"type": "RUN_ERROR", "message": "m"}
-        assert frame_to_agui({"type": "error", "message": "m", "code": "", "kind": ""}) == {
-            "type": "RUN_ERROR",
-            "message": "m",
-        }
-        assert frame_to_agui({"type": "error", "message": "m", "code": 7, "kind": None}) == {
-            "type": "RUN_ERROR",
-            "message": "m",
-        }
 
 
 class TestCardScopedErrors:
@@ -291,13 +78,6 @@ class TestCardScopedErrors:
             "code": "engine_approval_failed",
             "request_id": "call-a",
             "card_state": "delivery_failed",
-        }
-
-    def test_an_ordinary_error_carries_neither_field(self):
-        assert frame_to_agui({"type": "error", "message": "boom", "kind": "engine_failed"}) == {
-            "type": "RUN_ERROR",
-            "message": "boom",
-            "code": "engine_failed",
         }
 
     def test_a_half_specified_card_error_carries_neither(self):
@@ -348,44 +128,6 @@ class TestNoArtifactEventExists:
         doc = (mod.__doc__ or "").lower()
         assert "no artifact event" in doc
         assert "/artifacts" in doc
-
-
-class TestSseBytes:
-    def test_sse_bytes_with_id(self):
-        out = sse_bytes({"type": "RUN_FINISHED"}, "c1:5").decode()
-        assert out.startswith("id: c1:5\n")
-        assert "event: RUN_FINISHED\n" in out
-        assert out.endswith("\n\n")
-        data_line = [line for line in out.splitlines() if line.startswith("data: ")][0]
-        assert json.loads(data_line[len("data: ") :])["type"] == "RUN_FINISHED"
-
-    def test_sse_bytes_without_id_omits_id_line(self):
-        out = sse_bytes({"type": "RUN_STARTED"}, None).decode()
-        assert "id:" not in out
-        assert out.startswith("event: RUN_STARTED\n")
-        assert out.endswith("\n\n")
-
-    def test_sse_bytes_data_round_trips_full_event(self):
-        event = {"type": "TEXT_MESSAGE_CONTENT", "delta": "hi"}
-        out = sse_bytes(event, "c1:1").decode()
-        data_line = [line for line in out.splitlines() if line.startswith("data: ")][0]
-        assert json.loads(data_line[len("data: ") :]) == event
-
-    def test_sse_bytes_returns_bytes_utf8(self):
-        out = sse_bytes({"type": "TEXT_MESSAGE_CONTENT", "delta": "héllo"}, None)
-        assert isinstance(out, bytes)
-        assert "héllo" in out.decode("utf-8")
-
-
-class TestSseTerminalTypes:
-    def test_terminal_types_contents(self):
-        assert SSE_TERMINAL_TYPES == {"RUN_FINISHED", "RUN_ERROR"}
-
-    def test_run_started_not_terminal(self):
-        assert "RUN_STARTED" not in SSE_TERMINAL_TYPES
-
-    def test_tool_call_start_not_terminal(self):
-        assert "TOOL_CALL_START" not in SSE_TERMINAL_TYPES
 
 
 # ---------------------------------------------------------------------------

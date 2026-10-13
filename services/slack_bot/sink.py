@@ -17,9 +17,14 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from app.chat import session_file_delivery
 from app.chat.sources import strip_block, strip_next_actions_block
 from services.slack_bot.blocks import (
+    _slack_text,
     continue_on_web_block,
+    file_link_blocks,
+    files_note_blocks,
+    files_unavailable_blocks,
     new_session_block,
     stop_button_blocks,
 )
@@ -91,6 +96,10 @@ class SlackSinkBridge:
         #: close a plan card with "(denied)" — true but useless, where
         #: "still planning" tells the reader what happens next.
         self._plan_approvals: set[str] = set()
+        self._change_approvals: set[str] = set()
+        self._announced_files: set[tuple[str, str, int]] = set()
+        self._file_tasks: set[asyncio.Task] = set()
+        self._file_lock = asyncio.Lock()
 
     def _turn_blocks(self, content: str) -> list[dict]:
         """Reply section + Stop + Continue-on-web (if web_base) + New-session.
@@ -151,6 +160,7 @@ class SlackSinkBridge:
             await self._post_confirmation_required(data)
         elif t == "done":
             await self._strip_stop_button()
+            self._schedule_session_files()
         # ready, runner_ready, token, tool_call, tool_result: silently ignored
 
     async def _post_approval_request(self, data: dict) -> None:
@@ -182,10 +192,24 @@ class SlackSinkBridge:
         # containing ``` would otherwise close the fence and render the
         # rest as live mrkdwn (crafted content could forge link text in the
         # nudge the user is about to act on).
+        question = _approval_question(data.get("preview"))
         if plan:
             self._plan_approvals.add(request_id)
             lines = [":clipboard: *Agnes has a plan that needs your approval*"]
             lines.append("```{}```".format(plan[:400].replace("`", "'")))
+        elif question:
+            self._change_approvals.add(request_id)
+            preview = data["preview"]
+            lines = [":raised_hand: *Agnes needs your OK*", _slack_safe(question)]
+            lines += [":no_entry: " + _slack_safe(r) for r in _strings(preview.get("refusals"))]
+            lines += [":warning: " + _slack_safe(w) for w in _strings(preview.get("warnings"))]
+            facts = preview.get("facts") if isinstance(preview.get("facts"), list) else []
+            lines += [
+                "• {}: {}".format(_slack_safe(f["label"]), _slack_safe(f["value"]))
+                for f in facts[:_SLACK_FACTS_MAX]
+                if isinstance(f, dict) and isinstance(f.get("label"), str) and isinstance(f.get("value"), str)
+            ]
+            reason = ""
         else:
             lines = [":lock: *This command needs your approval*"]
             if command:
@@ -227,6 +251,8 @@ class SlackSinkBridge:
         self._pending_approvals.discard(request_id)
         is_plan = request_id in self._plan_approvals
         self._plan_approvals.discard(request_id)
+        is_change = request_id in self._change_approvals
+        self._change_approvals.discard(request_id)
         decision = str(data.get("decision", ""))
         outcomes = (
             {
@@ -239,6 +265,14 @@ class SlackSinkBridge:
                 "unattended": "_(nobody could approve the plan — nothing was implemented)_",
             }
             if is_plan
+            else {
+                "allow": "_(approved)_",
+                "allow_session": "_(approved)_",
+                "deny": "_(denied — nothing changed)_",
+                "timeout": "_(approval expired — nothing changed)_",
+                "unattended": "_(nobody could approve it — nothing changed)_",
+            }
+            if is_change
             else {
                 "allow": "_(approved)_",
                 "allow_session": "_(approved for this session)_",
@@ -346,6 +380,41 @@ class SlackSinkBridge:
                 [{"type": "section", "text": {"type": "mrkdwn", "text": text}}, link],
             )
 
+    def _schedule_session_files(self) -> None:
+        if not self._chat_id or not self._owner:
+            return
+        task = asyncio.get_running_loop().create_task(self._post_session_files())
+        self._file_tasks.add(task)
+        task.add_done_callback(self._file_tasks.discard)
+
+    async def drain_file_delivery(self) -> None:
+        while self._file_tasks:
+            await asyncio.gather(*list(self._file_tasks), return_exceptions=True)
+
+    async def _post_session_files(self) -> None:
+        async with self._file_lock:
+            try:
+                if self._closed.is_set():
+                    return
+                files = await session_file_delivery.deliverable_files(self._chat_id, self._owner)
+                fresh = [f for f in files if f.key not in self._announced_files]
+                if not fresh or self._closed.is_set():
+                    return
+                announced = fresh
+                if not self._is_dm:
+                    text, blocks = files_note_blocks(len(fresh), web_base=self._web_base, chat_id=self._chat_id)
+                else:
+                    links = session_file_delivery.mint_links(self._owner, fresh, surface="slack")
+                    if links is None:
+                        text, blocks = files_unavailable_blocks(len(fresh))
+                    else:
+                        text, blocks = file_link_blocks(links)
+                        announced = [entry.file for entry in links.linked]
+                await post_thread_reply_with_blocks(self._channel, self._thread_ts, text, blocks)
+                self._announced_files.update(f.key for f in announced)
+            except Exception:
+                logger.warning("could not post session files for %s", self._chat_id, exc_info=True)
+
     async def _strip_stop_button(self) -> None:
         """Edit the turn's button-bearing post to remove the Stop button.
 
@@ -372,6 +441,10 @@ class SlackSinkBridge:
 
     async def close(self) -> None:
         self._closed.set()
+        tasks = list(self._file_tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 class EphemeralCommandSink:
@@ -428,3 +501,44 @@ class EphemeralCommandSink:
 
     async def close(self) -> None:
         self._closed.set()
+
+
+_SLACK_FACTS_MAX = 8
+_ZWSP = "\u200b"
+
+
+def _slack_safe(text: str) -> str:
+    plain = _slack_text(text[:400].replace("`", "'"))
+    for mark in "*_~":
+        plain = plain.replace(mark, f"{_ZWSP}{mark}{_ZWSP}")
+    return plain
+
+
+def _strings(value: object) -> list[str]:
+    return [v for v in value if isinstance(v, str) and v.strip()] if isinstance(value, list) else []
+
+
+def _approval_question(preview: object) -> str | None:
+    if not isinstance(preview, dict):
+        return None
+    kind = preview.get("kind")
+    title = preview.get("artifact_title") if preview.get("readable") else None
+    target = f"“{title}”" if isinstance(title, str) and title else "an artifact you cannot open"
+    if kind == "action":
+        sentence = preview.get("sentence")
+        parts = (
+            [p for p in sentence if isinstance(p, dict) and isinstance(p.get("text"), str)]
+            if isinstance(sentence, list)
+            else []
+        )
+        text = "".join(f"“{p['text']}”" if p.get("em") else p["text"] for p in parts)
+    elif kind == "comment":
+        text = f"post a comment on {target}"
+    elif kind == "reply":
+        text = f"reply to a comment on {target}"
+    elif kind == "version":
+        text = f"publish a new version of {target}"
+    else:
+        return None
+    text = " ".join(text.split()).rstrip(".")
+    return f"{text[:1].upper()}{text[1:]}?" if text else None

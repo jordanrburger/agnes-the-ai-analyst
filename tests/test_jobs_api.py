@@ -97,6 +97,40 @@ class TestEnqueueJob:
         detail = resp.json()["detail"]
         assert "does-not-exist" in detail
         assert fake_kind in detail
+        assert "corporate-memory-check" in detail
+
+    def test_a_chat_bound_kind_enqueues_where_chat_does_not_run(self, seeded_app, fake_kind):
+        from app.worker.registry import CHAT_BOUND_JOB_KINDS, JOB_KINDS
+
+        assert "corporate-memory-check" in CHAT_BOUND_JOB_KINDS
+        assert "corporate-memory-check" not in JOB_KINDS
+        resp = seeded_app["client"].post(
+            "/api/jobs",
+            json={"kind": "corporate-memory-check", "idempotency_key": "corporate-memory-check"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 202, resp.text
+        job = resp.json()["job"]
+        assert (job["kind"], job["status"]) == ("corporate-memory-check", "queued")
+
+    def test_agent_kinds_are_not_chat_bound_enqueue_kinds(self):
+        from app.worker.registry import CHAT_BOUND_JOB_KINDS
+
+        assert CHAT_BOUND_JOB_KINDS == frozenset({"corporate-memory-check", "corporate-memory-recheck"})
+
+    def test_agent_run_is_refused_even_when_registered(self, seeded_app, monkeypatch):
+        from app.worker.registry import JOB_KINDS, JobKind
+
+        monkeypatch.setitem(JOB_KINDS, "agent_run", JobKind(name="agent_run", handler=lambda p, c: None, lane="agent"))
+        resp = seeded_app["client"].post(
+            "/api/jobs",
+            json={"kind": "agent_run", "payload": {"prompt": "x"}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 400
+        assert "/api/v1/agents/{slug}/responses" in resp.json()["detail"]
+        listed = seeded_app["client"].get("/api/jobs?kind=agent_run", headers=_auth(seeded_app["admin_token"]))
+        assert listed.json()["jobs"] == []
 
     def test_idempotency_key_dedups(self, seeded_app, fake_kind):
         c = seeded_app["client"]

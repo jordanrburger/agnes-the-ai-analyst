@@ -5,6 +5,7 @@ export type UpdateMCPSourceRequest = components['schemas']['UpdateMCPSourceReque
 export type CreateMCPSourceRequest = components['schemas']['CreateMCPSourceRequest']
 export type CatalogEntry = components['schemas']['MCPCatalogEntryResponse']
 export type OAuthClientConfigRequest = components['schemas']['OAuthClientConfigRequest']
+export type MCPOAuthClient = components['schemas']['MCPOAuthClient']
 export type Group = components['schemas']['GroupResponse']
 export type MCPSourceIntrospection = components['schemas']['MCPSourceIntrospection']
 export type MCPSourceGrantResult = components['schemas']['MCPSourceGrantResult']
@@ -29,4 +30,5 @@ export interface OAuthDiscoveryDetail {
   tokenEndpoint: string
   issuer: string
   redirectUri: string
+  scopes: string
 }

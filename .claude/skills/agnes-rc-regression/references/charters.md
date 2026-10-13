@@ -27,7 +27,7 @@ precondition the instance cannot meet is recorded once as
 
 ## C1 — Route and page sweep
 
-- Every page in `web/spa-routes.json` and every Jinja route renders for each
+- Every page in `web/pages/` and every Jinja route renders for each
   persona that should see it (200, page chrome present, no console error, no
   endless loading), and returns the same refusal as `<prev>` for those that
   should not.

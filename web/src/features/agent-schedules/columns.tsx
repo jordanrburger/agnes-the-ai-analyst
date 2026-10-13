@@ -1,15 +1,10 @@
 import { RowActions, type Column, type RowAction } from '../../patterns'
+import { nextRunState } from './nextRunState'
 import { StatusBadge, runStatusTone } from './StatusBadge'
 import type { ScheduleRow } from './types'
 
-export function matchesFilter(s: ScheduleRow, filter: string): boolean {
-  const q = filter.trim().toLowerCase()
-  if (!q) return true
-  return (
-    (s.name ?? '').toLowerCase().includes(q) ||
-    (s.agent_name ?? '').toLowerCase().includes(q) ||
-    (s.prompt ?? '').toLowerCase().includes(q)
-  )
+export function searchText(s: ScheduleRow): string[] {
+  return [s.name ?? '', s.agent_name ?? '', s.prompt ?? '']
 }
 
 const NO_AGENT_TITLE = 'This agent no longer has a slug — actions are unavailable'
@@ -63,11 +58,18 @@ function ConnectionNote({ issues }: { issues: ScheduleRow['connection_issues'] }
   )
 }
 
+function nextRunWords(iso: string): string {
+  const state = nextRunState(iso)
+  if (state === 'late') return `Late · ${formatTime(iso)}`
+  if (state === 'due') return 'Due now'
+  return formatTime(iso)
+}
+
 function NextRun({ s }: { s: ScheduleRow }) {
   if (s.next_run_at) {
     return (
       <>
-        <time dateTime={s.next_run_at}>{formatTime(s.next_run_at)}</time>
+        <time dateTime={s.next_run_at}>{nextRunWords(s.next_run_at)}</time>
         <ConnectionNote issues={s.connection_issues} />
       </>
     )

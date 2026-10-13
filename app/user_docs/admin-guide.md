@@ -17,7 +17,10 @@ Open the [admin overview](/admin). It shows what needs your attention now,
 such as failing syncs and items waiting for review. It also has a setup
 checklist that tracks the steps below and marks each one done as you go.
 The checklist's last step, **Check what they'll see**, is a good way to
-confirm the whole chain works.
+confirm the whole chain works. It is done once every earlier step is done and
+at least one person who is not an admin can reach a shared package. Gaps such
+as a table in no package or a person in no group stay as warnings on their own
+steps; they do not keep the checklist open.
 
 The data setup follows one pipeline:
 
@@ -46,7 +49,7 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config) |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
@@ -64,6 +67,8 @@ without a project opens on **Instance-level Keboola (legacy)**, because that is
 the project its sync reads. When your instance's main data source is not
 Keboola, Discover cannot browse that instance-level project; pick a Keboola
 project to discover its tables.
+
+A failed rebuild of a remote table is shown as an error on [Tables](/admin/tables) and included in the sync run errors and operator alert. This applies to both storage modes. A later successful rebuild clears the table error.
 
 ## 2. Register the tables you want
 
@@ -92,8 +97,10 @@ to remove it, delete the file from its collection and the table goes with it.
 ## 3. Group tables into data packages
 
 A data package is the thing people receive. You share packages, not
-individual tables. Open [Data packages](/admin/data-packages) to create a
-package, add tables to it and describe it.
+individual tables. Open [Data packages](/admin/data-packages) and choose **New** → **New
+package** to create one, then add tables to it and describe it. The page lists
+data packages and memory domains together, grouped by kind; **Display** can
+group them by sharing instead, and search and **Filter** cover both.
 
 Build packages around a job or a team, for example "Sales pipeline" or
 "Finance close". Don't build one package per source. A clear name and
@@ -118,11 +125,12 @@ groups, grants and the **Simulate a person** check.
 
 ## 5. Get your people in
 
-If sign-in through your identity provider (Google or Microsoft) is set up,
-an account is created the first time each person signs in. To add someone
+If sign-in through your identity provider (Google, Microsoft or Okta) is set
+up, an account is created the first time each person signs in. To add someone
 yourself, open [People](/admin/users) and choose **+ Invite person**. You
 enter their email, optionally send an invitation link, and pick their
-groups in the same step.
+groups in the same step. When there are more than a handful of groups, a
+search box above the list narrows it by group name or description.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
@@ -171,12 +179,42 @@ uses the API whenever a server and token are configured. The same import is
 available to the API as `POST /api/admin/metrics/import` with
 `mode=directory`.
 
+### Owners and approval (technical)
+
+To mark a metric as verified, give it an owner and approve it under an explicit
+contract. Approval needs the Postgres app-state backend.
+
+```
+agnes admin metrics owner revenue/mrr owner@example.com
+agnes admin metrics approval-preview revenue/mrr
+agnes admin metrics approve revenue/mrr --contract contract.json --max-age 86400 --expected-hash <hash>
+agnes admin metrics revoke revenue/mrr --reason "definition under review"
+```
+
+Only admins assign owners. The owner or an admin can preview, approve and revoke.
+`approval-preview` prints a contract prefilled from the metric (its table, its
+aggregate expression, its filters as required predicates, its time column and
+dimensions) and the hash to pass as `--expected-hash` (the metric-only hash,
+`metric_definition_hash` in JSON, which stays valid after you edit the contract). The prefilled predicates
+come from the metric's filters, which can omit conditions that the metric's
+canonical SQL applies, so compare them with the SQL it prints before approving.
+The contract is a JSON file with `table`, `aggregate`, `required_predicates`,
+`time_column`, `dimensions` and `grains` (`day`, `week`, `month`; `timezone` is
+`UTC`). A definition change after approval lapses it until it is approved again;
+an owner may also be removed with `agnes admin metrics owner <id> --remove`.
+
 ## 7. Skills, plugins and tools
 
 - [Marketplaces](/admin/marketplaces): register the git repositories of
   Claude Code plugins and skills that the instance ingests. They sync
   nightly, and you can sync one on demand. Grant plugins to groups from
-  [Access](/admin/access).
+  [Access](/admin/access). A private repository needs an access token: use
+  one owned by a shared or bot account rather than a person, read-only on
+  that one repository, and record its expiry in the token form (or with
+  `agnes admin marketplace set-token <slug> --expires-at YYYY-MM-DD`). The
+  Token column then shows who set it and counts down to the expiry, turns
+  amber seven days before and red once it has passed, and a sync the host
+  rejects says which token to check instead of a bare git error.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
   tools to people. **+ Connect an MCP server** opens a catalog of popular
   servers; pick one, connect it, choose which of its tools to turn on and
@@ -189,17 +227,62 @@ available to the API as `POST /api/admin/metrics/import` with
   OAuth needs the instance's public URL first: set `public_url` under
   **Server** in [Server config](/admin/server-config).
   A server added by URL that signs people in through OAuth is registered
-  without a connection check, because it answers only to a signed-in account:
-  after registering, register its OAuth client on its source page, connect
-  your own account there, and use **Discover tools** to list and save the
-  tools to expose. Each saved tool then has its own **Grants** page for
-  choosing the groups that can call it.
+  without a connection check, because it answers only to a signed-in account.
+  It is shared with **Everyone** as soon as it is registered: everyone sees it
+  under My connections, can sign in with their own account, and gets its tools
+  as they are added, except tools that change data, which stay off until you
+  allow them. Pick groups before saving to share it with those groups
+  instead, or change them later on its edit page. **Register and sign in**
+  (or **Save and sign in** when editing) registers its OAuth client and takes
+  you to the service's sign-in page. When you come back, Agnes lists its
+  tools and gives them to those groups; tools that change data stay off until
+  you allow them per tool on the source page. If the client cannot be
+  registered automatically, you land on the source page to enter it by hand.
+  Google's own MCP servers (Google Calendar, Drive, Docs and Sheets) cannot
+  register a client automatically, so when Google sign-in is configured
+  Agnes signs people in with the instance's Google sign-in app instead and
+  requests the scopes the server publishes. Before anyone connects, add the
+  redirect URL shown on **Sign-in ready** to that app's authorized redirect
+  URIs in Google Cloud, and enable the service's MCP API in the same project.
+  Without Google sign-in you enter a client from your own Google Cloud
+  project by hand, with the scopes filled in.
   To let groups use a server without choosing its tools first, give it
   **Member Access** with `agnes admin mcp source member-access set <source>
   --group <group id>`: people in those groups see it under My connections
   and can sign in straight away, and the first person to connect makes its
   tools available to everyone in the groups. Tools that change data are
   included only with `--allow-writes`.
+  Each source shows its **Last check** on [MCP sources](/admin/mcp-sources),
+  on its own page and in `agnes admin mcp source list` / `show`: whether the
+  latest real call to it got through, how long ago that was, and the last
+  error (connect, handshake, call or response, with its class, HTTP status
+  and a short message with credentials removed). It is a record of the last
+  call, not a live health check, so the age is always shown; **Test
+  connection** (`agnes admin mcp source test`) makes a fresh one, and says
+  "not checked" when the URL policy, a disabled source, a missing sign-in or
+  your own sign-in that could not be read just then (try again in a moment)
+  stopped it before it dialed. A failure on one person's own sign-in or on an
+  agent's own credential does not count against the source. Changing the
+  URL, the credential or the OAuth client starts the record afresh. The same
+  page names who created the source: the admin who added it or enabled chat
+  tools, or the agent that bought it and the person whose wallet paid. When a
+  call fails, the agent is told that the connection to that source in Agnes
+  failed, not the service behind it. The last check needs Postgres; on an
+  instance still on the older storage it reads **Unavailable**.
+  From the command line, `agnes admin mcp source add <name>` takes a name of
+  letters, digits and underscores that does not start with a digit, at most
+  64 characters (`crm_internal`, not `crm-internal`). To register one tool
+  by hand, `agnes admin mcp tool register` takes the tool's argument schema
+  with `--input-schema`, as JSON or `@file.json`; without it the tool is
+  offered with no arguments. The schema must be a JSON object whose
+  `properties` describe each argument and whose `required` lists only names
+  from `properties`; argument names may not start with `__`.
+  To change a registered tool without registering it again,
+  `agnes admin mcp tool update <tool_id>` takes `--mutating` or
+  `--no-mutating`, `--enabled` or `--disabled`, `--description` or `--description-file`, and
+  `--input-schema`; only the fields you pass change, so the tool's grants and
+  its stored schema stay as they are. The change is audited with the names of
+  the fields that changed.
 - [Prompts](/admin/prompts): the managed prompts, and the template
   repository every chat and analyst workspace starts from.
 
@@ -214,6 +297,18 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
+The overview's **Chat** line names the model the most recent chat turn ran
+on and warns when that model is not a current one. The model itself is set
+where the chat engine is deployed, not in Server config, so pass the warning
+to whoever runs the server.
+
+To stop uploaded collection images from leaving the instance for text extraction,
+turn off **Transcribe images with AI** (`extraction.image_transcription.enabled`) in
+[Server config](/admin/server-config). It is on by default and changes apply to
+subsequent images without a restart. Disabled images stay pending; reprocess
+them after turning it on to make their text searchable. Image transcription
+uses the same provider selection as scanned-PDF OCR.
+
 The **Restart processes** card on the same page restarts the scheduler,
 the worker, the API or the gateway without host access. Use it after a
 change that needs a restart, or to free a job queue that a stuck job is
@@ -227,6 +322,19 @@ the worker, the API or the gateway briefly takes the whole site offline.
 The card needs the Postgres app-state backend. The same actions are
 available as `agnes admin process restart` and `agnes admin process
 restarts`.
+
+When the Cloud chat provider is `kai-agent` and its engine secret is set,
+**Chat sandboxes — E2B API key** appears in the same page. Paste the E2B key
+there to store it in the secrets vault; it is never shown again. The key takes
+effect after the operator runs `sudo /opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh apply` on the server
+or at the next server boot. The apply restarts only the Kai engine and
+interrupts any turns running at that moment. The **E2B domain** field in the
+same panel picks which of the two E2B endpoints the key's team lives on,
+`e2b.dev` or `e2b-juliett.dev` (EU); "Not set here" keeps the deployment's
+setting. It takes effect the same way. The same settings are available as
+`agnes admin kai e2b-key status|set|clear` and `agnes admin kai e2b-domain
+set`. Storing the key or the domain requires the Postgres app-state backend; on a
+DuckDB-backed instance the save is refused with a message saying so.
 
 To send the instance's traces (model calls, agent turns) to your own
 OpenTelemetry collector, enter its address under **Trace export (OTLP)**
@@ -341,7 +449,9 @@ or unassigned.
   transcript lacks, such as subagent model calls; for Codex the uploaded
   transcript replaces the telemetry rows. When telemetry came through a
   proxy that hides request ids, the transcript's model calls replace the
-  ones telemetry recorded for the same session.
+  ones telemetry recorded for the same session. Opening such a session shows
+  the uploaded transcript, and its token totals include the calls only
+  telemetry recorded; downloading it returns the uploaded file.
 - When the telemetry and the transcript of one session belong to two
   different verified accounts (a shared machine), they stay two rows. A
   transcript whose name is not its session's own, such as a resumed session
@@ -377,14 +487,33 @@ and `/api/admin/telemetry/identities`.
 
 - [Audit log](/admin/activity): every admin action and every action that
   changes a user's setup. It is also where to look for what failed today.
+  Queries on internal tables record the session and agent identifiers, the
+  agent owner and caller, or the data-app viewer. Shared chat sessions record
+  the session instead of naming one participant. Restricted sessions still
+  receive no internal rows.
+  An agent session's scope entry is written when the session starts. It
+  names who started it and, for an agent shared with them, what that
+  person's session could reach at that moment. A session someone starts with
+  their own default agent writes no entry while that agent is not limited in
+  any way.
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
   and AI cost.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
   {{ brand }}.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
-- [Corporate memory](/admin/corporate-memory): review and approve
-  knowledge before it reaches everyone.
+- [Improvement](/admin/improvement): what {{ brand }} learned from
+  conversations and proposes to change. Its Review tab lists each proposal
+  with the proposed statement, where the evidence came from, who the
+  knowledge is shared with, the check result and the next step; its
+  [Corporate memory](/admin/improvement/items) tab is the approved knowledge
+  itself, with the conversations that used each item. The other tabs are
+  conflicts between items, gaps in the semantic layer and open knowledge
+  questions you can answer; the same review is in the CLI as `agnes admin
+  memory proposals`. Memory domains are shared with groups on
+  [Access](/admin/access) and created, renamed, deleted and restored with
+  `agnes admin memory-domain`. See
+  [Knowledge and memory](/documentation/corporate-memory).
 
 ## Best practices
 

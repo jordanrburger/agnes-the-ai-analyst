@@ -72,7 +72,9 @@ Decide how the app **reads data** before you share it widely:
 If an app shows data not everyone should see, switch it to **Viewer** before
 you share it with a broad group. For the same reason, {{ brand }} may ask
 you to confirm before sharing an owner-mode app widely. Changing the mode
-restarts the app.
+restarts the app. A draft inherits its parent app's data identity when it is created and follows later changes to it.
+
+If an admin adds a row-level access rule to a table after an owner-mode app has been shared, the admin is warned and the change is audited, but the app keeps running unchanged until you switch it. A linked app, which {{ brand }} does not run, is flagged too, and what its viewers see depends on the identity the app itself uses to query {{ brand }}.
 
 When the data packages an app is built on carry row-level access rules,
 the confirmation names those packages. In owner mode every viewer then sees
@@ -81,7 +83,10 @@ app is a per-person report ("your team's numbers"). Stay in **Owner** when
 the app deliberately shows everyone the same view, such as a comparison of
 all teams side by side, because Viewer would quietly show some people fewer
 rows than the chart is meant to compare. {{ brand }} only tells you about the
-rules; it never switches the mode for you.
+rules; it never switches the mode for you. When you confirm, {{ brand }}
+records the confirmation, with the packages it named, in the audit log. An app
+that runs outside {{ brand }} has no mode you can switch, so for it the
+confirmation only names the packages.
 
 Where BigQuery reads as each person (see
 [Connecting your Google account for BigQuery](/documentation/connect-bigquery-account)), a
@@ -99,6 +104,10 @@ stamped with when it was submitted and by whom. The app's owner (and
 admins) can then query the collected rows like any other table — in chat,
 or with `agnes query`. Ask {{ brand }} to set this up when you build the app
 ("save each response to a table").
+
+A table cannot be deleted while it is a member of a data package: the delete
+is refused and names the packages you can see. Ask a package manager to remove
+the table from those packages first, then delete it.
 
 ## Sleeping and waking
 
@@ -162,4 +171,4 @@ the deploy, the command fails and the app shows the state **error**; read
 `agnes app share` sets the **complete** list of groups each time, so name
 every group that should keep access. A hosted app's code lives in a git
 repository {{ brand }} keeps for it; `agnes app git-credential <slug>` gives
-you a way to clone and push to it from your own machine.
+you a way to clone and push to it from your own machine. Inside the {{ brand }} chat sandbox git goes through a relay, so no credential is ever handed to the conversation.

@@ -54,16 +54,7 @@ DYNAMIC_CHROME_LINKS = {
 
 # Live user-facing pages deliberately absent from the chrome. Each needs a
 # reason; an entry without one is drift, not a decision.
-KNOWN_UNLINKED = {
-    # Reached from the page whose job it is: /how-it-works owns "connect an AI
-    # client", and the token flow is its fallback, not a second nav entry.
-    "/mcp-connect": "cross-linked from /how-it-works; a nav row would duplicate it",
-    # Reached from the page whose job it is: /artifacts owns the
-    # Artifacts rail entry, and its own toolbar tab strip is where the
-    # Design systems gallery lives — a second rail row would duplicate it.
-    "/artifacts/design-systems": "cross-linked from /artifacts' tab strip; a nav row would duplicate it",
-    "/artifacts/content-systems": "cross-linked from /artifacts' tab strip; a nav row would duplicate it",
-}
+KNOWN_UNLINKED: dict[str, str] = {}
 
 # Pages whose chrome answer is a REDIRECT into the Library rather than a link.
 # Kept separate from KNOWN_UNLINKED because these are not "deliberately
@@ -150,7 +141,7 @@ def _user_facing_page_routes() -> set[str]:
         # Matching only the literal `templates.TemplateResponse(` let those
         # three ship invisible to this sweep: real pages with no door would
         # have passed as "just redirects".
-        if "templates.TemplateResponse(" not in body and "_render_library(" not in body:
+        if "templates.TemplateResponse(" not in body and not re.search(r"\b_render_library\s*[(,]", body):
             continue  # a bare redirect is not a page
         path = m.group(1).rstrip("/") or "/"
         if path.startswith("/_debug/") and "_is_debug()" in body:

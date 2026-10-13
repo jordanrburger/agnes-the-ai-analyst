@@ -68,7 +68,7 @@ def test_finalize_stamps_turn_id_before_attaching_actions():
 
 def test_render_message_stamps_turn_id_from_the_history_row():
     js = _read(CHAT_JS)
-    fn = _slice(js, "function renderMessage(m)", "\nfunction enhanceTables(root)")
+    fn = _slice(js, "function renderMessage(m)", "\nfunction enhanceTables(")
     assert 'if (m.role === "assistant" && m.turn_id) tailArticle.dataset.turnId = m.turn_id;' in fn
     # Stamped before the actions row renders off it.
     assert fn.index("tailArticle.dataset.turnId = m.turn_id") < fn.index("attachMessageActions(tailArticle")
@@ -140,7 +140,7 @@ def test_feedback_css_block_exists_and_uses_only_tokens():
     # (design-system.md; tests/test_design_system_contract.py pins this
     # repo-wide, this just documents the intent locally too).
     assert "var(--primary)" not in block
-    for token in ("--ds-surface-dim", "--ds-text-primary", "--ds-primary", "--ds-border", "--ds-surface"):
+    for token in ("--ds-state-hover", "--ds-text-primary", "--ds-primary", "--ds-border", "--ds-surface"):
         assert token in block
 
 

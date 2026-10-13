@@ -24,7 +24,7 @@
       "destructive": "153 27 27",
       "destructiveForeground": "255 255 255",
       "success": "22 101 52",
-      "warning": "110 77 0",
+      "warning": "180 83 9",
       "info": "0 91 163"
     },
     "colorsDark": {
@@ -56,9 +56,9 @@
       "fontMono": "ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
     },
     "radii": {
-      "sm": "4px",
-      "md": "6px",
-      "lg": "8px"
+      "sm": "6px",
+      "md": "8px",
+      "lg": "10px"
     },
     "shadows": {
       "sm": "0 1px 2px rgba(15, 27, 58, .05), 0 1px 3px rgba(15, 27, 58, .06)",
@@ -79,7 +79,8 @@
         "--ds-accent-success-ink": "#166534",
         "--ds-accent-success-line": "#16a34a",
         "--ds-accent-warn-bg": "#fff8e6",
-        "--ds-accent-warn-ink": "#6e4d00",
+        "--ds-accent-warn-icon": "#d47206",
+        "--ds-accent-warn-ink": "#b45309",
         "--ds-accent-warn-line": "#f5c84b",
         "--ds-agnes": "#047857",
         "--ds-agnes-line": "#a7f3d0",
@@ -106,6 +107,7 @@
         "--ds-code-tag": "#7ee787",
         "--ds-code-title": "#d2a8ff",
         "--ds-code-yellow": "#ffd866",
+        "--ds-divider": "#f0f2f6",
         "--ds-hero-bg": "#0073d1",
         "--ds-hero-bg-deep": "#005ba3",
         "--ds-hero-cta-bg": "#ffffff",
@@ -174,9 +176,12 @@
         "--ds-resource-skill-ink": "#6d28d9",
         "--ds-resource-skill-line": "#cfb8f8",
         "--ds-resource-skill-soft": "#f1eafe",
+        "--ds-state-selected-ink": "#005ba3",
+        "--ds-state-selected-line": "#0073d1",
         "--ds-support-ink": "#f2b705",
         "--ds-surface": "#ffffff",
         "--ds-surface-dim": "#f0f2f6",
+        "--ds-surface-raised": "#ffffff",
         "--ds-surface-sunken": "#eaeef2",
         "--ds-text-disabled": "#d1d5db",
         "--ds-text-inverse": "#ffffff",
@@ -185,7 +190,7 @@
         "--ds-text-primary": "#0e1525",
         "--ds-text-secondary": "#4a5168",
         "--ds-warn-bg": "#fff8e6",
-        "--ds-warn-ink": "#6e4d00",
+        "--ds-warn-ink": "#b45309",
         "--ds-warn-line": "#f5c84b"
       }
     }

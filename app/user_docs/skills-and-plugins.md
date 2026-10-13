@@ -88,6 +88,10 @@ or an agent template. You can also reach it from the Library's *+ Add* menu.
    drafts stays editable.
 2. **Check it.** The builder runs an advisory check on the draft. A skill's
    body has a minimum length; shorter drafts are refused when you save.
+   For a skill or an agent template, **Preview** runs a real conversation
+   with the draft loaded. When it asks you a question or needs your
+   permission for a tool, Preview shows a card to answer, skip, allow or
+   deny, the same way [agent Preview](/documentation/agents) does.
 3. **Choose who can use it:**
    - **Only me** — it lands in your own Library. Admins on this instance can
      still see it.
@@ -102,6 +106,10 @@ Publishing widely goes through review: usually an automated check that takes
 under a minute, and on some instances an admin's approval. If the review
 does not pass, you are told why — fix the draft and save again. Worked
 examples of good submissions are at [Submission examples](/store/examples).
+
+Changed your mind while an upload is still waiting for review? Open its page
+in the Library and choose **Delete** from the page's menu. That withdraws the
+upload. Once a review has flagged the upload, Delete stays locked.
 
 Already have a packaged plugin (a `.zip`)? Upload it at
 [/store/new](/store/new), or attach it in the Builder's plugin flow.
@@ -149,7 +157,7 @@ agnes library add skill <id>             # add one to your stack
 agnes marketplace search -q "pdf"        # search curated and community items
 agnes store publish-md my-skill ./SKILL.md --type skill   # publish from one Markdown file
 agnes store upload skill ./my-skill.zip  # publish a skill folder with supporting files
-agnes store status <id> --wait           # follow the review
+agnes store status <id> --wait           # follow the review; a blocked one lists what to fix
 agnes store mine                         # download a copy of what you have published
 ```
 

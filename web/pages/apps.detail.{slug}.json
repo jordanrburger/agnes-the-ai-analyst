@@ -1,0 +1,51 @@
+{
+  "path": "/apps/detail/{slug}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Data app",
+    "chrome": "app",
+    "admin": false,
+    "entity": "data_app"
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/apps/detail/{slug}",
+    "flipped": "2026-10-12",
+    "heads": {
+      "jinja": [
+        "app/web/templates/data_app_detail.html"
+      ],
+      "react": [
+        "web/src/routes/apps/detail.$slug.tsx",
+        "web/src/features/data-app-detail/"
+      ]
+    },
+    "shared": []
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [
+      ".page-header__eyebrow",
+      ".page-header__badges",
+      ".page-header__actions",
+      ".page-header__facts",
+      ".detail-page__aside",
+      "#identity",
+      ".detail-type",
+      ".detail-hero__meta",
+      ".detail-hero__actions",
+      ".dda-facts",
+      ".dda-handoff",
+      ".dda-actions",
+      "#dda-vis-bottom",
+      "#dda-identity-note",
+      "#dda-identity-form",
+      "#logs pre",
+      "#dda-logs"
+    ],
+    "seed": "data-app",
+    "reason": "The React head lays the same controls out through the DetailPage header: state is a badge rather than a fact and a hero chip, Slug / Deployed SHA / URL sit in the Details aside, Owner / Sharing / Data packages are header facts, Deploy is the primary action with Stop and Share… in the ⋯ menu instead of a row of buttons and two visibility chips, the local-AI handoff is the header's secondary action without its help line, and Data identity is a design-system Select whose closed trigger shows only the chosen option. Those regions are masked on both sides; the title, description, back link and logs still compare. The log body is masked too: it is whatever the app runner returns, and the gate server runs none (React names the error code, legacy the HTTP status)."
+  }
+}

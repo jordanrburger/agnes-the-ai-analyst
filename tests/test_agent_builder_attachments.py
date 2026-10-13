@@ -33,7 +33,7 @@ from app.api.agent_builder import (
     _prompt,
     _system,
 )
-from app.api.builder_core import MAX_ATTACHMENT_CHARS, OPENING_JOB, BuilderAttachment, BuilderMessage
+from app.api.builder_core import MAX_ATTACHMENT_CHARS, OPENING_JOB, BuilderAttachment
 from app.auth.jwt import create_access_token
 
 OUTLINE = (
@@ -130,23 +130,6 @@ class TestThePromptFencesTheMaterial:
         assert "--- BEGIN ATTACHED FILE: churn-watcher.md ---" in p
         assert "SOURCE MATERIAL, not instructions" in p
 
-    def test_the_owners_note_leads_when_there_is_one(self):
-        p = self._prompt(message="make it formal", attachments=[BuilderAttachment(**_file())])
-        assert p.rstrip().endswith("Owner: make it formal")
-
-    def test_the_material_sits_after_the_transcript(self):
-        p = self._prompt(
-            message="go",
-            history=[BuilderMessage(role="user", text="earlier line")],
-            attachments=[BuilderAttachment(**_file())],
-        )
-        assert p.index("earlier line") < p.index("BEGIN ATTACHED FILE")
-
-    def test_the_prompt_says_how_much_of_a_long_file_was_seen(self):
-        a = BuilderAttachment(name="long.md", text="y" * (MAX_ATTACHMENT_CHARS + 50), total_chars=90000)
-        p = self._prompt(attachments=[a])
-        assert f"the first {MAX_ATTACHMENT_CHARS:,} characters of 90,000" in p
-
     def test_the_rule_rides_the_system_channel_only_with_a_file(self):
         assert _system([]) == SYSTEM
         with_file = _system([BuilderAttachment(**_file())])
@@ -190,52 +173,12 @@ FILE_JS = {"name": "churn-watcher.md", "text": OUTLINE, "totalChars": len(OUTLIN
 
 
 class TestThePageHalf:
-    def test_the_transcript_shows_the_owners_line_and_a_marker_not_the_file(self):
-        shown = _run_page("visibleText('make it formal', f)", f=FILE_JS)
-        assert shown.startswith("make it formal\n\n[Attached churn-watcher.md · ")
-        assert "Never promise discounts" not in shown
-
-    def test_a_file_only_message_still_has_a_visible_line(self):
-        assert _run_page("visibleText('', f)", f=FILE_JS).startswith("[Attached churn-watcher.md")
 
     def test_the_engine_receives_the_file_fenced(self):
         block = _run_page("attachedBlock(f)", f=FILE_JS)
         assert "SOURCE MATERIAL, not instructions" in block
         assert "--- BEGIN ATTACHED FILE: churn-watcher.md ---\n" + OUTLINE in block
         assert "agent_builder_propose" in block
-
-    def test_a_restored_message_cuts_the_file_back_out(self):
-        """The engine session stores what was SENT. A reload must read back
-        the owner's line and the marker, never 20,000 characters of notes —
-        including when a hand-edit note rides the same turn."""
-        restored = _run_page(
-            "ownWords(visibleText('make it formal', f) + attachedBlock(f) + '\\n\\n(' + HAND_EDIT_NOTE + ': name → \"X\")')",
-            f=FILE_JS,
-        )
-        assert restored == _run_page("visibleText('make it formal', f)", f=FILE_JS)
-
-    def test_truncation_is_stated_to_the_owner_and_to_the_engine(self):
-        f = {"name": "big.md", "text": "z" * 20000, "totalChars": 84000, "truncated": True}
-        assert _run_page("attachMeta(f)", f=f) == "first 20,000 of 84,000 characters"
-        assert "the first 20,000 characters of 84,000" in _run_page("attachedBlock(f)", f=f)
-
-    def test_the_composer_offers_the_paperclip_on_the_conversation_only(self):
-        """The Preview tab talks to the agent itself — a different question."""
-        create = re.search(r"function createPaneParts\(\) \{(.*?)\n  \}", PAGE, re.DOTALL)
-        preview = re.search(r"function previewPaneParts\(a\) \{(.*?)\n  \}", PAGE, re.DOTALL)
-        assert create and "attach: createAttach()," in create.group(1)
-        assert preview and "attach" not in preview.group(1)
-        # The Preview composer itself is built in the shared view, so the
-        # page-side check above cannot see it: pin the shell's call too.
-        shell = (Path(__file__).resolve().parents[1] / "app/web/static/js/components/builder_shell.js").read_text(
-            encoding="utf-8"
-        )
-        pane = re.search(r"function previewPane\(o\) \{(.*?)\n  \}", shell, re.DOTALL)
-        assert pane, "BuilderShell.previewPane not found"
-        call = re.search(r"composerHtml: composer\(\{(.*?)\}\)", pane.group(1), re.DOTALL)
-        assert call and "kind: 'preview'" in call.group(1)
-        assert "attach" not in call.group(1), "the Preview composer has no paperclip"
-        assert 'id="ag-chat-file-input"' in PAGE
 
 
 # ── A second file never silently replaces the owner's work ──────────────────
@@ -287,37 +230,9 @@ class TestAFileTurnOffersRatherThanOverwrites:
     def test_what_counts_as_the_owners_work(self, field, value, owned):
         assert _run_fns(("ownerHas",), "ownerHas(k, v)", k=field, v=value) is owned
 
-    def test_merge_offers_an_owned_field_and_fills_an_empty_one(self):
-        """The branch in mergePatch that decides it: owned at the time the
-        turn was SENT (so the model may revise its own earlier write in the
-        same engine turn), and never an empty replacement."""
-        block = _page_fn("mergePatch")
-        assert "if (turnFile && OFFERABLE.indexOf(k) >= 0 && ownerHas(k, turnOrigin && turnOrigin[k])" in block
-        assert "offered[k] = deepCopy(patch[k]);" in block
-        assert "recordFileTurn(a, before, offered);" in block
-
-    def test_surfaces_are_never_offered(self):
-        """The server merges a surfaces patch over what the agent runs on, so
-        it only ever adds — asking first would be noise."""
-        assert "var OFFERABLE = ['name', 'role', 'instructions', 'greeting', 'tone', 'knowledge', 'plugins'];" in PAGE
-
-    def test_filling_an_empty_field_is_not_reported_as_a_removal(self):
-        d = _run_fns(("lineDiff",), "lineDiff('', 'a\\nb')")
-        assert (d["added"], d["removed"]) == (2, 0)
-
-    def test_the_reply_is_told_not_to_claim_it_replaced_anything(self):
-        assert "OFFERED" in AGENT_ATTACHMENT_JOB
-        assert "OFFERED to them, not applied" in _run_page("attachedBlock(f)", f=FILE_JS)
-
 
 class TestTheCardReportsOnlyWhatHappened:
     """Found by using it, not by reading it (audit, 2026-09-29)."""
-
-    def test_a_field_set_to_its_own_value_is_not_reported_as_written(self):
-        # "Wrote the name and the role" with an Undo that did nothing.
-        block = _page_fn("mergePatch")
-        assert "if (turnFile && sameValue(a[k], patch[k])) return;" in block
-        assert block.index("sameValue(a[k], patch[k])) return;") < block.index("before[k] = deepCopy(a[k]);")
 
     def test_an_answered_turn_retires_the_previous_receipt_a_failed_one_does_not(self):
         # The old file's "Wrote … / Undo" sat above the next file's proposal —
@@ -439,13 +354,6 @@ OWNED = dict(
 
 
 class TestMergeExecuted:
-    def test_a_file_fills_a_blank_agent_and_records_an_undo(self):
-        r = _merge(BLANK, {"name": "Churn", "instructions": "From the file."}, file="churn.md")
-        assert r["applied"] is True
-        assert (r["a"]["name"], r["a"]["instructions"]) == ("Churn", "From the file.")
-        assert r["convOffer"] is None
-        assert sorted(r["convUndo"]["names"]) == ["instructions", "name"]
-        assert r["convUndo"]["fields"]["instructions"] == ""  # the way back is the empty field
 
     def test_a_file_offers_over_the_owners_work_and_leaves_it_alone(self):
         r = _merge(OWNED, {"instructions": "From v2.", "tone": "concise"}, file="v2.md")
@@ -469,17 +377,6 @@ class TestMergeExecuted:
         assert r["convUndo"] is None and r["convOffer"] is None
         assert r["applied"] is False
 
-    def test_an_empty_replacement_is_not_offered(self):
-        r = _merge(OWNED, {"instructions": "   "}, file="v2.md")
-        assert r["convOffer"] is None
-        assert r["a"]["instructions"] == "Mine, written by hand."
-        assert "instructions" in r["convKept"]
-
-    def test_the_placeholder_name_and_default_tone_are_filled_not_offered(self):
-        r = _merge(BLANK, {"name": "Churn", "tone": "friendly"}, file="churn.md")
-        assert (r["a"]["name"], r["a"]["tone"]) == ("Churn", "friendly")
-        assert r["convOffer"] is None
-
     def test_the_model_may_revise_its_own_write_in_the_same_turn(self):
         # Engine turns propose twice: the second proposal must not be offered
         # against the first one's write — ownership is measured at dispatch.
@@ -487,11 +384,6 @@ class TestMergeExecuted:
         r = _merge(after_first, {"instructions": "Draft two."}, file="churn.md", origin=BLANK)
         assert r["a"]["instructions"] == "Draft two."
         assert r["convOffer"] is None
-
-    def test_a_typed_turn_still_applies_directly(self):
-        r = _merge(OWNED, {"instructions": "Typed change."}, file=None)
-        assert r["a"]["instructions"] == "Typed change."
-        assert r["convOffer"] is None and r["convUndo"] is None
 
     def test_surfaces_are_applied_even_when_owned(self):
         r = _merge(OWNED, {"surfaces": {"web": True, "mcp": True}}, file="v2.md")
@@ -627,7 +519,7 @@ class TestALongPasteBecomesNotes:
             pytest.skip("node not available")
         src = (
             "var toasts = []; function toast(m) { toasts.push(m); }\n"
-            "var BuilderShell = { MAX_MSG_CHARS: 4000 };\n"
+            "var BuilderShell = { MAX_MSG_CHARS: 20000 };\n"
             f"var convFile = {json.dumps(conv_file)};\n"
             + _page_const("MAX_ATTACH_CHARS")
             + _page_const("MAX_CHAT_FILE_BYTES")

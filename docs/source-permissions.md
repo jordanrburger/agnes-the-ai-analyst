@@ -802,7 +802,7 @@ session whose origin is refused answer `principal_unresolvable` with a
 |---|---|
 | web chat (`session`), user PAT (`user_pat`), schedule (`schedule`), a Slack direct message (`slack_dm`) | allowed, as the person |
 | started by an agent PAT (`agent_pat`) | refused |
-| routed or service Slack thread (`slack_routed`), which answers everyone in a channel as the agent's owner | refused; ask in a direct message |
+| a Slack channel thread answered by a channel-bound agent (`slack_routed`): everyone in the channel reads it | refused; ask in a direct message |
 | a Slack channel thread (`slack_thread`), even one a person started: everyone in the channel reads it | refused; ask in a direct message |
 | driven by anyone other than the person who started it (`foreign_driver`) | refused from then on, including the starter's own later turns |
 | shared by its starter with someone else (`shared`, set by an invite) | refused from then on |
@@ -883,7 +883,7 @@ Delegation (`POST /api/v1/agents/{slug}/delegate`, the in-session
 | Entry point | Private session | Answer |
 |---|---|---|
 | `GET /api/v1/sessions/{id}`, `/artifacts`, `/artifacts/{aid}`, and every drive route (`/messages`, approvals, questions, cancel, delete) | caller is not the starter (an agent PAT counts as its agent's owner), or an admin viewing as the starter | `404 session_not_found`, as for any session the caller cannot see |
-| `GET /api/chat/sessions/{id}/messages`, `/next-actions/memory`, and every session file route under `/api/chat/sessions/{id}/files` | an admin viewing as the starter | `404` |
+| `GET /api/chat/sessions/{id}/messages` and every session file route under `/api/chat/sessions/{id}/files` | an admin viewing as the starter | `404` |
 | `POST /api/chat/{id}/invite` | the conversation to share | `403 session_private`; sharing a conversation that is not private first marks it `shared`, so a later delegated read in it is refused |
 | `POST /api/chat/{id}/join-ticket`, WebSocket `/api/chat/sessions/{id}/join`, `POST /api/chat/{id}/fork` by anyone but the starter | | `403 session_private` (the WebSocket closes `4403 session_private`). These routes act on a co-session, which can never be private, so they are a second line behind the claim |
 | `POST /api/v1/agents/{slug}/delegate` | the target agent is not the starter's own | `200` with `status: "denied"`, `reason: "session_private"`; no child session is created |
@@ -928,6 +928,16 @@ query.
 | `passthrough_path_unsupported` | a path that would read a passthrough table as the service identity (per-table MCP lookup, hybrid registration, policy preview, shared artifact data, a `materialized` BigQuery table, a DuckLake file catalog, a statement the analytics reader would serve), or a service statement BigQuery reports reading one (`tables` names it) or cannot list the tables of | the hint names the supported path |
 | `protected_in_source` | BigQuery denied the read; `object` names the table, `columns` the policy-tagged columns, `required_role` a missing project role | drop the named columns (`SELECT * EXCEPT (…)`), or ask the data owner for access |
 | `source_unavailable` (502) | BigQuery or Google's token endpoint could not be reached, or another request's refresh of the same credential did not finish in time, or BigQuery still rejected the token after renewing it (the next request refreshes it); or Google refused the read because the connection's scope does not cover it (`ACCESS_TOKEN_SCOPE_INSUFFICIENT`, hint says so) | retry later; for a scope refusal ask the administrator (connect and sign-in store a credential only when the BigQuery scope was granted) |
+
+`connect_url` is absolute when the instance's public URL is set (`PUBLIC_URL`,
+else `server.public_url` in `instance.yaml`, else a pinned `AGNES_BASE_URL` /
+`SERVER_URL` origin — the same value the Google callback's `redirect_uri` is
+built from) and root-relative (`/api/source-credentials/bigquery/connect`)
+otherwise; it never falls back to a localhost address. A root-relative link
+means the instance has no public URL, and until an administrator sets one the
+connect flow itself answers `public_url_unset`. `agnes query` prefixes such a
+link with the server it is talking to; the catalog page's table preview links
+only an absolute `connect_url`.
 
 `protected_in_source` is what lets an agent recover from a `SELECT *` over a
 policy-tagged column: the body names the column, and the retry with

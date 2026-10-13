@@ -1,0 +1,17 @@
+{
+  "path": "/admin/marketplaces",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Marketplaces",
+    "chrome": "admin",
+    "admin": true
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

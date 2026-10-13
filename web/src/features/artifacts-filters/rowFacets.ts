@@ -1,5 +1,5 @@
 import type { Facet, FacetMatch } from '../../patterns/facets'
-import type { ArtifactRowData } from '../artifacts-preview/types'
+import type { ArtifactRowData } from './types'
 import { accessShort, ownerName } from './columns'
 import { DRAFT, FINAL, LIVE_DATA, STATIC_DATA, YOU, type FacetKey, type Place } from './state'
 

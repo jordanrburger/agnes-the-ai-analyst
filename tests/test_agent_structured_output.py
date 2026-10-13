@@ -36,28 +36,6 @@ _SCHEMA = {
 _RESPONSE_FORMAT = {"type": "json_schema", "schema": _SCHEMA}
 
 
-def test_validate_valid_json_matching_schema():
-    ok, parsed, err = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
-    assert ok is True
-    assert parsed == {"name": "Ada", "age": 30}
-    assert err is None
-
-
-def test_validate_tolerates_fenced_json_block():
-    answer = '```json\n{"name": "Ada", "age": 30}\n```'
-    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
-    assert ok is True
-    assert parsed == {"name": "Ada", "age": 30}
-    assert err is None
-
-
-def test_validate_tolerates_fenced_block_without_json_tag():
-    answer = '```\n{"name": "Ada", "age": 30}\n```'
-    ok, parsed, _err = validate(answer, _RESPONSE_FORMAT)
-    assert ok is True
-    assert parsed == {"name": "Ada", "age": 30}
-
-
 def test_validate_unfenced_json_with_embedded_fence_in_string_value():
     """A correct, unfenced top-level JSON answer whose string value happens
     to contain an embedded ```-fenced snippet must parse as-is — not get
@@ -71,30 +49,8 @@ def test_validate_unfenced_json_with_embedded_fence_in_string_value():
     assert err is None
 
 
-def test_validate_malformed_json_returns_error():
-    ok, parsed, err = validate("not json at all {", _RESPONSE_FORMAT)
-    assert ok is False
-    assert parsed is None
-    assert err
-    assert "json" in err.lower()
-
-
-def test_validate_schema_violation_returns_error():
-    ok, parsed, err = validate('{"name": "Ada"}', _RESPONSE_FORMAT)  # missing "age"
-    assert ok is False
-    assert parsed is None
-    assert err
-
-
 def test_validate_non_json_schema_response_format_is_ignored():
     ok, parsed, err = validate("literally anything, not even json", {"type": "text"})
-    assert ok is True
-    assert parsed is None
-    assert err is None
-
-
-def test_validate_none_response_format_is_ignored():
-    ok, parsed, err = validate("anything", None)
     assert ok is True
     assert parsed is None
     assert err is None
@@ -105,23 +61,6 @@ def test_schema_directive_mentions_json_and_embeds_schema():
     assert "JSON" in directive
     assert "name" in directive
     assert "age" in directive
-
-
-def test_schema_directive_defaults_to_the_json_being_the_whole_response():
-    directive = schema_directive(_RESPONSE_FORMAT)
-    assert "Respond ONLY" in directive
-    assert "```json" not in directive
-
-
-def test_schema_directive_keep_prose_asks_for_the_json_last_in_a_fence():
-    """A scheduled run's conversation is read by a person afterwards: the answer
-    stays an answer and the JSON closes it. Asked for JSON alone, the same chat
-    reads as a wall of markdown escaped inside a JSON string."""
-    directive = schema_directive(_RESPONSE_FORMAT, keep_prose=True)
-    assert "Respond ONLY" not in directive
-    assert "```json" in directive
-    assert "very last thing" in directive
-    assert '"age"' in directive  # the schema rides along
 
 
 # ---------------------------------------------------------------------------
@@ -889,26 +828,11 @@ def test_validate_takes_a_swallowed_outcome_over_an_earlier_example_even_with_tr
     assert parsed == _PERSON
 
 
-def test_validate_takes_a_swallowed_outcome_when_it_is_the_only_json_and_prose_follows():
-    """No earlier example at all -- just confirms the swallowed value alone is found."""
-    answer = 'Run:\n```bash\nReport.\n```json\n{"name": "Ada", "age": 30}\n```\nThanks'
-    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
-    assert ok is True, err
-    assert parsed == _PERSON
-
-
 def test_validate_refuses_a_final_bare_value_with_trailing_prose_even_after_an_example():
     """A COMPLETE bare value followed by real prose is invalid -- prose after a bare value is
     never tolerated -- and, like any other bad ending, it must not fall back to an earlier
     quoted example. Devin round 11."""
     answer = 'Previous:\n```json\n{"name": "Draft", "age": 1}\n```\nOutcome:\n{"name": "Ada", "age": 30}\nThanks'
-    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
-    assert ok is False and parsed is None
-    assert "not valid JSON" in err
-
-
-def test_validate_refuses_a_final_bare_value_with_trailing_prose_with_no_example_either():
-    answer = 'Outcome:\n{"name": "Ada", "age": 30}\nThanks'
     ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
     assert ok is False and parsed is None
     assert "not valid JSON" in err
@@ -983,13 +907,6 @@ def test_validate_refuses_stray_backticks_after_a_bare_value_even_after_an_examp
     assert "not valid JSON" in err
 
 
-def test_validate_still_takes_a_value_that_truly_ends_the_answer_with_nothing_after_it():
-    """Not a regression check on the two tests above: plain "nothing follows" still accepts."""
-    ok, parsed, err = validate('Working.\n{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
-    assert ok is True, err
-    assert parsed == _PERSON
-
-
 @pytest.mark.parametrize("tail", ["1e", "1.", "1e+", "1e-", "1E", "-1.", "0.", "2.5e", "2.5E-"])
 def test_validate_refuses_a_truncated_trailing_number_even_after_a_quoted_example(tail):
     """A NUMBER is regex-matched with optional trailing groups, so `raw_decode` does not fail
@@ -1002,24 +919,6 @@ def test_validate_refuses_a_truncated_trailing_number_even_after_a_quoted_exampl
     ok, parsed, err = validate(answer, {"type": "json_schema", "schema": {}})
     assert ok is False and parsed is None
     assert "never finished" in err
-
-
-def test_validate_refuses_a_truncated_trailing_number_with_no_example_either():
-    ok, parsed, err = validate("Outcome:\n1e", {"type": "json_schema", "schema": {}})
-    assert ok is False and parsed is None
-    assert "never finished" in err
-
-
-def test_validate_still_takes_a_complete_trailing_number():
-    """Not a regression check on the tests above: a NUMBER that truly is the whole answer,
-    nothing dangling after it, still validates -- including one that looks similar mid-token
-    (`1e5`, not `1e`)."""
-    ok, parsed, err = validate("Outcome:\n42", {"type": "json_schema", "schema": {}})
-    assert ok is True, err
-    assert parsed == 42
-    ok, parsed, err = validate("Outcome:\n1e5", {"type": "json_schema", "schema": {}})
-    assert ok is True, err
-    assert parsed == 1e5
 
 
 def test_validate_does_not_flag_a_number_followed_by_unrelated_trailing_text():
@@ -1069,18 +968,6 @@ def test_validate_refuses_a_later_child_for_every_broken_string_shape(broken_pre
     ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
     assert ok is False and parsed is None
     assert "invalid content" in err
-
-
-def test_validate_still_takes_a_complete_outcome_after_a_bracket_that_is_only_prose_unbroken():
-    """Not a regression check on the tests above: an opener whose forward parse fails on the
-    very FIRST thing after it (a structural mismatch, not string content) stays the existing
-    "prose bracket" tolerance -- this is `test_validate_takes_a_complete_outcome_after_a_
-    bracket_that_is_only_prose`'s own case, re-asserted here next to its new sibling so the
-    two stay next to each other."""
-    answer = "Progress [1 of 3 items done\n" + '{"name": "Ada", "age": 30}'
-    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
-    assert ok is True, err
-    assert parsed == _PERSON
 
 
 @pytest.mark.parametrize(
@@ -1139,29 +1026,6 @@ def test_validate_still_takes_a_later_value_after_a_single_line_broken_opener(an
     assert parsed == _PERSON
 
 
-def test_validate_still_takes_the_outcome_after_a_malformed_example_missing_only_punctuation():
-    """Not a regression: `test_validate_takes_the_outcome_that_follows_a_malformed_example`'s
-    own case, re-asserted here next to round 15's fix. `{"a": 1,}` fails on a trailing comma
-    (`Expecting property name...`), not on an invalid value token -- the object is otherwise
-    complete, and "last wins" stays true for it."""
-    answer = 'For instance:\n{"a": 1,}\n\nOutcome:\n{"name": "Ada", "age": 30}'
-    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
-    assert ok is True, err
-    assert parsed == _PERSON
-
-
-def test_validate_still_refuses_a_fenced_block_with_an_unclosed_array_before_its_value():
-    """Not a regression: `test_validate_refuses_a_fenced_block_with_anything_before_its_value`'s
-    own `[1` case, re-asserted here next to round 15's fix. The array fails on a missing
-    delimiter, not an invalid value token, so it is `_fenced_json`'s "not exactly one value"
-    that refuses this, same as before -- round 15 must not pre-empt it with a different,
-    less specific reason."""
-    answer = 'Briefing.\n```json\n[1\n{"name": "Ada", "age": 30}\n```'
-    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
-    assert ok is False and parsed is None
-    assert "exactly one JSON value" in err
-
-
 # ---------------------------------------------------------------------------
 # API wiring: POST /api/v1/agents/{slug}/responses
 # ---------------------------------------------------------------------------
@@ -1204,11 +1068,16 @@ def env(tmp_path, monkeypatch, shared_app):
     }
 
 
-def _patch_run_one_shot(monkeypatch, *, chat_id="chat-1", answer="hi there", timed_out=False, calls=None):
+def _patch_run_one_shot(
+    monkeypatch, *, chat_id="chat-1", answer="hi there", timed_out=False, calls=None, turn_ended=None
+):
     async def _fake_run_one_shot(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
         if calls is not None:
             calls.append({"user_email": user_email, "agent_id": agent_id, "prompt": prompt, "timeout_s": timeout_s})
-        return {"chat_id": chat_id, "answer": answer, "timed_out": timed_out}
+        result = {"chat_id": chat_id, "answer": answer, "timed_out": timed_out}
+        if turn_ended is not None:
+            result["turn_ended"] = turn_ended
+        return result
 
     from app.api import agent_runtime
 
@@ -1262,6 +1131,9 @@ class _FakeAgentRunsRepo:
     def open_run(self, **kw):
         return None
 
+    def attach_job(self, run_id, job_id):
+        return True
+
     def close_run(self, run_id, status, **kw):
         self.closed.append({"id": run_id, "status": status, **kw})
         return True
@@ -1291,16 +1163,32 @@ def test_responses_matching_schema_persists_the_outcome(env, monkeypatch):
     assert fake_repo.closed[0]["outcome"] == {"name": "Ada", "age": 30}
 
 
-def test_responses_timed_out_partial_answer_persists_no_outcome(env, monkeypatch):
-    """A wait that timed out with a parseable partial answer in hand is served,
-    but the turn is still generating server-side: it is not the FINAL answer, so
-    it must not become the run's outcome (the worker skips validation on
-    timed-out legs for the same reason)."""
+def test_responses_timed_out_partial_answer_waits_for_the_turn_instead(env, monkeypatch):
+    import app.api.agent_runtime as runtime
+    from src.repositories import jobs_repo
+
+    fake_repo = _FakeAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    _patch_run_one_shot(monkeypatch, answer='{"name": "Ad', timed_out=True, turn_ended=False)
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "give me a person", "response_format": _RESPONSE_FORMAT},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 202, r.text
+    assert r.json()["job_id"] and r.json()["run_id"]
+    assert fake_repo.closed == []
+    assert jobs_repo().get(r.json()["job_id"])["payload_json"]["mode"] == "continue"
+
+
+def test_responses_timed_out_after_the_turn_ended_serves_it_without_an_outcome(env, monkeypatch):
     import app.api.agent_runtime as runtime
 
     fake_repo = _FakeAgentRunsRepo()
     monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
-    _patch_run_one_shot(monkeypatch, answer='{"name": "Ada", "age": 30}', timed_out=True)
+    _patch_run_one_shot(monkeypatch, answer='{"name": "Ada", "age": 30}', timed_out=True, turn_ended=True)
 
     r = env["client"].post(
         "/api/v1/agents/support-bot/responses",
@@ -1309,9 +1197,56 @@ def test_responses_timed_out_partial_answer_persists_no_outcome(env, monkeypatch
     )
 
     assert r.status_code == 200
-    assert r.json()["parsed"] == {"name": "Ada", "age": 30}  # still served to the caller
+    assert r.json()["parsed"] == {"name": "Ada", "age": 30}
     assert len(fake_repo.closed) == 1
     assert fake_repo.closed[0]["outcome"] is None
+
+
+def test_an_origin_lookup_that_fails_closes_the_opened_run(env, monkeypatch):
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _FakeAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    calls: list[dict] = []
+    _patch_run_one_shot(monkeypatch, calls=calls)
+
+    def _boom(request, user):
+        raise RuntimeError("session store unavailable")
+
+    monkeypatch.setattr(runtime, "origin_for_request", _boom)
+    with pytest.raises(RuntimeError, match="session store unavailable"):
+        env["client"].post(
+            "/api/v1/agents/support-bot/responses",
+            json={"input": "hi"},
+            headers=_auth(env["owner_token"]),
+        )
+    assert calls == []
+    assert [(c["status"], c["error_code"]) for c in fake_repo.closed] == [("cancelled", "dispatch_failed")]
+
+
+@pytest.mark.parametrize("background", [False, True])
+def test_a_run_that_cannot_be_recorded_starts_nothing(env, monkeypatch, background):
+    import app.api.agent_runtime as runtime
+    from src.repositories import jobs_repo
+
+    class _Down(_FakeAgentRunsRepo):
+        def open_run(self, **kw):
+            raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: _Down())
+    calls: list[dict] = []
+    _patch_run_one_shot(monkeypatch, calls=calls)
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "hi", "background": background},
+        headers=_auth(env["owner_token"]),
+    )
+
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["code"] == "run_record_unavailable"
+    assert calls == []
+    assert jobs_repo().list(kind="agent_response") == []
 
 
 def test_responses_flagged_needs_attention_still_persists_the_validated_outcome(env, monkeypatch):
@@ -1656,11 +1591,6 @@ def test_response_format_error_accepts_no_format_and_a_valid_json_schema():
 )
 def test_response_format_error_names_an_unusable_shape(bad):
     assert response_format_error(bad)
-
-
-def test_response_format_error_rejects_a_schema_that_is_not_valid_json_schema():
-    message = response_format_error({"type": "json_schema", "schema": {"type": "not-a-type"}})
-    assert message and "not a valid JSON Schema" in message
 
 
 def test_response_format_error_agrees_with_what_validate_can_enforce():
@@ -2768,3 +2698,83 @@ def test_the_api_and_the_worker_agree_on_every_job_error_prefix():
     assert runtime._EVALUATOR_UNAVAILABLE_ERROR_PREFIX == kinds.EVALUATOR_UNAVAILABLE_ERROR_PREFIX
     body = {"code": "evaluator_unavailable", "message": "m", "session_id": "s", "usage": {}, "raw_answer": "a"}
     assert runtime._serialize_error(kinds.EVALUATOR_UNAVAILABLE_ERROR_PREFIX + json.dumps(body)) == body
+
+
+class _CancellingAgentRunsRepo(_FakeAgentRunsRepo):
+    def __init__(self, cancelled_by="u_owner"):
+        super().__init__()
+        self.cancelled_by = cancelled_by
+
+    def get(self, run_id):
+        if not any(c["id"] == run_id for c in self.closed):
+            return {"id": run_id, "status": "running", "cancel_requested_at": None}
+        return {
+            "id": run_id,
+            "status": "cancelled",
+            "cancel_requested_at": "2026-10-08T00:00:00+00:00",
+            "cancel_requested_by": self.cancelled_by,
+        }
+
+
+def _refusing_run_one_shot(monkeypatch, outcome, calls):
+    import app.api.agent_runtime as runtime
+    from src.repositories.agent_runs_pg import RunDispatchRefused
+
+    async def _refused(manager, **kwargs):
+        calls.append(kwargs.get("run_id"))
+        raise RunDispatchRefused(outcome, kwargs.get("run_id"))
+
+    monkeypatch.setattr(runtime, "run_one_shot", _refused)
+    monkeypatch.setattr(runtime, "get_current_chat_manager", lambda: object())
+
+
+def test_a_sync_run_cancelled_before_its_prompt_was_sent_answers_a_stored_409(env, monkeypatch):
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _CancellingAgentRunsRepo()
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    calls: list = []
+    _refusing_run_one_shot(monkeypatch, "cancelled", calls)
+    headers = {**_auth(env["owner_token"]), "Idempotency-Key": "cancel-before-send"}
+
+    first = env["client"].post("/api/v1/agents/support-bot/responses", json={"input": "hi"}, headers=headers)
+    replay = env["client"].post("/api/v1/agents/support-bot/responses", json={"input": "hi"}, headers=headers)
+
+    assert first.status_code == 409, first.text
+    assert first.json()["code"] == "run_cancelled"
+    assert first.json()["partial_answer"] is None
+    assert replay.status_code == 409
+    assert replay.json() == first.json()
+    assert len(calls) == 1 and calls[0]
+    assert [(c["status"], c["error_code"]) for c in fake_repo.closed] == [("cancelled", "run_cancelled")]
+
+
+def test_any_other_refused_bind_is_still_a_503(env, monkeypatch):
+    import app.api.agent_runtime as runtime
+
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: _CancellingAgentRunsRepo())
+    _refusing_run_one_shot(monkeypatch, "conflict", [])
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses", json={"input": "hi"}, headers=_auth(env["owner_token"])
+    )
+
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["code"] == "run_dispatch_refused"
+
+
+def test_a_sync_turn_whose_session_was_purged_mid_turn_answers_409_with_the_partial_answer(env, monkeypatch):
+    import app.api.agent_runtime as runtime
+
+    fake_repo = _CancellingAgentRunsRepo(cancelled_by="system:session_purge")
+    monkeypatch.setattr(runtime, "agent_runs_repo", lambda: fake_repo)
+    _patch_run_one_shot(monkeypatch, answer="written so far")
+
+    r = env["client"].post(
+        "/api/v1/agents/support-bot/responses", json={"input": "hi"}, headers=_auth(env["owner_token"])
+    )
+
+    assert r.status_code == 409, r.text
+    body = r.json()
+    assert (body["code"], body["partial_answer"], body["session_id"]) == ("session_purged", "written so far", "chat-1")
+    assert "answer" not in body

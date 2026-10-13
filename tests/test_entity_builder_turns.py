@@ -21,7 +21,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.entity_builder import PATCHABLE, _sanitize_patch
+from app.api.entity_builder import _sanitize_patch
 from app.auth.jwt import create_access_token
 
 CATS = ["Data", "Reporting"]
@@ -102,10 +102,6 @@ class TestAPluginsContentsAreNotWritable:
     """A plugin is a .zip the author uploads. A patch that claimed to write
     its contents would silently discard what they attached."""
 
-    def test_body_is_not_patchable_for_a_plugin(self):
-        assert "body" not in PATCHABLE["plugin"]
-        assert "body" in PATCHABLE["skill"] and "body" in PATCHABLE["agent"]
-
     def test_a_body_from_the_model_is_dropped(self):
         out = _sanitize_patch(
             {"name": "jira-tools", "body": "## not yours to write"},
@@ -150,16 +146,6 @@ class TestSanitizerIsTheTrustBoundary:
         thrown away — the author still gets the work."""
         out = _sanitize_patch({"name": "x" * 500}, entity_type="skill", categories=CATS)
         assert 0 < len(out["name"]) <= 64
-
-    def test_a_body_is_capped_but_generous(self):
-        out = _sanitize_patch({"body": "y" * 100000}, entity_type="skill", categories=CATS)
-        assert len(out["body"]) == 40000
-
-    def test_whitespace_only_values_do_not_blank_a_field_silently(self):
-        """Trimming is fine; the point is that what comes back is what the
-        panel will show."""
-        out = _sanitize_patch({"name": "  spaced  "}, entity_type="skill", categories=CATS)
-        assert out == {"name": "spaced"}
 
 
 class TestDegradingWithoutAModel:

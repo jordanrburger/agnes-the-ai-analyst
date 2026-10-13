@@ -39,7 +39,7 @@ def world(monkeypatch):
     )
     monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: state.available)
     monkeypatch.setattr(kai_mod, "_agent_row", lambda agent_id: state.agent if agent_id == "a1" else None)
-    monkeypatch.setattr(kai_mod, "_active_notes_in_budget", lambda agent_id, as_of: list(state.notes))
+    monkeypatch.setattr(kai_mod, "_active_notes_in_budget", lambda agent, session: list(state.notes))
     return state
 
 
@@ -81,6 +81,13 @@ def test_the_rule_file_carries_the_notes_and_the_recipe(world):
     assert "## Proposing a note" in text
 
 
+def test_an_auto_mode_agent_gets_the_saving_recipe(world):
+    world.agent = _agent(memory_write_mode="auto")
+    text = kai_mod._user_memory_members(_session(), world.agent)[ARCNAME].decode("utf-8")
+    assert "## Saving a note" in text
+    assert "## Proposing a note" not in text
+
+
 def test_a_conversation_without_memory_and_a_user_who_turned_it_off_get_nothing(world):
     assert kai_mod._user_memory_members(_session(memory_off=True), world.agent) == {}
     assert kai_mod._user_memory_members(_session(), _agent(memory_write_mode="off")) == {}
@@ -97,8 +104,8 @@ def test_a_failure_reading_the_notes_ships_nothing_and_does_not_raise(world, mon
 def test_the_notes_are_read_as_of_the_conversations_start(world, monkeypatch):
     seen = []
 
-    def spy(agent_id, as_of):
-        seen.append(as_of)
+    def spy(agent, session):
+        seen.append(getattr(session, "started_at", None))
         return list(world.notes)
 
     monkeypatch.setattr(kai_mod, "_active_notes_in_budget", spy)
@@ -122,12 +129,16 @@ def test_only_notes_active_by_the_start_of_the_conversation_are_pinned(monkeypat
     monkeypatch.setattr(
         repositories, "agent_memories_repo", lambda: SimpleNamespace(list_active=lambda agent_id: list(rows))
     )
+    monkeypatch.setattr(repositories, "users_repo", lambda: SimpleNamespace(get_by_email=lambda email: OWNER))
 
-    kept = [row["id"] for row in kai_mod._active_notes_in_budget("a1", as_of)]
+    def notes_as_of(started_at):
+        return [row["id"] for row in kai_mod._active_notes_in_budget(_agent(), _session(started_at=started_at))]
+
+    kept = notes_as_of(as_of)
     assert kept == ["at", "naive-before", "unknown", "before"]
-    assert [row["id"] for row in kai_mod._active_notes_in_budget("a1", None)] == [row["id"] for row in rows]
+    assert notes_as_of(None) == [row["id"] for row in rows]
     naive_as_of = datetime(2026, 1, 1, 12, 0)  # noqa: DTZ001
-    assert [row["id"] for row in kai_mod._active_notes_in_budget("a1", naive_as_of)] == kept
+    assert notes_as_of(naive_as_of) == kept
 
 
 def test_two_builds_are_byte_identical(world):
@@ -255,4 +266,4 @@ def test_another_users_default_agent_gets_no_rule_file_in_the_built_archive(seed
 
     members = _archive_members(session, owner)
     assert ARCNAME not in members
-    assert ".claude/agent-memory.md" in members
+    assert ".claude/agent-memory.md" not in members

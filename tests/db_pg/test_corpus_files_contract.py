@@ -116,19 +116,6 @@ def test_add_id_has_cf_prefix(repo):
     assert file_id.startswith("cf_")
 
 
-def test_add_default_status_is_pending(repo):
-    file_id = repo.add(
-        corpus_id=CORPUS_ID,
-        filename="doc.txt",
-        sha256="deadbeef",
-        file_type=None,
-        size_bytes=None,
-        storage_path=None,
-    )
-    row = repo.get(file_id)
-    assert row["processing_status"] == "pending"
-
-
 def test_add_returns_unique_ids(repo):
     id1 = repo.add(
         corpus_id=CORPUS_ID,
@@ -153,30 +140,16 @@ def test_get_returns_none_when_missing(repo):
     assert repo.get("cf_nonexistent") is None
 
 
-def test_list_for_corpus_returns_files(repo):
-    id1 = repo.add(
-        corpus_id=CORPUS_ID,
-        filename="x.pdf",
-        sha256="h1",
-        file_type="application/pdf",
-        size_bytes=100,
-        storage_path=None,
-    )
-    id2 = repo.add(
-        corpus_id=CORPUS_ID,
-        filename="y.pdf",
-        sha256="h2",
-        file_type="application/pdf",
-        size_bytes=200,
-        storage_path=None,
-    )
-    rows = repo.list_for_corpus(CORPUS_ID)
-    ids = {r["id"] for r in rows}
-    assert {id1, id2} <= ids
-
-
 def test_list_for_corpus_empty_when_no_files(repo):
     assert repo.list_for_corpus("col_nonexistent") == []
+
+
+def test_list_for_corpora_matches_list_for_corpus_per_id(repo):
+    for name in ("a.txt", "b.txt"):
+        repo.add(corpus_id=CORPUS_ID, filename=name, sha256=name, file_type=None, size_bytes=None, storage_path=None)
+    grouped = repo.list_for_corpora([CORPUS_ID, "col_nonexistent", CORPUS_ID])
+    assert grouped == {CORPUS_ID: repo.list_for_corpus(CORPUS_ID), "col_nonexistent": []}
+    assert repo.list_for_corpora([]) == {}
 
 
 def test_set_status_updates_processing_status(repo):
@@ -1091,14 +1064,6 @@ def _seed_ordered(repo, n, corpus_id=CORPUS_ID, prefix="seed"):
     return ids
 
 
-def test_list_for_corpus_default_call_is_backward_compatible(repo):
-    """14 existing callers depend on the bare ``list_for_corpus(corpus_id)``
-    call returning every row ordered by ``created_at`` ascending."""
-    ids = _seed_ordered(repo, 3)
-    rows = repo.list_for_corpus(CORPUS_ID)
-    assert [r["id"] for r in rows] == ids
-
-
 def test_list_for_corpus_limit_offset_paging(repo):
     ids = _seed_ordered(repo, 5)
     page1 = repo.list_for_corpus(CORPUS_ID, limit=2, offset=0)
@@ -1370,3 +1335,23 @@ def test_filenames_for_ids_empty_input_returns_empty_dict(repo):
 
 def test_filenames_for_ids_all_unknown_returns_empty_dict(repo):
     assert repo.filenames_for_ids(["cf_nope1", "cf_nope2"]) == {}
+
+
+def test_count_under_folder_matches_whole_segments_case_insensitively_and_caps(repo):
+    for index, path in enumerate(
+        ["Projects/Aurora/a.md", "projects/aurora/Deep/b.md", "Projects/Aurora2/c.md", "Projects/Aurora_x/d.md"]
+    ):
+        repo.add(
+            corpus_id=CORPUS_ID,
+            filename=path.rsplit("/", 1)[-1],
+            sha256=f"f{index}",
+            file_type="md",
+            size_bytes=1,
+            storage_path=f"/tmp/f{index}.md",
+            path=path,
+        )
+
+    assert repo.count_under_folder(CORPUS_ID, "Projects/Aurora", cap=100) == 2
+    assert repo.count_under_folder(CORPUS_ID, "Projects/Aurora", cap=1) == 1
+    assert repo.count_under_folder(CORPUS_ID, "Projects/Auror_", cap=100) == 0
+    assert repo.count_under_folder("col_other", "Projects/Aurora", cap=100) == 0

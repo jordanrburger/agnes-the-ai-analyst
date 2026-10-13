@@ -29,7 +29,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 from app.web.admin_signals import (
     ADMIN_SIGNALS,
@@ -60,7 +60,7 @@ class ResolvedSignal:
     title: str
     zone: str
     severity: str
-    signal: Optional[Signal]
+    signal: Signal | None
     failed: bool = False
 
     @property
@@ -80,7 +80,7 @@ class ResolvedSignal:
         }
 
 
-def _resolve_one(spec: SignalSpec) -> Optional[ResolvedSignal]:
+def _resolve_one(spec: SignalSpec) -> ResolvedSignal | None:
     try:
         signal = spec.resolve()
     except Exception:
@@ -139,7 +139,7 @@ def resolve_waiting_decisions() -> list[ResolvedSignal]:
 # --- Zone 2 cache -----------------------------------------------------------
 
 _cache_lock = threading.Lock()
-_cache_value: Optional[list[ResolvedSignal]] = None
+_cache_value: list[ResolvedSignal] | None = None
 _cache_at: float = 0.0
 
 
@@ -167,11 +167,11 @@ def resolve_needs_fixing(*, force: bool = False) -> list[ResolvedSignal]:
 #: sitewide latency regression that would later be blamed on templates.
 _SETUP_RAIL_TTL_SECONDS = 30
 _setup_rail_lock = threading.Lock()
-_setup_rail_value: Optional[dict] = None
+_setup_rail_value: dict | None = None
 _setup_rail_at: float = 0.0
 
 
-def resolve_setup_rail(*, force: bool = False) -> Optional[dict]:
+def resolve_setup_rail(*, force: bool = False) -> dict | None:
     """The chain as the rail needs it, memoised for `_SETUP_RAIL_TTL_SECONDS`.
 
     Returns ``{"done", "total", "complete", "steps": [{label, done, failed,
@@ -515,29 +515,96 @@ def _area_people() -> dict:
 
     groups = user_groups_repo().list_all()
     active_users = [u for u in users_repo().list_all() if u.get("active", True)]
-    granted_group_ids = {g["group_id"] for g in _data_package_grants()}
+    grants = _data_package_grants()
+    granted_group_ids = {g["group_id"] for g in grants}
 
     everyone_ids = {g["id"] for g in groups if g.get("is_system") and g.get("name") == "Everyone"}
     admin_ids = {g["id"] for g in groups if g.get("is_system") and g.get("name") == "Admin"}
 
-    members = user_group_members_repo()
-    if granted_group_ids & everyone_ids:
-        # Auto-membership: a grant to Everyone covers every account.
-        uncovered = 0
-        covered_count = len(active_users)
-    else:
-        covered: set[str] = set()
-        for gid in granted_group_ids | admin_ids:  # admins have god-mode
-            # `list_members_for_group` joins users — `id` is the USER id.
-            covered.update(m["id"] for m in members.list_members_for_group(gid))
-        covered_count = sum(1 for u in active_users if u["id"] in covered)
-        uncovered = len(active_users) - covered_count
+    member_ids = user_group_members_repo().list_active_member_ids_by_group(sorted(admin_ids | granted_group_ids))
+
+    def members_of(group_ids: set[str]) -> set[str]:
+        if group_ids & everyone_ids:
+            return {u["id"] for u in active_users}
+        out: set[str] = set()
+        for gid in group_ids:
+            out.update(member_ids.get(gid, ()))
+        return out
+
+    admin_members = members_of(admin_ids)
+    covered = admin_members | members_of(granted_group_ids)
+    covered_count = sum(1 for u in active_users if u["id"] in covered)
 
     return {
         "people": len(active_users),
         "groups": len(groups),
         "covered": covered_count,
-        "uncovered": uncovered,
+        "uncovered": len(active_users) - covered_count,
+        **_delivery(active_users, grants, admin_members, member_ids),
+    }
+
+
+_DELIVERY_CONFIRMATIONS = 3
+
+
+def _delivery(
+    active_users: list[dict],
+    grants: list[dict],
+    admin_members: set[str],
+    member_ids: dict[str, list[str]] | None = None,
+) -> dict:
+    from app.instance_config import get_stack_auto_membership
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import HIDDEN_STATUSES, UNDELIVERABLE_STATUSES, StackResolver
+    from src.grant_scopes import EVERYONE
+    from src.repositories import data_packages_repo, user_group_members_repo, user_stack_subscriptions_repo
+    from src.service_accounts import is_person
+
+    packages = data_packages_repo()
+    with_tables = {pid for pid, ids in packages.list_member_ids_bulk().items() if ids}
+    deliverable = {
+        p["id"]
+        for p in packages.list(limit=100000)
+        if p["id"] in with_tables and (p.get("status") or "prod") not in HIDDEN_STATUSES | UNDELIVERABLE_STATUSES
+    }
+    people = {u["id"] for u in active_users if is_person(u)} - admin_members
+    auto_membership = get_stack_auto_membership()
+    member_ids = member_ids or {}
+    live_grants = [g for g in grants if g["resource_id"] in deliverable]
+    missing_groups = sorted(
+        {g["group_id"] for g in live_grants if g.get("scope") != EVERYONE and g["group_id"] not in member_ids}
+    )
+    if missing_groups:
+        member_ids = {**member_ids, **user_group_members_repo().list_active_member_ids_by_group(missing_groups)}
+    subscribers: dict[str, list[str]] = {}
+    if not auto_membership:
+        subscribers = user_stack_subscriptions_repo().list_users_subscribed_to_many(
+            "data_package",
+            sorted({g["resource_id"] for g in live_grants if g.get("requirement") != "required"}),
+        )
+
+    candidates: set[str] = set()
+    reaching_packages: set[str] = set()
+    for grant in live_grants:
+        if grant.get("scope") == EVERYONE:
+            audience = set(people)
+        else:
+            audience = set(member_ids.get(grant["group_id"], ())) & people
+        if grant.get("requirement") != "required" and not auto_membership:
+            audience &= set(subscribers.get(grant["resource_id"], ()))
+        if audience:
+            candidates |= audience
+            reaching_packages.add(grant["resource_id"])
+
+    resolver = StackResolver()
+    delivered = any(
+        any(entry.id in deliverable for entry in resolver.stack(uid, ResourceType.DATA_PACKAGE))
+        for uid in sorted(candidates)[:_DELIVERY_CONFIRMATIONS]
+    )
+    return {
+        "delivers_to_person": delivered,
+        "reached_people": len(candidates) if delivered else 0,
+        "reached_packages": len(reaching_packages) if delivered else 0,
     }
 
 
@@ -558,7 +625,7 @@ def _area_access() -> dict:
     }
 
 
-def _safe(label: str, resolver) -> Optional[dict]:
+def _safe(label: str, resolver) -> dict | None:
     """Run an area resolver, or log and return None. One broken backend must
     degrade the steps that read it, never the page."""
     try:
@@ -585,12 +652,12 @@ def _step(
     why: str,
     href: str,
     cta: str,
-    area: Optional[dict],
-    done_cta: Optional[str] = None,
-    done_href: Optional[str] = None,
-    facts: Optional[list] = None,
-    health: Optional[dict] = None,
-    aside: Optional[dict] = None,
+    area: dict | None,
+    done_cta: str | None = None,
+    done_href: str | None = None,
+    facts: list | None = None,
+    health: dict | None = None,
+    aside: dict | None = None,
 ) -> dict:
     failed = area is None
     return {
@@ -620,7 +687,7 @@ def _step(
     }
 
 
-def _build_steps(data: Optional[dict], people: Optional[dict], access: Optional[dict]) -> list[dict]:
+def _build_steps(data: dict | None, people: dict | None, access: dict | None) -> list[dict]:
     d = data or {}
     p = people or {}
     a = access or {}
@@ -810,13 +877,9 @@ def _build_steps(data: Optional[dict], people: Optional[dict], access: Optional[
         ),
     ]
 
-    # Step six is the chain read back to front: it is done only when nothing
-    # earlier is merely "done" while still broken. It is deliberately the one
-    # step whose completion an admin cannot tick by visiting a page — "did my
-    # change actually reach anyone?" is the question the product could not
-    # answer at all before.
-    chain_ok = all(s["done"] for s in steps) and not (unhealthy_sources or unpackaged or uncovered or unshared)
-    reach = min(p.get("covered", 0), p.get("people", 0))
+    chain_ok = all(s["done"] for s in steps) and bool(p.get("delivers_to_person"))
+    reached_people = p.get("reached_people", 0)
+    reached_packages = p.get("reached_packages", 0)
     steps.append(
         _step(
             "verify",
@@ -825,21 +888,18 @@ def _build_steps(data: Optional[dict], people: Optional[dict], access: Optional[
             # makes this row a "could not be checked", never a green tick.
             area=(access if None not in (data, people, access) else None),
             done=chain_ok,
-            # Reports what HAS reached people even while the step is open —
-            # "nothing has reached anyone" would be a plain falsehood on an
-            # instance whose only unfinished step is "invite your team".
             detail=(
-                f"{reach} {_plural(reach, 'person', 'people')} can pull "
-                f"{a.get('shared', 0)} {_plural(a.get('shared', 0), 'package', 'packages')}"
+                f"{reached_packages} {_plural(reached_packages, 'package reaches', 'packages reach')} "
+                f"{reached_people} {_plural(reached_people, 'person', 'people')} besides admins"
                 f"{'.' if chain_ok else ' so far.'}"
-                if reach and a.get("shared")
-                else "Nothing has reached anyone yet."
+                if p.get("delivers_to_person")
+                else "No package has reached anyone besides admins yet."
             ),
             why=(
                 "Simulate a person to see the instance exactly as their groups leave it — the packages, "
                 "tools and library they get — before they tell you something is missing."
             ),
-            facts=[{"n": reach, "label": "reached"}],
+            facts=[{"n": reached_people, "label": "reached"}],
             # The Simulate LENS, not the Access workspace: Simulate is a real
             # URL (`?lens=simulate`), and a CTA that says "Simulate a person"
             # while landing on the grant editor is the one broken promise this

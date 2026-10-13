@@ -38,13 +38,24 @@ def calls(monkeypatch):
         return _resp(200, {"items": [_ITEM], "next_cursor": None})
 
     def fake_post(path, **kw):
-        seen.append(("POST", path, {}))
+        seen.append(("POST", path, kw.get("params") or {}))
         if path.endswith("/missing/read"):
             return _resp(404, {"detail": "notification_not_found"})
         if path.endswith("read-all"):
             return _resp(200, {"marked": 3})
+        if path.endswith("/unread"):
+            return _resp(200, {"id": "n1", "read": False})
         return _resp(200, {"id": "n1", "read": True})
 
+    def fake_delete(path, **kw):
+        seen.append(("DELETE", path, kw.get("params") or {}))
+        if path.endswith("/needs"):
+            return _resp(409, {"detail": "This still needs you, so it cannot be deleted until it is handled."})
+        if path == "/api/notifications":
+            return _resp(200, {"deleted": 4})
+        return httpx.Response(204, request=httpx.Request("DELETE", "http://x"))
+
+    monkeypatch.setattr(mod, "api_delete", fake_delete)
     monkeypatch.setattr(mod, "api_get", fake_get)
     monkeypatch.setattr(mod, "api_post", fake_post)
     return seen
@@ -107,3 +118,82 @@ def test_list_pages_with_before_and_prints_the_next_cursor(monkeypatch):
     assert "agnes notifications list --before CUR2" in result.output
     as_json = runner.invoke(app, ["notifications", "list", "--json"])
     assert json.loads(as_json.output)["next_cursor"] == "CUR2"
+
+
+def test_the_next_page_hint_keeps_the_section(monkeypatch):
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _resp(200, {"items": [_ITEM], "next_cursor": "CUR2"}))
+    result = runner.invoke(app, ["notifications", "list", "--updates"])
+    assert result.exit_code == 0, result.output
+    assert "agnes notifications list --updates --before CUR2" in result.output
+
+
+def test_list_marks_a_handled_item_and_never_as_unread(monkeypatch):
+    handled = {**_ITEM, "resolved_at": "2026-10-07T09:00:00+00:00"}
+    monkeypatch.setattr(mod, "api_get", lambda path, **kw: _resp(200, {"items": [handled], "next_cursor": None}))
+    result = runner.invoke(app, ["notifications", "list"])
+    assert result.exit_code == 0, result.output
+    line = next(ln for ln in result.output.splitlines() if "n1" in ln)
+    assert line.startswith("  n1") and line.endswith("(handled)")
+
+
+def test_list_marks_work_that_needs_you_and_can_show_only_that(calls, monkeypatch):
+    waiting = {**_ITEM, "id": "n2", "needs_you": True, "read_at": "2026-10-07T09:00:00+00:00"}
+    seen: list[dict] = []
+
+    def fake_get(path, **kw):
+        seen.append(kw.get("params") or {})
+        return _resp(200, {"items": [waiting], "next_cursor": None})
+
+    monkeypatch.setattr(mod, "api_get", fake_get)
+    result = runner.invoke(app, ["notifications", "list", "--needs-you"])
+    assert result.exit_code == 0, result.output
+    assert seen[-1]["section"] == "needs_you"
+    assert any(line.startswith("! n2") for line in result.output.splitlines())
+    runner.invoke(app, ["notifications", "list", "--updates"])
+    assert seen[-1]["section"] == "updates"
+
+
+def test_list_refuses_both_sections_at_once(calls):
+    result = runner.invoke(app, ["notifications", "list", "--needs-you", "--updates"])
+    assert result.exit_code == 2
+
+
+def test_read_all_can_be_limited_to_one_section(calls):
+    result = runner.invoke(app, ["notifications", "read", "--all", "--updates"])
+    assert result.exit_code == 0, result.output
+    assert calls == [("POST", "/api/notifications/read-all", {"section": "updates"})]
+
+
+def test_a_section_without_all_is_refused(calls):
+    assert runner.invoke(app, ["notifications", "read", "n1", "--needs-you"]).exit_code == 2
+    assert runner.invoke(app, ["notifications", "read", "--all", "--needs-you", "--updates"]).exit_code == 2
+    assert calls == []
+
+
+def test_unread_marks_one_item(calls):
+    result = runner.invoke(app, ["notifications", "unread", "n1"])
+    assert result.exit_code == 0 and "unread" in result.output
+    assert calls == [("POST", "/api/notifications/n1/unread", {})]
+
+
+def test_delete_one_and_all_read_updates(calls):
+    assert runner.invoke(app, ["notifications", "delete", "n1"]).exit_code == 0
+    result = runner.invoke(app, ["notifications", "delete", "--read", "--updates"])
+    assert result.exit_code == 0 and "Deleted 4" in result.output
+    assert calls == [
+        ("DELETE", "/api/notifications/n1", {}),
+        ("DELETE", "/api/notifications", {"section": "updates", "read": "true"}),
+    ]
+
+
+def test_delete_needs_exactly_one_target(calls):
+    assert runner.invoke(app, ["notifications", "delete"]).exit_code == 2
+    assert runner.invoke(app, ["notifications", "delete", "n1", "--read", "--updates"]).exit_code == 2
+    assert runner.invoke(app, ["notifications", "delete", "--read"]).exit_code == 2
+    assert calls == []
+
+
+def test_delete_says_why_work_that_needs_you_stays(calls):
+    result = runner.invoke(app, ["notifications", "delete", "needs"])
+    assert result.exit_code == 1
+    assert "still needs you" in result.output

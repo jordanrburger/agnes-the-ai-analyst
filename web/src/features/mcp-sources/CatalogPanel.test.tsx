@@ -105,7 +105,7 @@ function fakeClient(patch: Partial<McpSourcesApi> = {}): Client {
     adoptExistingTool: vi.fn(async () => undefined),
     groups: vi.fn(async () => GROUPS),
     grant: vi.fn(async () => ({ granted: 1, alreadyGranted: 0, total: 1, adminOnly: 1 })),
-    registerOAuthClient: vi.fn(async () => undefined),
+    registerOAuthClient: vi.fn(async () => ({ source_id: 'new-id' })),
     setOAuthClient: vi.fn(async () => undefined),
   } as unknown as McpSourcesApi
   return { ...base, ...patch } as unknown as Client
@@ -662,6 +662,24 @@ describe('connecting a server that signs each person in with OAuth', () => {
     expect(assign).toHaveBeenCalledWith('/api/mcp/sources/new-id/oauth/authorize?origin=admin')
   })
 
+  it("shows the redirect URL to add when people sign in with the instance's Google app", async () => {
+    const client = fakeClient({
+      registerOAuthClient: vi.fn(async () => ({
+        source_id: 'new-id',
+        has_client_secret: true,
+        google_sign_in_client: true,
+        redirect_uri: 'https://agnes.example/api/mcp/oauth-client/callback',
+      })),
+    })
+    mount(client)
+    await openForm('Linear')
+    await click('Set up sign-in')
+    await screen.findByText('Linear is set up')
+    expect(
+      screen.getByText('https://agnes.example/api/mcp/oauth-client/callback'),
+    ).toBeInTheDocument()
+  })
+
   it('can be left for later, keeping the registration', async () => {
     const client = fakeClient()
     const { notify, onClose } = mount(client)
@@ -699,10 +717,9 @@ describe('connecting a server that signs each person in with OAuth', () => {
       await click('Set up sign-in')
       await screen.findByText('Linear: enter OAuth client details')
 
-      expect(screen.getByLabelText('Redirect URL to give the app')).toHaveValue(
-        'https://agnes.example/api/mcp/oauth/callback',
-      )
-      expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', { name: 'Redirect URL to give the app' }),
+      ).toHaveTextContent('https://agnes.example/api/mcp/oauth/callback')
       expect(screen.getByRole('link', { name: 'Linear docs' })).toBeInTheDocument()
       expect(screen.queryByText(/OAuthDiscoveryError|PUT \//)).toBeNull()
       expect(screen.getByLabelText('Authorization endpoint')).toHaveValue(
@@ -738,24 +755,8 @@ describe('connecting a server that signs each person in with OAuth', () => {
       await openForm('Linear')
       await click('Set up sign-in')
       await screen.findByText('Linear: enter OAuth client details')
-      await click('Copy')
+      await click('Redirect URL to give the app')
       expect(writeText).toHaveBeenCalledWith('https://agnes.example/api/mcp/oauth/callback')
-      expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
-    })
-
-    it('says so when the browser refuses to copy the redirect URL', async () => {
-      const writeText = vi.fn(async () => {
-        throw new Error('denied')
-      })
-      vi.stubGlobal('navigator', { ...window.navigator, clipboard: { writeText } })
-      mount(failing())
-      await openForm('Linear')
-      await click('Set up sign-in')
-      await screen.findByText('Linear: enter OAuth client details')
-      await click('Copy')
-      expect(
-        await screen.findByRole('button', { name: 'Copy failed, select the URL and copy it' }),
-      ).toBeInTheDocument()
     })
 
     it('asks before throwing away what was typed when the panel is dismissed', async () => {
@@ -825,7 +826,11 @@ describe('connecting a server that signs each person in with OAuth', () => {
       registerOAuthClient: vi
         .fn()
         .mockRejectedValueOnce(new ApiError(JSON.stringify(detail), 409, [], detail))
-        .mockResolvedValue(undefined),
+        .mockResolvedValue({
+          source_id: 'new-id',
+          has_client_secret: true,
+          google_sign_in_client: false,
+        }),
     })
     const { onClose } = mount(client)
     await openForm('Linear')

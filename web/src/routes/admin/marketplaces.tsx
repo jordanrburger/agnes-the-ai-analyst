@@ -1,14 +1,15 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useState } from 'react'
 import { useMemo } from 'react'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, IndexPage, SidePanel } from '../../patterns'
 import { marketplacesApi } from '../../features/marketplaces/api'
 import { CreateSheetBody } from '../../features/marketplaces/CreateSheet'
 import { EditSheetBody } from '../../features/marketplaces/EditSheet'
 import { DetailsSheetBody } from '../../features/marketplaces/DetailsSheet'
 import { FormatGuideLink } from '../../features/marketplaces/HeaderLinks'
+import { countUngrantedPlugins, UngrantedNote } from '../../features/marketplaces/ungranted'
 import { SyncResultBody } from '../../features/marketplaces/SyncResult'
 import {
   DeleteConfirmBody,
@@ -17,7 +18,7 @@ import {
 import {
   MARKETPLACE_COLUMNS,
   marketplaceRowActions,
-  matchesFilter,
+  searchText,
 } from '../../features/marketplaces/columns'
 import type {
   CreateMarketplaceRequest,
@@ -56,7 +57,6 @@ function MarketplacesRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => marketplacesApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
 
   const [filter, setFilter] = useState('')
   const [creating, setCreating] = useState(false)
@@ -78,7 +78,7 @@ function MarketplacesRoute() {
   useEffect(() => {
     if (marketplaces.error)
       toast('Failed to load marketplaces: ' + marketplaces.error.message, 'error')
-  }, [marketplaces.error, toast])
+  }, [marketplaces.error])
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
@@ -95,7 +95,6 @@ function MarketplacesRoute() {
       setCreating(false)
       return invalidate()
     },
-    onError: (e: ApiError) => toast('Register failed: ' + e.message, 'error'),
   })
 
   const update = useMutation({
@@ -105,7 +104,6 @@ function MarketplacesRoute() {
       setEditing(null)
       return invalidate()
     },
-    onError: (e: ApiError) => toast('Save failed: ' + e.message, 'error'),
   })
 
   const remove = useMutation({
@@ -174,10 +172,35 @@ function MarketplacesRoute() {
     onError: (e: ApiError) => toast('Update failed: ' + e.message, 'error'),
   })
 
+  const marketplaceIds = (marketplaces.data ?? []).map((m) => m.id)
+  const pluginLists = useQueries({
+    queries: marketplaceIds.map((id) => ({
+      queryKey: pluginsQueryKey(id),
+      queryFn: () => client.plugins(id),
+    })),
+  })
+  const pluginGrants = useQuery({
+    queryKey: ['marketplaces', 'plugin-grants'],
+    queryFn: client.pluginGrants,
+    enabled: marketplaceIds.length > 0,
+  })
+  const everyListLoaded = pluginLists.every((q) => q.data !== undefined)
+  const ungranted =
+    pluginGrants.data !== undefined && everyListLoaded
+      ? countUngrantedPlugins(
+          marketplaceIds.map((id, i) => ({
+            marketplaceId: id,
+            plugins: pluginLists[i]?.data ?? [],
+          })),
+          pluginGrants.data,
+        )
+      : 0
+
   return (
     <IndexPage
+      notice={<UngrantedNote count={ungranted} />}
       header={{
-        eyebrow: 'Agent Experience',
+        eyebrow: 'Agent experience',
         title: 'Marketplaces',
         subtitle:
           'Admin-managed git repos cloned nightly. Synced plugins surface in the Claude Code marketplace feed.',
@@ -194,7 +217,7 @@ function MarketplacesRoute() {
         placeholder: 'Filter by slug, name, or URL…',
         value: filter,
         onChange: setFilter,
-        matches: matchesFilter,
+        searchText,
       }}
       primaryAction={{ label: '+ Add marketplace', onClick: () => setCreating(true) }}
       body={{
@@ -230,11 +253,7 @@ function MarketplacesRoute() {
       }}
     >
       <SidePanel open={creating} onOpenChange={setCreating} title="Add marketplace">
-        <CreateSheetBody
-          submitting={create.isPending}
-          onSubmit={(payload) => create.mutate(payload)}
-          onValidationError={(m) => toast(m, 'error')}
-        />
+        <CreateSheetBody onSubmit={(payload) => create.mutateAsync(payload)} />
       </SidePanel>
 
       <SidePanel
@@ -245,10 +264,9 @@ function MarketplacesRoute() {
       >
         {editing && (
           <EditSheetBody
+            key={editing.id}
             marketplace={editing}
-            submitting={update.isPending}
-            onSubmit={(payload) => update.mutate(payload)}
-            onValidationError={(m) => toast(m, 'error')}
+            onSubmit={(payload) => update.mutateAsync(payload)}
           />
         )}
       </SidePanel>
@@ -321,8 +339,6 @@ function MarketplacesRoute() {
         onCancel={() => setDeleting(null)}
         onConfirm={() => remove.mutate()}
       />
-
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

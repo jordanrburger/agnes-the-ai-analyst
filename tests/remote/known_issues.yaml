@@ -54,10 +54,6 @@ test_findings.py::test_graph_off_mcp_speaks_graph_vocabulary:
   finding: C6-007
   issue: ''
   note: ''
-test_findings.py::test_memory_contradicting_facts_are_not_swallowed:
-  finding: C8-005
-  issue: '#3226'
-  note: ''
 test_findings.py::test_access_policy_on_collection_table_serves_schema:
   finding: C2-F2
   issue: '#3223'
@@ -110,18 +106,6 @@ test_cli.py::test_pull_outside_a_workspace_names_the_problem:
   finding: C6-008
   issue: ''
   note: ''
-ui/test_pages.py::test_no_horizontal_scroll[chromium-768-library]:
-  finding: W2B-13
-  issue: '#3236'
-  note: library page scrolls sideways
-ui/test_pages.py::test_no_horizontal_scroll[webkit-375-library]:
-  finding: W2B-13
-  issue: '#3236'
-  note: library page scrolls sideways
-ui/test_pages.py::test_no_horizontal_scroll[webkit-768-library]:
-  finding: W2B-13
-  issue: '#3236'
-  note: library page scrolls sideways
 ui/test_pages.py::test_no_horizontal_scroll[chromium-375-whats_new]:
   finding: W2B-14
   issue: ''
@@ -130,30 +114,6 @@ ui/test_pages.py::test_no_horizontal_scroll[webkit-375-whats_new]:
   finding: W2B-14
   issue: ''
   note: what's new page scrolls sideways
-ui/test_pages.py::test_no_horizontal_scroll[chromium-375-admin_activity]:
-  finding: W2B-15
-  issue: '#3236'
-  note: admin activity KPI row wider than the screen
-ui/test_pages.py::test_no_horizontal_scroll[chromium-375-agent_builder]:
-  finding: RC1-UI-03
-  issue: '#3236'
-  note: agent builder scrolls 6px sideways at 375px
-ui/test_pages.py::test_no_horizontal_scroll[firefox-375-admin_activity]:
-  finding: W2B-15
-  issue: '#3236'
-  note: admin activity KPI row wider than the screen
-ui/test_pages.py::test_no_horizontal_scroll[firefox-375-agent_builder]:
-  finding: RC1-UI-03
-  issue: '#3236'
-  note: agent builder scrolls 6px sideways at 375px
-ui/test_pages.py::test_no_horizontal_scroll[webkit-375-admin_activity]:
-  finding: W2B-15
-  issue: '#3236'
-  note: admin activity KPI row wider than the screen
-ui/test_pages.py::test_no_horizontal_scroll[webkit-375-agent_builder]:
-  finding: RC1-UI-03
-  issue: '#3236'
-  note: agent builder scrolls 6px sideways at 375px
 test_content_store.py::test_put_replaces_docs:
   finding: N07
   issue: ''
@@ -170,7 +130,11 @@ test_content_collections.py::test_tabular_file_becomes_a_queryable_table[kestrel
   finding: NEW-INGEST-3
   issue: '#3243'
   note: xlsx with a sparse text column is rejected, no derived table
-test_content_collections.py::test_bulk_zip_members:
+test_content_collections.py::test_bulk_zip_members[standard]:
+  finding: NEW-INGEST-4
+  issue: '#3231'
+  note: tabular bundle members race on the collection extract.duckdb and are rejected
+test_content_collections.py::test_bulk_zip_members[heavy]:
   finding: NEW-INGEST-4
   issue: '#3231'
   note: tabular bundle members race on the collection extract.duckdb and are rejected
@@ -238,10 +202,6 @@ test_content_tables.py::test_unregister_removes_sample_tables:
   finding: NEW-TABLES-2
   issue: '#3244'
   note: unregistered collection table stays queryable by admin
-test_content_memory.py::test_memory_create_has_cli_and_mcp_equivalent:
-  finding: N07
-  issue: ''
-  note: POST /api/memory has no CLI or MCP equivalent
 test_content_chat.py::test_n07_cli_offers_chat_upload_attach:
   finding: N07
   issue: ''
@@ -274,14 +234,6 @@ test_content_metrics.py::test_metric_import_read_back_and_value[support/ticket_r
   finding: NEW-TABLES-3
   issue: ''
   note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
-test_content_semantic.py::test_projected_metric_values_match_manifest[northwind_commerce]:
-  finding: C2-F1/BUG-1
-  issue: '#3223'
-  note: projection composes metric SQL against the registry name; the collection view is named by table_id (400 for admin)
-test_content_semantic.py::test_projected_metric_values_match_manifest[northwind_marketing]:
-  finding: C2-F1/BUG-1
-  issue: '#3223'
-  note: projection composes metric SQL against the registry name; the collection view is named by table_id (400 for admin)
 test_content_semantic.py::test_projected_metric_values_match_manifest[northwind_support]:
   finding: C2-F1/BUG-1
   issue: '#3223'
@@ -298,7 +250,11 @@ test_content_store.py::test_archive_delete[plugin]:
   finding: NEW-STORE-2
   issue: ''
   note: name-by-username over 64 chars fails the plugin.json name check (422 validation_failed)
-test_content_collections.py::test_sample_tables_load_with_expected_row_counts:
+test_content_collections.py::test_sample_tables_load_with_expected_row_counts[standard]:
+  finding: NEW-TABLES-3
+  issue: ''
+  note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable
+test_content_collections.py::test_sample_tables_load_with_expected_row_counts[heavy]:
   finding: NEW-TABLES-3
   issue: ''
   note: derived table id over 64 chars (filename stem of 24+ chars) gets no query view; file ends needs_review table_view_unavailable

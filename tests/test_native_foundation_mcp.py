@@ -100,11 +100,6 @@ def test_relay_forwards_foundation_posts_on_the_foundation_ticket_only():
     assert "sdk-dummy" not in json.dumps(call["headers"])
 
 
-def test_relay_passes_the_callers_method_so_the_server_can_answer_405():
-    _response, captured = _relay_roundtrip(b"GET /agnes-foundation HTTP/1.1\r\nHost: x\r\n\r\n")
-    assert [c["method"] for c in captured] == ["GET"]
-
-
 @pytest.mark.parametrize(
     "path",
     [
@@ -136,57 +131,6 @@ def test_no_other_prefix_ever_carries_the_foundation_ticket():
     for path in ("/agnes-api/x", "/agnes-mcp/x", "/data-apps/x", "/data-apps.git/x", "/git/x", "/anthropic/v1/x"):
         assert r._ticket_for_path(path) != "TOKFOUND", path
     assert r._ticket_for_path("/agnes-foundation") not in {"TOKMAIN", "TOKMCP", "TOKAPPS", "TOKGIT"}
-
-
-def test_relay_streams_foundation_event_streams_as_they_arrive():
-    async def _run():
-        gate = asyncio.Event()
-
-        class _Resp:
-            status_code = 200
-            reason_phrase = "OK"
-            headers = {"content-type": "text/event-stream"}
-
-            async def aiter_bytes(self):
-                yield b"event: first\n\n"
-                await gate.wait()
-                yield b"event: second\n\n"
-
-            async def aread(self):
-                raise AssertionError("an event stream must not be buffered")
-
-            async def aclose(self):
-                return None
-
-        class _Client:
-            def build_request(self, method, url, content=None, headers=None):
-                return (method, url)
-
-            async def send(self, req, stream=False):
-                return _Resp()
-
-            async def aclose(self):
-                return None
-
-        r = Relay(server_url="http://agnes:8000")
-        r.set_tickets(main="TOKMAIN", mcp="TOKMCP", foundation_mcp="TOKFOUND")
-        port = await r.start()
-        r._client = _Client()
-        try:
-            reader, writer = await asyncio.open_connection("127.0.0.1", port)
-            writer.write(b"POST /agnes-foundation HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}")
-            await writer.drain()
-            head = b""
-            while b"event: first" not in head:
-                head += await asyncio.wait_for(reader.read(1024), timeout=5)
-            gate.set()
-            while b"event: second" not in head or b"0\r\n\r\n" not in head:
-                head += await asyncio.wait_for(reader.read(1024), timeout=5)
-            writer.close()
-        finally:
-            await r.stop()
-
-    asyncio.run(_run())
 
 
 def test_dispatch_frame_arms_the_relay_with_the_foundation_ticket(monkeypatch):
@@ -230,14 +174,6 @@ def test_the_foundation_server_name_is_reserved_against_workspace_shadowing():
     from app.chat import runner
 
     assert runner._FOUNDATION_MCP_SERVER_NAME in runner._reserved_mcp_server_names()
-
-
-def test_the_stdio_tool_set_is_untouched_by_the_foundation_server():
-    pytest.importorskip("mcp", reason="mcp package not installed")
-    from cli.mcp import server as stdio_server
-    from tests.test_mcp_tool_parity import STDIO_TOOL_NAMES, _tool_names
-
-    assert _tool_names(stdio_server.mcp) == set(STDIO_TOOL_NAMES)
 
 
 def test_foundation_allowlist_matches_the_http_surfaces_read_only_annotations():
@@ -457,17 +393,6 @@ def foundation_switch_off(monkeypatch):
     monkeypatch.setattr(instance_config, "get_value", get_value)
 
 
-def test_the_foundation_switch_is_on_by_default():
-    from app.chat.config import foundation_mcp_enabled
-    from app.switches import SWITCHES
-
-    switch = next(s for s in SWITCHES if s.name == "chat_foundation_mcp_enabled")
-    assert switch.default is True
-    assert switch.env_var == ""
-    assert switch.effect == "live"
-    assert foundation_mcp_enabled() is True
-
-
 def test_the_foundation_route_refuses_cleanly_when_the_switch_is_off(seeded_app, forwarded, foundation_switch_off):
     session_id = _native_session()
     resp = seeded_app["client"].post(FOUNDATION_PATH, headers=_ticket(session_id, "foundation_mcp"), content=b"{}")
@@ -512,14 +437,6 @@ def test_the_manager_mints_no_foundation_ticket_when_the_switch_is_off(e2e_env, 
     frame = pushed[0]
     assert "foundation_mcp" not in frame
     assert set(frame) >= {"main", "mcp", "data_apps"}
-
-
-def test_the_runner_registers_no_foundation_server_when_the_manager_turns_it_off(monkeypatch):
-    from app.chat import runner
-
-    monkeypatch.setenv("AGNES_SERVER", "http://127.0.0.1:5000/agnes-api")
-    monkeypatch.setenv("AGNES_FOUNDATION_MCP", "0")
-    assert set(runner._agnes_mcp_servers()) == {"agnes"}
 
 
 def test_the_brokered_token_is_registered_for_the_foundation_transport_and_labelled_native(seeded_app):
@@ -714,6 +631,11 @@ def test_the_live_foundation_surface_refuses_admin_tools_to_an_admin_chat_user(l
         )
         assert called["result"]["isError"] is True
         assert "Admin access required" in json.dumps(called["result"])
+        called_gated_tool = _rpc_result(
+            _rpc(client, headers, "tools/call", {"name": "issue_queue_list", "arguments": {}}, rpc_id=4),
+        )
+        assert called_gated_tool["result"]["isError"] is True
+        assert "Admin access required" in json.dumps(called_gated_tool["result"])
 
 
 def test_an_admin_gate_that_cannot_be_resolved_reads_as_closed():

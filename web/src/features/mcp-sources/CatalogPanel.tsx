@@ -133,7 +133,7 @@ export function CatalogPanel({
   let footer: ReactNode = (
     <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
       <span style={{ color: 'var(--ds-text-muted)', fontSize: 13 }}>Don't see yours?</span>
-      <Button asChild variant="outline">
+      <Button asChild variant="secondary">
         <a href={CUSTOM_MCP_HREF}>Add a custom MCP server</a>
       </Button>
     </div>
@@ -160,7 +160,7 @@ export function CatalogPanel({
       <Actions>
         <Button
           type="button"
-          variant={flow.hasSource ? 'danger' : 'secondary'}
+          variant={flow.hasSource ? 'danger' : 'invisible'}
           disabled={flow.busy}
           onClick={flow.discard}
         >
@@ -228,7 +228,7 @@ export function CatalogPanel({
   } else if (phase.kind === 'oauth-done') {
     title = `${phase.entry.name} is set up`
     subtitle = undefined
-    body = <OAuthDone entry={phase.entry} />
+    body = <OAuthDone entry={phase.entry} signInRedirectUri={phase.signInRedirectUri} />
     footer = (
       <Actions>
         <Button type="button" variant="secondary" onClick={flow.doneForNow}>
@@ -279,7 +279,7 @@ export function CatalogPanel({
   if (flow.leaving && flow.abandonable && phase.kind !== 'browse') {
     footer = (
       <Actions>
-        <Button type="button" variant="secondary" onClick={flow.keepEditing}>
+        <Button type="button" variant="invisible" onClick={flow.keepEditing}>
           Keep editing
         </Button>
         <Button type="button" variant="danger" onClick={flow.discard}>

@@ -272,7 +272,7 @@ async def get_app_token(tenant_id: str, client_id: str, private_key_pem: str, *,
             "grant_type": "client_credentials",
         }
     elif private_key_pem:
-        assertion = build_client_assertion(tenant_id, client_id, private_key_pem)
+        assertion = await asyncio.to_thread(build_client_assertion, tenant_id, client_id, private_key_pem)
         data = {
             "client_id": client_id,
             "scope": "https://graph.microsoft.com/.default",

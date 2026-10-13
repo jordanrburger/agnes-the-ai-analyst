@@ -8,14 +8,18 @@ the comment text rendered, and keeps the raw arguments behind a "Technical
 details" disclosure. The ARGUMENTS stay the truth of what will run; this
 module only derives labels from them plus what the server can vouch for.
 
-Exactly three tools get a preview — ``artifact_comment``,
+Three tools get the full write preview here — ``artifact_comment``,
 ``artifact_comment_reply``, ``artifact_update`` — the writes whose whole
 decision is "is this text right" (for a version: the text, plus what it
-does to live data and the design system, both published with it). Every other ``artifact_*`` call (share,
-unshare, password, rotate link, trash, purge, delete a version, settings)
-keeps the engine's own reason and its visible arguments: the recipients,
-the level and the confirm flags ARE the decision there, and the push sinks
-(Slack, AG-UI) post the reason verbatim.
+does to live data and the design system, both published with it). Every
+other artifact tool that can ask for approval (share, unshare, password,
+rotate link, trash, purge, delete a version, settings, webhooks, design
+systems, …) gets the lighter ``action`` preview built in
+:mod:`app.chat.approval_actions` (TEAG-374): a plain sentence plus one
+labelled fact per argument — the recipients, the level and the confirm
+flags ARE the decision there, so each is said in words, never dropped. The
+reason the push sinks (Slack, AG-UI) post verbatim becomes a FIXED line,
+never anything model- or registry-derived.
 
 What the server vouches for is the artifact's identity: the title, the
 reader link and the version numbers come from the registry, resolved for
@@ -166,6 +170,7 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
             "writing_style",
             "clear_writing_style",
             "queries",
+            "actions",
             "summary",
             "keywords",
             "require_head",
@@ -223,15 +228,30 @@ def _engine_name_is_ambiguous(name: str) -> bool:
         return True
 
 
-def artifact_write_kind(tool: str | None, *, engine: bool = False) -> str | None:
-    """``comment`` / ``reply`` / ``version`` for exactly the three previewed
-    tools, ``None`` for anything else (see the module docstring)."""
+def previewable_name(tool: str | None, *, engine: bool = False) -> bool:
+    """Whether ``tool`` NAMES a previewed artifact tool — a pure name check,
+    safe on the event loop. :func:`artifact_write_kind` adds the engine's
+    passthrough-ambiguity rule, which reads the registry, so it belongs in
+    the worker thread."""
+    from app.chat.approval_actions import ACTIONS
+
     name = bare_tool_name(tool, engine=engine)
-    if name is None or name not in _KINDS:
+    return name is not None and (name in _KINDS or name in ACTIONS)
+
+
+def artifact_write_kind(tool: str | None, *, engine: bool = False) -> str | None:
+    """``comment`` / ``reply`` / ``version`` for the three previewed writes,
+    ``action`` for every other artifact tool in
+    :data:`app.chat.approval_actions.ACTIONS`, ``None`` for anything else
+    (see the module docstring)."""
+    from app.chat.approval_actions import ACTIONS
+
+    name = bare_tool_name(tool, engine=engine)
+    if name is None or (name not in _KINDS and name not in ACTIONS):
         return None
     if engine and _engine_name_is_ambiguous(name):
         return None
-    return _KINDS[name]
+    return _KINDS.get(name, "action")
 
 
 def _text(value: Any, limit: int) -> tuple[str | None, bool]:
@@ -399,10 +419,21 @@ def _change(built: Any, head_row: dict | None) -> dict | None:
 #: ``src.artifacts.queries._shape`` keeps. All of them are compared: a
 #: version that changes only a row limit or a description changes what the
 #: live-data reader serves, and must never read as "unchanged".
-_QUERY_FIELDS = ("sql", "description", "max_rows")
+_QUERY_FIELDS = (
+    "sql",
+    "description",
+    "max_rows",
+    "metric",
+    "dimensions",
+    "filters",
+    "time_range",
+    "grain",
+    "reader_filters",
+    "reader_time_range",
+)
 
 
-def _bundle_queries(doc: Any) -> tuple[list[dict] | None, list[dict]]:
+def _bundle_queries(doc: Any, *, trusted: bool = False) -> tuple[list[dict] | None, list[dict]]:
     """``(queries, invalid)`` from a ``queries.json`` document or a submitted
     ``queries`` list — the queries EXACTLY as the bundle validator
     (``src.artifacts.queries._shape``) publishes them (``Query.as_dict()``:
@@ -416,7 +447,7 @@ def _bundle_queries(doc: Any) -> tuple[list[dict] | None, list[dict]]:
     if doc is None:
         return None, []
     try:
-        manifest, findings = _shape(doc, collect=True)
+        manifest, findings = _shape(doc, collect=True, trusted=trusted)
     except InvalidQueries:
         return None, []
     invalid = [{"name": f.get("name"), "error": str(f.get("error"))} for f in findings]
@@ -434,7 +465,9 @@ def _query_change(before: dict, after: dict) -> dict | None:
             {"from": before["max_rows"], "to": after["max_rows"]} if before["max_rows"] != after["max_rows"] else None
         ),
     }
-    return diff if diff["sql"] or diff["description"] or diff["max_rows"] else None
+    if any(before.get(k) != after.get(k) for k in _QUERY_FIELDS[3:]):
+        diff["metric"] = True
+    return diff if diff["sql"] or diff.get("metric") or diff["description"] or diff["max_rows"] else None
 
 
 def _head_queries(row: dict | None) -> list[dict] | None:
@@ -452,7 +485,7 @@ def _head_queries(row: dict | None) -> list[dict] | None:
         data = service().store.get_bytes(key)
         if data is None:
             return None
-        return _bundle_queries(json.loads(data.decode("utf-8", "replace")))[0]
+        return _bundle_queries(json.loads(data.decode("utf-8", "replace")), trusted=True)[0]
     except Exception:
         logger.debug("artifact approval preview: head queries unreadable", exc_info=True)
         return None
@@ -512,6 +545,31 @@ def _live_data(
                 "sql_truncated": cut,
                 "max_rows": q["max_rows"],
                 "description": q["description"],
+                **({"metric": q["metric"]} if q.get("metric") else {}),
+            }
+        )
+    return out
+
+
+def _actions_preview(value: Any) -> list[dict] | None:
+    if not isinstance(value, list):
+        return None
+    out: list[dict] = []
+    for item in value[:8]:
+        if not isinstance(item, dict):
+            continue
+        task, cut = _text(item.get("task"), 400)
+        out.append(
+            {
+                "id": str(item.get("id") or ""),
+                "label": str(item.get("label") or ""),
+                "agent_id": str(item.get("agent_id") or ""),
+                "task": task or "",
+                "task_truncated": cut,
+                "inputs": {
+                    str(alias): str(query)
+                    for alias, query in (item.get("inputs") if isinstance(item.get("inputs"), dict) else {}).items()
+                },
             }
         )
     return out
@@ -682,6 +740,7 @@ def _version_dry_run(
         keywords=payload.get("keywords"),
         content=content,
         queries=payload.get("queries"),
+        actions=payload.get("actions"),
         remote_allowed=remote_allowed,
         require_head=payload.get("require_head") is True,
         base_version=_int(payload.get("base_version")),
@@ -829,6 +888,10 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
     kind = artifact_write_kind(tool, engine=engine)
     if kind is None:
         return None
+    if kind == "action":
+        from app.chat.approval_actions import build_action_preview
+
+        return build_action_preview(bare_tool_name(tool, engine=engine) or "", arguments, user)
     args = arguments if isinstance(arguments, dict) else {}
     artifact, level = _resolve_artifact(args.get("artifact_id"), user)
     readable = artifact is not None
@@ -988,7 +1051,16 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         from app.api.mcp.foundation_tools import _artifact_summary_payload
 
         full = dict(payload)
-        for key in ("base_version", "title", "note", "design_system", "content_system", "writing_style", "queries"):
+        for key in (
+            "base_version",
+            "title",
+            "note",
+            "design_system",
+            "content_system",
+            "writing_style",
+            "queries",
+            "actions",
+        ):
             if args.get(key) is not None:
                 full[key] = args[key]
         if args.get("clear_design_system") is True:
@@ -1054,6 +1126,7 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
                 submitted, inherited_from = inherited, base_number
             preview["refusals"] = list(dict.fromkeys(preview["refusals"] + inherited_refusals))
         preview["live_data"] = _live_data(submitted, invalid, head_row, readable, inherited_from)
+        preview["actions"] = _actions_preview(args.get("actions"))
         preview["design_system"], design_refusals = _design_system(
             args, artifact, base_row, base_read=base_row is not None or base_number is None
         )
@@ -1080,7 +1153,7 @@ def _viewer(user: Any) -> str | None:
     return ArtifactsService.content_system_viewer(user)
 
 
-def _arguments_of(frame: dict) -> dict | None:
+def arguments_of(frame: dict) -> dict | None:
     """The raw arguments: the provider's ``arguments`` key, else the
     ``command`` when it is the engine provider's JSON (a frame replayed by
     an older provider)."""
@@ -1128,13 +1201,16 @@ def attach_artifact_preview(frame: dict, user: Any, *, engine: bool = False) -> 
     ``arguments`` either way. Mutates in place; any other tool keeps its
     reason and its visible ``command``. ``engine`` selects the kai engine's
     tool naming."""
-    arguments = _arguments_of(frame)
+    from app.chat.approval_actions import ACTION_APPROVAL_REASON, mask_secret_arguments
+
+    arguments = arguments_of(frame)
     frame.pop("arguments", None)
+    mask_secret_arguments(frame, bare_tool_name(frame.get("tool"), engine=engine))
     preview = build_artifact_preview(frame.get("tool"), arguments, user, engine=engine)
     if preview is None:
         return
     frame["preview"] = preview
-    frame["reason"] = ARTIFACT_APPROVAL_REASON
+    frame["reason"] = ACTION_APPROVAL_REASON if preview["kind"] == "action" else ARTIFACT_APPROVAL_REASON
 
 
 __all__ = [
@@ -1148,10 +1224,12 @@ __all__ = [
     "PREVIEW_TEXT_MAX_CHARS",
     "QUERY_SQL_MAX_CHARS",
     "THREAD_LABEL_MAX_CHARS",
+    "arguments_of",
     "artifact_write_kind",
     "attach_artifact_preview",
     "bare_tool_name",
     "build_artifact_preview",
     "lookup_principal",
     "preview_limits",
+    "previewable_name",
 ]

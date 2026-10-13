@@ -9,8 +9,6 @@ import pytest
 
 from app.chat import runner
 
-WALLET_AGENT_TOOLS = ("wallet_paid_fetch", "wallet_status", "wallet_my_purchases", "wallet_discover")
-
 
 def _tool_map():
     pytest.importorskip("mcp", reason="mcp package not installed")
@@ -35,15 +33,6 @@ def _call(name: str, monkeypatch, handler, **kwargs):
         return asyncio.run(getattr(mcp_mod, name)(**kwargs))
     finally:
         mcp_mod._current_token.reset(reset)
-
-
-def test_agent_wallet_tools_are_foundation_tools_behind_the_wallet_switch(monkeypatch):
-    from app.api.mcp import foundation_tools
-
-    for name in WALLET_AGENT_TOOLS:
-        assert name in foundation_tools.FOUNDATION_TOOL_NAMES
-    monkeypatch.setattr("app.instance_config.feature_enabled_with_legacy", lambda *a, **k: False)
-    assert set(WALLET_AGENT_TOOLS) <= foundation_tools.feature_hidden_tool_names()
 
 
 def test_only_the_purchase_tool_is_not_read_only():
@@ -117,6 +106,25 @@ def test_paid_fetch_returns_a_refusal_with_its_key(monkeypatch):
     assert out == {"error": "mandate_exhausted", "http_status": 402, "idempotency_key": "k-1"}
 
 
+def test_paid_fetch_quote_needs_no_maximum(monkeypatch):
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(402, json={"error": "over_purchase_cap"})
+
+    _call(
+        "wallet_paid_fetch",
+        monkeypatch,
+        handler,
+        url="https://merchant.test/data",
+        purpose="buy",
+        expected_deliverable="json",
+        quote_only=True,
+    )
+    assert seen[0]["max_amount_usd"] == "" and seen[0]["quote_only"] is True
+
+
 def test_status_and_discover_surface_refusal_codes(monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(403, json={"detail": {"code": "wallet_requires_agent"}})
@@ -172,6 +180,7 @@ def test_native_runner_exposes_one_ungated_purchase_tool():
 GUIDANCE_SENTENCES = (
     "a resource that is not behind a paywall comes back unpaid either way.",
     "If the merchant documents a free preview of the answer, use that before buying.",
+    "a quote needs no max_amount_usd (omit it or send 0)",
 )
 
 
@@ -195,6 +204,35 @@ def test_both_runtimes_carry_the_same_purchase_guidance():
     for sentence in GUIDANCE_SENTENCES:
         assert sentence.lower() in full_docstring.lower()
         assert sentence.lower() in native_description.lower()
+
+
+def test_every_retry_rule_names_the_purchase_released_exception():
+    from app.api import mcp_http
+
+    tools = _tool_map()
+    paid_fetch = {
+        "guidance": runner.PAID_FETCH_GUIDANCE,
+        "paid_fetch_wire": tools["wallet_paid_fetch"].description,
+        "paid_fetch_doc": mcp_http.mcp._tool_manager.get_tool("wallet_paid_fetch").fn.__doc__,
+    }
+    buy_access = {
+        "buy_access_native": runner._BUY_ACCESS_DESCRIPTION,
+        "buy_access_wire": tools["wallet_buy_access"].description,
+        "buy_access_doc": mcp_http.mcp._tool_manager.get_tool("wallet_buy_access").fn.__doc__,
+    }
+    for name, text in paid_fetch.items():
+        flat = _flat(text)
+        assert "purchase_released" in flat, name
+        assert "released before payment" in flat, name
+        assert "nothing was signed" not in flat, name
+    for name, text in buy_access.items():
+        flat = _flat(text)
+        assert "`purchase_state` is `released`" in flat, name
+        assert "purchase_released" not in flat, name
+        assert "released before payment" in flat, name
+    assert "ambiguous failure" in _flat(runner.PAID_FETCH_GUIDANCE)
+    assert "ambiguous failure" in _flat(runner._BUY_ACCESS_DESCRIPTION)
+    assert len(tools["wallet_paid_fetch"].description) <= 500
 
 
 @pytest.mark.parametrize(
@@ -261,13 +299,6 @@ def test_mcp_paid_fetch_surfaces_a_replay_refusal_and_the_quote_key(monkeypatch)
         **kwargs,
     )
     assert quote["idempotency_key"] == "k-m"
-
-
-def test_agent_wallet_tools_carry_human_titles():
-    tools = _tool_map()
-    assert tools["wallet_discover"].annotations.title == "Search Paid Services (x402 Catalog)"
-    assert tools["wallet_paid_fetch"].annotations.title == "Buy With Company Wallet"
-    assert tools["wallet_status"].annotations.title == "Check My Spending Budget"
 
 
 ACCESS_TOOLS = ("wallet_buy_access", "wallet_access_list", "wallet_access_share", "wallet_access_usage")

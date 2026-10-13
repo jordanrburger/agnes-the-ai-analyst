@@ -32,13 +32,6 @@ def local_md_filename(user_email: str) -> str:
     Hashed rather than raw so no charset surprises from an email reach the
     filesystem; truncated to 24 hex chars, which is ample against collision
     for a single tenant's user set.
-
-    Defined here — not inline at the write site — because BOTH the writer
-    (``app/api/upload.py``) and the reader (``services/corporate_memory/
-    collector.py``) must derive the identical name. They previously did not
-    agree on the *directory*, which silently starved corporate memory of its
-    input on every Docker deployment; one shared helper is what keeps the
-    name from drifting the same way.
     """
     return hashlib.sha256(user_email.encode()).hexdigest()[:24] + ".md"
 

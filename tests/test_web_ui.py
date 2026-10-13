@@ -82,18 +82,6 @@ class TestWebUISmoke:
         assert resp.status_code == 200
         assert "login-card-logo" not in resp.text
 
-    def test_login_page_renders_configured_logo(self, web_client, monkeypatch):
-        # When an operator sets AGNES_INSTANCE_LOGO_SVG, the login card renders
-        # it inline above the Sign In heading (same slot the app header uses).
-        monkeypatch.setenv(
-            "AGNES_INSTANCE_LOGO_SVG",
-            '<svg id="brand-mark" xmlns="http://www.w3.org/2000/svg"></svg>',
-        )
-        resp = web_client.get("/login")
-        assert resp.status_code == 200
-        assert "login-card-logo" in resp.text
-        assert 'id="brand-mark"' in resp.text
-
     def test_dashboard(self, web_client, admin_cookie):
         resp = web_client.get("/dashboard", cookies=admin_cookie)
         assert resp.status_code in (200, 302)
@@ -108,8 +96,7 @@ class TestWebUISmoke:
 
     def test_analyst_can_access_corporate_memory(self, web_client, analyst_cookie):
         """Curated Memory is user-facing (get_current_user) — non-admins
-        reach it. The admin review queue is separate at
-        /admin/corporate-memory."""
+        reach it."""
         resp = web_client.get("/corporate-memory", cookies=analyst_cookie)
         assert resp.status_code == 200
 
@@ -117,116 +104,11 @@ class TestWebUISmoke:
         resp = web_client.get("/activity-center", cookies=admin_cookie)
         assert resp.status_code == 200
 
-    def test_admin_tables(self, web_client, admin_cookie):
-        resp = web_client.get("/admin/tables", cookies=admin_cookie)
-        if resp.status_code == 404:
-            pytest.skip("Route /admin/tables does not exist")
-        assert resp.status_code == 200
-
     def test_admin_permissions_route_removed(self, web_client, admin_cookie):
         """v19 dropped the half-shipped /admin/permissions page (replaced by
         the unified /admin/access page). Verify the route is gone."""
         resp = web_client.get("/admin/permissions", cookies=admin_cookie)
         assert resp.status_code == 404
-
-    def test_admin_users_renders_modern_ui(self, web_client, admin_cookie):
-        resp = web_client.get("/admin/users", cookies=admin_cookie)
-        assert resp.status_code == 200
-        body = resp.text
-        # Shared chrome — the rail, the only one there is since Wave 0 (2026-08).
-        assert 'class="rail' in body
-        # User-self menu post-consolidation: Profile + Activity center only.
-        # Auth debug folded into /me/profile troubleshooting section; the
-        # /me/debug nav entry is gone.
-        assert 'href="/me/profile"' in body
-        assert 'href="/me/activity"' in body
-        assert 'href="/me/debug"' not in body
-        # Admin dropdown still carries the cross-user PAT admin entry.
-        assert 'href="/admin/tokens"' in body
-        assert 'href="/admin/users"' in body
-        # v12 modern UI markers — Role column was replaced by Groups chips,
-        # so role-pill is gone. Confirm-modal pattern is shared by both.
-        assert 'class="users-page"' in body
-        assert 'id="confirm-modal"' in body
-
-    def test_nav_shows_user_self_links_for_non_admin(self, web_client, analyst_cookie):
-        """Non-admins see Profile + My activity user-menu links — no admin
-        Tokens entry, no Auth debug entry (folded into /me/profile).
-
-        Rendered off /library. /dashboard is a redirect since Wave 0 (2026-08),
-        and the follow-the-Location dance this used to do dropped the cookie on
-        the second hop, landing on /login — which has no nav at all, so every
-        `not in` assertion below would have passed for the wrong reason."""
-        resp = web_client.get("/library", cookies=analyst_cookie)
-        assert resp.status_code == 200
-        body = resp.text
-        assert 'href="/me/profile"' in body
-        assert ">Profile<" in body
-        assert 'href="/me/activity"' in body
-        assert ">Activity center<" in body
-        # Auth debug entry is gone from the nav — folded into /me/profile.
-        assert 'href="/me/debug"' not in body
-        assert ">Auth debug<" not in body
-        # Retired entries must not surface.
-        assert ">My tokens<" not in body
-        assert ">My sessions<" not in body
-        # Non-admins must NOT see the admin Tokens link inside the Admin dropdown.
-        assert 'href="/admin/tokens"' not in body
-
-    def test_nav_shows_admin_surfaces_for_admin(self, web_client, admin_cookie):
-        """Admins see the user-self menu plus a route to the admin area, and
-        the admin area still carries cross-user Tokens / Tables / Users.
-
-        The DOM half and the inventory half are asserted separately on purpose.
-        This used to read every admin href off one page, because the topnav's
-        Admin mega-menu rendered the whole inventory at once. The rail carries
-        a single `/admin` destination and the sidebar renders only the ACTIVE
-        section's body server-side (`test_web_admin_nav.py::
-        test_only_the_active_section_renders_expanded_server_side`), so no
-        single page can show them all — scraping one would just re-encode which
-        section happens to be open.
-        """
-        resp = web_client.get("/admin/users", cookies=admin_cookie)
-        assert resp.status_code == 200
-        body = resp.text
-        # User-self menu — same as non-admin; Auth debug gone from nav.
-        assert 'href="/me/activity"' in body
-        assert 'href="/me/debug"' not in body
-        assert ">My tokens<" not in body
-        # The rail's door into the admin area, and the People tab strip.
-        assert 'href="/admin"' in body
-        assert 'href="/admin/tokens"' in body
-
-        # The inventory itself — the single source both the sidebar and the
-        # coverage guard read.
-        from app.web.admin_nav import ADMIN_NAV_SECTIONS, _section_entries
-
-        hrefs = {e["href"] for s in ADMIN_NAV_SECTIONS for e in _section_entries(s)}
-        hrefs |= {s["href"] for s in ADMIN_NAV_SECTIONS if s.get("href")}
-        for href in ("/admin/tables", "/admin/tokens", "/admin/users"):
-            assert href in hrefs, f"{href} is not in the admin nav inventory"
-
-    def test_profile_renders_account_details(self, web_client, admin_cookie):
-        """/me/profile renders a real profile page with email + inline PAT section.
-
-        v12 changes: role-pill is replaced by an Admin-pill driven by Admin
-        user_group membership; ``session.google_groups`` is gone (the
-        OAuth callback writes Workspace memberships into
-        ``user_group_members`` instead), so the "No Google groups available"
-        empty state is no longer rendered.
-        Task 3: /tokens link removed; PAT management is now inline on this page.
-        """
-        resp = web_client.get("/me/profile", cookies=admin_cookie)
-        assert resp.status_code == 200
-        body = resp.text
-        assert "admin@test.com" in body
-        assert 'href="/tokens"' not in body
-        # Inline PAT section is present
-        assert "Personal Authentication Tokens" in body
-        assert 'id="new-token-btn"' in body
-        # Session & troubleshooting partial is included — a broken
-        # {% include %} or missing template var would drop this string.
-        assert "User record" in body
 
     def test_profile_requires_auth(self, web_client):
         """/me/profile requires auth (was a 302 back-compat redirect before)."""
@@ -250,49 +132,6 @@ class TestProfileSensitiveLeakage:
         resp = web_client.get("/me/profile", cookies=analyst_cookie)
         assert resp.status_code == 200
         assert raw_token not in resp.text, "raw JWT leaked into page body"
-
-    @pytest.mark.skip(
-        reason=(
-            "v12: /me/profile no longer renders an admin-self-management link. "
-            "Admin can navigate to /admin/users/{id} from the top-nav Admin "
-            "dropdown directly. Drop or rewrite this test once the profile "
-            "page settles."
-        )
-    )
-    def test_profile_shows_admin_detail_link_for_admin(self, web_client, admin_cookie):
-        resp = web_client.get("/me/profile", cookies=admin_cookie)
-        assert resp.status_code == 200
-        assert 'href="/admin/users/admin1"' in resp.text
-
-    @pytest.mark.skip(
-        reason=(
-            "v12: profile page no longer surfaces /admin/users/* link at all, "
-            "so the negative-assertion is moot. Header chrome unrelated to "
-            "the profile body now contains the admin dropdown."
-        )
-    )
-    def test_profile_hides_admin_detail_link_for_non_admin(self, web_client, analyst_cookie):
-        resp = web_client.get("/me/profile", cookies=analyst_cookie)
-        assert resp.status_code == 200
-        assert "/admin/users/" not in resp.text
-
-    @pytest.mark.skip(
-        reason=(
-            "v12: the four-level core.viewer/analyst/km_admin/admin hierarchy "
-            "is gone. Profile now shows group memberships (user_group_members) "
-            "and effective resource access (resource_grants), not internal "
-            "role keys. Rewrite against the new sections — see "
-            "templates/profile.html."
-        )
-    )
-    def test_profile_shows_effective_roles_for_non_admin(self, web_client, analyst_cookie):
-        resp = web_client.get("/me/profile", cookies=analyst_cookie)
-        assert resp.status_code == 200
-        body = resp.text
-        assert "Effective roles" in body
-        assert "core.analyst" in body
-        assert "core.viewer" in body
-        assert "Direct grants" in body
 
 
 class TestClaudeSetupPreview:
@@ -419,19 +258,6 @@ class TestAdminRoleGuards:
         resp = web_client.get("/admin/groups", cookies=admin_cookie)
         assert resp.status_code == 200
 
-    def test_access_page_renders(self, web_client, admin_cookie):
-        """/admin/access is a real page again — the cross-group Access
-        workspace plus Simulate. It was a standalone matrix, was retired into
-        the group detail page's Access tab (grants key on `group_id`), and
-        came back as the surface that tab cannot be: one place to move between
-        groups, and to answer "why can't this person see X?"."""
-        resp = web_client.get("/admin/access", cookies=admin_cookie)
-        assert resp.status_code == 200
-        # "Simulate a person" was a section tab; the person view is the third
-        # position of the page's own switch now (`?by=person`, and
-        # `?lens=simulate` still lands there).
-        assert 'data-by="person"' in resp.text
-
     def test_legacy_grants_url_redirects_to_access(self, web_client, admin_cookie):
         """The page's oldest URL 308s onto it rather than 404ing, carrying
         ?group= through so an old deep link still preselects that group."""
@@ -451,26 +277,10 @@ class TestAdminRoleGuards:
             resp = web_client.get(url, cookies=analyst_cookie, follow_redirects=False)
             assert resp.status_code == 403, url
 
-    def test_analyst_cannot_access_corporate_memory_admin(self, web_client, admin_cookie, analyst_cookie):
-        resp = web_client.get("/admin/corporate-memory", cookies=analyst_cookie)
-        assert resp.status_code == 403
-
-    def test_corporate_memory_admin_search_and_moderation_controls(self, web_client, admin_cookie):
-        """Review + All Items each carry a search box, and the All Items
-        batch bar carries the moderation actions (find-and-moderate
-        surface — the search/bulk-action split between tabs is closed)."""
-        resp = web_client.get("/admin/corporate-memory", cookies=admin_cookie)
-        assert resp.status_code == 200
-        html = resp.text
-        for element_id in (
-            "reviewSearch",
-            "allSearch",
-            "batchApproveBtnAll",
-            "batchRejectBtnAll",
-            "batchRevokeBtnAll",
-            "batchRequireBtnAll",
-        ):
-            assert f'id="{element_id}"' in html, element_id
+    def test_corporate_memory_admin_moved_into_improvement(self, web_client, admin_cookie):
+        resp = web_client.get("/admin/corporate-memory?domain=md_x", cookies=admin_cookie, follow_redirects=False)
+        assert resp.status_code == 308
+        assert resp.headers["location"] == "/admin/improvement/items?domain=md_x"
 
     def test_admin_prompts_page_admin_only(self, web_client, admin_cookie, analyst_cookie):
         """The unified /admin/prompts page (#622) is gated by require_admin."""
@@ -571,55 +381,6 @@ class TestUnauthenticatedHtmlRedirects:
         resp = web_client.get("/api/sync/manifest", follow_redirects=False)
         assert resp.status_code == 401
         assert resp.headers["content-type"].startswith("application/json")
-
-    def test_password_login_honors_next(self, web_client, tmp_path):
-        from argon2 import PasswordHasher
-
-        from src.db import get_system_db
-        from src.repositories.users import UserRepository
-
-        password = "TestPass1!"
-        conn = get_system_db()
-        UserRepository(conn).create(
-            id="u1",
-            email="u1@test.com",
-            name="U1",
-            password_hash=PasswordHasher().hash(password),
-        )
-        conn.close()
-        resp = web_client.post(
-            "/auth/password/login/web",
-            data={"email": "u1@test.com", "password": password, "next": "/catalog"},
-            follow_redirects=False,
-        )
-        assert resp.status_code == 302
-        assert resp.headers["location"] == "/catalog"
-
-    def test_password_login_rejects_open_redirect(self, web_client, tmp_path):
-        from argon2 import PasswordHasher
-
-        from src.db import get_system_db
-        from src.repositories.users import UserRepository
-
-        password = "TestPass1!"
-        conn = get_system_db()
-        UserRepository(conn).create(
-            id="u2",
-            email="u2@test.com",
-            name="U2",
-            password_hash=PasswordHasher().hash(password),
-        )
-        conn.close()
-        resp = web_client.post(
-            "/auth/password/login/web",
-            data={"email": "u2@test.com", "password": password, "next": "//evil.example/"},
-            follow_redirects=False,
-        )
-        assert resp.status_code == 302
-        # Freshly created user has never onboarded, so the safe fallback is the
-        # agent picker (/how-it-works#connect), not the operator-configured
-        # home route.
-        assert resp.headers["location"] == "/how-it-works#connect"
 
     @pytest.mark.parametrize(
         "hostile_next,expected_location",

@@ -117,6 +117,17 @@ TERMINAL_STATUSES = frozenset({"succeeded", "failed", "needs_attention", "cancel
 #: distinction that makes the signal worth acting on.
 ATTENTION_STATUSES = frozenset({"needs_input", "failed", "needs_attention"})
 
+COMPLETION_EXECUTOR_END = "executor_end"
+COMPLETION_NOT_SUBMITTED = "not_submitted"
+COMPLETION_UNVERIFIED = "unverified"
+COMPLETIONS = frozenset({COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED, COMPLETION_UNVERIFIED})
+VERIFIED_COMPLETIONS = frozenset({COMPLETION_EXECUTOR_END, COMPLETION_NOT_SUBMITTED})
+
+
+def completion_verified(completion: object) -> bool:
+    return completion in VERIFIED_COMPLETIONS
+
+
 #: The ``acknowledged_by`` a run gets when a LATER run of the same schedule
 #: succeeded — nobody dismissed it, the problem answered itself. Stored in the
 #: same column a person's dismissal uses, so every reader that already honours
@@ -178,6 +189,7 @@ FIX_ACTIONS: dict[str, tuple[str, str, str | None]] = {
     "turn_idle_timeout": ("retry", "Try again — the agent stopped responding", None),
     "wait_exhausted": ("retry", "Open the conversation — it may have finished", None),
     "human_input_timeout": ("retry", "Try again — nobody was there to answer", None),
+    "start_deadline_passed": ("retry", "Try again — it waited too long to start and never ran", None),
 }
 
 
@@ -344,3 +356,166 @@ def summarize_answer(answer: str | None) -> str | None:
     if len(first) > SUMMARY_MAX_CHARS:
         return first[: SUMMARY_MAX_CHARS - 1].rstrip() + "…"
     return first or None
+
+
+END_DETAIL_ENGINES = frozenset({"claude-code", "kai-agent"})
+END_DETAIL_LOCAL_CAUSES = frozenset({"human_input_timeout", "cancel_requested", "run_budget_exhausted", "turn_crashed", "turn_spend_fuse"})
+END_DETAIL_RESULT_SUBTYPES = frozenset(
+    {
+        "success",
+        "error_max_turns",
+        "error_during_execution",
+        "error_max_budget_usd",
+        "error_max_structured_output_retries",
+    }
+)
+END_DETAIL_STOP_REASONS = frozenset(
+    {
+        "end_turn",
+        "max_tokens",
+        "stop_sequence",
+        "tool_use",
+        "pause_turn",
+        "refusal",
+        "model_context_window_exceeded",
+    }
+)
+END_DETAIL_TERMINAL_REASONS = frozenset({"completed", "max_turns", "aborted_streaming", "aborted_tools"})
+
+END_REASONS = (
+    "not_started",
+    "waiting_for_input",
+    "cancelled",
+    "timed_out",
+    "budget_exhausted",
+    "max_turns",
+    "context_exhausted",
+    "error",
+    "output_truncated",
+    "refused",
+    "interrupted",
+    "background_wait",
+    "completed",
+    "unknown",
+)
+
+_END_DETAIL_PUBLIC_KEYS = (
+    "engine",
+    "local_cause",
+    "result_subtype",
+    "stop_reason",
+    "terminal_reason",
+    "num_turns",
+    "is_error",
+    "api_error_status",
+    "context_exhausted",
+    "background_tasks_pending",
+    "compactions_complete",
+)
+
+
+def _enum_or_other(value: Any, allowed: frozenset[str]) -> str | None:
+    if value is None:
+        return None
+    return value if isinstance(value, str) and value in allowed else "other"
+
+
+def _bounded_int(value: Any, low: int, high: int) -> int | None:
+    if value is None or isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return max(low, min(high, int(value)))
+
+
+def coerce_end_detail(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, Mapping):
+        return None
+    out: dict[str, Any] = {"v": 1}
+    engine = raw.get("engine")
+    out["engine"] = engine if engine in END_DETAIL_ENGINES else None
+    turn_id = raw.get("turn_id")
+    if isinstance(turn_id, str) and turn_id:
+        out["turn_id"] = turn_id[:64]
+    seq = _bounded_int(raw.get("seq"), 1, 1_000_000)
+    if seq is not None:
+        out["seq"] = seq
+    out["final"] = raw.get("final") is True
+    out["terminal_observed"] = raw.get("terminal_observed") is True
+    out["local_cause"] = _enum_or_other(raw.get("local_cause"), END_DETAIL_LOCAL_CAUSES)
+    out["result_subtype"] = _enum_or_other(raw.get("result_subtype"), END_DETAIL_RESULT_SUBTYPES)
+    out["stop_reason"] = _enum_or_other(raw.get("stop_reason"), END_DETAIL_STOP_REASONS)
+    out["terminal_reason"] = _enum_or_other(raw.get("terminal_reason"), END_DETAIL_TERMINAL_REASONS)
+    out["num_turns"] = _bounded_int(raw.get("num_turns"), 0, 100_000)
+    is_error = raw.get("is_error")
+    out["is_error"] = is_error if isinstance(is_error, bool) else None
+    out["api_error_status"] = _bounded_int(raw.get("api_error_status"), 100, 599)
+    out["context_exhausted"] = raw.get("context_exhausted") is True
+    out["result_attributed"] = raw.get("result_attributed") is not False
+    out["background_tasks_pending"] = _bounded_int(raw.get("background_tasks_pending"), 0, 1000)
+    out["compactions_complete"] = raw.get("compactions_complete") is True
+    return out
+
+
+def public_end_detail(raw: Any) -> dict[str, Any] | None:
+    detail = coerce_end_detail(raw)
+    if detail is None:
+        return None
+    return {key: detail.get(key) for key in _END_DETAIL_PUBLIC_KEYS}
+
+
+def _ended_cleanly(detail: Mapping[str, Any]) -> bool:
+    if detail.get("terminal_observed") is not True or detail.get("is_error") is True:
+        return False
+    if detail.get("result_subtype") not in (None, "success"):
+        return False
+    stop = detail.get("stop_reason")
+    terminal = detail.get("terminal_reason")
+    if stop not in (None, "end_turn", "stop_sequence") or terminal not in (None, "completed"):
+        return False
+    return stop is not None or terminal == "completed" or detail.get("result_subtype") == "success"
+
+
+def end_reason(row: Mapping[str, Any]) -> str | None:
+    status = row.get("status")
+    if status in ("queued", "running"):
+        return None
+    error_code = row.get("error_code")
+    detail = coerce_end_detail(row.get("end_detail")) or {}
+    cause = detail.get("local_cause")
+    if error_code == "start_deadline_passed":
+        return "not_started"
+    if status in ("needs_input", "expired") or error_code == "human_input_timeout" or cause == "human_input_timeout":
+        return "waiting_for_input"
+    if status == "cancelled" or cause == "cancel_requested":
+        return "cancelled"
+    if error_code == "wait_exhausted":
+        return "timed_out"
+    if (
+        error_code == "run_budget_exhausted"
+        or cause in ("run_budget_exhausted", "turn_spend_fuse")
+        or detail.get("result_subtype") == "error_max_budget_usd"
+    ):
+        return "budget_exhausted"
+    if detail.get("result_subtype") == "error_max_turns" or detail.get("terminal_reason") == "max_turns":
+        return "max_turns"
+    if detail.get("context_exhausted") is True:
+        return "context_exhausted"
+    if (
+        status == "failed"
+        or detail.get("is_error") is True
+        or detail.get("result_subtype") == "error_during_execution"
+        or cause == "turn_crashed"
+    ):
+        return "error"
+    if detail.get("stop_reason") == "max_tokens" and detail.get("terminal_observed") is True:
+        return "output_truncated"
+    if detail.get("stop_reason") == "refusal" and detail.get("terminal_observed") is True:
+        return "refused"
+    if detail.get("terminal_reason") in ("aborted_streaming", "aborted_tools"):
+        return "interrupted"
+    if not detail or detail.get("final") is not True or detail.get("result_attributed") is False:
+        return "unknown"
+    if not _ended_cleanly(detail):
+        return "unknown"
+    if (detail.get("background_tasks_pending") or 0) > 0:
+        return "background_wait"
+    return "completed"

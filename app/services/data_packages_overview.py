@@ -1,17 +1,6 @@
 """The admin inventory ``/admin/data-packages`` renders — every Data Package and
 Memory Domain on the instance, regardless of the admin's own grants.
 
-One computation, two readers: the Jinja handler ``admin_data_packages``
-(``app/web/router.py``) renders its cards from :func:`collect_inventory`, and
-``GET /api/admin/data-packages/overview`` returns :func:`build_data_packages_overview`
-— the same collection shaped as a typed model for the React page. Neither
-surface can drift from the other because neither computes anything itself.
-
-The body was lifted verbatim out of the Jinja handler: the same repository
-calls, the same ``browse_admin`` calls, the same warn-and-continue fallbacks
-and the same ordering. It adds no repository method, so there is no
-DuckDB↔Postgres sibling to write.
-
 The model names carry an ``Inventory`` prefix because the package DETAIL read
 model (``app.services.package_overview``) already owns ``OverviewPackage``,
 ``OverviewShare`` and ``OverviewTable`` in the OpenAPI schema namespace.
@@ -26,14 +15,6 @@ from typing import Any, Literal
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
-
-
-# ── Displayed descriptions ─────────────────────────────────────────────────
-#
-# A package or domain without an admin-authored description renders a
-# generated sentence rather than a half-empty row. The router's card adapters
-# (`_data_package_entry_dict`, `_memory_domain_entry_dict`) and this model both
-# read these, so the Jinja card and the JSON row carry the same text.
 
 
 def package_description(description: str | None, table_count: int) -> str:
@@ -78,7 +59,6 @@ class InventoryDomain(BaseModel):
     # As on a package: the admin's text or `domain_description`'s fallback.
     description: str
     items_count: int
-    required_count: int
     drilldown_url: str
     sharing: list[InventoryShare]
 
@@ -176,14 +156,12 @@ def collect_inventory(conn, user: dict) -> Inventory:
     )
 
     try:
-        # One grouped query for the two numbers — `list_items_of_domain` loads
-        # every item's body, which scaled the page with the knowledge base.
-        counts = domains_repo.count_items_by_domain()
+        from src.corporate_memory.domain_items import counts_by_domain
+
+        counts = counts_by_domain()
         for d in domains_repo.list(limit=100000):
-            items, required = counts.get(d["id"], (0, 0))
             inv.dom_meta[d["id"]] = {
-                "items_count": items,
-                "required_count": required,
+                "items_count": counts.get(d["id"], 0),
                 "slug": d["slug"],
             }
     except Exception as e:  # noqa: BLE001
@@ -267,7 +245,6 @@ def build_data_packages_overview(conn, user: dict) -> DataPackagesOverview:
             name=e.name or "",
             description=domain_description(e.description, e.name),
             items_count=meta.get("items_count", 0),
-            required_count=meta.get("required_count", 0),
             drilldown_url=inv.domain_drilldown(e.id),
             sharing=[InventoryShare(**s) for s in inv.dom_sharing.get(e.id, [])],
         )

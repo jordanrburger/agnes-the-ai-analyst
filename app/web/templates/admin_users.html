@@ -298,6 +298,17 @@
      only the size of its leading tile. The rows above lead with a 15px
      checkbox, so the `+` takes that column and "New group" starts where the
      group names start — the whole reason it is a row and not a button. */
+  .cdw-find {
+    display: block; width: 100%; box-sizing: border-box; margin: 0 0 6px;
+    padding: 7px 11px; font: inherit; font-size: 13px;
+    border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
+    background: var(--ds-surface); color: var(--ds-text-primary);
+  }
+  .cdw-find:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+  }
+  .cdw-find[hidden] { display: none; }
   .cdw-new { padding: 8px 0 2px; }
   .cdw-new .apg-addrow { --tile: 15px; padding: 9px 2px; }
   .cdw-new .apg-addrow__plus { font-size: 13px; border-radius: 4px; }
@@ -330,7 +341,7 @@
   }
   .modal-backdrop.is-open { display: flex; }
   .modal-card {
-    background: var(--ds-surface, #fff); border-radius: 12px;
+    background: var(--ds-surface, #fff); border-radius: var(--ds-radius-2xl);
     padding: 24px; width: 100%; max-width: 440px;
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
   }
@@ -637,6 +648,9 @@
           Everyone is automatic — every account joins it at creation. Memberships
           are editable afterwards on this person's own page, so nothing here is final.
         </p>
+        <input type="search" id="cdw-find" class="cdw-find" hidden
+               placeholder="Search groups…" autocomplete="off"
+               aria-label="Search groups by name or description">
         <div id="cdw-groups"></div>
 
         {# The group you need may not exist until you are looking at the list it
@@ -658,7 +672,7 @@
             <input id="cdw-new-name" type="text" autocomplete="off"
                    placeholder="data-team" aria-label="Name for the new group">
             {{ ds.button('Create', variant='primary', size='sm', id='cdw-new-save') }}
-            {{ ds.button('Cancel', variant='secondary', size='sm', id='cdw-new-cancel') }}
+            {{ ds.button('Cancel', variant='ghost', size='sm', id='cdw-new-cancel') }}
           </div>
           <p class="ds-drawer__err" id="cdw-new-err" hidden></p>
           <p class="cdw-newnote" id="cdw-new-note" hidden></p>
@@ -671,7 +685,7 @@
     <div class="ds-drawer__foot">
       {{ ds.button('Back', variant='secondary', id='cdw-back', attrs='hidden') }}
       <span class="ds-drawer__foot-gap"></span>
-      {{ ds.button('Cancel', variant='secondary', attrs='data-cdw-close') }}
+      {{ ds.button('Cancel', variant='ghost', attrs='data-cdw-close') }}
       {{ ds.button('Continue', variant='primary', id='cdw-next') }}
     </div>
   </div>
@@ -685,7 +699,7 @@
     <label for="setpwd-input">New password (min 8 chars)</label>
     <input id="setpwd-input" type="password" autocomplete="new-password">
     <div class="modal-actions">
-      {{ ds.button('Cancel', variant='secondary',
+      {{ ds.button('Cancel', variant='ghost',
                    attrs='data-close-modal="setpwd-modal"') }}
       {{ ds.button('Set password', variant='primary', id='confirm-setpwd-btn') }}
     </div>
@@ -732,7 +746,7 @@
     <h3 id="confirm-title">Are you sure?</h3>
     <p class="sub" id="confirm-text"></p>
     <div class="modal-actions">
-      {{ ds.button('Cancel', variant='secondary',
+      {{ ds.button('Cancel', variant='ghost',
                    attrs='data-close-modal="confirm-modal"') }}
       {{ ds.button('Confirm', variant='danger', id='confirm-ok-btn') }}
     </div>
@@ -751,7 +765,7 @@
     <p class="sub" id="sa-create-hint">Its address will be <code>&lt;slug&gt;@service.local</code>.</p>
     <div class="ds-drawer__err" id="sa-create-err" hidden></div>
     <div class="modal-actions">
-      {{ ds.button('Cancel', variant='secondary', attrs='data-close-modal="sa-create-modal"') }}
+      {{ ds.button('Cancel', variant='ghost', attrs='data-close-modal="sa-create-modal"') }}
       {{ ds.button('Create', variant='primary', id='sa-create-save') }}
     </div>
   </div>
@@ -772,7 +786,7 @@
       </select>
       <div class="ds-drawer__err" id="sa-token-err" hidden></div>
       <div class="modal-actions">
-        {{ ds.button('Cancel', variant='secondary', attrs='data-close-modal="sa-token-modal"') }}
+        {{ ds.button('Cancel', variant='ghost', attrs='data-close-modal="sa-token-modal"') }}
         {{ ds.button('Mint token', variant='primary', id='sa-token-save') }}
       </div>
     </div>
@@ -811,7 +825,7 @@
     <div id="sa-audience-groups" style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow:auto;"></div>
     <div class="ds-drawer__err" id="sa-audience-err" hidden></div>
     <div class="modal-actions">
-      {{ ds.button('Cancel', variant='secondary', attrs='data-close-modal="sa-audience-modal"') }}
+      {{ ds.button('Cancel', variant='ghost', attrs='data-close-modal="sa-audience-modal"') }}
       {{ ds.button('Save', variant='primary', id='sa-audience-save') }}
     </div>
   </div>
@@ -1039,7 +1053,7 @@ function renderUsers(users) {
     tr.innerHTML = `
       <td>
         <a class="user-cell ${hasName ? "" : "no-name"}" href="/admin/users/${encodeURIComponent(u.id)}">
-          <div class="user-avatar" style="background:${avatarColor(u.email || u.id)}">${esc(initials(u))}</div>
+          <div class="user-avatar" aria-hidden="true" style="background:${avatarColor(u.email || u.id)}">${esc(initials(u))}</div>
           <div class="user-meta">
             <span class="name">${esc(u.name || "")}</span>
             <span class="email">${esc(u.email)}</span>
@@ -1073,7 +1087,7 @@ function renderUsers(users) {
           <button type="button" class="pp-more__btn" data-more="${esc(u.id)}"
                   data-user-email="${esc(u.email)}" data-sso="${u.is_sso_user ? "1" : ""}"
                   aria-haspopup="menu" aria-expanded="false"
-                  aria-label="Actions for ${esc(u.email)}">⋯</button>
+                  aria-label="Actions for ${esc(u.email)}"><span aria-hidden="true">⋯</span></button>
         </div>
       </td>`;
     tbody.appendChild(tr);
@@ -1345,6 +1359,7 @@ const cdw = {
   root: document.getElementById("create-drawer"),
   body: document.getElementById("cdw-body"),
   groups: document.getElementById("cdw-groups"),
+  find: document.getElementById("cdw-find"),
   back: document.getElementById("cdw-back"),
   next: document.getElementById("cdw-next"),
   err1: document.getElementById("cdw-err1"),
@@ -1371,6 +1386,8 @@ function cdwOpen() {
   cdw.err1.hidden = true;
   cdw.err2.hidden = true;
   cdwPicked = new Set();
+  cdw.find.value = "";
+  cdw.find.hidden = true;
   cdwNewGroupReset();
   cdwRestoreFocus = document.activeElement;
   cdw.root.hidden = false;
@@ -1428,6 +1445,18 @@ async function cdwLoadGroups() {
   cdwRenderGroups();
 }
 
+const CDW_FIND_THRESHOLD = 6;
+
+function cdwFold(text) {
+  return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+function cdwGroupMatches(g, query) {
+  const terms = cdwFold(query).split(/\s+/).filter(Boolean);
+  const hay = cdwFold(`${g.name} ${g.description || ""}`);
+  return terms.every(t => hay.includes(t));
+}
+
 function cdwRenderGroups() {
   // Two kinds of group are absent rather than disabled, for the same reason
   // the detail page's picker omits them: the membership POST would be
@@ -1440,6 +1469,7 @@ function cdwRenderGroups() {
 
   // Both empty states point at the button below rather than sending the reader
   // to Access mid-invite: the flow can make the missing group itself.
+  cdw.find.hidden = pickable.length <= CDW_FIND_THRESHOLD;
   if (!pickable.length) {
     cdw.groups.innerHTML = managed
       ? `<div class="ds-drawer__empty">Every group here is managed by Google Workspace — membership flows from <code>admin.google.com</code>. To decide access from Agnes, make a group of your own below.</div>`
@@ -1450,7 +1480,14 @@ function cdwRenderGroups() {
   // aria-label on the box, not just the wrapping <label>: the row's two lines
   // are spans, and a screen reader announced the checkbox by its VALUE — a bare
   // group uuid. The label names the act instead.
-  cdw.groups.innerHTML = pickable.map(g => {
+  const query = cdw.find.hidden ? "" : cdw.find.value;
+  const shown = pickable.filter(g => cdwGroupMatches(g, query));
+  if (!shown.length) {
+    cdw.groups.innerHTML = `<div class="ds-drawer__empty">No group matches “${esc(query.trim())}”.</div>`;
+    return;
+  }
+
+  cdw.groups.innerHTML = shown.map(g => {
     const admin = g.name === "Admin";
     const members = g.member_count ?? 0;
     const grants = g.grant_count ?? 0;
@@ -1524,6 +1561,7 @@ async function cdwNewGroupSave() {
     // Ticked on arrival: you made it in order to put this person in it.
     cdwGroups = (cdwGroups || []).concat([g]);
     cdwPicked.add(g.id);
+    cdw.find.value = "";
     cdwRenderGroups();
     cdwNewGroupReset();
     // A new group grants nothing, so the membership alone still reaches
@@ -1624,6 +1662,16 @@ cdw.next.addEventListener("click", () => {
 });
 cdw.email.addEventListener("keydown", e => {
   if (e.key === "Enter") { e.preventDefault(); cdw.next.click(); }
+});
+cdw.find.addEventListener("input", cdwRenderGroups);
+cdw.find.addEventListener("keydown", e => {
+  if (e.key === "Enter") e.preventDefault();
+  if (e.key === "Escape" && cdw.find.value) {
+    e.preventDefault();
+    e.stopPropagation();
+    cdw.find.value = "";
+    cdwRenderGroups();
+  }
 });
 cdw.newBtn.addEventListener("click", cdwNewGroupOpen);
 cdw.newSave.addEventListener("click", cdwNewGroupSave);

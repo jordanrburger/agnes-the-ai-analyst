@@ -56,8 +56,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
+from uuid import uuid4
 
-from src.artifacts import usage_telemetry
+from src.artifacts import covers, ids, usage_telemetry
+from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
 from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
 from src.artifacts.diff import FORMATS as DIFF_FORMATS
 from src.artifacts.diff import DiffError, VersionText, compute_diff
@@ -103,6 +105,7 @@ from src.artifacts.selectors import (
 )
 from src.artifacts.slides import author_slide_count
 from src.artifacts.summaries import normalize_keywords, normalize_summary
+from src.audit_helpers import log_safe
 from src.models.artifacts import (
     ARTIFACT_AUDIENCES,
     ARTIFACT_VISIBILITIES,
@@ -488,6 +491,7 @@ class ArtifactsService:
         limits: dict,
         config: dict,
         design_systems_repo: Any = None,
+        live_data: Any = None,
     ) -> None:
         self.repo = repo
         self.comments = comments_repo
@@ -498,6 +502,15 @@ class ArtifactsService:
         # it, and injecting it keeps the service constructible in a test that
         # has no repository factory wired up.
         self._design_systems = design_systems_repo
+        self._live_data = live_data
+
+    @property
+    def live_data(self) -> Any:
+        if self._live_data is None:
+            from src.artifacts.live_data import live_data_service
+
+            self._live_data = live_data_service()
+        return self._live_data
 
     @property
     def design_systems(self) -> Any:
@@ -627,6 +640,7 @@ class ArtifactsService:
         keywords: Any,
         content: Any,
         queries: Any = None,
+        actions: Any = None,
         remote_allowed: bool = False,
         require_head: bool = False,
         base_version: int | None = None,
@@ -667,6 +681,7 @@ class ArtifactsService:
             "summary": normalize_summary(summary),
             "keywords": normalize_keywords(keywords),
             "queries": cls._validate_queries(queries, remote_allowed=remote_allowed),
+            "actions": cls._normalize_actions(actions),
             # The document as the write stores it: the built page (its
             # title cleaned by the builder), the retained source, its name.
             "built": cls._build(content, title),
@@ -710,6 +725,7 @@ class ArtifactsService:
         content_system: tuple[str | None, str | None] = (None, None),
         writing_style: tuple[str | None, str | None] = (None, None),
         queries: Manifest | None = None,
+        actions: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
         rename_to: str | None = None,
@@ -806,6 +822,8 @@ class ArtifactsService:
                 hint="the object store rejected the upload — retry, and check artifacts.object_store",
             ) from exc
 
+        cover_key, cover_sha256 = self._store_extracted_cover(artifact_id, number, document.html)
+
         with (
             self._aborting_on_unavailable_design_system(artifact_id, number, html_key, source_key, queries_key),
             self.repo.engine.begin() as conn,
@@ -826,6 +844,7 @@ class ArtifactsService:
                     html_bytes=len(html_bytes),
                     source_bytes=len(source_bytes or b""),
                     html_sha256=hashlib.sha256(html_bytes).hexdigest(),
+                    **({"cover_key": cover_key, "cover_sha256": cover_sha256} if cover_key else {}),
                 )
             except ReservationLost as exc:
                 # The upload outlived the grace window and the expiry job
@@ -842,6 +861,13 @@ class ArtifactsService:
                     number,
                     queries_key=queries_key,
                     queries_hash=queries.hash,
+                    metrics=[*queries.metric_usage(), *queries.certified_usage()],
+                )
+            if actions:
+                from src.artifacts.actions import actions_hash
+
+                self.repo.set_version_actions(
+                    conn, artifact_id, number, actions=actions, actions_hash=actions_hash(actions)
                 )
             if state == "live":
                 head = self.repo.recompute_head(conn, artifact_id)
@@ -855,7 +881,51 @@ class ArtifactsService:
         if state == "live":
             enqueue_index(artifact_id)
             self._request_code_review(artifact_id)
+            if queries is not None:
+                self._enqueue_first_certified_checks(queries)
+            self._shared_data_became_stale(artifact_id, actor)
         return self.repo.get_version(artifact_id, number)  # type: ignore[return-value]
+
+    def _shared_data_became_stale(self, artifact_id: str, actor: Any) -> None:
+        try:
+            artifact = self.repo.get(artifact_id)
+            if artifact is None:
+                return
+            from src.artifacts.live_data import live_data_service
+
+            live_data_service().enqueue_initial_run(
+                artifact, self._user_id(actor, required=False), by_principal=self._restricted(actor)
+            )
+        except Exception:
+            log.warning("artifacts: could not enqueue the initial shared run for %s", artifact_id, exc_info=True)
+
+    @staticmethod
+    def _enqueue_first_certified_checks(queries: Manifest) -> None:
+        usage = queries.certified_usage()
+        if not usage:
+            return
+        try:
+            from src.repositories import certified_queries_repo
+            from src.semantic.certified_query_checks import enqueue_check
+
+            repo = certified_queries_repo()
+            for certification_id in dict.fromkeys(u["certification_id"] for u in usage):
+                if repo.get_check(certification_id) is None:
+                    enqueue_check(certification_id)
+        except Exception:
+            log.warning("artifacts: could not enqueue the first certified query check", exc_info=True)
+
+    def _store_extracted_cover(self, artifact_id: str, number: int, html: str) -> tuple[str | None, str | None]:
+        try:
+            cover = covers.extract_cover(html)
+            if cover is None:
+                return None, None
+            key = f"artifacts/{artifact_id}/v{number}/cover.{cover.ext}"
+            self.store.put_bytes(key, cover.data, _md5(cover.data))
+            return key, cover.sha256
+        except Exception:
+            log.exception("artifacts: cover extraction failed for %s/v%s; publishing without one", artifact_id, number)
+            return None, None
 
     @contextmanager
     def _aborting_on_unavailable_design_system(
@@ -964,6 +1034,7 @@ class ArtifactsService:
         password: str | None,
         design_system_ref: str | None,
         queries: list[dict] | None = None,
+        actions: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | str | None = None,
         content_system_ref: Any = None,
@@ -971,9 +1042,11 @@ class ArtifactsService:
         comments_open: bool = True,
         comments_visible: bool = True,
         reader_menu_hidden: list[str] | str | None = None,
+        cover: Any = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
+        normalized_cover = covers.normalize_image(cover) if cover else None
         _one_of("instance_audience", instance_audience, ARTIFACT_AUDIENCES)
         design_system_ref, design_system_state = self.resolve_design_system_ref(
             RefChange.of(design_system_ref), None, self._design_systems_for(RefChange.of(design_system_ref))
@@ -993,8 +1066,73 @@ class ArtifactsService:
         # Validated BEFORE the artifact row exists: a bundle whose queries
         # do not validate must not leave a titled, empty artifact behind.
         manifest = self._validate_queries(queries, remote_allowed=False)
+        sealed_actions = self._sealed_actions(self._normalize_actions(actions), manifest, actor)
 
+        artifact_id = ids.new_id()
+        cover_key = self._upload_cover(artifact_id, normalized_cover) if normalized_cover is not None else None
+        try:
+            artifact = self._create_uploaded(
+                artifact_id=artifact_id,
+                actor=actor,
+                built=built,
+                visibility=visibility,
+                instance_audience=instance_audience,
+                comments_open=comments_open,
+                comments_visible=comments_visible,
+                reader_menu=reader_menu,
+                hidden=hidden,
+                design_system_ref=design_system_ref,
+                design_system_state=design_system_state,
+                content_system=content_system,
+                writing_style=writing_style,
+                password=password,
+                manifest=manifest,
+                actions=sealed_actions,
+                summary=summary,
+                keywords=keywords,
+                preassign_id=cover_key is not None,
+            )
+        except Exception:
+            if cover_key is not None:
+                self._discard_blob(cover_key)
+            raise
+        if normalized_cover is not None and cover_key is not None:
+            self._commit_cover(artifact_id, cover_key, normalized_cover, actor)
+        created = self._require(artifact["id"])
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_VERSION,
+            created,
+            actor=actor,
+            attributes={"agnes.version.action": "publish", "agnes.artifact.version": created.get("head_version")},
+        )
+        return self._decorated(created)
+
+    def _create_uploaded(
+        self,
+        *,
+        artifact_id: str,
+        actor: Any,
+        built: Any,
+        visibility: Any,
+        instance_audience: Any,
+        comments_open: Any,
+        comments_visible: Any,
+        reader_menu: Any,
+        hidden: Any,
+        design_system_ref: Any,
+        design_system_state: Any,
+        content_system: Any,
+        writing_style: Any,
+        password: Any,
+        manifest: Any,
+        actions: Any,
+        summary: Any,
+        keywords: Any,
+        preassign_id: bool = False,
+    ) -> dict:
+        preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
+            **preassigned,
             owner_user_id=self._user_id(actor),
             title=built[0].title,
             visibility=visibility,
@@ -1032,17 +1170,11 @@ class ArtifactsService:
             writing_style=writing_style,
             state="live",
             queries=manifest,
+            actions=actions,
             summary=summary,
             keywords=keywords,
         )
-        created = self._require(artifact["id"])
-        usage_telemetry.emit(
-            usage_telemetry.EVENT_VERSION,
-            created,
-            actor=actor,
-            attributes={"agnes.version.action": "publish", "agnes.artifact.version": created.get("head_version")},
-        )
-        return self._decorated(created)
+        return artifact
 
     def submit_version(
         self,
@@ -1055,6 +1187,7 @@ class ArtifactsService:
         title: str | None,
         design_system_ref: Any,
         queries: list[dict] | None = None,
+        actions: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | str | None = None,
         require_head: bool = False,
@@ -1089,6 +1222,7 @@ class ArtifactsService:
             keywords=keywords,
             content=content,
             queries=queries,
+            actions=actions,
             remote_allowed=bool(artifact.get("remote_allowed")),
             require_head=require_head,
             base_version=base_version,
@@ -1114,6 +1248,12 @@ class ArtifactsService:
         manifest = checked["queries"]
         if manifest is None:
             manifest = self._inherited_queries(base)
+        if artifact.get("data_mode") == "shared" and artifact.get("data_identity_user_id"):
+            self._require_identity_reads(artifact["data_identity_user_id"], manifest)
+        if checked["actions"] is None:
+            sealed_actions = self._inherited_actions(base, manifest)
+        else:
+            sealed_actions = self._sealed_actions(checked["actions"], manifest, actor)
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the
         # version but left the old name was a silent no-op. A title derived
@@ -1130,6 +1270,7 @@ class ArtifactsService:
             writing_style=writing_style,
             state="live",
             queries=manifest,
+            actions=sealed_actions,
             summary=checked["summary"],
             keywords=checked["keywords"],
             rename_to=title.strip() if title is not None else None,
@@ -1208,27 +1349,27 @@ class ArtifactsService:
         self._refuse_if_trashed(artifact)
         if not at_least(self._level(actor, artifact), "manage"):
             raise InsufficientLevel("only an Editor can delete a version")
-        version = self._require_version(artifact_id, number)
-        if version["state"] != "live":
-            raise InvalidState(f"v{number} is {version['state']}, not live")
-        if artifact["head_version"] == number:
-            # This covers the pin too: ``recompute_head`` keeps a live pin
-            # seated as ``head_version``, so a pinned version is never
-            # anything other than the head.
-            hint = (
-                "set the head back to latest first"
-                if artifact["head_mode"] == "pinned"
-                else "pin or publish another version first, then delete this one"
-            )
-            raise InvalidState(f"v{number} is the head", hint=hint)
-        if len(self.repo.list_versions(artifact_id, states=("live",))) <= 1:
-            raise InvalidState("this is the only live version", hint="trash the artifact instead")
-        if self.comments.count_threads_referencing(artifact_id, number, open_only=True):
-            raise InvalidState(
-                f"v{number} has open passage comments",
-                hint="mark the comments on that version addressed or dismissed first",
-            )
-        self._delete_version_rows(artifact_id, number, recompute_head=True)
+        with self.repo.reach_lock(artifact_id):
+            artifact = self._require(artifact_id)
+            self._reauthorize(actor, artifact, "manage")
+            version = self._require_version(artifact_id, number)
+            if version["state"] != "live":
+                raise InvalidState(f"v{number} is {version['state']}, not live")
+            if artifact["head_version"] == number:
+                hint = (
+                    "set the head back to latest first"
+                    if artifact["head_mode"] == "pinned"
+                    else "pin or publish another version first, then delete this one"
+                )
+                raise InvalidState(f"v{number} is the head", hint=hint)
+            if len(self.repo.list_versions(artifact_id, states=("live",))) <= 1:
+                raise InvalidState("this is the only live version", hint="trash the artifact instead")
+            if self.comments.count_threads_referencing(artifact_id, number, open_only=True):
+                raise InvalidState(
+                    f"v{number} has open passage comments",
+                    hint="mark the comments on that version addressed or dismissed first",
+                )
+            self._delete_version_rows(artifact_id, number, recompute_head=True)
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
@@ -1249,14 +1390,20 @@ class ArtifactsService:
             version = self._require_version(artifact_id, number)
             if version["state"] != "live":
                 raise InvalidState(f"v{number} is {version['state']}, only a live version can be the head")
-        with self.repo.engine.begin() as conn:
-            self.repo.update_settings_in(
-                conn, artifact_id, head_mode=mode, head_version=number if mode == "pinned" else None
-            )
-            self.repo.recompute_head(conn, artifact_id)
+        with self.repo.reach_lock(artifact_id):
+            current = self._require(artifact_id)
+            self._reauthorize(actor, current, "manage")
+            if current.get("data_mode") == "shared" and current.get("data_identity_user_id"):
+                self._require_head_candidate_reads(current, number if mode == "pinned" else None)
+            with self.repo.engine.begin() as conn:
+                self.repo.update_settings_in(
+                    conn, artifact_id, head_mode=mode, head_version=number if mode == "pinned" else None
+                )
+                self.repo.recompute_head(conn, artifact_id)
         self.notify_changed(artifact_id, "version")
         enqueue_index(artifact_id)
         self._request_code_review(artifact_id)
+        self._shared_data_became_stale(artifact_id, actor)
         headed = self._require(artifact_id)
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
@@ -1588,6 +1735,11 @@ class ArtifactsService:
                         attributes={"agnes.lifecycle.action": action},
                         conn=conn,
                     )
+            if revision_bump:
+                _resolve_expiry_notices(artifact_id, _expiry_outcome(resulting_status, patch))
+            if resulting_status == "trashed":
+                _resolve_code_review_notices(artifact_id, "Moved to the bin")
+                _resolve_access_request_notices(artifact_id, ARTIFACT_BINNED)
             return self._require(artifact_id)
         if not bump:
             return self.repo.update_settings(artifact_id, **patch)
@@ -1682,7 +1834,10 @@ class ArtifactsService:
                         hint="pick a service account with an artifact audience, or use the viewer mode",
                     )
                 self._require_audience_covers(artifact_id, identity, actor)
+                if "data_mode" in patch or "data_identity_user_id" in patch:
+                    self._require_identity_reads(identity, self._head_manifest(artifact))
             self.repo.set_data_settings(artifact_id, **patch)
+        self._shared_data_became_stale(artifact_id, actor)
         if patch.get("data_mode") == "viewer":
             # Viewer data reaches the author's script; it waits for the
             # head version's security review (src/artifacts/code_review.py).
@@ -1701,6 +1856,43 @@ class ArtifactsService:
                 hint="a faster cadence would let every open tab re-query on its own schedule",
             )
         return seconds
+
+    def _head_manifest(self, artifact: dict) -> Manifest | None:
+        head = artifact.get("head_version")
+        if head is None:
+            return None
+        version = self.repo.get_version(artifact["id"], int(head))
+        return self._inherited_queries(version) if version else None
+
+    def tables_unreadable_by(self, artifact: dict, identity_user_id: str) -> list[str]:
+        manifest = self._head_manifest(artifact)
+        if manifest is None or not manifest.queries:
+            return []
+        return self.live_data.tables_unreadable_by(identity_user_id, manifest)
+
+    def _require_head_candidate_reads(self, artifact: dict, number: int | None) -> None:
+        if number is None:
+            number = max((int(v["number"]) for v in self.repo.list_versions(artifact["id"])), default=None)
+        if number is None:
+            return
+        version = self._require_version(artifact["id"], number)
+        self._require_identity_reads(artifact["data_identity_user_id"], self._inherited_queries(version))
+
+    def _require_identity_reads(self, identity_user_id: str, manifest: Manifest | None) -> None:
+        if manifest is None or not manifest.queries:
+            return
+        missing = self.live_data.tables_unreadable_by(identity_user_id, manifest)
+        if missing:
+            identity = self.live_data.users.get_by_id(identity_user_id) or {}
+            name = identity.get("name") or identity.get("email") or identity_user_id
+            raise ArtifactError(
+                "identity_cannot_read",
+                409,
+                f"the backing account {name} cannot read: {', '.join(missing)}",
+                hint="ask an admin to give the account access to these tables (a data package granted to "
+                "one of its groups), or pick another account",
+                extra={"tables": missing},
+            )
 
     def _require_audience_covers(self, artifact_id: str, identity_user_id: str, actor: Any = None) -> None:
         from src.artifacts.audience import audience_covers
@@ -1820,6 +2012,17 @@ class ArtifactsService:
         return manifest
 
     @staticmethod
+    def _inherited_actions(base: dict, manifest: Manifest | None) -> list[dict] | None:
+        stored = base.get("actions")
+        if not stored:
+            return None
+        from src.artifacts import actions as report_actions
+
+        inherited = report_actions.normalize_actions(stored)
+        report_actions.check_against_manifest(inherited, manifest.names if manifest else [])
+        return inherited
+
+    @staticmethod
     def _validate_queries(queries: Any, *, remote_allowed: bool) -> Manifest | None:
         """Validate a bundle's ``queries.json``, or ``None`` when it has none.
 
@@ -1831,9 +2034,38 @@ class ArtifactsService:
         """
         if queries is None:
             return None
+        from src.artifacts.certified_entries import pin_entry as pin_certified
+        from src.artifacts.verified_metrics import pin_entry
         from src.repositories import table_registry_repo
 
-        return validate_manifest(queries, remote_allowed=remote_allowed, catalog=table_registry_repo())
+        return validate_manifest(
+            queries,
+            remote_allowed=remote_allowed,
+            catalog=table_registry_repo(),
+            metric_pinner=pin_entry,
+            certified_pinner=pin_certified,
+        )
+
+    @staticmethod
+    def _normalize_actions(actions: Any) -> list[dict] | None:
+        if actions is None:
+            return None
+        from src.artifacts import actions as report_actions
+
+        normalized = report_actions.normalize_actions(actions)
+        if normalized:
+            report_actions.require_enabled()
+        return normalized
+
+    def _sealed_actions(
+        self, actions: list[dict] | None, manifest: Manifest | None, actor: Any
+    ) -> list[dict] | None:
+        if not actions:
+            return None
+        from src.artifacts import actions as report_actions
+
+        report_actions.check_against_manifest(actions, manifest.names if manifest else [])
+        return report_actions.seal(actions, self._user_id(actor, required=False))
 
     def set_visibility(self, *, actor: Any, artifact_id: str, visibility: str) -> dict:
         """Switch between an instance-only and a public link."""
@@ -1923,6 +2155,9 @@ class ArtifactsService:
             actor=actor,
             attributes={"agnes.lifecycle.action": "status.draft"},
         )
+        from src.artifacts.access_requests import rearm_notices_after_restore
+
+        rearm_notices_after_restore(artifact_id)
         return self._decorated(restored)
 
     def purge(self, *, actor: Any, artifact_id: str) -> None:
@@ -1935,9 +2170,131 @@ class ArtifactsService:
         artifact = self._require(artifact_id)
         if artifact["status"] != "trashed":
             raise InvalidState("only a trashed artifact can be purged", hint="trash it first, then purge")
+        from src.artifacts.access_requests import pending_request_ids
+
+        request_ids = pending_request_ids(artifact_id)
+        derived = self._derived_cover_keys(artifact_id)
         with self.repo.engine.begin() as conn:
             keys = self.repo.delete_in(conn, artifact_id)
-            self.repo.enqueue_blob_deletions(conn, artifact_id, keys)
+            self.repo.enqueue_blob_deletions(conn, artifact_id, list(dict.fromkeys([*keys, *derived])))
+        _resolve_expiry_notices(artifact_id, "Deleted")
+        _resolve_code_review_notices(artifact_id, "Deleted")
+        _resolve_access_request_notices(artifact_id, ARTIFACT_DELETED, request_ids)
+
+    def _derived_cover_keys(self, artifact_id: str) -> list[str]:
+        try:
+            return [
+                *self.store.list_keys(covers.cover_prefix(artifact_id)),
+                *self.store.list_keys(covers.card_prefix(artifact_id)),
+            ]
+        except Exception:
+            log.exception("artifacts: could not list cover blobs of %s; reconcile will collect them", artifact_id)
+            return []
+
+    def cover_row(self, artifact: dict) -> dict:
+        row = dict(artifact)
+        if "head_cover_key" not in row or "head_summary" not in row:
+            head = row.get("head_version")
+            version = self.repo.get_version(row["id"], int(head)) if head else None
+            version = version or {}
+            row.setdefault("head_cover_key", version.get("cover_key"))
+            row.setdefault("head_cover_sha256", version.get("cover_sha256"))
+            row.setdefault("head_summary", version.get("summary"))
+        if "owner_name" not in row:
+            row["owner_name"] = self._owner_name(row.get("owner_user_id"))
+        return row
+
+    @staticmethod
+    def _owner_name(user_id: str | None) -> str | None:
+        if not user_id:
+            return None
+        from src.repositories import users_repo
+
+        user = users_repo().get_by_id(str(user_id)) or {}
+        return user.get("name") or user.get("email")
+
+    def cover_view(self, artifact: dict) -> dict:
+        return covers.cover_fields(self.cover_row(artifact))
+
+    def set_cover(self, *, artifact_id: str, actor: Any, image_data_url: Any) -> dict:
+        artifact = self._require(artifact_id)
+        self._refuse_if_trashed(artifact)
+        self._reauthorize(actor, artifact, "manage")
+        return self._attach_cover(artifact_id, covers.normalize_image(image_data_url), actor)
+
+    def _attach_cover(self, artifact_id: str, normalized: covers.NormalizedCover, actor: Any) -> dict:
+        key = self._upload_cover(artifact_id, normalized)
+        return self._commit_cover(artifact_id, key, normalized, actor)
+
+    def _upload_cover(self, artifact_id: str, normalized: covers.NormalizedCover) -> str:
+        key = f"artifacts/{artifact_id}/cover/{uuid4().hex}.{normalized.ext}"
+        try:
+            self.store.put_bytes(key, normalized.data, _md5(normalized.data))
+        except Exception as exc:
+            raise StorageFailed(
+                "could not store the cover image",
+                hint="the object store rejected the upload — retry, and check artifacts.object_store",
+            ) from exc
+        return key
+
+    def _commit_cover(self, artifact_id: str, key: str, normalized: covers.NormalizedCover, actor: Any) -> dict:
+        try:
+            updated, _previous = self.repo.replace_cover(artifact_id, cover_key=key, cover_sha256=normalized.sha256)
+        except Exception:
+            self._discard_blob(key)
+            raise
+        log_safe(
+            user_id=self._user_id(actor, required=False),
+            action="artifact.cover.set",
+            resource=artifact_id,
+            params={"bytes": len(normalized.data), "sha256": normalized.sha256},
+        )
+        return self.cover_view(updated)
+
+    def clear_cover(self, *, artifact_id: str, actor: Any) -> dict:
+        artifact = self._require(artifact_id)
+        self._refuse_if_trashed(artifact)
+        self._reauthorize(actor, artifact, "manage")
+        updated, previous = self.repo.replace_cover(artifact_id, cover_key=None, cover_sha256=None)
+        if previous:
+            log_safe(
+                user_id=self._user_id(actor, required=False),
+                action="artifact.cover.clear",
+                resource=artifact_id,
+                params={},
+            )
+        return self.cover_view(updated)
+
+    def _discard_blob(self, key: str) -> None:
+        try:
+            self.store.delete_object(key)
+        except Exception:
+            log.exception("artifacts: cleanup of %s failed; reconcile will collect it", key)
+
+    def cover_bytes(self, artifact: dict) -> tuple[bytes, str]:
+        row = self.cover_row(artifact)
+        for key in (row.get("cover_key"), row.get("head_cover_key")):
+            if not key:
+                continue
+            data = self.store.get_bytes(key)
+            if data is not None:
+                return data, covers.content_type_for_key(key)
+        return self._card_bytes(row), "image/png"
+
+    def _card_bytes(self, row: dict) -> bytes:
+        digest = covers.card_hash_for_row(row)
+        key = covers.card_key(str(row["id"]), digest)
+        cached = self.store.get_bytes(key)
+        if cached is not None:
+            return cached
+        from app.instance_config import get_instance_name
+
+        data = covers.render_card(row.get("title"), row.get("head_summary"), row.get("owner_name"), get_instance_name())
+        try:
+            self.store.put_bytes(key, data, _md5(data))
+        except Exception:
+            log.exception("artifacts: could not cache the cover card %s", key)
+        return data
 
     # ------------------------------------------------------------------
     # comments — the one way someone else contributes
@@ -1976,7 +2333,6 @@ class ArtifactsService:
                 "invalid_origin", 422, f"origin must be one of {', '.join(COMMENT_ORIGINS)}, got {origin!r}"
             )
         artifact = self._require(artifact_id)
-        self._refuse_if_finalized(artifact)
         self._refuse_if_trashed(artifact)
         self._require_comment_authority(actor, artifact)
         user_id = self._user_id(actor, required=False)
@@ -2049,9 +2405,7 @@ class ArtifactsService:
         level = self._level(actor, artifact)
         user_id = self._user_id(actor, required=False)
         own_id = self._comment_author_id(actor)
-        open_for_you = (
-            bool(user_id) and may_comment(level, artifact) and artifact.get("status") not in ("final", "trashed")
-        )
+        open_for_you = bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
         if may_see_all_comments(level, artifact):
             rows = self.comments.list_threads(
                 artifact_id, version_number=version_number, status=status, kind=kind, origin=origin
@@ -2093,7 +2447,6 @@ class ArtifactsService:
     ) -> dict:
         """Append to a thread, under the per-thread reply and byte caps."""
         artifact = self._require(artifact_id)
-        self._refuse_if_finalized(artifact)
         self._refuse_if_trashed(artifact)
         self._require_comment_authority(actor, artifact)
         user_id = self._user_id(actor, required=False)
@@ -2854,7 +3207,11 @@ class ArtifactsService:
         """Delete one version and queue its blobs, in one transaction."""
         with self.repo.engine.begin() as conn:
             row = self.repo.delete_version(conn, artifact_id, number)
-            keys = [k for k in (row.get("html_key"), row.get("source_key"), row.get("queries_key")) if k]
+            keys = [
+                k
+                for k in (row.get("html_key"), row.get("source_key"), row.get("queries_key"), row.get("cover_key"))
+                if k
+            ]
             self.repo.enqueue_blob_deletions(conn, artifact_id, keys)
             if recompute_head:
                 self.repo.recompute_head(conn, artifact_id)
@@ -3342,7 +3699,7 @@ class ArtifactsService:
     def _refuse_if_finalized(artifact: dict) -> None:
         if artifact["status"] == "final":
             raise Finalized(
-                "this artifact is final: versions, comments and content are frozen",
+                "this artifact is final: versions and content are frozen",
                 hint="set status back to draft to reopen it",
             )
 
@@ -3375,6 +3732,36 @@ def service() -> ArtifactsService:
 
 
 __all__ = ["ArtifactError", "ArtifactsService", "service"]
+
+
+def _expiry_outcome(status: str | None, patch: dict) -> str:
+    if status == "trashed":
+        return "Moved to the bin"
+    if status != "final":
+        return "No longer final"
+    if "expires_at" in patch and patch["expires_at"] is None:
+        return "Expiry removed"
+    if "expires_at" in patch:
+        return "Expiry date changed"
+    return "Reminder changed"
+
+
+def _resolve_expiry_notices(artifact_id: str, outcome: str) -> None:
+    from app.notifications import resolve_target_notifications
+
+    resolve_target_notifications("artifact_expiry", "artifact", artifact_id, outcome)
+
+
+def _resolve_access_request_notices(artifact_id: str, outcome: str, request_ids: list[str] | None = None) -> None:
+    from src.artifacts.access_requests import resolve_notices_for_gone_artifact
+
+    resolve_notices_for_gone_artifact(artifact_id, outcome, request_ids)
+
+
+def _resolve_code_review_notices(artifact_id: str, outcome: str) -> None:
+    from app.notifications import resolve_target_notifications
+
+    resolve_target_notifications("artifact_code_review", "artifact", artifact_id, outcome)
 
 
 def _lifecycle_action(current: dict, patch: dict) -> str | None:

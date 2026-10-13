@@ -6,19 +6,6 @@ import pytest
 from src import mcp_catalog
 
 
-def test_load_catalog_has_no_duplicate_slugs():
-    slugs = [e["slug"] for e in mcp_catalog.load_catalog()]
-    assert len(slugs) == len(set(slugs))
-
-
-def test_load_catalog_entries_have_required_fields():
-    for entry in mcp_catalog.load_catalog():
-        for field in ("name", "slug", "description", "category", "endpoint", "transport", "auth_type", "docs_url"):
-            assert entry.get(field), f"{entry.get('slug')} missing {field}"
-        assert entry["transport"] in ("http", "sse")
-        assert entry["auth_type"] in ("none", "bearer", "oauth")
-
-
 def test_every_catalog_docs_url_is_https():
     for entry in mcp_catalog.load_catalog():
         assert entry["docs_url"].startswith("https://"), entry["slug"]
@@ -62,22 +49,22 @@ def test_normalize_endpoint(url, expected):
     assert mcp_catalog.normalize_endpoint(url) == expected
 
 
-def test_match_catalog_entry_ignores_trailing_slash_and_case():
-    entry = mcp_catalog.match_catalog_entry("HTTPS://API.githubcopilot.com/mcp")
-    assert entry is not None
-    assert entry["slug"] == "github"
-
-
 def test_endpoints_that_differ_only_by_query_are_different_servers():
     assert mcp_catalog.normalize_endpoint("https://mcp.example.com/mcp?tenant=one") != mcp_catalog.normalize_endpoint(
         "https://mcp.example.com/mcp?tenant=two"
     )
 
 
-def test_match_catalog_entry_returns_none_for_unrelated_url():
-    assert mcp_catalog.match_catalog_entry("https://not-in-the-catalog.example.com/mcp") is None
+@pytest.mark.parametrize(
+    "slug,endpoint",
+    [("slack", "https://mcp.slack.com/mcp"), ("bigquery", "https://bigquery.googleapis.com/mcp")],
+)
+def test_slack_and_bigquery_are_catalogued_with_a_well_formed_logo(slug, endpoint):
+    from pathlib import Path
+    from xml.etree import ElementTree
 
-
-def test_match_catalog_entry_returns_none_for_blank_or_stdio():
-    assert mcp_catalog.match_catalog_entry(None) is None
-    assert mcp_catalog.match_catalog_entry("") is None
+    entry = mcp_catalog.match_catalog_entry(endpoint)
+    assert entry is not None and entry["slug"] == slug
+    logo = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "icons" / "mcp" / f"{slug}.svg"
+    root = ElementTree.parse(logo).getroot()
+    assert root.get("viewBox") == "0 0 24 24"

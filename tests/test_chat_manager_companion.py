@@ -157,7 +157,9 @@ def world(monkeypatch):
     from app.chat import agent_profile
 
     monkeypatch.setattr(manager_mod, "log_safe", lambda **kw: state["audits"].append(kw))
-    monkeypatch.setattr(agent_profile, "materialize_memories", lambda row, sdir: state["memories"].append(row["id"]))
+    monkeypatch.setattr(
+        agent_profile, "materialize_memories", lambda row, sdir, readers: state["memories"].append(row["id"])
+    )
     monkeypatch.setattr(agent_profile, "record_snapshot", lambda *a, **k: None)
     return state
 
@@ -415,13 +417,6 @@ def test_the_role_split_producer_runs_the_same_gate(manager, world):
         assert _denials(world)[0]["params"]["stage"] == "turn"
 
     asyncio.run(_run())
-
-
-def test_the_refusal_reason_and_frame_kind_are_sender_limit_vocabulary():
-    from app.chat.manager import SENDER_LIMIT_FRAME_KINDS, SENDER_LIMIT_REASONS
-
-    assert "companion_access_revoked" in SENDER_LIMIT_REASONS
-    assert "companion_access" in SENDER_LIMIT_FRAME_KINDS
 
 
 # ---------------------------------------------------------------------------
@@ -984,5 +979,51 @@ def test_on_the_native_provider_the_live_fingerprint_still_drives_the_respawn(ma
             assert _denials(world) == []
         finally:
             await manager.kill(s.id, reason="test_done")
+
+    asyncio.run(_run())
+
+
+def test_a_rejected_action_workspace_is_never_reattached(manager, tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from app.chat.types import SessionState
+
+    session = SimpleNamespace(
+        id="chat_act1",
+        user_email="u@x",
+        agent_id="a1",
+        profile="agent-action",
+        profile_context={"agent_id": "a1"},
+        is_co_session=False,
+        sandbox_id="sbx-1",
+        runner_pid=42,
+        relay_protocol_version=None,
+    )
+
+    async def _run():
+        manager._provider.enforces_action_mode = True
+        manager._workdir_mgr._data_dir = tmp_path
+        workspace = manager._workdir_mgr.prepare_action_session_dir(session.id, "# Action\n")
+        (workspace / "work" / "escape").symlink_to(tmp_path)
+        manager._durable.prepare = AsyncMock(return_value=None)
+        manager._refuse_cancelled_respawn = AsyncMock(return_value=None)
+        manager._repo.clear_sandbox_ref = Mock()
+        manager._destroy_old_sandbox = AsyncMock()
+        manager._spawn_live = AsyncMock(return_value="fresh")
+        assert await manager._resume_from_row(session) == "fresh"
+        assert manager._provider.resume.await_count == 0
+        manager._destroy_old_sandbox.assert_awaited_once()
+
+        manager._destroy_old_sandbox.reset_mock()
+        manager._known_protocol_sessions.add(session.id)
+        manager._repo.get_session = Mock(return_value=session)
+        manager._revoke_native_tickets = Mock()
+        manager._respawn_fresh = AsyncMock()
+        paused = SimpleNamespace(chat_id=session.id, state=SessionState.PAUSED, _resume_lock=asyncio.Lock())
+        await manager._resume_live(paused)
+        assert manager._provider.resume.await_count == 0
+        manager._destroy_old_sandbox.assert_awaited_once()
+        manager._respawn_fresh.assert_awaited_once()
 
     asyncio.run(_run())

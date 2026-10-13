@@ -38,7 +38,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from app.instance_config import get_public_url
@@ -149,6 +149,7 @@ class CallerAuthority:
     driven_by_non_owner: bool = False
     driver_user_id: Optional[str] = None
     sign_in_modes: Optional[Tuple[Tuple[str, str], ...]] = ()
+    action_mode: bool = False
 
     @property
     def rate_limit_user_id(self) -> Optional[str]:
@@ -178,15 +179,8 @@ def caller_authority(caller: Any) -> CallerAuthority:
         return caller
     if isinstance(caller, PRINCIPAL_TYPES):
         if isinstance(caller, AgentPrincipal):
-            driven_by_non_owner = not caller.caller_user_id or caller.caller_user_id != caller.owner_user_id
-            return CallerAuthority(
-                user_id=caller.owner_user_id or None,
-                is_admin=False,
-                agent_id=caller.agent_id,
-                restricted=True,
-                driven_by_non_owner=driven_by_non_owner,
-                driver_user_id=caller.caller_user_id or None,
-                sign_in_modes=_frozen_modes(agent_sign_in_modes(caller.agent_id)) if driven_by_non_owner else (),
+            return agent_principal_authority(
+                caller.agent_id, caller.owner_user_id, caller.caller_user_id, action_mode=caller.action_mode
             )
         # Co-session: no single owner whose per-user MCP credentials or tool
         # grants could stand in for the session. Fail closed.
@@ -194,6 +188,26 @@ def caller_authority(caller: Any) -> CallerAuthority:
     user_id = caller.get("id") if isinstance(caller, dict) else caller
     user_id = str(user_id) if user_id else None
     return CallerAuthority(user_id=user_id, is_admin=bool(user_id) and is_user_admin(user_id))
+
+
+def agent_principal_authority(
+    agent_id: Optional[str],
+    owner_user_id: Optional[str],
+    caller_user_id: Optional[str],
+    *,
+    action_mode: bool = False,
+) -> CallerAuthority:
+    driven_by_non_owner = not caller_user_id or caller_user_id != owner_user_id
+    return CallerAuthority(
+        user_id=owner_user_id or None,
+        is_admin=False,
+        agent_id=agent_id,
+        restricted=True,
+        driven_by_non_owner=driven_by_non_owner,
+        driver_user_id=caller_user_id or None,
+        sign_in_modes=_frozen_modes(agent_sign_in_modes(agent_id)) if driven_by_non_owner else (),
+        action_mode=action_mode,
+    )
 
 
 def agent_sign_in_modes(agent_id: Optional[str]) -> Optional[dict[str, str]]:
@@ -301,6 +315,10 @@ def credential_agent_id(caller: Any, *, chat_session_id: Optional[str] = None) -
         session = chat_session_repo().get_session(chat_session_id)
         if session is None or getattr(session, "is_co_session", False):
             return None
+        from src.agent_action_policy import is_action_mode_session
+
+        if is_action_mode_session(session):
+            raise AgentIdentityUnavailable(chat_session_id)
         agent_id = getattr(session, "agent_id", None)
         if not agent_id:
             return None
@@ -408,7 +426,9 @@ def mcp_source_is_visible_to(user_id: Optional[str], source_id: Optional[str]) -
     return source_id in visible_mcp_source_ids(user_id, [source_id])
 
 
-def enforce_passthrough_access(tool: Dict[str, Any], caller: Any) -> None:
+def enforce_passthrough_access(
+    tool: Dict[str, Any], caller: Any, before_rate_limit: Optional[Callable[[], None]] = None
+) -> None:
     """Full authorization gate for a single passthrough invocation.
 
     The one gate stack shared by the REST endpoint
@@ -450,10 +470,17 @@ def enforce_passthrough_access(tool: Dict[str, Any], caller: Any) -> None:
     through the repo factory (``tool_registry_repo``) + ``app.auth.access`` so it
     reads the active state backend (DuckDB or Postgres).
     """
+    authority = caller_authority(caller)
+    _enforce_access_gates(tool, authority)
+    if before_rate_limit is not None:
+        before_rate_limit()
+    check_rate_limit(tool.get("tool_id"), authority.rate_limit_user_id or "", tool.get("rate_limit_pm"))
+
+
+def _enforce_access_gates(tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True) -> None:
     from app.auth.access import _user_group_ids
     from src.repositories import tool_registry_repo
 
-    authority = caller_authority(caller)
     tool_id = tool.get("tool_id")
     group_ids: List[str] = []
     if not authority.is_admin:
@@ -469,15 +496,106 @@ def enforce_passthrough_access(tool: Dict[str, Any], caller: Any) -> None:
 
         if is_purchased_source(tool.get("source_id")):
             raise SourceNotGranted(f"source {tool.get('source_id')!r} is a Purchased Access")
-    check_mutating(tool, is_admin=authority.is_admin, group_ids=group_ids)
+    if include_mutating:
+        check_mutating(tool, is_admin=authority.is_admin, group_ids=group_ids)
     allowed_sources = connection_scope_ids(authority)
     if allowed_sources is not None and tool.get("source_id") not in allowed_sources:
         raise ConnectionNotInScope(
             f"tool {tool_id!r} belongs to a connection outside this agent's scope",
         )
-    # An unresolved caller never reaches here (fails closed on grant above), so
-    # the rate-bucket key always carries a real user id for identified callers.
-    check_rate_limit(tool_id, authority.rate_limit_user_id or "", tool.get("rate_limit_pm"))
+    enforce_agent_tool_policy(tool, authority)
+
+
+class ToolNotInActionPolicy(GrantDenied):
+    pass
+
+
+class ActionArgumentRefused(GrantDenied):
+    pass
+
+
+class ActionPolicyUnavailable(GrantDenied):
+    def __init__(self) -> None:
+        super().__init__("Could not check this agent's action policy right now. Try again in a moment.")
+
+
+class ReaderSignInRequired(GrantDenied):
+    def __init__(self, source_label: str):
+        super().__init__(f"{source_label} does not sign in with each person's own account, so an action cannot use it.")
+
+
+def agent_tool_policy(agent_id: Optional[str]) -> Optional[dict[str, dict[str, Any]]]:
+    if not agent_id:
+        return None
+    from src.repositories import RequiresPostgresBackend, agent_action_policy_repo
+
+    try:
+        policy = agent_action_policy_repo().policy_for_agent(str(agent_id))
+    except RequiresPostgresBackend:
+        return None
+    except Exception as exc:
+        logger.warning("agent_tool_policy: agent %s lookup failed; refusing", agent_id, exc_info=True)
+        raise ActionPolicyUnavailable() from exc
+    return policy or None
+
+
+def enforce_agent_tool_policy(tool: Dict[str, Any], authority: CallerAuthority) -> None:
+    if not authority.agent_id:
+        return
+    policy = agent_tool_policy(authority.agent_id)
+    if policy is None:
+        if authority.action_mode:
+            raise ToolNotInActionPolicy("this agent has no action policy, so it has no tools in action mode")
+        return
+    if tool.get("tool_id") not in policy:
+        raise ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} is not allowed by this agent's action policy")
+
+
+def filter_by_agent_tool_policy(rows: List[Dict[str, Any]], authority: CallerAuthority) -> List[Dict[str, Any]]:
+    if not authority.agent_id:
+        return rows
+    try:
+        policy = agent_tool_policy(authority.agent_id)
+    except ActionPolicyUnavailable:
+        return []
+    if policy is None:
+        return [] if authority.action_mode else rows
+    return [t for t in rows if t.get("tool_id") in policy]
+
+
+def enforce_agent_tool_arguments(tool: Dict[str, Any], authority: CallerAuthority, arguments: Dict[str, Any]) -> None:
+    if not authority.agent_id:
+        return
+    from src.agent_action_policy import argument_violation
+
+    policy = agent_tool_policy(authority.agent_id)
+    if policy is None:
+        if authority.action_mode:
+            raise ToolNotInActionPolicy("this agent has no action policy, so it has no tools in action mode")
+        return
+    constraints = policy.get(tool.get("tool_id"))
+    if constraints is None:
+        raise ToolNotInActionPolicy(f"tool {tool.get('tool_id')!r} is not allowed by this agent's action policy")
+    violation = argument_violation(constraints, arguments)
+    if violation:
+        raise ActionArgumentRefused(violation)
+
+
+def forward_agent_id(authority: CallerAuthority, agent_id: Optional[str]) -> Optional[str]:
+    return None if authority.action_mode else agent_id
+
+
+def enforce_action_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> str:
+    label = source.get("name") or source["id"]
+    reader = authority.driver_user_id or authority.user_id
+    if not reader or not uses_personal_login(source):
+        raise ReaderSignInRequired(label)
+    if not user_may_use_tool(tool, reader):
+        raise GrantDenied(f"no grant on tool {tool.get('tool_id')!r} for your groups")
+    from app.auth.access import _user_group_ids
+
+    check_mutating(tool, is_admin=False, group_ids=list(_user_group_ids(reader)))
+    return reader
 
 
 # Remedy message templates. Web-first when a public URL is configured so a
@@ -550,6 +668,10 @@ def lends_owner_login(source: Dict[str, Any], agent_id: Optional[str]) -> bool:
 def sign_in_plan(source: Dict[str, Any], authority: CallerAuthority) -> Tuple[Optional[str], bool]:
     from src.repositories.agent_connection_sign_ins_pg import OWNER, OWNER_ONLY
 
+    if authority.action_mode:
+        if not uses_personal_login(source):
+            return None, False
+        return authority.driver_user_id or authority.user_id, False
     if not authority.driven_by_non_owner or not uses_personal_login(source):
         return authority.user_id, False
     mode = authority.sign_in_mode(source.get("id"))
@@ -581,6 +703,20 @@ def user_may_use_tool(tool: Dict[str, Any], user_id: Optional[str]) -> bool:
     )
 
 
+def driver_may_use_tool(tool: Dict[str, Any], authority: CallerAuthority) -> bool:
+    return not authority.driven_by_non_owner or user_may_use_tool(tool, authority.driver_user_id)
+
+
+def enforce_driver_grant(tool: Dict[str, Any], authority: CallerAuthority) -> None:
+    if not authority.driven_by_non_owner:
+        return
+    if not driver_may_use_tool(tool, authority):
+        raise GrantDenied(f"no grant on tool {tool.get('tool_id')!r} for your groups")
+    from app.auth.access import _user_group_ids
+
+    check_mutating(tool, is_admin=False, group_ids=list(_user_group_ids(str(authority.driver_user_id))))
+
+
 class SignInUnavailable(GrantDenied):
     def __init__(self, source_label: str):
         super().__init__(
@@ -588,23 +724,40 @@ class SignInUnavailable(GrantDenied):
         )
 
 
+def credential_read_refusal(source: dict[str, Any]) -> str:
+    label = source.get("name") or source["id"]
+    return f"Could not check how {label} signs in for you right now. Try again in a moment."
+
+
 def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
     from src.agent_credentials import AgentCredentialUnavailable
 
+    if authority.action_mode:
+        return enforce_action_sign_in(tool, source, authority)
     label = source.get("name") or source["id"]
     try:
-        user_id, uses_driver_login = sign_in_plan(source, authority)
+        user_id, _ = sign_in_plan(source, authority)
     except AgentCredentialUnavailable as exc:
         raise SignInUnavailable(label) from exc
     if not user_id:
         raise OwnerLoginNotLent(source_label=label, source_id=source["id"])
-    if uses_driver_login:
-        if not user_may_use_tool(tool, user_id):
-            raise GrantDenied(f"no grant on tool {tool.get('tool_id')!r} for your groups")
-        from app.auth.access import _user_group_ids
-
-        check_mutating(tool, is_admin=False, group_ids=list(_user_group_ids(user_id)))
+    enforce_driver_grant(tool, authority)
     return user_id
+
+
+def _read_or_refuse(source: dict[str, Any], read: Callable[[], Any]) -> Any:
+    from connectors.mcp.client import PerUserCredentialUnavailable
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        return read()
+    except RequiresPostgresBackend:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "per-user credential check failed for source %s — refusing the forward", source["id"], exc_info=True
+        )
+        raise PerUserCredentialUnavailable(source["id"]) from exc
 
 
 def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
@@ -700,7 +853,7 @@ def enforce_per_user_credential(
         if agent_mcp_credential(agent_id, source.get("id")):
             return
     if is_oauth:
-        if _oauth_credential_missing(source["id"], caller_user_id):
+        if _read_or_refuse(source, lambda: _oauth_credential_missing(source["id"], caller_user_id)):
             raise PerUserCredentialMissing(
                 source_label=source.get("name") or source["id"],
                 source_id=source["id"],
@@ -710,7 +863,7 @@ def enforce_per_user_credential(
 
     from src.repositories import per_user_secrets_repo
 
-    if not per_user_secrets_repo().get(source["id"], caller_user_id):
+    if not _read_or_refuse(source, lambda: per_user_secrets_repo().get(source["id"], caller_user_id)):
         raise PerUserCredentialMissing(
             source_label=source.get("name") or source["id"],
             source_id=source["id"],
@@ -779,6 +932,73 @@ def source_url_policy_verdict(source: dict[str, Any]) -> UrlVerdict | None:
         strict=get_mcp_source_url_strict(),
         allowed_hosts=get_ssrf_allowed_hosts(),
     )
+
+
+@dataclass(frozen=True)
+class Refusal:
+    code: str
+    error: Exception
+
+
+def passthrough_access_verdict(
+    tool: Dict[str, Any], authority: CallerAuthority, *, include_mutating: bool = True
+) -> Optional[Refusal]:
+    try:
+        _enforce_access_gates(tool, authority, include_mutating=include_mutating)
+    except ConnectionNotInScope as exc:
+        return Refusal("not_in_scope", exc)
+    except SourceNotGranted as exc:
+        return Refusal(_source_refusal_code(tool), exc)
+    except GrantDenied as exc:
+        return Refusal("no_grant", exc)
+    except MutatingNotAllowed as exc:
+        return Refusal("mutating_not_allowed", exc)
+    return None
+
+
+def _source_refusal_code(tool: Dict[str, Any]) -> str:
+    from src.wallet.access_classify import SourceClassificationUnavailable, is_purchased_source
+
+    try:
+        return "purchased_access" if is_purchased_source(tool.get("source_id")) else "source_not_granted"
+    except SourceClassificationUnavailable:
+        return "source_not_granted"
+
+
+def passthrough_forward_verdict(
+    tool: Dict[str, Any],
+    source: Optional[Dict[str, Any]],
+    authority: CallerAuthority,
+    agent_id: Optional[str],
+) -> Optional[Refusal]:
+    from connectors.mcp.client import PerUserCredentialUnavailable
+    from src.agent_credentials import AgentCredentialUnavailable
+
+    if source is None:
+        return Refusal("source_missing", LookupError("source_missing"))
+    if not source.get("enabled", True):
+        return Refusal("source_disabled", LookupError("source_disabled"))
+    try:
+        enforce_source_url_runtime_policy(source)
+    except SourceUrlRefused as exc:
+        return Refusal("source_url_refused", exc)
+    try:
+        forward_user_id = enforce_personal_sign_in(tool, source, authority)
+    except OwnerLoginNotLent as exc:
+        return Refusal("owner_only", exc)
+    except SignInUnavailable as exc:
+        return Refusal("sign_in_unavailable", exc)
+    except MutatingNotAllowed as exc:
+        return Refusal("mutating_not_allowed_for_you", exc)
+    except GrantDenied as exc:
+        return Refusal("no_grant_for_you", exc)
+    try:
+        enforce_per_user_credential(source, forward_user_id, agent_id=agent_id)
+    except PerUserCredentialMissing as exc:
+        return Refusal("credential_missing", exc)
+    except (AgentCredentialUnavailable, PerUserCredentialUnavailable) as exc:
+        return Refusal("sign_in_unavailable", exc)
+    return None
 
 
 def report_refused_mcp_source_urls() -> int:
@@ -875,21 +1095,103 @@ def redact_response(
     return json.dumps(redacted), redacted
 
 
-def caller_safe_upstream_error(exc: BaseException, source: dict[str, Any], *, is_admin: bool) -> str:
-    from connectors.mcp.client import exc_summary
+def _quoted(value: str) -> str:
+    return '"' + value + '"'
 
-    summary = exc_summary(exc)
-    if is_admin:
-        return f"upstream call failed: {summary}"
-    label = str(source.get("name") or source.get("id") or "the upstream MCP source")
+
+def source_label(source: dict[str, Any] | None, fallback: str | None = None) -> str:
+    source = source or {}
+    return str(source.get("name") or source.get("id") or fallback or "unknown")
+
+
+def _hide_source_address(text: str, source: dict[str, Any], label: str) -> str:
     for literal in _source_address_literals(str(source.get("url") or "")):
-        summary = re.sub(
+        text = re.sub(
             rf"(?<![\w.-]){re.escape(literal)}(?![\w-])",
             lambda _match: label,
-            summary,
+            text,
             flags=re.IGNORECASE,
         )
-    return f"upstream call to {label} failed: {summary}"
+    return text
+
+
+def _failure_reason(diag: Any, source_id: str) -> str:
+    detail = f": {diag.message}" if diag.message else ""
+    outcome = diag.outcome
+    if diag.credential_unavailable:
+        return (
+            f"Agnes could not load the credential for this source right now ({diag.error_class}). "
+            "This is a temporary problem in Agnes, not with your sign-in; try again shortly."
+        )
+    if diag.personal_credential:
+        return (
+            f"your sign-in for this source was rejected (HTTP {diag.http_status}). "
+            f"Reconnect it at /connections/{source_id}."
+        )
+    if outcome == "unreachable":
+        return f"could not connect ({diag.error_class}{detail})."
+    if outcome == "timeout":
+        return f"connected, but no answer within the time limit ({diag.error_class})."
+    if outcome == "auth_rejected":
+        return f"the source rejected the shared credential (HTTP {diag.http_status})."
+    if outcome == "endpoint_error":
+        if diag.http_status is not None:
+            answer = f"HTTP {diag.http_status}"
+        elif diag.mcp_code is not None:
+            answer = f"MCP error {diag.mcp_code}{detail}"
+        else:
+            answer = f"{diag.error_class}{detail}"
+        return f"the source answered with an error ({answer})."
+    if outcome == "reachable":
+        return f"the source answered, but its reply could not be processed ({diag.error_class}{detail})."
+    return f"the call could not be made ({diag.error_class}{detail})."
+
+
+def connection_error_text(
+    source: dict[str, Any],
+    diag: Any,
+    last_ok: tuple[bool, datetime | None],
+    *,
+    is_admin: bool,
+) -> str:
+    label = source_label(source)
+    quoted = _quoted(label)
+    text = f"Connection to MCP source {quoted} failed: {_failure_reason(diag, str(source.get('id') or ''))}"
+    if not diag.personal_credential and not diag.credential_unavailable:
+        text += f" This is a problem with the {quoted} connection in Agnes, not with the service its tools work with."
+        known, ok_at = last_ok
+        if known:
+            text += f" Last successful call: {ok_at.astimezone(timezone.utc).isoformat() if ok_at else 'never'}."
+        text += " An admin can check it at /admin/mcp-sources."
+    if not is_admin:
+        text = _hide_source_address(text, source, label)
+    return text
+
+
+def upstream_failure_text(exc: BaseException, source: dict[str, Any], *, is_admin: bool) -> str:
+    from src import mcp_source_health
+
+    diag = getattr(exc, "mcp_diagnosis", None) or mcp_source_health.diagnose(exc)
+    if diag is None:
+        diag = mcp_source_health.Diag(outcome=None, phase="call", error_class="Other")
+    return connection_error_text(source, diag, mcp_source_health.last_ok_at(source.get("id")), is_admin=is_admin)
+
+
+def tool_error_text(
+    source: dict[str, Any], tool_name: str, text: str, *, is_admin: bool, scrubbed: str | None = None
+) -> str:
+    from connectors.mcp.client import TOOL_ERROR_TEXT_LIMIT
+    from src.redaction import scrub
+
+    label = source_label(source)
+    detail = scrub(scrubbed if scrubbed is not None else text, (), limit=TOOL_ERROR_TEXT_LIMIT)
+    if not is_admin:
+        detail = _hide_source_address(detail, source, label)
+    return f"Tool {_quoted(tool_name)} on MCP source {_quoted(label)} returned an error: {detail}"
+
+
+def source_unavailable_text(source: dict[str, Any] | None, tool_name: str, fallback: str | None = None) -> str:
+    return f"MCP source {_quoted(source_label(source, fallback))} behind tool {_quoted(tool_name)} is disabled or was removed."
 
 
 def _source_address_literals(url: str) -> list[str]:

@@ -1663,11 +1663,6 @@
            button was the wrong answer: a reader here is looking at tables, and
            a CTA out is not context. One quiet line, no exit. #}
         <div class="apg-strip">
-          {# The product's own package glyph, not the emoji this line shipped
-             with: an emoji is a font's picture of a parcel, it renders four
-             different ways across platforms, and it cannot take the strip's
-             ink. `macros/_icon.html` is where a meaningful glyph comes from —
-             tests/test_no_ui_emoji.py enforces it. #}
           <span class="apg-strip__mark" aria-hidden="true">{{ ico.icon('package', 15) }}</span>
           <span>
             Sharing is managed per <strong>data package</strong> — a table reaches people
@@ -2175,7 +2170,7 @@
                         </div>
                     </div>
                     <div class="modal-footer">
-                        <button class="btn btn-secondary" onclick="closeEditBqModal()">Cancel</button>
+                        <button class="btn btn-ghost" onclick="closeEditBqModal()">Cancel</button>
                         <button class="btn btn-primary" id="editBqSubmitBtn" onclick="saveBqTabEdit()">
                             Save Changes
                         </button>
@@ -2478,7 +2473,7 @@
                             <button type="button" class="btn btn-secondary" onclick="onTestKeboola(this, 'editKb')">Test connection</button>
                             <span class="kbc-test-result" hidden style="font-size:13px;"></span>
                         </div>
-                        <button class="btn btn-secondary" onclick="closeEditKeboolaModal()">Cancel</button>
+                        <button class="btn btn-ghost" onclick="closeEditKeboolaModal()">Cancel</button>
                         <button class="btn btn-primary" id="editKeboolaSubmitBtn"
                                 onclick="saveKeboolaTabEdit()">Save Changes</button>
                     </div>
@@ -2577,7 +2572,7 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button class="btn btn-secondary" onclick="closeEditModal()">Cancel</button>
+                <button class="btn btn-ghost" onclick="closeEditModal()">Cancel</button>
                 <button class="btn btn-primary" id="editSubmitBtn" onclick="saveTableEdit()">
                     Save Changes
                 </button>
@@ -3918,7 +3913,7 @@
           <button class="btn btn-danger" type="button"
                   onclick="deleteEditDataPackage()">Delete package</button>
           <div style="display:flex; gap:8px;">
-            <button class="btn btn-secondary" onclick="closeEditDataPackageModal()">Cancel</button>
+            <button class="btn btn-ghost" onclick="closeEditDataPackageModal()">Cancel</button>
             <button class="btn btn-primary" id="edp-save-btn" onclick="submitEditDataPackage()">Save changes</button>
           </div>
         </div>
@@ -3950,7 +3945,7 @@
           </div>
         </div>
         <div class="modal-footer">
-          <button class="btn btn-secondary" onclick="closeGroupByBucketModal()">Cancel</button>
+          <button class="btn btn-ghost" onclick="closeGroupByBucketModal()">Cancel</button>
           <button class="btn btn-primary" id="gbb-submit-btn"
                   onclick="submitGroupByBucket()">Create checked</button>
         </div>
@@ -3981,7 +3976,7 @@
           <p id="bulk-assign-error" class="atp-error" role="alert" hidden></p>
         </div>
         <div class="modal-footer">
-          <button class="btn btn-secondary" onclick="closeBulkAssignModal()">Cancel</button>
+          <button class="btn btn-ghost" onclick="closeBulkAssignModal()">Cancel</button>
           <button class="btn btn-primary" id="bulk-assign-submit-btn"
                   onclick="submitBulkAssign()" disabled>Add</button>
         </div>
@@ -4200,7 +4195,7 @@
             <div class="modal-footer" style="justify-content:space-between;">
                 <button class="btn btn-danger btn-sm" id="apClearBtn" onclick="apClearPolicy()" style="display:none;">Clear policy</button>
                 <div style="display:flex; gap:10px;">
-                    <button class="btn btn-secondary" onclick="closeAccessPolicyModal()">Cancel</button>
+                    <button class="btn btn-ghost" onclick="closeAccessPolicyModal()">Cancel</button>
                     <button class="btn btn-primary" id="apSaveBtn" onclick="apSavePolicy()"{% if not access_policies_enabled %} disabled{% endif %}>Save policy</button>
                 </div>
             </div>
@@ -7645,15 +7640,33 @@
             // keeps the banner/column-list re-render consistent even though
             // the modal is about to close.
             if (needsServerOnly) _apTable.server_only = true;
+            var saved = await r.json().catch(function() { return {}; });
             showToast(sql ? 'Access policy saved' : 'Access policy cleared', 'success');
             closeAccessPolicyModal();
             if (typeof loadAdminTablesLayout === 'function') loadAdminTablesLayout();
+            var shareWarning = _apShareWarningText(saved);
+            if (shareWarning) await alertModal({ title: 'Access policy saved', message: shareWarning });
         } catch (err) {
             _apShowSaveError('Network error: ' + err.message);
         } finally {
             btn.disabled = false;
             btn.textContent = 'Save policy';
         }
+    }
+
+    function _apShareWarningText(saved) {
+        var warnings = (saved && saved.data_app_share_warnings) || [];
+        if (warnings.length) {
+            var lines = warnings.map(function(w) {
+                return '- ' + w.slug + (w.kind === 'linked' ? ' (linked app)' : '');
+            });
+            return 'These shared data apps declare a package that contains this table:\n'
+                + lines.join('\n') + '\n\n' + (saved.hint || '');
+        }
+        if (saved && saved.data_app_share_check === 'failed') {
+            return 'Agnes could not check which shared data apps this policy affects.';
+        }
+        return '';
     }
 
     async function apClearPolicy() {

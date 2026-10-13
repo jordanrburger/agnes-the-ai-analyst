@@ -81,31 +81,21 @@ class AdminChatTailTicket(BaseModel):
 async def list_active(request: Request, admin: dict = Depends(require_admin)):
     """List active chat sessions (or render the dashboard shell).
 
-    Content-negotiated: browsers (``Accept: text/html``) get the
-    ``admin_chat.html`` shell which then re-fetches this endpoint with
+    Content-negotiated: browsers (``Accept: text/html``) get the React
+    page shell, which then re-fetches this endpoint with
     ``Accept: application/json`` to populate the table.  Programmatic
-    callers and the dashboard JS get the JSON payload directly.
+    callers get the JSON payload directly.
 
     Single-endpoint design (per Task B.3 + architect finding #8) — the
     dashboard URL must match the JSON URL so admins typing /admin/chat
     in the address bar see something, not a 404.
     """
-    # Content-negotiated route. Browsers (Accept: text/html) get the admin_chat.html
-    # template; XHR / tooling get JSON {"sessions": [...]}. If you add a new
-    # /admin/chat/{subpath} route, mirror this pattern: don't add a separate HTML
-    # route in app/web/router.py — it would never match because this prefix wins.
     accept = request.headers.get("accept", "")
     if "text/html" in accept and "application/json" not in accept:
         from app.web import spa
-        from app.web.router import _build_context as _build_ctx
-        from app.web.router import templates as _templates
 
-        shell = next((r for r in spa.SPA_ROUTES if r.spa and r.path == router.prefix), None)
-        if shell is not None:
-            return spa.render_shell(request, admin, shell, spa.SPA_ROUTES)
-
-        ctx = _build_ctx(request, user=admin)
-        return _templates.TemplateResponse(request, "admin_chat.html", ctx)
+        shell = next(r for r in spa.SPA_ROUTES if r.spa and r.path == router.prefix)
+        return spa.render_shell(request, admin, shell, spa.SPA_ROUTES)
     mgr = getattr(request.app.state, "chat_manager", None)
     if mgr is None:
         return AdminChatSessionList(sessions=[], warning="chat_disabled")
@@ -142,7 +132,52 @@ class ChatSecretsBody(BaseModel):
     anthropic_api_key: str | None = None
 
 
-@router.get("/readiness")
+class ChatSecretState(BaseModel):
+    set: bool
+    required: bool
+
+
+class ChatLlmRuntime(BaseModel):
+    """The last classified LLM-credential failure chat hit at runtime."""
+
+    reason: str
+    detail: str = ""
+    status_code: int | None = None
+    at: str | None = None
+
+
+class ChatReadinessResponse(BaseModel):
+    """Presence-only chat readiness; never carries a secret value."""
+
+    anthropic_api_key_source: Literal["page", "server", "unset"] = "unset"
+    anthropic_api_key_server_fallback: bool = False
+    enabled: bool
+    provider: str
+    llm_provider: str
+    secrets: dict[str, ChatSecretState]
+    missing: list[str]
+    ready: bool
+    unmetered_caps: list[str] = []
+    llm_runtime: ChatLlmRuntime | None = None
+
+
+class ChatSecretsSaveResponse(BaseModel):
+    changed: list[str]
+    restart_required: bool
+    status: ChatReadinessResponse
+
+
+class ChatProbeResult(BaseModel):
+    ok: bool
+    detail: str = ""
+
+
+class ChatSecretsTestResponse(BaseModel):
+    anthropic_api_key: ChatProbeResult
+    docker_sandbox: ChatProbeResult | None = None
+
+
+@router.get("/readiness", response_model=ChatReadinessResponse)
 async def chat_readiness(request: Request, _admin: dict = Depends(require_admin)):
     """Presence-only readiness snapshot (no secret values leak).
 
@@ -153,10 +188,22 @@ async def chat_readiness(request: Request, _admin: dict = Depends(require_admin)
     chat error (#884)."""
     status = secret_status(getattr(request.app.state, "chat_config", None))
     status["llm_runtime"] = get_llm_runtime_diagnostic(request.app.state)
+    from app.secrets import server_env_value
+
+    status["anthropic_api_key_source"] = _anthropic_key_source()
+    status["anthropic_api_key_server_fallback"] = server_env_value(ENV_ANTHROPIC) is not None
     return status
 
 
-@router.post("/secrets")
+def _anthropic_key_source() -> Literal["page", "server", "unset"]:
+    from app.secrets import overlay_token_present, server_env_value
+
+    if overlay_token_present(ENV_ANTHROPIC):
+        return "page"
+    return "server" if server_env_value(ENV_ANTHROPIC) is not None else "unset"
+
+
+@router.post("/secrets", response_model=ChatSecretsSaveResponse)
 async def set_chat_secrets(
     body: ChatSecretsBody,
     request: Request,
@@ -198,7 +245,43 @@ async def set_chat_secrets(
     }
 
 
-@router.post("/secrets/test")
+@router.delete("/secrets/anthropic_api_key", status_code=204)
+async def remove_chat_key(admin: dict = Depends(require_admin)) -> None:
+    """Remove the chat key saved from the admin page. A key set in the server's own
+    environment can't be removed here (it would come back on restart): 409."""
+    from app.secrets import overlay_token_present, persist_overlay_token
+
+    if not overlay_token_present(ENV_ANTHROPIC):
+        raise HTTPException(
+            409,
+            detail={
+                "error": "set_on_server",
+                "hint": "The chat key is set on the server itself. Ask whoever runs it to remove it.",
+            },
+        )
+    from app.secrets_vault import VaultKeyInvalidError
+
+    try:
+        persist_overlay_token(ENV_ANTHROPIC, None)
+    except VaultKeyInvalidError as exc:
+        raise HTTPException(
+            409,
+            detail={
+                "error": "vault_key_invalid",
+                "hint": "The server's secrets key is misconfigured, so the chat key can't be removed. "
+                "Ask whoever runs the server to fix AGNES_VAULT_KEY.",
+            },
+        ) from exc
+    log_safe(
+        user_id=admin.get("id"),
+        action="chat.secrets.update",
+        resource="chat",
+        params={"removed": ["anthropic_api_key"]},
+        result="success",
+    )
+
+
+@router.post("/secrets/test", response_model=ChatSecretsTestResponse, response_model_exclude_none=True)
 async def test_chat_secrets(request: Request, _admin: dict = Depends(require_admin)):
     """Live-probe the currently-configured credentials. Per-key ``{ok, detail}``.
 

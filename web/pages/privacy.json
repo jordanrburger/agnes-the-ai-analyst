@@ -1,0 +1,33 @@
+{
+  "path": "/privacy",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Privacy",
+    "chrome": "bare",
+    "admin": false,
+    "public": true,
+    "redirect": "privacy_policy"
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/privacy",
+    "flipped": "2026-10-12",
+    "heads": {
+      "jinja": [
+        "app/web/templates/privacy.html",
+        "app/web/templates/_privacy_content.html"
+      ],
+      "react": [
+        "web/src/routes/privacy.tsx",
+        "web/src/features/privacy/"
+      ]
+    },
+    "shared": []
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

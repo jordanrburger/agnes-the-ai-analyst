@@ -214,6 +214,7 @@ def _semantic_layer_models(conn: duckdb.DuckDBPyConnection | None, *, user: dict
     """
     from app.api.semantic_models import _can_read_model
     from src.repositories import semantic_model_repo
+    from src.semantic.effective import effective_rows
 
     try:
         rows = semantic_model_repo().list_all()
@@ -226,6 +227,11 @@ def _semantic_layer_models(conn: duckdb.DuckDBPyConnection | None, *, user: dict
         # callee's annotation has not caught up, and it is reached only inside
         # the guard above, which degrades to "no section" — so widening
         # `app/api/semantic_models._can_read_model` is left to whoever owns it.
+        readable = [
+            row
+            for row in rows
+            if row.get("status") == "valid" and _can_read_model(user, row, conn)  # type: ignore[arg-type]
+        ]
         return [
             {
                 "slug": row.get("slug"),
@@ -233,11 +239,20 @@ def _semantic_layer_models(conn: duckdb.DuckDBPyConnection | None, *, user: dict
                 "description": row.get("description") or "",
                 "instructions": _model_instructions(row.get("document_json")),
             }
-            for row in rows
-            if row.get("status") == "valid" and _can_read_model(user, row, conn)  # type: ignore[arg-type]
+            for row in effective_rows(readable)
         ]
     except _missing_table_excs():
         return []
+
+
+def _user_memory_enabled() -> bool:
+    try:
+        from app.chat.user_memory import chat_user_memory_available
+
+        return chat_user_memory_available()
+    except Exception:
+        logger.exception("CLAUDE.md render: user memory availability could not be resolved; leaving it out")
+        return False
 
 
 def _graph_enabled() -> bool:
@@ -464,6 +479,7 @@ def build_claude_md_context(
         "is_sandbox": is_sandbox,
         "has_cli": has_cli,
         "data_overview": {"shipped": bool(data_overview)},
+        "user_memory": {"enabled": _user_memory_enabled()},
         # The inline icon vocabulary the chat UI renders (#1503) — the
         # template's "Icons — never emoji" rule lists exactly these names, so
         # the model is only ever told about icons that actually render.

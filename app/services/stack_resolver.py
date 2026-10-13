@@ -1,7 +1,6 @@
 """StackResolver — unified browse + stack + local-download resolver.
 
-Scope: ``DATA_PACKAGE`` + ``MEMORY_DOMAIN`` resource types, plus a
-``MEMORY_ITEM`` helper for item-level Required override. Marketplace
+Scope: ``DATA_PACKAGE`` + ``MEMORY_DOMAIN`` resource types. Marketplace
 plugins keep their own resolver in ``src/marketplace_filter.py`` per
 design D1.
 
@@ -53,17 +52,14 @@ admin's own raw ``user_stack_subscriptions`` rows also count even without a
 backing grant — admins can self-serve a local copy of a resource their own
 groups were never granted (the historical "Add to stack worked but My
 Stack stayed empty" fix). This does not extend to non-admins.
-
-Memory item-level Required precedence: per-group MEMORY_ITEM grants
-override the global ``knowledge_items.is_required`` flag. See the
-``memory_item_is_required`` method docstring for the full rule.
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from datetime import UTC
+from typing import Any, Literal
 
 from fastapi import HTTPException
 
@@ -119,38 +115,38 @@ class ResourceEntry:
 
     id: str
     name: str
-    description: Optional[str] = None
-    icon: Optional[str] = None
-    color: Optional[str] = None
+    description: str | None = None
+    icon: str | None = None
+    color: str | None = None
     # v50: optional admin-uploaded cover image URL (served from /uploads/).
     # When set the card renders an <img>; when None the card falls back to
     # the flat-color + initials banner. Symmetric for Data Packages and
     # Memory Domains.
-    cover_image_url: Optional[str] = None
+    cover_image_url: str | None = None
     # v51: lifecycle ``status`` (drives hero filter checkboxes + cover
     # status pill) and ``category`` (drives card eyebrow line — Data
     # Packages only; Memory Domains pass None).
-    status: Optional[str] = "prod"
-    category: Optional[str] = None
+    status: str | None = "prod"
+    category: str | None = None
     # v56: extended content surfaced on the Browse-grid card. Owner
     # renders as a small chip; tags as inline pills; ``badges`` holds the
     # DERIVED ones only — as of v113 that is ``new`` alone, from
     # ``created_at`` age in :meth:`_fetch_entries`.
-    owner_name: Optional[str] = None
-    owner_team: Optional[str] = None
-    tags: List[str] = field(default_factory=list)
-    badges: List[str] = field(default_factory=list)
+    owner_name: str | None = None
+    owner_team: str | None = None
+    tags: list[str] = field(default_factory=list)
+    badges: list[str] = field(default_factory=list)
     # v113: the STORED trust claim, passed through so a card renders the same
     # shared marker as the row and the detail hero. It replaced a `curated`
     # badge derived here from the creator's CURRENT Admin-group membership —
     # a fact about the person, not the resource, so it contradicted the
     # detail page whenever that membership changed. Memory domains carry no
     # publisher axis and leave this None (the macro then renders nothing).
-    publisher_kind: Optional[str] = None
+    publisher_kind: str | None = None
     requirement: Literal["available", "required"] = "available"
     in_stack: bool = False
     materialized: bool = False
-    extra: Dict[str, Any] = field(default_factory=dict)
+    extra: dict[str, Any] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -175,8 +171,12 @@ class StackResolver:
     (``_user_group_ids`` / ``can_access``).
     """
 
-    def __init__(self, conn: Any = None):
+    def __init__(self, conn: Any = None, *, memoize_reads: bool = False):
         self.conn = conn
+        self._memoize_reads = memoize_reads
+        self._group_ids_by_user: dict[str, list[str]] = {}
+        self._grant_rows: dict[tuple[tuple[str, ...], str], list[dict]] = {}
+        self._group_names: dict[str, str] | None = None
 
     # -- Repo accessors (honor the conn escape hatch) ----------------------
 
@@ -252,10 +252,29 @@ class StackResolver:
 
     # -- Group + grant lookups (private) -----------------------------------
 
-    def _user_group_ids(self, user_id: str) -> List[str]:
-        return self._members_repo().list_groups_for_user(user_id)
+    def _user_group_ids(self, user_id: str) -> list[str]:
+        if not self._memoize_reads:
+            return self._members_repo().list_groups_for_user(user_id)
+        if user_id not in self._group_ids_by_user:
+            self._group_ids_by_user[user_id] = list(self._members_repo().list_groups_for_user(user_id))
+        return list(self._group_ids_by_user[user_id])
 
-    def _grants(self, group_ids: List[str], resource_type: ResourceType) -> Tuple[set, set]:
+    def _grants_for_groups(self, group_ids, resource_type: ResourceType) -> list[dict]:
+        if not self._memoize_reads:
+            return self._grants_repo().list_for_groups(list(group_ids), str(resource_type))
+        key = (tuple(sorted(group_ids)), str(resource_type))
+        if key not in self._grant_rows:
+            self._grant_rows[key] = list(self._grants_repo().list_for_groups(list(group_ids), str(resource_type)))
+        return self._grant_rows[key]
+
+    def _group_name_map(self) -> dict[str, str]:
+        if not self._memoize_reads:
+            return {g["id"]: g.get("name") or g["id"] for g in self._groups_repo().list_all()}
+        if self._group_names is None:
+            self._group_names = {g["id"]: g.get("name") or g["id"] for g in self._groups_repo().list_all()}
+        return self._group_names
+
+    def _grants(self, group_ids: list[str], resource_type: ResourceType) -> tuple[set, set]:
         """Split (required, available) resource_id sets for the audience.
 
         NOT short-circuited on an empty group set. An everyone-scoped grant
@@ -265,7 +284,7 @@ class StackResolver:
         group nobody could be outside of; since 0098 it discards exactly the
         audience the scope exists to express, for `data_package` among others.
         """
-        rows = self._grants_repo().list_for_groups(list(group_ids), str(resource_type))
+        rows = self._grants_for_groups(group_ids, resource_type)
         required_ids = {r["resource_id"] for r in rows if r.get("requirement") == "required"}
         available_ids = {r["resource_id"] for r in rows if r.get("requirement") == "available"}
         # Required-beats-available OR rule — if an id appears in both
@@ -275,7 +294,7 @@ class StackResolver:
         available_ids -= required_ids
         return required_ids, available_ids
 
-    def granting_groups(self, user_id: str, resource_type: ResourceType) -> Dict[str, List[str]]:
+    def granting_groups(self, user_id: str, resource_type: ResourceType) -> dict[str, list[str]]:
         """``resource_id`` -> the names of the caller's groups that grant it.
 
         Answers the one question a member's Library row could not: *why do I
@@ -294,11 +313,11 @@ class StackResolver:
             group_ids = self._user_group_ids(user_id)
             if not group_ids:
                 return {}
-            rows = self._grants_repo().list_for_groups(list(group_ids), str(resource_type))
+            rows = self._grants_for_groups(group_ids, resource_type)
             if not rows:
                 return {}
-            names = {g["id"]: g.get("name") or g["id"] for g in self._groups_repo().list_all()}
-            out: Dict[str, set] = {}
+            names = self._group_name_map()
+            out: dict[str, set] = {}
             for r in rows:
                 gid = r.get("group_id")
                 rid = r.get("resource_id")
@@ -315,7 +334,7 @@ class StackResolver:
 
     # -- Public API --------------------------------------------------------
 
-    def stack(self, user_id_or_principal, resource_type: ResourceType) -> List[ResourceEntry]:
+    def stack(self, user_id_or_principal, resource_type: ResourceType) -> list[ResourceEntry]:
         """The user's effective stack. Under auto-membership (the default):
         required ∪ available — every grant on the caller's groups, no
         subscription needed to be visible/authorized. Under the classic
@@ -382,7 +401,7 @@ class StackResolver:
             e.materialized = e.id in required_ids or e.id in materialized_ids
         return entries
 
-    def browse(self, user_id: str, resource_type: ResourceType) -> List[ResourceEntry]:
+    def browse(self, user_id: str, resource_type: ResourceType) -> list[ResourceEntry]:
         """All resources the user could see — required + available. Every
         entry is ``in_stack=True`` (auto-membership); ``materialized`` tells
         the UI whether it's ALSO downloaded locally, driving the
@@ -412,7 +431,7 @@ class StackResolver:
                 e.materialized = False
         return entries
 
-    def browse_admin(self, user_id: str, resource_type: ResourceType) -> List[ResourceEntry]:
+    def browse_admin(self, user_id: str, resource_type: ResourceType) -> list[ResourceEntry]:
         """Admin god-mode Browse: ALL entries of ``resource_type`` with
         v51/v56 enrichment (status, category, owner_name, tags, badges).
 
@@ -512,7 +531,7 @@ class StackResolver:
             raise HTTPException(status_code=409, detail="not_available_yet")
         self._subscriptions_repo().subscribe(user_id, str(resource_type), resource_id)
 
-    def _status_of(self, resource_type: ResourceType, resource_id: str) -> Optional[str]:
+    def _status_of(self, resource_type: ResourceType, resource_id: str) -> str | None:
         """Lifecycle status of a resource, or None for a type that has none.
 
         Only data packages and memory domains carry a status; every other
@@ -547,41 +566,6 @@ class StackResolver:
             raise HTTPException(status_code=400, detail="cannot_remove_required")
         self._subscriptions_repo().unsubscribe(user_id, str(resource_type), resource_id)
 
-    # -- Memory item-level resolver -----------------------------------------
-
-    def memory_item_is_required(
-        self,
-        user_id: str,
-        item_id: str,
-        item_is_required: bool,
-    ) -> bool:
-        """Per-user effective is_required flag for a single memory item.
-
-        Precedence (top-down):
-        1. Any group grant ``MEMORY_ITEM, required`` for this item → True
-        2. Any group grant ``MEMORY_ITEM, available`` for this item → False
-           (per-group override "this item is NOT required for our group")
-        3. Item's global ``knowledge_items.is_required = TRUE`` → True
-        4. Otherwise → False
-
-        The required→available precedence within the per-group layer
-        follows the same required-beats-available OR rule as the
-        DATA_PACKAGE/MEMORY_DOMAIN resolver above. Both required and
-        available per-group grants override the global flag.
-        """
-        groups = self._user_group_ids(user_id)
-        if not groups:
-            return item_is_required
-        rows = [
-            r for r in self._grants_repo().list_for_groups(list(groups), "memory_item") if r["resource_id"] == item_id
-        ]
-        if not rows:
-            return item_is_required
-        # Per-group grants exist → they override the global flag.
-        # Within the per-group layer, required wins over available.
-        requirements = {r.get("requirement") for r in rows}
-        return "required" in requirements
-
     # -- Domain entry fetch (private) --------------------------------------
 
     def _fetch_entries(
@@ -590,7 +574,7 @@ class StackResolver:
         ids: set,
         required_ids: set,
         include_hidden: bool = False,
-    ) -> List[ResourceEntry]:
+    ) -> list[ResourceEntry]:
         """Rows for *ids*, gated by lifecycle status.
 
         ``include_hidden`` is the admin escape hatch (see HIDDEN_STATUSES);
@@ -621,11 +605,11 @@ class StackResolver:
         if not include_hidden:
             rows = [r for r in rows if (r.get("status") or "prod") not in HIDDEN_STATUSES]
 
-        from datetime import datetime, timedelta, timezone as _tz
         import json as _json
+        from datetime import datetime, timedelta
 
-        now = datetime.now(_tz.utc)
-        entries: List[ResourceEntry] = []
+        now = datetime.now(UTC)
+        entries: list[ResourceEntry] = []
         for r in rows:
             tags_raw = r.get("tags")
             if isinstance(tags_raw, str) and tags_raw:
@@ -646,10 +630,10 @@ class StackResolver:
             # admin leaving the group silently un-curated everything they had
             # created, and the card then disagreed with its own detail page.
             # The claim is now the stored `publisher_kind` passed through below.
-            badges: List[str] = []
+            badges: list[str] = []
             created_at = r.get("created_at")
             if isinstance(created_at, datetime):
-                ts = created_at if created_at.tzinfo else created_at.replace(tzinfo=_tz.utc)
+                ts = created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
                 if (now - ts) < timedelta(days=30):
                     badges.append("new")
 

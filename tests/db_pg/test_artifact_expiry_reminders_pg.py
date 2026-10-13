@@ -16,7 +16,7 @@ import sqlalchemy as sa
 
 from tests.db_pg.test_artifact_reminders_telemetry_pg import _upgrade
 
-DEADLINE = datetime(2026, 10, 10, tzinfo=UTC)  # exclusive: last valid day is 2026-10-09
+DEADLINE = datetime(2099, 10, 10, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -147,7 +147,7 @@ def test_inside_the_window_claims_and_sends_expiring(repo, svc, sent):
     assert result["delivered"] == 1
     (mail,) = sent["email"]
     assert mail["to"] == "owner@example.com"
-    assert mail["subject"] == "“Q3 <plan>” expires on 2026-10-09"
+    assert mail["subject"] == "“Q3 <plan>” expires on 2099-10-09"
     assert "https://agnes.example.com/artifacts/p1#lifecycle" in mail["text"]
     # The title is escaped in HTML, and the link is labelled "Review expiry".
     assert "Q3 &lt;plan&gt;" in mail["html"] and "<plan>" not in mail["html"]
@@ -164,7 +164,7 @@ def test_past_the_deadline_after_downtime_sends_only_expired(repo, svc, sent):
     _run(repo, svc, DEADLINE + timedelta(days=3))
     assert [n["phase"] for n in _notices(repo)] == ["expired"]
     (mail,) = sent["email"]
-    assert mail["subject"] == "“Q3 <plan>” expired on 2026-10-09"
+    assert mail["subject"] == "“Q3 <plan>” expired on 2099-10-09"
 
 
 def test_exactly_once_across_runs(repo, svc, sent):
@@ -332,7 +332,13 @@ def agent_env(monkeypatch):
             else None
         ),
     )
-    monkeypatch.setattr("app.artifacts.watch_delivery._open_run", lambda *_a, **_kw: None)
+
+    def _create_legacy_job(payload, *, run, idempotency_key=None, **_kw):
+        from src.repositories import jobs_repo
+
+        return jobs_repo().enqueue("agent_response", payload, idempotency_key=idempotency_key)
+
+    monkeypatch.setattr("app.chat.agent_jobs.create_legacy_job", _create_legacy_job)
     return state
 
 
@@ -344,7 +350,7 @@ def test_chosen_agent_runs_as_the_owner(repo, svc, sent, agent_env):
     payload, key = runs[0]
     assert payload["owner_user_id"] == "owner" and payload["agent_id"] == "agt_1"
     assert payload["metadata"]["trigger"] == "artifact_expiry"
-    assert "expires on 2026-10-09" in payload["prompt"]
+    assert "expires on 2099-10-09" in payload["prompt"]
     assert key and key.startswith("artifact-expiry:")
 
 
@@ -456,7 +462,7 @@ def test_title_whitespace_is_collapsed(repo, svc, sent):
         conn.execute(sa.text("UPDATE artifacts SET title = :t WHERE id = 'p1'"), {"t": "Q3\n\n  plan\tfinal"})
     _run(repo, svc, DEADLINE - timedelta(days=1))
     (mail,) = sent["email"]
-    assert mail["subject"] == "“Q3 plan final” expires on 2026-10-09"
+    assert mail["subject"] == "“Q3 plan final” expires on 2099-10-09"
     assert sent["telegram"][0][1].startswith("“Q3 plan final” expires on")
 
 
@@ -701,7 +707,8 @@ def test_each_recipient_gets_an_inbox_notice_even_when_email_fails(repo, svc, se
             "owner",
             {
                 "kind": "artifact_expiry",
-                "title": "“Q3 <plan>” expires on 2026-10-09",
+                "title": "Q3 <plan>",
+                "body": "Expires in 13 days · Oct 9",
                 "url": "/artifacts/p1#lifecycle",
                 "event_key": f"artifact_expiry:{notice['id']}",
                 "target_type": "artifact",
@@ -709,3 +716,41 @@ def test_each_recipient_gets_an_inbox_notice_even_when_email_fails(repo, svc, se
             },
         )
     ]
+
+
+@pytest.fixture
+def inbox(repo, monkeypatch):
+    from src.repositories.notifications_inbox_pg import NotificationsInboxPgRepository
+
+    box = NotificationsInboxPgRepository(repo.engine)
+    monkeypatch.setattr("src.repositories.notifications_inbox_repo", lambda: box)
+    return box
+
+
+def _reminders(inbox) -> list[tuple[str, str | None]]:
+    return [
+        (row["body"], row["resolution"])
+        for row in reversed(inbox.list_for_user("owner"))
+        if row["kind"] == "artifact_expiry"
+    ]
+
+
+def test_the_expired_reminder_replaces_the_expiring_one_in_needs_you(repo, svc, sent, inbox):
+    _run(repo, svc, DEADLINE - timedelta(days=2))
+    _run(repo, svc, DEADLINE + timedelta(minutes=1))
+    assert _reminders(inbox) == [
+        ("Expires tomorrow · Oct 9", "Replaced by a newer reminder"),
+        ("Expired · Oct 9", None),
+    ]
+
+
+def test_changing_the_expiry_date_marks_the_reminder_handled(repo, svc, sent, inbox):
+    _run(repo, svc, DEADLINE - timedelta(days=2))
+    svc._write_settings("p1", {"expires_at": DEADLINE + timedelta(days=30)}, bump=False)
+    assert _reminders(inbox) == [("Expires tomorrow · Oct 9", "Expiry date changed")]
+
+
+def test_moving_the_artifact_to_the_bin_marks_the_reminder_handled(repo, svc, sent, inbox):
+    _run(repo, svc, DEADLINE - timedelta(days=2))
+    svc._write_settings("p1", {"status": "trashed"}, bump=False)
+    assert _reminders(inbox) == [("Expires tomorrow · Oct 9", "Moved to the bin")]

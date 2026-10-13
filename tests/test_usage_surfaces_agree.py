@@ -321,15 +321,9 @@ def test_existing_kpi_keys_are_untouched(agree):
 
 
 def _activity_page(agree, token: str) -> str:
-    resp = agree["client"].get("/me/activity", headers=_auth(token))
+    resp = agree["client"].get("/_legacy/me/activity", headers=_auth(token))
     assert resp.status_code == 200, resp.text
     return resp.text
-
-
-def test_activity_page_renders_a_cost_column(agree):
-    html = _activity_page(agree, agree["analyst_token"])
-    assert "data-tok-cost" in html  # the headline figure on the By-model card
-    assert html.count(">Cost</th>") >= 1
 
 
 def test_empty_state_says_nothing_was_uploaded_here(agree):
@@ -435,7 +429,7 @@ def test_telemetry_page_renders_the_cost_card(agree):
 
 
 def test_adoption_page_renders_the_cost_card_and_column(agree):
-    html = _admin_page(agree, "/admin/adoption")
+    html = _admin_page(agree, "/_legacy/admin/adoption")
     assert 'id="k-cost"' in html
     assert '<th class="obs-num">Cost</th>' in html
     assert "fmtUsd" in html
@@ -451,7 +445,7 @@ def test_a_null_cost_renders_as_unknown_not_free(agree):
     """`null` means "could not be priced", which is not $0.00 — the three
     admin pages share `/me/activity`'s rule, so an instance whose pricing is
     unavailable says so instead of quietly reporting free."""
-    for path in ("/admin/telemetry", "/admin/adoption", f"/admin/adoption/users/{ANALYST_ID}"):
+    for path in ("/admin/telemetry", "/_legacy/admin/adoption", f"/admin/adoption/users/{ANALYST_ID}"):
         html = _admin_page(agree, path)
         assert "if (v == null) return" in html, f"{path} does not distinguish null from zero"
 

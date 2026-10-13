@@ -7,20 +7,18 @@ from pathlib import Path
 
 import pytest
 
+from app.web.page_registry import gate_document, mirrors_document, routes_document
 from scripts.frontend_mirror_notice import main, notices_for
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MIRRORS = REPO_ROOT / "web" / "mirrors.json"
-SPA_ROUTES = REPO_ROOT / "web" / "spa-routes.json"
-GATE_PAGES = REPO_ROOT / "web" / "gates" / "pages.json"
 
 
 def _mirrors() -> list[dict]:
-    return json.loads(MIRRORS.read_text())["mirrors"]
+    return mirrors_document()["mirrors"]
 
 
 def _staged() -> list[dict]:
-    return json.loads(MIRRORS.read_text())["staged"]
+    return mirrors_document()["staged"]
 
 
 def _entries() -> list[dict]:
@@ -28,7 +26,7 @@ def _entries() -> list[dict]:
 
 
 def _spa_routes() -> list[dict]:
-    return json.loads(SPA_ROUTES.read_text())["routes"]
+    return routes_document()["routes"]
 
 
 def _paths_of(entry: dict) -> list[str]:
@@ -39,7 +37,7 @@ def test_every_mirrored_route_is_a_flipped_spa_route() -> None:
     by_path = {r["path"]: r for r in _spa_routes()}
     for m in _mirrors():
         route = by_path.get(m["route"])
-        assert route is not None, f"{m['route']} is in mirrors.json but not in spa-routes.json"
+        assert route is not None, f"{m['route']} is in web/pages (mirror record) but not in web/pages (route record)"
         assert route["spa"] is True, f"{m['route']} has a mirror entry but is not served as SPA"
         assert route.get("legacy", True) is True, (
             f"{m['route']} declares legacy:false (no Jinja twin) yet has a mirror entry"
@@ -50,7 +48,7 @@ def test_every_flipped_route_with_a_jinja_twin_is_registered() -> None:
     registered = {m["route"] for m in _mirrors()}
     missing = [r["path"] for r in _spa_routes() if r["spa"] and r.get("legacy", True) and r["path"] not in registered]
     assert not missing, (
-        "flipped pages with a Jinja twin and no web/mirrors.json entry: "
+        "flipped pages with a Jinja twin and no web/pages entry: "
         + ", ".join(missing)
         + " — add the entry in the PR that flips the page (docs/frontend-spa.md → Mirrors)"
     )
@@ -60,7 +58,9 @@ def test_every_staged_route_is_an_unflipped_spa_route_with_a_jinja_head() -> Non
     by_path = {r["path"]: r for r in _spa_routes()}
     for m in _staged():
         route = by_path.get(m["route"])
-        assert route is not None, f"{m['route']} is staged in mirrors.json but not in spa-routes.json"
+        assert route is not None, (
+            f"{m['route']} is staged in web/pages (mirror record) but not in web/pages (route record)"
+        )
         assert route["spa"] is False, (
             f"{m['route']} is served as SPA; move its entry from staged to mirrors in the PR that flips it"
         )
@@ -71,7 +71,7 @@ def test_every_unflipped_route_with_a_react_head_is_staged() -> None:
     staged = {m["route"] for m in _staged()}
     missing = [r["path"] for r in _spa_routes() if not r["spa"] and r["path"] not in staged]
     assert not missing, (
-        "React heads built behind spa:false with no web/mirrors.json `staged` entry: "
+        "React heads built behind spa:false with no web/pages `staged` entry: "
         + ", ".join(missing)
         + " — add the entry in the PR that adds the React head (docs/frontend-spa.md → Mirrors)"
     )
@@ -79,7 +79,7 @@ def test_every_unflipped_route_with_a_react_head_is_staged() -> None:
 
 def test_staged_metadata_is_well_formed() -> None:
     routes = [m["route"] for m in _entries()]
-    assert len(routes) == len(set(routes)), "a route has two mirrors.json entries"
+    assert len(routes) == len(set(routes)), "a route has two web/pages (mirror record) entries"
     for m in _staged():
         assert "legacy_route" not in m and "flipped" not in m, f"{m['route']}: a staged page has no twin yet"
         assert m["heads"]["react"][0].startswith("web/src/routes/"), m["route"]
@@ -96,7 +96,7 @@ def test_every_registered_path_exists_and_every_shared_file_says_why() -> None:
 
 def test_mirror_metadata_is_well_formed() -> None:
     routes = [m["route"] for m in _mirrors()]
-    assert len(routes) == len(set(routes)), "a route has two mirrors.json entries"
+    assert len(routes) == len(set(routes)), "a route has two web/pages (mirror record) entries"
     for m in _mirrors():
         assert m["legacy_route"] == f"/_legacy{m['route']}", m["route"]
         assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", m["flipped"]), m["route"]
@@ -116,7 +116,7 @@ def test_every_page_script_the_jinja_head_loads_is_registered() -> None:
         registered = {*m["heads"]["jinja"], *(s["path"] for s in m["shared"])}
         missing = sorted(loaded - registered)
         assert not missing, (
-            f"{m['route']}: the Jinja head loads {missing}, which mirrors.json does not list; "
+            f"{m['route']}: the Jinja head loads {missing}, which web/pages (mirror record) does not list; "
             "add a page-only script to heads.jinja, or to shared with a note when the React head also relies on it"
         )
 
@@ -128,7 +128,7 @@ def test_every_stylesheet_the_jinja_head_links_is_registered() -> None:
         registered = {*m["heads"]["jinja"], *(s["path"] for s in m["shared"])}
         missing = sorted(linked - registered)
         assert not missing, (
-            f"{m['route']}: the Jinja head links {missing}, which mirrors.json does not list; "
+            f"{m['route']}: the Jinja head links {missing}, which web/pages (mirror record) does not list; "
             "add a Jinja-only stylesheet to heads.jinja, or to shared with a note when the React head also relies on it"
         )
 
@@ -140,16 +140,23 @@ def test_every_stylesheet_the_route_declares_is_registered_as_shared() -> None:
         registered = {s["path"] for s in m["shared"]}
         missing = sorted(declared - registered)
         assert not missing, (
-            f"{m['route']} links {missing} from spa-routes.json but mirrors.json does not list them as shared"
+            f"{m['route']} links {missing} from web/pages (route record) but web/pages (mirror record) does not list them as shared"
         )
 
 
 def test_both_heads_are_covered_by_the_gates(shared_app) -> None:
-    gated = {p["path"] for p in json.loads(GATE_PAGES.read_text())["pages"]}
+    gated = {p["path"] for p in gate_document()["pages"]}
     served = {getattr(r, "path", None) for r in shared_app.routes}
     for m in _mirrors():
-        assert m["route"] in gated, f"{m['route']} is not in web/gates/pages.json"
+        assert m["route"] in gated, f"{m['route']} is not in web/pages (gate record)"
         assert m["legacy_route"] in served, f"{m['legacy_route']} is not registered in app/web/router.py"
+
+
+def test_a_route_without_a_jinja_twin_serves_no_legacy_path(shared_app) -> None:
+    served = {getattr(r, "path", None) for r in shared_app.routes}
+    twinless = [r["path"] for r in _spa_routes() if r["spa"] and r.get("legacy", True) is False]
+    leaked = [p for p in twinless if f"/_legacy{p}" in served]
+    assert not leaked, "legacy:false routes that still serve a /_legacy twin: " + ", ".join(leaked)
 
 
 def test_notice_fires_for_every_registered_path() -> None:

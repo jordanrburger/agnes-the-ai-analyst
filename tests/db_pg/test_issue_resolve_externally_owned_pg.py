@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import pytest
 
+pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}

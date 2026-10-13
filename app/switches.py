@@ -177,8 +177,8 @@ SWITCHES: tuple[Switch, ...] = (
             'entry — the landing target for an external "Load skill to Agnes" button. '
             "Off by default since the admin cleanup: the Library's skill builder "
             "(/library '+ New') is the supported path, and this page duplicated it with "
-            "a worse flow. Its POST handlers are gated with the page, so a stale "
-            "external button gets a redirect home rather than a silent publish."
+            "a worse flow. While it is off, a stale external button lands on the home "
+            "page rather than a publish form."
         ),
     ),
     Switch(
@@ -217,7 +217,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             'The "Report a problem" rail/user-menu entry, its dialog, /me/issues '
-            "and /admin/issues. Off by default (TCRD-396): the feature shipped ahead "
+            "and /admin/issues. Off by default: the feature shipped ahead "
             "of an agreed support channel and reached every instance, including ones "
             "that already had one, with no way to withhold it. Hides UI only: "
             "/api/issues/* keeps serving, so a report already filed stays visible to "
@@ -265,6 +265,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_durable_turns",
+        config_keys=("features", "chat_durable_turns"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Web chat records each turn and which server may run each conversation, so a "
+            "restart or a lost server ends a running answer as interrupted, with the part "
+            "that was already written, instead of leaving it spinning or running hidden. "
+            "Only one server runs a conversation at a time, and the stopped sandbox is "
+            "verified gone before the conversation takes new input. With this on, a "
+            "deploy ends running answers (the sandbox's process memory and any call in "
+            "flight are lost, nothing is replayed) instead of pausing them. Needs a "
+            "Postgres-backed instance; on DuckDB the switch does nothing. Off: today's "
+            "behaviour. Takes effect for conversations started after the save."
+        ),
+    ),
+    Switch(
         name="onboarding",
         config_keys=("features", "onboarding_enabled"),
         env_var="AGNES_ONBOARDING_ENABLED",
@@ -288,6 +309,24 @@ SWITCHES: tuple[Switch, ...] = (
             "where they were. Deliberately NOT covered: the chat's own greeting and "
             "the empty-Stack question that recommends data packages, which answer a "
             "user's question rather than narrating over it."
+        ),
+    ),
+    Switch(
+        name="chat_pdf_conversion",
+        config_keys=("features", "chat_pdf_conversion"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Fallback for a chat upload the agent cannot read: a Word, PowerPoint, OpenDocument or "
+            "RTF file is rendered to a PDF by a background job, stored next to the original, and its "
+            "text reaches the agent in a following message. The original is never changed and a "
+            "document whose markup is over the size limit is refused, not converted. Requires a "
+            "Postgres-backed instance and LibreOffice in the image. Off: an unreadable upload gets "
+            "the plain note that the document could not be read."
         ),
     ),
     Switch(
@@ -515,7 +554,37 @@ SWITCHES: tuple[Switch, ...] = (
             "The rebuilt corporate memory. Session analysis records what users teach, "
             "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
             "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
-            "Postgres-only."
+            "Postgres-only. While off, no corporate memory is delivered."
+        ),
+    ),
+    Switch(
+        name="memory_trust_upstream_approval",
+        config_keys=("corporate_memory_v2", "trust_upstream_approval"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Applies a create or update proposal that came from a note Keboola Kai already approved without a "
+            "second person, when its memory check passes, it names one domain, has no conflict or directive "
+            "finding and an organisation-wide audience. Inert until memory checks exist. Needs "
+            "`corporate_memory_v2` on."
+        ),
+    ),
+    Switch(
+        name="semantic_annotations",
+        config_keys=("semantic_layer", "annotations_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Semantic annotations: an admin's reviewed caveats and corrections to a semantic model a source owns, "
+            "kept apart from the source's document and merged into every reader. Postgres-only."
         ),
     ),
     Switch(
@@ -582,23 +651,6 @@ SWITCHES: tuple[Switch, ...] = (
             "Artifacts: self-contained HTML/Markdown documents published at a stable "
             "link on a dedicated host, with versions, comments, Reader/Commenter/Editor roles "
             "and design systems. Off by default."
-        ),
-    ),
-    Switch(
-        name="artifacts_list_preview",
-        config_keys=("features", "artifacts_list_preview"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Offers every user two new artifacts lists to compare, /artifacts-preview (a "
-            "sidebar) and /artifacts-filters (search and filters): a banner on /artifacts "
-            "invites them and each page collects visits and a thumbs vote with an optional, "
-            "admin-visible comment. Off hides the banner, both pages and the feedback API. "
-            "Requires artifacts and the Postgres app-state backend."
         ),
     ),
     Switch(
@@ -724,7 +776,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Accept the MCP bearer token as a ?token= query param on SSE GET, for clients "
-            "that cannot set headers. OFF by default since the #1656 audit follow-up (was "
+            "that cannot set headers. OFF by default since an audit follow-up (was "
             "grandfathered on) — the token lands in every request log when used (CWE-598), "
             "plus browser history and proxy access logs. Turn this on only for a documented "
             "client that genuinely cannot send the Authorization header; every connection "
@@ -849,6 +901,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="sso_group_sync",
+        config_keys=("auth", "sso", "group_sync_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Mirror the signed-in user's Entra ID group memberships (Microsoft Graph "
+            "GET /me/transitiveMemberOf/microsoft.graph.group) into user_group_members "
+            "(source='microsoft_sync', groups keyed entra:<object-id>) on every sign-in "
+            "through the external SSO provider's Microsoft Entra ID preset. Separate from "
+            "microsoft_group_sync because the SSO tenant is usually a different "
+            "organization than the microsoft provider's tenant, with its own admin consent. "
+            "Off by default: turning it on adds the delegated Graph permission "
+            "GroupMember.Read.All to the scope requested at /auth/sso/login on the next "
+            "sign-in, no restart. The customer's Entra admin must add that permission to "
+            "the app registration and grant admin consent first, or Entra refuses the "
+            "sign-in (see docs/auth-sso-entra.md). A Graph error or an empty result leaves "
+            "existing memberships untouched. AGNES_MICROSOFT_GROUP_PREFIX does not apply "
+            "to this path. No effect on the Okta and generic OIDC presets."
+        ),
+    ),
+    Switch(
         name="microsoft_group_sync",
         config_keys=("auth", "microsoft", "group_sync_enabled"),
         env_var="AGNES_MICROSOFT_GROUP_SYNC_ENABLED",
@@ -888,8 +965,8 @@ SWITCHES: tuple[Switch, ...] = (
             "Enforce the DNS-free half of the MCP source url policy (scheme + "
             "literal-IP checks) every time Agnes dials an http/sse MCP source with a "
             "credential — tool calls, scheduled materialize, admin introspection and "
-            "an analyst's own connection test — not only when a source is configured "
-            "(#1216). On by default. A source whose url the policy refuses (a "
+            "an analyst's own connection test — not only when a source is configured. "
+            "On by default. A source whose url the policy refuses (a "
             "link-local, reserved or unspecified literal IP, cleartext http to a "
             "public literal IP, a non-http(s) scheme) fails at call time before any "
             "credential is resolved; private, loopback and hostname urls are not "
@@ -918,6 +995,27 @@ SWITCHES: tuple[Switch, ...] = (
             "shown a setup path that cannot work for them. This hides UI ONLY: the MCP protocol "
             "endpoints (/api/mcp/http, /api/mcp/sse) keep serving in-network clients regardless "
             "of this switch."
+        ),
+    ),
+    Switch(
+        name="metric_governance",
+        config_keys=("features", "metric_governance_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Metric governance: metric approvals and owners, the Metrics catalog "
+            "(/metric-catalog), and verified numbers from metrics in Artifacts "
+            "and certified queries (plus the requests that will join them). Off by "
+            "default. Off: /metric-catalog answers 404, /api/metric-approvals/* and "
+            "/api/admin/metric-owners/* answer 404 feature_disabled, metric "
+            "responses carry no approval block, /api/certified-queries* and "
+            "/api/admin/certified-quer* answer 404 feature_disabled, publishing a "
+            "metric or certified query entry in an Artifact's queries.json is "
+            "refused and existing ones are served as unverified, and the All metrics tab of /semantic-layer works as before."
         ),
     ),
     Switch(
@@ -991,7 +1089,7 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Cost guardrail (bytes) for `agnes pull`'s auto-snapshot of an "
-            "access-policied `server_only` table (#2536, follow-up to #1979): the "
+            "access-policied `server_only` table: the "
             "first time an analyst has no local copy, `pull` fetches their own "
             "filtered slice via the same mechanism `agnes snapshot create` uses, "
             "gated by this estimate check (mirrors "
@@ -1034,6 +1132,24 @@ SWITCHES: tuple[Switch, ...] = (
             "Before an Agent Wallet purchase is signed, a model compares the purchase "
             "with the Spending Mandate's task and refuses a mismatch. On by default; "
             "turn off only where the extra model call is unwanted."
+        ),
+    ),
+    Switch(
+        name="voice_calls",
+        config_keys=("voice", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Voice calls to agents: users call an agent from its card on /agents or by "
+            "dialling the agent's phone number, and a speech-to-speech model answers with "
+            "the agent's instructions. Needs the Gemini API key (and the Twilio credentials "
+            "for phone calls) in the voice secrets. Also gates instructions from an artifact: "
+            "binding an agent to an artifact as its instructions. Postgres-only. Experimental - "
+            "off by default."
         ),
     ),
     Switch(
@@ -1088,6 +1204,22 @@ SWITCHES: tuple[Switch, ...] = (
             "document crawling/extraction (schedule, jobs, change webhooks), and "
             "source-ACL mirroring including permission zones and the ingest gate. "
             "One flag; per-scope choices (mirrored access, anonymize) stay in the wizard."
+        ),
+    ),
+    Switch(
+        name="image_transcription",
+        config_keys=("extraction", "image_transcription", "enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Transcribe images uploaded to collections using the scan OCR model-provider "
+            "selection. Enabled by default to preserve existing image search. Turning it "
+            "off prevents image uploads from reaching the model provider and leaves them "
+            "pending until transcription is enabled and they are reprocessed."
         ),
     ),
     Switch(
@@ -1166,6 +1298,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="telemetry_session_download",
+        config_keys=("features", "telemetry_session_download"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Offer Download in /me/activity for a session received over telemetry "
+            "(agnes telemetry enable), which has no uploaded file. The session is rebuilt "
+            "as JSONL from its stored events and served only to the person who owns it. "
+            "Off: telemetry sessions are listed without a Download link and "
+            "/profile/sessions/<file> serves uploaded files only, as before. Needs a "
+            "Postgres-backed instance; on DuckDB there are no stored sessions."
+        ),
+    ),
+    Switch(
         name="activity_leaderboard",
         config_keys=("instance", "activity_leaderboard"),
         env_var="AGNES_ACTIVITY_LEADERBOARD",
@@ -1217,6 +1367,59 @@ SWITCHES: tuple[Switch, ...] = (
             "Register the hosted HTTP MCP server (`agnes_server`) in Claude Code next to the "
             "local stdio server when the CLI converges the user-scope layer. Off: Claude Code "
             "keeps the local stdio server only, as before. Codex is unaffected by this switch."
+        ),
+    ),
+    Switch(
+        name="agent_job_durable_runs",
+        config_keys=("features", "agent_job_durable_runs"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Agent runs (the agent API, schedules, webhook triggers, artifact watches) are created as "
+            "durable `agent_run` jobs that the gateway hosting the session completes when the turn ends, "
+            "instead of a worker slot waiting for the answer. Off: every producer uses the existing "
+            "`agent_response` path unchanged. Needs a Postgres-backed instance with chat on; anywhere else "
+            "the producers keep the existing path. Turn on only once every gateway and worker runs a release "
+            "that consumes `agent_run` jobs."
+        ),
+    ),
+    Switch(
+        name="agent_run_cancel",
+        config_keys=("features", "agent_run_cancel"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Let the person who started an agent run, the agent's owner for runs under the owner's own "
+            "permissions, and an Admin request a stop of the run (`POST /api/v1/agent-runs/{run_id}/cancel`, "
+            "`agnes agent run cancel`, MCP `agent_run_cancel`). A stop is reported confirmed only on evidence. "
+            "Off: the cancel surfaces answer `409 feature_disabled`. Needs a Postgres-backed instance. Turn on "
+            "only once every gateway, API process and worker runs a release that carries the cancellation core."
+        ),
+    ),
+    Switch(
+        name="report_actions",
+        config_keys=("features", "report_actions_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Report actions: a published report version can declare actions, each pinning an agent "
+            "profile and a task built from the reader's own frozen results. A reader prepares an action "
+            "(sees the exact task and numbers), confirms it on a trusted page, and one durable action run "
+            "records what became of it. Off: declaring actions and every action route answer "
+            "`409 feature_disabled`. Postgres only. Needs the restricted action mode for the pinned agent "
+            "before it is useful; turn on only once every gateway, API process and worker runs this release."
         ),
     ),
     Switch(

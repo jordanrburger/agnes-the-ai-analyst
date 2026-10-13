@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from app.api.admin_mcp import _mutable_source, _probe_caller_user_id
 from app.auth.access import require_admin
 from app.services import mcp_member_access as member_access
+from connectors.mcp.client import PerUserCredentialUnavailable
 from src.audit_helpers import log_safe
 from src.repositories import mcp_sources_repo
 
@@ -118,11 +119,17 @@ async def set_mcp_source_member_access(
             "grants_removed": grants.removed,
         },
     )
-    caller_user_id = _probe_caller_user_id(src, user)
     per_user = (src.get("scope") or "shared").lower() == "per_user"
     discovery = member_access.Discovery()
-    if caller_user_id is not None or not per_user:
-        discovery = await member_access.discover_tools(source_id, caller_user_id=caller_user_id, actor_id=user["id"])
+    try:
+        caller_user_id = _probe_caller_user_id(src, user)
+    except PerUserCredentialUnavailable as exc:
+        discovery = member_access.Discovery(error=str(exc))
+    else:
+        if caller_user_id is not None or not per_user:
+            discovery = await member_access.discover_tools(
+                source_id, caller_user_id=caller_user_id, actor_id=user["id"]
+            )
     return MemberAccessResult(
         access=_view(source_id, row),
         grants=MemberAccessGrantChanges(added=grants.added, updated=grants.updated, removed=grants.removed),

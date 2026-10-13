@@ -1,0 +1,9 @@
+{
+  "path": "/me/stats",
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Permanent (301) alias for /me/activity; no page of its own. /me/activity is gated directly.",
+    "redirectOnly": true
+  }
+}

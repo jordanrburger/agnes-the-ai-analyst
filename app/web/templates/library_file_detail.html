@@ -365,7 +365,7 @@
           '<select id="lfd-pub-visibility">' +
           '<option value="">Instance default</option>' +
           '<option value="instance">Instance — everyone signed in (per sharing)</option>' +
-          '<option value="public">Public — anyone with the link</option>' +
+          {% if artifact_public_links is not false %}'<option value="public">Public — anyone with the link</option>' +{% endif %}
           '</select>' +
           '<label for="lfd-pub-design-system">Design system</label>' +
           '<select id="lfd-pub-design-system"><option value="">None</option></select>';
@@ -393,7 +393,7 @@
         var actions = document.createElement('div');
         actions.className = 'modal-actions';
         var cancelBtn = document.createElement('button');
-        cancelBtn.type = 'button'; cancelBtn.className = 'btn btn-secondary'; cancelBtn.textContent = 'Cancel';
+        cancelBtn.type = 'button'; cancelBtn.className = 'btn btn-ghost'; cancelBtn.textContent = 'Cancel';
         var okBtn = document.createElement('button');
         okBtn.type = 'button'; okBtn.className = 'btn btn-primary'; okBtn.textContent = 'Publish';
         actions.appendChild(cancelBtn); actions.appendChild(okBtn);

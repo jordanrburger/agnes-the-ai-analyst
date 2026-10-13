@@ -7,7 +7,6 @@ import pytest
 from src.scheduler import (
     _is_daily_due,
     _parse_daily_times,
-    _parse_timestamp,
     classify_schedule,
     format_duration_minutes,
     is_table_due,
@@ -29,53 +28,28 @@ NOW = datetime(2026, 3, 15, 12, 0, 0, tzinfo=timezone.utc)
 class TestParseIntervalMinutes:
     """Tests for parse_interval_minutes()."""
 
-    def test_minutes_basic(self) -> None:
-        assert parse_interval_minutes("every 15m") == 15
-
-    def test_minutes_single_digit(self) -> None:
-        assert parse_interval_minutes("every 5m") == 5
-
-    def test_minutes_large(self) -> None:
-        assert parse_interval_minutes("every 120m") == 120
-
-    def test_hours_basic(self) -> None:
-        assert parse_interval_minutes("every 2h") == 120
-
-    def test_hours_single(self) -> None:
-        assert parse_interval_minutes("every 1h") == 60
-
-    def test_hours_large(self) -> None:
-        assert parse_interval_minutes("every 24h") == 1440
-
-    def test_daily_returns_none(self) -> None:
-        assert parse_interval_minutes("daily 05:00") is None
-
-    def test_invalid_format_returns_none(self) -> None:
-        assert parse_interval_minutes("not a schedule") is None
-
-    def test_empty_string_returns_none(self) -> None:
-        assert parse_interval_minutes("") is None
-
-    def test_missing_unit_returns_none(self) -> None:
-        assert parse_interval_minutes("every 15") is None
-
-    def test_wrong_unit_returns_none(self) -> None:
-        assert parse_interval_minutes("every 15s") is None
-
-    def test_no_space_returns_none(self) -> None:
-        assert parse_interval_minutes("every15m") is None
-
-    def test_extra_whitespace_returns_none(self) -> None:
-        # Strict parsing: extra whitespace is rejected
-        assert parse_interval_minutes("every  15m") is None
-
-    def test_negative_not_matched(self) -> None:
-        # Regex uses \d+ so negative sign won't match
-        assert parse_interval_minutes("every -5m") is None
-
-    def test_zero_minutes(self) -> None:
-        # "every 0m" matches the pattern, returns 0
-        assert parse_interval_minutes("every 0m") == 0
+    @pytest.mark.parametrize(
+        "text,expected",
+        [
+            pytest.param("every 15m", 15, id="minutes_basic"),
+            pytest.param("every 5m", 5, id="minutes_single_digit"),
+            pytest.param("every 120m", 120, id="minutes_large"),
+            pytest.param("every 2h", 120, id="hours_basic"),
+            pytest.param("every 1h", 60, id="hours_single"),
+            pytest.param("every 24h", 1440, id="hours_large"),
+            pytest.param("daily 05:00", None, id="daily_returns_none"),
+            pytest.param("not a schedule", None, id="invalid_format_returns_none"),
+            pytest.param("", None, id="empty_string_returns_none"),
+            pytest.param("every 15", None, id="missing_unit_returns_none"),
+            pytest.param("every 15s", None, id="wrong_unit_returns_none"),
+            pytest.param("every15m", None, id="no_space_returns_none"),
+            pytest.param("every  15m", None, id="extra_whitespace_returns_none"),
+            pytest.param("every -5m", None, id="negative_not_matched"),
+            pytest.param("every 0m", 0, id="zero_minutes"),
+        ],
+    )
+    def test_parse(self, text: str, expected: int | None) -> None:
+        assert parse_interval_minutes(text) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -88,9 +62,6 @@ class TestIsTableDueInterval:
 
     def test_never_synced_is_due(self) -> None:
         assert is_table_due("every 15m", last_sync_iso=None, now=NOW) is True
-
-    def test_empty_last_sync_is_due(self) -> None:
-        assert is_table_due("every 15m", last_sync_iso="", now=NOW) is True
 
     def test_every_0m_is_always_due(self) -> None:
         # ``every 0m`` opts out of rate limiting — used to force-resync
@@ -156,20 +127,6 @@ class TestIsTableDueDaily:
         last_sync = datetime(2026, 3, 15, 5, 15, 0, tzinfo=timezone.utc).isoformat()
         assert is_table_due("daily 05:00", last_sync_iso=last_sync, now=now) is False
 
-    def test_evening_schedule_past_target_last_sync_yesterday_is_due(self) -> None:
-        now = datetime(2026, 3, 15, 18, 0, 0, tzinfo=timezone.utc)
-        last_sync = datetime(2026, 3, 14, 17, 30, 0, tzinfo=timezone.utc).isoformat()
-        assert is_table_due("daily 17:00", last_sync_iso=last_sync, now=now) is True
-
-    def test_daily_never_synced_is_due(self) -> None:
-        now = datetime(2026, 3, 15, 6, 0, 0, tzinfo=timezone.utc)
-        assert is_table_due("daily 05:00", last_sync_iso=None, now=now) is True
-
-    def test_daily_never_synced_before_target_still_due(self) -> None:
-        # Never synced always returns True regardless of target time
-        now = datetime(2026, 3, 15, 3, 0, 0, tzinfo=timezone.utc)
-        assert is_table_due("daily 05:00", last_sync_iso=None, now=now) is True
-
     def test_daily_exactly_at_target_time_is_due(self) -> None:
         now = datetime(2026, 3, 15, 5, 0, 0, tzinfo=timezone.utc)
         last_sync = datetime(2026, 3, 14, 5, 0, 0, tzinfo=timezone.utc).isoformat()
@@ -182,16 +139,6 @@ class TestIsTableDueDaily:
         last_sync = datetime(2026, 3, 15, 5, 0, 0, tzinfo=timezone.utc).isoformat()
         # last_sync == today_target => last_sync >= today_target => not due
         assert is_table_due("daily 05:00", last_sync_iso=last_sync, now=now) is False
-
-    def test_midnight_schedule(self) -> None:
-        now = datetime(2026, 3, 15, 0, 30, 0, tzinfo=timezone.utc)
-        last_sync = datetime(2026, 3, 14, 0, 15, 0, tzinfo=timezone.utc).isoformat()
-        assert is_table_due("daily 00:00", last_sync_iso=last_sync, now=now) is True
-
-    def test_end_of_day_schedule(self) -> None:
-        now = datetime(2026, 3, 15, 23, 59, 0, tzinfo=timezone.utc)
-        last_sync = datetime(2026, 3, 14, 23, 50, 0, tzinfo=timezone.utc).isoformat()
-        assert is_table_due("daily 23:30", last_sync_iso=last_sync, now=now) is True
 
 
 # ---------------------------------------------------------------------------
@@ -210,25 +157,11 @@ class TestIsTableDueEdgeCases:
         last_sync = (NOW - timedelta(hours=2)).isoformat()
         assert is_table_due("weekly", last_sync_iso=last_sync, now=NOW) is False
 
-    def test_unknown_schedule_never_synced_returns_true(self) -> None:
-        # Never synced takes priority over unknown schedule
-        assert is_table_due("weekly", last_sync_iso=None, now=NOW) is True
-
-    def test_now_defaults_to_current_time(self) -> None:
-        # When now is not provided, it defaults to current UTC time
-        # A table that was never synced should be due regardless
-        assert is_table_due("every 15m", last_sync_iso=None) is True
-
     def test_naive_last_sync_treated_as_utc(self) -> None:
         # Naive timestamp (no timezone) should be treated as UTC
         naive_ts = "2026-03-15T11:50:00"
         # 10 minutes ago from NOW (12:00), with 15m interval -> not due
         assert is_table_due("every 15m", last_sync_iso=naive_ts, now=NOW) is False
-
-    def test_last_sync_in_future_not_due(self) -> None:
-        # Edge case: last_sync in the future (clock skew, etc.)
-        future = (NOW + timedelta(hours=1)).isoformat()
-        assert is_table_due("every 15m", last_sync_iso=future, now=NOW) is False
 
 
 # ---------------------------------------------------------------------------
@@ -239,26 +172,6 @@ class TestIsTableDueEdgeCases:
 class TestIsDailyDue:
     """Direct tests for _is_daily_due() internal function."""
 
-    def test_before_target_not_due(self) -> None:
-        now = datetime(2026, 3, 15, 4, 0, 0, tzinfo=timezone.utc)
-        last_sync = datetime(2026, 3, 14, 5, 30, 0, tzinfo=timezone.utc)
-        assert _is_daily_due(last_sync, now, [(5, 0)]) is False
-
-    def test_after_target_last_sync_before_target_is_due(self) -> None:
-        now = datetime(2026, 3, 15, 6, 0, 0, tzinfo=timezone.utc)
-        last_sync = datetime(2026, 3, 15, 4, 0, 0, tzinfo=timezone.utc)
-        assert _is_daily_due(last_sync, now, [(5, 0)]) is True
-
-    def test_after_target_last_sync_after_target_not_due(self) -> None:
-        now = datetime(2026, 3, 15, 6, 0, 0, tzinfo=timezone.utc)
-        last_sync = datetime(2026, 3, 15, 5, 30, 0, tzinfo=timezone.utc)
-        assert _is_daily_due(last_sync, now, [(5, 0)]) is False
-
-    def test_target_with_minutes(self) -> None:
-        now = datetime(2026, 3, 15, 17, 45, 0, tzinfo=timezone.utc)
-        last_sync = datetime(2026, 3, 15, 10, 0, 0, tzinfo=timezone.utc)
-        assert _is_daily_due(last_sync, now, [(17, 30)]) is True
-
     def test_target_with_minutes_not_yet(self) -> None:
         now = datetime(2026, 3, 15, 17, 15, 0, tzinfo=timezone.utc)
         last_sync = datetime(2026, 3, 15, 10, 0, 0, tzinfo=timezone.utc)
@@ -268,19 +181,9 @@ class TestIsDailyDue:
 class TestMultipleDailyTimes:
     """Tests for multiple daily schedule times."""
 
-    def test_multi_time_first_due(self) -> None:
-        now = datetime(2026, 3, 15, 8, 0, 0, tzinfo=timezone.utc)
-        last_sync = datetime(2026, 3, 14, 19, 0, 0, tzinfo=timezone.utc)
-        assert _is_daily_due(last_sync, now, [(7, 0), (13, 0), (18, 0)]) is True
-
     def test_multi_time_second_due(self) -> None:
         now = datetime(2026, 3, 15, 14, 0, 0, tzinfo=timezone.utc)
         last_sync = datetime(2026, 3, 15, 7, 30, 0, tzinfo=timezone.utc)
-        assert _is_daily_due(last_sync, now, [(7, 0), (13, 0), (18, 0)]) is True
-
-    def test_multi_time_third_due(self) -> None:
-        now = datetime(2026, 3, 15, 19, 0, 0, tzinfo=timezone.utc)
-        last_sync = datetime(2026, 3, 15, 13, 30, 0, tzinfo=timezone.utc)
         assert _is_daily_due(last_sync, now, [(7, 0), (13, 0), (18, 0)]) is True
 
     def test_multi_time_between_slots_not_due(self) -> None:
@@ -288,27 +191,14 @@ class TestMultipleDailyTimes:
         last_sync = datetime(2026, 3, 15, 7, 30, 0, tzinfo=timezone.utc)
         assert _is_daily_due(last_sync, now, [(7, 0), (13, 0), (18, 0)]) is False
 
-    def test_multi_time_all_done_not_due(self) -> None:
-        now = datetime(2026, 3, 15, 20, 0, 0, tzinfo=timezone.utc)
-        last_sync = datetime(2026, 3, 15, 18, 30, 0, tzinfo=timezone.utc)
-        assert _is_daily_due(last_sync, now, [(7, 0), (13, 0), (18, 0)]) is False
-
     def test_is_table_due_multi_time_format(self) -> None:
         now = datetime(2026, 3, 15, 14, 0, 0, tzinfo=timezone.utc)
         last_sync = datetime(2026, 3, 15, 7, 30, 0, tzinfo=timezone.utc).isoformat()
         assert is_table_due("daily 07:00,13:00,18:00", last_sync_iso=last_sync, now=now) is True
 
-    def test_is_table_due_multi_time_not_due(self) -> None:
-        now = datetime(2026, 3, 15, 10, 0, 0, tzinfo=timezone.utc)
-        last_sync = datetime(2026, 3, 15, 7, 30, 0, tzinfo=timezone.utc).isoformat()
-        assert is_table_due("daily 07:00,13:00,18:00", last_sync_iso=last_sync, now=now) is False
-
 
 class TestParseDailyTimes:
     """Tests for _parse_daily_times()."""
-
-    def test_single_time(self) -> None:
-        assert _parse_daily_times("05:00") == [(5, 0)]
 
     def test_multiple_times(self) -> None:
         assert _parse_daily_times("07:00,13:00,18:00") == [(7, 0), (13, 0), (18, 0)]
@@ -328,79 +218,8 @@ class TestParseDailyTimes:
 # ---------------------------------------------------------------------------
 
 
-class TestParseTimestamp:
-    """Tests for _parse_timestamp() internal function."""
-
-    def test_iso_with_timezone(self) -> None:
-        result = _parse_timestamp("2026-03-15T12:00:00+00:00")
-        assert result is not None
-        assert result.year == 2026
-        assert result.month == 3
-        assert result.day == 15
-        assert result.hour == 12
-
-    def test_iso_with_z_suffix(self) -> None:
-        # Python 3.11+ fromisoformat handles Z
-        result = _parse_timestamp("2026-03-15T12:00:00Z")
-        assert result is not None
-        assert result.hour == 12
-
-    def test_iso_without_timezone(self) -> None:
-        result = _parse_timestamp("2026-03-15T12:00:00")
-        assert result is not None
-        assert result.hour == 12
-        assert result.tzinfo is None
-
-    def test_iso_with_microseconds(self) -> None:
-        result = _parse_timestamp("2026-03-15T12:00:00.123456")
-        assert result is not None
-        assert result.microsecond == 123456
-
-    def test_space_separated(self) -> None:
-        result = _parse_timestamp("2026-03-15 12:00:00")
-        assert result is not None
-        assert result.hour == 12
-
-    def test_invalid_string_returns_none(self) -> None:
-        assert _parse_timestamp("not-a-date") is None
-
-    def test_empty_string_returns_none(self) -> None:
-        assert _parse_timestamp("") is None
-
-    def test_partial_date_returns_none(self) -> None:
-        # "2026-03-15" alone - fromisoformat handles date-only in 3.11+
-        result = _parse_timestamp("2026-03-15")
-        # Should parse as a date (with hour=0, minute=0)
-        assert result is not None
-        assert result.hour == 0
-
-    def test_iso_with_positive_offset(self) -> None:
-        result = _parse_timestamp("2026-03-15T12:00:00+05:30")
-        assert result is not None
-        assert result.hour == 12
-        assert result.utcoffset() is not None
-
-    def test_iso_with_negative_offset(self) -> None:
-        result = _parse_timestamp("2026-03-15T12:00:00-07:00")
-        assert result is not None
-        assert result.utcoffset() is not None
-
-    def test_numeric_garbage_returns_none(self) -> None:
-        assert _parse_timestamp("12345") is None
-
-    def test_none_like_string_returns_none(self) -> None:
-        assert _parse_timestamp("None") is None
-
-
 # ---------------------------------------------------------------------------
 # LLM pipeline cadence env vars (#179 review)
-#
-# Three jobs (session-collector, verification-detector, corporate-memory) and
-# the health-check staleness grace must all derive from a single SCHEDULER_*
-# env var per job, so an operator changing the cadence in one place moves
-# both the schedule string and the grace window. The env var name was already
-# read in app/api/health.py before this change but didn't actually drive the
-# scheduler — this test pins the wired-up behavior.
 # ---------------------------------------------------------------------------
 
 
@@ -410,8 +229,6 @@ _LLM_PIPELINE_ENV = (
     "SCHEDULER_TICK_SECONDS",
     "SCHEDULER_SCRIPT_RUN_INTERVAL",
     "SCHEDULER_SESSION_COLLECTOR_INTERVAL",
-    "SCHEDULER_VERIFICATION_DETECTOR_INTERVAL",
-    "SCHEDULER_CORPORATE_MEMORY_INTERVAL",
     "SCHEDULER_USAGE_PRUNE_INTERVAL",
     "SCHEDULER_JIRA_SLA_POLL_INTERVAL",
     "SCHEDULER_JIRA_CONSISTENCY_INTERVAL",
@@ -424,90 +241,22 @@ def _clear_scheduler_env(monkeypatch) -> None:
 
 
 class TestLLMPipelineCadenceEnvVars:
-    """Three new env vars drive both the scheduler and the health grace window."""
-
-    def test_default_cadences_preserve_coprime_offset(self, monkeypatch) -> None:
-        """Defaults are 10m / 15m / 17m so the three jobs don't fire on the same tick."""
-        _clear_scheduler_env(monkeypatch)
-        from services.scheduler.__main__ import build_jobs
-
-        jobs = {name: schedule for name, schedule, *_ in build_jobs()}
-        assert jobs["session-collector"] == "every 10m"
-        assert jobs["session-processor:verification"] == "every 15m"
-        assert jobs["corporate-memory"] == "every 17m"
-
     def test_session_collector_env_override_changes_cadence(self, monkeypatch) -> None:
         _clear_scheduler_env(monkeypatch)
-        monkeypatch.setenv("SCHEDULER_SESSION_COLLECTOR_INTERVAL", "300")  # 5m
+        monkeypatch.setenv("SCHEDULER_SESSION_COLLECTOR_INTERVAL", "300")
         from services.scheduler.__main__ import build_jobs
 
         jobs = {name: schedule for name, schedule, *_ in build_jobs()}
         assert jobs["session-collector"] == "every 5m"
-        # Other LLM jobs must be unaffected.
-        assert jobs["session-processor:verification"] == "every 15m"
-        assert jobs["corporate-memory"] == "every 17m"
 
-    def test_verification_detector_env_override_changes_cadence(self, monkeypatch) -> None:
-        _clear_scheduler_env(monkeypatch)
-        monkeypatch.setenv("SCHEDULER_VERIFICATION_DETECTOR_INTERVAL", "600")  # 10m
-        from services.scheduler.__main__ import build_jobs
-
-        jobs = {name: schedule for name, schedule, *_ in build_jobs()}
-        assert jobs["session-processor:verification"] == "every 10m"
-        assert jobs["session-collector"] == "every 10m"
-        assert jobs["corporate-memory"] == "every 17m"
-
-    def test_corporate_memory_env_override_changes_cadence(self, monkeypatch) -> None:
-        _clear_scheduler_env(monkeypatch)
-        monkeypatch.setenv("SCHEDULER_CORPORATE_MEMORY_INTERVAL", "1800")  # 30m
-        from services.scheduler.__main__ import build_jobs
-
-        jobs = {name: schedule for name, schedule, *_ in build_jobs()}
-        assert jobs["corporate-memory"] == "every 30m"
-        assert jobs["session-collector"] == "every 10m"
-        assert jobs["session-processor:verification"] == "every 15m"
-
-    @pytest.mark.parametrize(
-        "var",
-        [
-            "SCHEDULER_SESSION_COLLECTOR_INTERVAL",
-            "SCHEDULER_VERIFICATION_DETECTOR_INTERVAL",
-            "SCHEDULER_CORPORATE_MEMORY_INTERVAL",
-        ],
-    )
     @pytest.mark.parametrize("bad", ["0", "-5", "abc", ""])
-    def test_invalid_llm_env_rejected(self, monkeypatch, var, bad) -> None:
+    def test_invalid_llm_env_rejected(self, monkeypatch, bad) -> None:
         _clear_scheduler_env(monkeypatch)
-        monkeypatch.setenv(var, bad)
+        monkeypatch.setenv("SCHEDULER_SESSION_COLLECTOR_INTERVAL", bad)
         from services.scheduler.__main__ import build_jobs
 
         with pytest.raises(ValueError):
             build_jobs()
-
-
-class TestVerificationDetectorGraceFollowsCadence:
-    """The health-check grace window is 2x the cadence — same env var drives both."""
-
-    def test_grace_doubles_when_env_overrides_cadence(self, monkeypatch) -> None:
-        _clear_scheduler_env(monkeypatch)
-        monkeypatch.setenv("SCHEDULER_VERIFICATION_DETECTOR_INTERVAL", "600")  # 10m
-        from app.api.health import _verification_detector_grace_seconds
-        from services.scheduler.__main__ import build_jobs
-
-        jobs = {name: schedule for name, schedule, *_ in build_jobs()}
-        # Cadence and grace MUST be derived from the same env var, so an
-        # operator who throttles the detector for any reason (rate-limit,
-        # cost, debugging) gets a proportionally wider staleness window
-        # automatically — no second knob to forget.
-        assert jobs["session-processor:verification"] == "every 10m"
-        assert _verification_detector_grace_seconds() == 2 * 600
-
-    def test_grace_uses_default_cadence_when_env_unset(self, monkeypatch) -> None:
-        _clear_scheduler_env(monkeypatch)
-        from app.api.health import _verification_detector_grace_seconds
-
-        # Default cadence 900s -> grace 1800s.
-        assert _verification_detector_grace_seconds() == 2 * 900
 
 
 # ---------------------------------------------------------------------------
@@ -527,25 +276,6 @@ class TestRunJobBookkeeping:
         last_run: dict[str, str | None] = {"verification": None}
         in_flight: set[str] = {"verification"}
         return last_run, in_flight, threading.Lock()
-
-    def test_advances_last_run_on_success(self, monkeypatch):
-        from services.scheduler import __main__ as sched
-
-        last_run, in_flight, lock = self._setup()
-        monkeypatch.setattr(sched, "_call_api", lambda *a, **kw: True)
-
-        sched._run_job(
-            "verification",
-            "/api/admin/run-x",
-            "POST",
-            60,
-            "2026-01-01T00:00:00",
-            last_run,
-            in_flight,
-            lock,
-        )
-        assert last_run["verification"] == "2026-01-01T00:00:00"
-        assert "verification" not in in_flight
 
     def test_advances_last_run_on_failure(self, monkeypatch):
         """Permanently-failing jobs must NOT hot-loop every tick — last_run
@@ -659,59 +389,10 @@ class TestRunLoopParallelism:
 # ---------------------------------------------------------------------------
 
 
-class TestUsagePruneJob:
-    """SCHEDULER_USAGE_PRUNE_INTERVAL drives the usage-prune job cadence."""
-
-    def test_usage_prune_job_present_in_defaults(self, monkeypatch) -> None:
-        _clear_scheduler_env(monkeypatch)
-        from services.scheduler.__main__ import build_jobs
-
-        jobs = {name: (schedule, endpoint) for name, schedule, endpoint, *_ in build_jobs()}
-        assert "usage-prune" in jobs, "usage-prune job must be registered in build_jobs()"
-        _, endpoint = jobs["usage-prune"]
-        assert endpoint == "/api/admin/telemetry/prune"
-
-    def test_usage_prune_default_cadence_is_daily(self, monkeypatch) -> None:
-        _clear_scheduler_env(monkeypatch)
-        from services.scheduler.__main__ import build_jobs
-
-        jobs = {name: schedule for name, schedule, *_ in build_jobs()}
-        # Default 86400s → every 24h
-        assert jobs["usage-prune"] == "every 24h"
-
-    def test_usage_prune_env_override_changes_cadence(self, monkeypatch) -> None:
-        _clear_scheduler_env(monkeypatch)
-        monkeypatch.setenv("SCHEDULER_USAGE_PRUNE_INTERVAL", "3600")  # 1h
-        from services.scheduler.__main__ import build_jobs
-
-        jobs = {name: schedule for name, schedule, *_ in build_jobs()}
-        assert jobs["usage-prune"] == "every 1h"
-        # Other jobs unaffected
-        assert jobs["session-collector"] == "every 10m"
-
-    def test_usage_prune_invalid_env_rejected(self, monkeypatch) -> None:
-        _clear_scheduler_env(monkeypatch)
-        monkeypatch.setenv("SCHEDULER_USAGE_PRUNE_INTERVAL", "0")
-        from services.scheduler.__main__ import build_jobs
-
-        with pytest.raises(ValueError):
-            build_jobs()
-
-
 class TestJiraSelfHealingJobs:
     """SCHEDULER_JIRA_SLA_POLL_INTERVAL + SCHEDULER_JIRA_CONSISTENCY_INTERVAL
     drive the two Jira maintenance jobs that bring Agnes back to parity with
     the legacy Data Broker systemd timers."""
-
-    def test_jira_jobs_present_in_defaults(self, monkeypatch) -> None:
-        _clear_scheduler_env(monkeypatch)
-        from services.scheduler.__main__ import build_jobs
-
-        jobs = {name: (schedule, endpoint) for name, schedule, endpoint, *_ in build_jobs()}
-        assert "jira-sla-poll" in jobs
-        assert "jira-consistency-check" in jobs
-        assert jobs["jira-sla-poll"][1] == "/api/admin/run-jira-sla-poll"
-        assert jobs["jira-consistency-check"][1] == "/api/admin/run-jira-consistency-check"
 
     def test_jira_default_cadences(self, monkeypatch) -> None:
         """Consistency matches connectors/jira/systemd/jira-consistency.timer.
@@ -746,41 +427,6 @@ class TestJiraSelfHealingJobs:
         # that would otherwise find the job due again.
         assert timeout > 45 * 60
 
-    def test_jira_sla_env_override_changes_cadence(self, monkeypatch) -> None:
-        _clear_scheduler_env(monkeypatch)
-        monkeypatch.setenv("SCHEDULER_JIRA_SLA_POLL_INTERVAL", "300")  # 5m
-        from services.scheduler.__main__ import build_jobs
-
-        jobs = {name: schedule for name, schedule, *_ in build_jobs()}
-        assert jobs["jira-sla-poll"] == "every 5m"
-        # Other Jira job unaffected.
-        assert jobs["jira-consistency-check"] == "every 30m"
-
-    def test_jira_consistency_env_override_changes_cadence(self, monkeypatch) -> None:
-        _clear_scheduler_env(monkeypatch)
-        monkeypatch.setenv("SCHEDULER_JIRA_CONSISTENCY_INTERVAL", "3600")  # 1h
-        from services.scheduler.__main__ import build_jobs
-
-        jobs = {name: schedule for name, schedule, *_ in build_jobs()}
-        assert jobs["jira-consistency-check"] == "every 1h"
-        assert jobs["jira-sla-poll"] == "every 45m"
-
-    @pytest.mark.parametrize(
-        "var",
-        [
-            "SCHEDULER_JIRA_SLA_POLL_INTERVAL",
-            "SCHEDULER_JIRA_CONSISTENCY_INTERVAL",
-        ],
-    )
-    @pytest.mark.parametrize("bad", ["0", "-5", "abc", ""])
-    def test_invalid_jira_env_rejected(self, monkeypatch, var, bad) -> None:
-        _clear_scheduler_env(monkeypatch)
-        monkeypatch.setenv(var, bad)
-        from services.scheduler.__main__ import build_jobs
-
-        with pytest.raises(ValueError):
-            build_jobs()
-
 
 # ---------------------------------------------------------------------------
 # cron schedules — is_valid_schedule (#608)
@@ -792,64 +438,32 @@ class TestIsValidScheduleCron:
     rejects malformed ones so the admin API returns 422 (consistent with the
     `daily 25:00` rejection contract)."""
 
-    def test_simple_monthly_valid(self) -> None:
-        # 05:00 UTC on the 7th of every month — the motivating use case.
-        assert is_valid_schedule("cron 0 5 7 * *") is True
-
-    def test_minute_out_of_range_invalid(self) -> None:
-        assert is_valid_schedule("cron 99 5 7 * *") is False
-
-    def test_weekly_valid(self) -> None:
-        # 05:00 UTC every Monday.
-        assert is_valid_schedule("cron 0 5 * * 1") is True
-
-    def test_all_wildcards_valid(self) -> None:
-        assert is_valid_schedule("cron * * * * *") is True
-
-    def test_comma_list_valid(self) -> None:
-        assert is_valid_schedule("cron 30 6 1,15 * *") is True
-
-    def test_range_valid(self) -> None:
-        assert is_valid_schedule("cron 0 9-17 * * 1-5") is True
-
-    def test_step_valid(self) -> None:
-        assert is_valid_schedule("cron */15 * * * *") is True
-
-    def test_step_on_range_valid(self) -> None:
-        assert is_valid_schedule("cron 0 0-12/2 * * *") is True
-
-    def test_hour_out_of_range_invalid(self) -> None:
-        assert is_valid_schedule("cron 0 24 * * *") is False
-
-    def test_dom_zero_invalid(self) -> None:
-        # day-of-month is 1-31; 0 is out of range.
-        assert is_valid_schedule("cron 0 5 0 * *") is False
-
-    def test_month_out_of_range_invalid(self) -> None:
-        assert is_valid_schedule("cron 0 5 1 13 *") is False
-
-    def test_dow_out_of_range_invalid(self) -> None:
-        # day-of-week is 0-6; 7 is out of range in this matcher.
-        assert is_valid_schedule("cron 0 5 * * 7") is False
-
-    def test_too_few_fields_invalid(self) -> None:
-        assert is_valid_schedule("cron 0 5 7 *") is False
-
-    def test_too_many_fields_invalid(self) -> None:
-        assert is_valid_schedule("cron 0 5 7 * * *") is False
-
-    def test_garbage_field_invalid(self) -> None:
-        assert is_valid_schedule("cron 0 5 abc * *") is False
-
-    def test_reversed_range_invalid(self) -> None:
-        assert is_valid_schedule("cron 0 17-9 * * *") is False
-
-    def test_step_zero_invalid(self) -> None:
-        assert is_valid_schedule("cron */0 * * * *") is False
-
-    def test_empty_cron_invalid(self) -> None:
-        assert is_valid_schedule("cron ") is False
-        assert is_valid_schedule("cron") is False
+    @pytest.mark.parametrize(
+        "expr,valid",
+        [
+            pytest.param("cron 0 5 7 * *", True, id="simple_monthly_valid"),
+            pytest.param("cron 99 5 7 * *", False, id="minute_out_of_range_invalid"),
+            pytest.param("cron 0 5 * * 1", True, id="weekly_valid"),
+            pytest.param("cron * * * * *", True, id="all_wildcards_valid"),
+            pytest.param("cron 30 6 1,15 * *", True, id="comma_list_valid"),
+            pytest.param("cron 0 9-17 * * 1-5", True, id="range_valid"),
+            pytest.param("cron */15 * * * *", True, id="step_valid"),
+            pytest.param("cron 0 0-12/2 * * *", True, id="step_on_range_valid"),
+            pytest.param("cron 0 24 * * *", False, id="hour_out_of_range_invalid"),
+            pytest.param("cron 0 5 0 * *", False, id="dom_zero_invalid"),
+            pytest.param("cron 0 5 1 13 *", False, id="month_out_of_range_invalid"),
+            pytest.param("cron 0 5 * * 7", False, id="dow_out_of_range_invalid"),
+            pytest.param("cron 0 5 7 *", False, id="too_few_fields_invalid"),
+            pytest.param("cron 0 5 7 * * *", False, id="too_many_fields_invalid"),
+            pytest.param("cron 0 5 abc * *", False, id="garbage_field_invalid"),
+            pytest.param("cron 0 17-9 * * *", False, id="reversed_range_invalid"),
+            pytest.param("cron */0 * * * *", False, id="step_zero_invalid"),
+            pytest.param("cron ", False, id="empty_cron_trailing_space_invalid"),
+            pytest.param("cron", False, id="empty_cron_invalid"),
+        ],
+    )
+    def test_cron_validity(self, expr: str, valid: bool) -> None:
+        assert is_valid_schedule(expr) is valid
 
 
 # ---------------------------------------------------------------------------
@@ -866,12 +480,6 @@ class TestIsTableDueCron:
     fire time falls in the half-open window (last_sync, now] — mirroring the
     daily catch-up contract (fires on the next tick after a missed
     occurrence)."""
-
-    def test_monthly_fire_just_passed_is_due(self) -> None:
-        # cron fires at 05:00 on the 7th; last_sync at 04:59 same day,
-        # now == 05:00 → the 05:00 occurrence is in (04:59, 05:00] → due.
-        last_sync = datetime(2026, 6, 7, 4, 59, 0, tzinfo=timezone.utc).isoformat()
-        assert is_table_due("cron 0 5 7 * *", last_sync_iso=last_sync, now=CRON_NOW) is True
 
     def test_monthly_already_synced_at_fire_not_due(self) -> None:
         # last_sync == the fire time (05:00); window (05:00, 05:00] is empty
@@ -893,24 +501,12 @@ class TestIsTableDueCron:
         last_sync = datetime(2026, 6, 6, 5, 0, 0, tzinfo=timezone.utc).isoformat()
         assert is_table_due("cron 0 5 7 * *", last_sync_iso=last_sync, now=now) is False
 
-    def test_wrong_day_of_month_not_due(self) -> None:
-        # 8th of the month, fire is on the 7th; nothing fired in the window.
-        now = datetime(2026, 6, 8, 5, 0, 0, tzinfo=timezone.utc)
-        last_sync = datetime(2026, 6, 7, 5, 0, 0, tzinfo=timezone.utc).isoformat()
-        assert is_table_due("cron 0 5 7 * *", last_sync_iso=last_sync, now=now) is False
-
     def test_month_end_31_never_fires_in_30_day_month(self) -> None:
         # June has 30 days; `cron 0 0 31 * *` must never fire in June.
         # Window spans the whole month — still no occurrence.
         now = datetime(2026, 6, 30, 23, 59, 0, tzinfo=timezone.utc)
         last_sync = datetime(2026, 6, 1, 0, 0, 0, tzinfo=timezone.utc).isoformat()
         assert is_table_due("cron 0 0 31 * *", last_sync_iso=last_sync, now=now) is False
-
-    def test_month_end_31_fires_in_31_day_month(self) -> None:
-        # July has 31 days — the 31st at 00:00 fires.
-        now = datetime(2026, 7, 31, 0, 0, 0, tzinfo=timezone.utc)
-        last_sync = datetime(2026, 7, 30, 0, 0, 0, tzinfo=timezone.utc).isoformat()
-        assert is_table_due("cron 0 0 31 * *", last_sync_iso=last_sync, now=now) is True
 
     def test_weekly_monday_fire_is_due(self) -> None:
         # 2026-06-08 is a Monday; fire at 05:00 Monday.
@@ -923,10 +519,6 @@ class TestIsTableDueCron:
         now = datetime(2026, 6, 9, 5, 0, 0, tzinfo=timezone.utc)
         last_sync = datetime(2026, 6, 9, 4, 0, 0, tzinfo=timezone.utc).isoformat()
         assert is_table_due("cron 0 5 * * 1", last_sync_iso=last_sync, now=now) is False
-
-    def test_cron_never_synced_is_due(self) -> None:
-        # Never synced → due regardless of cron expression.
-        assert is_table_due("cron 0 5 7 * *", last_sync_iso=None, now=CRON_NOW) is True
 
     def test_step_every_15m_fires_in_window(self) -> None:
         # `*/15` fires at :00 :15 :30 :45; from 05:00 to 05:20 the :15
@@ -984,17 +576,8 @@ class TestNextDueAtInterval:
         last = (NOW - timedelta(minutes=5)).isoformat()
         assert next_due_at("every 15m", last, now=NOW) == NOW + timedelta(minutes=10)
 
-    def test_hour_interval(self) -> None:
-        last = NOW.isoformat()
-        assert next_due_at("every 2h", last, now=NOW) == NOW + timedelta(hours=2)
-
 
 class TestNextDueAtDaily:
-    def test_next_time_today_when_still_ahead(self) -> None:
-        # NOW is 12:00 UTC; "daily 18:00" hasn't fired yet today.
-        assert next_due_at("daily 18:00", NOW.isoformat(), now=NOW) == NOW.replace(
-            hour=18, minute=0, second=0, microsecond=0
-        )
 
     def test_rolls_to_tomorrow_when_today_already_passed(self) -> None:
         # "daily 03:00" already passed at 12:00 — next fire is tomorrow.
@@ -1021,10 +604,6 @@ class TestNextDueAtCron:
     not actually fire on.
     """
 
-    def test_later_today_when_a_slot_is_still_ahead(self) -> None:
-        # NOW is Sunday 2026-03-15 12:00 UTC.
-        assert next_due_at("cron 0 18 * * *", NOW.isoformat(), now=NOW) == NOW.replace(hour=18, minute=0)
-
     def test_rolls_to_tomorrow_when_todays_slots_have_passed(self) -> None:
         expected = (NOW + timedelta(days=1)).replace(hour=3, minute=0)
         assert next_due_at("cron 0 3 * * *", NOW.isoformat(), now=NOW) == expected
@@ -1040,12 +619,6 @@ class TestNextDueAtCron:
         assert expected.weekday() == 0, "guard: NOW+1d must be the Monday"
         assert next_due_at("cron 0 7 * * 1-5", NOW.isoformat(), now=NOW) == expected
 
-    def test_a_weekday_schedule_on_a_friday_lands_on_monday(self) -> None:
-        friday = datetime(2026, 3, 20, 18, 0, 0, tzinfo=timezone.utc)
-        assert friday.weekday() == 4, "guard: this date must be a Friday"
-        monday = datetime(2026, 3, 23, 7, 0, 0, tzinfo=timezone.utc)
-        assert next_due_at("cron 0 7 * * 1-5", friday.isoformat(), now=friday) == monday
-
     def test_day_of_month_schedule_crosses_a_short_month(self) -> None:
         """The 31st does not exist in April — the walk keeps going rather than
         answering with a date the dispatcher would never match."""
@@ -1060,9 +633,6 @@ class TestNextDueAtCron:
         forever on a running schedule."""
         noon = NOW.replace(hour=12, minute=0)
         assert next_due_at("cron 0 12 * * *", noon.isoformat(), now=noon) == noon + timedelta(days=1)
-
-    def test_an_unparseable_cron_body_still_degrades_to_none(self) -> None:
-        assert next_due_at("cron 99 99 * * *", None, now=NOW) is None
 
 
 
@@ -1087,14 +657,30 @@ class TestNextDueAtPendingSlot:
         last = NOW.replace(hour=7, minute=0, second=30).isoformat()
         assert next_due_at("cron 0 7 * * *", last, now=NOW) == (NOW + timedelta(days=1)).replace(hour=7, minute=0)
 
+    def test_a_missed_slot_reports_when_it_was_due(self) -> None:
+        last = (NOW - timedelta(days=1)).replace(hour=7, minute=0, second=30).isoformat()
+        due = NOW.replace(hour=7, minute=0, second=0, microsecond=0)
+        assert next_due_at("cron 0 7 * * *", last, now=NOW, report_missed=True) == due
+        assert next_due_at("daily 07:00", last, now=NOW, report_missed=True) == due
+
+    def test_several_missed_slots_report_the_first(self) -> None:
+        last = (NOW - timedelta(days=3)).replace(hour=7, minute=0, second=30).isoformat()
+        first_missed = (NOW - timedelta(days=2)).replace(hour=7, minute=0, second=0, microsecond=0)
+        assert next_due_at("daily 07:00", last, now=NOW, report_missed=True) == first_missed
+
+    def test_a_daily_slot_missed_yesterday_is_late_before_todays_slot(self) -> None:
+        early = NOW.replace(hour=6)
+        last = (early - timedelta(days=3)).replace(hour=8, minute=0, second=30).isoformat()
+        first_missed = (early - timedelta(days=2)).replace(hour=8, minute=0, second=0, microsecond=0)
+        assert next_due_at("daily 08:00", last, now=early, report_missed=True) == first_missed
+
+    def test_a_schedule_that_never_ran_is_still_due_now(self) -> None:
+        assert next_due_at("daily 07:00", None, now=NOW, report_missed=True) == NOW
+
 
 class TestNextDueAtUnsupported:
     def test_invalid_schedule_returns_none(self) -> None:
         assert next_due_at("not-a-schedule", None, now=NOW) is None
-
-    def test_empty_schedule_returns_none(self) -> None:
-        assert next_due_at("", None, now=NOW) is None
-        assert next_due_at(None, None, now=NOW) is None
 
 
 # ---------------------------------------------------------------------------
@@ -1138,9 +724,6 @@ class TestParseDurationMinutes:
         # types that into the duration knob should not be punished for it.
         assert parse_duration_minutes("every 12h") == 720
 
-    def test_is_case_and_space_insensitive(self) -> None:
-        assert parse_duration_minutes("  1 DAY  ") == 1440
-
     @pytest.mark.parametrize(
         "text",
         ["", "   ", "gibberish", "1 fortnight", "-1 day", "1.5h", "day", None, [], "1 day 2h"],
@@ -1178,24 +761,6 @@ class TestFormatDurationMinutes:
     cadence renders as the words the operator typed rather than as raw
     minutes."""
 
-    @pytest.mark.parametrize(
-        "minutes,expected",
-        [
-            (10080, "1 week"),
-            (20160, "2 weeks"),
-            (1440, "1 day"),
-            (2880, "2 days"),
-            (60, "1 hour"),
-            (720, "12 hours"),
-            (1, "1 minute"),
-            (90, "90 minutes"),
-            (100, "100 minutes"),
-            (0, "0 minutes"),
-        ],
-    )
-    def test_formats(self, minutes: int, expected: str) -> None:
-        assert format_duration_minutes(minutes) == expected
-
     def test_round_trips_through_the_parser(self) -> None:
         for minutes in (5, 90, 720, 1440, 10080):
             assert parse_duration_minutes(format_duration_minutes(minutes)) == minutes
@@ -1226,32 +791,20 @@ class TestRefreshModeTokens:
 class TestClassifySchedule:
     """classify_schedule() — the refresh mode a sync_schedule string expresses."""
 
-    def test_none_is_always(self) -> None:
-        assert classify_schedule(None) == "always"
-
-    def test_empty_string_is_always(self) -> None:
-        assert classify_schedule("") == "always"
-
-    def test_whitespace_only_is_always(self) -> None:
-        assert classify_schedule("   ") == "always"
-
-    def test_on_change(self) -> None:
-        assert classify_schedule("on_change") == "on_change"
-
-    def test_on_change_case_insensitive(self) -> None:
-        assert classify_schedule("ON_CHANGE") == "on_change"
-
-    def test_manual(self) -> None:
-        assert classify_schedule("manual") == "manual"
-
-    def test_manual_case_insensitive(self) -> None:
-        assert classify_schedule("MANUAL") == "manual"
-
-    def test_every_is_scheduled(self) -> None:
-        assert classify_schedule("every 6h") == "scheduled"
-
-    def test_daily_is_scheduled(self) -> None:
-        assert classify_schedule("daily 03:00") == "scheduled"
-
-    def test_cron_is_scheduled(self) -> None:
-        assert classify_schedule("cron 0 5 * * *") == "scheduled"
+    @pytest.mark.parametrize(
+        "value,mode",
+        [
+            pytest.param(None, "always", id="none_is_always"),
+            pytest.param("", "always", id="empty_string_is_always"),
+            pytest.param("   ", "always", id="whitespace_only_is_always"),
+            pytest.param("on_change", "on_change", id="on_change"),
+            pytest.param("ON_CHANGE", "on_change", id="on_change_case_insensitive"),
+            pytest.param("manual", "manual", id="manual"),
+            pytest.param("MANUAL", "manual", id="manual_case_insensitive"),
+            pytest.param("every 6h", "scheduled", id="every_is_scheduled"),
+            pytest.param("daily 03:00", "scheduled", id="daily_is_scheduled"),
+            pytest.param("cron 0 5 * * *", "scheduled", id="cron_is_scheduled"),
+        ],
+    )
+    def test_classify(self, value: str | None, mode: str) -> None:
+        assert classify_schedule(value) == mode

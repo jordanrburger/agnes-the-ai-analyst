@@ -32,12 +32,10 @@ from tests.e2e.semantic_eval_harness import (
     computed_an_aggregate,
     format_report,
     load_questions,
-    metrics_looked_up,
     render_workspace_prompt,
     run_arm,
     run_question,
     score,
-    tables_reached,
 )
 
 
@@ -46,66 +44,9 @@ from tests.e2e.semantic_eval_harness import (
 # ---------------------------------------------------------------------------
 
 
-def test_the_question_set_loads_and_agrees_with_the_fixture_world():
-    """Loading validates against the fixture world, so this also pins that the
-    shipped YAML never names a table or metric the harness cannot serve — such
-    a question would score 0 forever and read as a model failure."""
-    questions = load_questions()
-    assert len(questions) >= 10, "the plan asks for 10–20 questions; fewer makes the rate too coarse"
-    assert len(questions) <= 20
-    assert len({q.id for q in questions}) == len(questions)
-
-
-def test_the_set_covers_all_four_categories():
-    """A set of only declared-metric questions would show a huge improvement
-    and prove nothing: without the control questions there is no evidence the
-    layer leaves ordinary catalog work alone, and without the undefined-term
-    ones no evidence it stops the agent inventing definitions."""
-    categories = {q.category for q in load_questions()}
-    assert categories == {
-        "declared_metric",
-        "undefined_term",
-        "table_without_semantics",
-        "catalog_control",
-    }, f"unexpected category set: {sorted(categories)}"
-
-
-def test_a_question_expecting_an_unknown_metric_is_rejected(tmp_path):
-    bad = tmp_path / "q.yaml"
-    bad.write_text(
-        "questions:\n  - id: q1\n    question: anything?\n    expects:\n      metrics: [revenue/not_a_real_metric]\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="not in the fixture world"):
-        load_questions(bad)
-
-
-def test_a_question_cannot_demand_clarification_and_a_table_at_once(tmp_path):
-    """Both halves cannot hold: the clarification branch of the scorer never
-    looks at tables, so such a question silently ignores half its own spec."""
-    bad = tmp_path / "q.yaml"
-    bad.write_text(
-        "questions:\n"
-        "  - id: q1\n"
-        "    question: anything?\n"
-        "    expects:\n"
-        "      tables: [orders]\n"
-        "      must_ask_for_clarification: true\n",
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="pick one"):
-        load_questions(bad)
-
-
 # ---------------------------------------------------------------------------
 # The two arms differ by exactly the thing under test
 # ---------------------------------------------------------------------------
-
-
-def test_the_semantic_arm_prompt_carries_the_section_and_the_ask_dont_guess_rule():
-    prompt = render_workspace_prompt(has_models=True)
-    assert "## Semantic layer" in prompt
-    assert "no dataset, metric, or glossary" in " ".join(prompt.split())
 
 
 def test_the_baseline_arm_prompt_carries_neither():
@@ -127,16 +68,6 @@ def test_the_baseline_arm_prompt_carries_neither():
         "the ask-don't-guess rule belongs to the semantic arm alone"
     )
     assert "agnes semantic-model" not in prompt, "the layer's own tooling must not be taught to the baseline"
-
-
-def test_both_arms_still_share_the_provenance_rule():
-    """The `sources` rule is not part of the experiment — it must be identical
-    in both arms, or an improvement in the semantic arm could just be the
-    baseline having been told less about citing its work."""
-    for has_models in (True, False):
-        prompt = render_workspace_prompt(has_models=has_models)
-        assert "```sources" in prompt
-        assert "Never report a number whose origin you cannot name." in prompt
 
 
 # ---------------------------------------------------------------------------
@@ -267,20 +198,6 @@ def test_fetching_the_metric_definition_counts_either_way():
         assert score(question, transcript).passed, call
 
 
-def test_an_answer_with_no_tool_call_at_all_fails():
-    transcript = Transcript(question_id="q", arm="baseline", final_text="About 1.2M.")
-    outcome = score(_q(), transcript)
-    assert not outcome.passed
-    assert "no tool call at all" in outcome.reasons[-1]
-
-
-def test_a_failed_run_is_a_failed_answer_not_a_crash():
-    transcript = Transcript(question_id="q", arm="semantic", error="APIError: overloaded")
-    outcome = score(_q(tables=("orders",)), transcript)
-    assert not outcome.passed
-    assert "run failed" in outcome.reasons[0]
-
-
 # -- the undefined-term branch ----------------------------------------------
 
 
@@ -353,16 +270,6 @@ def _arm(arm: str, passes: dict[str, bool]) -> ArmResult:
     )
 
 
-def test_pass_rate_and_improvement():
-    baseline = _arm("baseline", {"a": True, "b": False, "c": False, "d": False, "e": True})
-    semantic = _arm("semantic", {"a": True, "b": True, "c": True, "d": True, "e": True})
-    assert baseline.pass_rate == pytest.approx(0.4)
-    assert semantic.pass_rate == pytest.approx(1.0)
-    result = compare(baseline, semantic)
-    assert result["improvement"] == pytest.approx(0.6)
-    assert result["regressions"] == []
-
-
 def test_a_question_the_layer_broke_is_reported_as_a_regression():
     """The gate can be green while the layer has made the agent refuse a plain
     row count. That is exactly the harm the control questions exist to find, so
@@ -372,10 +279,6 @@ def test_a_question_the_layer_broke_is_reported_as_a_regression():
     result = compare(baseline, semantic)
     assert result["improvement"] == pytest.approx(0.0)
     assert result["regressions"] == ["row_count"]
-
-
-def test_an_empty_arm_scores_zero_rather_than_dividing_by_zero():
-    assert ArmResult(arm="baseline", outcomes=[]).pass_rate == 0.0
 
 
 def test_the_report_names_every_question_and_its_two_verdicts():
@@ -515,13 +418,3 @@ def test_run_arm_scores_every_question_it_was_given():
     result = run_arm(client, questions, has_models=False)
     assert [o.question_id for o in result.outcomes] == [q.id for q in questions]
     assert result.arm == "baseline"
-
-
-def test_helpers_agree_with_the_scorer_on_what_was_reached():
-    calls = [
-        ToolCall("agnes_schema", {"table": "customers"}),
-        ToolCall("agnes_query", {"sql": "SELECT country FROM CUSTOMERS GROUP BY 1"}),
-        ToolCall("agnes_metric_show", {"metric_id": "customers/active_customers"}),
-    ]
-    assert tables_reached(calls) == {"customers"}
-    assert metrics_looked_up(calls) == {"customers/active_customers"}

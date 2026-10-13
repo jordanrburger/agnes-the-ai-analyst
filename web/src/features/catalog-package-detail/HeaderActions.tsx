@@ -1,35 +1,52 @@
 import { Button } from '@keboola/design'
+import { SparklesIcon } from '@keboola/design/icons'
+import { chatHref, type PageHeaderProps } from '../../patterns'
 import type { DataPackageDetail } from './types'
 
 export interface HeaderActionsProps {
   pkg: DataPackageDetail
   canChat: boolean
+  brand: string
+  isAdmin: boolean
   pending: boolean
   onSubscribe: () => void
   onUnsubscribe: () => void
 }
 
-export function HeaderActions({
+export type HeaderSlots = Pick<PageHeaderProps, 'primaryAction' | 'secondaryAction' | 'menu'>
+
+export function headerActions({
   pkg,
   canChat,
+  brand,
+  isAdmin,
   pending,
   onSubscribe,
   onUnsubscribe,
-}: HeaderActionsProps) {
+}: HeaderActionsProps): HeaderSlots {
   const ask = `Tell me about the ${pkg.name} data package — what can I analyze with it?`
-  return (
-    <>
-      {pkg.effective_requirement !== 'required' &&
-        (pkg.materialized ? (
-          <Button type="button" variant="outline" disabled={pending} onClick={onUnsubscribe}>
-            Remove local copy
-          </Button>
-        ) : !pkg.deliverable ? null : (
-          <Button type="button" variant="primary" disabled={pending} onClick={onSubscribe}>
-            Download locally
-          </Button>
-        ))}
-      {canChat && <a href={`/chat?q=${encodeURIComponent(ask)}`}>Ask Agnes</a>}
-    </>
-  )
+  const optional = pkg.effective_requirement !== 'required'
+  return {
+    secondaryAction:
+      canChat && pkg.tables.length > 0 ? (
+        <Button asChild variant="secondary">
+          <a className="page-header__action-button" href={chatHref(ask)}>
+            <SparklesIcon className="tw:size-4" aria-hidden="true" />
+            Ask {brand}
+          </a>
+        </Button>
+      ) : undefined,
+    primaryAction: !optional ? undefined : pkg.materialized ? (
+      <Button type="button" variant="secondary" disabled={pending} onClick={onUnsubscribe}>
+        Remove local copy
+      </Button>
+    ) : pkg.deliverable ? (
+      <Button type="button" variant="primary" disabled={pending} onClick={onSubscribe}>
+        Download locally
+      </Button>
+    ) : undefined,
+    menu: isAdmin
+      ? [{ label: 'Manage in Admin', href: `/admin/data-packages/${encodeURIComponent(pkg.id)}` }]
+      : undefined,
+  }
 }

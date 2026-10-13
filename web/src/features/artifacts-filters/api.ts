@@ -1,19 +1,30 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
-import { artifactsPreviewApi } from '../artifacts-preview/api'
-import type { FacetQuery, ListQuery, PreviewState } from '../artifacts-preview/types'
+import type { components } from '../../api/schema'
+import { ApiError, unwrap } from '../../api/errors'
+import type {
+  ArtifactListPage,
+  ArtifactPatch,
+  ArtifactWatchData,
+  FacetQuery,
+  Facets,
+  ListQuery,
+} from './types'
 
-export const FILTERS_PREVIEW_KEY = 'artifacts-filters'
 export const NEW_ARTIFACT_PATH = '/artifacts?new=1'
+export const NEW_REPORT_PROMPT =
+  'Build a decision report from the Agnes report starter. A decision report brings together a decision, the numbers supporting it, and the next action. First discover the catalog entries I can read and suggest decisions from them, naming the metric behind each suggestion, then ask me which decision to report on. Read the starter with artifact_starter_get, publish it with artifact_create (starter "report"), replace every "not configured" number with a query on approved data, switch the report to viewer data (each reader sees the numbers their own access allows; use shared data only if I name a service account covering the audience) and give me the link.'
+export const NEW_REPORT_PATH = `/chat?q=${encodeURIComponent(NEW_REPORT_PROMPT)}`
 export const WATCHES_PATH = '/me/artifact-watches'
+
+const CONTENT_SYSTEMS_PAGE = 200
 
 export const KEYS = {
   all: ['artifacts-filters'] as const,
   list: (query: ListQuery) => ['artifacts-filters', 'list', query] as const,
   facets: (query: FacetQuery) => ['artifacts-filters', 'facets', query] as const,
-  state: ['artifacts-filters', 'state'] as const,
   designSystems: ['artifacts-filters', 'design-systems'] as const,
   contentSystems: ['artifacts-filters', 'content-systems'] as const,
+  contentSystem: (ref: string) => ['artifacts-filters', 'content-system', ref] as const,
   versions: (id: string) => ['artifacts-filters', 'versions', id] as const,
   one: (id: string) => ['artifacts-filters', 'one', id] as const,
   shares: (id: string) => ['artifacts-filters', 'shares', id] as const,
@@ -23,7 +34,13 @@ export const KEYS = {
   designSystemExamples: ['artifacts-filters', 'design-system-examples'] as const,
 }
 
-const keyPath = { params: { path: { key: FILTERS_PREVIEW_KEY } } }
+export function isNoDefaultChannel(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 409 &&
+    error.message.includes('no_default_channel')
+  )
+}
 
 export type ShareLevel = 'read' | 'contribute' | 'manage'
 
@@ -58,17 +75,45 @@ const sharePath = (id: string) => ({
 })
 
 export function artifactsFiltersApi(api: ApiClient) {
-  const base = artifactsPreviewApi(api)
   return {
-    list: base.list,
-    facets: base.facets,
-    watch: base.watch,
-    unwatch: base.unwatch,
-    patch: base.patch,
-    trash: base.trash,
-    restore: base.restore,
-    one: base.one,
-    setTags: base.setTags,
+    list: (query: ListQuery): Promise<ArtifactListPage> =>
+      unwrap(api.GET('/api/artifacts', { params: { query } })),
+    facets: (query: FacetQuery): Promise<Facets> =>
+      unwrap(api.GET('/api/artifacts/facets', { params: { query } })),
+    one: async (id: string): Promise<ArtifactListPage['data'][number] | null> => {
+      const page = await unwrap(
+        api.GET('/api/artifacts', {
+          params: { query: { id, include_trashed: true, limit: 1 } },
+        }),
+      )
+      return page.data[0] ?? null
+    },
+    setTags: (id: string, body: { add?: string[]; remove?: string[] }) =>
+      unwrap(api.PUT('/api/artifacts/{artifact_id}/tags', { ...artifactPath(id), body })),
+    patch: (id: string, body: ArtifactPatch) =>
+      unwrap(api.PATCH('/api/artifacts/{artifact_id}', { ...artifactPath(id), body })),
+    trash: async (id: string): Promise<void> => {
+      await unwrap(api.DELETE('/api/artifacts/{artifact_id}', artifactPath(id)))
+    },
+    restore: (id: string) =>
+      unwrap(api.POST('/api/artifacts/{artifact_id}/restore', artifactPath(id))),
+    watch: (id: string): Promise<ArtifactWatchData> =>
+      unwrap(
+        api.POST('/api/artifacts/{artifact_id}/watches', {
+          ...artifactPath(id),
+          body: { events: ['version', 'comment'] },
+        }),
+      ),
+    unwatch: async (id: string): Promise<void> => {
+      const mine = await unwrap(api.GET('/api/artifacts/{artifact_id}/watches', artifactPath(id)))
+      for (const watch of mine.data) {
+        await unwrap(
+          api.DELETE('/api/artifacts/{artifact_id}/watches/{watch_id}', {
+            params: { path: { artifact_id: id, watch_id: watch.id } } as never,
+          }),
+        )
+      }
+    },
     rename: (id: string, title: string) =>
       unwrap(
         api.PATCH('/api/artifacts/{artifact_id}', {
@@ -132,17 +177,35 @@ export function artifactsFiltersApi(api: ApiClient) {
       ),
     clearPassword: (id: string) =>
       unwrap(api.DELETE('/api/artifacts/{artifact_id}/password', artifactPath(id))),
-    previewState: (): Promise<PreviewState> => unwrap(api.GET('/api/ui-previews/{key}', keyPath)),
-    recordVisit: (): Promise<PreviewState> =>
-      unwrap(api.POST('/api/ui-previews/{key}/visit', keyPath)),
-    sendFeedback: (body: { vote: -1 | 1; comment?: string | null }) =>
-      unwrap(api.PUT('/api/ui-previews/{key}/feedback', { ...keyPath, body })),
     designSystems: () => unwrap(api.GET('/api/design-systems')),
-    contentSystems: () => unwrap(api.GET('/api/content-systems')),
+    contentSystems: async () => {
+      const byRef = new Map<string, components['schemas']['ContentSystemSummary']>()
+      for (let offset = 0; ; offset += CONTENT_SYSTEMS_PAGE) {
+        const page = await unwrap(
+          api.GET('/api/content-systems', {
+            params: { query: { limit: CONTENT_SYSTEMS_PAGE, offset } },
+          }),
+        )
+        const before = byRef.size
+        for (const row of page.content_systems) byRef.set(row.ref, row)
+        if (page.content_systems.length < CONTENT_SYSTEMS_PAGE || byRef.size === before) break
+      }
+      return { content_systems: [...byRef.values()] }
+    },
+    contentSystem: (ref: string) =>
+      unwrap(
+        api.GET('/api/content-systems/{ref}', {
+          params: { path: { ref } },
+          pathSerializer: (pathname) =>
+            pathname.replace('{ref}', ref.split('/').map(encodeURIComponent).join('/')),
+        }),
+      ),
     createDesignSystem: (body: { slug: string; name: string; description?: string | null }) =>
       unwrap(api.POST('/api/design-systems', { body })),
     designSystemExamples: () => unwrap(api.GET('/api/admin/design-systems/examples')),
     importDesignSystemExamples: () => unwrap(api.POST('/api/admin/design-systems/import-examples')),
+    importContentSystemExamples: () =>
+      unwrap(api.POST('/api/admin/content-systems/import-examples')),
   }
 }
 

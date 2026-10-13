@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import { toastShown } from '../../test-toasts'
 
 // Rendered at its real route so the recomposed page — hooks plus one
 // <IndexPage> — is exercised exactly as production mounts it (see
@@ -113,13 +114,13 @@ describe('MCPSourcesPage', () => {
     expect(screen.getByText('my-mcp-server --flag')).toBeInTheDocument()
     expect(screen.getByText('https://mcp.example.com')).toBeInTheDocument()
     expect(screen.getByText('3')).toHaveClass('tool-count')
-    expect(within(rowOf('Local tools')).getByText('Connected')).toBeInTheDocument()
+    expect(within(rowOf('Local tools')).getByText('Ready')).toBeInTheDocument()
     expect(within(rowOf('Remote API')).getByText('Disabled')).toBeInTheDocument()
     expect(screen.getByText('vault')).toHaveClass('secret-pill')
   })
 
   it.each([
-    ['an enabled source with tools', {}, 'Connected'],
+    ['an enabled source with tools', {}, 'Ready'],
     [
       'an enabled source with no tools and no auth',
       { tool_count: 0, enabled_tool_count: 0 },
@@ -143,7 +144,7 @@ describe('MCPSourcesPage', () => {
     [
       'a bearer source whose token comes from the environment',
       { auth_method: 'bearer', has_vault_secret: false, has_credential: true },
-      'Connected',
+      'Ready',
     ],
     [
       'an OAuth source nobody has connected',
@@ -153,13 +154,55 @@ describe('MCPSourcesPage', () => {
     [
       'a source the URL policy would refuse',
       { url_policy_verdict: { verdict: 'would_refuse', reasons: ['private address'] } },
-      'Error',
+      'URL refused',
     ],
     ['a disabled source', { enabled: false }, 'Disabled'],
   ])('derives the status label for %s', async (_name, patch, label) => {
     mount({ 'GET /api/admin/mcp-sources': () => json([{ ...STDIO_SOURCE, ...patch }]) })
     await screen.findByText('Local tools')
     expect(within(rowOf('Local tools')).getByText(label)).toBeInTheDocument()
+  })
+
+  it('renders the last check and creator columns', async () => {
+    mount({
+      'GET /api/admin/mcp-sources': () =>
+        json([
+          {
+            ...STDIO_SOURCE,
+            last_check: {
+              available: true,
+              checked_at: new Date(Date.now() - 2 * 3600 * 1000 - 60 * 1000).toISOString(),
+              outcome: 'unreachable',
+              ok_at: null,
+              error: {
+                at: null,
+                phase: 'connect',
+                class: 'gaierror',
+                http_status: null,
+                message: null,
+              },
+            },
+            created_by: {
+              kind: 'user',
+              id: 'u1',
+              display: 'ada@example.com',
+              label: null,
+              funded_by: null,
+            },
+          },
+          { ...HTTP_SOURCE, last_check: { available: false }, created_by: null },
+        ]),
+    })
+    await screen.findByText('Local tools')
+    expect(screen.getByText('Last check')).toBeInTheDocument()
+    expect(screen.getByText('Created by')).toBeInTheDocument()
+    const local = within(rowOf('Local tools'))
+    expect(local.getByText('Failed · 2 h ago — could not connect (gaierror)')).toBeInTheDocument()
+    expect(local.getByText('ada@example.com')).toBeInTheDocument()
+    expect(local.queryByText('Connected')).toBeNull()
+    const remote = within(rowOf('Remote API'))
+    expect(remote.getByText('Unavailable')).toBeInTheDocument()
+    expect(remote.getByText('unknown')).toBeInTheDocument()
   })
 
   it('flags a source that shares its endpoint and says so above the table', async () => {
@@ -371,7 +414,7 @@ describe('MCPSourcesPage', () => {
   it('shows the legacy failure text and toast when the list request fails', async () => {
     mount({ 'GET /api/admin/mcp-sources': () => json({ detail: 'boom' }, 500) })
     await screen.findByText('Failed to load: boom')
-    expect(await screen.findByText('Failed to load sources: boom')).toHaveClass('toast', 'error')
+    await toastShown('Failed to load sources: boom', 'error')
   })
 
   it('links Name and Detail to the source detail page', async () => {
