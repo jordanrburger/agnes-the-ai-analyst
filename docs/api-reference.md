@@ -4742,6 +4742,16 @@ Removals apply even when the change itself is stale: a tracker never gives a
 deleted id back, so there is no ordering to protect. What a removal does to
 the thread is described under `/api/issues` above.
 
+A comment `body` may hold up to 65,536 characters, and a longer one refuses
+the batch with `400 invalid_payload`. That is deliberately wider than the
+8,000 a person can type into the reply box here: a support agent's reply in
+the tracker can run longer, and since the sender re-sends the whole thread
+on every push, one refused comment would block its ticket, and every ticket
+batched with it, for good. The cap only bounds a misconfigured sender; the
+5 MiB request cap is the real ceiling. A sender holds its bodies to the same
+number, and cuts on a character boundary: a body holding half of a split
+character is refused the same way.
+
 Responses: `200` with `{ok, applied, stale, unknown, conflicts,
 comments_added, attachments_added, attachments_removed}`; `401 unauthorized`; `400 invalid_payload` /
 `unsupported_version`; `409 apply_conflict` when a concurrent push won a
