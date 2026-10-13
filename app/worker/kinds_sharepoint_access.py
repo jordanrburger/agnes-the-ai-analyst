@@ -177,6 +177,9 @@ def run_sp_acl_refresh(payload: dict) -> dict:
             str(payload["drive_id"]),
             all_sets=bool(payload.get("all")),
             phase=str(payload.get("phase") or "both"),
+            stage=payload.get("stage"),
+            after=payload.get("after"),
+            priority=int(payload.get("priority") or 0),
         )
     )
 

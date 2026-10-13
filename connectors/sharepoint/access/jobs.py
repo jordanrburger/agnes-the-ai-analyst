@@ -61,7 +61,7 @@ def enqueue_acl_refresh(
     priority: int = 0,
 ) -> dict[str, Any] | None:
     key = drive_key(ACL_REFRESH_KIND, connection_id, drive_id) + (":rest" if phase == "rest" else "")
-    payload = {**_drive_payload(connection_id, drive_id), "all": all_sets, "phase": phase}
+    payload = {**_drive_payload(connection_id, drive_id), "all": all_sets, "phase": phase, "priority": priority}
     if retry_at is not None:
         return _enqueue(ACL_REFRESH_KIND, payload, f"{key}:retry", retry_at, priority)
     job = _enqueue(ACL_REFRESH_KIND, payload, key, priority=priority)
@@ -71,6 +71,21 @@ def enqueue_acl_refresh(
         key = f"{key}:again"
         job = _enqueue(ACL_REFRESH_KIND, payload, key, priority=priority)
     return job
+
+
+def enqueue_refresh_continuation(
+    connection_id: str, drive_id: str, *, phase: str, stage: str, after: str | None, priority: int
+) -> dict[str, Any] | None:
+    payload = {
+        **_drive_payload(connection_id, drive_id),
+        "all": phase != "due",
+        "phase": phase,
+        "stage": stage,
+        "after": after,
+        "priority": priority,
+    }
+    key = f"{drive_key(ACL_REFRESH_KIND, connection_id, drive_id)}:cont:{phase}:{stage}:{after or ''}"
+    return _enqueue(ACL_REFRESH_KIND, payload, key, priority=priority)
 
 
 def enqueue_reconcile(connection_id: str, drive_id: str) -> dict[str, Any] | None:

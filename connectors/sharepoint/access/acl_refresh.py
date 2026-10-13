@@ -36,7 +36,7 @@ MAX_ANCESTOR_LOOKUPS = 2000
 INLINE_ANCESTOR_LOOKUPS = 50
 INLINE_PATH_READS = 120
 PATH_PRIORITY = 10
-PATH_CHUNK = 500
+RUN_BUDGET_S = 50.0
 
 
 def _rate() -> int:
@@ -97,6 +97,9 @@ async def run_acl_refresh(
     all_sets: bool = False,
     phase: str = "both",
     inline_limit: int | None = None,
+    stage: str | None = None,
+    after: str | None = None,
+    priority: int = 0,
 ) -> dict[str, Any]:
     from src.repositories import sharepoint_acl_repo, sharepoint_drive_sync_repo
 
@@ -126,8 +129,10 @@ async def run_acl_refresh(
     if not due:
         return stats
     started = time.monotonic()
+    stage = stage or ("path" if all_sets and phase != "rest" else "rest")
     root = next((str(s["root_item_id"]) for s in due if s["parent_acl_set_id"] is None), "")
     known_roots = set(repo.acl_roots(connection_id, drive_id))
+    by_root = {str(t["root_item_id"]): t for t in due}
     settings = resolve_sharepoint_settings(load_connection(connection_id))
     changed: list[ChangedSet] = []
     entries: list[tuple[str, str, str]] = []
@@ -142,51 +147,93 @@ async def run_acl_refresh(
             entries.extend(site_group_entries)
             return reads
 
-        rest = due
+        scan: _AncestorScan | None = None
+        path_items: list[str] = []
+        rest_items = sorted(by_root)
         if all_sets:
             lookups = INLINE_ANCESTOR_LOOKUPS if inline_limit is not None else MAX_ANCESTOR_LOOKUPS
             scan = await _bound_ancestors(http, repo, connection_id, drive_id, lookups)
             root = root or scan.drive_root or ""
             path = scan.folders | (scan.items & known_roots)
-            first = [t for t in due if str(t["root_item_id"]) in path]
-            rest = [] if phase == "path" else [t for t in due if str(t["root_item_id"]) not in path]
+            path_known = [r for r in by_root if r in path]
             extra = sorted(scan.folders - known_roots)
             stats["ancestor_folders"] = len(scan.folders)
             stats["parent_lookups"] = scan.lookups
-            stats["path_sets"] = len(first) + len(extra)
+            stats["path_sets"] = len(path_known) + len(extra)
             if inline_limit is not None:
                 stats["inline"] = not scan.incomplete and stats["path_sets"] <= inline_limit
                 if not stats["inline"]:
                     return stats
-            if phase == "rest":
-                first, extra = [], []
             walk_seconds = _last_walk_listing_seconds(repo, connection_id, drive_id)
             if walk_seconds and len(extra) * PERMISSIONS_UNITS * 60 / _rate() > walk_seconds:
                 stats["ancestors_left_to_walk"] = len(extra)
                 extra = []
-            by_root = {str(t["root_item_id"]): t for t in first}
-            targets = list(by_root) + extra
-            unread_ancestor = scan.incomplete
-            for start in range(0, len(targets), PATH_CHUNK):
-                chunk = targets[start : start + PATH_CHUNK]
+                _ensure_walk(connection_id, drive_id)
+            path_items = sorted(path_known + extra)
+            rest_items = [] if phase == "path" else sorted(r for r in by_root if r not in path)
+        stages = [("path", path_items), ("rest", rest_items)]
+        unread_ancestor = scan is not None and scan.incomplete
+        size = _chunk_size()
+        progressed = False
+        for name, items in stages[0 if stage == "path" else 1 :]:
+            pending = [r for r in items if after is None or r > after] if name == stage else items
+            last: str | None = after if name == stage else None
+            for start in range(0, len(pending), size):
+                if inline_limit is None and progressed and time.monotonic() - started > RUN_BUDGET_S:
+                    stats["continued"] = _continue(connection_id, drive_id, phase, name, last, priority)
+                    _finish(connection_id, drive_id, site.site_id, changed, entries, stats)
+                    return stats
+                chunk = pending[start : start + size]
                 reads = await read(chunk)
-                known_chunk = [by_root[r] for r in chunk if r in by_root]
-                changed += _apply_reads(connection_id, drive_id, known_chunk, reads, stats)
-                ancestors = [r for r in chunk if r not in by_root and r in reads]
-                new_reads = {r: reads[r] for r in ancestors if not reads[r].failed}
-                stats["new_roots"] += _add_new_roots(connection_id, drive_id, scan, new_reads)
-                unread_ancestor = unread_ancestor or any(reads[r].failed for r in ancestors)
-            if unread_ancestor:
-                stats["ancestor_retry"] = schedule_ancestor_retry(connection_id, drive_id)
-            stats["path_seconds"] = round(time.monotonic() - started, 1)
-        if rest:
-            reads = await read([str(t["root_item_id"]) for t in rest])
-            changed += _apply_reads(connection_id, drive_id, rest, reads, stats)
-    stats["changed"] = len(changed)
-    log_exclusions(connection_id, site.site_id, drive_id, tuple(changed))
-    if entries:
-        log_hidden_membership_entries(connection_id, site.site_id, drive_id, entries)
+                changed += _apply_reads(
+                    connection_id, drive_id, [by_root[r] for r in chunk if r in by_root], reads, stats
+                )
+                if scan is not None:
+                    ancestors = [r for r in chunk if r not in by_root and r in reads]
+                    new_reads = {r: reads[r] for r in ancestors if not reads[r].failed}
+                    stats["new_roots"] += _add_new_roots(connection_id, drive_id, scan, new_reads)
+                    unread_ancestor = unread_ancestor or any(reads[r].failed for r in ancestors)
+                last = chunk[-1]
+                progressed = True
+            if name == "path":
+                stats["path_seconds"] = round(time.monotonic() - started, 1)
+        if unread_ancestor:
+            stats["ancestor_retry"] = schedule_ancestor_retry(connection_id, drive_id)
+    _finish(connection_id, drive_id, site.site_id, changed, entries, stats)
     return stats
+
+
+def _chunk_size() -> int:
+    return max(10, _rate() // PERMISSIONS_UNITS // 4)
+
+
+def _continue(
+    connection_id: str, drive_id: str, phase: str, stage: str, after: str | None, priority: int
+) -> dict[str, Any]:
+    from connectors.sharepoint.access.jobs import enqueue_refresh_continuation
+
+    enqueue_refresh_continuation(connection_id, drive_id, phase=phase, stage=stage, after=after, priority=priority)
+    return {"stage": stage, "after": after}
+
+
+def _ensure_walk(connection_id: str, drive_id: str) -> None:
+    from connectors.sharepoint.access.jobs import enqueue_walk
+
+    enqueue_walk(connection_id, drive_id)
+
+
+def _finish(
+    connection_id: str,
+    drive_id: str,
+    site_id: str,
+    changed: list[ChangedSet],
+    entries: list[tuple[str, str, str]],
+    stats: dict[str, Any],
+) -> None:
+    stats["changed"] = len(changed)
+    log_exclusions(connection_id, site_id, drive_id, tuple(changed))
+    if entries:
+        log_hidden_membership_entries(connection_id, site_id, drive_id, entries)
 
 
 def _apply_reads(

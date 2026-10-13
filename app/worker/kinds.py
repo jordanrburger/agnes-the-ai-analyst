@@ -2748,7 +2748,7 @@ def register_all_kinds() -> None:
         JobKind(
             name="sp-acl-refresh",
             handler=_run_sp_acl_refresh,
-            lane=EXTRACTION_LANE,
+            lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
             retry_in_seconds=None,
         )

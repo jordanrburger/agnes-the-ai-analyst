@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -313,6 +314,43 @@ def test_the_path_phase_runs_inline_when_small_and_as_a_priority_job_otherwise(r
             )
         ).all()
     assert [tuple(r) for r in queued] == [("rest", 0), ("both", 10)]
+
+
+def test_a_refresh_over_its_time_budget_continues_in_a_new_run(refreshed, pg_env, monkeypatch):  # noqa: F811
+    from tests.db_pg.test_sharepoint_walk_pg import _perm
+
+    refreshed.permissions["folder-a"] = [_perm("p-only", {"user": {"id": "only-oid"}})]
+    monkeypatch.setattr(acl_refresh, "_chunk_size", lambda: 1)
+    monkeypatch.setattr(acl_refresh, "RUN_BUDGET_S", -1.0)
+
+    first = asyncio.run(acl_refresh.run_acl_refresh("conn1", DRIVE, all_sets=True, priority=10))
+    assert first["permission_reads"] == 1 and first["continued"]["stage"] == "path"
+
+    runs = 1
+    while True:
+        with pg_env.connect() as conn:
+            job = conn.execute(
+                sa.text(
+                    "SELECT id, payload_json, priority FROM jobs WHERE kind = 'sp-acl-refresh' "
+                    "AND status = 'queued' AND idempotency_key LIKE '%:cont:%' ORDER BY created_at DESC LIMIT 1"
+                )
+            ).one_or_none()
+        if job is None:
+            break
+        assert job.priority == 10
+        payload = json.loads(job.payload_json)
+        with pg_env.begin() as conn:
+            conn.execute(sa.text("UPDATE jobs SET status = 'done' WHERE id = :i"), {"i": job.id})
+        asyncio.run(
+            acl_refresh.run_acl_refresh(
+                "conn1", DRIVE, all_sets=True, stage=payload["stage"], after=payload["after"], priority=10
+            )
+        )
+        runs += 1
+        assert runs < 20
+
+    assert runs > 3
+    assert _bound_root(pg_env, "f_plain") == ("folder-a", "verified")
 
 
 def test_a_binding_moved_after_the_refresh_read_is_not_overwritten(refreshed, pg_env, monkeypatch):  # noqa: F811
