@@ -1478,6 +1478,13 @@ a typed `501 requires_postgres_backend`.
 
 ### `/api/admin/dashboard` — Admin dashboard signals (admin)
 
+- /api/admin/dashboard/overview
+
+  The setup chain (ordered steps with facts, health and the next action) and
+  the "Needs you" approval queues of the `/admin` dashboard, both cheap repo
+  counts resolved on every call. `setup` is null only when the whole chain
+  failed to build. Admin-only.
+
 - /api/admin/dashboard/signals
 
   The "Needs fixing" zone of the `/admin` dashboard — failed syncs, broken
