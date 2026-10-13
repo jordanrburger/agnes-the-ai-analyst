@@ -74,17 +74,25 @@ def enqueue_acl_refresh(
 
 
 def enqueue_refresh_continuation(
-    connection_id: str, drive_id: str, *, phase: str, stage: str, after: str | None, priority: int
+    connection_id: str,
+    drive_id: str,
+    *,
+    all_sets: bool,
+    phase: str,
+    stage: str,
+    after: str | None,
+    priority: int,
 ) -> dict[str, Any] | None:
     payload = {
         **_drive_payload(connection_id, drive_id),
-        "all": phase != "due",
+        "all": all_sets,
         "phase": phase,
         "stage": stage,
         "after": after,
         "priority": priority,
     }
-    key = f"{drive_key(ACL_REFRESH_KIND, connection_id, drive_id)}:cont:{phase}:{stage}:{after or ''}"
+    scope = phase if all_sets else "due"
+    key = f"{drive_key(ACL_REFRESH_KIND, connection_id, drive_id)}:cont:{scope}:{stage}:{after or ''}"
     return _enqueue(ACL_REFRESH_KIND, payload, key, priority=priority)
 
 

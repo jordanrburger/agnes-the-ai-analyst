@@ -180,7 +180,9 @@ async def run_acl_refresh(
             last: str | None = after if name == stage else None
             for start in range(0, len(pending), size):
                 if inline_limit is None and progressed and time.monotonic() - started > RUN_BUDGET_S:
-                    stats["continued"] = _continue(connection_id, drive_id, phase, name, last, priority)
+                    if unread_ancestor:
+                        stats["ancestor_retry"] = schedule_ancestor_retry(connection_id, drive_id)
+                    stats["continued"] = _continue(connection_id, drive_id, all_sets, phase, name, last, priority)
                     _finish(connection_id, drive_id, site.site_id, changed, entries, stats)
                     return stats
                 chunk = pending[start : start + size]
@@ -208,11 +210,21 @@ def _chunk_size() -> int:
 
 
 def _continue(
-    connection_id: str, drive_id: str, phase: str, stage: str, after: str | None, priority: int
+    connection_id: str,
+    drive_id: str,
+    all_sets: bool,
+    phase: str,
+    stage: str,
+    after: str | None,
+    priority: int,
 ) -> dict[str, Any]:
     from connectors.sharepoint.access.jobs import enqueue_refresh_continuation
 
-    enqueue_refresh_continuation(connection_id, drive_id, phase=phase, stage=stage, after=after, priority=priority)
+    job = enqueue_refresh_continuation(
+        connection_id, drive_id, all_sets=all_sets, phase=phase, stage=stage, after=after, priority=priority
+    )
+    if job is None:
+        raise RuntimeError(f"sharepoint permission refresh of drive {drive_id} could not queue its continuation")
     return {"stage": stage, "after": after}
 
 

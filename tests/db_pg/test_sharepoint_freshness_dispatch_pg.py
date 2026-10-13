@@ -353,6 +353,22 @@ def test_a_refresh_over_its_time_budget_continues_in_a_new_run(refreshed, pg_env
     assert _bound_root(pg_env, "f_plain") == ("folder-a", "verified")
 
 
+def test_a_due_refresh_continues_as_a_due_refresh(refreshed, pg_env, monkeypatch):  # noqa: F811
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE sp_acl_sets SET fetched_at = now() - interval '1 day'"))
+    monkeypatch.setattr(acl_refresh, "_chunk_size", lambda: 1)
+    monkeypatch.setattr(acl_refresh, "RUN_BUDGET_S", -1.0)
+
+    stats = asyncio.run(acl_refresh.run_acl_refresh("conn1", DRIVE))
+
+    assert stats["continued"]["stage"] == "rest" and stats["ancestor_folders"] == 0
+    with pg_env.connect() as conn:
+        payload = conn.execute(
+            sa.text("SELECT payload_json FROM jobs WHERE kind = 'sp-acl-refresh' AND status = 'queued'")
+        ).scalar_one()
+    assert json.loads(payload)["all"] is False
+
+
 def test_a_binding_moved_after_the_refresh_read_is_not_overwritten(refreshed, pg_env, monkeypatch):  # noqa: F811
     from tests.db_pg.test_sharepoint_walk_pg import _perm
 
