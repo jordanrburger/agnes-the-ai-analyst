@@ -18,6 +18,7 @@ import { ConversationPanel } from '../../features/admin-session-analysis/detail'
 import type { CategoryOrdering } from '../../features/admin-session-analysis/overview'
 import { PromptDialog } from '../../features/admin-session-analysis/prompt'
 import {
+  listKey,
   resolve,
   validateSearch,
   type SaSearch,
@@ -44,11 +45,11 @@ function SessionAnalysisRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => sessionAnalysisApi(api), [api])
   const queryClient = useQueryClient()
-  const [openRow, setOpenRow] = useState<FacetRow | null>(null)
+  const currentList = listKey(search)
+  const [opened, setOpened] = useState<{ list: string; row: FacetRow } | null>(null)
+  const openRow = opened && opened.list === currentList ? opened.row : null
   const [openTopic, setOpenTopic] = useState<Topic | null>(null)
   const [prompt, setPrompt] = useState(false)
-  const [categoryTerm, setCategoryTerm] = useState('')
-  const [ordering, setOrdering] = useState<CategoryOrdering>('total')
 
   const summary = useQuery({
     queryKey: ['admin-session-analysis', 'summary', resolved.days, resolved.corpus],
@@ -96,7 +97,10 @@ function SessionAnalysisRoute() {
     onError: (error) => toast.error(`Could not start: ${errorDetail(error)}`),
   })
 
-  const onOpen = useCallback((row: FacetRow) => setOpenRow(row), [])
+  const onOpen = useCallback(
+    (row: FacetRow) => setOpened({ list: currentList, row }),
+    [currentList],
+  )
   const ctx: PageContext = {
     client,
     search,
@@ -114,10 +118,11 @@ function SessionAnalysisRoute() {
     onOpen,
     openTopic: openTopic?.topic_id ?? null,
     onOpenTopic: setOpenTopic,
-    categoryTerm,
-    setCategoryTerm,
-    ordering,
-    setOrdering,
+    categoryTerm: search.q ?? '',
+    setCategoryTerm: (term: string) => setSearch({ q: term || undefined }),
+    ordering: search.order ?? 'total',
+    setOrdering: (next: CategoryOrdering) =>
+      setSearch({ order: next === 'total' ? undefined : next }),
   }
 
   return (
@@ -134,8 +139,8 @@ function SessionAnalysisRoute() {
       <ConversationPanel
         client={client}
         row={openRow}
-        onClose={() => setOpenRow(null)}
-        onRefreshed={setOpenRow}
+        onClose={() => setOpened(null)}
+        onRefreshed={onOpen}
       />
       <TopicPanel client={client} topic={openTopic} onClose={() => setOpenTopic(null)} />
       <PromptDialog client={client} open={prompt} onClose={() => setPrompt(false)} />

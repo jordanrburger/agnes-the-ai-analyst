@@ -214,19 +214,30 @@ interface CountRow {
   total: number
 }
 
-function countColumns(label: string, totalOfAll: number): Column<CountRow>[] {
-  return [
+function countColumns(label: string, totalOfAll: number, share: boolean): Column<CountRow>[] {
+  const columns: Column<CountRow>[] = [
     { id: 'name', header: label, cell: (row) => row.name },
     { id: 'total', header: 'Count', cell: (row) => fmtN(row.total) },
     { id: 'share', header: 'Share', cell: (row) => `${pct(row.total, totalOfAll)}%` },
   ]
+  return share ? columns : columns.filter((column) => column.id !== 'share')
 }
 
-function CountTable({ label, rows, empty }: { label: string; rows: CountRow[]; empty: string }) {
+function CountTable({
+  label,
+  rows,
+  empty,
+  share = true,
+}: {
+  label: string
+  rows: CountRow[]
+  empty: string
+  share?: boolean
+}) {
   const total = rows.reduce((sum, row) => sum + row.total, 0)
   return (
     <IndexBody<CountRow>
-      columns={countColumns(label, total)}
+      columns={countColumns(label, total, share)}
       rows={rows}
       rowKey={(row) => row.name}
       state={rows.length === 0 ? 'empty' : 'ready'}
@@ -293,6 +304,7 @@ export function ToolsTable({
   return (
     <CountTable
       label="Tool"
+      share={false}
       empty="No tool calls recorded."
       rows={query.data.map((row: ToolUsageRow) => ({ name: row.tool ?? '—', total: row.calls }))}
     />

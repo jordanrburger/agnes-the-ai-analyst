@@ -321,14 +321,17 @@ export function ConversationsBody({
   const { query, offset, setOffset } = conversations
   const rows = query.data?.rows
   const opened = useRef<string | null>(null)
+  const settled = !query.isPlaceholderData
   useEffect(() => {
     const first = rows?.[0]
-    if (!search.thread || !first) return
+    if (!settled || !search.thread || !first) return
+    if (first.thread_id !== search.thread) return
+    if (search.source && first.source !== search.source) return
     const key = `${search.source ?? ''}/${search.thread}`
     if (opened.current === key) return
     opened.current = key
     onOpen(first)
-  }, [rows, search.thread, search.source, onOpen])
+  }, [rows, settled, search.thread, search.source, onOpen])
   const narrowed = Object.keys(filters.selection).length > 0
   return (
     <>

@@ -1,4 +1,5 @@
 import type { FacetSelection } from '../../patterns'
+import { CATEGORY_ORDERINGS, type CategoryOrdering } from './overview'
 import { CORPORA, type Corpus, type FacetFlag, type FacetQuery, WINDOWS } from './api'
 
 export const VIEWS = ['overview', 'conversations', 'audit'] as const
@@ -27,6 +28,8 @@ export interface SaSearch {
   check?: FacetFlag
   thread?: string
   source?: 'chat' | 'analyst'
+  order?: Exclude<CategoryOrdering, 'total'>
+  q?: string
 }
 
 function text(raw: unknown): string | undefined {
@@ -57,6 +60,11 @@ export function validateSearch(raw: Record<string, unknown>): SaSearch {
     check: oneOf(raw.check, FLAGS),
     thread,
     source: thread ? oneOf(raw.source, ['chat', 'analyst'] as const) : undefined,
+    order: oneOf(
+      raw.order,
+      CATEGORY_ORDERINGS.map((choice) => choice.value).filter((value) => value !== 'total'),
+    ) as SaSearch['order'],
+    q: text(raw.q),
   }
   if (thread && !search.view) search.view = 'conversations'
   return Object.fromEntries(
@@ -108,6 +116,10 @@ export function filterKey(search: SaSearch): string {
     search.thread,
     search.source,
   ])
+}
+
+export function listKey(search: SaSearch): string {
+  return JSON.stringify([search.view, filterKey(search), search.check])
 }
 
 export function hrefFor(search: SaSearch): string {

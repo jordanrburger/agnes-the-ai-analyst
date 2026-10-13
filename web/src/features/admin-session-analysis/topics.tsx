@@ -171,7 +171,15 @@ const MEMBER_COLUMNS: Column<TopicConversation & { medoid: boolean }>[] = [
   { id: 'distance', header: 'Distance', cell: (row) => fmtDistance(row.distance) },
 ]
 
-function TopicMembers({ client, topicId }: { client: SessionAnalysisApi; topicId: number }) {
+function TopicMembers({
+  client,
+  topicId,
+  size,
+}: {
+  client: SessionAnalysisApi
+  topicId: number
+  size: number
+}) {
   const query = useQuery({
     queryKey: ['admin-session-analysis', 'topic', topicId],
     queryFn: () => client.topic(topicId),
@@ -188,6 +196,11 @@ function TopicMembers({ client, topicId }: { client: SessionAnalysisApi; topicId
       state={rows.length === 0 ? 'empty' : 'ready'}
       tableClassName="ds-table"
       messages={{ loading: 'Loading this topic…', empty: 'No conversations in this topic yet.' }}
+      footer={
+        size > rows.length && rows.length > 0
+          ? `Showing the ${fmtN(rows.length)} conversations nearest the topic's centre, of ${fmtN(size)}.`
+          : null
+      }
     />
   )
 }
@@ -211,7 +224,7 @@ export function TopicPanel({
     >
       {topic && (
         <div className="tw:py-4">
-          <TopicMembers client={client} topicId={topic.topic_id} />
+          <TopicMembers client={client} topicId={topic.topic_id} size={topic.size} />
         </div>
       )}
     </SidePanel>
