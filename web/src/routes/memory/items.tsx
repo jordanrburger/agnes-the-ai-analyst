@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
-import { ToastStack, useToasts } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { IndexPage, ViewTabs, type FacetSelection } from '../../patterns'
 import { receivedMemoryApi, type ReceivedItem } from '../../features/received-memory/api'
 import {
@@ -42,7 +42,6 @@ function ReceivedItemsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => receivedMemoryApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
   const view: ReceivedView = search.view === 'dismissed' ? 'dismissed' : 'used'
@@ -178,7 +177,6 @@ function ReceivedItemsRoute() {
         onSubmit={(item, note) => report.mutate({ item, note })}
         onDismiss={() => setReporting(null)}
       />
-      <ToastStack toasts={toasts} />
     </IndexPage>
   )
 }

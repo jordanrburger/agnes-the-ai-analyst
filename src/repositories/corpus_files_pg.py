@@ -283,6 +283,32 @@ class CorpusFilesPgRepository:
             ).all()
         return {r[0]: int(r[1]) for r in rows}
 
+    def list_for_corpora(
+        self, corpus_ids: list[str], *, scope: ReadScope | None = None
+    ) -> dict[str, list[dict[str, Any]]]:
+        ids = [str(c) for c in dict.fromkeys(corpus_ids) if c]
+        out: dict[str, list[dict[str, Any]]] = {c: [] for c in ids}
+        if not ids:
+            return out
+        source_sql, params = self._source(scope)
+        params["ids"] = ids
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT * FROM {source_sql} WHERE corpus_id = ANY(:ids) "
+                        f"ORDER BY corpus_id, {self._ORDER_SQL['oldest']}"
+                    ),
+                    params,
+                )
+                .mappings()
+                .all()
+            )
+        for r in rows:
+            row = self._decode_row(dict(r))
+            out[str(row["corpus_id"])].append(row)
+        return out
+
     def search_across_corpora(self, q: str, *, limit: int = 50, scope: ReadScope | None = None) -> list[dict[str, Any]]:
         """Mirrors the DuckDB sibling — see its docstring."""
         q_norm = (q or "").strip()

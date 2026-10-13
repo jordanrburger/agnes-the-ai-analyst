@@ -51561,13 +51561,38 @@ export interface components {
             breaking: boolean;
             /** Detail */
             detail: string;
+            /**
+             * Detail Html
+             * @description `detail` rendered to HTML by the server's sanitizer; empty when there is none.
+             */
+            detail_html: string;
             /** Headline */
             headline: string;
+            /**
+             * Headline Html
+             * @description `headline` rendered to HTML by the server's sanitizer.
+             */
+            headline_html: string;
         };
         /** WhatsNewResponse */
         WhatsNewResponse: {
+            /**
+             * Page
+             * @description The page returned; set only when the request asks for a `page`.
+             */
+            page?: number | null;
+            /**
+             * Running Build
+             * @description The build stamp of the running version, empty when it carries none.
+             */
+            running_build: string;
             /** Running Version */
             running_version: string;
+            /**
+             * Total Pages
+             * @description How many pages the changelog has; set only when the request asks for a `page`.
+             */
+            total_pages?: number | null;
             /** Versions */
             versions: components["schemas"]["WhatsNewVersionModel"][];
         };
@@ -51575,6 +51600,8 @@ export interface components {
         WhatsNewSectionModel: {
             /** Entries */
             entries: components["schemas"]["WhatsNewEntryModel"][];
+            /** Is Removed */
+            is_removed: boolean;
             /** Name */
             name: string;
         };
@@ -106434,6 +106461,8 @@ export interface operations {
                 limit?: number | null;
                 /** @description Only versions strictly newer than this one (e.g. the version you upgraded from). */
                 since?: string | null;
+                /** @description One page of the changelog, as the `/whats-new` page shows it. Cannot be combined with `limit` or `since`; past the last page, the last page is returned. */
+                page?: number | null;
             };
             header?: {
                 authorization?: string | null;

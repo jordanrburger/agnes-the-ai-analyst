@@ -43,6 +43,7 @@ _CORPUS_CHUNKS_UNSCOPED = _Methods(
         "count_for_corpus",
     )
 )
+_CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora",))
 _CORPUS_CHUNKS_COLLECTION_ONLY = _Methods(
     (
         "count_for_corpora",
@@ -115,6 +116,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             *_pairs(
                 "src/repositories/corpus_files.py",
                 *_CORPUS_FILES_UNSCOPED.format("CorpusFilesRepository"),
+                *_CORPUS_FILES_COLLECTION_ONLY.format("CorpusFilesRepository"),
             ),
             *_pairs(
                 "src/repositories/corpus_chunks_pg.py",

@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import type { adminAgentsApi } from '../admin-agents/api'
 import { useShareDecisions } from '../admin-agents/decisions'
 import type { ShareDecision } from '../admin-agents/types'
@@ -24,7 +24,6 @@ export function useRequestReview({
   advance = true,
 }: RequestReviewOptions) {
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const [openId, setOpenId] = useState<string | null>(null)
   const open = openId ? (requests.find((r) => r.request.request_id === openId) ?? null) : null
   const history = useAgentSharingHistory(client, open?.row.id ?? null)

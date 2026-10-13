@@ -55,7 +55,6 @@ function WalletMandateRoute() {
       failed={<StateView state="failed" message="Failed to load this mandate." />}
       notFound={<StateView state="not_found" message={MANDATE_NOT_FOUND} />}
     >
-      {shell.toasts}
       {controls.dialogs}
     </DetailPage>
   )

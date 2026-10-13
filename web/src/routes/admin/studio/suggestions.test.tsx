@@ -26,26 +26,10 @@ function json(body: unknown, status = 200) {
   })
 }
 
-// The page reports through the shared legacy toast (`window.appToast`, from
-// app.js), which the SPA shell loads but the test DOM does not — the stub
-// renders the message and records its kind so the assertions stay textual.
-const toasts: { msg: string; kind?: string }[] = []
-
 beforeEach(() => {
   handlers.clear()
   calls.length = 0
-  toasts.length = 0
   window.localStorage.clear()
-  // testing-library's cleanup unmounts the render root, not what the stub
-  // appended to <body>, so a previous test's toast would match twice.
-  document.querySelectorAll('[data-test-toast]').forEach((el) => el.remove())
-  vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-    toasts.push(opts)
-    const el = document.createElement('div')
-    el.dataset.testToast = ''
-    el.textContent = opts.msg
-    document.body.appendChild(el)
-  })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
