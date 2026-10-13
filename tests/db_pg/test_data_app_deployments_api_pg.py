@@ -174,6 +174,30 @@ class TestRecording:
         assert rows[0]["finished_at"] is not None
         assert rows[0]["sha"]
 
+    def test_the_readiness_poll_never_finalizes_while_a_new_deploy_is_in_flight(self, env):
+        import app.api.data_apps as data_apps_api
+
+        _write_data_apps_config(env["data_dir"], deploy_wait_seconds=0)
+        env["runner"].status = lambda slug: {"container": "running", "ready": False}
+        _commit(env["slug"], env["data_dir"], "one")
+        assert _deploy(env).status_code == 202
+
+        acquired, holder = data_apps_api.try_acquire_op_lease(env["slug"])
+        assert acquired
+        try:
+            env["runner"].status = lambda slug: {"container": "running", "ready": True}
+            r = env["client"].get(f"/api/data-apps/{env['slug']}/readiness", headers=_auth(env["owner_token"]))
+            assert r.json()["ready"] is True
+            rows = _list(env).json()["deployments"]
+            assert rows[0]["state"] == "deploying"
+        finally:
+            data_apps_api.release_op_lease(env["slug"], holder)
+
+        r = env["client"].get(f"/api/data-apps/{env['slug']}/readiness", headers=_auth(env["owner_token"]))
+        assert r.json() == {"state": "running", "ready": True}
+        rows = _list(env).json()["deployments"]
+        assert rows[0]["state"] == "succeeded"
+
     def test_a_second_deploy_supersedes_the_first_and_lists_newest_first(self, env):
         first, second = _two_deploys(env)
         rows = _list(env).json()["deployments"]

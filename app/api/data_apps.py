@@ -621,10 +621,22 @@ def _finish_deployment(
         logger.warning("could not record deployment result for data app %s: %s", row.get("slug"), exc)
 
 
+def _op_lease_held(slug: str) -> bool:
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+
+    try:
+        return coordination().lease_owner(_op_lease_name(slug)) is not None
+    except CoordinationUnavailable:
+        return False
+
+
 def _finish_pending_deployment(row: dict) -> None:
     from src.repositories import data_app_deployments_repo
 
     try:
+        if _op_lease_held(row["slug"]):
+            return
         latest = data_app_deployments_repo().latest(row["id"])
         if latest is not None and latest["state"] == "deploying":
             _finish_deployment(latest["id"], row, state="succeeded", sha=row.get("deployed_sha") or latest["sha"])
