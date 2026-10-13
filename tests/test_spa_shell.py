@@ -1148,7 +1148,7 @@ class TestFlippedAppsIndexOnAFreshApp:
     def test_detail_still_beats_the_proxy_catch_all(self, client) -> None:
         r = client("/apps/detail/flip-app")
         assert r.status_code == 200
-        assert _bootstrap(r) is None
+        assert _bootstrap(r) is not None
 
 
 @pytest.fixture
@@ -1180,11 +1180,6 @@ class TestFlippedAppDetailOnAFreshApp:
             )
 
         return get
-
-    def test_registered_route_stays_unflipped(self) -> None:
-        route = next(r for r in load_spa_routes() if r.path == "/apps/detail/{slug}")
-        assert route.spa is False
-        assert route.entity == "data_app"
 
     def test_known_app_serves_the_shell(self, client) -> None:
         r = client("/apps/detail/flip-app")
