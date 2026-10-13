@@ -176,6 +176,17 @@
    *  server's by-name comparison with the head's bundle. When that
    *  comparison could not be made the card says so and asks for a look —
    *  it never guesses "unchanged". Null when there is nothing to say. */
+  function actionsNote(preview) {
+    var list = preview && preview.actions;
+    if (!Array.isArray(list)) { return null; }
+    if (!list.length) { return "Removes all report actions."; }
+    return "Declares " + formatCount(list.length, "report action", "report actions") + ": " + list.map(function (a) {
+      var inputs = a.inputs && typeof a.inputs === "object" ? Object.keys(a.inputs).map(function (k) { return k + "=" + a.inputs[k]; }).join(", ") : "";
+      return String(a.label || a.id) + " (agent " + String(a.agent_id) + (inputs ? "; inputs " + inputs : "") + "): " +
+        String(a.task) + (a.task_truncated ? " [truncated]" : "");
+    }).join("; ");
+  }
+
   function liveDataNote(preview) {
     var ld = preview && preview.live_data;
     if (!ld || typeof ld !== "object") { return null; }
@@ -520,6 +531,7 @@
       change: changeSummary(preview),
       baseNote: baseNote(preview),
       liveDataNote: liveDataNote(preview),
+      actionsNote: actionsNote(preview),
       queries: queryList(preview),
       queriesOmittedNote: queriesOmittedNote(preview),
       designSystemNote: designSystemNote(preview),
@@ -722,6 +734,7 @@
     if (d.contentSystemNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.contentSystemNote)); }
     if (d.writingStyleNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.writingStyleNote)); }
     if (d.liveDataNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.liveDataNote)); }
+    if (d.actionsNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.actionsNote)); }
     if (d.queries.length) { root.appendChild(renderQueries(doc, prefix, d)); }
     // Arguments the card has no rendering of its own for — one plain line
     // each (text nodes), so a newer server's argument is never silent.

@@ -640,6 +640,7 @@ class ArtifactsService:
         keywords: Any,
         content: Any,
         queries: Any = None,
+        actions: Any = None,
         remote_allowed: bool = False,
         require_head: bool = False,
         base_version: int | None = None,
@@ -680,6 +681,7 @@ class ArtifactsService:
             "summary": normalize_summary(summary),
             "keywords": normalize_keywords(keywords),
             "queries": cls._validate_queries(queries, remote_allowed=remote_allowed),
+            "actions": cls._normalize_actions(actions),
             # The document as the write stores it: the built page (its
             # title cleaned by the builder), the retained source, its name.
             "built": cls._build(content, title),
@@ -723,6 +725,7 @@ class ArtifactsService:
         content_system: tuple[str | None, str | None] = (None, None),
         writing_style: tuple[str | None, str | None] = (None, None),
         queries: Manifest | None = None,
+        actions: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
         rename_to: str | None = None,
@@ -859,6 +862,12 @@ class ArtifactsService:
                     queries_key=queries_key,
                     queries_hash=queries.hash,
                     metrics=[*queries.metric_usage(), *queries.certified_usage()],
+                )
+            if actions:
+                from src.artifacts.actions import actions_hash
+
+                self.repo.set_version_actions(
+                    conn, artifact_id, number, actions=actions, actions_hash=actions_hash(actions)
                 )
             if state == "live":
                 head = self.repo.recompute_head(conn, artifact_id)
@@ -1025,6 +1034,7 @@ class ArtifactsService:
         password: str | None,
         design_system_ref: str | None,
         queries: list[dict] | None = None,
+        actions: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | str | None = None,
         content_system_ref: Any = None,
@@ -1056,6 +1066,7 @@ class ArtifactsService:
         # Validated BEFORE the artifact row exists: a bundle whose queries
         # do not validate must not leave a titled, empty artifact behind.
         manifest = self._validate_queries(queries, remote_allowed=False)
+        sealed_actions = self._sealed_actions(self._normalize_actions(actions), manifest, actor)
 
         artifact_id = ids.new_id()
         cover_key = self._upload_cover(artifact_id, normalized_cover) if normalized_cover is not None else None
@@ -1076,6 +1087,7 @@ class ArtifactsService:
                 writing_style=writing_style,
                 password=password,
                 manifest=manifest,
+                actions=sealed_actions,
                 summary=summary,
                 keywords=keywords,
                 preassign_id=cover_key is not None,
@@ -1113,6 +1125,7 @@ class ArtifactsService:
         writing_style: Any,
         password: Any,
         manifest: Any,
+        actions: Any,
         summary: Any,
         keywords: Any,
         preassign_id: bool = False,
@@ -1157,6 +1170,7 @@ class ArtifactsService:
             writing_style=writing_style,
             state="live",
             queries=manifest,
+            actions=actions,
             summary=summary,
             keywords=keywords,
         )
@@ -1173,6 +1187,7 @@ class ArtifactsService:
         title: str | None,
         design_system_ref: Any,
         queries: list[dict] | None = None,
+        actions: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | str | None = None,
         require_head: bool = False,
@@ -1207,6 +1222,7 @@ class ArtifactsService:
             keywords=keywords,
             content=content,
             queries=queries,
+            actions=actions,
             remote_allowed=bool(artifact.get("remote_allowed")),
             require_head=require_head,
             base_version=base_version,
@@ -1234,6 +1250,10 @@ class ArtifactsService:
             manifest = self._inherited_queries(base)
         if artifact.get("data_mode") == "shared" and artifact.get("data_identity_user_id"):
             self._require_identity_reads(artifact["data_identity_user_id"], manifest)
+        if checked["actions"] is None:
+            sealed_actions = self._inherited_actions(base, manifest)
+        else:
+            sealed_actions = self._sealed_actions(checked["actions"], manifest, actor)
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the
         # version but left the old name was a silent no-op. A title derived
@@ -1250,6 +1270,7 @@ class ArtifactsService:
             writing_style=writing_style,
             state="live",
             queries=manifest,
+            actions=sealed_actions,
             summary=checked["summary"],
             keywords=checked["keywords"],
             rename_to=title.strip() if title is not None else None,
@@ -1991,6 +2012,17 @@ class ArtifactsService:
         return manifest
 
     @staticmethod
+    def _inherited_actions(base: dict, manifest: Manifest | None) -> list[dict] | None:
+        stored = base.get("actions")
+        if not stored:
+            return None
+        from src.artifacts import actions as report_actions
+
+        inherited = report_actions.normalize_actions(stored)
+        report_actions.check_against_manifest(inherited, manifest.names if manifest else [])
+        return inherited
+
+    @staticmethod
     def _validate_queries(queries: Any, *, remote_allowed: bool) -> Manifest | None:
         """Validate a bundle's ``queries.json``, or ``None`` when it has none.
 
@@ -2013,6 +2045,27 @@ class ArtifactsService:
             metric_pinner=pin_entry,
             certified_pinner=pin_certified,
         )
+
+    @staticmethod
+    def _normalize_actions(actions: Any) -> list[dict] | None:
+        if actions is None:
+            return None
+        from src.artifacts import actions as report_actions
+
+        normalized = report_actions.normalize_actions(actions)
+        if normalized:
+            report_actions.require_enabled()
+        return normalized
+
+    def _sealed_actions(
+        self, actions: list[dict] | None, manifest: Manifest | None, actor: Any
+    ) -> list[dict] | None:
+        if not actions:
+            return None
+        from src.artifacts import actions as report_actions
+
+        report_actions.check_against_manifest(actions, manifest.names if manifest else [])
+        return report_actions.seal(actions, self._user_id(actor, required=False))
 
     def set_visibility(self, *, actor: Any, artifact_id: str, visibility: str) -> dict:
         """Switch between an instance-only and a public link."""

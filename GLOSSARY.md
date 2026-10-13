@@ -261,6 +261,10 @@ _Avoid_: PAT (one host's name for one kind of it), secret, API key
 A self-contained HTML or Markdown document published at a stable link, with versions, sharing levels and comments. The documents, images and data files people upload or an agent generates are **Files** in the Library, not Artifacts.
 _Avoid_: Publication, page, report (as the name of the thing); artifact (for an uploaded or generated file)
 
+**Report action**:
+A named step an Artifact version declares: a pinned agent, a task with `{alias}` placeholders and the queries that fill them. A reader prepares it (the server freezes their own results into the task and shows it) and confirms it from a browser session; each confirmation is one **Action run** with a status and an external link. Not a button the page renders itself, and never started by a token or an agent.
+_Avoid_: Macro, automation, webhook (a Report action starts an agent, it does not call a fixed URL)
+
 **Access request**:
 A signed-in person's request to an Artifact's owner for Reader access, sent from a link they cannot open. The owner approves it as Reader or declines it; it is never a way to ask for a higher role.
 _Avoid_: Permission request, share request, invite (the owner's side of sharing)

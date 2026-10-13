@@ -3927,7 +3927,16 @@ class ChatManager:
             existing = self._workdir_mgr.existing_action_session_dir(session.id)
             if existing is not None:
                 return existing
-        return self._workdir_mgr.prepare_action_session_dir(session.id, ACTION_MODE_CLAUDE_MD)
+        return self._workdir_mgr.prepare_action_session_dir(session.id, self._action_claude_md(session))
+
+    def _action_claude_md(self, session: ChatSession) -> str:
+        from src.voice.instructions import resolve_agent_instructions
+
+        agent_row = self._load_agent_row(session.agent_id)
+        text = resolve_agent_instructions(agent_row).text.strip() if agent_row else ""
+        if not text:
+            return ACTION_MODE_CLAUDE_MD
+        return f"{ACTION_MODE_CLAUDE_MD}\n# Agent instructions\n\n{text}\n"
 
     async def _prepare_companion_respawn(self, session: ChatSession, live: LiveSession, *, stage: str) -> Path | None:
         """Before ANY ``_spawn_runner`` that reuses an existing session
