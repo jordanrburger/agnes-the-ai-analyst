@@ -315,3 +315,31 @@ describe('SidePanel inside an inline host', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
   })
 })
+
+describe('SidePanel over a page', () => {
+  it('marks the page while open so the sidebar stays usable, and clears it on close', () => {
+    const { rerender } = render(
+      <SidePanel open onOpenChange={() => undefined} title="Request">
+        <p>Body</p>
+      </SidePanel>,
+    )
+    expect(document.documentElement.dataset.sidePanelOpen).toBe('1')
+    rerender(
+      <SidePanel open={false} onOpenChange={() => undefined} title="Request">
+        <p>Body</p>
+      </SidePanel>,
+    )
+    expect(document.documentElement.dataset.sidePanelOpen).toBeUndefined()
+  })
+
+  it('leaves the page unmarked inside an inline host', () => {
+    render(
+      <InlineSidePanelContext.Provider value>
+        <SidePanel open onOpenChange={() => undefined} title="Request">
+          <p>Body</p>
+        </SidePanel>
+      </InlineSidePanelContext.Provider>,
+    )
+    expect(document.documentElement.dataset.sidePanelOpen).toBeUndefined()
+  })
+})
