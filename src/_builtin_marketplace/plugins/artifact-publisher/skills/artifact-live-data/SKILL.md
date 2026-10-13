@@ -43,7 +43,7 @@ account id, so do not ask for one. Send the user to the Data panel instead
 (next section): its *Technical account* list shows exactly the accounts this
 artifact may use, and marks any that cannot read the tables the queries use.
 If the list is empty, an admin has to create or enable one (Admin → Users →
-Service accounts, `/admin/users#sa-table`, then set its *Artifact audience*); an admin can check an account's coverage
+Service accounts, `/admin/users`, section *Service accounts*, then set its *Artifact audience*); an admin can check an account's coverage
 with `admin_artifacts_audience`.
 The artifact cannot be shared wider than that audience: a setting or
 sharing change that would exceed it is refused with `409
