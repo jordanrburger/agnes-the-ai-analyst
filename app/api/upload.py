@@ -10,7 +10,8 @@ import uuid
 import zlib
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, UploadFile, File
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.auth.dependencies import get_current_user
@@ -21,7 +22,6 @@ from app.utils import local_md_filename as _local_md_filename
 from app.utils import uploaded_local_md_dir as _uploaded_local_md_dir
 from services.session_pipeline.runner import process_single_session
 from src.audit_helpers import client_kind_from_user, log_safe
-
 from src.repositories import (
     audit_repo,
     client_sessions_repo,
@@ -32,6 +32,36 @@ logger = logging.getLogger(__name__)
 
 _FILENAME_RE = re.compile(r"^[A-Za-z0-9._\-]{1,200}$")
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,150}$")
+_BOOKKEEPING_TYPES = frozenset(
+    {
+        "agent-name",
+        "ai-title",
+        "atis-latch",
+        "bridge-session",
+        "cost-state",
+        "custom-title",
+        "file-history-snapshot",
+        "last-prompt",
+        "mode",
+        "permission-mode",
+        "summary",
+    }
+)
+
+
+def _holds_no_conversation(path: Path) -> bool:
+    with path.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                return False
+            if not isinstance(entry, dict) or entry.get("type") not in _BOOKKEEPING_TYPES:
+                return False
+    return True
+
 
 router = APIRouter(prefix="/api/upload", tags=["upload"])
 
@@ -179,6 +209,9 @@ async def upload_session(
         tmp, size = await _stream_to_temp(file)
     try:
         tmp.close()
+        if not target.exists() and await run_in_threadpool(_holds_no_conversation, Path(tmp.name)):
+            Path(tmp.name).unlink(missing_ok=True)
+            return {"status": "ok", "filename": filename, "size": size, "skipped": "no_conversation"}
         shutil.move(tmp.name, str(target))
     except Exception:
         Path(tmp.name).unlink(missing_ok=True)

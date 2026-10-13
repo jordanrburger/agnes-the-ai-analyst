@@ -69,7 +69,7 @@ def _record_uploads(monkeypatch) -> list[tuple[str, dict]]:
     return calls
 
 
-def _make_jsonl(workspace, name: str, content: str = '{"event":"x"}\n'):
+def _make_jsonl(workspace, name: str, content: str = '{"type":"user","event":"x"}\n'):
     p = workspace / name
     p.write_text(content, encoding="utf-8")
     return p
@@ -85,7 +85,7 @@ def test_push_reuploads_grown_transcript(tmp_path, monkeypatch):
     """A transcript that grew since last upload (larger size) re-uploads."""
     _stub_config(monkeypatch, tmp_path)
     calls = _record_uploads(monkeypatch)
-    transcript = _make_jsonl(tmp_path, "abc.jsonl", content="{}\n")
+    transcript = _make_jsonl(tmp_path, "abc.jsonl", content='{"type":"user"}\n')
     _stub_sessions(monkeypatch, [transcript])
 
     # Ledger says we uploaded it at a SMALLER size.
@@ -150,7 +150,7 @@ def test_push_redacts_jwt_in_session_transcript(tmp_path, monkeypatch):
     but the on-disk ledger size stays the RAW size (not the redacted size)."""
     _stub_config(monkeypatch, tmp_path)
     calls = _record_uploads(monkeypatch)
-    content = json.dumps({"type": "tool_use", "input": {"command": f"echo {_JWT}"}}) + "\n"
+    content = json.dumps({"type": "assistant", "input": {"command": f"echo {_JWT}"}}) + "\n"
     transcript = _make_jsonl(tmp_path, "abc.jsonl", content=content)
     raw_size = transcript.stat().st_size
     _stub_sessions(monkeypatch, [transcript])
@@ -371,7 +371,7 @@ def test_push_real_scan_uses_workspace_root_folder(tmp_path, monkeypatch):
     workspace.mkdir()
     folder = session_dir(workspace)
     folder.mkdir(parents=True)
-    (folder / "sid-real.jsonl").write_text('{"event":"x"}\n', encoding="utf-8")
+    (folder / "sid-real.jsonl").write_text('{"type":"user","event":"x"}\n', encoding="utf-8")
 
     monkeypatch.setattr("cli.commands.push.get_server_url", lambda: "http://x")
     monkeypatch.setattr("cli.commands.push.get_token", lambda: "test-pat")
@@ -426,7 +426,7 @@ def _one_transcript(tmp_path, monkeypatch, content: bytes):
 
 
 def test_push_gzips_when_server_advertises(tmp_path, monkeypatch):
-    content = b'{"type": "message"}\n' * 20
+    content = b'{"type": "user"}\n' * 20
     _one_transcript(tmp_path, monkeypatch, content)
     monkeypatch.setattr("cli.commands.push.api_get", lambda p, **kw: _FakeProbeResp("session-gzip"))
     calls = _record_upload_bodies(monkeypatch)
@@ -440,7 +440,7 @@ def test_push_gzips_when_server_advertises(tmp_path, monkeypatch):
 
 
 def test_push_plain_when_capability_absent(tmp_path, monkeypatch):
-    content = b'{"type": "message"}\n'
+    content = b'{"type": "user"}\n'
     _one_transcript(tmp_path, monkeypatch, content)
     monkeypatch.setattr("cli.commands.push.api_get", lambda p, **kw: _FakeProbeResp(None))
     calls = _record_upload_bodies(monkeypatch)
@@ -452,7 +452,7 @@ def test_push_plain_when_capability_absent(tmp_path, monkeypatch):
 
 
 def test_push_plain_when_probe_fails(tmp_path, monkeypatch):
-    content = b'{"type": "message"}\n'
+    content = b'{"type": "user"}\n'
     _one_transcript(tmp_path, monkeypatch, content)
 
     def _boom(p, **kw):
@@ -551,3 +551,19 @@ def test_push_dry_run_keeps_session_plan_when_notes_disappear(tmp_path, monkeypa
     plan = json.loads(result.output)
     assert plan["would_upload"] == {"sessions": [str(transcript)], "local_md": None}
     assert plan["would_skip_local_md"] == {"reason": "local_md_unreadable"}
+
+
+def test_push_skips_a_claude_transcript_without_messages(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    calls = _record_uploads(monkeypatch)
+    empty = _make_jsonl(tmp_path, "empty.jsonl", content="")
+    meta = _make_jsonl(tmp_path, "meta.jsonl", content='{"type":"last-prompt"}\n{"type":"cost-state"}\n')
+    real = _make_jsonl(tmp_path, "real.jsonl", content='{"type":"last-prompt"}\n{"type":"user"}\n')
+    _stub_sessions(monkeypatch, [empty, meta, real])
+
+    result = runner.invoke(push_app, ["--quiet"])
+
+    assert result.exit_code == 0
+    uploaded = [c[1]["files"]["file"][0] for c in calls if c[0] == "/api/upload/sessions"]
+    assert uploaded == ["real.jsonl"]
+    assert set(read_uploaded(tmp_path)) == {"real"}

@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useAppToast } from '../../components/Toaster'
 import { IndexPage } from '../../patterns'
 import { useCertificationQueue } from '../../features/metrics/useCertificationQueue'
+import { DefinitionsTabs } from '../../features/metrics/DefinitionsTabs'
 import { METRICS_PATH } from '../../features/metrics/url'
 
 export const Route = createFileRoute('/metric-catalog/requests')({
@@ -17,8 +18,9 @@ function CertificationRequestsRoute() {
 
   return (
     <IndexPage
+      tabs={<DefinitionsTabs active="metrics" />}
       header={{
-        eyebrow: 'Semantic layer',
+        eyebrow: 'Definitions',
         title: 'Certification requests',
         subtitle: 'Open requests, most wanted first.',
         back: { href: METRICS_PATH, label: 'Metrics' },

@@ -1,0 +1,903 @@
+import { Avatar, Badge, Button, Select } from '@keboola/design'
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useState, type ReactNode } from 'react'
+import type { ApiClient } from '../../api/client'
+import {
+  AppLink,
+  Chart,
+  FactList,
+  IndexBody,
+  KpiTiles,
+  Note,
+  StateView,
+  ViewTabs,
+  type Column,
+  type DetailSection,
+  type KpiTile,
+} from '../../patterns'
+import { formatCount, formatUsd } from '../admin-adoption/sections'
+import { formatDateTime, formatRelative, plural } from '../admin-users/format'
+import {
+  meActivityApi,
+  SESSIONS_PAGE,
+  type ActivityLeaderboard,
+  type ActivityStrip,
+  type ActivitySummary,
+  type AuditCursor,
+  type AuditEventRow,
+  type SelfSessionRow,
+  type SelfTokens,
+} from './api'
+
+export const RECORD_VIEWS = ['sessions', 'tokens', 'queries', 'sync'] as const
+export type RecordView = (typeof RECORD_VIEWS)[number]
+export const RHYTHM_METRICS = ['sessions', 'tokens', 'prompts'] as const
+export type RhythmMetric = (typeof RHYTHM_METRICS)[number]
+
+export interface ActivityContext {
+  api: ApiClient
+  view: RecordView
+  rhythm: RhythmMetric
+  days: number
+  updating: boolean
+  onDaysChange: (days: number) => void
+  onRhythmChange: (metric: RhythmMetric) => void
+  onViewChange: (view: RecordView) => void
+}
+
+const number = new Intl.NumberFormat()
+
+const RECORD_LABELS: Record<RecordView, string> = {
+  sessions: 'Sessions',
+  tokens: 'Tokens & cost',
+  queries: 'Data you read',
+  sync: 'Workspace syncs',
+}
+
+const RHYTHM_LABELS: Record<RhythmMetric, string> = {
+  sessions: 'Sessions',
+  tokens: 'Tokens',
+  prompts: 'Prompts',
+}
+
+const RHYTHM_NOTES: Record<RhythmMetric, string> = {
+  sessions: 'Sessions per day.',
+  tokens: 'Tokens over time. Includes input, output, cache read and cache write.',
+  prompts: 'Prompts per day — messages you typed to an agent.',
+}
+
+function useTokens(api: ApiClient, days: number) {
+  return useQuery({
+    queryKey: ['me-activity', 'tokens', days],
+    queryFn: () => meActivityApi(api).tokens(days),
+    placeholderData: keepPreviousData,
+  })
+}
+
+function tokenTotal(totals: SelfTokens['totals']): number {
+  return totals.input + totals.output + totals.cache_read + totals.cache_creation
+}
+
+function formatCost(totals: SelfTokens['totals']): string {
+  if (totals.cost_complete !== false) return formatUsd(totals.cost_usd ?? null)
+  return totals.cost_usd ? `${formatUsd(totals.cost_usd)} + unknown` : 'unknown (no price table)'
+}
+
+function DaysSelect({
+  days,
+  choices,
+  onChange,
+}: {
+  days: number
+  choices: number[]
+  onChange: (days: number) => void
+}) {
+  return (
+    <div className="tw:w-40">
+      <Select
+        aria-label="Time range"
+        sizing="medium"
+        items={choices.map((choice) => ({ value: String(choice), label: `Last ${choice} days` }))}
+        value={String(days)}
+        onValueChange={(value) => onChange(Number(value))}
+      />
+    </div>
+  )
+}
+
+function RhythmSelect({
+  metric,
+  onChange,
+}: {
+  metric: RhythmMetric
+  onChange: (metric: RhythmMetric) => void
+}) {
+  return (
+    <div className="tw:w-40">
+      <Select
+        aria-label="Metric"
+        sizing="medium"
+        items={RHYTHM_METRICS.map((choice) => ({ value: choice, label: RHYTHM_LABELS[choice] }))}
+        value={metric}
+        onValueChange={(value) => onChange(value as RhythmMetric)}
+      />
+    </div>
+  )
+}
+
+function TokenTotalValue({ api, days }: { api: ApiClient; days: number }) {
+  const tokens = useTokens(api, days)
+  if (tokens.isError) return <>—</>
+  if (!tokens.data) return <>…</>
+  return <>{formatCount(tokenTotal(tokens.data.totals))}</>
+}
+
+function overviewTiles(summary: ActivitySummary, api: ApiClient): KpiTile[] {
+  const { strip, days } = summary
+  return [
+    {
+      label: 'Tokens',
+      value: <TokenTotalValue api={api} days={days} />,
+      footnote: 'Input, output and cache tokens',
+    },
+    {
+      label: 'Active days',
+      value: number.format(strip.active_days),
+      footnote: `Out of the last ${days} days`,
+    },
+    {
+      label: 'Sessions',
+      value: number.format(strip.sessions),
+      footnote:
+        strip.pending_sessions > 0
+          ? `${strip.pending_sessions} more waiting to be processed`
+          : 'Each one a chance to make progress',
+    },
+    {
+      label: 'Tools explored',
+      value: number.format(strip.tools_explored),
+      footnote: 'Distinct tools your sessions used',
+    },
+    {
+      label: 'Data you read',
+      value: number.format(strip.distinct_resources),
+      footnote: strip.resources_sampled
+        ? 'Distinct tables in your newest 500 queries'
+        : 'Distinct tables your queries touched',
+    },
+  ]
+}
+
+function milestoneText(milestone: ActivityStrip['milestones'][number]): string {
+  if (milestone.state === 'reached') return 'Milestone reached'
+  if (milestone.state === 'too_far') return 'Choose a longer range'
+  const remaining = milestone.remaining ?? 0
+  return `${plural(remaining, 'day', 'days')} to go`
+}
+
+function RhythmChart({
+  strip,
+  metric,
+  api,
+  days,
+}: {
+  strip: ActivityStrip
+  metric: RhythmMetric
+  api: ApiClient
+  days: number
+}) {
+  const tokens = useTokens(api, days)
+  if (metric !== 'tokens') {
+    if (!strip.daily_available)
+      return (
+        <StateView
+          state="failed"
+          message={`${RHYTHM_LABELS[metric]} data unavailable. Try reloading the page.`}
+        />
+      )
+    return (
+      <Chart
+        kind="bar"
+        data={strip.daily}
+        xKey="label"
+        series={[
+          { dataKey: metric, name: RHYTHM_LABELS[metric], color: metric === 'sessions' ? 1 : 2 },
+        ]}
+        empty={`No ${RHYTHM_LABELS[metric].toLowerCase()} on any day of this period.`}
+      />
+    )
+  }
+  if (tokens.isError)
+    return <StateView state="failed" message="Token usage unavailable. Try reloading the page." />
+  if (!tokens.data) return <StateView state="loading" message="Loading token usage…" />
+  const byDay = new Map(tokens.data.daily.map((day) => [day.day, day.total]))
+  const data = strip.daily.map((day) => ({ label: day.label, tokens: byDay.get(day.day) ?? 0 }))
+  return (
+    <Chart
+      kind="bar"
+      data={data}
+      xKey="label"
+      series={[{ dataKey: 'tokens', name: 'Tokens', color: 3 }]}
+      valueFormatter={formatCount}
+      empty="No tokens spent on any day of this period."
+    />
+  )
+}
+
+function CountList({
+  title,
+  rows,
+  empty,
+}: {
+  title: string
+  rows: ActivityStrip['top_tools']
+  empty: string
+}) {
+  return (
+    <div>
+      <h3 className="tw:m-0 tw:mb-2 tw:text-sm tw:font-semibold">{title}</h3>
+      {rows.length === 0 ? (
+        <p className="tw:m-0 tw:text-sm tw:text-neutral-500">{empty}</p>
+      ) : (
+        <FactList
+          facts={rows.map((row) => ({ label: row.name, value: number.format(row.count) }))}
+        />
+      )}
+    </div>
+  )
+}
+
+function TokenSummary({ api, days }: { api: ApiClient; days: number }) {
+  const tokens = useTokens(api, days)
+  if (tokens.isError) return <StateView state="failed" message="Could not load token data." />
+  if (!tokens.data) return <StateView state="loading" message="Loading token data…" />
+  const { totals } = tokens.data
+  return (
+    <FactList
+      layout="grid"
+      facts={[
+        { label: 'Tokens in total', value: number.format(tokenTotal(totals)) },
+        { label: 'Estimated cost', value: formatCost(totals) },
+        { label: 'Input', value: number.format(totals.input) },
+        { label: 'Output', value: number.format(totals.output) },
+        { label: 'Cache read', value: number.format(totals.cache_read) },
+        { label: 'Cache write', value: number.format(totals.cache_creation) },
+      ]}
+    />
+  )
+}
+
+function recordHref(days: number, view: RecordView): string {
+  return `/me/activity?days=${days}&view=${view}`
+}
+
+function emptyNote(summary: ActivitySummary): ReactNode {
+  const { strip, days } = summary
+  if (strip.sessions > 0) return null
+  if (strip.pending_sessions > 0) {
+    const count = strip.pending_sessions
+    return (
+      <Note tone="neutral" heading="Your sessions are on their way">
+        {`${plural(count, 'session', 'sessions')} from the last ${days} days ${count === 1 ? 'is' : 'are'} uploaded and waiting to be processed — the Sessions view below already lists ${count === 1 ? 'it' : 'them'}. Your rhythm, your favourite tools and what your sessions cost fill in once the usage processor has run.`}
+      </Note>
+    )
+  }
+  return (
+    <Note tone="neutral" heading="A fresh start">
+      {`There is no activity in the last ${days} days yet. Open your workspace and start a session — your rhythm, your favourite tools and what your sessions cost appear here as you go.${days < 90 ? ' Or choose a longer range above.' : ''}`}
+    </Note>
+  )
+}
+
+export function activityNotes(summary: ActivitySummary): ReactNode {
+  return emptyNote(summary)
+}
+
+function personalSections(summary: ActivitySummary, ctx: ActivityContext): DetailSection[] {
+  const { strip, days } = summary
+  const sections: DetailSection[] = [
+    {
+      id: 'overview',
+      title: 'Your activity',
+      frame: false,
+      meta: ctx.updating
+        ? `Updating to the last ${ctx.days} days — still showing ${strip.range_label} · UTC`
+        : `Your own picture for the selected period. An active day is a day with at least one session. ${strip.range_label} · UTC`,
+      actions: (
+        <DaysSelect
+          days={ctx.days}
+          choices={summary.period_days_choices}
+          onChange={ctx.onDaysChange}
+        />
+      ),
+      body: <KpiTiles label="Your activity" tiles={overviewTiles(summary, ctx.api)} columns={3} />,
+    },
+    {
+      id: 'milestones',
+      title: 'Make it a habit',
+      meta: 'Every active day counts.',
+      body: (
+        <FactList
+          layout="grid"
+          facts={strip.milestones.map((milestone) => ({
+            key: String(milestone.threshold),
+            label: `${milestone.threshold} active days`,
+            value: milestoneText(milestone),
+          }))}
+        />
+      ),
+    },
+  ]
+  return [
+    ...sections,
+    {
+      id: 'rhythm',
+      title: 'Your rhythm',
+      meta: RHYTHM_NOTES[ctx.rhythm],
+      actions: <RhythmSelect metric={ctx.rhythm} onChange={ctx.onRhythmChange} />,
+      body: <RhythmChart strip={strip} metric={ctx.rhythm} api={ctx.api} days={days} />,
+    },
+    {
+      id: 'toolkit',
+      title: 'Your go-to toolkit',
+      meta: 'What is helping you get there.',
+      body: (
+        <div className="tw:grid tw:gap-6 tw:md:grid-cols-2">
+          <CountList
+            title="Tools"
+            rows={strip.top_tools}
+            empty="No tool calls recorded in this period yet — they appear once a session has been processed."
+          />
+          <CountList
+            title="Data"
+            rows={strip.top_resources}
+            empty="No data reads logged in this period."
+          />
+        </div>
+      ),
+    },
+    {
+      id: 'prompts',
+      title: 'Your prompts',
+      meta: 'Questions and instructions you sent to an agent.',
+      body: (
+        <>
+          <FactList
+            layout="grid"
+            facts={[
+              { label: 'Prompts', value: number.format(strip.prompts.total) },
+              { label: 'Prompted sessions', value: number.format(strip.prompts.prompted_sessions) },
+              {
+                label: 'Prompts per session',
+                value: strip.prompts.per_session == null ? '–' : String(strip.prompts.per_session),
+              },
+            ]}
+          />
+          {strip.daily_available && strip.prompts.total > 0 ? (
+            <Chart
+              kind="bar"
+              data={strip.daily}
+              xKey="label"
+              series={[{ dataKey: 'prompts', name: 'Prompts', color: 2 }]}
+              empty="No prompts on any day of this period."
+            />
+          ) : null}
+        </>
+      ),
+      footer:
+        'A prompt is a message you typed, counted apart from tool activity and model calls. The average uses sessions that contain a prompt.',
+    },
+    {
+      id: 'tokens',
+      title: 'Tokens & cost',
+      meta: 'What your sessions spent in the selected period, and what that is worth.',
+      body: <TokenSummary api={ctx.api} days={days} />,
+      footer: (
+        <AppLink href={`${recordHref(days, 'tokens')}#record`}>See the breakdown by model</AppLink>
+      ),
+    },
+  ]
+}
+
+const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
+  { id: 'rank', header: 'Rank', cell: (row) => `#${row.rank}` },
+  {
+    id: 'person',
+    header: 'Person',
+    cell: (row) => (
+      <div className="tw:flex tw:items-center tw:gap-3">
+        <Avatar user={{ name: row.display_name, email: undefined }} size={32} />
+        <div>
+          <div className="tw:flex tw:items-center tw:gap-2">
+            <strong>{row.display_name}</strong>
+            {row.is_me ? <Badge color="blue-inverse">You</Badge> : null}
+          </div>
+          <div className="tw:text-sm tw:text-neutral-500">{row.team_label}</div>
+        </div>
+      </div>
+    ),
+  },
+  { id: 'active_days', header: 'Active days', cell: (row) => number.format(row.active_days) },
+  { id: 'sessions', header: 'Sessions', cell: (row) => number.format(row.sessions) },
+]
+
+const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
+  {
+    id: 'team',
+    header: 'Team',
+    cell: (team) => (
+      <div>
+        <strong>{team.display_name}</strong>
+        <div className="tw:text-sm tw:text-neutral-500">
+          {`${team.members} ${plural(team.members, 'member', 'members')}`}
+        </div>
+      </div>
+    ),
+  },
+  { id: 'avg', header: 'Average active days', cell: (team) => `${team.avg_active_days} days` },
+  {
+    id: 'active',
+    header: 'Active members',
+    cell: (team) => `${team.active_members} of ${team.members} active`,
+  },
+  { id: 'participation', header: 'Participation', cell: (team) => `${team.participation_pct}%` },
+]
+
+function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSection[] {
+  const meta = `Show up, try something, bring your team along. Everyone in the workspace · last ${days} days`
+  if (board.state === 'unavailable')
+    return [
+      {
+        id: 'leaderboard',
+        title: 'A little friendly competition',
+        meta,
+        body: (
+          <Note tone="warn" heading="The leaderboard is unavailable right now">
+            Something went wrong reading this period&apos;s activity — that is different from nobody
+            being active. Try again in a moment.
+          </Note>
+        ),
+      },
+    ]
+  if (board.state === 'empty')
+    return [
+      {
+        id: 'leaderboard',
+        title: 'A little friendly competition',
+        meta,
+        body: (
+          <Note tone="neutral" heading="The leaderboard is waiting for its first names">
+            {`No one has recorded activity in the last ${days} days. Start a session and you will be first.`}
+          </Note>
+        ),
+      },
+    ]
+  const onBoard = board.rows.some((row) => row.is_me)
+  const topCount = board.top_count ?? 0
+  const teams = [...board.teams].sort((a, b) => b.avg_active_days - a.avg_active_days)
+  return [
+    {
+      id: 'leaderboard',
+      title: 'A little friendly competition',
+      meta,
+      body: (
+        <>
+          <h3 className="tw:m-0 tw:mb-1 tw:text-sm tw:font-semibold">
+            {topCount > 10 ? `The top 10 · ${topCount} people, ties share a rank` : 'The top 10'}
+          </h3>
+          <p className="tw:m-0 tw:mb-3 tw:text-sm tw:text-neutral-500">
+            A little consistency goes a long way. Ranked by active days; ties share a rank.
+          </p>
+          <IndexBody
+            columns={leaderboardColumns}
+            rows={board.rows}
+            rowKey={(row) => `${row.rank}-${row.display_name}`}
+            state="ready"
+            tableClassName="ds-table"
+            messages={{ loading: 'Loading the leaderboard…', empty: 'Nobody on the board yet.' }}
+          />
+        </>
+      ),
+      footer: `Ranked by active days. Equal totals share a rank. This celebrates showing up, not output.${onBoard ? '' : ' You are not on the board yet — one session in this period puts you here.'}`,
+    },
+    {
+      id: 'teams',
+      title: 'Better together',
+      meta: 'See how teams are building the habit. Average active days per member.',
+      body:
+        teams.length === 0 ? (
+          <Note tone="neutral" heading="No teams to compare yet">
+            Teams come from the groups an admin sets up; participation shows here once people in
+            them are active.
+          </Note>
+        ) : (
+          <IndexBody
+            columns={teamColumns}
+            rows={teams}
+            rowKey={(team) => team.name}
+            state="ready"
+            tableClassName="ds-table"
+            messages={{ loading: 'Loading teams…', empty: 'No teams to compare yet.' }}
+          />
+        ),
+      footer:
+        teams.length === 0
+          ? undefined
+          : 'Averages include every team member, including people with no activity.',
+    },
+  ]
+}
+
+function Pager({
+  newer,
+  older,
+}: {
+  newer?: { disabled: boolean; onClick: () => void }
+  older: { disabled: boolean; onClick: () => void }
+}) {
+  return (
+    <div className="tw:mt-3 tw:flex tw:justify-end tw:gap-2">
+      {newer ? (
+        <Button variant="secondary" disabled={newer.disabled} onClick={newer.onClick}>
+          ‹ Newer
+        </Button>
+      ) : null}
+      <Button variant="secondary" disabled={older.disabled} onClick={older.onClick}>
+        Older ›
+      </Button>
+    </div>
+  )
+}
+
+function Lead({ children }: { children: ReactNode }) {
+  return <p className="tw:m-0 tw:mb-3 tw:text-sm tw:text-neutral-500">{children}</p>
+}
+
+function sessionTools(row: SelfSessionRow): number {
+  return (row.tool_calls ?? 0) + (row.mcp_calls ?? 0) + (row.subagent_dispatches ?? 0)
+}
+
+const sessionColumns: Column<SelfSessionRow>[] = [
+  { id: 'started', header: 'Started', cell: (row) => formatDateTime(row.started_at) },
+  { id: 'model', header: 'Model', cell: (row) => row.primary_model || '—' },
+  { id: 'prompts', header: 'Prompts', cell: (row) => number.format(row.user_messages ?? 0) },
+  { id: 'tools', header: 'Tools', cell: (row) => number.format(sessionTools(row)) },
+  { id: 'tokens', header: 'Tokens', cell: (row) => number.format(row.tokens_total) },
+  {
+    id: 'processing',
+    header: 'Processing',
+    cell: (row) => (row.pipeline_status === 'pending' ? 'waiting' : 'processed'),
+  },
+  {
+    id: 'facts',
+    header: 'Facts kept',
+    cell: (row) =>
+      row.pipeline_status === 'pending' ? '—' : number.format(row.items_extracted ?? 0),
+  },
+  {
+    id: 'download',
+    header: 'Download',
+    cell: (row) => (row.download_url ? <a href={row.download_url}>Download</a> : '—'),
+  },
+]
+
+function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
+  const [page, setPage] = useState({ days, offset: 0 })
+  const offset = page.days === days ? page.offset : 0
+  const setOffset = (next: number) => setPage({ days, offset: next })
+  const sessions = useQuery({
+    queryKey: ['me-activity', 'sessions', days, offset],
+    queryFn: () => meActivityApi(api).sessions(days, offset),
+    placeholderData: keepPreviousData,
+  })
+  const total = sessions.data?.total ?? 0
+  const paging = sessions.isPlaceholderData
+  return (
+    <>
+      <Lead>{`Every session from your Claude Code workspace in the last ${days} days.`}</Lead>
+      <IndexBody
+        columns={sessionColumns}
+        rows={sessions.data?.rows}
+        rowKey={(row) => row.session_file}
+        state={listState(sessions.isError, sessions.data?.rows)}
+        tableClassName="ds-table"
+        messages={{
+          loading: 'Loading sessions…',
+          empty:
+            'No sessions in this period — open Claude Code in your workspace and they appear here.',
+          failed: 'Could not load sessions.',
+        }}
+        footer={
+          total > SESSIONS_PAGE ? (
+            <Pager
+              newer={{
+                disabled: paging || offset === 0,
+                onClick: () => setOffset(Math.max(0, offset - SESSIONS_PAGE)),
+              }}
+              older={{
+                disabled: paging || offset + SESSIONS_PAGE >= total,
+                onClick: () => setOffset(offset + SESSIONS_PAGE),
+              }}
+            />
+          ) : null
+        }
+      />
+      <Lead>
+        Waiting means the session is on the server but has not been read yet (it runs every 15
+        minutes). 0 facts after processing is normal for sessions that were mostly tool calls or
+        coding.
+      </Lead>
+    </>
+  )
+}
+
+type ModelRow = SelfTokens['by_model'][number]
+type TopSession = SelfTokens['top_sessions'][number]
+
+const modelColumns: Column<ModelRow>[] = [
+  { id: 'model', header: 'Model', cell: (row) => row.model || '—' },
+  {
+    id: 'sessions',
+    header: 'Sessions',
+    cell: (row) =>
+      row.sessions == null && row.turns != null
+        ? `${number.format(row.turns)} ${row.turns === 1 ? 'turn' : 'turns'}`
+        : number.format(row.sessions ?? 0),
+  },
+  { id: 'input', header: 'Input', cell: (row) => number.format(row.input) },
+  { id: 'output', header: 'Output', cell: (row) => number.format(row.output) },
+  {
+    id: 'cache',
+    header: 'Cache',
+    cell: (row) => number.format(row.cache_read + row.cache_creation),
+  },
+  { id: 'total', header: 'Total', cell: (row) => <strong>{number.format(row.total)}</strong> },
+  {
+    id: 'cost',
+    header: 'Cost',
+    cell: (row) =>
+      row.cost_usd == null && row.cost_label ? row.cost_label : formatUsd(row.cost_usd ?? null),
+  },
+]
+
+const topColumns: Column<TopSession>[] = [
+  { id: 'started', header: 'Started', cell: (row) => formatDateTime(row.started_at) },
+  { id: 'model', header: 'Model', cell: (row) => row.primary_model || '—' },
+  { id: 'total', header: 'Total', cell: (row) => <strong>{number.format(row.total)}</strong> },
+  {
+    id: 'cost',
+    header: 'Cost',
+    cell: (row) => (row.cost_usd == null ? 'unknown (no price table)' : formatUsd(row.cost_usd)),
+  },
+]
+
+function TokensRecord({ api, days }: { api: ApiClient; days: number }) {
+  const tokens = useTokens(api, days)
+  return (
+    <>
+      <Lead>{`Tokens your sessions spent in the last ${days} days, and what that is worth.`}</Lead>
+      <TokenSummary api={api} days={days} />
+      {tokens.data && tokens.data.daily.some((day) => day.total > 0) ? (
+        <Chart
+          kind="bar"
+          data={tokens.data.daily}
+          xKey="day"
+          series={[{ dataKey: 'total', name: 'Tokens', color: 3 }]}
+          valueFormatter={formatCount}
+          empty="No tokens spent in this period."
+        />
+      ) : null}
+      <h3 className="tw:mt-6 tw:mb-2 tw:text-sm tw:font-semibold">By model</h3>
+      <IndexBody
+        columns={modelColumns}
+        rows={tokens.data?.by_model}
+        rowKey={(row) => row.model ?? 'unknown'}
+        state={listState(tokens.isError, tokens.data?.by_model)}
+        tableClassName="ds-table"
+        messages={{
+          loading: 'Loading token data…',
+          empty: 'No token data in this period.',
+          failed: 'Could not load token data.',
+        }}
+      />
+      <h3 className="tw:mt-6 tw:mb-2 tw:text-sm tw:font-semibold">Heaviest sessions</h3>
+      <IndexBody
+        columns={topColumns}
+        rows={tokens.data?.top_sessions}
+        rowKey={(row) => row.session_file}
+        state={listState(tokens.isError, tokens.data?.top_sessions)}
+        tableClassName="ds-table"
+        messages={{
+          loading: 'Loading sessions…',
+          empty: 'No sessions in this period.',
+          failed: 'Could not load token data.',
+        }}
+      />
+      <Lead>
+        Cost is estimated from the tokens above at this instance&apos;s configured model prices — a
+        guide, not an invoice.
+      </Lead>
+    </>
+  )
+}
+
+function eventKey(row: AuditEventRow, index: number): string {
+  return row.id ?? `${row.timestamp ?? ''}-${index}`
+}
+
+function useEventPages<T extends { rows: AuditEventRow[]; next_cursor?: AuditCursor | null }>(
+  key: string,
+  days: number,
+  fetchPage: (cursor: AuditCursor | null) => Promise<T>,
+) {
+  return useInfiniteQuery({
+    queryKey: ['me-activity', key, days],
+    queryFn: ({ pageParam }) => fetchPage(pageParam),
+    initialPageParam: null as AuditCursor | null,
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+  })
+}
+
+type EventRow = AuditEventRow & { key: string }
+
+const queryColumns: Column<EventRow>[] = [
+  { id: 'when', header: 'When', cell: (row) => formatDateTime(row.timestamp) },
+  { id: 'what', header: 'What', cell: (row) => <code>{row.action}</code> },
+  { id: 'data', header: 'Data', cell: (row) => row.resource ?? '' },
+  { id: 'result', header: 'Result', cell: (row) => row.result ?? '' },
+  {
+    id: 'took',
+    header: 'Took (ms)',
+    cell: (row) => (row.duration_ms == null ? '' : number.format(row.duration_ms)),
+  },
+]
+
+const syncColumns: Column<EventRow>[] = [
+  { id: 'when', header: 'When', cell: (row) => formatDateTime(row.timestamp) },
+  { id: 'what', header: 'What', cell: (row) => <code>{row.action}</code> },
+  { id: 'client', header: 'Client', cell: (row) => row.client_kind ?? '' },
+  { id: 'result', header: 'Result', cell: (row) => row.result ?? '' },
+]
+
+function listState(isError: boolean, rows: readonly unknown[] | undefined) {
+  if (isError) return 'failed' as const
+  if (!rows) return 'loading' as const
+  return rows.length ? ('ready' as const) : ('empty' as const)
+}
+
+function flatten(pages: { rows: AuditEventRow[] }[] | undefined): EventRow[] | undefined {
+  return pages
+    ?.flatMap((page) => page.rows)
+    .map((row, index) => ({ ...row, key: eventKey(row, index) }))
+}
+
+function EventsRecord({
+  pages,
+  columns,
+  empty,
+  failed,
+  loading,
+}: {
+  pages: ReturnType<typeof useEventPages>
+  columns: Column<EventRow>[]
+  empty: string
+  failed: string
+  loading: string
+}) {
+  const rows = flatten(pages.data?.pages)
+  return (
+    <IndexBody
+      columns={columns}
+      rows={rows}
+      rowKey={(row) => row.key}
+      state={listState(pages.isError, rows)}
+      tableClassName="ds-table"
+      messages={{ loading, empty, failed }}
+      footer={
+        pages.hasNextPage ? (
+          <Pager
+            older={{
+              disabled: pages.isFetchingNextPage,
+              onClick: () => void pages.fetchNextPage(),
+            }}
+          />
+        ) : null
+      }
+    />
+  )
+}
+
+function QueriesRecord({ api, days }: { api: ApiClient; days: number }) {
+  const pages = useEventPages('queries', days, (cursor) => meActivityApi(api).queries(days, cursor))
+  return (
+    <>
+      <Lead>{`Every query and catalog read logged against your account in the last ${days} days.`}</Lead>
+      <EventsRecord
+        pages={pages}
+        columns={queryColumns}
+        loading="Loading data reads…"
+        empty="No data reads logged for your account in this period."
+        failed="Could not load data reads."
+      />
+    </>
+  )
+}
+
+function SyncRecord({ api, days }: { api: ApiClient; days: number }) {
+  const [now] = useState(() => Date.now())
+  const sync = useQuery({
+    queryKey: ['me-activity', 'sync-head', days],
+    queryFn: () => meActivityApi(api).sync(days, null),
+    placeholderData: keepPreviousData,
+  })
+  const pages = useEventPages('sync', days, (cursor) => meActivityApi(api).sync(days, cursor))
+  const lastPull = sync.data?.last_pull_at ? formatRelative(sync.data.last_pull_at, now) : 'never'
+  return (
+    <>
+      <Lead>
+        {`Every time your workspace pulled data or pushed sessions in the last ${days} days, newest first — 50 at a time. Last pull ever ${lastPull}.`}
+      </Lead>
+      <EventsRecord
+        pages={pages}
+        columns={syncColumns}
+        loading="Loading sync activity…"
+        empty="No syncs in this period."
+        failed="Could not load sync activity."
+      />
+    </>
+  )
+}
+
+function RecordBody({
+  api,
+  days,
+  view,
+  onViewChange,
+}: {
+  api: ApiClient
+  days: number
+  view: RecordView
+  onViewChange: (view: RecordView) => void
+}) {
+  return (
+    <>
+      <ViewTabs
+        views={RECORD_VIEWS.map((id) => ({
+          id,
+          label: RECORD_LABELS[id],
+          href: recordHref(days, id),
+        }))}
+        activeId={view}
+        onSelect={(id) => onViewChange(id as RecordView)}
+        compact
+      />
+      {view === 'sessions' ? <SessionsRecord api={api} days={days} /> : null}
+      {view === 'tokens' ? <TokensRecord api={api} days={days} /> : null}
+      {view === 'queries' ? <QueriesRecord api={api} days={days} /> : null}
+      {view === 'sync' ? <SyncRecord api={api} days={days} /> : null}
+    </>
+  )
+}
+
+export function activitySections(summary: ActivitySummary, ctx: ActivityContext): DetailSection[] {
+  const sections = personalSections(summary, ctx)
+  const board = summary.leaderboard ? leaderboardSections(summary.leaderboard, summary.days) : []
+  return [
+    ...sections,
+    ...board,
+    {
+      id: 'record',
+      title: 'The record behind the numbers',
+      meta: `Every session, what it cost, the data it read and your workspace syncs — the last ${summary.days} days, newest first.`,
+      body: (
+        <RecordBody
+          api={ctx.api}
+          days={summary.days}
+          view={ctx.view}
+          onViewChange={ctx.onViewChange}
+        />
+      ),
+    },
+  ]
+}

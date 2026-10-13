@@ -37,7 +37,8 @@ deletion of `kinds_next_action_mining.py` and `knowledge_pg.py`.
    become refuse or audited relink + snapshot drop.
 7. **Unattended runs today act as the agent owner**: scheduled runs, inbound webhook triggers, manual "run now" of a
    schedule (`app/api/agent_schedules.py:461-470, 531-532, 628-640`; `app/api/agent_triggers.py:781-850`). Under D16 they
-   must read no SharePoint. Slack channels bound to an agent run as owner (`services/slack_bot/events.py:656`, `:730`).
+   must read no SharePoint. (Corrected 2026-10-12: Slack channels bound to an agent run as the mentioner, not the
+   owner; see §2.9.)
 8. **Surfaces missing from §4:** collection-derived SQL tables (xlsx/csv → `table_registry`, visible via
    `src/rbac.py:384-387` on collection grant); `agnes pull` memory bundles (`app/api/sync.py:2813`); agent output file
    links (#3582, `app/auth/agent_file_link.py`); admin SharePoint wizard (`tree`, `tree/search`, shard/split plan) which
@@ -277,13 +278,16 @@ event; `src/next_actions.py` is a leftover helper. H3 mining row can be dropped 
 | #3858 instruction artifact | `src/voice/instructions.py:92-153` `_read_as_owner` | Owner identity for artifact content only. | D17, no change; only owner-identity read path. | — |
 | Share previews (#3477/#3882) | `app/services/agent_recipient_reach.py:65-68`; `agent_share_preview.py:399-447` | Per collection. | §3.7: ≥1 readable doc. | S |
 
-### 2.9 Slack / Telegram channel answers (H2)
+### 2.9 Slack / Telegram channel answers (N4; H2 dropped)
+
+Corrected 2026-10-12: N4 (A) keeps today's behaviour, so the only change is the thread notice row.
 
 | Item | file:line | Today | Change | Size |
 |---|---|---|---|---|
 | Public reply | `services/slack_bot/sink.py:114-137` (`post_thread_reply_with_blocks` :127, `send_thread_reply` :137); attached `events.py:846-873` (`is_dm=False`) | Each frame posted as it arrives. | Buffer when turn has SP mark; private choice to asker. | M |
 | Mention handler | `services/slack_bot/events.py:540` `_handle_mention`; binding lookup :605-608 | — | — | — |
-| Runs as owner | `events.py:656` `routed_session_user = owner_row["email"]`, :730, `create_session` :812; owner notice `_notify_policied_scope` :209-275; thread ownership refusal :731-739; owner concurrency :816-821 | Agent-bound channel = owner. | Run as mentioner narrowed by agent scope; rethink per-thread ownership. | M-L |
+| Identity | `events.py` `create_session(user_email=<mentioner>, agent_id=<bound agent>)`; one session per person per thread; `src/access_policy.py::_resolve_identity` binds `caller_user_id` | Every channel = the mentioner, narrowed by the agent's scope when bound. | None (N4). | — |
+| Thread notice | `events.py` `_notify_policied_scope` | Names policied tables in a bound agent's scope. | Also name SharePoint collections in scope. | S |
 | DM | `events.py:396`, :472 | Private. | None. | — |
 | Ephemeral | `services/slack_bot/sender.py:60` `send_ephemeral_to_user` | Text only. | Add blocks. | S |
 | Share flow | `blocks.py:77` `share_to_channel_blocks`; `interactivity.py:45` `store_share_answer`, :134 `_on_share` | **Dormant** (no production caller, :35-37), process-local dict. | Shared store + wiring; "post without details" = LLM rewrite. | M |
@@ -296,7 +300,7 @@ event; `src/next_actions.py` is a leftover helper. H3 mining row can be dropped 
 | Fresh-sandbox restore | `app/chat/manager.py:5241-5300` `_build_restore_context` (used :5582, staging :5550) | User/assistant `content` only, capped; no tool results. | Skip turns whose SP deps the caller can't read. | S |
 | Live / resumed sandbox | `manager.py:4615` `_resume_live`, :4728-4800 `_resume_from_row`; LLM via `app/api/broker.py:1568` | Claude Code re-sends its own transcript incl. `tool_result`. | ~ Force fresh spawn with filtered restore context when any earlier dep became unreadable (broker can't map tool_use → files). | M |
 | Kai engine | `app/chat/kai_engine_provider.py:314`, :1615-1627 | External history. | New engine session with filtered seed. | M |
-| Per-turn mark | `chat_turns` (`src/models/chat_turns.py:25-67`, #3937, migration `0250`); `chat_messages.parts` (`src/models/chat.py:144-175`); open turn `app/chat/turn_context.py:124` `read_turn` | No SP mark. | ~ New PG table `(chat_id, turn_id, corpus_file_id, sha256)` written at the predicate funnel. Feeds D19, H2, memories, delegation. | M |
+| Per-turn mark | `chat_turns` (`src/models/chat_turns.py:25-67`, #3937, migration `0250`); `chat_messages.parts` (`src/models/chat.py:144-175`); open turn `app/chat/turn_context.py:124` `read_turn` | No SP mark. | ~ New PG table `(chat_id, turn_id, corpus_file_id, sha256)` written at the predicate funnel. Feeds memories, delegation. | M |
 | Display-only reuse | `manager.py:5950-5960` | `sources_verdict` chips. | None. | — |
 
 ### 2.11 `agnes pull` packages / `knowledge.duckdb`
@@ -592,7 +596,7 @@ stale). `connectors/sharepoint/settings.py` holds credentials only.
 | #3893 | Effective toolset for agents on the kai engine (V13 PR 2a) | Adds `app/auth/run_identity.py`, `app/auth/admin_gate.py` (per-transport admin gate). ~ Possible D2 seam, owner-scoped. |
 | #3858 | Fix: read an agent's instruction artifact with its owner's access | Owner-identity read, artifact only (D17). |
 | #3582 | TEAG-234: reach agent output files from any run | New bearer file link — egress not in §4. |
-| #3937, #4003, #3897 | Chat durable turns (V15) | `chat_turns` table (migration `0250`) — natural home for per-turn SP marks (D19, H2). |
+| #3937, #4003, #3897 | Chat durable turns (V15) | `chat_turns` table (migration `0250`) — natural home for per-turn SP marks (D19). |
 | #3813 | Chat transcript export keeps tool results | Export now carries tool outputs (H5). |
 | #3785 | Tokenize each candidate chunk once per knowledge search | `search_with_meta` wraps `_search_with_meta`; predicate goes in the latter. No semantic change. |
 | #3914 | SR-M24: bound each knowledge digest LLM call by the remaining pass budget | Timeout only; digest still concatenates all chunks + previous output; route lines moved (`knowledge_search.py:589`, :541). |
@@ -620,7 +624,7 @@ Moved design references: `app/auth/access.py:900-929` → `:1005-1036`; `crawler
 
 1. Scheduled agent runs, webhook triggers and "run now" act as the agent owner today → under D16 they read no SharePoint?
    Who is the identity of a "run now" clicked by a non-owner? Artifact-watch runs?
-2. Slack channels bound to an agent: run as mentioner breaks today's per-thread ownership and owner concurrency pool.
+2. Slack channels bound to an agent: (corrected 2026-10-12) they already run as the mentioner; N4 keeps it.
 3. Admin SharePoint wizard (tree, search, shard/split plans) needs names to work — explicit D2 exception or redesign.
 4. `acl_sync.guarantee_mode` is read by `graph_pg.py:571` for tier hiding — what replaces it.
 5. Folder Reindex O4(a) gaps: brand-new folder; `unverified` new files in counts; shared job counts.

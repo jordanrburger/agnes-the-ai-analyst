@@ -32,7 +32,7 @@ import hashlib
 import logging
 import os
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import duckdb
@@ -517,6 +517,23 @@ class SyncOrchestrator:
             except Exception as exc:
                 _capture_orchestrator_exception(exc, op="rebuild_source", source=source_name)
                 raise
+
+    def refresh_source_sync_state(self, source_name: str, tables: Iterable[str] | None = None) -> None:
+        if not _validate_identifier(source_name, "source_name"):
+            raise InvalidSourceNameError(source_name)
+        db_file = _get_extracts_dir() / source_name / "extract.duckdb"
+        if not db_file.exists():
+            raise FileNotFoundError(f"no extract.duckdb for source {source_name}")
+        wanted = set(tables) if tables is not None else None
+        with rebuild_mutex():
+            conn = _open_duckdb(str(db_file), read_only=True)
+            try:
+                meta_rows = conn.execute("SELECT table_name, rows, size_bytes, query_mode FROM _meta").fetchall()
+            finally:
+                conn.close()
+            if wanted is not None:
+                meta_rows = [row for row in meta_rows if row[0] in wanted]
+            self._update_sync_state(meta_rows, source_name, raise_on_error=True)
 
     def migrate_to_backend(self, to: str) -> dict[str, list[str]]:
         """Full rebuild into an EXPLICITLY named target backend — the
@@ -1968,7 +1985,7 @@ class SyncOrchestrator:
             except Exception as e:
                 logger.error("Failed to attach remote source %s: %s", alias, e)
 
-    def _update_sync_state(self, meta_rows: list, source_name: str) -> None:
+    def _update_sync_state(self, meta_rows: list, source_name: str, *, raise_on_error: bool = False) -> None:
         """Update sync_state table in system.duckdb from _meta entries.
 
         The hash stored here MUST match what `agnes pull` computes
@@ -2284,6 +2301,8 @@ class SyncOrchestrator:
                     )
         except Exception as e:
             logger.warning("Could not update sync_state: %s", e)
+            if raise_on_error:
+                raise
 
     def _record_fallback_sync_state(self, conn, table_id: str, parquet_path) -> None:
         """Record a successful filesystem-fallback publish in sync_state.

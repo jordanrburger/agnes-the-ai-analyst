@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0274_agent_memory_client_session",
+    "0275_collection_name_is_id",
+    "0276_agent_action_policy",
+    "0277_report_actions"
+  ],
+  "stamp": "0278_private_client_sessions"
+}

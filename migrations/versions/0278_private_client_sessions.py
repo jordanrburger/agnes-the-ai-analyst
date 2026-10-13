@@ -1,7 +1,7 @@
 """private client sessions: session ids their owner marked private, refused by telemetry ingest
 
-Revision ID: 0274_private_client_sessions
-Revises: 0273_memory_rechecks
+Revision ID: 0278_private_client_sessions
+Revises: 0277_report_actions
 Create Date: 2026-10-12
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0274_private_client_sessions"
-down_revision: str | Sequence[str] | None = "0273_memory_rechecks"
+revision: str = "0278_private_client_sessions"
+down_revision: str | Sequence[str] | None = "0277_report_actions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
