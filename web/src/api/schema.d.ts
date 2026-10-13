@@ -49517,6 +49517,216 @@ export interface components {
             /** Unattributed Succeeded */
             unattributed_succeeded: number;
         };
+        /** TranscriptCounts */
+        TranscriptCounts: {
+            /** Mcp Calls */
+            mcp_calls: number;
+            /** Tool Calls */
+            tool_calls: number;
+            /** Tool Errors */
+            tool_errors: number;
+        };
+        /** TranscriptFreshness */
+        TranscriptFreshness: {
+            /** Hint */
+            hint?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Verified */
+            verified: boolean;
+        };
+        /** TranscriptResponse */
+        TranscriptResponse: {
+            counts: components["schemas"]["TranscriptCounts"];
+            /** Events */
+            events: (components["schemas"]["TranscriptTextEvent"] | components["schemas"]["TranscriptToolUseEvent"] | components["schemas"]["TranscriptToolResultEvent"])[];
+            freshness?: components["schemas"]["TranscriptFreshness"] | null;
+            /** Session File */
+            session_file: string;
+            session_meta: components["schemas"]["TranscriptSessionMeta"];
+            summary: components["schemas"]["TranscriptSummary"];
+            tokens: components["schemas"]["TranscriptTokens"] | null;
+            /** Turn Costs */
+            turn_costs: components["schemas"]["TranscriptTurnCost"][];
+            /** Username */
+            username: string;
+        };
+        /** TranscriptSessionMeta */
+        TranscriptSessionMeta: {
+            /** Cli Version */
+            cli_version?: string | null;
+            /** Cwd */
+            cwd?: string | null;
+            /** Git Branch */
+            git_branch?: string | null;
+            /** Models */
+            models?: string[] | null;
+            /** Session Id */
+            session_id?: string | null;
+        };
+        /** TranscriptSummary */
+        TranscriptSummary: {
+            /** Active Seconds */
+            active_seconds?: number | null;
+            /** Assistant Messages */
+            assistant_messages?: number | null;
+            /** Cache Creation Tokens */
+            cache_creation_tokens?: number | null;
+            /** Cache Read Tokens */
+            cache_read_tokens?: number | null;
+            /** Ended At */
+            ended_at?: string | null;
+            /** Input Tokens */
+            input_tokens?: number | null;
+            /** Mcp Calls */
+            mcp_calls?: number | null;
+            /** Output Tokens */
+            output_tokens?: number | null;
+            /** Primary Model */
+            primary_model?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Subagent Dispatches */
+            subagent_dispatches?: number | null;
+            /** Tool Calls */
+            tool_calls?: number | null;
+            /** Tool Errors */
+            tool_errors?: number | null;
+            /** User Id */
+            user_id?: string | null;
+            /** User Messages */
+            user_messages?: number | null;
+            /** Wall Seconds */
+            wall_seconds?: number | null;
+        };
+        /** TranscriptTextEvent */
+        TranscriptTextEvent: {
+            /** Is Meta */
+            is_meta?: boolean | null;
+            /** Is Sidechain */
+            is_sidechain?: boolean | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "text";
+            /** Message Id */
+            message_id?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Parent Uuid */
+            parent_uuid?: string | null;
+            /** Role */
+            role?: string | null;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Text */
+            text: string;
+            /** Ts */
+            ts?: string | null;
+            usage?: components["schemas"]["TranscriptUsage"] | null;
+            /** Uuid */
+            uuid?: string | null;
+        };
+        /** TranscriptTokens */
+        TranscriptTokens: {
+            /** Cache Creation */
+            cache_creation: number;
+            /** Cache Read */
+            cache_read: number;
+            /** Input */
+            input: number;
+            /** Output */
+            output: number;
+            /** Total */
+            total: number;
+        };
+        /** TranscriptToolResultEvent */
+        TranscriptToolResultEvent: {
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Is Error */
+            is_error: boolean;
+            /** Is Meta */
+            is_meta?: boolean | null;
+            /** Is Sidechain */
+            is_sidechain?: boolean | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "tool_result";
+            /** Message Id */
+            message_id?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Parent Uuid */
+            parent_uuid?: string | null;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Text */
+            text: string;
+            /** Tool Name */
+            tool_name?: string | null;
+            /** Tool Use Id */
+            tool_use_id?: string | null;
+            /** Ts */
+            ts?: string | null;
+            usage?: components["schemas"]["TranscriptUsage"] | null;
+            /** Uuid */
+            uuid?: string | null;
+        };
+        /** TranscriptToolUseEvent */
+        TranscriptToolUseEvent: {
+            /** Input */
+            input?: unknown;
+            /** Is Meta */
+            is_meta?: boolean | null;
+            /** Is Sidechain */
+            is_sidechain?: boolean | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "tool_use";
+            /** Message Id */
+            message_id?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Parent Uuid */
+            parent_uuid?: string | null;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Tool Name */
+            tool_name?: string | null;
+            /** Tool Use Id */
+            tool_use_id?: string | null;
+            /** Ts */
+            ts?: string | null;
+            usage?: components["schemas"]["TranscriptUsage"] | null;
+            /** Uuid */
+            uuid?: string | null;
+        };
+        /** TranscriptTurnCost */
+        TranscriptTurnCost: {
+            /** Cost Usd */
+            cost_usd: number | null;
+            /** Turn Key */
+            turn_key: string;
+        };
+        /** TranscriptUsage */
+        TranscriptUsage: {
+            /** Cache Creation */
+            cache_creation: number;
+            /** Cache Read */
+            cache_read: number;
+            /** Input */
+            input: number;
+            /** Output */
+            output: number;
+        };
         /** TransferOwnershipBody */
         TransferOwnershipBody: {
             /** New Owner User Id */
@@ -68984,7 +69194,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["TranscriptResponse"];
                 };
             };
             /** @description Not authenticated */
