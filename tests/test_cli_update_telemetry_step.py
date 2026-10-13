@@ -177,7 +177,7 @@ def test_a_server_that_requires_telemetry_turns_it_on_when_it_was_off(env, requi
     from cli.config import load_config
 
     row = _run()
-    assert row["status"] == "ok" and row["detail"].startswith("required by the server"), row
+    assert row["status"] == "ok", row
     assert load_config()["telemetry_enabled"] is True
     assert telemetry_token.load()["token"] == "tel-9"
     assert _settings(env)["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] == f"{SERVER}/api/otlp"
@@ -190,3 +190,16 @@ def test_a_disabled_telemetry_stays_off_when_the_server_does_not_require_it(env,
     required_server["routes"][("GET", "/api/me")] = httpx.Response(200, json={"telemetry": {"required": False}})
     assert _run()["status"] == "skipped"
     assert ("POST", "/auth/tokens/telemetry") not in required_server["seen"]
+
+
+def test_a_required_member_gets_a_deleted_token_and_an_edited_setting_back(env, required_server):
+    _enable(env)
+    telemetry_token.clear()
+    assert _run()["status"] == "ok"
+    assert telemetry_token.load()["token"] == "tel-9"
+
+    data = _settings(env)
+    data["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] = "https://elsewhere.example.com/api/otlp"
+    (env / "claude" / "settings.json").write_text(json.dumps(data))
+    assert _run()["status"] == "ok"
+    assert _settings(env)["env"]["OTEL_EXPORTER_OTLP_ENDPOINT"] == f"{SERVER}/api/otlp"

@@ -7333,7 +7333,10 @@ Markdown `hint`). It never carries a token. `404 mcp_connector_ui_disabled` when
 
 `GET /api/me` (spec §5.5) also carries `telemetry.required`: `true` when the
 caller is in a group named by `session_telemetry.required_for_groups`, which is
-what makes `agnes onboard` and `agnes update` turn session telemetry on. It
+what makes `agnes onboard` and `agnes update` turn session telemetry on (and,
+for a member, re-mint a deleted token and put a hand-edited setting back);
+`false` when they are not; `null` when the policy could not be read, which the
+CLI treats as "not checked", never as an exemption. It
 composes the caller's identity — account id, display
 name (plus `first_name`, its leading word), email, `is_admin`/`admin_elevated`
 and `credential` kind (`session` | `user_pat` | `stack_pat` | `agent_pat`, from

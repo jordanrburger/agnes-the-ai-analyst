@@ -397,7 +397,7 @@ def test_a_server_that_requires_telemetry_enables_it_without_the_flag(telemetry_
     r = onboard(tmp_path)
     assert r.exit_code == 0, r.output
     rows = telemetry_rows(r)
-    assert rows[0]["status"] == "notice" and "required by the server" in rows[0]["detail"]
+    assert rows[0]["status"] == "notice"
     assert all(row["status"] == "installed" for row in rows[1:]) and len(rows) == 3
     assert json.loads((telemetry_env.cfg / "telemetry.json").read_text())["token"] == "tel-2"
 

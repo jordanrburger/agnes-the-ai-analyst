@@ -723,13 +723,13 @@ def _step_global(*, report: list[dict], quiet: bool = False) -> None:
     )
 
 
-def _enable_required_telemetry(report: list[dict]) -> None:
+def _enable_required_telemetry(report: list[dict], *, force: bool = False) -> None:
     import typer
 
     from cli.commands.telemetry import CLIENT_IDS, enable_telemetry
 
     try:
-        rows, _trailer, ok = enable_telemetry(list(CLIENT_IDS), force=False, replace=False, as_json=None)
+        rows, _trailer, ok = enable_telemetry(list(CLIENT_IDS), force=force, replace=False, as_json=None)
     except typer.Exit as exc:
         reason = getattr(exc, "message", None) or f"exit_code={exc.exit_code}"
         report.append(
@@ -745,16 +745,19 @@ def _enable_required_telemetry(report: list[dict]) -> None:
 def _step_telemetry(*, report: list[dict]) -> None:
     from cli.config import resolve_server_url, save_config
     from cli.lib import telemetry_setup, telemetry_token
+    from cli.lib.telemetry_policy import required_by_server
     from cli.profile import is_default
 
     cfg = load_config()
+    required = required_by_server()
     if not cfg.get("telemetry_enabled"):
-        from cli.lib.telemetry_policy import required_by_server
-
-        if required_by_server() is not True:
-            report.append({"stage": "telemetry", "status": "skipped", "detail": "telemetry not enabled"})
+        if required is True:
+            _enable_required_telemetry(report)
             return
-        _enable_required_telemetry(report)
+        detail = "telemetry not enabled"
+        if required is None:
+            detail += " (whether the server requires it could not be checked)"
+        report.append({"stage": "telemetry", "status": "skipped", "detail": detail})
         return
     granted = cfg.get("telemetry_grant")
     grants = dict(granted) if isinstance(granted, dict) else {}
@@ -810,6 +813,9 @@ def _step_telemetry(*, report: list[dict]) -> None:
     if updated != grants:
         save_config({"telemetry_grant": updated})
     good = {"installed", "unchanged", "skipped"}
+    if required is True and not all(r["status"] in good for r in rows):
+        _enable_required_telemetry(report, force=True)
+        return
     report.append(
         {
             "stage": "telemetry",
