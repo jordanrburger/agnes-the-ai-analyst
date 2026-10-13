@@ -1,21 +1,18 @@
 {
   "path": "/admin/adoption/users/{user_id}",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Adoption · user",
     "chrome": "admin",
     "admin": true,
     "entity": "user"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
-    "seed": "user"
-  },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/admin/adoption/users/{user_id}",
+    "flipped": "2026-10-13",
     "heads": {
       "jinja": [
         "app/web/templates/admin_adoption_user.html",
@@ -32,5 +29,10 @@
         "note": "the KPI tile helpers, number formatters and time-range options the overview page and this page both render; a change there restyles both React heads"
       }
     ]
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "user"
   }
 }

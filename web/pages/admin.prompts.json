@@ -1,20 +1,17 @@
 {
   "path": "/admin/prompts",
   "status": {
-    "state": "staged",
-    "pr": 4139
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Prompts",
     "chrome": "admin",
     "admin": true
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": []
-  },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/admin/prompts",
+    "flipped": "2026-10-13",
     "heads": {
       "jinja": [
         "app/web/templates/admin_prompts.html",
@@ -28,5 +25,9 @@
       ]
     },
     "shared": []
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
   }
 }

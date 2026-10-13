@@ -1,16 +1,18 @@
 {
   "path": "/news",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "News",
     "chrome": "app",
     "guard": "news",
     "admin": false
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/news",
+    "flipped": "2026-10-13",
     "heads": {
       "jinja": [
         "app/web/templates/news.html"
