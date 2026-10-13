@@ -233,6 +233,24 @@ _Avoid_: Split, child run, parallel crawl
 An update of one folder of a Collection fed by a Scope, asked for by any reader of the Collection and run apart from the Connection's Crawl: new and changed Documents in the folder and its subfolders are indexed, and Documents whose files are gone are removed. Not a re-ingest, which processes one Document again from the content Agnes already stores.
 _Avoid_: Resync, refresh, re-crawl, folder sync
 
+### SharePoint Access
+
+**Read Model**:
+The rule that decides who may read a Document that came from SharePoint. Under the **Collection** model, the default, it is the Collection's own access, as for any Document. Under the **Document** model each Document is judged on its own, by who may open it in SharePoint. An admin chooses one for the whole instance.
+_Avoid_: Permission model, access mode, ACL mode
+
+**SharePoint Origin**:
+Whether a Document came from SharePoint or not. It is fixed by where the Document came from and never by the Collection it later sits in, so moving a Document out of its Collection does not make it an ordinary one. A Document that cannot be shown to have a non-SharePoint origin is treated as coming from SharePoint.
+_Avoid_: Source type, SharePoint flag, SharePoint-backed
+
+**ACL Set** _(not built yet)_:
+The list of people and groups SharePoint lets open a Document, read from the nearest folder or file above it that has its own permissions. Documents that inherit their permissions share one ACL Set.
+_Avoid_: Permission set, access list, ACL (unqualified)
+
+**ACL Binding** _(not built yet)_:
+The link from one Document to the ACL Set that applies to it. A Document with no current ACL Binding is hidden from everyone while the Document model is on.
+_Avoid_: Binding (unqualified, it also means a person's linked Entra identity), permission link
+
 ## Store
 
 **Store**:

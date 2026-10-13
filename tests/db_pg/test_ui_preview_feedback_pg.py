@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import pytest
 import sqlalchemy as sa
 
 from tests.db_pg.test_artifacts_api_pg import _skip_unless_pg
+
+pytestmark = pytest.mark.pg_only
 
 KEY = "example-preview"
 

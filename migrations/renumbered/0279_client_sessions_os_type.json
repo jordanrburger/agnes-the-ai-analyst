@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0279_sharepoint_read_foundation"
+  ],
+  "stamp": "0280_client_sessions_os_type"
+}

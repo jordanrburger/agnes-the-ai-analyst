@@ -5,6 +5,8 @@ import time
 import pytest
 import sqlalchemy as sa
 
+pytestmark = pytest.mark.pg_only
+
 
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}

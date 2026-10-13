@@ -25,6 +25,8 @@ import yaml
 
 from app.auth.jwt import create_access_token
 
+pytestmark = pytest.mark.pg_only
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}

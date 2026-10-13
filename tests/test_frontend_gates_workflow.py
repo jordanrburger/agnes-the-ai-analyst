@@ -20,7 +20,9 @@ Design constraints:
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -93,3 +95,43 @@ def test_failure_artifact_collects_the_log_serve_sh_actually_writes(workflow) ->
         f"the gates upload {paths} but serve.sh writes web/gates/output/{written} — "
         "a failed run would ship no server log"
     )
+
+
+def _gates_decision(tmp_path: Path, change: dict[str, str | None], rename: tuple[str, str] | None = None) -> str:
+    def git(*args: str) -> str:
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        return subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+    git("init", "-q")
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web" / "page.tsx").write_text("export const page = 1\n" * 20)
+    (tmp_path / "README.md").write_text("x\n")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    if rename:
+        git("mv", *rename)
+    for path, content in change.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(content or "")
+    git("add", "-A")
+    git("commit", "-qm", "head")
+    step = next(s for s in yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["decide"]["steps"] if s.get("id") == "paths")
+    output = tmp_path / "out"
+    env = {**os.environ, "EVENT": "merge_group", "MQ_BASE": base, "MQ_HEAD": git("rev-parse", "HEAD"), "GITHUB_OUTPUT": str(output)}
+    subprocess.run(["bash", "-c", step["run"]], cwd=tmp_path, check=True, env=env, capture_output=True)
+    return output.read_text().strip()
+
+
+@pytest.mark.parametrize(
+    ("change", "rename", "expected"),
+    [
+        pytest.param({"README.md": "y\n"}, None, "run=false", id="docs-only-skips"),
+        pytest.param({"web/page.tsx": "export const page = 2\n"}, None, "run=true", id="web-change-runs"),
+        pytest.param({"src/engine.py": "x = 1\n"}, None, "run=true", id="backend-change-runs"),
+        pytest.param({"uv.lock": "x\n"}, None, "run=true", id="dependency-change-runs"),
+        pytest.param({}, ("web/page.tsx", "page.tsx"), "run=true", id="rename-out-of-web-runs"),
+    ],
+)
+def test_frontend_gates_run_when_what_the_server_serves_changes(tmp_path: Path, change, rename, expected) -> None:
+    assert _gates_decision(tmp_path, change, rename) == expected

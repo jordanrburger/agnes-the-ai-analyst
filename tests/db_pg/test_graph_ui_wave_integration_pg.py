@@ -14,6 +14,7 @@ Reuses the ingest suite's seeding helpers rather than duplicating them.
 """
 
 from __future__ import annotations
+from src.sharepoint_access.scope import read_scope_for_user as _scope
 
 from tests.db_pg.test_graph_ingest_pg import (  # noqa: F401,F811  (shared fixtures)
     CORPUS_A,
@@ -64,10 +65,10 @@ def test_ingest_run_report_summary_and_count_agree(pg_env, repo):  # noqa: F811
     assert runs[0]["claims_written"] == 1
 
     # collection detail: the facts summary lists the ingested subject.
-    summary = repo.collection_graph_summary(_admin(), CORPUS_A)
+    summary = repo.collection_graph_summary(_scope(_admin()), CORPUS_A)
     types = {f["type"] for f in summary["facts"]}
     assert "engagement" in types
 
     # Library card: the caller-scoped count agrees with what was ingested.
-    count = repo.count_visible_nodes_for_collection(_admin(), CORPUS_A)
+    count = repo.count_visible_nodes_for_collection(_scope(_admin()), CORPUS_A)
     assert count >= 1

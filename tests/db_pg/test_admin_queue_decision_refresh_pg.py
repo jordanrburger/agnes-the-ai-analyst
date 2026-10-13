@@ -6,6 +6,8 @@ import pytest
 
 from app.services import admin_queue_notify as aqn
 
+pytestmark = pytest.mark.pg_only
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
