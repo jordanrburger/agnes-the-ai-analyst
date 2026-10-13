@@ -36,3 +36,9 @@ def test_own_host_on_another_port_is_removed():
 
     assert ":8443" not in cleaned
     assert LINK_REMOVED in cleaned
+
+
+def test_own_link_followed_by_punctuation_is_kept():
+    text = "See https://hub.example.com:443, then reply"
+
+    assert neutralize_foreign_links(text, HOSTS) == text

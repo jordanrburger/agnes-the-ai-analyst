@@ -47,7 +47,9 @@ def _authority(url: str) -> str:
 def neutralize_foreign_links(text: str, hosts: frozenset[str]) -> str:
     def replace(match: re.Match[str]) -> str:
         found = match.group(0)
-        return found if _authority(found if "://" in found else f"https://{found}") in hosts else LINK_REMOVED
+        link = found.rstrip(".,;:!?)]}'\"")
+        tail = found[len(link) :]
+        return found if _authority(link if "://" in link else f"https://{link}") in hosts else LINK_REMOVED + tail
 
     return _LINK.sub(replace, text)
 
