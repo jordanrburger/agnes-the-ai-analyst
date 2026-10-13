@@ -23,7 +23,9 @@
   Push now also lists the projects folders of every worktree that
   `git worktree list` reports for the workspace's repository (including Claude
   Code's own `<workspace>/.claude/worktrees/<name>`), and `--transcript`
-  accepts a file from one of them. The export policy, `/agnes-private` and
+  accepts a file from one of them. A workspace in a subfolder of its
+  repository maps to the same subfolder of each worktree, so sessions started
+  elsewhere in the repository stay out. The export policy, `/agnes-private` and
   token redaction apply as for the workspace's own sessions, and a session id
   found in two folders is uploaded once. Without git, or outside a
   repository, push behaves as before.

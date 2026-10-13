@@ -102,6 +102,21 @@ def test_list_session_files_includes_git_worktree_folders(monkeypatch, tmp_path)
     assert list_session_files(workspace) == [own, in_sibling, in_nested]
 
 
+def test_list_session_files_of_a_subfolder_workspace_skips_worktree_roots(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    repo = tmp_path / "repo"
+    side = tmp_path / "repo-side"
+    make_repo_with_worktrees(repo, side)
+    workspace = repo / "analysis"
+    workspace.mkdir()
+    own = _write_session(session_dir(workspace), "a.jsonl")
+    in_side_workspace = _write_session(session_dir(side / "analysis"), "b.jsonl")
+    _write_session(session_dir(repo), "c.jsonl")
+    _write_session(session_dir(side), "d.jsonl")
+
+    assert list_session_files(workspace) == [own, in_side_workspace]
+
+
 def test_list_session_files_ignores_worktrees_when_git_is_unusable(monkeypatch, tmp_path):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
     workspace = tmp_path / "ws"

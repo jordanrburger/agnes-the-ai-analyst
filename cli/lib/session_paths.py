@@ -107,11 +107,14 @@ def _worktree_list_output(workspace: Path) -> str | None:
 
 
 def git_worktree_paths(workspace_root: str | Path) -> list[Path]:
-    """Paths of the git worktrees of *workspace_root*'s repository, itself excluded.
+    """The workspace's counterpart in every other git worktree of its repository.
 
-    Empty when git is missing or slower than the timeout, or when the
-    workspace is not inside a repository. A bare repository is not a worktree
-    and a path git had to quote (control characters) is skipped.
+    When the workspace is a subfolder of its repository, the counterpart is the
+    same subfolder in each worktree, never the worktree's root, so sessions
+    started elsewhere in the repository are not picked up. Empty when git is
+    missing or slower than the timeout, or when the workspace is not inside a
+    repository. A bare repository is not a worktree and a path git had to
+    quote (control characters) is skipped.
     """
     workspace = Path(workspace_root)
     if not workspace.is_dir():
@@ -119,17 +122,28 @@ def git_worktree_paths(workspace_root: str | Path) -> list[Path]:
     output = _worktree_list_output(workspace)
     if output is None:
         return []
-    own_folder = encode_workspace(workspace)
-    own_real_path = workspace.resolve()
-    found: list[Path] = []
+    worktrees: list[Path] = []
     for block in output.split("\n\n"):
         lines = block.splitlines()
         path = next((line[len("worktree ") :] for line in lines if line.startswith("worktree ")), None)
         if path is None or "bare" in lines or path.startswith('"'):
             continue
-        if encode_workspace(path) == own_folder or Path(path).resolve() == own_real_path:
+        worktrees.append(Path(path))
+    own_real_path = workspace.resolve()
+    containing = [w for w in worktrees if own_real_path.is_relative_to(w.resolve())]
+    if not containing:
+        return []
+    home = max(containing, key=lambda w: len(w.resolve().parts))
+    subfolder = own_real_path.relative_to(home.resolve())
+    own_folder = encode_workspace(workspace)
+    found: list[Path] = []
+    for worktree in worktrees:
+        if worktree == home:
             continue
-        found.append(Path(path))
+        counterpart = worktree / subfolder
+        if encode_workspace(counterpart) == own_folder or counterpart.resolve() == own_real_path:
+            continue
+        found.append(counterpart)
     return found
 
 
