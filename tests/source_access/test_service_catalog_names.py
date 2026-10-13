@@ -176,6 +176,17 @@ def test_the_catalog_names_refusal_says_what_to_use(renamed_view, analyst_with_s
     detail = r.json()["detail"]
     assert detail["reason"] == "passthrough_path_unsupported"
     assert "catalog name" in detail["hint"]
+    assert "catalog_names" not in detail
+
+    from src.source_access.catalog_names import assert_catalog_names_only
+
+    analyst = {"id": "analyst1", "email": "analyst@test.com"}
+    for spelling in ("ops.svc_src", "`test-data-prj.ops.svc_src`", "`test-data-prj`.ops.svc_src"):
+        with pytest.raises(SourceAccessRefusal) as exc:
+            assert_catalog_names_only(analyst, f"SELECT * FROM {spelling} CROSS JOIN fin.hidden_v", admin=False)
+        detail = exc.value.to_detail()
+        assert detail["catalog_names"] == {spelling.replace("`", ""): "svc"}
+        assert "-> svc" in detail["hint"] and "hr_view" not in str(detail)
 
 
 @pytest.mark.parametrize(
