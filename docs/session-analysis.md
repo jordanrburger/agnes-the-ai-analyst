@@ -47,6 +47,21 @@ before anything else happens:
   per-`(processor, session_file)` state, content-hash idempotency and
   `version`-bump backfill unchanged.
 
+  Only `user` and `assistant` lines (and the legacy top-level
+  `tool_use_result`) become messages. Every other line Claude Code writes
+  (`attachment`, `last-prompt`, `cost-state`, `summary`,
+  `file-history-snapshot`, …) is bookkeeping, so it never sets
+  `message_count` or `last_message_role`. A transcript with no user or
+  assistant text at all is skipped before the LLM call and stores no row. The
+  runner still marks the file processed, so it is looked at again only when
+  it grows. Older `agnes push` clients uploaded such bookkeeping-only files,
+  and this check keeps them from being billed and counted as failed "other"
+  tasks. Migration `0281` deleted the rows they had already produced
+  (analyst, zero turns, zero messages, no memory signal or proposal evidence
+  attached). Rows extracted before this change keep their old
+  `message_count` and `last_message_role` until the conversation is
+  re-extracted.
+
 Both are scheduled — see [Scheduling](#scheduling) below.
 
 Both corpora funnel through one shared core in `src/session_analysis/` —
