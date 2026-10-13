@@ -1,3 +1,4 @@
+import { SearchInput } from '@keboola/design'
 import { ExclusiveFacetFilter, type ExclusiveFacet } from '../../patterns'
 
 const STATUS_FACET: ExclusiveFacet = {
@@ -32,8 +33,6 @@ export interface FilterBarProps {
   onStatusChange: (v: string) => void
   type: string
   onTypeChange: (v: string) => void
-  name: string
-  onNameChange: (v: string) => void
   version: string
   onVersionChange: (v: string) => void
   submitter: string
@@ -46,8 +45,6 @@ export function SubmissionsFilterBar({
   onStatusChange,
   type,
   onTypeChange,
-  name,
-  onNameChange,
   version,
   onVersionChange,
   submitter,
@@ -58,19 +55,16 @@ export function SubmissionsFilterBar({
     <div className="subs-filterbar">
       <ExclusiveFacetFilter facet={STATUS_FACET} value={status} onChange={onStatusChange} />
       <ExclusiveFacetFilter facet={TYPE_FACET} value={type} onChange={onTypeChange} />
-      <input
-        type="text"
-        aria-label="Name contains"
-        placeholder="Name contains"
-        value={name}
-        onChange={(e) => onNameChange(e.target.value)}
-      />
-      <input
-        type="text"
+      <SearchInput
+        type="search"
+        sizing="medium"
         aria-label="Version contains"
-        placeholder="Version contains"
+        placeholder="Version contains…"
+        autoComplete="off"
         value={version}
-        onChange={(e) => onVersionChange(e.target.value)}
+        disableDebounce
+        allowClear
+        onValueChange={onVersionChange}
       />
       {submitter && (
         <div className="subs-filter-chip">

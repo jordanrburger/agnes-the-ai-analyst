@@ -83,17 +83,19 @@ function ToolRun({ cards, errors }: { cards: ToolCard[]; errors: number }) {
     errors ? `, ${errors} failed` : ''
   }: ${names}`
   return (
-    <InlineStepGroup
-      label={label}
-      variant={errors ? 'error' : 'success'}
-      isExpanded={open}
-      onToggle={() => setOpen((v) => !v)}
-      surface="var(--ds-surface)"
-    >
-      {cards.map((card) => (
-        <ToolStep key={card.key} card={card} />
-      ))}
-    </InlineStepGroup>
+    <div className="tailwindcss-preflight transcript__run">
+      <InlineStepGroup
+        label={label}
+        variant={errors ? 'error' : 'success'}
+        isExpanded={open}
+        onToggle={() => setOpen((v) => !v)}
+        surface="var(--ds-surface)"
+      >
+        {cards.map((card) => (
+          <ToolStep key={card.key} card={card} />
+        ))}
+      </InlineStepGroup>
+    </div>
   )
 }
 

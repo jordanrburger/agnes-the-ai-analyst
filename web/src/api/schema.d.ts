@@ -30396,12 +30396,21 @@ export interface components {
             /** Next Offset */
             next_offset?: number | null;
         };
+        /** AccessNotWalkedScope */
+        AccessNotWalkedScope: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+        };
         /** AccessReadiness */
         AccessReadiness: {
             /** Drives Fresh */
             drives_fresh: boolean;
             /** Drives Walked */
             drives_walked: boolean;
+            /** Files Not Ready */
+            files_not_ready: number;
             /** Origin Classification Pending */
             origin_classification_pending: number;
             /** Unbound Sharepoint Files */
@@ -31181,6 +31190,11 @@ export interface components {
             last_synced_at?: string | null;
             /** Sync Schedule */
             sync_schedule?: string | null;
+            /**
+             * Sync Schedule Default
+             * @default daily 03:30
+             */
+            sync_schedule_default: string;
             /** Url */
             url?: string | null;
         };
@@ -35793,6 +35807,8 @@ export interface components {
             membership_snapshots: {
                 [key: string]: number;
             };
+            /** Not Walked Scopes */
+            not_walked_scopes: components["schemas"]["AccessNotWalkedScope"][];
             readiness: components["schemas"]["AccessReadiness"];
             /** Site Groups */
             site_groups: {

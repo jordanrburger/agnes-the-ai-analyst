@@ -681,9 +681,9 @@ def _admin_setup_rail() -> object:
     chain claiming zero progress.
     """
     try:
-        from app.services.admin_dashboard import resolve_setup_rail
+        from app.services.admin_dashboard import setup_rail_without_waiting
 
-        return resolve_setup_rail()
+        return setup_rail_without_waiting()
     except Exception:
         logger.warning("rail: admin setup chain unavailable", exc_info=True)
         return None
@@ -1929,6 +1929,13 @@ def how_it_works_page(
     ]
 
     from app.web.agent_registry import connect_agents
+    from src.repositories import RequiresPostgresBackend, client_sessions_repo
+
+    try:
+        client_sessions_repo()
+        session_telemetry_available = True
+    except RequiresPostgresBackend:
+        session_telemetry_available = False
 
     server_url = str(request.base_url).rstrip("/")
     ctx = _build_context(
@@ -1941,6 +1948,7 @@ def how_it_works_page(
         skills=skills,
         server_url=server_url,
         connect_agents=connect_agents(),
+        session_telemetry_available=session_telemetry_available,
     )
     return templates.TemplateResponse(request, "how_it_works.html", ctx)
 
@@ -2122,8 +2130,9 @@ async def whats_new_page(
     return templates.TemplateResponse(request, "whats_new.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/news", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/news", response_class=HTMLResponse)
-async def admin_news_editor(
+def admin_news_editor(
     request: Request,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -4212,7 +4221,9 @@ def library_folder_peek_rows(
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     files = corpus_files_repo().list_for_corpus(col["id"], limit=_LIBRARY_FOLDER_PEEK, scope=scope)
@@ -4262,7 +4273,9 @@ async def library_matching_file_rows(
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     files = corpus_files_repo().list_for_corpus(
@@ -4300,7 +4313,9 @@ def library_detail(
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
     # Owner-aware: the creator can open their private upload without a grant.
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     cf_repo = corpus_files_repo()
@@ -4539,7 +4554,9 @@ def library_graph_section(
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
     is_admin = is_user_admin(user["id"], conn)
-    if not is_admin and not can_access_collection(user["id"], col["id"], conn):
+    if (not is_admin and not can_access_collection(user["id"], col["id"], conn)) or not scope.can_read_corpus(
+        col["id"]
+    ):
         raise HTTPException(status_code=404, detail="collection_not_found")
 
     facts_repo_ = _facts_repo_if_available()
@@ -8707,7 +8724,7 @@ async def admin_adoption_page(
     f"{LEGACY_MIRROR_PREFIX}/admin/adoption/users/{{user_id}}", response_class=HTMLResponse, include_in_schema=False
 )
 @router.get("/admin/adoption/users/{user_id}", response_class=HTMLResponse)
-async def admin_adoption_user_page(
+def admin_adoption_user_page(
     user_id: str,
     request: Request,
     user: dict = Depends(require_admin),
@@ -9507,8 +9524,9 @@ async def admin_workspace_prompt_page(request: Request):
     return RedirectResponse(url="/admin/prompts", status_code=308)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/me/profile", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/me/profile", response_class=HTMLResponse)
-async def profile_page(
+def profile_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

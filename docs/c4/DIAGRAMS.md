@@ -1305,6 +1305,7 @@ flowchart LR
   e_apiSharepointAccess -->|"corpus_files origin, content dependencies and the read model's inputs [SQL]"| e_appState
   e_apiSharepointAccess -->|"Reads sharepoint.read_model on every call [in-process]"| e_apiConfig
   e_apiSharepointAccess -->|"Takes the human caller and the admin bypass from the authenticated request…"| e_apiPatResolver
+  e_apiSharepointAccess -->|"Clears every replica's readable-ACL-Set cache on sp-readability-invalidate…"| e_coordination
   e_apiCollectionsApi -->|"Scopes file lists, previews and search to what the caller may read [in-process]"| e_apiSharepointAccess
   e_apiKnowledgeSearch -->|"Scopes chunk search and digest reads [in-process]"| e_apiSharepointAccess
   e_apiKnowledgeApi -->|"Gates memory and digest delivery on their sources [in-process]"| e_apiSharepointAccess
@@ -2733,6 +2734,7 @@ flowchart LR
   e_wkSessionAnalysis["Session facet analysis<br/>[Component in role: worker: Python, LLM]"]
   e_wkKnowledgePackaging["Knowledge packaging and digests<br/>[Component in role: worker: Python]"]
   e_wkArtifactsJobs["Artifacts maintenance jobs<br/>[Component in role: worker: Python]"]
+  e_coordination["Coordination backend<br/>[Container in Agnes: Redis #124; in-process]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
   e_stateDisk[("Instance data disk<br/>[Container in Agnes: Filesystem]")]
   e_cliAdminData["Admin commands for data, access and the instance<br/>[Component in agnes CLI: Python]"]
@@ -2768,6 +2770,7 @@ flowchart LR
   e_wkSpPermissions -->|"Drive listing, item permissions, site groups and role definitions [Microsoft…"| e_sharepoint
   e_wkSpPermissions -->|"App-only tokens; users' transitive groups, owned groups and account state…"| e_entra
   e_wkSpPermissions -->|"ACL Sets, ACL Bindings, drive leases and Membership Snapshots [SQL]"| e_appState
+  e_wkSpPermissions -->|"Publishes sp-readability-invalidate after a walk or membership refresh [Redis]"| e_coordination
   e_wkCrawler -->|"App-only token with certificate credentials [HTTPS]"| e_entra
   e_wkCrawler -->|"Converts each file to markdown [in-process]"| e_wkConvert
   e_wkCrawler -->|"Anonymizes markdown before ingest [in-process]"| e_wkAnonymize
@@ -2808,9 +2811,11 @@ flowchart LR
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
+  classDef infra fill:#444444,stroke:#222222,color:#ffffff
   class e_apiEgressSafety,e_apiAudit,e_apiGrants,e_apiPolicies,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiBuilders,e_apiArtifactsService,e_apiStore,e_apiUsage,e_apiSessionPipeline,e_apiLlmObservability,e_apiWalletPayments,e_gwFileIntake,e_wkRuntime,e_wkProductJobs,e_wkCrawler,e_wkSpPermissions,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_cliAdminData component
   class e_appState,e_stateDisk datastore
   class e_sharepoint,e_entra,e_anthropic,e_vertex,e_openaiCompat external
+  class e_coordination infra
 ```
 
 ### role: worker › Content and analytics
