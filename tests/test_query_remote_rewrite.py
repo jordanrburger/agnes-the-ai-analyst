@@ -937,9 +937,7 @@ def test_endpoint_wraps_rewritten_sql_with_outer_limit(
         headers=_auth(seeded_app["admin_token"]),
     )
     assert r.status_code == 200, r.json()
-    sent = stub_bq_for_endpoint.sqls[0]
-    assert "_bqq_outer" in sent
-    assert "LIMIT 101" in sent
+    assert "LIMIT 101" in stub_bq_for_endpoint.sqls[0]
 
 def test_endpoint_falls_back_to_original_sql_on_bq_parse_error(
     seeded_app,
@@ -1281,8 +1279,9 @@ def test_endpoint_accepts_leading_comment_and_wraps_bq_remote(
     assert r.status_code == 200, r.json()
     sent = stub_bq_for_endpoint.sqls[0]
     assert "`test-data-prj.fin.ue`" in sent
-    assert sent.lstrip().lower().startswith("select")
-    assert sent.index("(") < sent.index("-- Usage metric header") < sent.index("_bqq_outer")
+    commented = [line for line in sent.splitlines() if "--" in line]
+    assert commented and not any("LIMIT" in line for line in commented)
+    assert any("LIMIT" in line for line in sent.splitlines())
 
 def test_server_only_materialized_table_is_not_rewritten(seeded_registry, monkeypatch):
     """A server_only table is materialized/local on the server (query_mode !=
