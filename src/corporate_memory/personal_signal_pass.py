@@ -41,7 +41,7 @@ _DATE_EXPRESSION = re.compile(
 
 _SPECIAL_CATEGORY = re.compile(
     r"\b(diagnos\w*|cancer|illness|sick|disease|pregnan\w*|disab\w*|therap\w*|medication|depress\w*|"
-    r"religio\w*|church|mosque|synagogue|faith|atheis\w*|gay|lesbian|bisexual|transgender|sexual\w*|"
+    r"religio\w*|church|mosque|synagogue|faith|atheis\w*|gay|lesbian|bisexual|transgender|lgbt\w*|queer|sexual\w*|"
     r"political party|votes? for|union member\w*|trade union|biometric|fingerprint|genetic|dna)\b",
     re.IGNORECASE,
 )
