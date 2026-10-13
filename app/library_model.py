@@ -1571,16 +1571,24 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             logger.warning("/library: fact counts failed: %s", e)
     # `file_count` per collection, in ONE query — replaces the per-collection
     # `list_for_corpus` fetch every card used to pay to learn its own count.
-    # The only per-collection file read the index still does is the single
-    # bounded `limit=1` fetch below, for the one-file "this card IS the file"
-    # case — a folder's own rows are never listed here at all now, however
-    # small (round 2 of the incident fix — see `_LIBRARY_FOLDER_PEEK`).
     _file_counts: dict = {}
     if cf_repo is not None:
         try:
             _file_counts = cf_repo.count_by_corpus(_facts_scope)
         except Exception as e:
             logger.warning("/library: file counts failed: %s", e)
+    _single_files: dict = {}
+    if cf_repo is not None:
+        _single_ids = [
+            c["id"]
+            for c in _all_cols
+            if _file_counts.get(c["id"], 0) == 1
+            and (caller_is_admin or c.get("created_by") == uid or c["id"] in granted_to_me)
+        ]
+        try:
+            _single_files = cf_repo.list_for_corpora(_single_ids, scope=_facts_scope)
+        except Exception as e:
+            logger.warning("/library: single-file rows failed: %s", e)
     # Which connected system each collection MIRRORS (SharePoint …) — one
     # connections read for the page, shown on the folder row so a reader can
     # tell a SharePoint mirror from an upload at a glance
@@ -1648,10 +1656,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             files: list = []
             first_file = None
             if file_count == 1:
-                try:
-                    files = cf_repo.list_for_corpus(col["id"], limit=1, scope=_facts_scope)
-                except Exception:
-                    files = []
+                files = _single_files.get(col["id"], [])[:1]
                 if files:
                     f0 = files[0]
                     first_file = {
@@ -2055,7 +2060,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     from app.services.library_grants import granted_plugins, granted_recipes
     from app.services.stack_resolver import StackResolver
 
-    resolver = StackResolver()
+    resolver = StackResolver(memoize_reads=True)
 
     def _granted_ids(rt: str) -> set:
         try:

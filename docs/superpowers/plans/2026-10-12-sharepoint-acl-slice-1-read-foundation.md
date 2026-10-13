@@ -17,7 +17,7 @@ real predicate.
 `src/sharepoint_access/dependencies.py` with table `sp_content_dependencies`,
 `src/sharepoint_access/manifest.py::manifest_readable`, `src/sharepoint_access/read_model.py::current()`.
 
-**Alembic revision:** `0278_sharepoint_read_foundation` (assigned by sp-acl-impl-lead; `0273` is held by PR #4133
+**Alembic revision:** `0279_sharepoint_read_foundation` (assigned by sp-acl-impl-lead; `0273` is held by PR #4133
 (corporate memory re-checks)). Before push: `git ls-tree origin/main migrations/versions/` and open PRs; renumber if
 `main` moved past it.
 
@@ -127,7 +127,7 @@ Order: 1 → 2 → 3 (interface) → 3a–3d in parallel → 4 → 5 → 6 → 7
 
 ### Task 2. `sp_origin`, the write rule and the classification job
 
-- **Migration** `0278_sharepoint_read_foundation.py` (also holds task 4's table): `corpus_files.sp_origin VARCHAR NOT
+- **Migration** `0279_sharepoint_read_foundation.py` (also holds task 4's table): `corpus_files.sp_origin VARCHAR NOT
   NULL DEFAULT 'non_sharepoint'` (metadata-only in Postgres) and `CHECK (sp_origin IN ('non_sharepoint',
   'sharepoint')) NOT VALID` followed by `VALIDATE CONSTRAINT` (no long exclusive lock). Column in
   `src/models/collections.py:70`.
