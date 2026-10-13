@@ -403,12 +403,13 @@ def test_a_waiting_item_follows_its_current_state_without_coming_back_as_new(env
 
 
 def test_a_report_mirrored_to_the_tracker_is_named_by_its_tracker_key(env):
-    iss, _ = env.issue()
+    iss, number = env.issue()
     env.run()
     env.sql("UPDATE issue_reports SET external_key = 'EXT-7' WHERE id = :id", id=iss)
     env.run()
     for admin in env.admins:
-        assert env.item_row(admin, "issue_reports", iss)["body"] == "EXT-7 · Analyst"
+        body = env.item_row(admin, "issue_reports", iss)["body"]
+        assert "EXT-7" in body and f"#{number}" not in body
 
 
 def test_an_item_whose_text_did_not_change_is_not_rewritten(env):

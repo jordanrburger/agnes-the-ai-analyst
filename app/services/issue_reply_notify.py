@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 _TITLE_MAX = 120
 _AWAITING = "Support is waiting for you"
-_TRANSITION_EVENTS = {
+TRANSITION_EVENTS = {
     "replies_closed": "Replies closed",
     "resolved": "Resolved",
     "awaiting_customer": _AWAITING,
@@ -40,7 +40,7 @@ def reply_payload(report: dict, *, external_comment_id: str) -> dict:
 def report_transition(before: Mapping[str, Any], after: Mapping[str, Any]) -> str | None:
     if after["replies_closed"] and not before["replies_closed"]:
         return "replies_closed"
-    if after["status"] != before["status"] and after["status"] in _TRANSITION_EVENTS:
+    if after["status"] != before["status"] and after["status"] in TRANSITION_EVENTS:
         return after["status"]
     return None
 
@@ -63,7 +63,7 @@ def notify_report_updates(updates: Mapping[str, Mapping[str, Any]]) -> None:
             payload = (
                 _payload(
                     report,
-                    _TRANSITION_EVENTS[transition],
+                    TRANSITION_EVENTS[transition],
                     f"issue_transition:{report['id']}:{transition}:{update['after']['changed_at'].isoformat()}",
                 )
                 if transition

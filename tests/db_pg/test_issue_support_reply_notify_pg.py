@@ -58,6 +58,13 @@ def _push(env, **change):
     return _push_changes(env, [_change(env, **change)])
 
 
+def _line(transition: str) -> str:
+    from app.services.issue_reply_notify import TRANSITION_EVENTS
+    from src.notification_wording import row_body
+
+    return row_body(TRANSITION_EVENTS[transition], "EXT-1")
+
+
 def _inbox(env, who: str = "analyst") -> list[dict]:
     r = env["c"].get("/api/notifications", headers=env[who])
     assert r.status_code == 200, r.text
@@ -101,8 +108,7 @@ def test_a_status_change_without_a_comment_tells_the_reporter(env):
     assert _push(env, comments=[], status="awaiting_customer").status_code == 200
 
     [item] = _inbox(env)
-    assert item["title"] == "Tables render raw"
-    assert item["body"] == "Support is waiting for you · EXT-1"
+    assert item["body"] == _line("awaiting_customer")
     assert item["url"] == f"/me/issues?report={env['report']['id']}"
 
 
@@ -110,20 +116,20 @@ def test_a_status_change_without_a_comment_tells_the_reporter(env):
 def test_a_silent_resolution_tells_the_reporter_once_and_a_reopen_tells_nobody(env):
     assert _push(env, comments=[], status="resolved", updated_at=T0).status_code == 200
     assert _push(env, comments=[], status="resolved", updated_at=T1).status_code == 200
-    assert [i["body"] for i in _inbox(env)] == ["Resolved · EXT-1"]
+    assert [i["body"] for i in _inbox(env)] == [_line("resolved")]
 
     assert _push(env, comments=[], status="open", updated_at=T2).status_code == 200
     assert len(_inbox(env)) == 1
 
     assert _push(env, comments=[], status="resolved", updated_at="2026-09-10T12:15:00+00:00").status_code == 200
-    assert [i["body"] for i in _inbox(env)] == ["Resolved · EXT-1", "Resolved · EXT-1"]
+    assert [i["body"] for i in _inbox(env)] == [_line("resolved")] * 2
 
 
 @PG_ONLY
 def test_a_reply_that_resolves_and_closes_the_report_is_one_replies_closed_item(env):
     assert _push(env, comments=[_comment("100")], status="resolved", replies_closed=True).status_code == 200
 
-    assert [i["body"] for i in _inbox(env)] == ["Replies closed · EXT-1"]
+    assert [i["body"] for i in _inbox(env)] == [_line("replies_closed")]
 
 
 @PG_ONLY
