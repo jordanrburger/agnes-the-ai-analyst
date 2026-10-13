@@ -190,8 +190,9 @@ def test_an_agent_note_carries_its_session_files_and_the_owner_view_follows_them
     _chat("s_untracked", "admin@test.com", None)
     record_note_dependencies("note_sp", "s_read")
     record_note_dependencies("note_unknown", "s_untracked")
-    record_note_dependencies("note_typed", None)
-    notes = [{"id": "note_sp"}, {"id": "note_unknown"}, {"id": "note_typed"}]
+    record_note_dependencies("note_from_a_laptop_agent", None)
+    dependencies.record(SubjectKind.AGENT_MEMORY, "note_typed", [])
+    notes = [{"id": "note_sp"}, {"id": "note_unknown"}, {"id": "note_from_a_laptop_agent"}, {"id": "note_typed"}]
     _document_mode(monkeypatch)
 
     stack = read_scope_for_request({**admin, "credential_surface": "stack"})
@@ -263,3 +264,12 @@ def test_a_crawled_spreadsheet_is_stored_as_markdown_and_never_becomes_a_table(p
     row = corpus_files_repo().get(file_id)
     assert (row["filename"], row["file_type"], row["sp_origin"]) == ("budget.md", "md", "sharepoint")
     assert [t for t in table_registry_repo().list_all() if t.get("bucket") == "col_sp"] == []
+
+
+def test_a_proposal_learned_from_a_laptop_session_has_an_unknown_manifest(pg_env):
+    from src.corporate_memory.proposal_dependencies import proposal_files
+
+    evidence = [{"evidence_kind": "signal", "source": "analyst", "thread_id": "laptop-1", "withdrawn_at": None}]
+    assert proposal_files({"action": "create", "evidence": evidence}).unknown
+    reviewer = [{"evidence_kind": "reviewer", "source": "review", "thread_id": "", "withdrawn_at": None}]
+    assert proposal_files({"action": "create", "evidence": reviewer}) == dependencies.KNOWN_EMPTY

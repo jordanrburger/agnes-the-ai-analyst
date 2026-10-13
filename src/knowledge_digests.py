@@ -194,14 +194,14 @@ def _sp_enforced() -> bool:
 
 def _digest_plan(
     previous_output: str | None, previous: FileSet, inputs: FrozenSet[Tuple[str, str]], enforced: bool
-) -> Tuple[bool, FrozenSet[Tuple[str, str]]]:
+) -> Tuple[bool, FileSet]:
     if not previous_output:
-        return False, inputs
+        return False, FileSet(inputs)
     input_ids = {file_id for file_id, _sha256 in inputs}
     carried = frozenset((file_id, sha256) for file_id, sha256 in previous.files if file_id not in input_ids)
     if enforced and (previous.unknown or carried):
-        return False, inputs
-    return True, inputs | carried
+        return False, FileSet(inputs)
+    return True, FileSet(inputs | carried, previous.unknown)
 
 
 def _input_files(chunks_by_corpus: Dict[str, List[Dict[str, Any]]]) -> FrozenSet[Tuple[str, str]]:
@@ -359,7 +359,12 @@ def run_digest_pass() -> Dict[str, Any]:
                 continue
 
             model = getattr(extractor, "_model", None)
-            record(SubjectKind.DIGEST_VERSION, digest_subject_id({"id": d["id"], "source_fingerprint": fp}), files)
+            if not files.unknown:
+                record(
+                    SubjectKind.DIGEST_VERSION,
+                    digest_subject_id({"id": d["id"], "source_fingerprint": fp}),
+                    files.files,
+                )
             repo.set_generated(d["id"], output_md=markdown, source_fingerprint=fp, model=model)
             summary["generated"].append(slug)
         except Exception as exc:

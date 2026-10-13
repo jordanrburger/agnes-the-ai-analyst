@@ -232,9 +232,11 @@ def _capture_unconfirmed(
 
 
 def record_note_dependencies(memory_id: str, session_id: str | None) -> None:
-    from src.sharepoint_access.dependencies import KNOWN_EMPTY, SubjectKind, record, session_files
+    from src.sharepoint_access.dependencies import SubjectKind, record, session_files
 
-    files = session_files([session_id]) if session_id else KNOWN_EMPTY
+    if not session_id:
+        return
+    files = session_files([session_id])
     if not files.unknown:
         record(SubjectKind.AGENT_MEMORY, memory_id, files.files)
 

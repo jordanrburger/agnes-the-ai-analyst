@@ -1880,9 +1880,9 @@ async def create_agent_memory(
         origin="stated",
         written_by_user_id=user["id"],
     )
-    from app.api.agent_memory import record_note_dependencies
+    from src.sharepoint_access.dependencies import SubjectKind, record
 
-    record_note_dependencies(memory_id, None)
+    record(SubjectKind.AGENT_MEMORY, memory_id, [])
     _audit(user["id"], "agent.memory.create", memory_id, {"agent_id": agent_id, "content_length": len(payload.content)})
     row = agent_memories_repo().get(memory_id)
     return _serialize_memory(row, _in_budget_ids(agent_id))

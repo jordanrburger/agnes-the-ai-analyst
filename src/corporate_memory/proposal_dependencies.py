@@ -4,13 +4,21 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 from src.repositories import improvement_proposals_repo, memory_items_repo
-from src.repositories.memory_signals_pg import NOTE_THREAD_PREFIX
-from src.sharepoint_access.dependencies import KNOWN_EMPTY, FileSet, SubjectKind, files_for, session_files
+from src.repositories.improvement_proposals_pg import EVIDENCE_KIND_RECHECK, EVIDENCE_KIND_WITHDRAWAL
+from src.repositories.memory_signals_pg import (
+    ITEM_REPORT_SOURCE,
+    KAI_MEMORY_SOURCE,
+    NOTE_THREAD_PREFIX,
+    ORIGIN_OPEN_QUESTION,
+)
+from src.sharepoint_access.dependencies import KNOWN_EMPTY, UNKNOWN, FileSet, SubjectKind, files_for, session_files
 from src.sharepoint_access.manifest import memory_revision_subject_id, readable_file_sets
 from src.sharepoint_access.scope import ReadScope, sp_enforced_now
 
 LEGACY_ITEM_EVIDENCE = "legacy_item"
 CHAT_SOURCE = "chat"
+CONTENTLESS_EVIDENCE = frozenset({"reviewer", EVIDENCE_KIND_WITHDRAWAL, EVIDENCE_KIND_RECHECK})
+NON_SHAREPOINT_SOURCES = frozenset({KAI_MEMORY_SOURCE, ORIGIN_OPEN_QUESTION})
 TARGET_ACTIONS = frozenset({"update", "resolve_conflict"})
 
 Evidence = Mapping[str, Any]
@@ -22,12 +30,20 @@ def _thread(evidence: Evidence) -> str:
 
 def revision_files(item_ids: Iterable[str]) -> FileSet:
     items = memory_items_repo()
-    subjects = [memory_revision_subject_id(item) for item in (items.get(item_id) for item_id in item_ids) if item]
+    wanted = list(item_ids)
+    found = [item for item in (items.get(item_id) for item_id in wanted) if item]
+    if len(found) < len(wanted):
+        return UNKNOWN
+    subjects = [memory_revision_subject_id(item) for item in found]
     return files_for(SubjectKind.MEMORY_REVISION, subjects) if subjects else KNOWN_EMPTY
 
 
 def _legacy_item_files(evidence: Evidence) -> FileSet:
-    return revision_files([evidence["legacy_item_id"]]) if evidence.get("legacy_item_id") else KNOWN_EMPTY
+    return revision_files([evidence["legacy_item_id"]]) if evidence.get("legacy_item_id") else UNKNOWN
+
+
+def _reported_item_files(evidence: Evidence) -> FileSet:
+    return revision_files([_thread(evidence)])
 
 
 def _note_files(evidence: Evidence) -> FileSet:
@@ -38,8 +54,15 @@ def _chat_files(evidence: Evidence) -> FileSet:
     return session_files([_thread(evidence)])
 
 
+def _no_files(_evidence: Evidence) -> FileSet:
+    return KNOWN_EMPTY
+
+
 _EVIDENCE_RULES: tuple[tuple[Callable[[Evidence], bool], Callable[[Evidence], FileSet]], ...] = (
+    (lambda e: e.get("evidence_kind") in CONTENTLESS_EVIDENCE, _no_files),
     (lambda e: e.get("evidence_kind") == LEGACY_ITEM_EVIDENCE, _legacy_item_files),
+    (lambda e: e.get("source") == ITEM_REPORT_SOURCE and bool(_thread(e)), _reported_item_files),
+    (lambda e: e.get("source") in NON_SHAREPOINT_SOURCES, _no_files),
     (lambda e: _thread(e).startswith(NOTE_THREAD_PREFIX), _note_files),
     (lambda e: e.get("source") == CHAT_SOURCE and bool(_thread(e)), _chat_files),
 )
@@ -49,7 +72,7 @@ def _evidence_files(evidence: Evidence) -> FileSet:
     for matches, resolve in _EVIDENCE_RULES:
         if matches(evidence):
             return resolve(evidence)
-    return KNOWN_EMPTY
+    return UNKNOWN
 
 
 def _target_ids(proposal: Mapping[str, Any]) -> list[str]:
@@ -78,6 +101,6 @@ def readable_candidates(scope: ReadScope | None, rows: Sequence[dict[str, Any]])
     file_sets: dict[str, FileSet] = {}
     for proposal_id in {str(row["proposal_id"]) for row in rows}:
         proposal = proposals.get(proposal_id)
-        file_sets[proposal_id] = proposal_files(proposal) if proposal else FileSet(unknown=True)
+        file_sets[proposal_id] = proposal_files(proposal) if proposal else UNKNOWN
     readable = readable_file_sets(scope, file_sets)
     return [row for row in rows if str(row["proposal_id"]) in readable]
