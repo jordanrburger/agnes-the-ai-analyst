@@ -177,7 +177,7 @@ function windowSection(summary: Summary, ctx: PageContext): DetailSection {
           options={WINDOW_OPTIONS}
           onChange={(days) =>
             setSearch({
-              days: days === '30' ? undefined : days,
+              days: days === '30' ? undefined : (Number(days) as 7 | 90),
               thread: undefined,
               source: undefined,
             })

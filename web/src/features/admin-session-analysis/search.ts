@@ -1,5 +1,5 @@
 import type { FacetSelection } from '../../patterns'
-import { CORPORA, type Corpus, type FacetFlag, type FacetQuery, WINDOWS, type Window } from './api'
+import { CORPORA, type Corpus, type FacetFlag, type FacetQuery, WINDOWS } from './api'
 
 export const VIEWS = ['overview', 'conversations', 'audit'] as const
 export type View = (typeof VIEWS)[number]
@@ -17,7 +17,7 @@ export type Quality = 'any' | FacetFlag
 
 export interface SaSearch {
   view?: Exclude<View, 'overview'>
-  days?: Exclude<Window, '30'>
+  days?: 7 | 90
   corpus?: Exclude<Corpus, 'all'>
   category?: string
   outcome?: Outcome
@@ -47,7 +47,7 @@ export function validateSearch(raw: Record<string, unknown>): SaSearch {
   const thread = text(raw.thread)
   const search: SaSearch = {
     view: view === 'overview' ? undefined : view,
-    days: days === '30' ? undefined : days,
+    days: days === '7' || days === '90' ? (Number(days) as 7 | 90) : undefined,
     corpus: corpus === 'all' ? undefined : corpus,
     category: text(raw.category),
     outcome: oneOf(raw.outcome, OUTCOMES),
@@ -73,7 +73,7 @@ export interface Resolved {
 export function resolve(search: SaSearch): Resolved {
   return {
     view: search.view ?? 'overview',
-    days: Number(search.days ?? '30'),
+    days: search.days ?? 30,
     corpus: search.corpus ?? 'all',
   }
 }

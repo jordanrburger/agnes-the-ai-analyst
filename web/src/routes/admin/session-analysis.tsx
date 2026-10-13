@@ -89,7 +89,8 @@ function SessionAnalysisRoute() {
         .filter((item) => item.reason)
         .map((item) => `${item.corpus}: ${item.reason}`)
       const started = result.started.join(' + ') || 'nothing'
-      toast.success(skipped.length ? `Ran: ${started}. ${skipped.join('; ')}` : `Ran: ${started}.`)
+      if (skipped.length) toast.warning(`Ran: ${started}.`, { description: skipped.join('; ') })
+      else toast.success(`Ran: ${started}.`)
       void queryClient.invalidateQueries({ queryKey: ['admin-session-analysis'] })
     },
     onError: (error) => toast.error(`Could not start: ${errorDetail(error)}`),
