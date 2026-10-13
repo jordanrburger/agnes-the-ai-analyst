@@ -55,7 +55,9 @@ async function mountEditor() {
     box,
     panelChange,
     toolbar: () =>
-      within(screen.getByRole('dialog')).getByRole('toolbar', { name: 'Formatting options' }),
+      within(screen.getByRole('dialog', { name: 'Report' })).getByRole('toolbar', {
+        name: 'Formatting options',
+      }),
     exported: () => spy.mock.lastCall?.[0] as string | undefined,
   }
 }
@@ -81,6 +83,8 @@ type User = ReturnType<typeof userEvent.setup>
 const click = (name: string) => (toolbar: HTMLElement, user: User) =>
   user.click(within(toolbar).getByRole('button', { name }))
 
+const linkPanel = () => screen.findByRole('dialog', { name: 'Insert Link' })
+
 const TOOLBAR_ACTIONS: [string, (toolbar: HTMLElement, user: User) => Promise<void>, string][] = [
   ['bold', click('Bold'), '**word**'],
   ['italic', click('Italic'), '*word*'],
@@ -102,7 +106,7 @@ const TOOLBAR_ACTIONS: [string, (toolbar: HTMLElement, user: User) => Promise<vo
     'link',
     async (toolbar, user) => {
       await click('Insert Link')(toolbar, user)
-      await user.click(within(toolbar).getByLabelText('URL'))
+      await user.click(within(await linkPanel()).getByLabelText('URL'))
       await user.keyboard('https://example.com/a_b{Enter}')
     },
     '[word](https://example.com/a_b)',
@@ -262,9 +266,9 @@ describe('IssueCommentEditor', () => {
     const user = userEvent.setup({ delay: null })
     const { toolbar, panelChange } = await mountEditor()
     await click('Insert Link')(toolbar(), user)
-    await within(toolbar()).findByLabelText('URL')
+    await linkPanel()
     await user.keyboard('{Escape}')
-    await waitFor(() => expect(within(toolbar()).queryByLabelText('URL')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Insert Link' })).toBeNull())
     expect(panelChange).not.toHaveBeenCalled()
     await user.keyboard('{Escape}')
     expect(panelChange).toHaveBeenCalledWith(false)
