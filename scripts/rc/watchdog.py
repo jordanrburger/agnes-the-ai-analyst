@@ -11,6 +11,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from http import HTTPStatus
 from pathlib import Path
 from types import ModuleType
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -256,6 +257,18 @@ def bounded_sections(bullets: Sequence[str]) -> list[str]:
     return sections
 
 
+def failure_text(github: runs.GitHub, repo: str, job_id: int, error_chars: int) -> str:
+    try:
+        return gh_api.error_line(github.job_annotations(repo, job_id), error_chars)
+    except runs.GitHubError as exc:
+        if exc.status != HTTPStatus.FORBIDDEN:
+            raise
+    error = gh_api.log_error_line(github.job_log(repo, job_id), error_chars)
+    if not error:
+        raise runs.RunsError(f"the log of job {job_id} holds no ##[error] line")
+    return error
+
+
 def with_errors(github: runs.GitHub, repo: str, fetched: Fetched, error_chars: int) -> Fetched:
     if isinstance(fetched, str):
         return fetched
@@ -263,7 +276,7 @@ def with_errors(github: runs.GitHub, repo: str, fetched: Fetched, error_chars: i
     for run in fetched:
         if run.failed and run.failed_job_id:
             try:
-                error = gh_api.error_line(github.job_annotations(repo, run.failed_job_id), error_chars)
+                error = failure_text(github, repo, run.failed_job_id, error_chars)
             except runs.RunsError as exc:
                 error = f"(the error text could not be read: {exc})"
             run = dataclasses.replace(run, error=error)
