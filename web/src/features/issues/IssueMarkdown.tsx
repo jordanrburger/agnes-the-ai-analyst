@@ -20,14 +20,19 @@ function remarkDiagramFencesStayCode() {
 
 const LINKED = 'data-linked'
 
+const IMAGE_TYPES = new Set(['image', 'imageReference'])
+
+function markImages(link: MdNode) {
+  visit(link, (node) => {
+    if (!IMAGE_TYPES.has(node.type)) return
+    node.data = { ...node.data, hProperties: { ...node.data?.hProperties, [LINKED]: '' } }
+  })
+}
+
 function remarkLinkedImagesStayPlain() {
   return (tree: MdNode) => {
     visit(tree, (node) => {
-      if (node.type !== 'link' && node.type !== 'linkReference') return
-      for (const child of node.children ?? []) {
-        if (child.type !== 'image') continue
-        child.data = { ...child.data, hProperties: { ...child.data?.hProperties, [LINKED]: '' } }
-      }
+      if (node.type === 'link' || node.type === 'linkReference') markImages(node)
     })
   }
 }
@@ -40,11 +45,18 @@ const REMARK_PLUGINS: NonNullable<MarkdownProps['remarkPlugins']> = [
 
 type ImageProps = ComponentProps<'img'> & { [LINKED]?: string }
 
-export function IssueImage({ src, alt, node: _node, ...rest }: ImageProps & { node?: unknown }) {
-  if (typeof src !== 'string' || src === '' || rest[LINKED] !== undefined) {
-    return <img src={src} alt={alt} {...rest} />
+export function IssueImage({
+  src,
+  alt,
+  title,
+  node: _node,
+  [LINKED]: linked,
+  ...rest
+}: ImageProps & { node?: unknown }) {
+  if (typeof src !== 'string' || src === '' || linked !== undefined) {
+    return <img src={src} alt={alt} title={title} {...rest} />
   }
-  return <ExpandableImage src={src} alt={alt ?? ''} />
+  return <ExpandableImage src={src} alt={alt ?? ''} title={title} />
 }
 
 const ISSUE_COMPONENTS: Components = {

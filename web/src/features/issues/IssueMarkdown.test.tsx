@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
-import { render } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { Markdown, TooltipProvider, getChatInlineIconName } from '@keboola/design'
 import { describe, expect, it } from 'vitest'
 import { IssueMarkdown } from './IssueMarkdown'
@@ -204,22 +205,25 @@ describe('IssueMarkdown links and images', () => {
     ).toBe('https://example.com/x.png')
   })
 
-  it('draws a minted attachment image that opens at full size', () => {
-    const container = renderIssue('![shot.png](/api/issues/i1/attachments/a1)')
+  it('draws a minted attachment image that opens at full size', async () => {
+    const container = renderIssue('![shot.png](/api/issues/i1/attachments/a1 "Q3 numbers")')
     const img = container.querySelector('img')
     expect(img?.getAttribute('src')).toBe('/api/issues/i1/attachments/a1')
     expect(img?.getAttribute('alt')).toBe('shot.png')
-    expect(img?.closest('button')?.getAttribute('aria-label')).toBe('View shot.png at full size')
+    expect(img?.getAttribute('title')).toBe('Q3 numbers')
+    await userEvent.click(within(container).getByRole('button', { name: /shot\.png/ }))
+    expect(screen.getByRole('dialog', { name: 'shot.png' })).toBeInTheDocument()
   })
 
-  it('keeps a linked image a plain image inside its link', () => {
-    const container = renderIssue(
-      '[![shot.png](/api/issues/i1/attachments/a1)](https://example.com)',
-    )
-    const img = container.querySelector('a img')
-    expect(img?.getAttribute('src')).toBe('/api/issues/i1/attachments/a1')
-    expect(container.querySelector('button')).toBeNull()
-    expect(img?.hasAttribute('data-linked')).toBe(true)
+  it.each([
+    '[![shot.png](/api/issues/i1/attachments/a1)](https://example.com)',
+    '[**![shot.png](/api/issues/i1/attachments/a1)**](https://example.com)',
+    '[![shot.png][img]](https://example.com)\n\n[img]: /api/issues/i1/attachments/a1',
+  ])('leaves a linked image to its link: %j', (body) => {
+    const container = renderIssue(body)
+    const link = within(container).getByRole('link')
+    expect(within(link).getByRole('img', { name: 'shot.png' })).toBeInTheDocument()
+    expect(within(container).queryByRole('button')).toBeNull()
   })
 })
 
@@ -241,7 +245,7 @@ describe('IssueMarkdown with removed attachments', () => {
     expect(container.querySelector('img')?.getAttribute('src')).toBe(
       '/api/issues/i1/attachments/kept',
     )
-    expect(container.querySelector('img')?.closest('button')).not.toBeNull()
+    expect(within(container).getByRole('button', { name: /new\.png/ })).toBeInTheDocument()
     expect(container.querySelectorAll('br')).toHaveLength(2)
     expect(container.querySelector('pre code')?.textContent).toBe('graph TD\n')
   })

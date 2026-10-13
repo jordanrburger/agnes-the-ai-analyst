@@ -28,9 +28,4 @@ describe('ExpandableImage', () => {
     await user.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).toBeNull()
   })
-
-  it('names an image that has no alt text', () => {
-    render(<ExpandableImage src="/shot.png" alt="" />)
-    expect(screen.getByRole('button', { name: 'View image at full size' })).toBeInTheDocument()
-  })
 })

@@ -5,11 +5,12 @@ import './patterns.css'
 export interface ExpandableImageProps {
   src: string
   alt: string
+  title?: string
   className?: string
   style?: CSSProperties
 }
 
-export function ExpandableImage({ src, alt, className, style }: ExpandableImageProps) {
+export function ExpandableImage({ src, alt, title, className, style }: ExpandableImageProps) {
   const name = alt.trim() || 'image'
   return (
     <Modal>
@@ -19,11 +20,15 @@ export function ExpandableImage({ src, alt, className, style }: ExpandableImageP
           className="expandable-image"
           aria-label={'View ' + name + ' at full size'}
         >
-          <img src={src} alt={alt} className={className} style={style} />
+          <img src={src} alt={alt} title={title} className={className} style={style} />
         </button>
       </Modal.Trigger>
       <Modal.Content className="expandable-image__dialog" aria-describedby={undefined}>
-        <Modal.Header className="expandable-image__header">{name}</Modal.Header>
+        <Modal.Header>
+          <span className="expandable-image__name" title={name}>
+            {name}
+          </span>
+        </Modal.Header>
         <Modal.Body className="expandable-image__body">
           <img src={src} alt={alt} className="expandable-image__full" />
         </Modal.Body>
