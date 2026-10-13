@@ -153,8 +153,9 @@ def test_digest_retry_delivers_once(world, pg_engine, monkeypatch):
     _produce(world, pg_engine, monkeypatch)
     payload = {"user_id": PERSON, "local_date": "2027-01-05", "timezone": "UTC"}
 
-    first = digest.run_digest_job(payload, ClaimContext("job_1", "lease_1"))
-    retry = digest.run_digest_job(payload, ClaimContext("job_1", "lease_2"))
+    clock = datetime(2027, 1, 5, 9, 0, tzinfo=UTC)
+    first = digest.run_digest_job(payload, ClaimContext("job_1", "lease_1"), now=clock)
+    retry = digest.run_digest_job(payload, ClaimContext("job_1", "lease_2"), now=clock)
 
     assert (first["created"], retry["created"]) == (True, False)
     assert first["digest"] == retry["digest"]
