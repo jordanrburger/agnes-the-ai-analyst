@@ -61,7 +61,7 @@ def put_file(
 
     sha256 = hashlib.sha256(data).hexdigest()
     md5 = hashlib.md5(data, usedforsecurity=False).hexdigest()
-    with repo.path_lock(app_row["id"], normalized):
+    with repo.path_lock(app_row["id"], normalized) as conn:
         row, previous = repo.upsert(
             app_id=app_row["id"],
             path=normalized,
@@ -71,15 +71,16 @@ def put_file(
             uploaded_by=actor_id,
             max_files=limits.max_files_per_app,
             max_total_bytes=limits.max_total_bytes_per_app,
+            conn=conn,
         )
         try:
             store.put_bytes(files.object_key(app_row["id"], normalized), data, md5)
         except Exception as exc:
             logger.warning("data-app file upload failed for %s/%s: %s", app_row["slug"], normalized, type(exc).__name__)
             if previous is None:
-                repo.delete(app_row["id"], normalized)
+                repo.delete(app_row["id"], normalized, conn=conn)
             else:
-                repo.restore(previous)
+                repo.restore(previous, conn=conn)
             raise StoreWriteFailed(normalized) from exc
 
     log_safe(
@@ -114,8 +115,8 @@ def delete_file(app_row: dict[str, Any], path: str, *, actor_id: str) -> None:
     repo = data_app_files_repo()
     normalized = files.normalize_path(path)
     store = files_store.files_object_store()
-    with repo.path_lock(app_row["id"], normalized):
-        row = repo.get(app_row["id"], normalized)
+    with repo.path_lock(app_row["id"], normalized) as conn:
+        row = repo.get(app_row["id"], normalized, conn=conn)
         if row is None:
             raise FileNotFound(normalized)
         try:
@@ -123,7 +124,7 @@ def delete_file(app_row: dict[str, Any], path: str, *, actor_id: str) -> None:
         except Exception as exc:
             logger.warning("data-app file delete failed for %s/%s: %s", app_row["slug"], normalized, type(exc).__name__)
             raise StoreWriteFailed(normalized) from exc
-        repo.delete(app_row["id"], normalized)
+        repo.delete(app_row["id"], normalized, conn=conn)
     log_safe(
         user_id=actor_id,
         action="data_app.file_delete",
