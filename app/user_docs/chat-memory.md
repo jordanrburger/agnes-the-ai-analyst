@@ -48,6 +48,10 @@ Saved notes are used from your next conversation. A conversation that is already
 
 If you have set your agent to save notes without asking, the line reads **Remembered** and offers **Remove**, which takes the note out of use.
 
+## Notes {{ brand }} proposes from your conversations
+
+When your organization has turned it on, {{ brand }} also reads your finished conversations and proposes a note when you said something about yourself, your work or the people you work with. The proposal waits under **Waiting for you** on [What Agnes remembers about you](/me/memories), with the date of the conversation it came from in its reason. Nothing is saved until you press **Save**, even if you chose to save notes without asking; **Dismiss** throws it away, and {{ brand }} will not propose the same note again. When it looks for notes, {{ brand }} reads only what you typed: it leaves out tool results, the assistant's replies, quoted lines, code blocks and long pasted passages. It covers the Claude Code sessions you upload as well as your chats, and only conversations from the last 14 days. With **Remember things about me** off, or in a conversation started without memory, nothing is proposed. Conversations you share with other people are never used.
+
 ## Start a conversation without memory
 
 Before you send the first message of a new chat, press **Chat without memory**. The chat then shows **Memory off**: it does not use your saved notes and does not suggest new ones. Once the conversation has started, the choice cannot be changed, and the conversation is saved like any other.
