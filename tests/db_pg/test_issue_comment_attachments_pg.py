@@ -83,12 +83,12 @@ def _change(issue_id: str, attachments: list[dict] | None, **over) -> dict:
     return change
 
 
-
 def _store_bytes(issue_id: str, attachment_id: str, data: bytes) -> str:
     from app.api.issues import attachment_dir, attachment_rel_path, publish_bytes
 
     publish_bytes(attachment_dir(issue_id), attachment_id, data)
     return attachment_rel_path(issue_id, attachment_id)
+
 
 def _push(client, changes: list[dict]):
     return client.post(
@@ -287,7 +287,6 @@ class TestServe:
             context=None,
         )
         assert _push(c, [_change(theirs["id"], [_attachment()])]).status_code == 200
-
 
         ref = next(p for p in repo.list_pending_attachments() if p["issue_id"] == theirs["id"])
         repo.mark_attachment_stored(
@@ -649,7 +648,7 @@ class TestChunkedFetch:
         assert self._left_on_disk(row["id"]) == []
         assert repo.get_attachment(row["id"], "26793")["fetch_error"] == "400 invalid_payload from support intake"
 
-    def test_a_fetch_cut_by_the_deadline_stays_due_without_counting_a_failure(
+    def test_a_fetch_cut_by_the_deadline_backs_off_without_stamping(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch
     ):
         _pg_only(state_backend)
@@ -664,8 +663,8 @@ class TestChunkedFetch:
 
         assert asked == [0]
         assert self._left_on_disk(row["id"]) == []
-        again = next(p for p in repo.list_pending_attachments() if p["id"] == ref["id"])
-        assert again["attempts"] == 0 and repo.get_attachment(row["id"], "26793")["fetch_error"] is None
+        assert ref["id"] not in {p["id"] for p in repo.list_pending_attachments()}
+        assert repo.get_attachment(row["id"], "26793")["fetch_error"] is None
 
 
 class TestDrainPacing:

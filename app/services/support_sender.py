@@ -1493,9 +1493,7 @@ def send_pending_uploads(
     return _drain(
         _UPLOAD_DRAIN_LOCK,
         lambda: _repo().list_pending_uploads(limit=limit),
-        lambda row, _deadline: _guarded(
-            "comment_attachment", str(row.get("id")), lambda: _send_upload(row, _repo())[0].ok
-        ),
+        lambda row: _guarded("comment_attachment", str(row.get("id")), lambda: _send_upload(row, _repo())[0].ok),
         deadline=deadline,
         what="upload send",
         first_row_always=first_row_always,
@@ -1547,10 +1545,6 @@ _ATTACHMENT_DRAIN_LOCK = Lock()
 #: this comment claimed a memory bound that only the declared size enforced.
 _MAX_FETCH_BYTES = 50_000_000
 
-#: What `_MAX_FETCH_BYTES` looks like still base64-encoded: four thirds,
-#: rounded up to a multiple of four.
-_MAX_FETCH_ENCODED_CHARS = ((_MAX_FETCH_BYTES + 2) // 3) * 4
-
 
 class _FetchStopped(Exception):
     def __init__(self, *, stamp: str | None = None, backoff: bool = False) -> None:
@@ -1580,17 +1574,16 @@ def _attachment_get(row: dict[str, Any], offset: int | None) -> dict[str, Any]:
     raise _FetchStopped(backoff=answer.attempted)
 
 
-def _decoded_piece(answer: dict[str, Any], attachment_id: str, declared: int) -> bytes:
+def _decoded_piece(answer: dict[str, Any], attachment_id: str, owed: int) -> bytes:
     encoded = answer.get("data_base64")
-    if isinstance(encoded, str) and len(encoded) > _MAX_FETCH_ENCODED_CHARS:
+    if isinstance(encoded, str) and len(encoded) > (owed + 2) // 3 * 4:
         logger.warning(
-            "support attachment %s came back as %d encoded characters against a declared %d bytes; "
-            "stamping it rather than holding it",
+            "support attachment %s came back as %d encoded characters with %d bytes owed; will retry",
             attachment_id,
             len(encoded),
-            declared,
+            owed,
         )
-        raise _FetchStopped(stamp=f"response exceeded the {_MAX_FETCH_BYTES} byte fetch limit")
+        raise _FetchStopped(backoff=True)
     if isinstance(encoded, str):
         try:
             return base64.b64decode(encoded, validate=True)
@@ -1601,21 +1594,14 @@ def _decoded_piece(answer: dict[str, Any], attachment_id: str, declared: int) ->
 
 
 def _check_whole_file(data: bytes, attachment_id: str, declared: int) -> None:
-    if declared > 0 and not data:
+    if len(data) != declared:
         logger.warning(
-            "support attachment %s declares %d bytes but came back empty; will retry",
+            "support attachment %s declares %d bytes but came back with %d; will retry",
             attachment_id,
             declared,
+            len(data),
         )
         raise _FetchStopped(backoff=True)
-    if len(data) > _MAX_FETCH_BYTES:
-        logger.warning(
-            "support attachment %s decoded to %d bytes, over the %d limit; stamping it",
-            attachment_id,
-            len(data),
-            _MAX_FETCH_BYTES,
-        )
-        raise _FetchStopped(stamp=f"file exceeded the {_MAX_FETCH_BYTES} byte fetch limit")
 
 
 def _piece_problem(answer: dict[str, Any], piece: bytes, offset: int, declared: int) -> str | None:
@@ -1646,14 +1632,14 @@ def _receive_attachment(row: dict[str, Any], out: BinaryIO, declared: int, deadl
     while True:
         if offset and _near_deadline(deadline):
             logger.info(
-                "support attachment %s stopped at its deadline after %d of %d bytes; it stays queued",
+                "support attachment %s stopped at its deadline after %d of %d bytes; it starts again later",
                 attachment_id,
                 offset,
                 declared,
             )
-            raise _FetchStopped()
+            raise _FetchStopped(backoff=True)
         answer = _attachment_get(row, offset)
-        piece = _decoded_piece(answer, attachment_id, declared)
+        piece = _decoded_piece(answer, attachment_id, declared - offset)
         if "next_offset" not in answer:
             if offset:
                 logger.warning(
@@ -1678,6 +1664,13 @@ def _receive_attachment(row: dict[str, Any], out: BinaryIO, declared: int, deadl
         offset += len(piece)
         if answer["next_offset"] is None:
             return offset
+
+
+def _back_off_attachment(repo: Any, attachment_id: str) -> None:
+    attempts = repo.record_failed_attachment_fetch(
+        attachment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
+    )
+    logger.info("support attachment %s failed (attempt %d); backing off", attachment_id, attempts)
 
 
 def _fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> bool:
@@ -1732,10 +1725,11 @@ def _fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> 
         if stopped.stamp is not None:
             repo.mark_attachment_error(attachment_id, error=stopped.stamp)
         elif stopped.backoff:
-            attempts = repo.record_failed_attachment_fetch(
-                attachment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
-            )
-            logger.info("support attachment %s failed (attempt %d); backing off", attachment_id, attempts)
+            _back_off_attachment(repo, attachment_id)
+        return False
+    except OSError:
+        logger.warning("support attachment %s could not be written to disk", attachment_id, exc_info=True)
+        _back_off_attachment(repo, attachment_id)
         return False
 
     if not repo.mark_attachment_stored(attachment_id, stored_path=attachment_rel_path(issue_id, external_id)):
@@ -1772,7 +1766,8 @@ def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str
     each other's work.
 
     **The deadline is checked per row, and against the time one call can
-    take** (:func:`_near_deadline`): a plain ``>= deadline`` would start one with a
+    take** (:func:`_near_deadline`): each is a whole file against
+    ``_TIMEOUT_SECONDS``, so a plain ``>= deadline`` would start one with a
     millisecond left and overrun by the full timeout.
 
     **Never before the first row, though**, or a short retry interval strands
@@ -1781,7 +1776,8 @@ def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str
     rounded up to whole minutes), which leaves a budget barely over the
     margin, and a budget under it would make the test
     true on entry, every tick would break before doing anything, and nothing
-    would ever drain.
+    would ever drain. Guaranteeing one call costs at most one timeout's
+    overrun, and the lock keeps that from compounding.
 
     ``first_row_always=False`` drops that guarantee, for a caller whose later
     phases need the time more than this queue needs the one call — and that
@@ -1799,20 +1795,17 @@ def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str
             return 0
         done = 0
         for position, row in enumerate(rows):
-            bounded = bool(position) or not first_row_always
-            if bounded and _near_deadline(deadline):
+            if (position or not first_row_always) and _near_deadline(deadline):
                 logger.info("support %s stopped at its deadline; the rest stays queued", what)
                 break
-            if one(row, deadline if bounded else None):
+            if one(row):
                 done += 1
         return done
     finally:
         lock.release()
 
 
-def fetch_pending_attachments(
-    *, limit: int = _ATTACHMENT_BATCH, deadline: float | None = None, first_row_always: bool = True
-) -> int:
+def fetch_pending_attachments(*, limit: int = _ATTACHMENT_BATCH, deadline: float | None = None) -> int:
     """Fetch whatever files are due, and return how many landed.
 
     Both triggers call this, the same way both call :func:`deliver_report`:
@@ -1829,8 +1822,7 @@ def fetch_pending_attachments(
     return _drain(
         _ATTACHMENT_DRAIN_LOCK,
         lambda: _repo().list_pending_attachments(limit=limit),
-        lambda row, row_deadline: fetch_attachment(row, deadline=row_deadline),
+        lambda row: fetch_attachment(row, deadline=deadline),
         deadline=deadline,
         what="attachment fetch",
-        first_row_always=first_row_always,
     )

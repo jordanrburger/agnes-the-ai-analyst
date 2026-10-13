@@ -628,7 +628,6 @@ async def receive_support_changes(request: Request, background: BackgroundTasks)
             fetch_pending_attachments,
             limit=min(attachments_added, 3),
             deadline=time.monotonic() + _REQUEST_FETCH_BUDGET_SECONDS,
-            first_row_always=False,
         )
     summary: dict[str, Any] = {
         "ok": not conflicts and not rejected,
