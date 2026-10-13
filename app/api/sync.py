@@ -2737,7 +2737,7 @@ def _chunk_artifact_entries(user) -> list:
     ``/api/collections``.
     """
     from app.api.collections import _accessible_corpus_ids
-    from src.knowledge_packaging import artifacts_dir, load_state
+    from src.knowledge_packaging import artifacts_dir, load_state, servable
 
     state = load_state()
     if not state:
@@ -2746,7 +2746,7 @@ def _chunk_artifact_entries(user) -> list:
     names = {c["id"]: c.get("name") for c in file_corpora_repo().list_all()}
     out = []
     for cid in sorted(state):
-        if cid not in allowed or not (artifacts_dir() / f"{cid}.duckdb").exists():
+        if cid not in allowed or not (artifacts_dir() / f"{cid}.duckdb").exists() or not servable(state[cid]):
             continue
         entry = state[cid]
         out.append(

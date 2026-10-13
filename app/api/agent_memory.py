@@ -231,6 +231,14 @@ def _capture_unconfirmed(
     }
 
 
+def record_note_dependencies(memory_id: str, session_id: str | None) -> None:
+    from src.sharepoint_access.dependencies import KNOWN_EMPTY, SubjectKind, record, session_files
+
+    files = session_files([session_id]) if session_id else KNOWN_EMPTY
+    if not files.unknown:
+        record(SubjectKind.AGENT_MEMORY, memory_id, files.files)
+
+
 def write_memory(
     *,
     user_id: str,
@@ -350,6 +358,7 @@ def write_memory(
         client=client,
         client_session_id=client_session_id,
     )
+    record_note_dependencies(memory_id, session_id)
     flags = note_flags(content)
     _audit(
         action="agent.memory.write",

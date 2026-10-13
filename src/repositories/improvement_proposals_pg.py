@@ -382,6 +382,9 @@ class ImprovementProposalsPgRepository:
         )
         return [dict(r._mapping) for r in rows]
 
+    def evidence_rows(self, proposal_id: str, *, conn: Connection) -> list[dict]:
+        return self._evidence_rows(conn, proposal_id)
+
     def _get(self, conn: Connection, proposal_id: str) -> dict | None:
         row = conn.execute(sa.select(self._proposals).where(self._proposals.c.id == proposal_id)).first()
         if row is None:

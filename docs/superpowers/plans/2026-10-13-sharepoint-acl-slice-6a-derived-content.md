@@ -68,6 +68,9 @@ because their collection grant already decides.
 - The loop: `files_for(DIGEST_VERSION, [digest_subject_id(d)])` → `_digest_plan` → `_build_prompt` → LLM →
   `record(DIGEST_VERSION, f"{id}@{fp}", files)` → `repo.set_generated(...)` with the same `fp`. Two transactions: a
   crash between them leaves a record for a fingerprint that is never served, which is harmless.
+- `digest_fingerprint` appends a fixed mark in `document` mode, so every digest regenerates once at the switch and a
+  version that carried a removed file in `collection` mode is rebuilt under the `document` rule; the
+  `collection`-mode fingerprint is unchanged.
 - Admin digest routes (`app/api/knowledge_digests.py`) stay unfiltered (N5, admin pages unchanged).
 
 ## 4. Corporate memory
@@ -98,6 +101,11 @@ helper.
 `proposal_files` for a candidate row and drops the row when the evaluation's scope cannot read it (today such rows
 vanish in `document` mode because their synthetic revision has no record). `readable_memory_items` gets no candidate
 branch, and `sharepoint_access` does not import `corporate_memory`.
+
+**Check runner** (decided with sp-acl-impl-lead during the build, option (a)): `check_sessions.check_audience` no
+longer filters the rule set it delivers into a check session by the runner user's SharePoint scope. With the filter a
+SharePoint-derived candidate never reached its check, so it never verified and could not apply automatically (N6,
+S29). The check session's own reads still run as the runner user; curators already read proposal text unfiltered.
 
 **Not filtered** (N5 or system jobs): curator/admin pages (`app/api/memory_review.py`), the improvement agent's
 `retrieval.py`.
