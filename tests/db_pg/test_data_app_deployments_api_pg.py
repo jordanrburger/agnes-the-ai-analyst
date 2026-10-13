@@ -172,6 +172,7 @@ class TestRecording:
         assert len(rows) == 1
         assert rows[0]["state"] == "succeeded"
         assert rows[0]["finished_at"] is not None
+        assert rows[0]["sha"]
 
     def test_a_second_deploy_supersedes_the_first_and_lists_newest_first(self, env):
         first, second = _two_deploys(env)

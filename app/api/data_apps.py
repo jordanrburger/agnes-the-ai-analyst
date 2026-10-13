@@ -622,16 +622,12 @@ def _finish_deployment(
 
 
 def _finish_pending_deployment(row: dict) -> None:
-    """The readiness poll's own deploy-finalized path: a deploy that 202'd on
-    a timeout left its history row `deploying`; once the runner catches up
-    and the poll flips the app itself to `running`, finish that same row here
-    too, so a deployment that actually came up is offered for rollback."""
     from src.repositories import data_app_deployments_repo
 
     try:
         latest = data_app_deployments_repo().latest(row["id"])
         if latest is not None and latest["state"] == "deploying":
-            _finish_deployment(latest["id"], row, state="succeeded", sha=latest["sha"])
+            _finish_deployment(latest["id"], row, state="succeeded", sha=row.get("deployed_sha") or latest["sha"])
     except Exception as exc:  # noqa: BLE001
         logger.warning("could not finalize pending deployment for data app %s: %s", row.get("slug"), exc)
 
@@ -3500,6 +3496,7 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     if state == "deploying" and ready:
         data_apps_repo().set_state(row["id"], "running")
         state = "running"
+    if ready:
         await run_in_threadpool(_finish_pending_deployment, row)
 
     return {"state": state, "ready": ready}
