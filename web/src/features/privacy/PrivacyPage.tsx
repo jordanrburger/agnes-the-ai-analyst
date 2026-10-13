@@ -39,9 +39,11 @@ export function PrivacyPage({ instance }: { instance: Bootstrap['instance'] }) {
               →
             </span>
             <div>
-              <strong>Session transcripts are collected.</strong> Prompts, tool calls and tool
-              responses flow back to the catalog so your team can spot failure patterns and close
-              knowledge gaps. Raw data rows you query locally do not travel.
+              <strong>Session transcripts are collected.</strong> A Claude Code or Codex session in
+              your workspace folder is uploaded when it ends; when live telemetry is turned on for
+              your computer, sessions are also sent while they run, from any folder. Prompts, tool
+              calls and tool responses reach the catalog so your team can spot failure patterns and
+              close knowledge gaps. Raw data rows you query locally do not travel.
             </div>
           </div>
           <div className="pv-row">
@@ -49,9 +51,10 @@ export function PrivacyPage({ instance }: { instance: Bootstrap['instance'] }) {
               ✓
             </span>
             <div>
-              <strong>You can go off the record.</strong> Run{' '}
-              <span className="pv-code">/agnes-private</span> in Claude Code to disable telemetry
-              for that session — nothing from it reaches the catalog.
+              <strong>You can keep a session private.</strong> Run{' '}
+              <span className="pv-code">/agnes-private</span> in Claude Code (
+              <span className="pv-code">agnes mark-private</span> in Codex): the session is not
+              uploaded, and a copy already uploaded is deleted. Live telemetry is not stopped by it.
             </div>
           </div>
         </div>
