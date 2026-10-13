@@ -6,10 +6,10 @@ piecewise from Python code during the dual-write window.
 
 Contract:
   - A ``MigrationTask`` describes how to copy one table.
-  - ``run_task(task, duckdb_conn, pg_engine, dry_run=False)`` performs
+  - ``run_task(task, duckdb_conn, pg_engine_at_head, dry_run=False)`` performs
     the copy. Idempotent (re-runs are safe; ON CONFLICT DO NOTHING on
     the PK).
-  - ``validate_task(task, duckdb_conn, pg_engine)`` returns a dict with
+  - ``validate_task(task, duckdb_conn, pg_engine_at_head)`` returns a dict with
     ``duckdb_rows``, ``pg_rows``, ``missing_count``, and
     ``checksum_match: bool``. ``checksum_match`` is subset containment
     (source ⊆ target), not exact equality: a target superset (PG grown
@@ -24,8 +24,6 @@ from pathlib import Path
 
 import duckdb
 import pytest
-
-from tests.db_pg._schema_replay import migrate_to_head
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -51,16 +49,10 @@ def duckdb_with_audit_rows(tmp_path):
 
 
 @pytest.fixture
-def pg_with_schema(pg_engine, monkeypatch):
+def pg_with_schema(pg_engine_at_head, monkeypatch):
     """Run alembic upgrade head on the per-test PG."""
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()

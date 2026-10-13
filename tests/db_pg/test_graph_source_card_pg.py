@@ -14,8 +14,6 @@ from pathlib import Path
 
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORPUS_A = "col_a"
 CORPUS_B = "col_b"
@@ -34,16 +32,9 @@ def _admin_user() -> dict:
     return {"id": "admin1", "email": "admin1@test.com"}
 
 
-def pg_env_setup(tmp_path, monkeypatch, pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -51,14 +42,14 @@ def pg_env_setup(tmp_path, monkeypatch, pg_engine):
 
     from tests.db_pg._parity_sweep_util import _seed_pg_system_groups
 
-    _seed_pg_system_groups(pg_engine)
+    _seed_pg_system_groups(pg_engine_at_head)
 
     from src.repositories import user_group_members_repo, user_groups_repo, users_repo
 
     users_repo().create(id="admin1", email="admin1@test.com", name="Admin")
     admin_gid = user_groups_repo().get_by_name("Admin")["id"]
     user_group_members_repo().add_member("admin1", admin_gid, source="test-fixture")
-    return pg_engine
+    return pg_engine_at_head
 
 
 def _seed_collection(collection_id: str, created_by: str = "uploader1") -> None:
@@ -147,8 +138,8 @@ def _create_sharepoint_connection(**config_overrides) -> str:
     return _create_sharepoint_connection_named("sp-conn-1", **config_overrides)
 
 
-def test_pipeline_strip_counts_documents_extract_facts_edges(tmp_path, monkeypatch, pg_engine):
-    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
+def test_pipeline_strip_counts_documents_extract_facts_edges(tmp_path, monkeypatch, pg_engine_at_head):
+    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     _fixture(pg_env)
     conn_id = _create_sharepoint_connection(
         cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY",
@@ -170,12 +161,12 @@ def test_pipeline_strip_counts_documents_extract_facts_edges(tmp_path, monkeypat
     assert fs["graph"] is None
 
 
-def test_facts_graph_counts_endpoint_matches_the_old_page_numbers(tmp_path, monkeypatch, pg_engine):
+def test_facts_graph_counts_endpoint_matches_the_old_page_numbers(tmp_path, monkeypatch, pg_engine_at_head):
     """`GET .../facts-graph-counts` (`app.api.admin_sharepoint.facts_graph_
     counts`) now serves the SAME {facts, edges} numbers the page's own
     pipeline strip used to compute inline — same fixture as the test above,
     minus the page-render call."""
-    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     _fixture(pg_env)
     conn_id = _create_sharepoint_connection(
         cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY",
@@ -192,8 +183,8 @@ def test_facts_graph_counts_endpoint_matches_the_old_page_numbers(tmp_path, monk
     assert counts == {"facts": 1, "edges": 1, "graph_counts_kind": "approximate"}
 
 
-def test_facts_graph_counts_endpoint_is_zero_with_no_scopes(tmp_path, monkeypatch, pg_engine):
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+def test_facts_graph_counts_endpoint_is_zero_with_no_scopes(tmp_path, monkeypatch, pg_engine_at_head):
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection()
 
     from app.api.admin_sharepoint import facts_graph_counts
@@ -205,10 +196,10 @@ def test_facts_graph_counts_endpoint_is_zero_with_no_scopes(tmp_path, monkeypatc
     }
 
 
-def test_facts_graph_counts_endpoint_404s_for_a_non_sharepoint_connection(tmp_path, monkeypatch, pg_engine):
+def test_facts_graph_counts_endpoint_404s_for_a_non_sharepoint_connection(tmp_path, monkeypatch, pg_engine_at_head):
     from fastapi import HTTPException
 
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     from src.repositories import source_connections_repo
 
     source_connections_repo().create(id="not-sp", name="Snowflake", source_type="snowflake", config={})
@@ -222,7 +213,7 @@ def test_facts_graph_counts_endpoint_404s_for_a_non_sharepoint_connection(tmp_pa
     assert exc.value.status_code == 404
 
 
-def test_facts_graph_counts_endpoint_excludes_a_withheld_correction(tmp_path, monkeypatch, pg_engine):
+def test_facts_graph_counts_endpoint_excludes_a_withheld_correction(tmp_path, monkeypatch, pg_engine_at_head):
     """The one thing `approximate_counts_for_collections` is honestly NOT
     the same as: a `wrong`/`restricted` correction still withholds a fact
     for every caller (a content-moderation concept, not RBAC) under the
@@ -231,7 +222,7 @@ def test_facts_graph_counts_endpoint_excludes_a_withheld_correction(tmp_path, mo
     correction semantics does not silently widen the gap without anyone
     noticing — the response is labeled `graph_counts_kind: "approximate"`
     precisely because of gaps like this one."""
-    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     fact_id = _fixture(pg_env)
     conn_id = _create_sharepoint_connection(
         cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY",
@@ -262,7 +253,7 @@ def test_facts_graph_counts_endpoint_excludes_a_withheld_correction(tmp_path, mo
     assert approx["graph_counts_kind"] == "approximate"
 
 
-def test_pipeline_strip_counts_documents_with_no_facts_ingest_run_at_all(tmp_path, monkeypatch, pg_engine):
+def test_pipeline_strip_counts_documents_with_no_facts_ingest_run_at_all(tmp_path, monkeypatch, pg_engine_at_head):
     """The live symptom this fixes: a connection whose crawl indexed real
     files but never reached the (opt-in, off-by-default) facts stage used to
     report `crawl.documents == 0` / `extract == {}` forever — `scope_ids`
@@ -270,7 +261,7 @@ def test_pipeline_strip_counts_documents_with_no_facts_ingest_run_at_all(tmp_pat
     run had ever touched a collection. It now comes from the connection's
     OWN `config.scopes[].collection_id`, so the crawl/extract counts are
     correct whether or not facts extraction has ever run."""
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     _seed_collection(CORPUS_A)
     _seed_corpus_file(CORPUS_A, "cf_a1", status="indexed")
     _seed_corpus_file(CORPUS_A, "cf_a2", status="indexed")
@@ -292,8 +283,8 @@ def test_pipeline_strip_counts_documents_with_no_facts_ingest_run_at_all(tmp_pat
     assert fs["last_run"] is None  # honest: no ingest run has ever been recorded
 
 
-def test_error_badges_from_the_last_run_report_are_categorized(tmp_path, monkeypatch, pg_engine):
-    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
+def test_error_badges_from_the_last_run_report_are_categorized(tmp_path, monkeypatch, pg_engine_at_head):
+    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     _fixture(pg_env)
     conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY", scopes=_TWO_SCOPES)
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
@@ -319,12 +310,12 @@ def test_error_badges_from_the_last_run_report_are_categorized(tmp_path, monkeyp
     assert fs["queue"]["items"] > 0
 
 
-def test_meaningfulness_floor_rejection_joins_the_rejected_quotes_badge(tmp_path, monkeypatch, pg_engine):
+def test_meaningfulness_floor_rejection_joins_the_rejected_quotes_badge(tmp_path, monkeypatch, pg_engine_at_head):
     """`quote_not_meaningful` (spec §8.4) is a DIFFERENT `claims_rejected`
     reason from `verbatim_gate_failed`, but the SAME gate (§8) doing its
     job — both must land in the `rejected_quotes` badge, never
     `protocol_errors` (unresolved doc id, malformed edge, …)."""
-    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     _fixture(pg_env)
     conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY", scopes=_TWO_SCOPES)
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
@@ -357,12 +348,12 @@ def test_meaningfulness_floor_rejection_joins_the_rejected_quotes_badge(tmp_path
     assert "unresolved_doc_id" in protocol_reasons
 
 
-def test_source_urls_rejected_badge_is_populated_from_the_last_run(tmp_path, monkeypatch, pg_engine):
+def test_source_urls_rejected_badge_is_populated_from_the_last_run(tmp_path, monkeypatch, pg_engine_at_head):
     """O7 follow-up: a dropped `source_url` surfaces as its own badge
     category on the source card, itemized doc_id + reason — never folded
     into `protocol_errors` (a dropped source_url never rejects the claim,
     so it is a different signal)."""
-    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     _fixture(pg_env)
     conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY", scopes=_TWO_SCOPES)
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
@@ -391,13 +382,13 @@ def test_source_urls_rejected_badge_is_populated_from_the_last_run(tmp_path, mon
     assert rejected[0]["doc_id"] == "d4"
 
 
-def test_rejection_rows_resolve_doc_id_to_file_name_and_collection(tmp_path, monkeypatch, pg_engine):
+def test_rejection_rows_resolve_doc_id_to_file_name_and_collection(tmp_path, monkeypatch, pg_engine_at_head):
     """The live-use complaint this fixes: a bare sha16 like
     `6a8e0bc93c07c56a` "tells nobody anything". `_enrich_sharepoint_
     rejection_rows` resolves it through `corpus_file_sources` to the corpus
     file's own name + its collection's name, added as a `doc` key alongside
     (never replacing) the raw `doc_id`/`reason` fields."""
-    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     _fixture(pg_env)
     conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY", scopes=_TWO_SCOPES)
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
@@ -422,12 +413,12 @@ def test_rejection_rows_resolve_doc_id_to_file_name_and_collection(tmp_path, mon
     assert rejected[0]["doc"] == {"name": "cf_a1.md", "collection": CORPUS_A}
 
 
-def test_rejection_rows_degrade_to_unresolved_when_doc_id_is_unknown(tmp_path, monkeypatch, pg_engine):
+def test_rejection_rows_degrade_to_unresolved_when_doc_id_is_unknown(tmp_path, monkeypatch, pg_engine_at_head):
     """`_fixture`'s protocol-error doc_id (`d2`) was never anchored through
     `corpus_file_sources` — the card must fall back to `doc: None` (the
     template renders the raw sha16 + "not in any collection"), never a
     500 for the whole cell."""
-    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     _fixture(pg_env)
     conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY", scopes=_TWO_SCOPES)
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
@@ -441,8 +432,8 @@ def test_rejection_rows_degrade_to_unresolved_when_doc_id_is_unknown(tmp_path, m
     assert protocol_errors[0]["doc"] is None
 
 
-def test_identity_row_counts_matched_groups_and_ungranted_collections(tmp_path, monkeypatch, pg_engine):
-    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
+def test_identity_row_counts_matched_groups_and_ungranted_collections(tmp_path, monkeypatch, pg_engine_at_head):
+    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     _fixture(pg_env)
     conn_id = _create_sharepoint_connection(
         cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY",
@@ -464,12 +455,12 @@ def test_identity_row_counts_matched_groups_and_ungranted_collections(tmp_path, 
     }
 
 
-def test_anonymization_distinguishes_requested_declared_and_pending(tmp_path, monkeypatch, pg_engine):
+def test_anonymization_distinguishes_requested_declared_and_pending(tmp_path, monkeypatch, pg_engine_at_head):
     """Spec §9.2/§13.2: the checkbox alone (`requested`) must never be
     read as `declared` — only the LATEST run's own declaration earns that.
     A_scope is requested AND the latest run declares it (-> declared);
     B_scope is requested but the run declares nothing for it (-> pending)."""
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     _seed_collection(CORPUS_A)
     _seed_collection(CORPUS_B)
 
@@ -508,7 +499,7 @@ def test_anonymization_distinguishes_requested_declared_and_pending(tmp_path, mo
 
 
 def test_scopes_cell_lists_each_confirmed_scope_with_its_resolved_collection_and_group_state(
-    tmp_path, monkeypatch, pg_engine
+    tmp_path, monkeypatch, pg_engine_at_head
 ):
     """`scopes` is the connection's own `config.scopes`, reused through
     `admin_sharepoint._scope_out` — the exact shape the connect wizard's own
@@ -523,7 +514,7 @@ def test_scopes_cell_lists_each_confirmed_scope_with_its_resolved_collection_and
     """
     import asyncio
 
-    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     _fixture(pg_env)
 
     conn_id = _create_sharepoint_connection(
@@ -555,8 +546,8 @@ def test_scopes_cell_lists_each_confirmed_scope_with_its_resolved_collection_and
     assert by_id["s-b"]["group_ids"] == []
 
 
-def test_anonymization_empty_when_no_scope_requests_it(tmp_path, monkeypatch, pg_engine):
-    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine)
+def test_anonymization_empty_when_no_scope_requests_it(tmp_path, monkeypatch, pg_engine_at_head):
+    pg_env = pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     _fixture(pg_env)  # last run exists but no `anonymization` block was sent
     conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY")
     monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----")
@@ -567,8 +558,8 @@ def test_anonymization_empty_when_no_scope_requests_it(tmp_path, monkeypatch, pg
     assert fs["anonymization"] == {"requested": [], "declared": [], "pending": []}
 
 
-def test_certificate_row_shows_origin_and_never_the_value(tmp_path, monkeypatch, pg_engine):
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+def test_certificate_row_shows_origin_and_never_the_value(tmp_path, monkeypatch, pg_engine_at_head):
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(cert_private_key_env="SHAREPOINT_CERT_PRIVATE_KEY")
     monkeypatch.setenv(
         "SHAREPOINT_CERT_PRIVATE_KEY", "-----BEGIN PRIVATE KEY-----\nsecret-value\n-----END PRIVATE KEY-----"
@@ -584,8 +575,8 @@ def test_certificate_row_shows_origin_and_never_the_value(tmp_path, monkeypatch,
     assert "secret-value" not in str(cert)
 
 
-def test_no_sharepoint_connection_renders_no_file_source_cell(tmp_path, monkeypatch, pg_engine):
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+def test_no_sharepoint_connection_renders_no_file_source_cell(tmp_path, monkeypatch, pg_engine_at_head):
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
 
     from app.web.router import _source_pipelines
 
@@ -617,13 +608,13 @@ def _many_scopes(n: int, *, prefix: str = "col") -> list[dict]:
     ]
 
 
-def test_scopes_total_is_exact_and_not_capped(tmp_path, monkeypatch, pg_engine):
+def test_scopes_total_is_exact_and_not_capped(tmp_path, monkeypatch, pg_engine_at_head):
     """`cell["scopes"]` (the enriched, per-scope row list) is gone entirely
     from the page fold (perf follow-up, 2026-09-03, second finding) — the
     card fetches it lazily, unbounded, from `GET .../scopes` instead. Only
     the cheap `scopes_total` count survives here, and it is exact at any
     scope count — nothing to cap when nothing is inlined."""
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_many_scopes(60))
 
     from app.web.router import _source_pipelines
@@ -634,8 +625,8 @@ def test_scopes_total_is_exact_and_not_capped(tmp_path, monkeypatch, pg_engine):
     assert fs["scopes_total"] == 60
 
 
-def test_scopes_total_is_exact_for_a_small_connection(tmp_path, monkeypatch, pg_engine):
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+def test_scopes_total_is_exact_for_a_small_connection(tmp_path, monkeypatch, pg_engine_at_head):
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_many_scopes(3))
 
     from app.web.router import _source_pipelines
@@ -644,7 +635,7 @@ def test_scopes_total_is_exact_for_a_small_connection(tmp_path, monkeypatch, pg_
     assert fs["scopes_total"] == 3
 
 
-def test_source_pipelines_payload_size_does_not_scale_with_scope_count(tmp_path, monkeypatch, pg_engine):
+def test_source_pipelines_payload_size_does_not_scale_with_scope_count(tmp_path, monkeypatch, pg_engine_at_head):
     """The bug this guards: `cell["scopes"]` used to carry EVERY confirmed
     scope (path, collection, badges) for EVERY SharePoint connection on the
     page — the exact structure `{{ source_pipelines | tojson }}` inlines
@@ -656,7 +647,7 @@ def test_source_pipelines_payload_size_does_not_scale_with_scope_count(tmp_path,
     `scopes_total` integer."""
     import json
 
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_many_scopes(60))
 
     from app.web.router import _source_pipelines
@@ -679,7 +670,7 @@ def test_source_pipelines_payload_size_does_not_scale_with_scope_count(tmp_path,
     )
 
 
-def test_source_inventory_query_count_is_bounded_at_high_scope_count(tmp_path, monkeypatch, pg_engine):
+def test_source_inventory_query_count_is_bounded_at_high_scope_count(tmp_path, monkeypatch, pg_engine_at_head):
     """Before the first perf fix: `_sharepoint_pipeline_cell` issued one
     `corpus_files.list_for_corpus` call PER SCOPE, one full-table
     `resource_grants` scan PER SCOPE (via `_scope_out` -> `_group_ids_for_
@@ -704,7 +695,7 @@ def test_source_inventory_query_count_is_bounded_at_high_scope_count(tmp_path, m
     """
     import sqlalchemy as sa
 
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     _create_sharepoint_connection(scopes=_many_scopes(180))
 
     import src.db_pg as db_pg
@@ -733,7 +724,7 @@ def test_source_inventory_query_count_is_bounded_at_high_scope_count(tmp_path, m
     )
 
 
-def test_admin_data_sources_page_route_issues_no_claims_statements(tmp_path, monkeypatch, pg_engine):
+def test_admin_data_sources_page_route_issues_no_claims_statements(tmp_path, monkeypatch, pg_engine_at_head):
     """The literal live regression: `GET /admin/data-sources`, driven through
     a real `TestClient` (not just the inner `_source_pipelines()` function),
     must never touch `claims` — the table the fact/edge visibility CTEs scan
@@ -743,7 +734,7 @@ def test_admin_data_sources_page_route_issues_no_claims_statements(tmp_path, mon
     import sqlalchemy as sa
     from fastapi.testclient import TestClient
 
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     for i in range(8):
         _create_sharepoint_connection_named(f"sp-conn-many-{i}", scopes=_many_scopes(50, prefix=f"c{i}"))
 
@@ -777,7 +768,7 @@ def test_admin_data_sources_page_route_issues_no_claims_statements(tmp_path, mon
     )
 
 
-def test_admin_data_sources_page_response_size_is_bounded(tmp_path, monkeypatch, pg_engine):
+def test_admin_data_sources_page_response_size_is_bounded(tmp_path, monkeypatch, pg_engine_at_head):
     """The other half of the same live regression: the raw HTML response for
     `GET /admin/data-sources` must stay small regardless of scope count.
 
@@ -792,7 +783,7 @@ def test_admin_data_sources_page_response_size_is_bounded(tmp_path, monkeypatch,
     """
     from fastapi.testclient import TestClient
 
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     for i in range(8):
         _create_sharepoint_connection_named(f"sp-conn-many-{i}", scopes=_many_scopes(50, prefix=f"c{i}"))
 
@@ -821,7 +812,7 @@ def test_admin_data_sources_page_response_size_is_bounded(tmp_path, monkeypatch,
     assert "/c3/25" not in resp.text
 
 
-def test_approximate_counts_for_collections_is_fast_at_200_collections(tmp_path, monkeypatch, pg_engine):
+def test_approximate_counts_for_collections_is_fast_at_200_collections(tmp_path, monkeypatch, pg_engine_at_head):
     """The literal fix for the production incident (2026-09-03): the exact
     per-caller visibility CTE ran 250-316s for a SINGLE connection's scopes
     on a live instance with ~390 collections. `approximate_counts_for_
@@ -842,7 +833,7 @@ def test_approximate_counts_for_collections_is_fast_at_200_collections(tmp_path,
 
     import sqlalchemy as sa
 
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
 
     import src.db_pg as db_pg
 
@@ -993,10 +984,10 @@ def _finished_crawl(connection_id: str, *, files_done: int = 292_279, status: st
     return run_id
 
 
-def test_source_card_carries_the_last_crawl_of_a_finished_connection(tmp_path, monkeypatch, pg_engine):
+def test_source_card_carries_the_last_crawl_of_a_finished_connection(tmp_path, monkeypatch, pg_engine_at_head):
     """#2595 acceptance: a connection with a completed crawl shows its last
     checkpoint on the source card — server-rendered, with no poll involved."""
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
     run_id = _finished_crawl(conn_id)
 
@@ -1013,10 +1004,10 @@ def test_source_card_carries_the_last_crawl_of_a_finished_connection(tmp_path, m
     assert isinstance(last_crawl["started_at"], str) and last_crawl["started_at"]
 
 
-def test_source_card_last_crawl_is_none_when_the_connection_never_ran(tmp_path, monkeypatch, pg_engine):
+def test_source_card_last_crawl_is_none_when_the_connection_never_ran(tmp_path, monkeypatch, pg_engine_at_head):
     """The other half of the same claim: "never run" must still be sayable,
     and must mean it. A fix that makes every card look healthy is not a fix."""
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
 
     from app.web.router import _source_pipelines
@@ -1024,10 +1015,10 @@ def test_source_card_last_crawl_is_none_when_the_connection_never_ran(tmp_path, 
     assert _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"] is None
 
 
-def test_source_card_last_crawl_reports_a_live_run_as_running(tmp_path, monkeypatch, pg_engine):
+def test_source_card_last_crawl_reports_a_live_run_as_running(tmp_path, monkeypatch, pg_engine_at_head):
     """A run still open reports `running` with no `finished_at` — the head
     tile says "running now" rather than inventing a finish time."""
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
 
     from src.repositories import extraction_runs_repo
@@ -1042,11 +1033,11 @@ def test_source_card_last_crawl_reports_a_live_run_as_running(tmp_path, monkeypa
     assert last_crawl["finished_at"] is None
 
 
-def test_source_card_last_crawl_reports_a_failure_as_failed(tmp_path, monkeypatch, pg_engine):
+def test_source_card_last_crawl_reports_a_failure_as_failed(tmp_path, monkeypatch, pg_engine_at_head):
     """A connection whose last run FAILED must not read "Up to date" — the
     chip's first-paint seed distinguishes the three outcomes, so the seed has
     to carry the status honestly."""
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
     _finished_crawl(conn_id, files_done=3, status="failed")
 
@@ -1055,10 +1046,10 @@ def test_source_card_last_crawl_reports_a_failure_as_failed(tmp_path, monkeypatc
     assert _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]["status"] == "failed"
 
 
-def test_source_card_last_crawl_is_the_newest_run_per_connection(tmp_path, monkeypatch, pg_engine):
+def test_source_card_last_crawl_is_the_newest_run_per_connection(tmp_path, monkeypatch, pg_engine_at_head):
     """Two connections, two crawls, one batched `DISTINCT ON` — each card
     gets its OWN newest run, never the fleet's."""
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_a = _create_sharepoint_connection_named("sp-conn-a", scopes=_TWO_SCOPES)
     conn_b = _create_sharepoint_connection_named("sp-conn-b", scopes=_TWO_SCOPES)
     _finished_crawl(conn_a, files_done=11)
@@ -1074,12 +1065,12 @@ def test_source_card_last_crawl_is_the_newest_run_per_connection(tmp_path, monke
     assert cells[conn_b]["file_source"]["last_crawl"]["files_done"] == 33
 
 
-def test_source_card_last_crawl_ignores_shard_children(tmp_path, monkeypatch, pg_engine):
+def test_source_card_last_crawl_ignores_shard_children(tmp_path, monkeypatch, pg_engine_at_head):
     """A sharded crawl's PARENT row is what "last run" means for a site — a
     shard child must never surface as the card's own last run (the same
     `parent_run_id IS NULL` contract `last_completed`/the history drawer
     already hold)."""
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
 
     from src.repositories import extraction_runs_repo
@@ -1095,7 +1086,7 @@ def test_source_card_last_crawl_ignores_shard_children(tmp_path, monkeypatch, pg
     assert _source_pipelines(user=_admin_user())[conn_id]["file_source"]["last_crawl"]["id"] == parent
 
 
-def test_extraction_status_answers_last_completed_with_no_next_run(tmp_path, monkeypatch, pg_engine):
+def test_extraction_status_answers_last_completed_with_no_next_run(tmp_path, monkeypatch, pg_engine_at_head):
     """#2595's root cause, proved from the server side: on a stock instance
     (`extraction.schedule` empty — the shipped default) the status endpoint
     answers a real `last_completed` alongside `next_run_at: None`.
@@ -1103,7 +1094,7 @@ def test_extraction_status_answers_last_completed_with_no_next_run(tmp_path, mon
     That combination is exactly what the card's ladder used to render as
     "Never run", because its only healthy rung demanded both. The data was
     never wrong; the rung was."""
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     monkeypatch.delenv("SCHEDULER_EXTRACTION_SCHEDULE", raising=False)
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
     _finished_crawl(conn_id)
@@ -1118,12 +1109,12 @@ def test_extraction_status_answers_last_completed_with_no_next_run(tmp_path, mon
     assert status["runs_total"] == 1
 
 
-def test_last_crawl_costs_one_batched_query_for_the_whole_page(tmp_path, monkeypatch, pg_engine):
+def test_last_crawl_costs_one_batched_query_for_the_whole_page(tmp_path, monkeypatch, pg_engine_at_head):
     """The page fold must not grow a per-connection round trip (this module's
     own history: a per-scope loop here once took the whole app down — see
     `_sharepoint_pipeline_cell`'s `graph` note). `list_latest_for_connections`
     is ONE indexed `DISTINCT ON` for every SharePoint card on the page."""
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     for n in range(4):
         cid = _create_sharepoint_connection_named(f"sp-conn-{n}", scopes=_TWO_SCOPES)
         _finished_crawl(cid, files_done=n + 1)
@@ -1149,12 +1140,12 @@ def test_last_crawl_costs_one_batched_query_for_the_whole_page(tmp_path, monkeyp
         assert cells[f"sp-conn-{n}"]["file_source"]["last_crawl"]["files_done"] == n + 1
 
 
-def test_last_crawl_falls_back_to_a_scoped_read_for_an_isolated_call(tmp_path, monkeypatch, pg_engine):
+def test_last_crawl_falls_back_to_a_scoped_read_for_an_isolated_call(tmp_path, monkeypatch, pg_engine_at_head):
     """A direct call (a unit test, any caller outside the page fold) that
     passes no precomputed map still gets the right answer, at the
     one-connection cost — same contract the cell's three other batched inputs
     already hold."""
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
     run_id = _finished_crawl(conn_id, files_done=7)
 
@@ -1167,10 +1158,10 @@ def test_last_crawl_falls_back_to_a_scoped_read_for_an_isolated_call(tmp_path, m
     assert cell["last_crawl"]["files_done"] == 7
 
 
-def test_last_crawl_degrades_to_none_when_the_repo_raises(tmp_path, monkeypatch, pg_engine):
+def test_last_crawl_degrades_to_none_when_the_repo_raises(tmp_path, monkeypatch, pg_engine_at_head):
     """A status cell degrades; it never 500s the page. Same posture as every
     other sub-block of this cell."""
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
     _finished_crawl(conn_id)
 
@@ -1189,7 +1180,7 @@ def test_last_crawl_degrades_to_none_when_the_repo_raises(tmp_path, monkeypatch,
     assert cells[conn_id]["file_source"]["crawl"]["documents"] == 0
 
 
-def test_admin_data_sources_page_serves_the_last_crawl_to_the_card(tmp_path, monkeypatch, pg_engine):
+def test_admin_data_sources_page_serves_the_last_crawl_to_the_card(tmp_path, monkeypatch, pg_engine_at_head):
     """#2595, end to end over HTTP, the way the report was made: `GET
     /admin/data-sources` as an admin, on a Postgres-backed instance whose
     SharePoint connection has one finished crawl and NO configured sweep.
@@ -1204,7 +1195,7 @@ def test_admin_data_sources_page_serves_the_last_crawl_to_the_card(tmp_path, mon
 
     from fastapi.testclient import TestClient
 
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     monkeypatch.delenv("SCHEDULER_EXTRACTION_SCHEDULE", raising=False)
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
     run_id = _finished_crawl(conn_id)
@@ -1233,14 +1224,14 @@ def test_admin_data_sources_page_serves_the_last_crawl_to_the_card(tmp_path, mon
     assert last_crawl["finished_at"]
 
 
-def test_admin_data_sources_page_costs_one_extraction_runs_statement(tmp_path, monkeypatch, pg_engine):
+def test_admin_data_sources_page_costs_one_extraction_runs_statement(tmp_path, monkeypatch, pg_engine_at_head):
     """The same bound the `claims` guard above holds, for the table #2595
     added to the page fold: eight connections must cost ONE statement
     against `extraction_runs`, never eight."""
     import sqlalchemy as sa
     from fastapi.testclient import TestClient
 
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     for i in range(8):
         cid = _create_sharepoint_connection_named(f"sp-conn-many-{i}", scopes=_TWO_SCOPES)
         _finished_crawl(cid, files_done=i + 1)
@@ -1275,7 +1266,7 @@ def test_admin_data_sources_page_costs_one_extraction_runs_statement(tmp_path, m
 # --- #2623 review: the server-rendered seed must not claim a dead crawl is live ---
 
 
-def test_last_crawl_reports_a_quiet_running_row_as_stalled(tmp_path, monkeypatch, pg_engine):
+def test_last_crawl_reports_a_quiet_running_row_as_stalled(tmp_path, monkeypatch, pg_engine_at_head):
     """A worker killed outright finalizes nothing, so a row can sit at
     `running` forever. The card's own poll is gated on
     `document.visibilityState`, so a background tab never reaches the endpoint
@@ -1286,7 +1277,7 @@ def test_last_crawl_reports_a_quiet_running_row_as_stalled(tmp_path, monkeypatch
     which needs no extra query at all (see `_crawl_liveness_status`)."""
     import sqlalchemy as sa
 
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
 
     from src.repositories import extraction_runs_repo
@@ -1311,10 +1302,10 @@ def test_last_crawl_reports_a_quiet_running_row_as_stalled(tmp_path, monkeypatch
     assert last_crawl["stored_status"] == "running"
 
 
-def test_last_crawl_still_reports_a_fresh_running_row_as_running(tmp_path, monkeypatch, pg_engine):
+def test_last_crawl_still_reports_a_fresh_running_row_as_running(tmp_path, monkeypatch, pg_engine_at_head):
     """The other side of the same rule: a run that checkpointed a moment ago
     is live, and must keep saying so."""
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection(scopes=_TWO_SCOPES)
 
     from src.repositories import extraction_runs_repo
@@ -1328,7 +1319,7 @@ def test_last_crawl_still_reports_a_fresh_running_row_as_running(tmp_path, monke
     assert last_crawl["stored_status"] == "running"
 
 
-def test_last_crawl_liveness_costs_no_extra_query_for_an_ended_run(tmp_path, monkeypatch, pg_engine):
+def test_last_crawl_liveness_costs_no_extra_query_for_an_ended_run(tmp_path, monkeypatch, pg_engine_at_head):
     """`_crawl_liveness_status` returns immediately for any row that already
     ended, so the common case (every connection idle) pays nothing for the
     derivation — and it never reaches the `jobs` table on ANY path, which is
@@ -1336,7 +1327,7 @@ def test_last_crawl_liveness_costs_no_extra_query_for_an_ended_run(tmp_path, mon
     import sqlalchemy as sa
     from fastapi.testclient import TestClient
 
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     for i in range(4):
         cid = _create_sharepoint_connection_named(f"sp-conn-idle-{i}", scopes=_TWO_SCOPES)
         _finished_crawl(cid, files_done=i + 1)
@@ -1391,8 +1382,8 @@ def _ingest_run(corpus_ids: list[str], *, rejected: list[dict], age_minutes: int
     return run_id
 
 
-def test_rejected_facts_last_pass_is_this_connections_own_newest_run(tmp_path, monkeypatch, pg_engine):
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+def test_rejected_facts_last_pass_is_this_connections_own_newest_run(tmp_path, monkeypatch, pg_engine_at_head):
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_a = _create_sharepoint_connection_named(
         "sp-a", scopes=[{"source_scope_id": "s-a", "display_path": "A", "collection_id": CORPUS_A}]
     )
@@ -1419,8 +1410,8 @@ def test_rejected_facts_last_pass_is_this_connections_own_newest_run(tmp_path, m
     assert cells[conn_none]["file_source"]["queue"]["items"] == 0
 
 
-def test_rejected_facts_last_pass_fallback_is_scoped_too(tmp_path, monkeypatch, pg_engine):
-    pg_env_setup(tmp_path, monkeypatch, pg_engine)
+def test_rejected_facts_last_pass_fallback_is_scoped_too(tmp_path, monkeypatch, pg_engine_at_head):
+    pg_env_setup(tmp_path, monkeypatch, pg_engine_at_head)
     conn_id = _create_sharepoint_connection_named(
         "sp-a", scopes=[{"source_scope_id": "s-a", "display_path": "A", "collection_id": CORPUS_A}]
     )

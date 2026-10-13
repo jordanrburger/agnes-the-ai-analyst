@@ -36,7 +36,6 @@ import pytest
 import sqlalchemy as sa
 
 from app.chat.types import Surface
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -51,22 +50,17 @@ def _make_duckdb_repo(tmp_path):
     return ChatRepository(conn)
 
 
-def _make_pg_repo(pg_engine):
-    from alembic.config import Config
+def _make_pg_repo(pg_engine_at_head):
     from src.repositories.chat_sessions_pg import ChatSessionPgRepository
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    return ChatSessionPgRepository(pg_engine)
+    return ChatSessionPgRepository(pg_engine_at_head)
 
 
 @pytest.fixture(params=["duckdb", "pg"])
 def repo(request, tmp_path):
     if request.param == "duckdb":
         return _make_duckdb_repo(tmp_path)
-    return _make_pg_repo(request.getfixturevalue("pg_engine"))
+    return _make_pg_repo(request.getfixturevalue("pg_engine_at_head"))
 
 
 def test_set_title_overwrites(repo):
@@ -686,7 +680,7 @@ def fork_repo(request, tmp_path):
         return repo, repo
     from src.repositories.chat_session_participants_pg import ChatSessionParticipantPgRepository
 
-    sessions = _make_pg_repo(request.getfixturevalue("pg_engine"))
+    sessions = _make_pg_repo(request.getfixturevalue("pg_engine_at_head"))
     return sessions, ChatSessionParticipantPgRepository(sessions._engine)
 
 

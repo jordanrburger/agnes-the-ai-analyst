@@ -4,7 +4,7 @@ PG-side by necessity, not by preference: every ``artifacts*`` table is
 Postgres-only (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend
 discipline"), so Postgres is the only backend on which any of this can run
 at all. Pattern follows ``tests/db_pg/test_issue_reports_pg.py``: a local
-fixture runs the Alembic ladder to head against ``pg_engine`` and hands back
+fixture runs the Alembic ladder to head against ``pg_engine_at_head`` and hands back
 the repository instance directly.
 """
 
@@ -15,23 +15,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
-
-
-def _upgrade(pg_engine) -> None:
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
 
 @pytest.fixture
-def repo(pg_engine):
-    _upgrade(pg_engine)
-    with pg_engine.begin() as conn:
+def repo(pg_engine_at_head):
+    with pg_engine_at_head.begin() as conn:
         for uid, email in (("u1", "a@example.com"), ("u2", "b@example.com")):
             conn.execute(
                 sa.text("INSERT INTO users (id, email, created_at) VALUES (:id, :email, now()) ON CONFLICT DO NOTHING"),
@@ -47,7 +34,7 @@ def repo(pg_engine):
 
     from src.repositories.artifacts_pg import ArtifactsPgRepository
 
-    return ArtifactsPgRepository(pg_engine)
+    return ArtifactsPgRepository(pg_engine_at_head)
 
 
 def _mk(repo, **over):

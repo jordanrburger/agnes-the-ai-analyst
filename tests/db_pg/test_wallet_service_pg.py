@@ -13,7 +13,6 @@ import sqlalchemy as sa
 from eth_account import Account
 
 from src.wallet.refusals import Refusal, WalletRefused
-from tests.db_pg._schema_replay import migrate_to_head
 from tests.wallet.fake_chain import FakeChain
 from tests.wallet.fake_merchant import MERCHANT_ORIGIN, MERCHANT_PAY_TO, FakeMerchant
 
@@ -47,17 +46,10 @@ class Intent:
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.wallet_pg import WalletPgRepository
 
-    return WalletPgRepository(pg_engine)
+    return WalletPgRepository(pg_engine_at_head)
 
 
 @pytest.fixture

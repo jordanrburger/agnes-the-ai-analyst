@@ -4,7 +4,7 @@ PG-side by necessity, not by preference: ``issue_reports``/``issue_comments``
 are Postgres-only tables (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend
 discipline"), so Postgres is the only backend on which any of this can run at
 all. Pattern follows ``tests/db_pg/test_semantic_feedback_pg.py``: a local
-``repo`` fixture runs the Alembic ladder to head against ``pg_engine`` and
+``repo`` fixture runs the Alembic ladder to head against ``pg_engine_at_head`` and
 hands back the repository instance directly.
 """
 
@@ -14,23 +14,14 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.issue_reports_pg import IssueReportsPgRepository
 
-    return IssueReportsPgRepository(pg_engine)
+    return IssueReportsPgRepository(pg_engine_at_head)
 
 
 def test_create_returns_open_row_with_number(repo):

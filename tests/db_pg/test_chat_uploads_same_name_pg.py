@@ -15,8 +15,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 USER = {"id": "user_same_name", "email": "same-name@test.com", "is_admin": False}
 CHATS = {"chat-A", "chat-B", "chat-C"}
@@ -30,17 +28,10 @@ class _ChatRepo:
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.chat_uploads_pg import ChatUploadsPgRepository
 
-    return ChatUploadsPgRepository(pg_engine)
+    return ChatUploadsPgRepository(pg_engine_at_head)
 
 
 @pytest.fixture

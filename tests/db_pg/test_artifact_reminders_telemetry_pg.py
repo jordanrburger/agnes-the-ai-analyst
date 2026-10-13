@@ -3,7 +3,7 @@
 PG-side by necessity: every table here is Postgres-only (A3 PG-first
 ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"). Pattern follows
 ``tests/db_pg/test_artifacts_pg.py``: a local fixture runs the Alembic
-ladder to head against ``pg_engine`` and hands back the repository instance
+ladder to head against ``pg_engine_at_head`` and hands back the repository instance
 directly.
 """
 
@@ -14,24 +14,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
-
-
-def _upgrade(pg_engine) -> None:
-    from alembic.config import Config
-
-    from tests.db_pg._schema_replay import migrate_to_head
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
 
 @pytest.fixture
-def repo(pg_engine):
-    _upgrade(pg_engine)
-    with pg_engine.begin() as conn:
+def repo(pg_engine_at_head):
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO users (id, email, created_at) VALUES ('u1', 'a@example.com', now())"),
         )
@@ -44,7 +30,7 @@ def repo(pg_engine):
 
     from src.repositories.artifacts_pg import ArtifactsPgRepository
 
-    return ArtifactsPgRepository(pg_engine)
+    return ArtifactsPgRepository(pg_engine_at_head)
 
 
 # -- expiry notices ---------------------------------------------------
@@ -271,12 +257,12 @@ def test_usage_counts_for_day_breaks_down_per_artifact(repo):
     assert row["status"] == "draft" and row["data_mode"] == "none"
 
 
-def test_usage_counts_for_day_is_a_utc_day_whatever_the_session_time_zone(repo, pg_engine):
+def test_usage_counts_for_day_is_a_utc_day_whatever_the_session_time_zone(repo, pg_engine_at_head):
     """``occurred_at::date`` follows the SESSION time zone; the day must be
     the UTC day regardless (controller carry from the Task 1 review)."""
     from src.repositories.artifacts_pg import ArtifactsPgRepository
 
-    la_engine = sa.create_engine(pg_engine.url, connect_args={"options": "-c timezone=America/Los_Angeles"})
+    la_engine = sa.create_engine(pg_engine_at_head.url, connect_args={"options": "-c timezone=America/Los_Angeles"})
     try:
         with la_engine.connect() as conn:
             assert conn.execute(sa.text("SHOW TIME ZONE")).scalar() == "America/Los_Angeles"
