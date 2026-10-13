@@ -210,6 +210,8 @@ _SPAWN_RECLAIM_MAX_ATTEMPTS = 3
 #: the composer costs one pre-warm, not one per click.
 _PREWARM_COOLDOWN_SECONDS = 30.0
 
+_ARTIFACT_STATE_RECHECK_S = 1.0
+
 # Session routing lease (wave-2F task 1 — see app/chat/routing.py). Claimed
 # for `chat:{chat_id}` when a session becomes live in this process's
 # `self._live` (_spawn_live / _resume_from_row), renewed once per
@@ -7436,6 +7438,7 @@ class ChatManager:
         try:
             async with live._stdin_lock:
                 await self._refuse_foreign_turn_at_delivery(live.chat_id, turn_id)
+                artifact_states = await self._fresh_artifact_states(live, artifact_states)
                 text, states_to_tell = self._with_artifact_state_note(live, text, artifact_states)
                 # Turn bookkeeping runs INSIDE the lock, immediately before
                 # the write it describes. `LiveSession` holds exactly one
@@ -7916,19 +7919,30 @@ class ChatManager:
 
     async def _artifact_states(self, live: LiveSession) -> list[tuple[str, str, str]]:
         engine = getattr(self._provider, "provides_own_credentials", False) is True
-
-        def _read() -> list[tuple[str, str, str]]:
-            recent = artifact_state_notes.chat_artifact_ids(
-                self._repo.list_recent_messages(live.chat_id), engine=engine
-            )
-            live.artifact_ids_seen.extend(i for i in recent if i not in live.artifact_ids_seen)
-            return artifact_state_notes.current_states(list(live.artifact_ids_seen))
-
         try:
-            return await asyncio.to_thread(_read)
+            recent = await asyncio.to_thread(
+                lambda: artifact_state_notes.chat_artifact_ids(
+                    self._repo.list_recent_messages(live.chat_id), engine=engine
+                )
+            )
+            live.artifact_ids_seen.extend(i for i in dict.fromkeys(recent) if i not in live.artifact_ids_seen)
+            return await asyncio.to_thread(artifact_state_notes.current_states, list(live.artifact_ids_seen))
         except Exception:
             logger.warning("artifact state note failed for session %s", live.chat_id, exc_info=True)
             return []
+
+    async def _fresh_artifact_states(
+        self, live: LiveSession, snapshot: list[tuple[str, str, str]]
+    ) -> list[tuple[str, str, str]]:
+        if not snapshot:
+            return snapshot
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(artifact_state_notes.current_states, [i for i, _t, _s in snapshot]),
+                _ARTIFACT_STATE_RECHECK_S,
+            )
+        except Exception:
+            return snapshot
 
     @staticmethod
     def _with_artifact_state_note(

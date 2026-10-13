@@ -214,9 +214,7 @@ def test_two_overlapping_messages_carry_the_note_once(tmp_path: Path, rows):
     assert len(noted) == 1
 
 
-def test_a_slow_artifact_lookup_leaves_the_delivery_lock_free(tmp_path: Path, rows, monkeypatch):
-    import threading
-
+def _manager(tmp_path: Path) -> tuple[ChatManager, ChatRepository]:
     conn = migrated_system_db()
     repo = ChatRepository(conn)
     provider = MagicMock()
@@ -228,18 +226,34 @@ def test_a_slow_artifact_lookup_leaves_the_delivery_lock_free(tmp_path: Path, ro
         repo=repo,
         config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
-    started, release = threading.Event(), threading.Event()
-    lookup = notes.current_states
+    return manager, repo
 
-    def _slow(ids):
+
+def test_a_slow_artifact_lookup_leaves_the_delivery_lock_free(tmp_path: Path, rows, monkeypatch):
+    import threading
+
+    from src import repositories
+
+    manager, repo = _manager(tmp_path)
+    started, release = threading.Event(), threading.Event()
+    store = repositories.artifacts_repo()
+    read = store.get
+
+    def _slow_get(artifact_id):
         started.set()
         release.wait(timeout=15)
-        return lookup(ids)
+        return read(artifact_id)
 
-    monkeypatch.setattr(notes, "current_states", _slow)
+    store.get = _slow_get
 
     async def _run():
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        repo.append_message(
+            session_id=s.id,
+            role="assistant",
+            content="Here is the deck.",
+            parts=[_part("mcp__agnes__artifact_create", json.dumps({"id": "a-1", "head_version": 1}))],
+        )
         live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
         delivery = asyncio.create_task(manager._deliver_local_user_message(live, "hello"))
         await _wait_until(started.is_set)
@@ -251,6 +265,51 @@ def test_a_slow_artifact_lookup_leaves_the_delivery_lock_free(tmp_path: Path, ro
     free, texts = asyncio.run(_run())
     assert free
     assert texts == ["hello"]
+
+
+def test_an_undo_while_the_message_waits_still_reaches_the_agent(tmp_path: Path, rows):
+    manager, repo = _manager(tmp_path)
+
+    async def _run():
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        repo.append_message(
+            session_id=s.id,
+            role="assistant",
+            content="Here is the deck.",
+            parts=[_part("mcp__agnes__artifact_create", json.dumps({"id": "a-1", "head_version": 1}))],
+        )
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        working = type(live.handle)
+        handle = live.handle
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        class _Held(working):
+            @property
+            def stdin(self):
+                class S:
+                    def write(self, b: bytes) -> None:
+                        handle._stdin_buf.append(b)
+
+                    async def drain(self) -> None:
+                        if not entered.is_set():
+                            entered.set()
+                            await release.wait()
+
+                return S()
+
+        live.handle.__class__ = _Held
+        first = asyncio.create_task(manager._deliver_local_user_message(live, "first"))
+        await entered.wait()
+        second = asyncio.create_task(manager._deliver_local_user_message(live, "second"))
+        await _wait_until(lambda: bool(getattr(live._stdin_lock, "_waiters", None)))
+        rows["a-1"]["status"] = "trashed"
+        release.set()
+        await asyncio.gather(first, second)
+        return _stdin_user_texts(live.handle)
+
+    texts = asyncio.run(_run())
+    assert texts[0] == "first"
+    assert texts[1].endswith("second") and "a-1" in texts[1] and "trash" in texts[1]
 
 
 def test_a_title_cannot_break_out_of_the_note(rows):
