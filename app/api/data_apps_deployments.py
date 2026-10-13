@@ -67,13 +67,13 @@ def _deployment_or_404(app_id: str, deployment_id: str) -> dict:
 
 
 @router.get("/{slug}/deployments", response_model=DataAppDeploymentsOut)
-async def list_data_app_deployments(
+def list_data_app_deployments(
     slug: str,
     limit: int = Query(deployments.LIST_DEFAULT_LIMIT, ge=1, le=deployments.LIST_MAX_LIMIT),
     user: dict = Depends(get_current_user),
 ):
     row = _authorized_row(slug, user)
-    items = await run_in_threadpool(data_app_deployments_repo().list_for_app, row["id"], limit=limit)
+    items = data_app_deployments_repo().list_for_app(row["id"], limit=limit)
     return {"deployments": [deployments.serialize(i) for i in items], "count": len(items)}
 
 
@@ -128,14 +128,14 @@ async def rollback_data_app_deployment(
     dependencies=[Depends(reject_keboola_header_credential)],
     response_model=DataAppDeploymentOut,
 )
-async def approve_data_app_deployment(slug: str, deployment_id: str, user: dict = Depends(require_data_app_authoring)):
+def approve_data_app_deployment(slug: str, deployment_id: str, user: dict = Depends(require_data_app_authoring)):
     row = _authorized_row(slug, user)
-    target = await run_in_threadpool(_deployment_or_404, row["id"], deployment_id)
+    target = _deployment_or_404(row["id"], deployment_id)
     if target["state"] not in ("succeeded", "superseded"):
         raise HTTPException(status_code=409, detail="approve_target_not_succeeded")
     if target["approval_state"] == "final":
         raise HTTPException(status_code=409, detail="approve_target_already_final")
-    approved = await run_in_threadpool(data_app_deployments_repo().approve, row["id"], deployment_id)
+    approved = data_app_deployments_repo().approve(row["id"], deployment_id)
     if approved is None:
         raise HTTPException(status_code=409, detail="approve_target_not_succeeded")
     log_safe(

@@ -96,7 +96,7 @@ async def list_data_app_secrets(slug: str, user: dict = Depends(get_current_user
 
 
 @router.put("/{slug}/secrets/{name}", response_model=DataAppSecretSetOut)
-async def set_data_app_secret(
+def set_data_app_secret(
     slug: str,
     name: str,
     payload: SecretValueBody,
@@ -129,7 +129,7 @@ async def set_data_app_secret(
 
 
 @router.delete("/{slug}/secrets/{name}", response_model=DataAppSecretUnsetOut)
-async def unset_data_app_secret(slug: str, name: str, user: dict = Depends(get_current_user)):
+def unset_data_app_secret(slug: str, name: str, user: dict = Depends(get_current_user)):
     """Remove ONE secret — owner or Admin. A running app keeps it until redeployed."""
     row = _authorised_row(slug, user)
     holder = require_op_lease(slug)

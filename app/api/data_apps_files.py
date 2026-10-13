@@ -89,7 +89,7 @@ async def _read_capped_body(request: Request, max_bytes: int) -> bytes:
 
 
 @router.get("/{slug}/files", response_model=DataAppFilesOut)
-async def list_data_app_files(
+def list_data_app_files(
     slug: str,
     request: Request,
     prefix: str | None = Query(None, max_length=files.MAX_PATH_CHARS),
@@ -101,7 +101,7 @@ async def list_data_app_files(
     _authorize(request, user, row, slug, allow_viewer=False)
     data_app_files_repo()
     try:
-        result = await run_in_threadpool(files_service.list_files, row, prefix=prefix, limit=limit)
+        result = files_service.list_files(row, prefix=prefix, limit=limit)
     except _HANDLED as exc:
         raise _http_error(exc) from exc
     return {**result, "files": [_with_url(slug, item) for item in result["files"]]}
@@ -122,7 +122,7 @@ async def put_data_app_file(
     _feature_gate()
     row = _get_row_or_404(slug)
     via, _submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=False)
-    data_app_files_repo()
+    await run_in_threadpool(data_app_files_repo)
     limits = files.FileLimits.from_config(_effective_config())
     body = await _read_capped_body(request, limits.max_file_bytes)
     try:
@@ -146,7 +146,7 @@ async def put_data_app_file(
     status_code=204,
     dependencies=[Depends(reject_keboola_header_credential)],
 )
-async def delete_data_app_file(slug: str, path: str, request: Request, user: Any = Depends(get_current_user)):
+def delete_data_app_file(slug: str, path: str, request: Request, user: Any = Depends(get_current_user)):
     _feature_gate()
     row = _get_row_or_404(slug)
     via, _submitted_by, actor_id = _authorize(request, user, row, slug, allow_viewer=False)
@@ -154,6 +154,6 @@ async def delete_data_app_file(slug: str, path: str, request: Request, user: Any
         raise HTTPException(status_code=403, detail="service_token_cannot_delete")
     data_app_files_repo()
     try:
-        await run_in_threadpool(files_service.delete_file, row, path, actor_id=actor_id)
+        files_service.delete_file(row, path, actor_id=actor_id)
     except _HANDLED as exc:
         raise _http_error(exc) from exc

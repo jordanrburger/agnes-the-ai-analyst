@@ -35,7 +35,7 @@ def _vault_name(name: str) -> str:
 
 
 @router.get("/data-app-files-secrets", response_model=DataAppFilesSecretsStatus)
-async def list_data_app_files_secrets(user: dict = Depends(require_admin)) -> DataAppFilesSecretsStatus:
+def list_data_app_files_secrets(user: dict = Depends(require_admin)) -> DataAppFilesSecretsStatus:
     repo = system_secrets_repo()
     secrets = [
         DataAppFilesSecretStatus(name=name, has_value=repo.has(vault_name))
@@ -48,7 +48,7 @@ async def list_data_app_files_secrets(user: dict = Depends(require_admin)) -> Da
 
 
 @router.put("/data-app-files-secrets/{name}", status_code=204)
-async def set_data_app_files_secret(
+def set_data_app_files_secret(
     name: str,
     body: DataAppFilesSecretBody,
     user: dict = Depends(require_admin),
@@ -73,7 +73,7 @@ async def set_data_app_files_secret(
 
 
 @router.delete("/data-app-files-secrets/{name}", status_code=204)
-async def delete_data_app_files_secret(name: str, user: dict = Depends(require_admin)):
+def delete_data_app_files_secret(name: str, user: dict = Depends(require_admin)):
     vault_name = _vault_name(name)
     system_secrets_repo().delete(vault_name)
     log_safe(
