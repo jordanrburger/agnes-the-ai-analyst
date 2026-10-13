@@ -689,8 +689,13 @@ def _profile_telegram_linked(user_id: str) -> bool:
         return False
 
 
+def _bearer_authenticated(request: Request) -> bool:
+    scheme, _, credentials = request.headers.get("authorization", "").partition(" ")
+    return scheme.lower() == "bearer" and bool(credentials.strip())
+
+
 @router.get("/profile", response_model=ProfileResponse)
-async def get_profile(
+def get_profile(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -731,7 +736,7 @@ async def get_profile(
                 description=m.get("description"),
             )
         )
-    raw_token = _read_session_token(request)
+    raw_token = None if _bearer_authenticated(request) else _read_session_token(request)
     claims = _decoded_claims(raw_token)
     voice_enabled, preferred_language = _profile_language(user["id"])
     return ProfileResponse(
