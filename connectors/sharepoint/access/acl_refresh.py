@@ -10,6 +10,7 @@ from typing import Any
 from connectors.sharepoint.access.ancestry import MAX_DEPTH, ParentSource, nearest_acl_root
 from connectors.sharepoint.access.http import AccessHttp
 from connectors.sharepoint.access.walk import (
+    PERMISSIONS_UNITS,
     access_http,
     drive_site,
     load_connection,
@@ -32,6 +33,24 @@ from src.sharepoint_access.store_types import (
 logger = logging.getLogger(__name__)
 
 MAX_ANCESTOR_LOOKUPS = 2000
+INLINE_ANCESTOR_LOOKUPS = 50
+INLINE_PATH_READS = 120
+PATH_PRIORITY = 10
+PATH_CHUNK = 500
+
+
+def _rate() -> int:
+    return access_settings().rate_limit_ru_per_minute
+
+
+def _last_walk_listing_seconds(repo: Any, connection_id: str, drive_id: str) -> float | None:
+    for drive in repo.drive_status(connection_id):
+        if drive["drive_id"] == drive_id:
+            seconds = (drive.get("walk_stats") or {}).get("enumeration_seconds")
+            return float(seconds) if seconds else None
+    return None
+
+
 ANCESTOR_RETRY_AFTER = timedelta(minutes=5)
 
 
@@ -46,11 +65,13 @@ class _AncestorScan:
     bindings_version: int | None
 
 
-async def _bound_ancestors(http: AccessHttp, repo: Any, connection_id: str, drive_id: str) -> _AncestorScan:
+async def _bound_ancestors(
+    http: AccessHttp, repo: Any, connection_id: str, drive_id: str, max_lookups: int = MAX_ANCESTOR_LOOKUPS
+) -> _AncestorScan:
     bindings_version = repo.binding_version(connection_id, drive_id)
     items = repo.bound_item_parents(connection_id, drive_id)
     known = {**repo.folder_parents(connection_id, drive_id), **{i: p for i, p in items.items() if p}}
-    resolver = ParentSource(http, drive_id, known, max_lookups=MAX_ANCESTOR_LOOKUPS, max_depth=MAX_DEPTH)
+    resolver = ParentSource(http, drive_id, known, max_lookups=max_lookups, max_depth=MAX_DEPTH)
     folders: set[str] = set()
     for item_id in sorted(items):
         folders.update(await resolver.ancestors(item_id))
@@ -69,7 +90,14 @@ def due_cutoff(now: datetime, refresh_interval_hours: int, jitter: float) -> dat
     return now - timedelta(hours=refresh_interval_hours * (1 - jitter * REFRESH_JITTER_FRACTION))
 
 
-async def run_acl_refresh(connection_id: str, drive_id: str, *, all_sets: bool = False) -> dict[str, Any]:
+async def run_acl_refresh(
+    connection_id: str,
+    drive_id: str,
+    *,
+    all_sets: bool = False,
+    phase: str = "both",
+    inline_limit: int | None = None,
+) -> dict[str, Any]:
     from src.repositories import sharepoint_acl_repo, sharepoint_drive_sync_repo
 
     sync = sharepoint_drive_sync_repo().drive_sync(connection_id, drive_id)
@@ -93,6 +121,7 @@ async def run_acl_refresh(connection_id: str, drive_id: str, *, all_sets: bool =
         "ancestor_retry": False,
         "path_sets": 0,
         "path_seconds": 0.0,
+        "ancestors_left_to_walk": 0,
     }
     if not due:
         return stats
@@ -115,20 +144,39 @@ async def run_acl_refresh(connection_id: str, drive_id: str, *, all_sets: bool =
 
         rest = due
         if all_sets:
-            scan = await _bound_ancestors(http, repo, connection_id, drive_id)
+            lookups = INLINE_ANCESTOR_LOOKUPS if inline_limit is not None else MAX_ANCESTOR_LOOKUPS
+            scan = await _bound_ancestors(http, repo, connection_id, drive_id, lookups)
             root = root or scan.drive_root or ""
             path = scan.folders | (scan.items & known_roots)
             first = [t for t in due if str(t["root_item_id"]) in path]
-            rest = [t for t in due if str(t["root_item_id"]) not in path]
+            rest = [] if phase == "path" else [t for t in due if str(t["root_item_id"]) not in path]
             extra = sorted(scan.folders - known_roots)
             stats["ancestor_folders"] = len(scan.folders)
             stats["parent_lookups"] = scan.lookups
             stats["path_sets"] = len(first) + len(extra)
-            reads = await read([str(t["root_item_id"]) for t in first] + extra)
-            changed += _apply_reads(connection_id, drive_id, first, reads, stats)
-            new_reads = {r: reads[r] for r in extra if r in reads and not reads[r].failed}
-            stats["new_roots"] = _add_new_roots(connection_id, drive_id, scan, new_reads)
-            if scan.incomplete or any(reads[r].failed for r in extra if r in reads):
+            if inline_limit is not None:
+                stats["inline"] = not scan.incomplete and stats["path_sets"] <= inline_limit
+                if not stats["inline"]:
+                    return stats
+            if phase == "rest":
+                first, extra = [], []
+            walk_seconds = _last_walk_listing_seconds(repo, connection_id, drive_id)
+            if walk_seconds and len(extra) * PERMISSIONS_UNITS * 60 / _rate() > walk_seconds:
+                stats["ancestors_left_to_walk"] = len(extra)
+                extra = []
+            by_root = {str(t["root_item_id"]): t for t in first}
+            targets = list(by_root) + extra
+            unread_ancestor = scan.incomplete
+            for start in range(0, len(targets), PATH_CHUNK):
+                chunk = targets[start : start + PATH_CHUNK]
+                reads = await read(chunk)
+                known_chunk = [by_root[r] for r in chunk if r in by_root]
+                changed += _apply_reads(connection_id, drive_id, known_chunk, reads, stats)
+                ancestors = [r for r in chunk if r not in by_root and r in reads]
+                new_reads = {r: reads[r] for r in ancestors if not reads[r].failed}
+                stats["new_roots"] += _add_new_roots(connection_id, drive_id, scan, new_reads)
+                unread_ancestor = unread_ancestor or any(reads[r].failed for r in ancestors)
+            if unread_ancestor:
                 stats["ancestor_retry"] = schedule_ancestor_retry(connection_id, drive_id)
             stats["path_seconds"] = round(time.monotonic() - started, 1)
         if rest:
@@ -174,7 +222,8 @@ def schedule_ancestor_retry(connection_id: str, drive_id: str) -> bool:
     from connectors.sharepoint.access.jobs import enqueue_acl_refresh
 
     retry_at = datetime.now(UTC) + ANCESTOR_RETRY_AFTER
-    return enqueue_acl_refresh(connection_id, drive_id, all_sets=True, retry_at=retry_at) is not None
+    job = enqueue_acl_refresh(connection_id, drive_id, all_sets=True, retry_at=retry_at, priority=PATH_PRIORITY)
+    return job is not None
 
 
 def _add_new_roots(connection_id: str, drive_id: str, scan: _AncestorScan, new_reads: dict[str, AclSetRead]) -> int:

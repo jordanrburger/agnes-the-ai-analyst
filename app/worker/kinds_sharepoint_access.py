@@ -118,17 +118,36 @@ def enqueue_membership_refresh(connection_id: str, *, once: bool = False) -> dic
     return result
 
 
-def run_sp_delta(payload: dict) -> dict:
+def run_sp_delta(payload: dict) -> dict | Deferred:
     from connectors.sharepoint.access.delta_job import run_sp_delta as run
 
     connection_id = str(payload["connection_id"])
     drive_id = str(payload["drive_id"])
     summary = asyncio.run(run(connection_id, drive_id))
+    if summary.get("continue"):
+        return Deferred(run_after=datetime.now(UTC))
     if summary.get("follow_ups"):
-        jobs.enqueue_acl_refresh(connection_id, drive_id, all_sets=True)
+        summary["path_phase"] = _path_phase_inline(connection_id, drive_id)
         enqueue_membership_refresh(connection_id, once=True)
         jobs.enqueue_walk(connection_id, drive_id)
     return summary
+
+
+def _path_phase_inline(connection_id: str, drive_id: str) -> dict:
+    from connectors.sharepoint.access.acl_refresh import INLINE_PATH_READS, PATH_PRIORITY, run_acl_refresh
+
+    try:
+        stats = asyncio.run(
+            run_acl_refresh(connection_id, drive_id, all_sets=True, phase="path", inline_limit=INLINE_PATH_READS)
+        )
+    except Exception:
+        logger.exception("sharepoint inline permission refresh of drive %s failed; queued as a job", drive_id)
+        stats = {"inline": False}
+    if stats.get("inline"):
+        jobs.enqueue_acl_refresh(connection_id, drive_id, all_sets=True, phase="rest")
+    else:
+        jobs.enqueue_acl_refresh(connection_id, drive_id, all_sets=True, priority=PATH_PRIORITY)
+    return stats
 
 
 def run_sp_content_delta(payload: dict) -> dict | Deferred:
@@ -153,7 +172,12 @@ def run_sp_acl_refresh(payload: dict) -> dict:
     from connectors.sharepoint.access.acl_refresh import run_acl_refresh
 
     return asyncio.run(
-        run_acl_refresh(str(payload["connection_id"]), str(payload["drive_id"]), all_sets=bool(payload.get("all")))
+        run_acl_refresh(
+            str(payload["connection_id"]),
+            str(payload["drive_id"]),
+            all_sets=bool(payload.get("all")),
+            phase=str(payload.get("phase") or "both"),
+        )
     )
 
 

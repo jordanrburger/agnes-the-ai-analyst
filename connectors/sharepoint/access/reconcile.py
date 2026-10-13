@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 ACL_BACKSTOP = timedelta(minutes=5)
 ORPHAN_PROBE_UNITS = 1
+MAX_ORPHAN_PROBES = 200
 
 
 @dataclass(frozen=True)
@@ -111,7 +112,7 @@ async def _bind_orphans(connection_id: str, drive_id: str) -> int:
 
     repo = sharepoint_acl_repo()
     connection = load_connection(connection_id)
-    orphans = repo.orphan_files(connection_collection_ids(connection.get("config") or {}))
+    orphans = repo.orphan_files(connection_collection_ids(connection.get("config") or {}))[:MAX_ORPHAN_PROBES]
     if not orphans:
         return 0
     drive = quote(drive_id, safe="!")

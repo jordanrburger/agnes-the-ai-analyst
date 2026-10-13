@@ -15,12 +15,19 @@ def drive_key(kind: str, connection_id: str, drive_id: str) -> str:
     return f"{kind}:{connection_id}:{drive_id}"
 
 
-def _enqueue(kind: str, payload: dict[str, Any], key: str, run_after: datetime | None = None) -> dict[str, Any] | None:
+def _enqueue(
+    kind: str, payload: dict[str, Any], key: str, run_after: datetime | None = None, priority: int = 0
+) -> dict[str, Any] | None:
     from app.worker.registry import job_max_attempts
     from src.repositories import jobs_repo
 
     result: dict[str, Any] | None = jobs_repo().enqueue(
-        kind, payload, idempotency_key=key, max_attempts=job_max_attempts(kind), run_after=run_after
+        kind,
+        payload,
+        idempotency_key=key,
+        max_attempts=job_max_attempts(kind),
+        run_after=run_after,
+        priority=priority,
     )
     return result
 
@@ -45,18 +52,24 @@ def enqueue_content_delta(
 
 
 def enqueue_acl_refresh(
-    connection_id: str, drive_id: str, *, all_sets: bool = False, retry_at: datetime | None = None
+    connection_id: str,
+    drive_id: str,
+    *,
+    all_sets: bool = False,
+    retry_at: datetime | None = None,
+    phase: str = "both",
+    priority: int = 0,
 ) -> dict[str, Any] | None:
-    key = drive_key(ACL_REFRESH_KIND, connection_id, drive_id)
-    payload = {**_drive_payload(connection_id, drive_id), "all": all_sets}
+    key = drive_key(ACL_REFRESH_KIND, connection_id, drive_id) + (":rest" if phase == "rest" else "")
+    payload = {**_drive_payload(connection_id, drive_id), "all": all_sets, "phase": phase}
     if retry_at is not None:
-        return _enqueue(ACL_REFRESH_KIND, payload, f"{key}:retry", retry_at)
-    job = _enqueue(ACL_REFRESH_KIND, payload, key)
+        return _enqueue(ACL_REFRESH_KIND, payload, f"{key}:retry", retry_at, priority)
+    job = _enqueue(ACL_REFRESH_KIND, payload, key, priority=priority)
     for _ in range(MAX_QUEUED_AGAIN):
         if not (all_sets and job is not None and job.get("deduped") and job.get("status") == "running"):
             return job
         key = f"{key}:again"
-        job = _enqueue(ACL_REFRESH_KIND, payload, key)
+        job = _enqueue(ACL_REFRESH_KIND, payload, key, priority=priority)
     return job
 
 

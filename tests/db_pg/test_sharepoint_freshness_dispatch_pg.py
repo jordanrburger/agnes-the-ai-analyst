@@ -293,6 +293,28 @@ def test_the_path_phase_commits_before_the_rest_is_read(refreshed, pg_env, monke
     assert _bound_root(pg_env, "f_plain") == ("folder-a", "verified")
 
 
+def test_the_path_phase_runs_inline_when_small_and_as_a_priority_job_otherwise(refreshed, pg_env, monkeypatch):  # noqa: F811
+    from app.worker import kinds_sharepoint_access as kinds
+    from tests.db_pg.test_sharepoint_walk_pg import _perm
+
+    refreshed.permissions["folder-a"] = [_perm("p-only", {"user": {"id": "only-oid"}})]
+    inline = kinds._path_phase_inline("conn1", DRIVE)
+    assert inline["inline"] is True and inline["new_roots"] == 1
+    assert _bound_root(pg_env, "f_plain") == ("folder-a", "verified")
+
+    monkeypatch.setattr(acl_refresh, "INLINE_PATH_READS", 1)
+    declined = kinds._path_phase_inline("conn1", DRIVE)
+    assert declined["inline"] is False and declined["permission_reads"] == 0
+    with pg_env.connect() as conn:
+        queued = conn.execute(
+            sa.text(
+                "SELECT CAST(payload_json AS jsonb)->>'phase', priority FROM jobs "
+                "WHERE kind = 'sp-acl-refresh' AND status = 'queued' ORDER BY priority"
+            )
+        ).all()
+    assert [tuple(r) for r in queued] == [("rest", 0), ("both", 10)]
+
+
 def test_a_binding_moved_after_the_refresh_read_is_not_overwritten(refreshed, pg_env, monkeypatch):  # noqa: F811
     from tests.db_pg.test_sharepoint_walk_pg import _perm
 

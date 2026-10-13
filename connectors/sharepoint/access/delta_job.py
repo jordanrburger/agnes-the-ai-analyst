@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from connectors.sharepoint.access.acl_delta import effects_from, page_state, plan_acl_page
@@ -23,6 +24,11 @@ from src.sharepoint_access.store_types import LeaseLost, Stream
 logger = logging.getLogger(__name__)
 
 GONE_FOLLOW_UPS = ["acl_refresh_all", "membership_refresh", "walk"]
+DELTA_BUDGET_S = 30.0
+
+
+class _BudgetSpent(Exception):
+    pass
 
 
 async def run_sp_delta(connection_id: str, drive_id: str) -> dict[str, Any]:
@@ -34,6 +40,7 @@ async def run_sp_delta(connection_id: str, drive_id: str) -> dict[str, Any]:
         return {"skipped": "drive_not_managed"}
     settings = resolve_sharepoint_settings(load_connection(connection_id))
     stats: dict[str, Any] = {"rounds": 0, "pages": 0, "rows": 0, "changed_sets": 0, "verified": 0, "unverified": 0}
+    deadline = time.monotonic() + DELTA_BUDGET_S
     async with access_http(settings) as http:
         site = await drive_site(http, drive_id)
         epoch = sync_repo.acquire_stream(connection_id, drive_id, Stream.ACL)
@@ -46,8 +53,19 @@ async def run_sp_delta(connection_id: str, drive_id: str) -> dict[str, Any]:
                 stats["rounds"] += 1
                 try:
                     unverified_left = await _read_feed(
-                        http, sharepoint_acl_repo(), sync, connection_id, drive_id, epoch, site.site_id, settings, stats
+                        http,
+                        sharepoint_acl_repo(),
+                        sync,
+                        connection_id,
+                        drive_id,
+                        epoch,
+                        site.site_id,
+                        settings,
+                        stats,
+                        deadline,
                     )
+                except _BudgetSpent:
+                    return {**stats, "continue": True}
                 except SharePointGraphError as exc:
                     if exc.status_code != 410:
                         raise
@@ -78,6 +96,7 @@ async def _read_feed(
     site_id: str,
     settings: Any,
     stats: dict[str, Any],
+    deadline: float,
 ) -> int:
     folders = repo.folder_parents(connection_id, drive_id)
     url = sync["acl_cursor"]
@@ -110,6 +129,8 @@ async def _read_feed(
         if site_group_entries:
             log_hidden_membership_entries(connection_id, site_id, drive_id, site_group_entries)
         url = str(next_link) if next_link else None
+        if url and time.monotonic() > deadline:
+            raise _BudgetSpent
     return await _verify_unverified(http, repo, connection_id, drive_id, epoch, folders, stats)
 
 
