@@ -42,7 +42,7 @@ export function policyVerdict(row: TablePolicyRow): PolicyVerdict {
   if (row.readable === false)
     return {
       text: 'Not shared',
-      detail: policy.note || 'no data package granted to their groups carries this table',
+      detail: policy.note || 'no data package granted to your groups carries this table',
     }
   if (policy.reason === 'mapping_empty')
     return {

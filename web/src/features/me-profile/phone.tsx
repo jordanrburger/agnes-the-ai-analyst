@@ -1,6 +1,6 @@
 import { Button, FormGroup, Label, TextInput } from '@keboola/design'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import { useState, type ReactNode } from 'react'
 import { CollapsibleList, ConfirmAction, Note, RowActions, StateView } from '../../patterns'
 import type { FormSections } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
@@ -156,6 +156,23 @@ export function phoneMeta(queries: PhoneQueries): string | undefined {
   return count ? `${count} verified` : 'None'
 }
 
+function QueryPart<T>({
+  query,
+  what,
+  children,
+}: {
+  query: UseQueryResult<T>
+  what: string
+  children: (data: T) => ReactNode
+}) {
+  if (query.isPending) return <StateView state="loading" message={`Loading ${what}…`} />
+  if (query.isError)
+    return (
+      <StateView state="failed" message={`${what} could not be loaded. Reload to try again.`} />
+    )
+  return <>{children(query.data)}</>
+}
+
 type Pending =
   { kind: 'number'; item: PhoneNumber } | { kind: 'call'; item: PhoneCall } | { kind: 'pin' } | null
 
@@ -203,21 +220,12 @@ export function PhoneBody({
       ),
   })
   const { numbers, calls, pin } = queries
-  if (numbers.isPending || calls.isPending || pin.isPending)
-    return <StateView state="loading" message="Loading phone settings…" />
-  if (numbers.isError || calls.isError || pin.isError)
-    return (
-      <StateView
-        state="failed"
-        message="Phone settings could not be loaded. Reload to try again."
-      />
-    )
-  const pinState = pin.data
-  const pinText = !pinState.is_set
-    ? 'No PIN set. Agents their owners protect with a PIN refuse your phone calls until you set one.'
-    : pinState.locked
-      ? 'Locked after too many wrong PINs. Set a new PIN to call PIN-protected agents again.'
-      : 'PIN set. Type it, then #, when a PIN-protected agent asks for it.'
+  const pinText = (pinState: NonNullable<typeof pin.data>) =>
+    !pinState.is_set
+      ? 'No PIN set. Agents their owners protect with a PIN refuse your phone calls until you set one.'
+      : pinState.locked
+        ? 'Locked after too many wrong PINs. Set a new PIN to call PIN-protected agents again.'
+        : 'PIN set. Type it, then #, when a PIN-protected agent asks for it.'
   const confirmText =
     pending?.kind === 'number'
       ? {
@@ -242,60 +250,68 @@ export function PhoneBody({
   return (
     <div>
       <h3>Verified numbers</h3>
-      {numbers.data.length === 0 ? (
-        <StateView state="empty" message="No verified numbers yet." />
-      ) : (
-        <CollapsibleList
-          label="Verified numbers"
-          items={numbers.data.map((n) => ({
-            id: n.id,
-            summary: (
-              <span className="tw:flex tw:items-center tw:justify-between tw:gap-3">
-                <span>
-                  <strong>{n.e164}</strong> — Verified {formatDate(n.verified_at)}
-                </span>
-                <RowActions
-                  actions={[
-                    {
-                      label: 'Remove',
-                      tone: 'danger',
-                      onClick: () => setPending({ kind: 'number', item: n }),
-                    },
-                  ]}
-                />
-              </span>
-            ),
-          }))}
-        />
-      )}
+      <QueryPart query={numbers} what="Verified numbers">
+        {(list) =>
+          list.length === 0 ? (
+            <StateView state="empty" message="No verified numbers yet." />
+          ) : (
+            <CollapsibleList
+              label="Verified numbers"
+              items={list.map((n) => ({
+                id: n.id,
+                summary: (
+                  <span className="tw:flex tw:items-center tw:justify-between tw:gap-3">
+                    <span>
+                      <strong>{n.e164}</strong> — Verified {formatDate(n.verified_at)}
+                    </span>
+                    <RowActions
+                      actions={[
+                        {
+                          label: 'Remove',
+                          tone: 'danger',
+                          onClick: () => setPending({ kind: 'number', item: n }),
+                        },
+                      ]}
+                    />
+                  </span>
+                ),
+              }))}
+            />
+          )
+        }
+      </QueryPart>
       <AddNumber api={api} brand={brand} onDone={() => void refresh(profileKeys.phoneNumbers)} />
       <h3>Recent calls</h3>
-      {calls.data.length === 0 ? (
-        <StateView state="empty" message="No phone calls yet." />
-      ) : (
-        <CollapsibleList
-          label="Recent calls"
-          items={calls.data.map((c) => ({
-            id: c.id,
-            summary: (
-              <span className="tw:flex tw:items-center tw:justify-between tw:gap-3">
-                <span>{callSummary(c)}</span>
-                {c.reported_at ? null : (
-                  <RowActions
-                    actions={[
-                      {
-                        label: 'I did not make this call',
-                        tone: 'danger',
-                        onClick: () => setPending({ kind: 'call', item: c }),
-                      },
-                    ]}
-                  />
-                )}
-              </span>
-            ),
-          }))}
-        />
-      )}
+      <QueryPart query={calls} what="Recent calls">
+        {(list) =>
+          list.length === 0 ? (
+            <StateView state="empty" message="No phone calls yet." />
+          ) : (
+            <CollapsibleList
+              label="Recent calls"
+              items={list.map((c) => ({
+                id: c.id,
+                summary: (
+                  <span className="tw:flex tw:items-center tw:justify-between tw:gap-3">
+                    <span>{callSummary(c)}</span>
+                    {c.reported_at ? null : (
+                      <RowActions
+                        actions={[
+                          {
+                            label: 'I did not make this call',
+                            tone: 'danger',
+                            onClick: () => setPending({ kind: 'call', item: c }),
+                          },
+                        ]}
+                      />
+                    )}
+                  </span>
+                ),
+              }))}
+            />
+          )
+        }
+      </QueryPart>
       {form.body(
         {
           id: 'phone-language',
@@ -323,41 +339,47 @@ export function PhoneBody({
         },
         profile.preferred_language ?? '',
       )}
-      {form.body(
-        {
-          id: 'phone-pin',
-          title: 'Phone PIN',
-          intro: <p>{pinText}</p>,
-          fields: [
-            {
-              kind: 'secret',
-              name: 'pin',
-              label: 'New PIN',
-              state: pinState.is_set ? 'set' : 'unset',
-              help: '4 to 6 digits.',
-            },
-          ],
-          values: { pin: '' },
-          submitLabel: pinState.is_set ? 'Change PIN' : 'Set PIN',
-          onSubmit: async (values) => {
-            const value = typeof values.pin === 'string' ? values.pin.trim() : ''
-            if (!PIN_PATTERN.test(value)) throw new Error('A PIN is 4 to 6 digits.')
-            try {
-              await api.setPin(value)
-            } catch {
-              throw new Error('The PIN could not be saved. Please try again.')
-            }
-            toast.success('PIN saved')
-            await refresh(profileKeys.phonePin)
-          },
-        },
-        `${pinState.is_set}:${pinState.updated_at ?? ''}`,
-      )}
-      {pinState.is_set ? (
-        <Button variant="danger" onClick={() => setPending({ kind: 'pin' })}>
-          Remove PIN
-        </Button>
-      ) : null}
+      <QueryPart query={pin} what="Phone PIN">
+        {(pinState) => (
+          <>
+            {form.body(
+              {
+                id: 'phone-pin',
+                title: 'Phone PIN',
+                intro: <p>{pinText(pinState)}</p>,
+                fields: [
+                  {
+                    kind: 'secret',
+                    name: 'pin',
+                    label: 'New PIN',
+                    state: pinState.is_set ? 'set' : 'unset',
+                    help: '4 to 6 digits.',
+                  },
+                ],
+                values: { pin: '' },
+                submitLabel: pinState.is_set ? 'Change PIN' : 'Set PIN',
+                onSubmit: async (values) => {
+                  const value = typeof values.pin === 'string' ? values.pin.trim() : ''
+                  if (!PIN_PATTERN.test(value)) throw new Error('A PIN is 4 to 6 digits.')
+                  try {
+                    await api.setPin(value)
+                  } catch {
+                    throw new Error('The PIN could not be saved. Please try again.')
+                  }
+                  toast.success('PIN saved')
+                  await refresh(profileKeys.phonePin)
+                },
+              },
+              `${pinState.is_set}:${pinState.updated_at ?? ''}`,
+            )}
+            {pinState.is_set ? (
+              <Button variant="danger" onClick={() => setPending({ kind: 'pin' })}>
+                Remove PIN
+              </Button>
+            ) : null}
+          </>
+        )}
+      </QueryPart>
       <ConfirmAction
         open={pending !== null}
         title={confirmText.title}

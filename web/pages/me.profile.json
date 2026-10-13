@@ -21,7 +21,12 @@
         "web/src/features/me-profile/"
       ]
     },
-    "shared": []
+    "shared": [
+      {
+        "path": "app/web/static/js/components/table_policy.js",
+        "note": "the Jinja head's per-table policy read-out; web/src/features/me-profile/tablePolicy.ts renders the same verdicts and summary for the React head, so a wording or rule change goes into both"
+      }
+    ]
   },
   "gate": {
     "maxDiffRatio": 0.001,

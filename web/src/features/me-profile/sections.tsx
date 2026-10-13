@@ -34,13 +34,11 @@ export function profileHeader(profile: Profile, onEditName: () => void): DetailH
 }
 
 function ElevationBody({ profile, api }: { profile: Profile; api: MeProfileApi }) {
-  const queryClient = useQueryClient()
   const paused = profile.elevation_paused
   const toggle = useMutation({
     mutationFn: () => api.setElevation(!paused),
-    onSuccess: async () => {
-      toast.success(paused ? 'Admin mode re-enabled' : 'Admin mode paused for this browser')
-      await queryClient.invalidateQueries({ queryKey: profileKeys.profile })
+    onSuccess: () => {
+      window.location.reload()
     },
     onError: () => toast.error('Changing admin mode failed.'),
   })
