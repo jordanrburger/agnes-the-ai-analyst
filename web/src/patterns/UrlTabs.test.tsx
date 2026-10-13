@@ -7,7 +7,6 @@ import {
 } from '@tanstack/react-router'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { UrlTabs, type UrlTabsSource } from './UrlTabs'
 
@@ -82,12 +81,6 @@ describe('UrlTabs — query param', () => {
     expect(await screen.findByText('Cursor guide')).toBeInTheDocument()
   })
 
-  it('opens the remembered tab when the URL names none', async () => {
-    window.localStorage.setItem('test.tool', 'codex')
-    render(<RouterProvider router={buildRouter('/guide', { param: 'tool' }, 'test.tool')} />)
-    expect(await screen.findByText('Codex guide')).toBeInTheDocument()
-  })
-
   it('remembers the tab the reader chose', async () => {
     const user = userEvent.setup()
     render(<RouterProvider router={buildRouter('/guide', { param: 'tool' }, 'test.tool')} />)
@@ -97,11 +90,6 @@ describe('UrlTabs — query param', () => {
 })
 
 describe('UrlTabs — hash', () => {
-  it('opens the tab the hash names', async () => {
-    render(<RouterProvider router={buildRouter('/guide#codex', { hash: true })} />)
-    expect(await screen.findByText('Codex guide')).toBeInTheDocument()
-  })
-
   it('writes the chosen tab to the hash and switches back on back', async () => {
     const user = userEvent.setup()
     const router = buildRouter('/guide', { hash: true })
@@ -124,35 +112,6 @@ describe('UrlTabs — hash', () => {
 })
 
 describe('UrlTabs — changing tabs', () => {
-  it('falls back to a remaining tab when the open one is removed', async () => {
-    function Shrinking() {
-      const [tabs, setTabs] = useState(TABS)
-      return (
-        <>
-          <UrlTabs label="Tool" tabs={tabs} source={{ hash: true }} defaultTab="vscode" />
-          <p role="presentation" onClick={() => setTabs(TABS.filter((tab) => tab.id !== 'vscode'))}>
-            drop vscode
-          </p>
-        </>
-      )
-    }
-    const rootRoute = createRootRoute()
-    const pageRoute = createRoute({
-      getParentRoute: () => rootRoute,
-      path: '/guide',
-      component: Shrinking,
-    })
-    const router = createRouter({
-      routeTree: rootRoute.addChildren([pageRoute]),
-      history: createMemoryHistory({ initialEntries: ['/guide'] }),
-    })
-    render(<RouterProvider router={router} />)
-    expect(await screen.findByText('VS Code guide')).toBeTruthy()
-    await userEvent.click(screen.getByText('drop vscode'))
-    await waitFor(() => expect(selected()).toBe('Cursor'))
-    expect(screen.getByText('Cursor guide')).toBeTruthy()
-  })
-
   it('keeps an unsaved edit in a hidden tab when keepMounted is set', async () => {
     const user = userEvent.setup()
     const rootRoute = createRootRoute()

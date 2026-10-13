@@ -101,11 +101,11 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
     setBusy(true)
     try {
       const message = await work()
-      await refresh()
       if (message) toast(message, 'success')
     } catch (error) {
       toast(failureMessage(error), 'error')
     } finally {
+      await refresh().catch(() => undefined)
       setBusy(false)
     }
   }
@@ -137,11 +137,11 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
 
   const bind = () =>
     run(async () => {
-      if (!binding || !bindPath) return
-      await client.bindAgent(binding.agent_id, bindPath)
+      if (!binding || !chosenFile) return
+      await client.bindAgent(binding.agent_id, chosenFile)
       const name = binding.name || binding.slug
       setBinding(null)
-      return `${name} now follows ${bindPath}`
+      return `${name} now follows ${chosenFile}`
     })
 
   const openBind = (agent: AgentBinding) => {
@@ -156,6 +156,7 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
     const agentsFirst = Number(!a.startsWith('agents/')) - Number(!b.startsWith('agents/'))
     return agentsFirst || a.localeCompare(b)
   })
+  const chosenFile = bindPath && files.includes(bindPath) ? bindPath : null
 
   const repoFacts: Fact[] = repo
     ? [
@@ -337,7 +338,7 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
             <Button variant="invisible" onClick={() => setBinding(null)} disabled={busy}>
               Cancel
             </Button>
-            <Button onClick={bind} disabled={busy || !bindPath}>
+            <Button onClick={bind} disabled={busy || !chosenFile}>
               {busy ? 'Binding…' : 'Bind'}
             </Button>
           </>
@@ -349,7 +350,7 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
             id="agent-prompt-file"
             placeholder="Search files in the template repository"
             items={files}
-            value={bindPath}
+            value={chosenFile}
             onValueChange={(value) => setBindPath(value)}
             itemToStringLabel={(file) => file}
           />

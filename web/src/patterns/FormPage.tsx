@@ -854,9 +854,27 @@ function DangerZone({
   )
 }
 
-function LeaveGuard({ dirty }: { dirty: boolean }) {
+type GuardedLocation = { pathname: string; search: object }
+
+function withoutParam(search: object, param: string): string {
+  return JSON.stringify(
+    Object.entries(search)
+      .filter(([key]) => key !== param)
+      .sort(([a], [b]) => a.localeCompare(b)),
+  )
+}
+
+function onlyTabChanged(current: GuardedLocation, next: GuardedLocation, tabParam?: string) {
+  if (!tabParam) return false
+  return (
+    current.pathname === next.pathname &&
+    withoutParam(current.search, tabParam) === withoutParam(next.search, tabParam)
+  )
+}
+
+function LeaveGuard({ dirty, tabParam }: { dirty: boolean; tabParam?: string }) {
   const blocker = useBlocker({
-    shouldBlockFn: ({ current, next }) => dirty && current.pathname !== next.pathname,
+    shouldBlockFn: ({ current, next }) => dirty && !onlyTabChanged(current, next, tabParam),
     enableBeforeUnload: () => dirty,
     withResolver: true,
   })
@@ -963,7 +981,7 @@ export function FormPage<T>({
           form
         )}
       </div>
-      <LeaveGuard dirty={dirty} />
+      <LeaveGuard dirty={dirty} tabParam={tabs ? 'tab' : undefined} />
       {children}
     </>
   )
