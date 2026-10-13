@@ -8728,6 +8728,11 @@ async def admin_adoption_user_page(
     return templates.TemplateResponse(request, "admin_adoption_user.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/sessions/{{username}}/{{session_file}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/sessions/{username}/{session_file}", response_class=HTMLResponse)
 async def admin_session_detail(
     request: Request,
