@@ -2088,6 +2088,7 @@ async def news_page(
     return templates.TemplateResponse(request, "news.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/whats-new", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/whats-new", response_class=HTMLResponse)
 async def whats_new_page(
     request: Request,
