@@ -168,3 +168,14 @@ def test_feature_off_answers_409(env, switch):
         r = env["c"].get(path, headers=env["reader"])
         assert r.status_code == 409, path
         assert r.json()["detail"]["error"] == "personal_artifact_agent_disabled"
+
+
+def test_feed_does_not_show_hidden_thread_to_admin_follower(env, pg_engine):
+    from src.artifacts.service import service
+
+    pub = _create(env)
+    _follow(env, pub, who="admin")
+    _sql(pg_engine, "UPDATE artifacts SET comments_visible = FALSE WHERE id = :id", id=pub["id"])
+    service().create_comment(actor={"id": OWNER_ID, "level": "owner"}, artifact_id=pub["id"], body="Private note")
+
+    assert [e for e in _feed(env, who="admin")["events"] if e["kind"] == "comment"] == []

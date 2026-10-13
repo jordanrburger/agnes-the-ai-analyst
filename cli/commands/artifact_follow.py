@@ -1,9 +1,3 @@
-"""`agnes artifact follow …` and `agnes artifact events` — the follow list and the event feed.
-
-A thin 1:1 wrapper over ``app/api/artifact_follows.py``. Registered onto
-``artifact_app`` at the bottom of ``cli/commands/artifact.py``.
-"""
-
 from __future__ import annotations
 
 import json

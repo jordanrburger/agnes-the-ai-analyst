@@ -100,8 +100,8 @@ class ArtifactEventsPgRepository:
                         WHERE e.audience = 'followers'
                           AND e.position > :after
                           AND f.state = 'active'
-                          AND f.created_at <= e.created_at
-                          AND (f.expires_at IS NULL OR e.created_at < f.expires_at)
+                          AND f.created_at <= e.positioned_at
+                          AND (f.expires_at IS NULL OR e.positioned_at < f.expires_at)
                         ORDER BY e.position
                         LIMIT :scan)
                       UNION ALL
@@ -112,7 +112,7 @@ class ArtifactEventsPgRepository:
                           AND NOT EXISTS (
                             SELECT 1 FROM artifact_follows s
                              WHERE s.user_id = :uid AND s.artifact_id = e.artifact_id
-                               AND s.state = 'suppressed' AND s.state_changed_at >= e.created_at)
+                               AND s.state = 'suppressed' AND s.state_changed_at >= e.positioned_at)
                         ORDER BY e.position
                         LIMIT :scan)
                     ) merged

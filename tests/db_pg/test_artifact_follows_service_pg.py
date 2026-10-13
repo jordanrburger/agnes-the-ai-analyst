@@ -470,3 +470,42 @@ def test_trash_and_restore_record_no_status_events(env, pg_engine):
 
     env.update_settings(actor={"id": OWNER, "level": "owner"}, artifact_id=pub["id"], status="final")
     assert len(_events(pg_engine, pub["id"], "status")) == 1
+
+
+def test_event_committed_after_follow_began_is_delivered(env, pg_engine):
+    from src.artifacts.events import assign_positions
+    from src.repositories import artifact_events_repo
+
+    pub = _artifact(env)
+    repo = artifact_events_repo()
+    assign_positions()
+    with pg_engine.begin() as conn:
+        repo.insert(conn, {"artifact_id": pub["id"], "kind": "version", "audience": "followers", "detail": {}})
+    _follow([READER], pub["id"], "comment")
+    assign_positions()
+
+    kinds = [e["kind"] for e in repo.candidates_for_user(READER, after_position=0, scan_limit=100)]
+    assert "version" in kinds
+
+
+def test_backfill_waits_for_a_committed_follow(env, pg_engine):
+    from datetime import UTC, datetime
+
+    from src.artifacts.follows import backfill_follows
+    from src.repositories import personal_agent_settings_repo
+
+    with pg_engine.begin() as conn:
+        personal_agent_settings_repo().get_in(conn, READER)
+    assert backfill_follows(READER, days=30, now=datetime.now(UTC)) == 0
+    with pg_engine.begin() as conn:
+        assert personal_agent_settings_repo().get_in(conn, READER)["backfill_state"] == "pending"
+
+
+def test_navigation_carrying_authorization_does_not_follow(env, pg_engine):
+    from src.artifacts.follows import follow_on_open
+
+    pub = _artifact(env)
+    artifact = env.repo.get(pub["id"])
+    owner = {"id": OWNER}
+    headers = {**NAVIGATION, "authorization": "Bearer pat"}
+    assert follow_on_open(headers=headers, actor=owner, user=owner, artifact=artifact, read_only=False) is None

@@ -38,7 +38,7 @@ class _Access:
         return self.artifacts[artifact_id]
 
     def thread(self, artifact: dict, thread_id: str | None) -> bool:
-        from src.artifacts.mentions import user_can_read_thread
+        from app.artifacts.access import effective_level, may_see_all_comments
         from src.repositories import artifact_comments_repo
 
         if not thread_id:
@@ -46,10 +46,15 @@ class _Access:
         key = (str(artifact["id"]), thread_id)
         if key not in self.threads:
             row = artifact_comments_repo().get_thread(thread_id)
+            level = effective_level(self.judged, artifact)
             self.threads[key] = (
                 row is not None
                 and str(row["artifact_id"]) == str(artifact["id"])
-                and user_can_read_thread(self.user_id, artifact, author_user_id=row.get("author_user_id"))
+                and level is not None
+                and (
+                    may_see_all_comments(level, artifact)
+                    or (row.get("author_user_id") is not None and str(row["author_user_id"]) == self.user_id)
+                )
             )
         return self.threads[key]
 

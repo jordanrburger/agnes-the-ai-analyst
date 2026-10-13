@@ -190,7 +190,7 @@ def follow_recipients(conn: Connection, artifact_id: str, diff: Any, actor: Any)
 def follow_on_open(*, headers: Mapping[str, str], actor: Any, user: Any, artifact: dict, read_only: bool) -> str | None:
     if read_only or actor is None or user is None:
         return None
-    if not feature_enabled() or not navigation_open(headers):
+    if not feature_enabled() or not navigation_open(headers) or "authorization" in headers:
         return None
     if is_agent_credential(actor) or is_agent_credential(user):
         return None
@@ -318,6 +318,10 @@ def backfill_follows(user_id: str, *, days: int, now: datetime) -> int:
         follows.user_locks(conn, [user_id])
         preferences = settings.get_in(conn, user_id)
         if preferences["backfill_state"] == "done" or not preferences["auto_follow"]:
+            return 0
+        if not conn.execute(
+            sa.text("SELECT EXISTS (SELECT 1 FROM artifact_follows WHERE user_id = :uid)"), {"uid": user_id}
+        ).scalar():
             return 0
         settings.claim_backfill(conn, user_id)
         for candidate in _backfill_candidates(conn, user_id, now - timedelta(days=days)):

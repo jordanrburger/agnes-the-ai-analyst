@@ -1,16 +1,3 @@
-"""Artifact follows and the event feed — the signed-in person's own interest list.
-
-A follow is created by interaction (see ``src/artifacts/follows.py``) or by hand
-here; the feed answers "events on artifacts I follow since position N" through
-``src.artifacts.feed.authorized_feed``, the one place access is re-checked.
-
-Every route is person-only: an agent credential gets ``403
-follow_requires_user_credential``, reads included. With the
-``personal_artifact_agent`` switch off every route answers ``409
-personal_artifact_agent_disabled``. Postgres-only: a DuckDB-backed instance
-answers the typed ``501``.
-"""
-
 from __future__ import annotations
 
 import re
