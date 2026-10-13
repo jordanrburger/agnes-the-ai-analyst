@@ -187,6 +187,13 @@ MATERIALIZED_DEFAULT_SCHEDULE = "every 1h"
 INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT = "daily 03:30"
 
 
+def initial_workspace_default_schedule() -> str:
+    raw = os.environ.get("SCHEDULER_INITIAL_WORKSPACE_SCHEDULE", "").strip()
+    if raw and is_valid_schedule(raw):
+        return raw
+    return INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT
+
+
 def effective_sync_schedule(row: dict) -> str | None:
     """The schedule the sweep ACTUALLY applies to a registry row.
 

@@ -17,12 +17,15 @@ const MODES: { value: ScheduleMode; label: string }[] = [
   { value: 'custom', label: 'Custom' },
 ]
 
-export function parseSchedule(raw: string | null | undefined): Schedule {
-  if (raw === null || raw === undefined) return { mode: 'daily', time: '03:30', custom: '' }
-  if (!raw) return { mode: 'disabled', time: '03:30', custom: '' }
+const FALLBACK = 'daily 03:30'
+
+export function parseSchedule(raw: string | null | undefined, fallback?: string | null): Schedule {
+  if (raw === null || raw === undefined) return parseSchedule(fallback || FALLBACK, FALLBACK)
+  const time = /^daily (\d{2}:\d{2})$/.exec((fallback ?? '').trim())?.[1] ?? '03:30'
+  if (!raw) return { mode: 'disabled', time, custom: '' }
   const daily = /^daily (\d{2}:\d{2})$/.exec(raw.trim())
   if (daily?.[1]) return { mode: 'daily', time: daily[1], custom: '' }
-  return { mode: 'custom', time: '03:30', custom: raw }
+  return { mode: 'custom', time, custom: raw }
 }
 
 export function buildSchedule({ mode, time, custom }: Schedule): string {
@@ -42,6 +45,7 @@ export interface RepositoryDialogProps {
 export function RepositoryDialog({ open, current, busy, onCancel, onSave }: RepositoryDialogProps) {
   const editing = Boolean(current?.configured)
   const original = editing ? current?.sync_schedule : null
+  const fallback = current?.sync_schedule_default
   const [url, setUrl] = useState('')
   const [branch, setBranch] = useState('')
   const [schedule, setSchedule] = useState<Schedule>(parseSchedule(null))
@@ -50,9 +54,9 @@ export function RepositoryDialog({ open, current, busy, onCancel, onSave }: Repo
     if (!open) return
     setUrl(editing ? (current?.url ?? '') : '')
     setBranch(editing ? (current?.branch ?? '') : '')
-    setSchedule(parseSchedule(original))
+    setSchedule(parseSchedule(original, fallback))
     setToken('')
-  }, [open, editing, current, original])
+  }, [open, editing, current, original, fallback])
 
   const valid =
     url.trim() !== '' &&
@@ -63,7 +67,7 @@ export function RepositoryDialog({ open, current, busy, onCancel, onSave }: Repo
     const body: RepositoryBody = { url: url.trim() }
     if (branch.trim()) body.branch = branch.trim()
     const next = buildSchedule(schedule)
-    if (next !== buildSchedule(parseSchedule(original))) body.sync_schedule = next
+    if (next !== buildSchedule(parseSchedule(original, fallback))) body.sync_schedule = next
     if (token) body.token = token
     onSave(body)
   }

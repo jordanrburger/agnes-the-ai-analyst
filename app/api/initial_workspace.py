@@ -52,7 +52,7 @@ from src.initial_workspace import (
 from src.repositories import (
     audit_repo,
 )
-from src.scheduler import INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT
+from src.scheduler import INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT, initial_workspace_default_schedule
 
 
 logger = logging.getLogger(__name__)
@@ -310,8 +310,9 @@ def _audit(
 
 
 def _section_to_admin_response(section: dict, file_count: int = 0) -> AdminInitialWorkspaceResponse:
+    default_schedule = initial_workspace_default_schedule()
     if not section.get("url"):
-        return AdminInitialWorkspaceResponse(configured=False)
+        return AdminInitialWorkspaceResponse(configured=False, sync_schedule_default=default_schedule)
     token_env = section.get("token_env") or ""
     has_token = bool(token_env) and bool(os.environ.get(token_env, ""))
     schedule = section.get("sync_schedule")
@@ -321,6 +322,7 @@ def _section_to_admin_response(section: dict, file_count: int = 0) -> AdminIniti
         branch=section.get("branch"),
         has_token=has_token,
         sync_schedule=schedule if isinstance(schedule, str) else None,
+        sync_schedule_default=default_schedule,
         last_synced_at=section.get("last_synced_at"),
         last_commit_sha=section.get("last_commit_sha"),
         last_error=section.get("last_error"),

@@ -297,6 +297,7 @@ const IW_API = "/api/admin/initial-workspace";
 // clear, flipping an instance off the default cadence to disabled (#653 review).
 let iwOriginalSchedule = null;
 let iwScheduleBaseline = "";
+let iwScheduleDefault = null;
 
 // ── Helpers (re-provided) ──
 function escHtml(s) {
@@ -421,6 +422,7 @@ async function iwLoad() {
     const r = await fetch(IW_API, { credentials: "include" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const data = await r.json();
+    iwScheduleDefault = data.sync_schedule_default;
     iwRender(data);
   } catch (e) {
     body.innerHTML = `<div class="cfg-loading">Failed to load: ${escHtml(e.message)}</div>`;
@@ -450,15 +452,15 @@ function iwRender(data) {
     : "never";
   const sha = data.last_commit_sha
     ? `<code>${escHtml(data.last_commit_sha.slice(0, 10))}</code>`
-    : '<span style="color: var(--text-secondary, #9ca3af);">never synced</span>';
+    : '<span style="color: var(--ds-text-muted);">never synced</span>';
   const tokenLine = data.has_token
     ? '<span class="badge badge--success">PAT set</span>'
     : '<span class="badge">no PAT</span>';
   const scheduleLine = data.sync_schedule === ""
-    ? '<span style="color: var(--text-secondary, #9ca3af);">disabled (manual sync only)</span>'
+    ? '<span style="color: var(--ds-text-muted);">disabled (manual sync only)</span>'
     : data.sync_schedule
       ? `<code>${escHtml(data.sync_schedule)}</code>`
-      : `<code>${escHtml(data.sync_schedule_default)}</code> <span style="color: var(--text-secondary, #9ca3af);">(default)</span>`;
+      : `<code>${escHtml(data.sync_schedule_default)}</code> <span style="color: var(--ds-text-muted);">(default)</span>`;
   const lastError = data.last_error
     ? `<div class="cfg-field"><label>Last sync error</label><div><div class="iw-banner error is-visible" style="margin:0;">${escHtml(data.last_error)}</div></div></div>`
     : "";
@@ -469,7 +471,7 @@ function iwRender(data) {
     </div>
     <div class="cfg-field">
       <label>Branch</label>
-      <div>${data.branch ? `<code>${escHtml(data.branch)}</code>` : '<span style="color: var(--text-secondary, #9ca3af);">(remote default)</span>'}</div>
+      <div>${data.branch ? `<code>${escHtml(data.branch)}</code>` : '<span style="color: var(--ds-text-muted);">(remote default)</span>'}</div>
     </div>
     <div class="cfg-field">
       <label>GitHub PAT</label>
@@ -508,12 +510,14 @@ function iwRender(data) {
 // list of times. Anything that doesn't match the plain single-time "daily
 // HH:MM" shape round-trips through "Custom" (raw text) instead of being
 // silently narrowed or dropped.
-function parseSchedule(raw) {
-  if (raw === null || raw === undefined) return { mode: "daily", time: "03:30", custom: "" };
-  if (!raw) return { mode: "disabled", time: "03:30", custom: "" };
+function parseSchedule(raw, fallback) {
+  if (raw === null || raw === undefined) return parseSchedule(fallback || "daily 03:30", "daily 03:30");
+  const base = /^daily (\d{2}:\d{2})$/.exec((fallback || "").trim());
+  const time = base ? base[1] : "03:30";
+  if (!raw) return { mode: "disabled", time, custom: "" };
   const m = /^daily (\d{2}:\d{2})$/.exec(raw.trim());
   if (m) return { mode: "daily", time: m[1], custom: "" };
-  return { mode: "custom", time: "03:30", custom: raw };
+  return { mode: "custom", time, custom: raw };
 }
 
 function buildSchedule(mode, time, custom) {
@@ -579,7 +583,7 @@ function iwOpenModal(editing, data) {
   document.getElementById("iw-url").value = (editing && data) ? (data.url || "") : "";
   document.getElementById("iw-branch").value = (editing && data) ? (data.branch || "") : "";
   iwOriginalSchedule = (editing && data) ? data.sync_schedule : null;
-  const parsed = parseSchedule(iwOriginalSchedule);
+  const parsed = parseSchedule(iwOriginalSchedule, iwScheduleDefault);
   iwScheduleBaseline = buildSchedule(parsed.mode, parsed.time, parsed.custom);
   setDsDropdownValue("iw-schedule-mode-dd", parsed.mode);
   document.getElementById("iw-schedule-time").value = parsed.time;

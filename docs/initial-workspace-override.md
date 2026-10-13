@@ -72,8 +72,9 @@ Experience menu; `/admin/initial-workspace` redirects there):
    - **Repository URL (HTTPS)** — required, must be `https://`.
    - **Branch** — optional; leave blank to track the remote's default
      branch.
-   - **Auto-sync schedule** — optional nightly cadence (see below); leave
-     blank for manual-only sync.
+   - **Auto-sync schedule** — Daily at a time, Custom, or Disabled (see
+     below). Left untouched, the repository syncs on the default schedule;
+     choose **Disabled** for manual-only sync.
    - **GitHub PAT** — required only for private repos. Stored server-side
      through the same helper as marketplace PATs — vaulted in
      `system_secrets` when `AGNES_VAULT_KEY` is set, otherwise
@@ -111,10 +112,12 @@ to the latest commit on the configured branch.
 
 Set **`sync_schedule`** (UI field or `instance.yaml`) to also auto-sync
 nightly. Grammar matches the rest of the scheduler (`src/scheduler.py`):
-`daily HH:MM` (UTC), `every Nm`/`every Nh`, or `cron <5-field>`. The
-default when set via the UI is `daily 03:30` (offset from the marketplaces
-job at 03:00 so the two nightly git-clone bursts don't stack). An env
-override `SCHEDULER_INITIAL_WORKSPACE_SCHEDULE` takes precedence.
+`daily HH:MM` (UTC), `every Nm`/`every Nh`, or `cron <5-field>`. A
+repository with no `sync_schedule` (absent or `null`) syncs on the default,
+`daily 03:30` (offset from the marketplaces job at 03:00 so the two nightly
+git-clone bursts don't stack); `sync_schedule: ""` disables auto-sync. An env
+override `SCHEDULER_INITIAL_WORKSPACE_SCHEDULE` takes precedence over both and
+becomes the default the admin page shows and the dialog starts on.
 
 When configured, every nightly run clones/fast-forwards the repo, drops the
 connector-manifest cache, re-runs the render dry-run, probes prompt
