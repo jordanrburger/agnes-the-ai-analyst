@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, DetailPage, type OverflowMenuItem } from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { adminUsersApi } from '../../features/admin-users/api'
@@ -37,7 +37,6 @@ function AdminUserDetailRoute() {
   const client = useMemo(() => adminUserDetailApi(api), [api])
   const users = useMemo(() => adminUsersApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const brand = bootstrap.instance.name
   const now = Date.now()
 
