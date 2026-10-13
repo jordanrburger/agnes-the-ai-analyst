@@ -1793,7 +1793,7 @@ async def semantic_models_bundle(
     response_model=SemanticModelApplyResult,
     response_model_exclude_unset=True,
 )
-async def apply_semantic_model_endpoint(
+def apply_semantic_model_endpoint(
     body: SemanticModelApply,
     user: dict = Depends(get_current_user),
 ):
