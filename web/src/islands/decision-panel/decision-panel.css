@@ -366,6 +366,32 @@
   }
 }
 
+.approval-panel .question-panel__actions {
+  margin-top: 0.5rem;
+}
+
+.approval-panel__code code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.approval-panel__markup .cloud-chat-approval-preview-card {
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+@media (max-width: 640px) {
+  .approval-panel__page {
+    width: min(100%, 14rem);
+  }
+}
+
 .decision-panel__announce {
   position: absolute;
   width: 1px;

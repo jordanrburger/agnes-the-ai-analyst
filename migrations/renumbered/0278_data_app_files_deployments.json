@@ -1,7 +1,8 @@
 {
   "apply": [
     "0278_retire_engagement_domain",
-    "0279_sharepoint_read_foundation"
+    "0279_sharepoint_read_foundation",
+    "0280_memory_audience_group_ids"
   ],
-  "stamp": "0280_data_app_files_deployments"
+  "stamp": "0281_data_app_files_deployments"
 }

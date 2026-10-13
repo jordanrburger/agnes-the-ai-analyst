@@ -714,8 +714,8 @@ an area's tests down, explicit invocation only); planning —
 `agnes-wayfinder` (the pre-plan map, for efforts too foggy to plan yet);
 triage — `agnes-feedback-triage` (turning a channel of user reports into
 tracked work; verify against `main` before filing anything),
-`agnes-backlog` (one sentence to a deduplicated, swept issue draft; dry run,
-writes nothing to GitHub yet) and
+`agnes-backlog` (one sentence to a deduplicated, swept issue; files it only
+after the person approves the proposal) and
 `stale-pr-sweep` (why each idle PR is stuck, and who has to act);
 language — `agnes-domain-language` (keeping `GLOSSARY.md` and `docs/adr/` current);
 test environments — `sharepoint-test-tenant` (explicit-only: stand up an isolated

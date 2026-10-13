@@ -3198,6 +3198,17 @@ class TestAdminDashboardSmoke:
         r = seeded_app_both["client"].get("/api/admin/dashboard/signals")
         assert r.status_code in (401, 403)
 
+    def test_overview_returns_setup_chain_and_queues(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/api/admin/dashboard/overview",
+            headers=_admin_headers(seeded_app_both),
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert isinstance(body["needs_you"], list)
+        assert body["setup"]["total"] == len(body["setup"]["steps"])
+        assert seeded_app_both["client"].get("/api/admin/dashboard/overview").status_code in (401, 403)
+
 
 # ---------------------------------------------------------------------------
 # Reports (marketplace usage digest)

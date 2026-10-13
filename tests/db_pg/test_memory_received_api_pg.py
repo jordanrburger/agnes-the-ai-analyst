@@ -46,7 +46,7 @@ def test_a_person_lists_dismisses_and_restores_what_they_receive(world):
 
 
 def test_an_item_outside_the_callers_audience_is_404(world):
-    item_id = world.approve("Payroll closes on the 25th.", domains=["md_finance"], audience="group:Finance")
+    item_id = world.approve("Payroll closes on the 25th.", domains=["md_finance"], audience=f"group:{world.groups['Finance']}")
     headers = world.headers("sales1")
     assert world.client.put(f"/api/memory/received/{item_id}/dismissal", headers=headers).status_code == 404
     report = world.client.post(f"/api/memory/received/{item_id}/reports", json={"note": "wrong"}, headers=headers)

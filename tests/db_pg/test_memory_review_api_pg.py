@@ -205,6 +205,20 @@ def test_the_list_says_who_a_proposal_and_its_item_are_shared_with(api):
         "narrowed_by": [],
     }
 
+    grouped = api["propose"](domains=("md_finance",))
+    decided = c.patch(
+        f"/api/memory/proposals/{grouped['id']}",
+        json={"decision": "approve", "audience": f"group:{readers['id']}"},
+        headers=admin,
+    )
+    assert decided.status_code == 200, decided.text
+    grouped_item = {i["id"]: i for i in c.get("/api/memory/items", headers=admin).json()["items"]}[
+        decided.json()["item"]["id"]
+    ]
+    assert grouped_item["shared_with"]["kind"] == "groups"
+    assert grouped_item["shared_with"]["groups"] == ["Finance readers"]
+    assert grouped_item["shared_with"]["narrowed_by"] == []
+
     resource_grants_repo().create(readers["id"], "memory_domain", "md_data", assigned_by="admin1", scope="everyone")
     everyone = api["propose"](domains=("md_data",))
     detail = c.get(f"/api/memory/proposals/{everyone['id']}", headers=admin).json()

@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0279_sharepoint_read_foundation"
+    "0279_sharepoint_read_foundation",
+    "0280_memory_audience_group_ids"
   ],
-  "stamp": "0281_data_app_deploy_approval"
+  "stamp": "0282_data_app_deploy_approval"
 }
