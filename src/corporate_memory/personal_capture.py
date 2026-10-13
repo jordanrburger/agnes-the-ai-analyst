@@ -58,7 +58,11 @@ def personal_owner(record: ConversationRecord, *, arrived_at: datetime | None) -
 
 def _duplicate(statement: str, agent_id: str) -> bool:
     repo = agent_memories_repo()
-    notes = repo.list_active(agent_id) + repo.list_for_agent(agent_id, status="pending")
+    notes = (
+        repo.list_active(agent_id)
+        + repo.list_for_agent(agent_id, status="pending")
+        + repo.list_for_agent(agent_id, status="archived")
+    )
     wanted = normalise_statement(statement)
     for note in notes:
         content = str(note.get("content") or "")

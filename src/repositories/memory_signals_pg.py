@@ -800,6 +800,17 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
 
+    def delete_personal_for_owner(self, owner_user_id: str) -> int:
+        table = self._table
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.delete(table).where(
+                    table.c.owner_user_id == owner_user_id,
+                    table.c.origin.in_((ORIGIN_PERSONAL_CAPTURE, ORIGIN_PERSONAL_DECLINE)),
+                )
+            )
+        return int(result.rowcount or 0)
+
     @contextmanager
     def personal_routing_lock(self, owner_user_id: str) -> Iterator[None]:
         key = sa.func.hashtext(f"personal-routing:{owner_user_id}")

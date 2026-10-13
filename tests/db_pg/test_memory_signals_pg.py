@@ -266,3 +266,20 @@ def test_a_personal_signal_and_a_decline_are_invisible_to_every_organisation_rea
     ]
     assert repo.personal_declined(owner_user_id="u1", content_hash="h1") is True
     assert repo.personal_declined(owner_user_id="u2", content_hash="h1") is False
+
+
+def test_erasing_a_person_removes_their_personal_signals_and_declines_only(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    assert _replace(repo, [_row(0, "active customer")], version=4) is True
+    for owner in ("u1", "u2"):
+        row = {**_row(1, "team", kind="user_stated_self"), "owner_user_id": owner, "content_hash": f"c-{owner}"}
+        repo.record_personal_signals(source="chat", thread_id="c1", conversation_end=T0, prompt_version=4, rows=[row])
+        repo.record_personal_decline(owner_user_id=owner, content_hash=f"h-{owner}")
+
+    assert repo.delete_personal_for_owner("u1") == 2
+    assert repo.personal_declined(owner_user_id="u1", content_hash="h-u1") is False
+    assert repo.personal_declined(owner_user_id="u2", content_hash="h-u2") is True
+    assert [r["owner_user_id"] for r in repo.personal_signals_for_conversation(source="chat", thread_id="c1")] == ["u2"]
+    assert [r["subject"] for r in repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=4)] == [
+        "active customer"
+    ]

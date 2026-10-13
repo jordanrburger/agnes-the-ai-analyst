@@ -279,7 +279,9 @@ describe('UserMemoriesPage', () => {
   it('says notes are kept without asking when the agent saves them automatically', async () => {
     mount({ mode: 'auto' })
     expect(
-      await screen.findByText(/^Agnes keeps notes about you during a conversation without asking\./),
+      await screen.findByText(
+        /^Agnes keeps notes about you during a conversation without asking\./,
+      ),
     ).toBeInTheDocument()
   })
 
@@ -306,7 +308,9 @@ describe('UserMemoriesPage', () => {
     await waitFor(() => expect(toggle).toBeChecked())
     expect(screen.getByText('On')).toBeInTheDocument()
     expect(
-      screen.getByText(/^Agnes may suggest notes during a conversation\. Nothing is kept until you save it\./),
+      screen.getByText(
+        /^Agnes may suggest notes during a conversation\. Nothing is kept until you save it\./,
+      ),
     ).toBeInTheDocument()
     await user.click(toggle)
     await waitFor(() =>

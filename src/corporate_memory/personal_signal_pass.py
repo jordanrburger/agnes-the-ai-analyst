@@ -32,10 +32,16 @@ MIN_GROUNDED_SHARE = 0.6
 
 _ISO_DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 
+_WEEKDAY = r"(monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+
+_MONTH = r"(january|february|march|april|june|july|august|september|october|november|december)"
+
 _DATE_EXPRESSION = re.compile(
-    r"\b(yesterday|today|tomorrow|tonight|ago|last|next|this|monday|tuesday|wednesday|thursday|friday|"
-    r"saturday|sunday|week|month|year|january|february|march|april|may|june|july|august|september|"
-    r"october|november|december|\d{1,2}[./-]\d{1,2})\b",
+    rf"\b(yesterday|today|tomorrow|tonight|{_WEEKDAY}|{_MONTH}|"
+    r"(in|since|of|last|next|this)\s+may|"
+    r"(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s+(days?|weeks?|months?|years?)\s+ago|"
+    rf"(last|next|this|coming)\s+({_WEEKDAY}|week|weekend|month|year|quarter|morning|afternoon|evening|night)|"
+    r"\d{1,2}[./]\d{1,2}[./]\d{2,4})\b",
     re.IGNORECASE,
 )
 
@@ -51,25 +57,40 @@ MAX_TYPED_PARAGRAPH_CHARS = 600
 
 MAX_TYPED_TURN_CHARS = 4000
 
-_FENCE = re.compile(r"^\s*(```|~~~)")
+_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 
 _HARNESS_SPAN = re.compile(
     r"<(system-reminder|local-command-stdout|local-command-stderr|bash-stdout|bash-stderr|bash-input|"
-    r"command-name|command-message|command-args|command-contents|user-prompt-submit-hook)\b[^>]*>.*?</\1>",
+    r"command-name|command-message|command-args|command-contents|user-prompt-submit-hook)\b[^>]*>"
+    r".*?(</\1\s*>|\Z)",
     re.IGNORECASE | re.DOTALL,
 )
 
 
+def _closes(line: str, fence: str) -> bool:
+    match = _FENCE.match(line)
+    if match is None:
+        return False
+    marker = match.group(1)
+    return marker[0] == fence[0] and len(marker) >= len(fence) and not line.strip()[len(marker) :].strip()
+
+
 def typed_text(content: str) -> str:
-    if len(content or "") > MAX_TYPED_TURN_CHARS:
+    typed = _HARNESS_SPAN.sub("\n", content or "")
+    if len(typed) > MAX_TYPED_TURN_CHARS:
         return ""
     kept: list[str] = []
-    fenced = False
-    for line in _HARNESS_SPAN.sub("\n", content or "").splitlines():
-        if _FENCE.match(line):
-            fenced = not fenced
+    fence: str | None = None
+    for line in typed.splitlines():
+        if fence is not None:
+            if _closes(line, fence):
+                fence = None
             continue
-        if fenced or line.lstrip().startswith(">"):
+        opening = _FENCE.match(line)
+        if opening is not None:
+            fence = opening.group(1)
+            continue
+        if line.lstrip().startswith(">"):
             continue
         kept.append(line)
     paragraphs = "\n".join(kept).split("\n\n")

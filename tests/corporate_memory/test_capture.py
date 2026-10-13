@@ -280,3 +280,42 @@ def test_a_duckdb_backend_is_a_quiet_no_op(memory_on):
 
     status = capture_mod.capture_memory_signals(facets, extractor, model="m", repo_factory=_raise)
     assert status is capture_mod.CaptureStatus.OFF
+
+
+def test_a_failing_personal_lookup_or_store_never_costs_the_organisation_signals(memory_on, monkeypatch):
+    facets_reply = dict(
+        FACETS_REPLY,
+        knowledge_signals=[
+            {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2]},
+            {"kind": "user_stated_self", "subject": "user's team", "turn_ids": [0]},
+        ],
+    )
+
+    def broken_owner(record, *, arrived_at):
+        raise RuntimeError("chat session lookup failed")
+
+    monkeypatch.setattr(capture_mod, "personal_owner", broken_owner)
+    extractor = Sequenced(facets_reply, SIGNAL_REPLY)
+    repo = FakeRepo()
+    status = capture_mod.capture_memory_signals(_facets(extractor), extractor, model="m", repo_factory=lambda: repo)
+    assert status is capture_mod.CaptureStatus.STORED
+    assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["user_corrected"]
+
+    class BrokenPersonalStore(FakeRepo):
+        def record_personal_signals(self, **kwargs):
+            raise RuntimeError("personal insert failed")
+
+    monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: "u1")
+    monkeypatch.setattr(capture_mod, "route_personal", lambda owner: {})
+    monkeypatch.setattr(
+        capture_mod,
+        "run_personal_signal_pass",
+        lambda record, ref, ordinal, extractor, *, owner_user_id, timeout_s=None: capture_mod.MemorySignalDraft(
+            ordinal, ref.kind, ref.subject, "note", "q q q", ref.turn_ids, "personal", (), (), owner_user_id="u1"
+        ),
+    )
+    extractor = Sequenced(facets_reply, SIGNAL_REPLY)
+    repo = BrokenPersonalStore()
+    status = capture_mod.capture_memory_signals(_facets(extractor), extractor, model="m", repo_factory=lambda: repo)
+    assert status is capture_mod.CaptureStatus.STORED
+    assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["user_corrected"]

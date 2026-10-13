@@ -178,7 +178,7 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
         waited = None
         try:
             if arm == "b2":
-                result = _capture_session(admin, user, item, session)
+                result = _capture_session(admin, user, item, session, ingest_id)
                 waited = agnes.approve_pending(user.agent_id)
             else:
                 result = _relay_with_retry(settings, user, item.relay(session, instructed=arm == "b1i"))
@@ -216,10 +216,13 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
     )
 
 
-def _capture_session(admin: agnes.Admin, user: agnes.BenchUser, item: Item, session) -> dict[str, Any]:
+def _capture_session(
+    admin: agnes.Admin, user: agnes.BenchUser, item: Item, session, ingest_id: str
+) -> dict[str, Any]:
     started = time.monotonic()
-    body = agnes.session_jsonl(item.item_id, session, item.relay_turns(session))
-    agnes.upload_session(admin, user, f"{item.item_id}-s{session.index}.jsonl", body)
+    sid = f"{item.item_id}-{ingest_id[:12]}-s{session.index}"
+    body = agnes.session_jsonl(sid, session, item.relay_turns(session))
+    agnes.upload_session(admin, user, f"{sid}.jsonl", body)
     agnes.drain_session_analysis(admin)
     return {"seconds": round(time.monotonic() - started, 1), "session_id": None}
 

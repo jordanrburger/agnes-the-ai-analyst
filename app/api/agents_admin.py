@@ -1901,6 +1901,5 @@ async def delete_agent_memory(
     note = _load_agent_memory(agent_id, memory_id)
 
     agent_memories_repo().delete(memory_id)
-    if note.get("status") == "pending":
-        _record_personal_decline(agent_id, note)
+    _record_personal_decline(agent_id, note)
     _audit(user["id"], "agent.memory.delete", memory_id, {"agent_id": agent_id})

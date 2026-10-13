@@ -179,9 +179,8 @@ def read_notebook(agent_id: str) -> Notebook:
     )
 
 
-def session_jsonl(item_id: str, session: Session, turns: list[str]) -> bytes:
+def session_jsonl(sid: str, session: Session, turns: list[str]) -> bytes:
     stamp = session.date.astimezone(UTC).isoformat().replace("+00:00", "Z")
-    sid = f"{item_id}-s{session.index}"
     events: list[dict[str, Any]] = []
     for text in turns:
         events.append({"type": "user", "sessionId": sid, "timestamp": stamp, "message": {"role": "user", "content": text}})

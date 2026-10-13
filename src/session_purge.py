@@ -137,6 +137,7 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
         client_sessions_repo,
         llm_calls_repo,
         llm_usage_repo,
+        memory_signals_repo,
         usage_repo,
         usage_turns_repo,
     )
@@ -163,6 +164,9 @@ def purge_user(user_id: str, user_email: str, chat_ids: Sequence[str]) -> PurgeR
     )
     report.client_sessions += _attempt(
         report, "client_sessions", lambda: client_sessions_repo().purge_owner(user_id, user_email)
+    )
+    report.memory_signals += _attempt(
+        report, "memory_signals", lambda: memory_signals_repo().delete_personal_for_owner(user_id)
     )
     return report
 

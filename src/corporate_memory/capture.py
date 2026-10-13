@@ -120,6 +120,14 @@ def _drafts(
     return drafts, skipped, failed
 
 
+def _personal_owner_or_none(record: ConversationRecord, arrived_at: datetime | None) -> str | None:
+    try:
+        return personal_owner(record, arrived_at=arrived_at)
+    except Exception:
+        logger.exception("personal-capture: owner lookup failed for %s/%s", record.source, record.thread_id)
+        return None
+
+
 def _repo(repo_factory: Callable[[], Any] | None) -> Any:
     if get_memory_config() is None:
         return None
@@ -143,7 +151,7 @@ def capture_signals(
     repo = _repo(repo_factory)
     if repo is None:
         return CaptureStatus.OFF
-    owner = personal_owner(record, arrived_at=arrived_at)
+    owner = _personal_owner_or_none(record, arrived_at)
     drafts, skipped, failed = _drafts(record, refs, extractor, deadline, owner)
     if skipped or failed:
         status = repo.record_incomplete(
@@ -173,22 +181,22 @@ def capture_signals(
         prompt_version=prompt_version,
         rows=[draft.to_row(record, model=model) for draft in organisation],
     )
-    if stored and personal:
-        repo.record_personal_signals(
-            source=record.source,
-            thread_id=record.thread_id,
-            conversation_end=record.conversation_end,
-            prompt_version=prompt_version,
-            rows=[
-                {**draft.to_row(record, model=model), "content_hash": content_hash(draft.statement)}
-                for draft in personal
-            ],
-        )
     if stored and owner is not None:
         try:
+            if personal:
+                repo.record_personal_signals(
+                    source=record.source,
+                    thread_id=record.thread_id,
+                    conversation_end=record.conversation_end,
+                    prompt_version=prompt_version,
+                    rows=[
+                        {**draft.to_row(record, model=model), "content_hash": content_hash(draft.statement)}
+                        for draft in personal
+                    ],
+                )
             logger.info("personal-capture: %s %s", owner, route_personal(owner))
         except Exception:
-            logger.exception("personal-capture: routing failed for %s/%s", record.source, record.thread_id)
+            logger.exception("personal-capture: storing or routing failed for %s/%s", record.source, record.thread_id)
     return CaptureStatus.STORED if stored else CaptureStatus.STALE
 
 
