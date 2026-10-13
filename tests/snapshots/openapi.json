@@ -311,6 +311,16 @@
             ],
             "title": "Walk Started At"
           },
+          "walk_state": {
+            "enum": [
+              "never",
+              "running",
+              "failed",
+              "ok"
+            ],
+            "title": "Walk State",
+            "type": "string"
+          },
           "walk_stats": {
             "anyOf": [
               {
@@ -334,6 +344,7 @@
           "web_url",
           "delta_status",
           "delta_synced_at",
+          "walk_state",
           "walk_started_at",
           "walk_finished_at",
           "walk_error",
@@ -64953,7 +64964,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.3.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {

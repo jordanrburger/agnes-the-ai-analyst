@@ -30318,6 +30318,11 @@ export interface components {
             walk_finished_at: string | null;
             /** Walk Started At */
             walk_started_at: string | null;
+            /**
+             * Walk State
+             * @enum {string}
+             */
+            walk_state: "never" | "running" | "failed" | "ok";
             /** Walk Stats */
             walk_stats: {
                 [key: string]: unknown;

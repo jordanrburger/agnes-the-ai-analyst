@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -39,6 +39,7 @@ class AccessDriveStatus(BaseModel):
     web_url: str
     delta_status: str
     delta_synced_at: datetime | None
+    walk_state: Literal["never", "running", "failed", "ok"]
     walk_started_at: datetime | None
     walk_finished_at: datetime | None
     walk_error: str | None
