@@ -59,8 +59,10 @@ class WhatsNewVersionModel(BaseModel):
 class WhatsNewResponse(BaseModel):
     running_version: str
     running_build: str = Field(description="The build stamp of the running version, empty when it carries none.")
-    page: int
-    total_pages: int
+    page: int | None = Field(None, description="The page returned; set only when the request asks for a `page`.")
+    total_pages: int | None = Field(
+        None, description="How many pages the changelog has; set only when the request asks for a `page`."
+    )
     versions: list[WhatsNewVersionModel]
 
 
@@ -194,10 +196,12 @@ def api_whats_new(
         versions = versions[:limit]
 
     whats_new.render(versions)
-    return _response(running, versions, 1, 1)
+    return _response(running, versions, None, None)
 
 
-def _response(running: str, versions: list[whats_new.Version], page: int, total_pages: int) -> WhatsNewResponse:
+def _response(
+    running: str, versions: list[whats_new.Version], page: int | None, total_pages: int | None
+) -> WhatsNewResponse:
     return WhatsNewResponse(
         running_version=whats_new.base_version(running),
         running_build=running.partition("+")[2],

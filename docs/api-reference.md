@@ -9070,8 +9070,8 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
   whose own label doesn't parse is excluded from a `since`-filtered result;
   the pending `__build__` group, when present, is always included), or
   `page=<n>` for one page of the changelog as the `/whats-new` page shows it
-  (not combinable with `limit`/`since`; the response carries `page` and
-  `total_pages`). Each entry also carries `headline_html`/`detail_html`,
+  (not combinable with `limit`/`since`; only then does the response carry
+  `page` and `total_pages`, which are `null` otherwise). Each entry also carries `headline_html`/`detail_html`,
   rendered by the server's sanitizer, and each section `is_removed`. Also
   `agnes changelog`. Deliberately narrower than the web page: it never mixes
   in the admin-authored news item the page pins on top when that feature is

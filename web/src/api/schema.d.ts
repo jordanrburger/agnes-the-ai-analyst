@@ -51223,8 +51223,11 @@ export interface components {
         };
         /** WhatsNewResponse */
         WhatsNewResponse: {
-            /** Page */
-            page: number;
+            /**
+             * Page
+             * @description The page returned; set only when the request asks for a `page`.
+             */
+            page?: number | null;
             /**
              * Running Build
              * @description The build stamp of the running version, empty when it carries none.
@@ -51232,8 +51235,11 @@ export interface components {
             running_build: string;
             /** Running Version */
             running_version: string;
-            /** Total Pages */
-            total_pages: number;
+            /**
+             * Total Pages
+             * @description How many pages the changelog has; set only when the request asks for a `page`.
+             */
+            total_pages?: number | null;
             /** Versions */
             versions: components["schemas"]["WhatsNewVersionModel"][];
         };
