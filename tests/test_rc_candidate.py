@@ -412,6 +412,11 @@ def test_freeze_refuses_a_build_its_release_run_does_not_vouch_for(overrides, fr
         _freeze(registry, _tags(**overrides))
 
 
+@pytest.mark.parametrize("stamp", [f"1.5.1+2026.9.{RUN_ID}", STAMP])
+def test_the_release_run_is_read_from_the_stamp_the_build_writes(stamp):
+    assert candidate.build_run(_config(stamp=stamp)) == RUN_ID
+
+
 @pytest.mark.parametrize("stamp", [None, "1.5.1", "1.5.1+2026.10.", "1.5.1+not-a-date.456"])
 def test_freeze_refuses_a_build_that_names_no_release_run(stamp):
     registry, _ = _registry({(f"{IMAGE}@{DIGEST}", "{{json .Image}}"): _config(stamp=stamp)})
