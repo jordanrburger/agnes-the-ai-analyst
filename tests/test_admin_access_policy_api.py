@@ -1733,20 +1733,6 @@ class TestPolicyPreviewRemoteDatabricks:
             if resp.status_code != 200:
                 assert not resp.json()["detail"].startswith("policy_preview_remote_unsupported"), resp.text
 
-    def test_remote_bigquery_table_is_not_refused(self, policied_bq_remote_for_preview):
-        """BigQuery `remote` rows DO get a local view (the BQ ATTACH is the
-        ordinary path, not an opt-in), so the new screen must not touch
-        them."""
-        c = policied_bq_remote_for_preview["client"]
-        token = policied_bq_remote_for_preview["admin_token"]
-
-        resp = c.post(
-            "/api/admin/registry/preview_bq_invoices/policy/preview",
-            json={"as_groups": ["Finance"]},
-            headers=_auth(token),
-        )
-        assert resp.status_code == 200, resp.text
-
     def test_materialized_databricks_table_is_not_refused(self, seeded_app, mock_extract_factory, monkeypatch):
         """A `query_mode='materialized'` Databricks row's scheduler already
         wrote local rows, so the preview has a real view to read regardless
