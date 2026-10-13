@@ -142,6 +142,7 @@ Patterns above already pick the style; these rules are for a `Button` you place 
 | A page-level warning or note                     | `Note` in `IndexPage` `notice`, or `DetailPage`/`FormPage`/`ProseView` `notes`                                                                                                                                                                                      |
 | A note inside a section                          | `Note`                                                                                                                                                                                                                                                              |
 | A status on a record                             | the `DetailPage` header `status` slot; in a table, a `Badge` from a feature column                                                                                                                                                                                  |
+| A result of an action (saved, failed, deleted)   | `toast` from `patterns/toast` (`toast.success(text)`, `toast.error(text)`, an Undo `action`); the shell mounts the one Toaster, a page never renders one                                                                                                            |
 
 ### Navigation and identity
 

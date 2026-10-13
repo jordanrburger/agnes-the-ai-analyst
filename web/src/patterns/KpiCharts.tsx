@@ -31,14 +31,14 @@ export function KpiTiles({ label, tiles, columns }: KpiTilesProps) {
     <StatCardGrid role="group" aria-label={label} columns={perRow}>
       {tiles.map((tile) => (
         <StatCard key={tile.label}>
-          <StatCard.Label>{tile.label}</StatCard.Label>
+          <StatCard.Label className="kpi-tile__label">{tile.label}</StatCard.Label>
           <StatCard.Value>{tile.value}</StatCard.Value>
           {tile.trend ? (
             <StatCard.Trend direction={tile.trend.direction}>{tile.trend.text}</StatCard.Trend>
           ) : null}
           {tile.footnote ? <StatCard.Footnote>{tile.footnote}</StatCard.Footnote> : null}
           {tile.spark ? (
-            <div className="kpi-spark" aria-hidden="true">
+            <div className="kpi-spark" aria-hidden="true" inert>
               <AreaChart
                 data={tile.spark.data}
                 xKey={tile.spark.xKey}

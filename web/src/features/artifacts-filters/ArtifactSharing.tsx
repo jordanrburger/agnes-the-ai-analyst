@@ -6,13 +6,13 @@ import {
   Label,
   PasswordInput,
   Select,
-  toast,
   type SelectItem,
 } from '@keboola/design'
 import { Globe, Lock, User, Users, X } from '@keboola/design/icons'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
+import { toast } from '../../patterns/toast'
 import { ConfirmAction, StateView } from '../../patterns'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
