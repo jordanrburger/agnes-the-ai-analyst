@@ -67,8 +67,8 @@ def _change(issue_id: str, **over) -> dict:
     return change
 
 
-def _push(client, changes: list[dict], *, token: str | None = SECRET, version: int = 1):
-    body: dict = {"contract_version": version, "changes": changes}
+def _push(client, changes: list[dict], *, token: str | None = SECRET, version: int = 1, **envelope):
+    body: dict = {"contract_version": version, "changes": changes, **envelope}
     headers = _auth(token) if token is not None else {}
     return client.post("/api/support/changes", json=body, headers=headers)
 
@@ -195,6 +195,7 @@ class TestValidation:
             {"updated_at": None},
             {"issue_id": ""},
             {"comments": "not-a-list"},
+            {"category": "a\x00b"},
         ],
     )
     def test_a_malformed_change_is_refused(self, state_backend, seeded_app_both, over):
@@ -225,17 +226,123 @@ class TestValidation:
         r = _push(c, [_change(row["id"], comments=[comment])])
         assert r.status_code == 400 and r.json()["error"] == "invalid_payload"
 
-    def test_validation_runs_before_any_write(self, state_backend, seeded_app_both):
+    @pytest.mark.parametrize("envelope", [{}, {"a_key_this_version_ignores": True}])
+    def test_validation_runs_before_any_write(self, state_backend, seeded_app_both, envelope):
         _pg_only(state_backend)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
         first, second = _file_report(c, tok), _file_report(c, tok)
 
-        r = _push(c, [_change(first["id"]), _change(second["id"], status="nope")])
-        assert r.status_code == 400
+        r = _push(c, [_change(first["id"]), _change(second["id"], status="nope")], **envelope)
+        assert r.status_code == 400 and r.json()["error"] == "invalid_payload"
+        assert "rejected_changes" not in r.json()
 
         untouched = c.get(f"/api/issues/{first['id']}", headers=_auth(tok)).json()
         assert untouched["status"] == "open", "the valid change applied behind a 400"
         assert untouched["external_updated_at"] is None
+
+
+def _long_comment() -> dict:
+    return {"id": "1", "body": "x" * 70_000, "author_kind": "admin", "created_at": T0}
+
+
+def _attachment(n: int) -> dict:
+    return {"id": f"a{n}", "filename": f"shot-{n}.png", "media_type": "image/png", "size": 10}
+
+
+class TestPerChangeResults:
+    def test_one_bad_change_is_reported_and_the_others_apply(self, state_backend, seeded_app_both):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        first, bad, last = _file_report(c, tok), _file_report(c, tok), _file_report(c, tok)
+
+        r = _push(
+            c,
+            [
+                _change(first["id"]),
+                _change(bad["id"], issue_key="EXT-9", comments=[_long_comment()]),
+                _change(last["id"], comments=[{"id": "2", "body": "hi", "author_kind": "admin", "created_at": T0}]),
+            ],
+            per_change_results=True,
+        )
+
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ok"] is False
+        assert (body["applied"], body["rejected"], body["comments_added"]) == (2, 1, 1)
+        [rejection] = body["rejected_changes"]
+        assert {k: rejection[k] for k in ("index", "issue_id", "issue_key", "error")} == {
+            "index": 1,
+            "issue_id": bad["id"],
+            "issue_key": "EXT-9",
+            "error": "comment_body_too_long",
+        }
+        assert "comment body" in rejection["message"] and "xxxx" not in r.text
+        for applied in (first, last):
+            assert c.get(f"/api/issues/{applied['id']}", headers=_auth(tok)).json()["status"] == "resolved"
+        skipped = c.get(f"/api/issues/{bad['id']}", headers=_auth(tok)).json()
+        assert skipped["status"] == "open" and skipped["comments"] == []
+        assert skipped["external_updated_at"] is None
+
+    def test_a_batch_where_every_change_is_rejected_is_still_200(self, state_backend, seeded_app_both):
+        _pg_only(state_backend)
+        c = seeded_app_both["client"]
+        row = {"id": "issue-1"}
+        envelope = {
+            "contract_version": 1,
+            "per_change_results": True,
+            "changes": [
+                "not-an-object",
+                {**_change(row["id"]), "issue_id": 5, "status": "nope"},
+                _change(row["id"], issue_key="K\ud800"),
+                _change(row["id"], comments=[_long_comment()]),
+                _change("i" * 129),
+                _change(row["id"], comments=[{**_long_comment(), "body": "a\x00b"}]),
+                _change(
+                    row["id"],
+                    comments=[{**_long_comment(), "body": "hi", "attachments": [_attachment(n) for n in range(26)]}],
+                ),
+                _change(row["id"], category="C" * 301),
+                _change(row["id"], updated_at="2026-09-10T12:00:00"),
+            ],
+        }
+
+        r = c.post(
+            "/api/support/changes",
+            content=json.dumps(envelope).encode(),
+            headers={**_auth(SECRET), "Content-Type": "application/json"},
+        )
+
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ok"] is False and body["applied"] == 0 and body["rejected"] == 9
+        assert [(x["index"], x["issue_id"], x["issue_key"], x["error"]) for x in body["rejected_changes"]] == [
+            (0, None, None, "invalid_value"),
+            (1, None, "EXT-123", "invalid_status"),
+            (2, row["id"], None, "invalid_value"),
+            (3, row["id"], "EXT-123", "comment_body_too_long"),
+            (4, None, "EXT-123", "id_too_long"),
+            (5, row["id"], "EXT-123", "invalid_value"),
+            (6, row["id"], "EXT-123", "too_many_attachments"),
+            (7, row["id"], "EXT-123", "name_too_long"),
+            (8, row["id"], "EXT-123", "invalid_timestamp"),
+        ]
+
+    @pytest.mark.parametrize(
+        ("envelope", "code"),
+        [
+            ({"per_change_results": "yes"}, "invalid_payload"),
+            ({"per_change_results": True, "version": 2}, "unsupported_version"),
+        ],
+    )
+    def test_a_bad_envelope_still_refuses_the_whole_request(self, state_backend, seeded_app_both, envelope, code):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+
+        r = _push(c, [_change(row["id"])], **envelope)
+
+        assert r.status_code == 400 and r.json()["error"] == code
+        assert c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["status"] == "open"
 
 
 class TestApplying:
@@ -655,7 +762,8 @@ class TestConcurrentInsertConflict:
 
         return fake
 
-    def test_a_conflict_is_a_409_not_a_500(self, state_backend, seeded_app_both, monkeypatch):
+    @pytest.mark.parametrize("envelope", [{}, {"per_change_results": True}])
+    def test_a_conflict_is_a_409_not_a_500(self, state_backend, seeded_app_both, monkeypatch, envelope):
         _pg_only(state_backend)
         c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
         row = _file_report(c, tok)
@@ -667,7 +775,7 @@ class TestConcurrentInsertConflict:
             type(repo), "apply_external_change", self._raise_on(row["id"], type(repo).apply_external_change)
         )
 
-        r = _push(c, [_change(row["id"])])
+        r = _push(c, [_change(row["id"])], **envelope)
         assert r.status_code == 409, "an unhandled IntegrityError would be a bare 500"
         assert r.json()["error"] == "apply_conflict"
         assert r.json()["ok"] is False, "a 2xx would tell the sender to stop re-pushing"

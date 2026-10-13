@@ -4688,7 +4688,8 @@ what is behind it.
 `POST /api/support/changes` takes `{"contract_version": 1, "changes": [...]}`,
 each change carrying `issue_id`, `issue_key`, `status`, `category`,
 `updated_at` and the **full** public comment thread. It answers `200` only
-once every change is durably applied: a non-2xx costs the sender nothing
+once every change it applies is durable, and (with per-change results, below)
+names every change it did not apply: a non-2xx costs the sender nothing
 because its sweep re-pushes, while a premature `200` would lose the change
 in silence.
 
@@ -4698,7 +4699,8 @@ court. **The whole batch is validated before the first write**, so a sender
 that pushes a status this version does not know refuses every change in the
 payload, comments included, rather than degrading the one ticket. A sender
 adding a status value therefore ships after the Agnes version that accepts it,
-never before.
+never before. A sender that asks for per-change results (below) gets that
+ticket reported instead, and the rest of the batch applied.
 
 **Authenticated by `AGNES_SUPPORT_PUSH_SECRET` alone — never a session or
 PAT.** The caller is a machine, so there is no user identity to require; the
@@ -4727,9 +4729,10 @@ is closed in the tracker and takes no more replies. It is applied with
 `status` inside the same ordering fence, so a stale change sets or clears
 nothing, and a later change with `false` (or without the key, which an older
 sender omits) clears it. `status` is not derived from it: the sender pairs
-`true` with `resolved`, and this receiver stores both as sent. Any value that is not a boolean, `null` included, refuses the
-batch with `400 invalid_payload`. While it is set, replies to the report are
-refused (see `/api/issues` above). An instance older than this field ignores
+`true` with `resolved`, and this receiver stores both as sent. Any value
+that is not a boolean, `null` included, refuses the batch with `400
+invalid_payload` (or, with per-change results, that change). While it is
+set, replies to the report are refused (see `/api/issues` above). An instance older than this field ignores
 it, so the sender should only rely on it once the instance has it: a closed
 ticket does not change again, so nothing re-sends it.
 
@@ -4737,8 +4740,8 @@ A change may carry `removed_attachments`: tracker attachment ids support
 removed from that ticket (1 to 128 ASCII digits each, strings, at most 500).
 Absent or empty means none; an id this instance does not hold is a no-op,
 never a refusal, because the sender repeats a ticket's whole removal history
-on every push. A malformed id refuses the batch like any other bad field.
-Removals apply even when the change itself is stale: a tracker never gives a
+on every push. A malformed id refuses the batch (or that change) like any
+other bad field. Removals apply even when the change itself is stale: a tracker never gives a
 deleted id back, so there is no ordering to protect. What a removal does to
 the thread is described under `/api/issues` above.
 
@@ -4758,6 +4761,65 @@ comments_added, attachments_added, attachments_removed}`; `401 unauthorized`; `4
 comment insert (retryable — re-push); `413` past 5 MiB; and `503
 not_configured` when no push secret is set, which is also what an instance
 with the feature switched off always answers.
+
+**Per-change results (opt-in).** By default one change that fails
+validation refuses the whole batch with `400 invalid_payload`, so one bad
+ticket blocks every ticket batched with it until it is fixed at the source.
+A sender that sets `"per_change_results": true` in the envelope instead gets
+every valid change applied exactly as above, and every invalid one skipped
+and listed:
+
+```json
+{
+  "ok": false,
+  "applied": 2, "stale": 0, "unknown": 0, "conflicts": 0,
+  "comments_added": 1, "attachments_added": 0, "attachments_removed": 0,
+  "rejected": 1,
+  "rejected_changes": [
+    {
+      "index": 1,
+      "issue_id": "6f1c0f0e-0000-4000-8000-000000000000",
+      "issue_key": "EXT-9",
+      "error": "comment_body_too_long",
+      "message": "comment body must be at most 65536 characters"
+    }
+  ]
+}
+```
+
+- `index` is the change's position in `changes` and is always present.
+  `issue_id` and `issue_key` echo what the sender sent, or `null` when the
+  value is missing, not a string, or longer than 128 characters. `message`
+  never quotes the payload.
+- Validation stops at a change's first problem, and a bad comment rejects its
+  whole change: nothing of that ticket is written, so the sender keeps it
+  retryable and the next push sends it whole again.
+- `error` is one of `comment_body_too_long`, `id_too_long` (an issue,
+  comment or attachment id, or the issue key, over 128 characters),
+  `name_too_long` (category, author display name, attachment filename or
+  media type), `too_many_attachments` (over 25 on one comment),
+  `too_many_removed_attachments` (over 500), `invalid_status`,
+  `invalid_timestamp` (unparseable, or without a UTC offset),
+  `invalid_author_kind`, or `invalid_value` (anything else: a wrong type, a
+  missing required field, a malformed or duplicated attachment, text that is
+  not valid UTF-8 or carries a NUL character). A sender should treat an unknown code like
+  `invalid_value`.
+- `ok` is `false` whenever `rejected_changes` is not empty. The status is
+  `200` even when every change was rejected: the request itself was
+  understood and nothing that could be applied was left unapplied, so a
+  sender reads one shape for every per-change outcome and keeps non-2xx for
+  "retry the whole batch".
+- Everything that refuses the request today still refuses it whole, with the
+  flag or without: bad JSON, a wrong or missing `contract_version`,
+  `changes` not a list, `per_change_results` not a JSON boolean (`400
+  invalid_payload`), auth (`401`/`503`) and size (`413`). `409
+  apply_conflict` is unchanged and carries `rejected` and
+  `rejected_changes` too.
+- Deploy order does not matter. An instance older than the flag ignores an
+  envelope key it does not know and answers `400` for the whole batch as
+  before, which the sender already treats as "nothing landed". A sender that
+  does not set the flag never sees a `200` for a change that was not
+  applied.
 
 A report the tracker owns (`external_key` set) can no longer be resolved
 locally: `POST /api/admin/issues/{id}/resolve`, `agnes admin issue resolve`
