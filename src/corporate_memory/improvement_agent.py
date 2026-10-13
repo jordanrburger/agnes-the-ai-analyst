@@ -16,7 +16,7 @@ from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, collapse
 from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates
 from src.corporate_memory.review import auto_apply_if_allowed
-from src.corporate_memory.source_gaps import belongs_to_semantic_layer, load_semantic_coverage
+from src.corporate_memory.source_gaps import SOURCE_GAP, belongs_to_semantic_layer, load_semantic_coverage
 from src.grant_scopes import EVERYONE
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import (
@@ -40,7 +40,6 @@ MIN_CALL_SECONDS = 5.0
 DIRECT_LEASE_SECONDS = 300
 DIRECT_MAX_ATTEMPTS = 3
 SKIPPED_KINDS = frozenset({"knowledge_missing"})
-HELD_FINDING_ACTIONS = frozenset({"create", "update", "resolve_conflict", "no_change"})
 MEMORY_DOMAIN_RESOURCE = "memory_domain"
 PROPOSAL_NOT_OPEN = "proposal_not_open"
 
@@ -188,6 +187,12 @@ class _Run:
             self.stats["fallbacks"] += 1
         self._after_write(proposal["id"])
 
+    def _write_unless_finding(self, decision: Decision, signal: dict) -> None:
+        if decision.statement_kind == STATEMENT_FINDING:
+            self.stats["held_findings"] += 1
+        else:
+            self._write(decision, signal)
+
     def handle(self, signal: dict, handled: set[str]) -> str | None:
         self._last_touched = None
         norm = normalise(signal.get("statement") or "")
@@ -197,7 +202,9 @@ class _Run:
         if belongs_to_semantic_layer(signal, self.semantic_coverage):
             self.stats["held_source_gaps"] += 1
             return None
-        existing = self.proposals.open_proposal_with_statement(norm)
+        existing = (
+            self.proposals.open_proposal_with_statement(norm) if signal.get("signal_kind") != SOURCE_GAP else None
+        )
         if existing is not None and self._attach(existing, signal):
             handled.add(norm)
             return self._last_touched
@@ -217,13 +224,13 @@ class _Run:
         except (LLMRateLimitError, LLMTimeoutError) as exc:
             raise _Stop from exc
         self.stats["signals"] += 1
-        if decision.statement_kind == STATEMENT_FINDING and decision.action in HELD_FINDING_ACTIONS:
+        if decision.statement_kind == STATEMENT_FINDING:
             self.stats["held_findings"] += 1
         elif decision.action == "no_change":
             self.stats["no_change"] += 1
         elif decision.action == "attach" and decision.target_id:
             if not self._attach(decision.target_id, signal):
-                self._write(fallback_decision(signal, "attach target closed"), signal)
+                self._write_unless_finding(fallback_decision(signal, "attach target closed"), signal)
         else:
             self._write(decision, signal)
         handled.add(norm)

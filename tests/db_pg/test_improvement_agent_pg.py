@@ -175,9 +175,12 @@ def test_a_source_gap_becomes_a_memory_proposal_only_when_it_states_a_rule(store
     rule = "Exclude stages matching Closed Lost% when counting won deals, because is_won is set wrongly. " + "x " * 60
     _capture(signals, "c1", [_signal(0, kind="source_gap")])
     _capture(signals, "c2", [_signal(0, kind="source_gap", statement="The graph holds a duplicate client.")])
-    extractor = Scripted(_create(rule), {**_create("Duplicate client."), "statement_kind": "finding"})
+    _capture(signals, "c3", [_signal(0, kind="source_gap", statement="The preview reads the wrong table.")])
+    extractor = Scripted(
+        _create(rule), {**_create("Duplicate client."), "statement_kind": "finding"}, {"action": "unusable"}
+    )
     stats = _run(extractor)
-    assert extractor.calls == 2 and stats["created"] == 1 and stats["held_findings"] == 1
+    assert extractor.calls == 3 and stats["created"] == 1 and stats["held_findings"] == 2
     [proposal] = proposals.list()
     stored = proposals.get(proposal["id"])
     assert stored["evidence"][0]["signal_kind"] == "source_gap"

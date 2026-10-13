@@ -17,6 +17,7 @@ from src.corporate_memory.improvement_prompt import (
     DECISION_ACTIONS,
     DECISION_SCHEMA,
     MAX_STATEMENT_WORDS,
+    STATEMENT_FINDING,
     STATEMENT_KINDS,
     STATEMENT_RULE,
     build_decision_prompt,
@@ -24,6 +25,7 @@ from src.corporate_memory.improvement_prompt import (
     system_prompt,
 )
 from src.corporate_memory.retrieval import Candidate
+from src.corporate_memory.source_gaps import SOURCE_GAP
 from src.observability.llm_context import llm_context
 
 MAX_DECISION_TOKENS = 700
@@ -31,6 +33,7 @@ MAX_TITLE_CHARS = 120
 MAX_STATEMENT_CHARS = 1000
 _ITEM_ACTIONS = frozenset({"update", "retire", "resolve_conflict"})
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+MAX_STATEMENT_SENTENCES = 2
 _ID_KIND_PREFIXES = ("item ", "proposal ")
 ACCOUNT_LEVEL_LLM_ERRORS = (LLMAuthError, LLMQuotaExhaustedError, LLMModelNotFoundError)
 PER_CALL_LLM_ERRORS = (LLMFormatError, LLMRefusalError)
@@ -63,13 +66,14 @@ def _ids(value: Any) -> list[str]:
 
 def within_ceiling(text: str) -> str:
     kept: list[str] = []
-    for sentence in _SENTENCE_END.split(text):
+    for sentence in _SENTENCE_END.split(text)[:MAX_STATEMENT_SENTENCES]:
         if len(" ".join([*kept, sentence]).split()) > MAX_STATEMENT_WORDS:
             break
         kept.append(sentence)
     if kept:
         return " ".join(kept)
-    return " ".join(text.split()[:MAX_STATEMENT_WORDS])
+    words = text.split()
+    return " ".join(words[:MAX_STATEMENT_WORDS]) + ("…" if len(words) > MAX_STATEMENT_WORDS else "")
 
 
 def _statement(value: Any) -> str:
@@ -86,6 +90,7 @@ def fallback_decision(signal: dict, reason: str) -> Decision:
         domain_ids=(),
         reason=reason,
         fallback=True,
+        statement_kind=STATEMENT_FINDING if signal.get("signal_kind") == SOURCE_GAP else STATEMENT_RULE,
     )
 
 
