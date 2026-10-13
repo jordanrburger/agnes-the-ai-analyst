@@ -584,3 +584,30 @@ def test_params_refused_for_delegated_user_pats(client_with_admin, monkeypatch, 
 
     assert resp.status_code == 403
     assert _SECRET not in resp.text
+
+
+def test_manifest_and_params_load_the_manifest_off_the_event_loop(client_with_admin, monkeypatch):
+    import asyncio
+
+    import app.api.connectors as connectors_api
+
+    client, token = client_with_admin
+    seen: list[bool] = []
+    real_load_manifest = connectors_api.load_manifest
+
+    def recording_load_manifest():
+        try:
+            asyncio.get_running_loop()
+            seen.append(False)
+        except RuntimeError:
+            seen.append(True)
+        return real_load_manifest()
+
+    monkeypatch.setattr(connectors_api, "load_manifest", recording_load_manifest)
+    monkeypatch.setattr("app.instance_config.get_gws_oauth_credentials", lambda: _gws_creds(configured=False))
+
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/connectors/manifest", headers=headers).status_code == 200
+    assert client.get("/api/connectors/params", headers=headers).status_code == 200
+
+    assert seen == [True, True]

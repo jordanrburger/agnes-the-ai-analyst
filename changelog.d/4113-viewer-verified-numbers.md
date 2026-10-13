@@ -1,3 +1,0 @@
-### Changed
-- Verified numbers now follow how a number is computed, not who looks. Metric and certified-query entries of per-reader reports can be verified, and a run narrowed by the reader's own access shows as "Verified calculation · your data" (shared reports: "· shared data"). A certified query is no longer unverified because it runs under a different account. Results stored before the run scope was recorded stay unverified until refreshed.
-- Check numbers works in per-reader reports: it shows the reader's latest cached results, or exactly the result a link names, and shows entries that have not run yet as pending. The Check numbers link in the reader menu and in the provenance block now appears only when the report has numbers to check.

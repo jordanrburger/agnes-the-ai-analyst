@@ -156,6 +156,7 @@ class TestRegistration:
             "wallet-reconcile",
             "admin-queue-notifications",
             "sharepoint-crawl-watch",
+            "sharepoint-origin-classify",
             "wallet-catalog-sync",
             "agent-job-deliveries",
             "agent-job-sweep",

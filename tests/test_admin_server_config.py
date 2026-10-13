@@ -2380,3 +2380,13 @@ console.log(JSON.stringify([...html.matchAll(/data-array-item="\\d+" value="([^"
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout) == ["a", "b"]
+
+
+def test_sharepoint_read_model_document_is_refused_on_duckdb(seeded_app):
+    r = seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"sharepoint": {"read_model": "document"}}},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"] == "requires_postgres_backend"

@@ -16,6 +16,7 @@ export function createAppRouter(bootstrap: Bootstrap, api: ApiClient, history?: 
     routeTree,
     context: { bootstrap, api },
     defaultPreload: false,
+    scrollRestoration: true,
     defaultPendingComponent: PageSkeleton,
     defaultPendingMs: 0,
     defaultPendingMinMs: 0,

@@ -1,2 +1,0 @@
-### Fixed
-- **An approval card the chat engine closes on its own is no longer recorded as approved.** When the engine's own approval window passed with no answer, it reported the timed-out call as ordinary tool output and the card was stamped "Allowed once" although nobody had allowed anything. A card this session never answered now resolves as `cancelled`, with the reason that the engine closed it before an answer, whatever shape the engine's closing event has; only a decision the user actually sent is recorded as an approval.

@@ -71,7 +71,10 @@ class CorpusFile(Base):
     __tablename__ = "corpus_files"
     # At most one row per (corpus_id, path). Plain unique index (NULLs distinct
     # → path=NULL rows exempt); mirrors the DuckDB `_v96_to_v97` index.
-    __table_args__ = (sa.Index("idx_corpus_files_corpus_path", "corpus_id", "path", unique=True),)
+    __table_args__ = (
+        sa.Index("idx_corpus_files_corpus_path", "corpus_id", "path", unique=True),
+        sa.CheckConstraint("sp_origin IN ('non_sharepoint', 'sharepoint')", name="ck_corpus_files_sp_origin"),
+    )
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     corpus_id: Mapped[str] = mapped_column(String, nullable=False)
@@ -90,6 +93,7 @@ class CorpusFile(Base):
     processing_status: Mapped[str] = mapped_column(String, server_default=_text("'pending'"), nullable=False)
     # JSON text: {tier, vision_used, error, derived_table_id, chunk_count}
     processing_detail: Mapped[str | None] = mapped_column(String, nullable=True)
+    sp_origin: Mapped[str] = mapped_column(String, server_default=_text("'non_sharepoint'"), nullable=False)
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         server_default=_text("CURRENT_TIMESTAMP"),

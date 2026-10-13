@@ -17,8 +17,10 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import math
 import statistics
 import sys
+import zlib
 from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path
@@ -26,6 +28,9 @@ from pathlib import Path
 # pytest's default `norecursedirs` that can occur in this repo.
 NORECURSE = (".*", "*.egg", "build", "dist", "node_modules", "venv")
 PATTERNS = ("test_*.py", "*_test.py")
+
+SPLIT_FRACTION = 0.25
+CHUNK_SEPARATOR = "#"
 
 
 def discover(roots: list[str], ignore: list[str], base: Path = Path()) -> list[str]:
@@ -64,6 +69,71 @@ def restrict(weights: dict[str, float], only: Iterable[str]) -> dict[str, float]
     return {path: weight for path, weight in weights.items() if path in wanted}
 
 
+def chunk_count(weight: float, budget: float, fraction: float = SPLIT_FRACTION) -> int:
+    unit = budget * fraction
+    if budget <= 0 or weight <= unit:
+        return 1
+    return math.ceil(weight / unit)
+
+
+def file_node_weights(path: str, durations: dict[str, float]) -> dict[str, float]:
+    prefix = f"{path}::"
+    return {node_id: seconds for node_id, seconds in durations.items() if node_id.startswith(prefix)}
+
+
+def assign_chunks(node_weights: dict[str, float], chunks: int) -> dict[str, int]:
+    loads = [0.0] * chunks
+    assignment: dict[str, int] = {}
+    for node_id, seconds in sorted(node_weights.items(), key=lambda kv: (-kv[1], kv[0])):
+        lightest = loads.index(min(loads))
+        assignment[node_id] = lightest
+        loads[lightest] += seconds
+    return assignment
+
+
+def chunk_of(node_id: str, assignment: dict[str, int], chunks: int) -> int:
+    known = assignment.get(node_id)
+    if known is not None:
+        return known
+    return zlib.crc32(node_id.encode()) % chunks
+
+
+def chunk_entry(path: str, chunk: int, chunks: int) -> str:
+    return f"{path}{CHUNK_SEPARATOR}{chunk + 1}/{chunks}"
+
+
+def parse_entry(entry: str) -> tuple[str, int, int] | None:
+    path, separator, rest = entry.partition(CHUNK_SEPARATOR)
+    if not separator:
+        return None
+    index, _, total = rest.partition("/")
+    chunks = int(total)
+    chunk = int(index) - 1
+    if not 0 <= chunk < chunks:
+        raise ValueError(f"bad shard chunk entry {entry!r}")
+    return path, chunk, chunks
+
+
+def split_units(
+    weights: dict[str, float], durations: dict[str, float], splits: int, fraction: float = SPLIT_FRACTION
+) -> dict[str, float]:
+    budget = sum(weights.values()) / splits
+    units: dict[str, float] = {}
+    for path, weight in weights.items():
+        node_weights = file_node_weights(path, durations)
+        chunks = min(chunk_count(weight, budget, fraction), len(node_weights))
+        if chunks <= 1:
+            units[path] = weight
+            continue
+        assignment = assign_chunks(node_weights, chunks)
+        loads = [0.0] * chunks
+        for node_id, chunk in assignment.items():
+            loads[chunk] += node_weights[node_id]
+        for chunk, load in enumerate(loads):
+            units[chunk_entry(path, chunk, chunks)] = load
+    return units
+
+
 def pack(weights: dict[str, float], splits: int) -> list[list[str]]:
     shards: list[list[str]] = [[] for _ in range(splits)]
     loads = [0.0] * splits
@@ -90,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     weights = weights_for(args.roots, args.ignore, durations)
     if args.only is not None:
         weights = restrict(weights, Path(args.only).read_text().split())
-    shard = pack(weights, args.splits)[args.group - 1]
+    shard = pack(split_units(weights, durations, args.splits), args.splits)[args.group - 1]
     sys.stdout.write("".join(f"{path}\n" for path in shard))
     return 0
 

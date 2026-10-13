@@ -1478,6 +1478,13 @@ a typed `501 requires_postgres_backend`.
 
 ### `/api/admin/dashboard` — Admin dashboard signals (admin)
 
+- /api/admin/dashboard/overview
+
+  The setup chain (ordered steps with facts, health and the next action) and
+  the "Needs you" approval queues of the `/admin` dashboard, both cheap repo
+  counts resolved on every call. `setup` is null only when the whole chain
+  failed to build. Admin-only.
+
 - /api/admin/dashboard/signals
 
   The "Needs fixing" zone of the `/admin` dashboard — failed syncs, broken
@@ -7327,6 +7334,15 @@ has no chat state to count from). Backs `agnes whoami --json`
 tool — the desktop's one bootstrap read to learn who it is signed in as and
 which instance it is talking to.
 
+`GET /api/me/profile` → the caller's own profile page in one read: `account`
+(`id`, `email`, `name`, `active`, `created_at`), `memberships` (each group with
+its `origin` and shortened `display_name`), `is_admin`, `elevation_paused`,
+`voice_enabled` + `preferred_language`, `telegram` (`linked`, `bot_username`),
+`external_identity` (`null` when none or on a DuckDB-backed instance),
+`google_group_prefix`, `debug_auth_enabled`, and the browser-session diagnostics
+`session_claims` + `token_fingerprint` (`null` for a personal access token) and
+`group_sync` (`google_sync_count`, `last_added_at`).
+
 - /api/me
 - /api/me/connections
 - /api/me/display-name
@@ -7336,6 +7352,7 @@ which instance it is talking to.
 - /api/me/home-stats
 - /api/me/onboarding-status
 - /api/me/onboarded
+- /api/me/profile
 - /api/me/setup-code
 - /api/me/stats/queries
 - /api/me/stats/sessions
@@ -9068,7 +9085,11 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
   and `since=<version>` (only versions strictly newer than the given one,
   PEP 440-compared; an unparseable `since` is a 422; a released version
   whose own label doesn't parse is excluded from a `since`-filtered result;
-  the pending `__build__` group, when present, is always included). Also
+  the pending `__build__` group, when present, is always included), or
+  `page=<n>` for one page of the changelog as the `/whats-new` page shows it
+  (not combinable with `limit`/`since`; only then does the response carry
+  `page` and `total_pages`, which are `null` otherwise). Each entry also carries `headline_html`/`detail_html`,
+  rendered by the server's sanitizer, and each section `is_removed`. Also
   `agnes changelog`. Deliberately narrower than the web page: it never mixes
   in the admin-authored news item the page pins on top when that feature is
   enabled — no parity claim with the page's rendered content, product

@@ -225,7 +225,8 @@ class TestReloadRendersTheSameNoAnswerCopy:
     def test_the_interrupted_note_branches_on_the_timeout_reason(self):
         js = CHAT_JS.read_text()
         start = js.index('if (m.role === "assistant" && _isInterruptedRow(m)) {')
-        body = js[start : js.index("nodes.push(note);", start) + len("nodes.push(note);")]
+        end = "nodes.push(_historyNoteNode(text));"
+        body = js[start : js.index(end, start) + len(end)]
         assert '_interruptedReason(m) === "human_input_timeout"' in body
         assert 'chatErrorCopy(m.content, "human_input_timeout")' in body, (
             "the reload note must reuse the server's own centralized copy, not author a third version of it"

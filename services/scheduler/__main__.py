@@ -661,6 +661,19 @@ def _sharepoint_crawl_watch_schedule() -> "str | None":
     return "every 1h"
 
 
+def _sharepoint_origin_classify_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+        from src.sharepoint_access import read_model
+
+        if not use_pg() or read_model.current() != "document":
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the read model; no sharepoint-origin-classify row")
+        return None
+    return "every 10m"
+
+
 def _agent_job_deliveries_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -977,6 +990,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "admin-queue-notifications": {
         "kind": "admin-queue-notifications",
         "idempotency_key": "admin-queue-notifications",
+    },
+    "sharepoint-origin-classify": {
+        "kind": "sharepoint-origin-classify",
+        "idempotency_key": "sharepoint-origin-classify",
     },
     "sharepoint-crawl-watch": {
         "kind": "sharepoint-crawl-watch",
@@ -1555,6 +1572,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["sharepoint-crawl-watch"],
+            )
+        )
+
+    origin_classify_sched = _sharepoint_origin_classify_schedule()
+    if origin_classify_sched is not None:
+        jobs.append(
+            (
+                "sharepoint-origin-classify",
+                origin_classify_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["sharepoint-origin-classify"],
             )
         )
 

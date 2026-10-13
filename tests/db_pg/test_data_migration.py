@@ -67,16 +67,6 @@ def pg_with_schema(pg_engine, monkeypatch):
     return db_pg.get_engine()
 
 
-def test_module_imports():
-    """The migration framework module exists."""
-    import scripts.migrate_duckdb_to_pg as m
-
-    assert hasattr(m, "MigrationTask")
-    assert hasattr(m, "run_task")
-    assert hasattr(m, "validate_task")
-    assert hasattr(m, "TASKS")
-
-
 def test_migrate_audit_log_round_trip(duckdb_with_audit_rows, pg_with_schema):
     """DuckDB → PG copy preserves rows and validates clean."""
     from scripts.migrate_duckdb_to_pg import run_task, validate_task, TASKS

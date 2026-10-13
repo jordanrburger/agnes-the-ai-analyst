@@ -347,7 +347,18 @@ def test_a_c4_view_change_with_its_rendered_figure_stays_targeted(repo: Path, im
 def test_code_change_without_the_impacted_flag_still_runs_the_full_suite(repo: Path, impacted_base: str) -> None:
     head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n"}, "orders")
     result = _plan(repo, impacted_base, head, impacted=False, main_shards=3, pg_shards=2)
-    assert (result.scope, result.main_groups, result.pg_groups, result.web) == (FULL, [1, 2, 3], [1, 2], True)
+    assert (result.scope, result.main_groups, result.pg_groups, result.web) == (FULL, [1, 2, 3], [1, 2], False)
+
+
+@pytest.mark.parametrize("path", ["web/src/app.tsx", "tests/snapshots/openapi.json"])
+def test_a_full_suite_diff_touching_web_inputs_still_runs_the_web_jobs(repo: Path, impacted_base: str, path: str) -> None:
+    head = _commit(repo, {"src/orders.py": "def total():\n    return 2\n", path: "changed\n"}, "both")
+    assert _plan(repo, impacted_base, head, impacted=False).web is True
+
+
+def test_a_full_suite_forced_by_a_bad_sha_keeps_the_web_jobs(repo: Path, impacted_base: str) -> None:
+    result = _plan(repo, impacted_base, "0" * 40, impacted=False)
+    assert (result.scope, result.web) == (FULL, True)
 
 
 @pytest.mark.parametrize(

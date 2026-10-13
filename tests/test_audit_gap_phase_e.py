@@ -305,7 +305,7 @@ class TestQueryLocalAudit:
         mem_conn.execute(f"INSERT INTO {table_id} VALUES ('1')")
 
         snapshot_local_views(mem_conn)
-        monkeypatch.setattr(query_mod, "get_analytics_db_readonly", lambda: mem_conn)
+        monkeypatch.setattr(query_mod, "get_analytics_db_readonly", lambda *a, **k: mem_conn)
         # No BQ path — ensure _bq_guardrail_inputs returns empty sets
         monkeypatch.setattr(query_mod, "_bq_guardrail_inputs",
                             lambda *a, **kw: ([], [], None))
@@ -337,7 +337,7 @@ class TestQueryLocalAudit:
         mem_conn = _duckdb.connect(":memory:")
         mem_conn.execute(f"CREATE TABLE {table_id} (n VARCHAR)")
         snapshot_local_views(mem_conn)
-        monkeypatch.setattr(query_mod, "get_analytics_db_readonly", lambda: mem_conn)
+        monkeypatch.setattr(query_mod, "get_analytics_db_readonly", lambda *a, **k: mem_conn)
         monkeypatch.setattr(query_mod, "_bq_guardrail_inputs",
                             lambda *a, **kw: ([], [], None))
         monkeypatch.setattr(AuditRepository, "log", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("gone")))
@@ -403,7 +403,7 @@ class TestQueryHybridAudit:
         monkeypatch.setattr("app.api.query_hybrid.load_config", lambda: {})
         import duckdb as _duckdb
         mem_conn = _duckdb.connect(":memory:")
-        monkeypatch.setattr("app.api.query_hybrid.get_analytics_db_readonly", lambda: mem_conn)
+        monkeypatch.setattr("app.api.query_hybrid.get_analytics_db_readonly", lambda *a, **k: mem_conn)
         monkeypatch.setattr(AuditRepository, "log", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("gone")))
 
         c = seeded_app["client"]

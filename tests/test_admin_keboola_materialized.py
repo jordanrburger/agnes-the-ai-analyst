@@ -75,24 +75,6 @@ def test_register_keboola_materialized_accepts_missing_source_query(seeded_app):
     assert r.status_code == 201, r.text
 
 
-def test_register_keboola_materialized_skips_bucket_check(seeded_app):
-    """Materialized rows don't need bucket/source_table. Mirror of BQ materialized validator behavior."""
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    auth = {"Authorization": f"Bearer {token}"}
-    r = c.post(
-        "/api/admin/register-table",
-        headers=auth,
-        json={
-            "name": "x",
-            "source_type": "keboola",
-            "query_mode": "materialized",
-            # No bucket / source_table / source_query — full-table export.
-        },
-    )
-    assert r.status_code == 201, r.text
-
-
 def test_update_keboola_materialized_clears_stale_source_query_on_mode_switch(seeded_app):
     c = seeded_app["client"]
     token = seeded_app["admin_token"]

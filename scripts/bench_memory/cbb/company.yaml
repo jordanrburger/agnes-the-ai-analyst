@@ -43,6 +43,10 @@ glossary:
   - {term: net sales, text: Order revenue after discounts.}
   - {term: active member, text: A club member with a subscription.}
 
+semantic_model:
+  datasets: [orders, customers, subscriptions, returns, inventory]
+  metrics: [revenue/net_sales, club/mrr, club/churn_rate, returns/return_rate]
+
 contacts:
   - Dana Whitfield
   - Priya Raman

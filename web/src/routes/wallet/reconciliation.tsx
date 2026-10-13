@@ -27,7 +27,9 @@ function WalletReconciliationRoute() {
         <ReconciliationPanel
           period={period}
           kind={search.kind}
-          onPeriod={(next) => void navigate({ search: { ...next, kind: search.kind } })}
+          onPeriod={(next) =>
+            void navigate({ resetScroll: false, search: { ...next, kind: search.kind } })
+          }
           onKind={(kind) => void navigate({ search: { ...search, kind }, hash: 'ledger' })}
         />
       }

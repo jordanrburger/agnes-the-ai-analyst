@@ -40,6 +40,7 @@ from app.auth.dependencies import get_current_user
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.services.stack_resolver import StackResolver
+from src.sharepoint_access.scope import read_scope_for_request
 
 logger = logging.getLogger(__name__)
 
@@ -387,7 +388,7 @@ def add_artefact(user: dict, corpus_id: str) -> dict:
 
     cf_repo = corpus_files_repo()
     try:
-        files = cf_repo.list_for_corpus(corpus_id)
+        files = cf_repo.list_for_corpus(corpus_id, scope=read_scope_for_request(user))
     except Exception:
         files = []
     file_count = len(files)

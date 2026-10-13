@@ -150,6 +150,74 @@ jobs:
           read -ra tests <<< "$TESTS"
           pytest "${tests[@]}" -v --tb=short -n logical
 
+  queue-guards:
+    needs: decide
+    if: >
+      github.event_name == 'merge_group' &&
+      (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
+       needs.decide.outputs.scope == 'sample')
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
+          prune-cache: true
+
+      - name: Install dependencies
+        run: scripts/ci/install-from-lock.sh dev server extraction
+
+      - name: Sync-map check
+        run: python3 scripts/verify_syncmap.py
+
+      - name: Alembic has exactly one head
+        run: |
+          heads=$(alembic heads | grep -c '(head)' || true)
+          alembic heads
+          if [ "$heads" != 1 ]; then
+            echo "::error::alembic has $heads heads, expected 1 — a concurrent PR added a revision on the same parent; re-point down_revision of the later one"
+            exit 1
+          fi
+
+      - name: Repo-wide guards that catch cross-PR conflicts
+        env:
+          TESTING: "1"
+        run: |
+          pytest \
+            tests/test_alembic_revision_ratchet.py \
+            tests/test_semantic_effective_reads.py \
+            tests/test_frontend_mirrors.py \
+            tests/test_audit_catalog.py \
+            tests/test_audit_route_posture.py \
+            tests/test_audit_read_posture.py \
+            tests/test_repository_registry.py \
+            tests/test_repository_registry_pg_first_ratchet.py \
+            tests/db_pg/test_repo_module_pg_first_ratchet.py \
+            tests/test_db_schema_version_frozen.py \
+            tests/test_changelog_integrity.py \
+            tests/test_mcp_tool_parity.py \
+            -v --tb=short -n logical --maxfail=1
+
+      - name: Eject the merge-queue entry
+        if: failure() || cancelled()
+        run: gh run cancel "$RUN_ID" --repo "$REPO" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+
   test-shard:
     # A shard normally finishes in ~15 min; a degraded runner (2026-09-07: every
     # test 4.5x slower, 78% done after 59 min) or a genuine hang would otherwise
@@ -184,6 +252,7 @@ jobs:
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Run tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
+        id: tests
         timeout-minutes: 40
         # `scripts/ci/shard_files.py` packs whole test files onto the matrix's
         # jobs, balanced by the committed `.test_durations` file, and pytest
@@ -224,16 +293,21 @@ jobs:
           fi
           # Directories + --shard-files (root conftest.py), not the file paths
           # themselves: pytest re-collects the package once per file argument.
+          maxfail=()
+          if [ "$EVENT" = merge_group ]; then
+            maxfail=(--maxfail=1)
+          fi
           trace=()
           if [ -n "$AGNES_FEATURE_TRACE" ]; then
             trace=(-p scripts.dev.feature_trace)
             export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
-          pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" -v --tb=short -n logical "${trace[@]}"
+          pytest tests/ connectors/ --ignore=tests/db_pg --shard-files "$shard_list" -v --tb=short -n logical "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
         env:
           TESTING: "1"
           SCOPE: ${{ needs.decide.outputs.scope }}
           TESTS: ${{ needs.decide.outputs.tests }}
+          EVENT: ${{ github.event_name }}
           AGNES_FEATURE_TRACE: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && format('{0}/feature-trace.json', runner.temp) || '' }}
 
       - name: Upload the feature trace
@@ -245,6 +319,12 @@ jobs:
           path: ${{ runner.temp }}/feature-trace.json
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Report the failing tests
+        if: failure() && steps.tests.outcome == 'failure'
+        run: python3 scripts/ci/annotate_test_failures.py "$RUNNER_TEMP/junit.xml" --shard "$SHARD"
+        env:
+          SHARD: ${{ github.job }} (${{ matrix.group }})
 
       - name: Eject the merge-queue entry on the first failure
         if: (failure() || cancelled()) && github.event_name == 'merge_group'
@@ -288,6 +368,7 @@ jobs:
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Run Postgres contract tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
+        id: tests
         timeout-minutes: 40
         run: |
           echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
@@ -300,16 +381,21 @@ jobs:
           fi
           python3 scripts/ci/shard_files.py --splits ${{ strategy.job-total }} --group ${{ matrix.group }} "${only[@]}" tests/db_pg > "$shard_list"
           echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
+          maxfail=()
+          if [ "$EVENT" = merge_group ]; then
+            maxfail=(--maxfail=1)
+          fi
           trace=()
           if [ -n "$AGNES_FEATURE_TRACE" ]; then
             trace=(-p scripts.dev.feature_trace)
             export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
-          pytest tests/db_pg/ --shard-files "$shard_list" -v --tb=short -n logical "${trace[@]}"
+          pytest tests/db_pg/ --shard-files "$shard_list" -v --tb=short -n logical "${maxfail[@]}" --junitxml="$RUNNER_TEMP/junit.xml" "${trace[@]}"
         env:
           TESTING: "1"
           SCOPE: ${{ needs.decide.outputs.scope }}
           TESTS: ${{ needs.decide.outputs.tests }}
+          EVENT: ${{ github.event_name }}
           AGNES_FEATURE_TRACE: ${{ (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && format('{0}/feature-trace.json', runner.temp) || '' }}
 
       - name: Upload the feature trace
@@ -321,6 +407,12 @@ jobs:
           path: ${{ runner.temp }}/feature-trace.json
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Report the failing tests
+        if: failure() && steps.tests.outcome == 'failure'
+        run: python3 scripts/ci/annotate_test_failures.py "$RUNNER_TEMP/junit.xml" --shard "$SHARD"
+        env:
+          SHARD: ${{ github.job }} (${{ matrix.group }})
 
       - name: Eject the merge-queue entry on the first failure
         if: (failure() || cancelled()) && github.event_name == 'merge_group'
@@ -378,12 +470,12 @@ jobs:
       - name: uv.lock matches pyproject.toml
         run: uv lock --check
 
-  web:
-    name: Web (lint, format, typecheck, unit tests, build)
+  web-static:
+    name: Web static (types, lint, format, typecheck, build)
     needs: decide
     if: needs.decide.outputs.web == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: web
@@ -396,16 +488,51 @@ jobs:
         run: corepack enable && corepack prepare pnpm@11.9.0 --activate
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: Regenerate API types and run the full check
-        run: pnpm gen:api && pnpm check
-      - name: Patterns Storybook builds
-        run: pnpm build-storybook
+      - name: Regenerate API types
+        run: pnpm gen:api
       - name: Generated API types are committed and current
         run: |
           if ! git diff --exit-code -- src/api/schema.d.ts; then
             echo "::error::A generated file is stale. src/api/schema.d.ts comes from tests/snapshots/openapi.json, so an API change refreshing that snapshot must regenerate it too — 'make update-openapi-snapshot' does both. Run 'pnpm --dir web gen:api' and commit the result."
             exit 1
           fi
+      - name: Lint
+        run: pnpm lint
+      - name: Format
+        run: pnpm format
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Build
+        run: pnpm build
+      - name: Patterns Storybook builds
+        run: pnpm build-storybook
+
+  web-unit:
+    name: Web unit tests (shard ${{ matrix.shard }}/3)
+    needs: decide
+    if: needs.decide.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+      - name: Enable pnpm
+        run: corepack enable && corepack prepare pnpm@11.9.0 --activate
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Generate the route tree
+        run: pnpm gen:routes
+      - name: Unit tests
+        run: pnpm exec vitest run --shard=${{ matrix.shard }}/3
 
   agent-rules:
     needs: decide
@@ -433,7 +560,7 @@ jobs:
         run: python3 scripts/verify_syncmap.py --base "$BASE" --agent-rules --annotations
 
   test:
-    needs: [decide, docs-tests, test-shard, test-pg, lock-check, web]
+    needs: [decide, docs-tests, queue-guards, test-shard, test-pg, lock-check, web-static, web-unit]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -468,6 +595,11 @@ jobs:
           shard_want=$(expected "${{ needs.decide.outputs.main_groups != '[]' }}")
           pg_want=$(expected "${{ needs.decide.outputs.pg_groups != '[]' }}")
           web_want=$(expected "${{ needs.decide.outputs.web }}")
+          guards_want=$(expected "${{ github.event_name == 'merge_group' }}")
+          if [ "${{ needs.queue-guards.result }}" != "$guards_want" ]; then
+            echo "::error::queue-guards result was '${{ needs.queue-guards.result }}', expected '$guards_want' — a merge-queue guard failed (sync-map, alembic heads, or a repo-wide guard test); see that job's log"
+            exit 1
+          fi
           if [ "${{ needs.test-shard.result }}" != "$shard_want" ]; then
             echo "::error::test-shard result was '${{ needs.test-shard.result }}', expected '$shard_want' — one or more shards failed"
             exit 1
@@ -476,11 +608,17 @@ jobs:
             echo "::error::test-pg result was '${{ needs.test-pg.result }}', expected '$pg_want' — Postgres contract tests failed"
             exit 1
           fi
-          if [ "${{ needs.web.result }}" != "$web_want" ]; then
-            echo "::error::web result was '${{ needs.web.result }}', expected '$web_want' — the web check failed; run 'pnpm --dir web check' locally"
-            exit 1
-          fi
-          echo "Scope '$scope': test-shard $shard_want, test-pg $pg_want, web $web_want; the uv.lock check passed."
+          for job in web-static web-unit; do
+            case "$job" in
+              web-static) got="${{ needs.web-static.result }}" ;;
+              web-unit) got="${{ needs.web-unit.result }}" ;;
+            esac
+            if [ "$got" != "$web_want" ]; then
+              echo "::error::$job result was '$got', expected '$web_want' — the web check failed; run 'pnpm --dir web check' locally"
+              exit 1
+            fi
+          done
+          echo "Scope '$scope': test-shard $shard_want, test-pg $pg_want, web $web_want, queue-guards $guards_want; the uv.lock check passed."
 
   lint:
     # Advisory only (continue-on-error) — ruff + mypy surface issues but

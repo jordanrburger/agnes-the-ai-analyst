@@ -245,22 +245,68 @@ def _register_bigquery_remote(name: str) -> None:
         conn.close()
 
 
-@pytest.fixture
-def pushdown_app(seeded_app, monkeypatch):
-    class _Projects:
+class _ServiceJob:
+    job_id = "job_1"
+    total_bytes_processed = 1024
+    total_bytes_billed = 10_485_760
+
+    def __init__(self, failure=None):
+        self._failure = failure
+
+    def result(self, timeout=None):
+        if self._failure is not None:
+            raise self._failure
+        return self
+
+    def to_arrow(self, create_bqstorage_client=True):
+        import pyarrow as pa
+
+        if self._failure is not None:
+            raise self._failure
+        return pa.table({"c0": [42]})
+
+
+class _ServiceClient:
+    def __init__(self, failure=None):
+        self.calls: list[dict] = []
+        self._failure = failure
+
+    def query(self, sql, job_config=None, **kwargs):
+        self.calls.append({"sql": sql, "job_config": job_config, **kwargs})
+        return _ServiceJob(self._failure)
+
+
+class _ServiceBq:
+    class projects:
         data = "test-data-prj"
         billing = "test-billing-prj"
 
-    class _BqAccess:
-        projects = _Projects()
+    def __init__(self, failure=None):
+        self._client = _ServiceClient(failure)
 
+    def client(self):
+        return self._client
+
+
+def _reject_pushdown(monkeypatch) -> _ServiceBq:
+    from google.api_core import exceptions as gexc
+
+    service = _ServiceBq(gexc.BadRequest("Syntax error: Unexpected token at [1:42]"))
+    monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
+    return service
+
+
+@pytest.fixture
+def pushdown_app(seeded_app, monkeypatch):
+    service = _ServiceBq()
     monkeypatch.setattr("app.api.query._bq_dry_run_bytes", lambda *a, **k: 1024, raising=False)
-    monkeypatch.setattr("app.api.query.get_bq_access", lambda: _BqAccess(), raising=False)
+    monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
     _register_bigquery_remote("ue")
+    seeded_app["service_bq"] = service
     return seeded_app
 
 
-def _analytics_rejecting_the_pushdown(monkeypatch, executed: list[str]):
+def _analytics_rejecting_the_pushdown(monkeypatch, executed: list[str]) -> _ServiceBq:
     from tests.helpers.analytics_catalog import GateCatalog
 
     class _Analytics:
@@ -268,8 +314,6 @@ def _analytics_rejecting_the_pushdown(monkeypatch, executed: list[str]):
 
         def execute(self, sql, *args, **kwargs):
             executed.append(sql)
-            if "bigquery_query(" in sql:
-                raise RuntimeError("BinderException: Query execution failed: Syntax error: Unexpected token at [1:42]")
 
             class _Rows:
                 def fetchmany(self, _n):
@@ -280,7 +324,8 @@ def _analytics_rejecting_the_pushdown(monkeypatch, executed: list[str]):
         def close(self):
             pass
 
-    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(_Analytics()))
+    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(_Analytics()))
+    return _reject_pushdown(monkeypatch)
 
 
 def test_whole_statement_pushdown_skips_the_duckdb_gate(pushdown_app, monkeypatch):
@@ -302,20 +347,21 @@ def test_whole_statement_pushdown_skips_the_duckdb_gate(pushdown_app, monkeypatc
         def close(self):
             pass
 
-    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(_Analytics()))
+    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(_Analytics()))
     response = pushdown_app["client"].post(
         "/api/query",
         json={"sql": "SELECT COUNT(*) FROM `test-data-prj.fin.ue` WHERE x = 1"},
         headers=_auth(pushdown_app["admin_token"]),
     )
     assert response.status_code == 200, response.text
-    assert len(executed) == 1
-    assert "bigquery_query(" in executed[0]
+    assert executed == []
+    calls = pushdown_app["service_bq"].client().calls
+    assert len(calls) == 1 and "fin.ue" in calls[0]["sql"]
 
 
 def test_a_skipped_statement_falling_back_to_duckdb_is_refused_by_the_gate(pushdown_app, monkeypatch):
     executed: list[str] = []
-    _analytics_rejecting_the_pushdown(monkeypatch, executed)
+    service = _analytics_rejecting_the_pushdown(monkeypatch, executed)
     response = pushdown_app["client"].post(
         "/api/query",
         json={"sql": "SELECT COUNT(*) FROM `test-data-prj.fin.ue` WHERE x = 1"},
@@ -323,20 +369,22 @@ def test_a_skipped_statement_falling_back_to_duckdb_is_refused_by_the_gate(pushd
     )
     assert response.status_code == 400, response.text
     assert response.json()["detail"]["error"] == "sql_not_parseable"
-    assert len(executed) == 1
-    assert "bigquery_query(" in executed[0]
+    assert executed == []
+    assert len(service.client().calls) == 1
 
 
 def test_a_gated_statement_falling_back_to_duckdb_still_runs(pushdown_app, monkeypatch):
     executed: list[str] = []
-    _analytics_rejecting_the_pushdown(monkeypatch, executed)
+    service = _analytics_rejecting_the_pushdown(monkeypatch, executed)
     response = pushdown_app["client"].post(
         "/api/query",
         json={"sql": "SELECT (count(*))::INT FROM ue"},
         headers=_auth(pushdown_app["admin_token"]),
     )
     assert response.status_code == 200, response.text
-    assert executed[1] == "SELECT (count(*))::INT FROM ue"
+    assert len(service.client().calls) == 1
+    assert executed[-1] == "SELECT (count(*))::INT FROM ue"
+    assert not any("bigquery_query(" in sql for sql in executed)
 
 
 def test_a_routing_error_skips_the_gate_and_is_raised_where_routing_runs(monkeypatch):
@@ -404,6 +452,7 @@ def test_a_non_admin_fallback_with_an_ungranted_local_table_is_refused_by_the_ga
     finally:
         conn.close()
     fake_service_dry_run(monkeypatch, referenced=[("test-data-prj", "fin", "ue")])
+    service = _reject_pushdown(monkeypatch)
 
     executed: list[str] = []
 
@@ -412,8 +461,6 @@ def test_a_non_admin_fallback_with_an_ungranted_local_table_is_refused_by_the_ga
 
         def execute(self, sql, *args, **kwargs):
             executed.append(sql)
-            if "bigquery_query(" in sql:
-                raise RuntimeError("BinderException: Query execution failed: Syntax error: Unexpected token at [1:42]")
 
             class _Rows:
                 def fetchmany(self, _n):
@@ -426,7 +473,7 @@ def test_a_non_admin_fallback_with_an_ungranted_local_table_is_refused_by_the_ga
 
     monkeypatch.setattr(
         "app.api.query.get_analytics_db_readonly",
-        lambda: GateCatalog(_Analytics(), views=["ue"], tables=["payroll"]),
+        lambda *a, **k: GateCatalog(_Analytics(), views=["ue"], tables=["payroll"]),
     )
     response = pushdown_app["client"].post(
         "/api/query",
@@ -437,7 +484,7 @@ def test_a_non_admin_fallback_with_an_ungranted_local_table_is_refused_by_the_ga
     assert "payroll" in response.text
     assert "LOCAL-SECRET" not in response.text
     assert "SELECT * FROM ue JOIN payroll USING (id)" not in executed
-    assert any("bigquery_query(" in sql for sql in executed)
+    assert len(service.client().calls) == 1
 
 
 def _onto_secret_view(sql: str) -> str:
@@ -549,7 +596,7 @@ def internal_without_analytics(gated_app, monkeypatch):
     finally:
         conn.close()
 
-    def _unavailable():
+    def _unavailable(*_a, **_k):
         raise duckdb.IOException("analytics database cannot be opened")
 
     monkeypatch.setattr("app.api.query.get_analytics_db_readonly", _unavailable)
