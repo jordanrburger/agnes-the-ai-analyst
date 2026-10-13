@@ -313,7 +313,7 @@ def get_params(
     # The manifest is the source of truth for "what connectors exist";
     # anything outside that set is ignored AND logged at WARNING so the
     # operator notices.
-    known_slugs = {entry.slug for entry in await asyncio.to_thread(load_manifest)}
+    known_slugs = {entry.slug for entry in load_manifest()}
     unknown = sorted(set(per_connector) - known_slugs)
     if unknown:
         logger.warning(
