@@ -112,7 +112,7 @@ function ColumnRow({
         />
         <Label htmlFor={`${id}-pk`}>PK</Label>
       </span>
-      <Button variant="invisible" size="small" disabled={disabled} onClick={onRemove}>
+      <Button variant="danger" size="small" disabled={disabled} onClick={onRemove}>
         Remove
       </Button>
     </div>
