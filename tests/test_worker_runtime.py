@@ -993,11 +993,13 @@ def test_heartbeat_keeps_a_short_lease_alive_across_a_longer_running_handler(wor
 
 
 def test_a_claimed_job_holds_its_own_kinds_lease_before_the_first_heartbeat(worker_db, monkeypatch):
+    from datetime import timedelta
+
     from app.worker import runtime as runtime_mod
     from app.worker.registry import LIGHT_LANE, JobKind, register_kind
     from app.worker.runtime import worker_loop
 
-    lease_calls: list[tuple[str, int]] = []
+    lease_calls: list[tuple] = []
     seen: dict = {}
 
     class LeaseRecordingRepo(_PerCallJobsRepo):
@@ -1008,12 +1010,15 @@ def test_a_claimed_job_holds_its_own_kinds_lease_before_the_first_heartbeat(work
             return claimed
 
         def heartbeat(self, job_id, worker_id, lease_token, lease_seconds=120):
-            lease_calls.append(("heartbeat", lease_seconds))
-            return self.repo.heartbeat(job_id, worker_id, lease_token, lease_seconds)
+            extended = self.repo.heartbeat(job_id, worker_id, lease_token, lease_seconds)
+            lease_calls.append(("heartbeat", lease_seconds, extended))
+            return extended
 
     monkeypatch.setattr(runtime_mod, "_jobs_repo", lambda: LeaseRecordingRepo())
 
     def handler(payload: dict) -> None:
+        row = LeaseRecordingRepo().repo.list(kind="short_lease_test")[0]
+        seen["persisted_lease"] = row["lease_expires_at"] - row["started_at"]
         seen["lease_calls"] = list(lease_calls)
 
     register_kind(JobKind(name="long_lease_test", handler=handler, lane=LIGHT_LANE, lease_seconds=1800))
@@ -1026,7 +1031,8 @@ def test_a_claimed_job_holds_its_own_kinds_lease_before_the_first_heartbeat(work
         )
     )
 
-    assert seen["lease_calls"] == [("claim", 1800), ("heartbeat", 30)]
+    assert seen["lease_calls"] == [("claim", 1800), ("heartbeat", 30, True)]
+    assert seen["persisted_lease"] < timedelta(seconds=1800)
 
 
 def test_admin_cancel_stops_the_heartbeat_and_a_late_finishing_handler_cannot_resurrect_it(worker_db):
