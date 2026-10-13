@@ -28,12 +28,6 @@ from sqlalchemy.engine import Engine
 
 
 def _assemble(columns, pk, fks_raw, uniques_raw, indexes_raw, checks_raw) -> Dict[str, Any]:
-    """Shape reflected rows into the comparable per-table dict.
-
-    Pure: takes what ``Inspector.get_*`` (per table) or ``get_multi_*`` (one
-    query per kind for the whole schema) returned, so the two reflection
-    paths cannot disagree on what a snapshot contains.
-    """
     cols = [
         {
             "name": c["name"],
@@ -66,11 +60,6 @@ def _assemble(columns, pk, fks_raw, uniques_raw, indexes_raw, checks_raw) -> Dic
 
     indexes: List[Dict[str, Any]] = []
     for idx in indexes_raw or []:
-        # A functional/expression index (e.g. a COALESCE(...) element) has
-        # ``None`` at that position in ``column_names``; the PG dialect
-        # aligns a parallel ``expressions`` list with the raw SQL text for
-        # every element (plain columns included), so fall back to it
-        # per-position instead of sorting a list that mixes str and None.
         raw_cols = idx.get("column_names") or []
         exprs = idx.get("expressions") or raw_cols
         names = [c if c is not None else e for c, e in zip(raw_cols, exprs)]
@@ -98,7 +87,6 @@ def _assemble(columns, pk, fks_raw, uniques_raw, indexes_raw, checks_raw) -> Dic
 
 
 def _table_snapshot(inspector, table: str) -> Dict[str, Any]:
-    """One table, reflected with per-table ``get_*`` calls (reference path)."""
     return _assemble(
         inspector.get_columns(table, schema="public"),
         inspector.get_pk_constraint(table, schema="public"),
@@ -114,12 +102,6 @@ def snapshot_schema(engine: Engine, exclude: tuple[str, ...] = ("alembic_version
     schema. Excludes ``alembic_version`` by default because the row in
     that table varies by revision-of-the-moment, which is exactly what
     we're trying to vary.
-
-    Reflection is bulk (``get_multi_*``: one catalog query per kind for the
-    whole schema, not six per table) because the pairwise round-trip takes
-    hundreds of snapshots of a schema with hundreds of tables. The result is
-    identical to mapping ``_table_snapshot`` over the tables
-    (``test_snapshot_schema.py`` asserts it).
     """
     inspector = sa.inspect(engine)
     tables = sorted(t for t in inspector.get_table_names(schema="public") if t not in exclude)
