@@ -34,6 +34,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/documentation": ("docs list", "documentation_search"),
     "/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/documentation": ("docs list", "documentation_search"),
+    "/api/documentation/api-reference": ("docs api", "documentation_api"),
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
     # The metric registry. Grandfathered until the MCP half existed: REST and

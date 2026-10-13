@@ -117182,6 +117182,62 @@
         ]
       }
     },
+    "/api/documentation/api-reference": {
+      "get": {
+        "description": "The REST API reference (``docs/api-reference.md``) as Markdown. Unlisted:\nit is not one of the user-guide pages.",
+        "operationId": "get_api_reference_api_documentation_api_reference_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentationPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Api Reference",
+        "tags": [
+          "documentation"
+        ]
+      }
+    },
     "/api/documentation/{slug}": {
       "get": {
         "description": "One page as Markdown.",

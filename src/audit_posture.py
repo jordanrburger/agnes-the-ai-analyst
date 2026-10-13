@@ -1687,6 +1687,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/graph/{subject_id}/claims": "graph.claims",
     # -- app.api.documentation --
     "GET /api/documentation": "exempt:static",
+    "GET /api/documentation/api-reference": "exempt:static",
     "GET /api/documentation/{slug}": "exempt:static",
     "GET /api/setup-advanced": "exempt:static",
     "GET /api/mcp-connect": "exempt:ui_support",
