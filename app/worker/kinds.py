@@ -2673,8 +2673,8 @@ def register_all_kinds() -> None:
         JobKind(
             name="sharepoint-origin-classify",
             handler=_run_sharepoint_origin_classify,
-            lane=LIGHT_LANE,
-            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            lane=EXTRACTION_LANE,
+            lease_seconds=_DEFAULT_EXTRACTION_LEASE_S,
             retry_in_seconds=None,
         )
     )
@@ -2682,8 +2682,8 @@ def register_all_kinds() -> None:
         JobKind(
             name="sp-acl-walk",
             handler=_run_sp_acl_walk,
-            lane=LIGHT_LANE,
-            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            lane=EXTRACTION_LANE,
+            lease_seconds=_DEFAULT_EXTRACTION_LEASE_S,
             retry_in_seconds=None,
         )
     )
@@ -2691,8 +2691,8 @@ def register_all_kinds() -> None:
         JobKind(
             name="sp-membership-refresh",
             handler=_run_sp_membership_refresh,
-            lane=LIGHT_LANE,
-            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            lane=EXTRACTION_LANE,
+            lease_seconds=_DEFAULT_EXTRACTION_LEASE_S,
             retry_in_seconds=None,
         )
     )

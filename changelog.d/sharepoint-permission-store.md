@@ -26,4 +26,5 @@
   `sp_acl_sets`, `sp_acl_set_principals`, `sp_acl_entry_exclusions`, `sp_file_bindings`, `sp_site_policies`,
   `sp_site_policy_principals`, `sp_membership_snapshots`, `sp_membership_snapshot_members`,
   `sp_site_group_snapshots`, `sp_site_group_snapshot_members`. New job kinds `sp-acl-walk` and
-  `sp-membership-refresh` (light lane); neither runs until an admin starts a walk.
+  `sp-membership-refresh` (extraction lane, like a crawl); neither runs until an admin starts a walk.
+  `sharepoint-origin-classify` moves from the light lane to the extraction lane.

@@ -37,7 +37,7 @@ renumber if `0280` is taken. Append the id to `migrations/shipped_revision_ids.t
    non-Graph hosts. The crawler never passes `client_secret=` (an existing bug, out of scope).
 4. **No cross-process limiter exists.** `app/coordination/` offers `incr(key, amount, ttl_s)` (fixed window encoded
    in the key), `kv_get/kv_set`, leases and pub/sub; backends are in-memory (per process, the default) and Redis.
-5. **Jobs.** `register_kind(JobKind(...))` in `app/worker/kinds.py` (light lane, `_DEFAULT_LIGHT_LEASE_S=300`,
+5. **Jobs.** `register_kind(JobKind(...))` in `app/worker/kinds.py` (extraction lane, `_DEFAULT_EXTRACTION_LEASE_S=300`, moved off the light lane after slice 5's e2e showed a 45-min walk starving it;
    heartbeat extends the lease every lease/3, `runtime.py:616`); handlers are sync; `Deferred` re-queues; enqueue
    dedups on `idempotency_key`. Scheduler rows in `services/scheduler/__main__.py` (gate function + `_ENQUEUE_BODIES`
    + row append, see `sharepoint-origin-classify` `:649`, `:983`, `:1578`). Each kind needs a `JOB_POSTURE` entry
