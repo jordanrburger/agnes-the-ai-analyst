@@ -2119,8 +2119,9 @@ async def whats_new_page(
     return templates.TemplateResponse(request, "whats_new.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/news", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/news", response_class=HTMLResponse)
-async def admin_news_editor(
+def admin_news_editor(
     request: Request,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
