@@ -12,7 +12,7 @@ from src.corporate_memory.improvement_decision import (
     decide_signal,
     fallback_decision,
 )
-from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, collapse
+from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT_RULE, collapse
 from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates
 from src.corporate_memory.review import auto_apply_if_allowed
@@ -166,6 +166,7 @@ class _Run:
             "domain_ids": domain_ids,
             "conflict_item_ids": list(decision.conflict_item_ids),
             "reason": decision.reason,
+            "statement_kind": decision.statement_kind,
             CONFLICT_AWARE_KEY: True,
         }
         if signal.get("approved_upstream"):
@@ -187,6 +188,10 @@ class _Run:
             self.stats["fallbacks"] += 1
         self._after_write(proposal["id"])
 
+    def _states_a_rule(self, proposal_id: str) -> bool:
+        proposal = self.proposals.get(proposal_id) or {}
+        return (proposal.get("payload") or {}).get("statement_kind") == STATEMENT_RULE
+
     def _write_unless_finding(self, decision: Decision, signal: dict) -> None:
         if decision.statement_kind == STATEMENT_FINDING:
             self.stats["held_findings"] += 1
@@ -202,9 +207,9 @@ class _Run:
         if belongs_to_semantic_layer(signal, self.semantic_coverage):
             self.stats["held_source_gaps"] += 1
             return None
-        existing = (
-            self.proposals.open_proposal_with_statement(norm) if signal.get("signal_kind") != SOURCE_GAP else None
-        )
+        existing = self.proposals.open_proposal_with_statement(norm)
+        if existing is not None and signal.get("signal_kind") == SOURCE_GAP and not self._states_a_rule(existing):
+            existing = None
         if existing is not None and self._attach(existing, signal):
             handled.add(norm)
             return self._last_touched
