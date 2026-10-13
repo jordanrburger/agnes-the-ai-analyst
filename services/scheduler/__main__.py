@@ -623,6 +623,18 @@ def _artifact_event_sequence_schedule() -> "str | None":
     return "every 1m"
 
 
+def _artifact_follow_maintenance_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifact-follow-maintenance row")
+        return None
+    return "every 1h"
+
+
 def _certified_queries_check_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -994,6 +1006,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifact-event-sequence": {
         "kind": "artifact-event-sequence",
         "idempotency_key": "artifact-event-sequence",
+    },
+    "artifact-follow-maintenance": {
+        "kind": "artifact-follow-maintenance",
+        "idempotency_key": "artifact-follow-maintenance",
     },
     "certified-queries-check": {
         "kind": "certified-queries-check",
@@ -1549,6 +1565,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifact-event-sequence"],
+            )
+        )
+
+    follow_maintenance_sched = _artifact_follow_maintenance_schedule()
+    if follow_maintenance_sched is not None:
+        jobs.append(
+            (
+                "artifact-follow-maintenance",
+                follow_maintenance_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifact-follow-maintenance"],
             )
         )
 
