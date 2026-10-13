@@ -1,10 +1,30 @@
 {
   "path": "/admin/session-analysis",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Session analysis",
+    "chrome": "admin",
+    "admin": true
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": []
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_session_analysis.html",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/js/components/ds_dropdown.js"
+      ],
+      "react": [
+        "web/src/routes/admin/session-analysis.tsx",
+        "web/src/features/admin-session-analysis/"
+      ]
+    },
+    "shared": []
   }
 }

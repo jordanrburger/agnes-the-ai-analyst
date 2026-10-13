@@ -1,0 +1,129 @@
+import type { FacetSelection } from '../../patterns'
+import { CORPORA, type Corpus, type FacetFlag, type FacetQuery, WINDOWS, type Window } from './api'
+
+export const VIEWS = ['overview', 'conversations', 'audit'] as const
+export type View = (typeof VIEWS)[number]
+
+export const FLAGS: readonly FacetFlag[] = [
+  'low_confidence',
+  'contradiction',
+  'uncategorised',
+  'unlabelled',
+]
+
+export const OUTCOMES = ['succeeded', 'failed'] as const
+export type Outcome = (typeof OUTCOMES)[number]
+export type Quality = 'any' | FacetFlag
+
+export interface SaSearch {
+  view?: Exclude<View, 'overview'>
+  days?: Exclude<Window, '30'>
+  corpus?: Exclude<Corpus, 'all'>
+  category?: string
+  outcome?: Outcome
+  sentiment?: string
+  failure?: string
+  quality?: Quality
+  check?: FacetFlag
+  thread?: string
+  source?: 'chat' | 'analyst'
+}
+
+function text(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const value = raw.trim()
+  return value && value.length <= 512 ? value : undefined
+}
+
+function oneOf<T extends string>(raw: unknown, choices: readonly T[]): T | undefined {
+  return choices.find((choice) => choice === raw)
+}
+
+export function validateSearch(raw: Record<string, unknown>): SaSearch {
+  const view = oneOf(raw.view, VIEWS)
+  const days = oneOf(String(raw.days ?? ''), WINDOWS)
+  const corpus = oneOf(raw.corpus, CORPORA)
+  const quality = raw.quality === 'any' ? 'any' : oneOf(raw.quality, FLAGS)
+  const thread = text(raw.thread)
+  const search: SaSearch = {
+    view: view === 'overview' ? undefined : view,
+    days: days === '30' ? undefined : days,
+    corpus: corpus === 'all' ? undefined : corpus,
+    category: text(raw.category),
+    outcome: oneOf(raw.outcome, OUTCOMES),
+    sentiment: text(raw.sentiment),
+    failure: text(raw.failure),
+    quality,
+    check: oneOf(raw.check, FLAGS),
+    thread,
+    source: thread ? oneOf(raw.source, ['chat', 'analyst'] as const) : undefined,
+  }
+  if (thread && !search.view) search.view = 'conversations'
+  return Object.fromEntries(
+    Object.entries(search).filter(([, value]) => value !== undefined),
+  ) as SaSearch
+}
+
+export interface Resolved {
+  view: View
+  days: number
+  corpus: Corpus
+}
+
+export function resolve(search: SaSearch): Resolved {
+  return {
+    view: search.view ?? 'overview',
+    days: Number(search.days ?? '30'),
+    corpus: search.corpus ?? 'all',
+  }
+}
+
+export function conversationQuery(search: SaSearch, offset: number, limit: number): FacetQuery {
+  if (search.thread) {
+    return { thread_id: search.thread, source: search.source, limit: 1, offset: 0 }
+  }
+  const { days, corpus } = resolve(search)
+  return {
+    days,
+    source: corpus === 'all' ? undefined : corpus,
+    category: search.category,
+    succeeded: search.outcome ? search.outcome === 'succeeded' : undefined,
+    sentiment: search.sentiment,
+    failure_type: search.failure,
+    flag: search.quality,
+    limit,
+    offset,
+  }
+}
+
+export function filterKey(search: SaSearch): string {
+  return JSON.stringify([
+    search.days,
+    search.corpus,
+    search.category,
+    search.outcome,
+    search.sentiment,
+    search.failure,
+    search.quality,
+    search.thread,
+    search.source,
+  ])
+}
+
+export function hrefFor(search: SaSearch): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(search)) if (value) params.set(key, String(value))
+  const query = params.toString()
+  return query ? `/admin/session-analysis?${query}` : '/admin/session-analysis'
+}
+
+export type FilterKey = 'category' | 'outcome' | 'sentiment' | 'failure' | 'quality'
+
+export function selectionOf(search: SaSearch, labels: Record<FilterKey, (v: string) => string>) {
+  const selection: Record<string, string[]> = {}
+  for (const key of ['category', 'outcome', 'sentiment', 'failure', 'quality'] as FilterKey[]) {
+    const value = search[key]
+    if (value) selection[key] = [labels[key](value)]
+  }
+  return selection as FacetSelection
+}

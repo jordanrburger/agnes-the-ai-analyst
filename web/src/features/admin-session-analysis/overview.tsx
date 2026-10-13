@@ -1,0 +1,300 @@
+import { Badge } from '@keboola/design'
+import { useQuery } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
+import {
+  DisplayMenu,
+  IndexBody,
+  KpiTiles,
+  ListSearch,
+  StateView,
+  matchesAllTerms,
+  type Column,
+  type KpiTile,
+} from '../../patterns'
+import {
+  UNCLASSIFIED,
+  type CategoryRow,
+  type Corpus,
+  type FailureTypeRow,
+  type SentimentRow,
+  type SessionAnalysisApi,
+  type SourceRow,
+  type Summary,
+  type ToolUsageRow,
+} from './api'
+import { fmtDay, fmtMoney, fmtN, fmtTokens, humanize, pct } from './format'
+
+export function headlineTiles(summary: Summary): KpiTile[] {
+  const failed = summary.total - summary.succeeded
+  return [
+    { label: 'Analyzed', value: fmtN(summary.total), footnote: 'conversations' },
+    {
+      label: 'Success rate',
+      value: summary.total ? `${pct(summary.succeeded, summary.total)}%` : '—',
+      footnote: `${fmtN(summary.succeeded)} of ${fmtN(summary.total)}`,
+    },
+    {
+      label: 'Failures',
+      value: fmtN(failed),
+      footnote: summary.total ? `${pct(failed, summary.total)}% of analyzed` : '—',
+    },
+    {
+      label: 'Technical',
+      value: fmtN(summary.technical_failures),
+      footnote: 'our plumbing broke',
+    },
+    {
+      label: 'Behavioral',
+      value: fmtN(summary.behavioral_failures),
+      footnote: 'we answered badly',
+    },
+  ]
+}
+
+export function TrendTiles({ summary }: { summary: Summary }) {
+  if (summary.by_day.length === 0)
+    return <StateView state="empty" message="No conversations in this window." />
+  const data = summary.by_day.map((day) => ({
+    label: fmtDay(day.day),
+    total: day.total,
+    rate: pct(day.succeeded, day.total),
+  }))
+  const last = summary.by_day[summary.by_day.length - 1]!
+  return (
+    <KpiTiles
+      label="Daily trends"
+      columns={2}
+      tiles={[
+        {
+          label: 'Conversations analyzed / day',
+          value: fmtN(last.total),
+          footnote: 'latest day',
+          spark: { data, xKey: 'label', dataKey: 'total', name: 'Conversations' },
+        },
+        {
+          label: 'Success rate / day',
+          value: `${pct(last.succeeded, last.total)}%`,
+          footnote: 'latest day',
+          spark: { data, xKey: 'label', dataKey: 'rate', name: 'Success rate' },
+        },
+      ]}
+    />
+  )
+}
+
+export const CATEGORY_ORDERINGS = [
+  { value: 'total', label: 'Most conversations' },
+  { value: 'rate_low', label: 'Lowest success first' },
+  { value: 'rate_high', label: 'Highest success first' },
+  { value: 'tokens', label: 'Most tokens' },
+  { value: 'cost', label: 'Highest cost' },
+  { value: 'tool_errors', label: 'Most tool errors' },
+  { value: 'name', label: 'Name' },
+] as const
+
+export type CategoryOrdering = (typeof CATEGORY_ORDERINGS)[number]['value']
+
+function rateOf(row: CategoryRow): number {
+  return pct(row.succeeded, row.total)
+}
+
+function sortCategories(rows: CategoryRow[], ordering: CategoryOrdering): CategoryRow[] {
+  const by: Record<CategoryOrdering, (a: CategoryRow, b: CategoryRow) => number> = {
+    total: (a, b) => b.total - a.total,
+    rate_low: (a, b) => rateOf(a) - rateOf(b),
+    rate_high: (a, b) => rateOf(b) - rateOf(a),
+    tokens: (a, b) => b.tokens - a.tokens,
+    cost: (a, b) => b.cost - a.cost,
+    tool_errors: (a, b) => b.tool_errors - a.tool_errors,
+    name: (a, b) => humanize(a.task_category).localeCompare(humanize(b.task_category)),
+  }
+  return rows.slice().sort(by[ordering])
+}
+
+function SuccessBadge({ rate }: { rate: number }) {
+  const color = rate >= 70 ? 'green-inverse' : rate < 40 ? 'red' : 'gray-inverse'
+  return (
+    <Badge variant="pill" color={color}>
+      {`${rate}%`}
+    </Badge>
+  )
+}
+
+const CATEGORY_COLUMNS: Column<CategoryRow>[] = [
+  { id: 'category', header: 'Category', cell: (row) => humanize(row.task_category) },
+  { id: 'total', header: 'Conversations', cell: (row) => fmtN(row.total) },
+  { id: 'rate', header: 'Success', cell: (row) => <SuccessBadge rate={rateOf(row)} /> },
+  { id: 'tokens', header: 'Tokens', cell: (row) => fmtTokens(row.tokens) },
+  { id: 'cost', header: 'Cost', cell: (row) => fmtMoney(row.cost) },
+  {
+    id: 'tool_errors',
+    header: 'Tool errors',
+    cell: (row) => (row.tool_errors ? fmtN(row.tool_errors) : '—'),
+  },
+]
+
+export function categoryKey(row: CategoryRow): string {
+  return row.task_category || UNCLASSIFIED
+}
+
+export function CategoriesTable({
+  rows,
+  term,
+  ordering,
+  onOpen,
+}: {
+  rows: CategoryRow[]
+  term: string
+  ordering: CategoryOrdering
+  onOpen: (category: string) => void
+}) {
+  const shown = sortCategories(
+    rows.filter((row) => matchesAllTerms(humanize(row.task_category), term)),
+    ordering,
+  )
+  return (
+    <IndexBody<CategoryRow>
+      columns={CATEGORY_COLUMNS}
+      rows={shown}
+      rowKey={categoryKey}
+      state={rows.length === 0 ? 'empty' : shown.length === 0 ? 'nothing_found' : 'ready'}
+      tableClassName="ds-table"
+      onRowActivate={(row) => onOpen(categoryKey(row))}
+      messages={{
+        loading: 'Loading categories…',
+        empty: 'No conversations analyzed yet.',
+        nothingFound: 'No categories match.',
+      }}
+    />
+  )
+}
+
+export function categoryActions({
+  rows,
+  term,
+  setTerm,
+  ordering,
+  setOrdering,
+}: {
+  rows: CategoryRow[]
+  term: string
+  setTerm: (term: string) => void
+  ordering: CategoryOrdering
+  setOrdering: (ordering: CategoryOrdering) => void
+}): ReactNode {
+  if (rows.length === 0) return undefined
+  return (
+    <>
+      <ListSearch
+        count={rows.length}
+        noun={{ one: 'category', other: 'categories' }}
+        value={term}
+        onChange={setTerm}
+      />
+      <DisplayMenu
+        ordering={{
+          items: CATEGORY_ORDERINGS,
+          value: ordering,
+          onChange: (next) => setOrdering(next as CategoryOrdering),
+        }}
+        changed={ordering !== 'total'}
+        onReset={() => setOrdering('total')}
+      />
+    </>
+  )
+}
+
+export function toolErrorFooter(rows: CategoryRow[]): string | undefined {
+  const errors = rows.reduce((sum, row) => sum + row.tool_errors, 0)
+  return errors ? `${fmtN(errors)} tool error(s) across all categories.` : undefined
+}
+
+interface CountRow {
+  name: string
+  total: number
+}
+
+function countColumns(label: string, totalOfAll: number): Column<CountRow>[] {
+  return [
+    { id: 'name', header: label, cell: (row) => row.name },
+    { id: 'total', header: 'Count', cell: (row) => fmtN(row.total) },
+    { id: 'share', header: 'Share', cell: (row) => `${pct(row.total, totalOfAll)}%` },
+  ]
+}
+
+function CountTable({ label, rows, empty }: { label: string; rows: CountRow[]; empty: string }) {
+  const total = rows.reduce((sum, row) => sum + row.total, 0)
+  return (
+    <IndexBody<CountRow>
+      columns={countColumns(label, total)}
+      rows={rows}
+      rowKey={(row) => row.name}
+      state={rows.length === 0 ? 'empty' : 'ready'}
+      tableClassName="ds-table"
+      messages={{ loading: 'Loading…', empty }}
+    />
+  )
+}
+
+export function FailureTable({ rows }: { rows: FailureTypeRow[] }) {
+  return (
+    <CountTable
+      label="Failure type"
+      empty="No failures in this window."
+      rows={rows.map((row) => ({ name: humanize(row.failure_type), total: row.total }))}
+    />
+  )
+}
+
+export function SentimentTable({ rows }: { rows: SentimentRow[] }) {
+  return (
+    <CountTable
+      label="Sentiment"
+      empty="No data yet."
+      rows={rows.map((row) => ({ name: humanize(row.user_sentiment), total: row.total }))}
+    />
+  )
+}
+
+const SOURCE_COLUMNS: Column<SourceRow>[] = [
+  { id: 'source', header: 'Corpus', cell: (row) => humanize(row.source) },
+  { id: 'total', header: 'Total', cell: (row) => fmtN(row.total) },
+  { id: 'rate', header: 'Success', cell: (row) => `${pct(row.succeeded, row.total)}%` },
+]
+
+export function SourceTable({ rows }: { rows: SourceRow[] }) {
+  return (
+    <IndexBody<SourceRow>
+      columns={SOURCE_COLUMNS}
+      rows={rows}
+      rowKey={(row) => row.source ?? UNCLASSIFIED}
+      state={rows.length === 0 ? 'empty' : 'ready'}
+      tableClassName="ds-table"
+      messages={{ loading: 'Loading corpora…', empty: 'No data yet.' }}
+    />
+  )
+}
+
+export function ToolsTable({
+  client,
+  days,
+  corpus,
+}: {
+  client: SessionAnalysisApi
+  days: number
+  corpus: Corpus
+}) {
+  const query = useQuery({
+    queryKey: ['admin-session-analysis', 'tools', days, corpus],
+    queryFn: () => client.tools(days, corpus),
+  })
+  if (query.isPending) return <StateView state="loading" message="Loading tools…" />
+  if (query.isError) return <StateView state="failed" message="Failed to load tools." />
+  return (
+    <CountTable
+      label="Tool"
+      empty="No tool calls recorded."
+      rows={query.data.map((row: ToolUsageRow) => ({ name: row.tool ?? '—', total: row.calls }))}
+    />
+  )
+}

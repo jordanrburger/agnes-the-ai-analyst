@@ -1,0 +1,360 @@
+import { Button } from '@keboola/design'
+import type { ReactNode } from 'react'
+import {
+  KpiTiles,
+  Note,
+  StateView,
+  TimeRange,
+  ViewTabs,
+  type DetailHeader,
+  type DetailSection,
+  type TimeRangeOption,
+} from '../../patterns'
+import {
+  CORPORA,
+  WINDOWS,
+  type Corpus,
+  type FacetFlag,
+  type FacetRow,
+  type SessionAnalysisApi,
+  type Status,
+  type Summary,
+  type Topic,
+  type Window,
+} from './api'
+import { AuditTiles, CheckTabs, FlaggedTable, useAudit } from './audit'
+import {
+  ConversationsBody,
+  conversationsMeta,
+  FilterControl,
+  type ConversationFilters,
+  type useConversations,
+} from './conversations'
+import { fmtAgo, fmtN, plural } from './format'
+import {
+  CategoriesTable,
+  categoryActions,
+  FailureTable,
+  headlineTiles,
+  SentimentTable,
+  SourceTable,
+  toolErrorFooter,
+  ToolsTable,
+  TrendTiles,
+  type CategoryOrdering,
+} from './overview'
+import { hrefFor, type Resolved, type SaSearch, type View } from './search'
+import { RefitButton, TopicsBody, type useTopics } from './topics'
+
+const SUBTITLE =
+  'What conversations are about, whether they succeeded, and why they didn’t — aggregated across chat and analyst sessions. The tiles reflect the selected window; trends cover the same window, per day.'
+
+const WINDOW_OPTIONS: TimeRangeOption<Window>[] = WINDOWS.map((days) => ({
+  value: days,
+  label: `${days}d`,
+  title: `Last ${days} days`,
+}))
+
+const CORPUS_LABELS: Record<Corpus, string> = { all: 'All', chat: 'Chat', analyst: 'Analyst' }
+
+const CORPUS_OPTIONS: TimeRangeOption<Corpus>[] = CORPORA.map((corpus) => ({
+  value: corpus,
+  label: CORPUS_LABELS[corpus],
+  title: corpus === 'all' ? 'Both corpora' : `${CORPUS_LABELS[corpus]} conversations only`,
+}))
+
+const VIEW_LABELS: Record<View, string> = {
+  overview: 'Overview',
+  conversations: 'Conversations',
+  audit: 'Audit',
+}
+
+export interface PageContext {
+  client: SessionAnalysisApi
+  search: SaSearch
+  resolved: Resolved
+  setSearch: (patch: SaSearch) => void
+  status: Status | undefined
+  running: boolean
+  onRun: () => void
+  onPrompt: () => void
+  filters: ConversationFilters
+  conversations: ReturnType<typeof useConversations>
+  audit: ReturnType<typeof useAudit>
+  topics: ReturnType<typeof useTopics>
+  openKey: string | null
+  onOpen: (row: FacetRow) => void
+  openTopic: number | null
+  onOpenTopic: (topic: Topic) => void
+  categoryTerm: string
+  setCategoryTerm: (term: string) => void
+  ordering: CategoryOrdering
+  setOrdering: (ordering: CategoryOrdering) => void
+}
+
+function scheduleHint(status: Status): string {
+  return status.enabled
+    ? 'Schedule changes apply within about a minute; "Run now" works immediately.'
+    : 'Turn it on in Configure; the schedule starts within about a minute.'
+}
+
+export function sessionAnalysisHeader(ctx: PageContext): DetailHeader {
+  const { status } = ctx
+  return {
+    eyebrow: 'Activity center',
+    title: 'Session analysis',
+    subtitle: SUBTITLE,
+    status: status
+      ? {
+          label: status.enabled ? 'On' : 'Off',
+          color: status.enabled ? 'green-inverse' : 'gray-inverse',
+          hint: scheduleHint(status),
+        }
+      : undefined,
+    facts: status
+      ? [
+          {
+            label: 'Runs every',
+            value:
+              status.interval_label ||
+              (status.interval_minutes ? `${status.interval_minutes} min` : '—'),
+          },
+          { label: 'Corpora', value: status.corpora.join(' + ') || '—' },
+          { label: 'Model', value: status.model || '—' },
+          {
+            label: 'Per run',
+            value: status.max_conversations_per_run
+              ? `${status.max_conversations_per_run} max`
+              : '—',
+          },
+          { label: 'Last analyst run', value: fmtAgo(status.last_analyst_run) },
+        ]
+      : undefined,
+    secondaryAction: (
+      <Button variant="secondary" onClick={ctx.onPrompt}>
+        Prompt & vocabularies
+      </Button>
+    ),
+    primaryAction: (
+      <Button
+        variant="primary"
+        disabled={!status?.enabled || ctx.running}
+        title={status && !status.enabled ? 'Session analysis is off' : undefined}
+        onClick={ctx.onRun}
+      >
+        {ctx.running ? 'Running…' : 'Run now'}
+      </Button>
+    ),
+    menu: [{ label: 'Configure', href: '/admin/server-config#session_analysis' }],
+  }
+}
+
+export function sessionAnalysisNotes(summary: Summary): ReactNode {
+  if (summary.enabled) return null
+  return (
+    <Note
+      tone="neutral"
+      heading="Session analysis is off"
+      action={{ label: 'Configure', href: '/admin/server-config#session_analysis' }}
+    >
+      Turn on session_analysis.enabled in Configure to start extracting facets; the schedule starts
+      within about a minute. Any rows already stored are still shown below.
+    </Note>
+  )
+}
+
+function windowSection(summary: Summary, ctx: PageContext): DetailSection {
+  const { resolved, search, setSearch } = ctx
+  return {
+    id: 'window',
+    title: 'This window',
+    frame: false,
+    meta: `Last ${resolved.days} days · ${CORPUS_LABELS[resolved.corpus].toLowerCase()} conversations`,
+    actions: (
+      <>
+        <TimeRange
+          value={String(resolved.days) as Window}
+          options={WINDOW_OPTIONS}
+          onChange={(days) =>
+            setSearch({
+              days: days === '30' ? undefined : days,
+              thread: undefined,
+              source: undefined,
+            })
+          }
+        />
+        <TimeRange
+          label="Corpus"
+          value={resolved.corpus}
+          options={CORPUS_OPTIONS}
+          onChange={(corpus) =>
+            setSearch({
+              corpus: corpus === 'all' ? undefined : corpus,
+              thread: undefined,
+              source: undefined,
+            })
+          }
+        />
+      </>
+    ),
+    body: (
+      <>
+        <KpiTiles label="Session analysis metrics" tiles={headlineTiles(summary)} columns={3} />
+        <ViewTabs
+          views={(['overview', 'conversations', 'audit'] as View[]).map((view) => ({
+            id: view,
+            label: VIEW_LABELS[view],
+            href: hrefFor({ ...search, view: view === 'overview' ? undefined : view }),
+          }))}
+          activeId={resolved.view}
+          onSelect={(id) =>
+            setSearch({ view: id === 'overview' ? undefined : (id as Exclude<View, 'overview'>) })
+          }
+        />
+      </>
+    ),
+  }
+}
+
+function overviewSections(summary: Summary, ctx: PageContext): DetailSection[] {
+  const { resolved, client } = ctx
+  return [
+    {
+      id: 'trends',
+      title: 'Daily trends',
+      frame: false,
+      meta: `Last ${resolved.days} days · per day`,
+      body: <TrendTiles summary={summary} />,
+    },
+    {
+      id: 'categories',
+      title: 'Task categories',
+      meta: 'What the work is, what it costs, where it breaks — select a row to read its conversations.',
+      actions: categoryActions({
+        rows: summary.by_category,
+        term: ctx.categoryTerm,
+        setTerm: ctx.setCategoryTerm,
+        ordering: ctx.ordering,
+        setOrdering: ctx.setOrdering,
+      }),
+      body: (
+        <CategoriesTable
+          rows={summary.by_category}
+          term={ctx.categoryTerm}
+          ordering={ctx.ordering}
+          onOpen={(category) =>
+            ctx.setSearch({
+              view: 'conversations',
+              category,
+              outcome: undefined,
+              sentiment: undefined,
+              failure: undefined,
+              quality: undefined,
+              thread: undefined,
+              source: undefined,
+            })
+          }
+        />
+      ),
+      footer: toolErrorFooter(summary.by_category),
+    },
+    {
+      id: 'failures',
+      title: 'Why conversations failed',
+      body: <FailureTable rows={summary.by_failure_type} />,
+    },
+    { id: 'sentiment', title: 'Sentiment', body: <SentimentTable rows={summary.by_sentiment} /> },
+    { id: 'corpus', title: 'By corpus', body: <SourceTable rows={summary.by_source} /> },
+    {
+      id: 'tools',
+      title: 'Most-used tools',
+      body: <ToolsTable client={client} days={resolved.days} corpus={resolved.corpus} />,
+    },
+    {
+      id: 'topics',
+      title: 'Topics',
+      meta: 'Clusters over conversation embeddings — select a topic to read its conversations.',
+      actions: <RefitButton client={client} topics={ctx.topics.data} />,
+      body: <TopicsBody query={ctx.topics} openTopic={ctx.openTopic} onOpen={ctx.onOpenTopic} />,
+    },
+  ]
+}
+
+function conversationSections(ctx: PageContext): DetailSection[] {
+  const { search, conversations, filters } = ctx
+  return [
+    {
+      id: 'conversations',
+      title: 'Conversations',
+      meta: conversationsMeta(search, conversations.query.data?.total),
+      actions: <FilterControl filters={filters} rows={conversations.query.data?.rows ?? []} />,
+      body: (
+        <ConversationsBody
+          search={search}
+          setSearch={ctx.setSearch}
+          filters={filters}
+          conversations={conversations}
+          openKey={ctx.openKey}
+          onOpen={ctx.onOpen}
+        />
+      ),
+    },
+  ]
+}
+
+function auditSections(ctx: PageContext): DetailSection[] {
+  const { audit, resolved, search, client } = ctx
+  return [
+    {
+      id: 'quality',
+      title: 'Extraction quality',
+      frame: false,
+      meta: audit.data
+        ? `${plural(audit.data.total, 'conversation', 'conversations')} in the last ${audit.data.days} days — can these numbers be trusted?`
+        : undefined,
+      body: audit.isPending ? (
+        <StateView state="loading" message="Loading the audit…" />
+      ) : audit.isError ? (
+        <StateView state="failed" message="Failed to load the audit." />
+      ) : (
+        <AuditTiles audit={audit.data} />
+      ),
+    },
+    {
+      id: 'flagged',
+      title: 'Flagged conversations',
+      meta: audit.data
+        ? `${fmtN(audit.data.flagged)} flagged — pick a check to see only its rows.`
+        : undefined,
+      body: (
+        <>
+          {audit.data && (
+            <CheckTabs
+              audit={audit.data}
+              search={search}
+              onSelect={(check: FacetFlag | undefined) => ctx.setSearch({ check })}
+            />
+          )}
+          <FlaggedTable
+            client={client}
+            days={resolved.days}
+            corpus={resolved.corpus}
+            check={search.check}
+            openKey={ctx.openKey}
+            onOpen={ctx.onOpen}
+          />
+        </>
+      ),
+    },
+  ]
+}
+
+export function sessionAnalysisSections(summary: Summary, ctx: PageContext): DetailSection[] {
+  const rest =
+    ctx.resolved.view === 'conversations'
+      ? conversationSections(ctx)
+      : ctx.resolved.view === 'audit'
+        ? auditSections(ctx)
+        : overviewSections(summary, ctx)
+  return [windowSection(summary, ctx), ...rest]
+}

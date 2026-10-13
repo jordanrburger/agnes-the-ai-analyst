@@ -1,0 +1,392 @@
+import { Badge, Button } from '@keboola/design'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  FacetChips,
+  FacetFilter,
+  IndexBody,
+  Note,
+  TitleCell,
+  useFacetMenu,
+  type Column,
+  type Facet,
+  type FacetMenu,
+  type FacetSelection,
+} from '../../patterns'
+import {
+  PAGE_SIZE,
+  UNCLASSIFIED,
+  type FacetRow,
+  type SessionAnalysisApi,
+  type Summary,
+} from './api'
+import { fmtN, humanize } from './format'
+import {
+  conversationQuery,
+  filterKey,
+  hrefFor,
+  type FilterKey,
+  type Outcome,
+  type Quality,
+  type SaSearch,
+} from './search'
+
+export const QUALITY_LABELS: Record<Quality, string> = {
+  any: 'Flagged by audit',
+  low_confidence: 'Low confidence',
+  contradiction: 'Self-contradicting',
+  uncategorised: 'Not placed',
+  unlabelled: 'Missing label or summary',
+}
+
+const OUTCOME_LABELS: Record<Outcome, string> = { succeeded: 'Succeeded', failed: 'Failed' }
+
+function categoryLabel(raw: string): string {
+  return raw === UNCLASSIFIED ? 'unclassified' : raw
+}
+
+function reverse<K extends string>(labels: Record<K, string>, label: string): K | undefined {
+  return (Object.keys(labels) as K[]).find((key) => labels[key] === label)
+}
+
+function present(values: (string | null | undefined)[]): string[] {
+  return values.filter((value): value is string => Boolean(value))
+}
+
+export interface ConversationFilters {
+  facets: Facet<FacetRow>[]
+  selection: FacetSelection
+  onChange: (next: FacetSelection) => void
+  menu: FacetMenu
+}
+
+export function useConversationFilters(
+  search: SaSearch,
+  summary: Summary | undefined,
+  setSearch: (patch: SaSearch) => void,
+): ConversationFilters {
+  const menu = useFacetMenu()
+  const facets: Facet<FacetRow>[] = [
+    {
+      key: 'category',
+      label: 'Category',
+      single: true,
+      values: (row) => [row.task_category || 'unclassified'],
+      options: (summary?.by_category ?? []).map((row) => row.task_category || 'unclassified'),
+    },
+    {
+      key: 'outcome',
+      label: 'Outcome',
+      single: true,
+      values: (row) => [row.task_succeeded ? OUTCOME_LABELS.succeeded : OUTCOME_LABELS.failed],
+      options: Object.values(OUTCOME_LABELS),
+    },
+    {
+      key: 'sentiment',
+      label: 'Sentiment',
+      single: true,
+      values: (row) => present([row.user_sentiment]),
+      options: present((summary?.by_sentiment ?? []).map((row) => row.user_sentiment)),
+    },
+    {
+      key: 'failure',
+      label: 'Failure type',
+      single: true,
+      values: (row) => present([row.failure_type]),
+      options: present((summary?.by_failure_type ?? []).map((row) => row.failure_type)),
+    },
+    {
+      key: 'quality',
+      label: 'Quality',
+      single: true,
+      values: (row) =>
+        row.flags?.length
+          ? [QUALITY_LABELS.any, ...row.flags.map((flag) => QUALITY_LABELS[flag])]
+          : [],
+      options: Object.values(QUALITY_LABELS),
+    },
+  ]
+  const labels: Record<FilterKey, (value: string) => string> = {
+    category: categoryLabel,
+    outcome: (value) => OUTCOME_LABELS[value as Outcome],
+    sentiment: (value) => value,
+    failure: (value) => value,
+    quality: (value) => QUALITY_LABELS[value as Quality],
+  }
+  const selection: Record<string, string[]> = {}
+  for (const key of Object.keys(labels) as FilterKey[]) {
+    const value = search[key]
+    if (value) selection[key] = [labels[key](value)]
+  }
+  const onChange = (next: FacetSelection) => {
+    const pick = (key: FilterKey) => {
+      const values = next[key] ?? []
+      const current = selection[key]?.[0]
+      return values.find((value) => value !== current) ?? values[0]
+    }
+    const category = pick('category')
+    const outcome = pick('outcome')
+    const quality = pick('quality')
+    setSearch({
+      category: category === 'unclassified' ? UNCLASSIFIED : category,
+      outcome: outcome ? reverse(OUTCOME_LABELS, outcome) : undefined,
+      sentiment: pick('sentiment'),
+      failure: pick('failure'),
+      quality: quality ? reverse(QUALITY_LABELS, quality) : undefined,
+      thread: undefined,
+      source: undefined,
+    })
+  }
+  return { facets, selection, onChange, menu }
+}
+
+export function FilterControl({
+  filters,
+  rows,
+}: {
+  filters: ConversationFilters
+  rows: FacetRow[]
+}) {
+  return (
+    <FacetFilter
+      label="Filter conversations"
+      facets={filters.facets}
+      rows={rows}
+      selection={filters.selection}
+      onChange={filters.onChange}
+      menu={filters.menu}
+      counts={false}
+    />
+  )
+}
+
+function Chip({ children, tone }: { children: ReactNode; tone?: 'ok' | 'bad' | 'warn' }) {
+  const color =
+    tone === 'ok'
+      ? 'green-inverse'
+      : tone === 'bad'
+        ? 'red'
+        : tone === 'warn'
+          ? 'orange-inverse'
+          : 'gray-inverse'
+  return (
+    <Badge variant="pill" color={color}>
+      {children}
+    </Badge>
+  )
+}
+
+export function OutcomeChip({ succeeded }: { succeeded: boolean | null | undefined }) {
+  if (succeeded == null) return <>—</>
+  return succeeded ? <Chip tone="ok">success</Chip> : <Chip tone="bad">fail</Chip>
+}
+
+function signalChips(row: FacetRow): ReactNode[] {
+  const chips: ReactNode[] = [<OutcomeChip key="outcome" succeeded={row.task_succeeded} />]
+  if (row.is_technical_failure)
+    chips.push(
+      <Chip key="technical" tone="bad">
+        technical
+      </Chip>,
+    )
+  chips.push(<Chip key="completed">{row.conversation_completed ? 'completed' : 'partial'}</Chip>)
+  if (row.user_sentiment) {
+    const bad = row.user_sentiment === 'frustrated' || row.user_sentiment === 'negative'
+    chips.push(
+      <Chip key="sentiment" tone={bad ? 'warn' : undefined}>
+        {row.user_sentiment}
+      </Chip>,
+    )
+  }
+  if (row.estimated_satisfaction != null)
+    chips.push(<Chip key="sat">{`sat ${row.estimated_satisfaction}/5`}</Chip>)
+  if (row.tool_error_count)
+    chips.push(
+      <Chip key="errors" tone="warn">
+        {`${row.tool_error_count} tool err`}
+      </Chip>,
+    )
+  if (row.contains_code) chips.push(<Chip key="code">code</Chip>)
+  if (row.success_signal_source)
+    chips.push(<Chip key="signal">{humanize(row.success_signal_source)}</Chip>)
+  return chips
+}
+
+export function rowKey(row: { source: string; thread_id: string }): string {
+  return `${row.source}/${row.thread_id}`
+}
+
+function conversationColumns(search: SaSearch): Column<FacetRow>[] {
+  return [
+    {
+      id: 'conversation',
+      header: 'Conversation',
+      cell: (row) => (
+        <TitleCell
+          href={hrefFor({
+            ...search,
+            view: 'conversations',
+            thread: row.thread_id,
+            source: row.source as 'chat' | 'analyst',
+          })}
+          title={row.task_label || '(no label)'}
+          description={row.task_summary || 'No summary produced.'}
+        />
+      ),
+    },
+    {
+      id: 'signals',
+      header: 'Signals',
+      cell: (row) => <span className="tw:flex tw:flex-wrap tw:gap-1">{signalChips(row)}</span>,
+    },
+    { id: 'category', header: 'Category', cell: (row) => humanize(row.task_category) },
+    { id: 'turns', header: 'Turns', cell: (row) => fmtN(row.turn_count) },
+    { id: 'source', header: 'Corpus', cell: (row) => row.source },
+  ]
+}
+
+export function Pager({
+  offset,
+  shown,
+  total,
+  limit,
+  busy,
+  noun,
+  onChange,
+}: {
+  offset: number
+  shown: number
+  total: number
+  limit: number
+  busy: boolean
+  noun: string
+  onChange: (offset: number) => void
+}) {
+  if (total <= limit) return null
+  const to = Math.min(offset + shown, total)
+  return (
+    <span className="tw:flex tw:items-center tw:justify-end tw:gap-2">
+      <span>{`${fmtN(offset + 1)}–${fmtN(to)} of ${fmtN(total)} ${noun}`}</span>
+      <Button
+        variant="secondary"
+        disabled={busy || offset <= 0}
+        onClick={() => onChange(Math.max(0, offset - limit))}
+      >
+        Previous
+      </Button>
+      <Button
+        variant="secondary"
+        disabled={busy || to >= total}
+        onClick={() => onChange(offset + limit)}
+      >
+        Next
+      </Button>
+    </span>
+  )
+}
+
+export function useConversations(client: SessionAnalysisApi, search: SaSearch) {
+  const key = filterKey(search)
+  const [page, setPage] = useState({ key, offset: 0 })
+  const offset = page.key === key ? page.offset : 0
+  const query = useQuery({
+    queryKey: ['admin-session-analysis', 'facets', key, offset],
+    queryFn: () => client.facets(conversationQuery(search, offset, PAGE_SIZE)),
+    placeholderData: keepPreviousData,
+  })
+  return { query, offset, setOffset: (next: number) => setPage({ key, offset: next }) }
+}
+
+export function conversationsMeta(search: SaSearch, total: number | undefined): string | undefined {
+  if (search.thread) return undefined
+  if (total === undefined) return undefined
+  return total ? `${fmtN(total)} conversation(s) match` : undefined
+}
+
+export function ConversationsBody({
+  search,
+  setSearch,
+  filters,
+  conversations,
+  openKey,
+  onOpen,
+}: {
+  search: SaSearch
+  setSearch: (patch: SaSearch) => void
+  filters: ConversationFilters
+  conversations: ReturnType<typeof useConversations>
+  openKey: string | null
+  onOpen: (row: FacetRow) => void
+}) {
+  const { query, offset, setOffset } = conversations
+  const rows = query.data?.rows
+  const opened = useRef<string | null>(null)
+  useEffect(() => {
+    const first = rows?.[0]
+    if (!search.thread || !first) return
+    const key = `${search.source ?? ''}/${search.thread}`
+    if (opened.current === key) return
+    opened.current = key
+    onOpen(first)
+  }, [rows, search.thread, search.source, onOpen])
+  const narrowed = Object.keys(filters.selection).length > 0
+  return (
+    <>
+      {search.thread && (
+        <Note
+          tone="neutral"
+          action={{
+            label: 'Show the whole window',
+            onClick: () => setSearch({ thread: undefined, source: undefined }),
+          }}
+        >
+          One conversation, opened from a link.
+        </Note>
+      )}
+      <FacetChips
+        facets={filters.facets}
+        selection={filters.selection}
+        onChange={filters.onChange}
+        onEdit={(key) => filters.menu.openAt(key)}
+      />
+      <IndexBody<FacetRow>
+        columns={conversationColumns(search)}
+        rows={rows}
+        rowKey={rowKey}
+        selectedKey={openKey}
+        state={
+          query.isPending
+            ? 'loading'
+            : query.isError
+              ? 'failed'
+              : rows!.length > 0
+                ? 'ready'
+                : narrowed
+                  ? 'nothing_found'
+                  : 'empty'
+        }
+        tableClassName="ds-table"
+        onRowActivate={onOpen}
+        messages={{
+          loading: 'Loading conversations…',
+          empty: 'No conversations analyzed in this window.',
+          nothingFound: 'No conversations match these filters.',
+          failed: 'Failed to load conversations.',
+        }}
+        footer={
+          query.data && !search.thread ? (
+            <Pager
+              offset={offset}
+              shown={query.data.rows.length}
+              total={query.data.total}
+              limit={PAGE_SIZE}
+              busy={query.isPlaceholderData}
+              noun="conversations"
+              onChange={setOffset}
+            />
+          ) : null
+        }
+      />
+    </>
+  )
+}
