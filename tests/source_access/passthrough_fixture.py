@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import pyarrow as pa
 import pytest
 
-from tests.helpers.bigquery_mode import set_bigquery_connection_mode
 from tests.helpers.analytics_catalog import GateCatalog
+from tests.helpers.bigquery_mode import set_bigquery_connection_mode
 
 DEFAULT_CAP = 5_368_709_120
 
@@ -135,7 +135,9 @@ def passthrough(seeded_app, monkeypatch):
     monkeypatch.setattr("app.api.query.run_bq_query_to_arrow", _no_service_jobs, raising=False)
 
     analytics = _RecordingAnalytics()
-    monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(analytics), raising=False)
+    monkeypatch.setattr(
+        "app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(analytics), raising=False
+    )
     runner = _UserRunner()
     monkeypatch.setattr(sa_bq, "run_user_query_to_arrow", runner)
     _register("bq.fin.ue", name="ue", source_table="ue")
@@ -154,3 +156,9 @@ def passthrough(seeded_app, monkeypatch):
 def _no_bigquery_on_analytics(analytics: _RecordingAnalytics) -> None:
     assert not any("bigquery_query(" in s for s in analytics.sqls), analytics.sqls
     assert analytics.fetched == [], analytics.fetched
+
+
+def allow_service_jobs(monkeypatch) -> None:
+    from connectors.bigquery.access import run_bq_query_to_arrow
+
+    monkeypatch.setattr("app.api.query.run_bq_query_to_arrow", run_bq_query_to_arrow, raising=False)

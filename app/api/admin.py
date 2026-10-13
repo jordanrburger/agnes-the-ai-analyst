@@ -4298,6 +4298,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "is delivered."
             ),
         },
+        "model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Model for the memory signal pass, the improvement agent and memory-check drafting. "
+                "Blank: claude-haiku-5-5 when the AI provider is Anthropic or Vertex, falling back to the "
+                "session analysis model for the run when the provider reports Haiku 5.5 unavailable; with an "
+                "OpenAI-compatible provider, the session analysis model. A model set here is used as is, "
+                "with no fallback. Read on every run, no restart."
+            ),
+        },
         "approval_policy": {
             "kind": "select",
             "options": ["review", "auto"],

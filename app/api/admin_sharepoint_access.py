@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from app.api.admin_sharepoint import _require_sharepoint_enabled, _sharepoint_connection_or_404
 from app.auth.access import require_admin
@@ -113,7 +114,7 @@ def _fresh(ts: datetime | None, max_age: timedelta) -> bool:
 
 
 @router.get("/connections/{connection_id}/access", response_model=ConnectionAccessStatus)
-async def connection_access_status(connection_id: str, _user: dict = Depends(require_admin)) -> dict[str, Any]:
+def connection_access_status(connection_id: str, _user: dict = Depends(require_admin)) -> dict[str, Any]:
     """Document-permission status of one SharePoint connection: per drive the permission walk, ACL Sets
     by status, file bindings, ignored permission entries, redeemed organization links, site groups,
     membership snapshots, and readiness for the `document` read model."""
@@ -168,24 +169,14 @@ async def connection_access_status(connection_id: str, _user: dict = Depends(req
 async def start_permission_walk(connection_id: str, user: dict = Depends(require_admin)) -> dict[str, Any]:
     """Start a permission walk of every drive the connection's scopes cover (one `sp-acl-walk` job per
     drive). Walks run one at a time; a drive already queued or walking is reported as deduped."""
-    from app.worker.kinds_sharepoint_access import WALK_KIND, walk_idempotency_key
     from connectors.sharepoint.access.walk import access_http, drives_for_connection
-    from connectors.sharepoint.settings import resolve_sharepoint_settings
-    from src.repositories import jobs_repo
 
-    row = _sharepoint_connection_or_404(connection_id)
-    settings = resolve_sharepoint_settings(row)
+    row, settings = await run_in_threadpool(_connection_and_settings, connection_id)
     async with access_http(settings) as http:
         drives, empty_sites = await drives_for_connection(http, row.get("config") or {})
-    jobs = []
-    for drive_id in drives:
-        job = jobs_repo().enqueue(
-            WALK_KIND,
-            {"connection_id": connection_id, "drive_id": drive_id},
-            idempotency_key=walk_idempotency_key(connection_id, drive_id),
-        )
-        jobs.append({"drive_id": drive_id, "job_id": job["id"], "deduped": bool(job.get("deduped"))})
-    log_safe(
+    jobs = await run_in_threadpool(_enqueue_walks, connection_id, drives)
+    await run_in_threadpool(
+        log_safe,
         user_id=user["id"],
         action="sharepoint.access_walk_requested",
         resource=f"connection:{connection_id}",
@@ -197,7 +188,7 @@ async def start_permission_walk(connection_id: str, user: dict = Depends(require
 @router.post(
     "/connections/{connection_id}/access/membership-refresh", status_code=202, response_model=MembershipRefreshStarted
 )
-async def refresh_memberships_now(connection_id: str, user: dict = Depends(require_admin)) -> dict[str, Any]:
+def refresh_memberships_now(connection_id: str, user: dict = Depends(require_admin)) -> dict[str, Any]:
     """Refresh the connection's site-group snapshots and every due user's membership snapshot now,
     once, without waiting for the next run of the refresh chain."""
     from app.worker.kinds_sharepoint_access import enqueue_membership_refresh
@@ -230,16 +221,13 @@ async def check_consent(connection_id: str, _user: dict = Depends(require_admin)
     Nothing is stored."""
     from connectors.sharepoint.access.walk import access_http, drive_site, drives_for_connection
     from connectors.sharepoint.graph_client import GRAPH_BASE, SharePointGraphError
-    from connectors.sharepoint.settings import resolve_sharepoint_settings
     from connectors.sharepoint.sp_rest import SpRest
-    from src.repositories import sharepoint_acl_repo
 
-    row = _sharepoint_connection_or_404(connection_id)
-
-    settings = resolve_sharepoint_settings(row)
+    row, settings = await run_in_threadpool(_connection_and_settings, connection_id)
+    known = await run_in_threadpool(_known_drives, connection_id)
+    user_oid = await run_in_threadpool(_a_linked_object_id, settings.tenant_id)
     checks: list[dict[str, Any]] = []
     async with access_http(settings) as http:
-        known = [d["drive_id"] for d in sharepoint_acl_repo().drive_status(connection_id)]
         drives = known or (await drives_for_connection(http, row.get("config") or {}))[0]
         if not drives:
             raise HTTPException(status_code=409, detail={"error": "no_drive_found"})
@@ -250,7 +238,6 @@ async def check_consent(connection_id: str, _user: dict = Depends(require_admin)
         checks.append(
             await _probe("graph_permissions_read", http.get_json(f"{GRAPH_BASE}/drives/{drive}/root/permissions"))
         )
-        user_oid = _a_linked_object_id(settings.tenant_id)
         if user_oid:
             checks.append(
                 await _probe(
@@ -273,3 +260,31 @@ def _a_linked_object_id(tenant_id: str) -> str | None:
     from src.repositories import sharepoint_memberships_repo
 
     return sharepoint_memberships_repo().a_linked_object_id(tenant_id, provider_type=entra_provider_type())
+
+
+def _connection_and_settings(connection_id: str) -> tuple[dict[str, Any], Any]:
+    from connectors.sharepoint.settings import resolve_sharepoint_settings
+
+    row = _sharepoint_connection_or_404(connection_id)
+    return row, resolve_sharepoint_settings(row)
+
+
+def _enqueue_walks(connection_id: str, drives: list[str]) -> list[dict[str, Any]]:
+    from app.worker.kinds_sharepoint_access import WALK_KIND, walk_idempotency_key
+    from src.repositories import jobs_repo
+
+    jobs = []
+    for drive_id in drives:
+        job = jobs_repo().enqueue(
+            WALK_KIND,
+            {"connection_id": connection_id, "drive_id": drive_id},
+            idempotency_key=walk_idempotency_key(connection_id, drive_id),
+        )
+        jobs.append({"drive_id": drive_id, "job_id": job["id"], "deduped": bool(job.get("deduped"))})
+    return jobs
+
+
+def _known_drives(connection_id: str) -> list[str]:
+    from src.repositories import sharepoint_acl_repo
+
+    return [d["drive_id"] for d in sharepoint_acl_repo().drive_status(connection_id)]

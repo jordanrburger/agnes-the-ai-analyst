@@ -379,6 +379,11 @@ transcription, scan OCR, auto-titles and the store's security review fail.
 A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
+Corporate memory uses Claude Haiku 5.5 (`claude-haiku-5-5`) on such an
+instance unless **Corporate memory → Memory model** names another model, so
+enable Haiku 5.5 in the project's Vertex Model Garden. Until it is enabled,
+memory runs on the session analysis model and the server log says so.
+
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
 but a paused sandbox still holds its memory. After **chat →
@@ -628,7 +633,8 @@ and `/api/admin/telemetry/identities`.
   and AI cost.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
-  {{ brand }}.
+  {{ brand }}. The User, Model and Tag filters have a search box: type
+  part of a name to narrow the list.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
 - [Improvement](/admin/improvement): what {{ brand }} learned from
   conversations and proposes to change. Its Review tab lists each proposal

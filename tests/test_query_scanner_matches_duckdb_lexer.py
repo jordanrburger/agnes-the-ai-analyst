@@ -93,7 +93,7 @@ def ungranted_bq_table(seeded_app, monkeypatch, tmp_path):
         sys_conn.close()
     path = _bq_file(tmp_path)
 
-    def _reader():
+    def _reader(*_a, **_k):
         conn = duckdb.connect(":memory:")
         snapshot_local_views(conn)
         conn.execute(f"ATTACH '{path}' AS bq (READ_ONLY)")

@@ -15,7 +15,7 @@ today, and `document` mode keeps slice 1's blanket hide until slice 3.
 `read`, Graph `User.Read.All`. Nothing in this slice needs more; a call that answers `401`/`403` is shown on the
 consent check, never retried as an error loop.
 
-**Alembic revision:** `0280_sharepoint_permission_store`, `down_revision = "0279_sharepoint_read_foundation"`
+**Alembic revision:** `0286_sharepoint_permission_store`, `down_revision = "0280_memory_audience_group_ids"`
 (assigned by sp-acl-impl-lead). Before un-drafting: `git ls-tree origin/main migrations/versions/` and open PRs;
 renumber if `0280` is taken. Append the id to `migrations/shipped_revision_ids.txt`.
 
@@ -37,7 +37,7 @@ renumber if `0280` is taken. Append the id to `migrations/shipped_revision_ids.t
    non-Graph hosts. The crawler never passes `client_secret=` (an existing bug, out of scope).
 4. **No cross-process limiter exists.** `app/coordination/` offers `incr(key, amount, ttl_s)` (fixed window encoded
    in the key), `kv_get/kv_set`, leases and pub/sub; backends are in-memory (per process, the default) and Redis.
-5. **Jobs.** `register_kind(JobKind(...))` in `app/worker/kinds.py` (the walk on the light lane, time-sliced after slice 5's e2e showed a 45-min single-run walk starving the light lane: 50 s slices staged in `sp_walk_items`/`sp_walk_reads` with a fenced checkpoint in `sp_drives.walk_checkpoint`, revision `0281_sharepoint_walk_staging`; the membership refresh stays on the light lane as a 15-min chain that enqueues `sp-membership-part` jobs, one per site and one for due users, each time-boxed to 45 s with a cursor continuation, so a revocation through a site group is never queued behind a crawl;
+5. **Jobs.** `register_kind(JobKind(...))` in `app/worker/kinds.py` (the walk on the light lane, time-sliced after slice 5's e2e showed a 45-min single-run walk starving the light lane: 50 s slices staged in `sp_walk_items`/`sp_walk_reads` with a fenced checkpoint in `sp_drives.walk_checkpoint`, revision `0287_sharepoint_walk_staging`; the membership refresh stays on the light lane as a 15-min chain that enqueues `sp-membership-part` jobs, one per site and one for due users, each time-boxed to 45 s with a cursor continuation, so a revocation through a site group is never queued behind a crawl;
    heartbeat extends the lease every lease/3, `runtime.py:616`); handlers are sync; `Deferred` re-queues; enqueue
    dedups on `idempotency_key`. Scheduler rows in `services/scheduler/__main__.py` (gate function + `_ENQUEUE_BODIES`
    + row append, see `sharepoint-origin-classify` `:649`, `:983`, `:1578`). Each kind needs a `JOB_POSTURE` entry
@@ -119,7 +119,7 @@ Order: 1 → 2, 3, 4 in parallel → 5, 6 in parallel → 7, 8 in parallel → 9
 
 ### Task 1. Schema, models, repositories
 
-- **Migration** `migrations/versions/0280_sharepoint_permission_store.py`: the tables above, `CHECK` constraints for
+- **Migration** `migrations/versions/0286_sharepoint_permission_store.py`: the tables above, `CHECK` constraints for
   every enum, `downgrade` drops in reverse. No backfill; the only FKs to existing tables (`corpus_files`, `users`)
   are declared on the new tables, so no existing table is rewritten or locked for long.
 - **Models** in `src/models/sharepoint_access.py` (one class per table, `__table_args__` mirroring the migration),

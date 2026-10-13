@@ -2746,6 +2746,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/dashboard/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Dashboard Overview
+         * @description The setup chain and the "Needs you" approval queues of `/admin`.
+         *
+         *     Both are cheap repo counts, resolved on every call. ``setup`` is null only
+         *     when the whole chain failed to build; a step whose area could not be read
+         *     comes back with ``failed: true``.
+         */
+        get: operations["dashboard_overview_api_admin_dashboard_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/dashboard/signals": {
         parameters: {
             query?: never;
@@ -20400,6 +20424,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Profile
+         * @description The calling user's own profile: account, group memberships, admin mode,
+         *     notification links, voice language and session diagnostics.
+         *
+         *     Self-scoped read backing the `/me/profile` page. The session diagnostics
+         *     (decoded claims, token fingerprint) describe the browser session cookie,
+         *     so a PAT caller gets `null` for both.
+         */
+        get: operations["get_profile_api_me_profile_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/setup-code": {
         parameters: {
             query?: never;
@@ -36880,6 +36929,41 @@ export interface components {
             /** Signed Pending Usd */
             signed_pending_usd: string;
         };
+        /** DashboardOverviewResponse */
+        DashboardOverviewResponse: {
+            /** Needs You */
+            needs_you: components["schemas"]["DashboardSignal"][];
+            setup?: components["schemas"]["SetupChain"] | null;
+        };
+        /** DashboardSignal */
+        DashboardSignal: {
+            /** Blurb */
+            blurb: string;
+            /** Count */
+            count: number;
+            /** Failed */
+            failed: boolean;
+            /** Href */
+            href?: string | null;
+            /** Key */
+            key: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "action" | "warn" | "error";
+            /** Title */
+            title: string;
+            /** Zone */
+            zone: string;
+        };
+        /** DashboardSignalsResponse */
+        DashboardSignalsResponse: {
+            /** Signals */
+            signals: components["schemas"]["DashboardSignal"][];
+            /** Zone */
+            zone: string;
+        };
         /**
          * DataAppDeployOut
          * @description Body of `POST /api/data-apps/{slug}/deploy`.
@@ -38053,6 +38137,16 @@ export interface components {
              */
             name: string;
         };
+        /** DisplayNameResponse */
+        DisplayNameResponse: {
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "ok";
+        };
         /**
          * DocEntry
          * @description One doc file shipped alongside a Store entity. URL points at the
@@ -38238,6 +38332,16 @@ export interface components {
         ElevationRequest: {
             /** Paused */
             paused: boolean;
+        };
+        /** ElevationResponse */
+        ElevationResponse: {
+            /** Paused */
+            paused: boolean;
+            /**
+             * Status
+             * @constant
+             */
+            status: "ok";
         };
         /** EmbedCodesBody */
         EmbedCodesBody: {
@@ -44978,6 +45082,108 @@ export interface components {
             /** People */
             people?: number | null;
         };
+        /** ProfileAccount */
+        ProfileAccount: {
+            /** Active */
+            active?: boolean | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Email */
+            email: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+        };
+        /** ProfileExternalIdentity */
+        ProfileExternalIdentity: {
+            /** Linked At */
+            linked_at?: string | null;
+            /** Provider Type */
+            provider_type: string;
+            /** Subject */
+            subject: string;
+            /** Tenant Id */
+            tenant_id?: string | null;
+        };
+        /** ProfileGroupSync */
+        ProfileGroupSync: {
+            /**
+             * Google Sync Count
+             * @default 0
+             */
+            google_sync_count: number;
+            /** Last Added At */
+            last_added_at?: string | null;
+        };
+        /** ProfileMembership */
+        ProfileMembership: {
+            /** Added At */
+            added_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Display Name */
+            display_name: string;
+            /** Id */
+            id: string;
+            /**
+             * Is System
+             * @default false
+             */
+            is_system: boolean;
+            /** Name */
+            name: string;
+            /** Origin */
+            origin: string;
+            /** Source */
+            source?: string | null;
+        };
+        /** ProfileResponse */
+        ProfileResponse: {
+            account: components["schemas"]["ProfileAccount"];
+            /** Debug Auth Enabled */
+            debug_auth_enabled: boolean;
+            /** Elevation Paused */
+            elevation_paused: boolean;
+            external_identity?: components["schemas"]["ProfileExternalIdentity"] | null;
+            /** Google Group Prefix */
+            google_group_prefix?: string | null;
+            group_sync: components["schemas"]["ProfileGroupSync"];
+            /** Is Admin */
+            is_admin: boolean;
+            /** Memberships */
+            memberships: components["schemas"]["ProfileMembership"][];
+            /** Preferred Language */
+            preferred_language?: string | null;
+            session_claims?: components["schemas"]["ProfileSessionClaims"] | null;
+            telegram: components["schemas"]["ProfileTelegram"];
+            /** Token Fingerprint */
+            token_fingerprint?: string | null;
+            /** Voice Enabled */
+            voice_enabled: boolean;
+        };
+        /** ProfileSessionClaims */
+        ProfileSessionClaims: {
+            /** Email */
+            email?: string | null;
+            /** Exp */
+            exp?: number | null;
+            /** Iat */
+            iat?: number | null;
+            /** Jti */
+            jti?: string | null;
+            /** Sub */
+            sub?: string | null;
+            /** Typ */
+            typ?: string | null;
+        };
+        /** ProfileTelegram */
+        ProfileTelegram: {
+            /** Bot Username */
+            bot_username?: string | null;
+            /** Linked */
+            linked: boolean;
+        };
         /**
          * ProjectionMapRequest
          * @description Which materialized columns carry a linked app's id / url / name.
@@ -47290,7 +47496,7 @@ export interface components {
             chat_model?: components["schemas"]["ChatModel"] | null;
             restart: components["schemas"]["RestartState"];
             /** Setup */
-            setup: components["schemas"]["SetupStep"][];
+            setup: components["schemas"]["app__api__server_config_overview__SetupStep"][];
             /**
              * Signin Methods
              * @default []
@@ -47766,6 +47972,19 @@ export interface components {
             /** Workspace Dir */
             workspace_dir: string;
         };
+        /** SetupChain */
+        SetupChain: {
+            /** Complete */
+            complete: boolean;
+            /** Done Count */
+            done_count: number;
+            /** Steps */
+            steps: components["schemas"]["app__api__admin_dashboard__SetupStep"][];
+            /** Summary */
+            summary: string;
+            /** Total */
+            total: number;
+        };
         /** SetupCodeResponse */
         SetupCodeResponse: {
             /** Code */
@@ -47775,18 +47994,31 @@ export interface components {
             /** Server Url */
             server_url: string;
         };
-        /** SetupStep */
-        SetupStep: {
-            /** Area */
-            area: string;
-            /** Done */
-            done: boolean;
-            /** Id */
-            id: string;
+        /** SetupStepFact */
+        SetupStepFact: {
             /** Label */
             label: string;
-            /** Target */
-            target: string;
+            /** N */
+            n: number;
+        };
+        /** SetupStepHealth */
+        SetupStepHealth: {
+            /** Href */
+            href?: string | null;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "ok" | "warn";
+            /** Text */
+            text: string;
+        };
+        /** SetupStepLink */
+        SetupStepLink: {
+            /** Href */
+            href: string;
+            /** Label */
+            label: string;
         };
         /** SetupTokenItem */
         SetupTokenItem: {
@@ -49352,6 +49584,33 @@ export interface components {
             remove?: string[];
             /** Tags */
             tags?: string[] | null;
+        };
+        /** TelegramStatusResponse */
+        TelegramStatusResponse: {
+            /** Chat Id */
+            chat_id?: number | string | null;
+            /** Linked */
+            linked: boolean;
+            /** Linked At */
+            linked_at?: string | null;
+        };
+        /** TelegramUnlinkResponse */
+        TelegramUnlinkResponse: {
+            /**
+             * Status
+             * @constant
+             */
+            status: "unlinked";
+        };
+        /** TelegramVerifyResponse */
+        TelegramVerifyResponse: {
+            /** Chat Id */
+            chat_id: number | string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "linked";
         };
         /** TelemetryHeadersBody */
         TelemetryHeadersBody: {
@@ -51793,6 +52052,42 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** SetupStep */
+        app__api__admin_dashboard__SetupStep: {
+            aside?: components["schemas"]["SetupStepLink"] | null;
+            /** Cta */
+            cta: string;
+            /** Current */
+            current: boolean;
+            /** Detail */
+            detail: string;
+            /** Done */
+            done: boolean;
+            /** Done Cta */
+            done_cta: string;
+            /** Done Href */
+            done_href: string;
+            /** Facts */
+            facts: components["schemas"]["SetupStepFact"][];
+            /** Failed */
+            failed: boolean;
+            health?: components["schemas"]["SetupStepHealth"] | null;
+            /** Href */
+            href: string;
+            /** Key */
+            key: string;
+            /** N */
+            n: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "done" | "current" | "later";
+            /** Title */
+            title: string;
+            /** Why */
+            why: string;
+        };
         /** SecretBody */
         app__api__admin_mcp__SecretBody: {
             /** Value */
@@ -51912,6 +52207,19 @@ export interface components {
         app__api__prompts__PreviewResponse: {
             /** Content */
             content: string;
+        };
+        /** SetupStep */
+        app__api__server_config_overview__SetupStep: {
+            /** Area */
+            area: string;
+            /** Done */
+            done: boolean;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Target */
+            target: string;
         };
         /** PreviewResponse */
         app__api__store__PreviewResponse: {
@@ -56624,6 +56932,51 @@ export interface operations {
             };
         };
     };
+    dashboard_overview_api_admin_dashboard_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardOverviewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     dashboard_signals_api_admin_dashboard_signals_get: {
         parameters: {
             query?: never;
@@ -56641,9 +56994,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["DashboardSignalsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -90269,7 +90620,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["DisplayNameResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -90363,7 +90714,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ElevationResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -91253,6 +91604,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreferredLanguage"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_profile_api_me_profile_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -98152,7 +98548,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["TelegramStatusResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -98197,7 +98593,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["TelegramUnlinkResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -98246,7 +98642,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["TelegramVerifyResponse"];
                 };
             };
             /** @description Not authenticated */

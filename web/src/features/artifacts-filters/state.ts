@@ -319,8 +319,3 @@ export function searchHref(search: FiltersSearch): string {
   const qs = params.toString()
   return qs ? `/artifacts?${qs}` : '/artifacts'
 }
-
-export function onlySelectionChanged(before: FiltersSearch, after: FiltersSearch): boolean {
-  const rest = (s: FiltersSearch) => JSON.stringify(nextSearch({ ...s, sel: undefined }))
-  return rest(before) === rest(after)
-}
