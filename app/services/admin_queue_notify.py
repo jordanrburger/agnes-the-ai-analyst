@@ -111,10 +111,9 @@ def _studio_card(row: dict) -> dict:
 
 
 def _issue_card(row: dict) -> dict:
-    kind = (_humanize(row.get("kind")) or "Issue").capitalize()
     return {
         "title": row.get("title") or "Untitled report",
-        "body": _join(f"{kind} #{row['number']}", _person(row.get("reporter"))),
+        "body": _join(row.get("external_key") or f"Report #{row['number']}", _person(row.get("reporter"))),
         "url": f"/admin/issues?report={quote(str(row['id']), safe='')}",
     }
 

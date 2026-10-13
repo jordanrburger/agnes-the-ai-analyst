@@ -246,7 +246,7 @@ def test_a_new_item_gives_every_admin_one_unread_row_that_opens_it(env):
             "issue_reports",
             lambda e: e.issue()[0],
             "Export fails",
-            "Bug #{n} · Analyst",
+            "Report #{n} · Analyst",
             lambda i: None,
         ),
     ],
@@ -400,6 +400,15 @@ def test_a_waiting_item_follows_its_current_state_without_coming_back_as_new(env
         assert row["body"] == "Blocked by AI review · Analyst"
         assert row["read_at"] is not None and row["resolved_at"] is None
         assert env.inbox.unread_count(admin) == 0
+
+
+def test_a_report_mirrored_to_the_tracker_is_named_by_its_tracker_key(env):
+    iss, _ = env.issue()
+    env.run()
+    env.sql("UPDATE issue_reports SET external_key = 'EXT-7' WHERE id = :id", id=iss)
+    env.run()
+    for admin in env.admins:
+        assert env.item_row(admin, "issue_reports", iss)["body"] == "EXT-7 · Analyst"
 
 
 def test_an_item_whose_text_did_not_change_is_not_rewritten(env):

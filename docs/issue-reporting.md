@@ -117,16 +117,42 @@ that is not resolved**, which includes one the support tracker has moved to
 `awaiting_customer`: that one badges as **Waiting for you** (**Waiting on
 reporter** in the admin queue) and means support has answered and is waiting
 on you. It is deliberately not a fourth tab, because a filter is the wrong
-place to learn that the ball is yours. When support replies, the reporter
+place to learn that the ball is yours. When the support tracker changes a report, the reporter
 also gets a [notification](../app/user_docs/notifications.md) (kind
-`issue_support_reply`) that opens the report: "Support replied on AGNES-8
-“…”", or "Support is waiting for your reply on …" when the report is
-`awaiting_customer`. One per ticket per push from the tracker,
-however many replies it carries, keyed on the tracker's id for one of them,
-so a re-push never repeats it. The reporter's own emailed replies and status
-changes alone notify nobody. A reminder from the tracker is a reply like any
-other, so a tracker rule that nudges by posting a public comment reaches the
-reporter this way.
+`issue_support_reply`, the item titled with the report's title) that opens
+the report. Its second line is the news and the report's tracker key (or
+`#number`):
+
+- **Support replied**, or **Support is waiting for you** when the report is
+  `awaiting_customer`, for a push that adds a support comment. One per ticket
+  per push, however many replies it carries, keyed on the tracker's id for one
+  of them, so a re-push never repeats it.
+- **Resolved**, **Support is waiting for you** or **Replies closed** when an
+  applied push moves the stored status to `resolved` or `awaiting_customer`,
+  or flips `replies_closed` to true. Only a change from the stored value
+  counts, so a push re-sending the same status says nothing, and the key
+  carries the snapshot's `updated_at`, so a report resolved, reopened and
+  resolved again tells the reporter twice. When both flip in one push,
+  **Replies closed** wins: it is the one that changes what the reporter can
+  do. When one ticket appears twice in a batch, the status before the first
+  change is compared with the status after the last.
+
+A push that carries both a support reply and one of those changes is one
+notification, named after the change: a resolution nearly always comes with
+a closing comment, so naming the reply would hide almost every resolution,
+and the reply is on the report the notification opens. A reopen (back to
+`open`) notifies nobody: nothing is asked of the reporter, and the support
+reply that usually explains a reopen notifies on its own. The reporter's own
+emailed replies notify nobody. A reminder from the tracker is a reply like
+any other, so a tracker rule that nudges by posting a public comment reaches
+the reporter this way. Notifications are sent after the push is answered,
+and one that fails is logged and never fails the push.
+
+Admins are told about each waiting report through the admin-queue
+notifications (`app/services/admin_queue_notify.py`): the report's title,
+then its tracker key or "Report #N", then the reporter. The report's `kind`
+is not shown: the report surfaces never set it, so it is `bug` on nearly
+every report. The column and the API field stay.
 
 Opening a report shows the
 body, the auto-captured context rendered readably (page, version, browser,
