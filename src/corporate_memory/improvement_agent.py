@@ -12,7 +12,7 @@ from src.corporate_memory.improvement_decision import (
     decide_signal,
     fallback_decision,
 )
-from src.corporate_memory.improvement_prompt import collapse
+from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, collapse
 from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates
 from src.corporate_memory.review import auto_apply_if_allowed
@@ -39,6 +39,7 @@ MIN_CALL_SECONDS = 5.0
 DIRECT_LEASE_SECONDS = 300
 DIRECT_MAX_ATTEMPTS = 3
 SKIPPED_KINDS = frozenset({"knowledge_missing"})
+HELD_FINDING_ACTIONS = frozenset({"create", "update", "resolve_conflict", "no_change"})
 MEMORY_DOMAIN_RESOURCE = "memory_domain"
 PROPOSAL_NOT_OPEN = "proposal_not_open"
 
@@ -110,6 +111,7 @@ class _Run:
             "attached": 0,
             "no_change": 0,
             "skipped": 0,
+            "held_findings": 0,
             "auto_applied": 0,
             "fallbacks": 0,
             "failed_conversations": 0,
@@ -209,7 +211,9 @@ class _Run:
         except (LLMRateLimitError, LLMTimeoutError) as exc:
             raise _Stop from exc
         self.stats["signals"] += 1
-        if decision.action == "no_change":
+        if decision.statement_kind == STATEMENT_FINDING and decision.action in HELD_FINDING_ACTIONS:
+            self.stats["held_findings"] += 1
+        elif decision.action == "no_change":
             self.stats["no_change"] += 1
         elif decision.action == "attach" and decision.target_id:
             if not self._attach(decision.target_id, signal):

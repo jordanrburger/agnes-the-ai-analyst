@@ -187,6 +187,16 @@ uses word overlap. The model then picks one of six actions:
 - `attach` — added support for a proposal that is already open;
 - `no_change` — nothing is worth proposing.
 
+Every decision also says whether its statement is a `rule` (what a later
+assistant must know or do) or a `finding` (a defect, a bug or a missing record
+that gives no rule to follow). A statement is one sentence, two at most, under
+40 words; a longer one is cut at the last whole sentence that fits. For a
+`source_gap` signal the statement is the rule a later assistant must follow
+because of the gap, such as which field to use or which rows to exclude, never
+the finding itself, which stays on the signal as evidence. A `finding` opens no
+proposal: the signal is consumed and kept, and the run counts it in
+`held_findings`.
+
 Everything the signal, the quotes, the existing statements and the domain
 descriptions say is passed to the model as data between delimiters, never as
 instructions. Any id the model returns that it was not shown is not trusted:
