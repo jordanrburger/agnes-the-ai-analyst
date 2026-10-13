@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { ToastStack, useToasts } from '../../../components/Toaster'
+import { toast } from '../../../patterns/toast'
 import type { PageHeaderProps, QueryLike } from '../../../patterns'
 import type { WalletOverview } from '../api/overview'
 import { walletHeader } from './header'
@@ -16,12 +16,10 @@ export interface WalletShell {
   tabs: ReactNode
   notice: ReactNode
   toast: Toast
-  toasts: ReactNode
 }
 
 export function useWalletShell(section: WalletSection): WalletShell {
   const overview = useWalletOverview()
-  const { toasts, toast } = useToasts()
   return {
     overview,
     header: walletHeader(
@@ -32,6 +30,5 @@ export function useWalletShell(section: WalletSection): WalletShell {
     tabs: <WalletNav current={section} />,
     notice: <WalletBanners overview={overview.data} />,
     toast,
-    toasts: <ToastStack toasts={toasts} />,
   }
 }

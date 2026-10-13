@@ -10,7 +10,7 @@ import {
   type DetailSection,
   type Fact,
 } from '../../patterns'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import type { FormSections, SelectOption } from '../../patterns/FormPage'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY } from './keys'
@@ -104,7 +104,6 @@ function IdentityForm({
     resolve: (confirmed: boolean) => void
   } | null>(null)
   const [generation, setGeneration] = useState(0)
-  const toast = useAppToast()
 
   const patch = useMutation({
     mutationFn: (vars: { identity: 'owner' | 'viewer'; confirmBroadShare: boolean }) =>
@@ -220,7 +219,6 @@ function DescriptionOverrideSection({
 }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
 
   return form.body(
     {
