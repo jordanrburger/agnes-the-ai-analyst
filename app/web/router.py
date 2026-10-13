@@ -9188,7 +9188,6 @@ async def admin_store_submissions_page(
     return templates.TemplateResponse(request, "admin_store_submissions.html", ctx)
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/store/submissions/{{submission_id}}", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/store/submissions/{submission_id}", response_class=HTMLResponse)
 async def admin_store_submission_detail_page(
     submission_id: str,
