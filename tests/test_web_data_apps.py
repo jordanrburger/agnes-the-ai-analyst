@@ -348,7 +348,7 @@ def test_detail_linked_app_share_control_is_admin_only(web_env):
 def test_detail_page_defaults_identity_toggle_when_row_lacks_the_pg_only_column(web_env):
     _create_app_row(slug="noidentity", owner_id="owner1", state="stopped")
     c = web_env["client"]
-    resp = c.get("/apps/detail/noidentity", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps/detail/noidentity", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert 'id="dda-identity"' in resp.text
     assert 'value="owner" class="dda-mode__input" checked' in resp.text
@@ -652,7 +652,7 @@ def _panel_names(page_html: str) -> list[str]:
 def test_detail_owner_gets_every_workspace_card(web_env):
     _create_app_row(slug="wsowner", owner_id="owner1", state="running")
     c = web_env["client"]
-    resp = c.get("/apps/detail/wsowner", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps/detail/wsowner", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert _panel_names(resp.text) == list(WORKSPACE_PANELS)
     for element_id in (
@@ -685,14 +685,14 @@ def test_detail_has_no_raw_memory_or_cpu_inputs_for_anyone(web_env):
     _set_app_columns("wslimits", mem_limit="512m")
     c = web_env["client"]
     for who in ("owner_pat", "admin_pat"):
-        page = c.get("/apps/detail/wslimits", headers=_auth(web_env[who])).text
+        page = c.get("/_legacy/apps/detail/wslimits", headers=_auth(web_env[who])).text
         for gone in ('id="dda-mem-limit"', 'id="dda-cpus"', "Memory limit", "dda-cpus-readout"):
             assert gone not in page, (who, gone)
 
 
 def test_detail_owner_sees_the_size_read_only_with_an_admin_hint(web_env):
     _create_app_row(slug="sizeowner", owner_id="owner1", state="running")
-    page = web_env["client"].get("/apps/detail/sizeowner", headers=_auth(web_env["owner_pat"])).text
+    page = web_env["client"].get("/_legacy/apps/detail/sizeowner", headers=_auth(web_env["owner_pat"])).text
     assert 'id="dda-size-readout"' in page
     assert "Small — 1 GiB memory, 1 CPU" in page
     assert 'id="dda-size-select"' not in page
@@ -701,7 +701,7 @@ def test_detail_owner_sees_the_size_read_only_with_an_admin_hint(web_env):
 
 def test_detail_admin_gets_a_select_of_the_four_classes(web_env):
     _create_app_row(slug="sizeadmin", owner_id="owner1", state="running")
-    page = web_env["client"].get("/apps/detail/sizeadmin", headers=_auth(web_env["admin_pat"])).text
+    page = web_env["client"].get("/_legacy/apps/detail/sizeadmin", headers=_auth(web_env["admin_pat"])).text
     assert _size_options(page) == ["xsmall", "small", "medium", "large"]
     for label in (
         "Xsmall — 512 MiB memory, 0.5 CPU",
@@ -718,16 +718,16 @@ def test_detail_admin_gets_a_select_of_the_four_classes(web_env):
 def test_detail_shows_legacy_raw_limits_as_a_custom_size(web_env):
     _create_app_row(slug="sizelegacy", owner_id="owner1", state="running")
     _set_app_columns("sizelegacy", mem_limit="3g", cpu_limit="1.5")
-    owner = web_env["client"].get("/apps/detail/sizelegacy", headers=_auth(web_env["owner_pat"])).text
+    owner = web_env["client"].get("/_legacy/apps/detail/sizelegacy", headers=_auth(web_env["owner_pat"])).text
     assert "Custom — 3g memory, 1.5 CPUs" in owner
-    admin = web_env["client"].get("/apps/detail/sizelegacy", headers=_auth(web_env["admin_pat"])).text
+    admin = web_env["client"].get("/_legacy/apps/detail/sizelegacy", headers=_auth(web_env["admin_pat"])).text
     assert 'value="" selected' in admin
     assert "Custom — 3g memory, 1.5 CPUs" in admin
 
 
 def test_detail_settings_script_sends_size_not_raw_limits(web_env):
     _create_app_row(slug="sizescript", owner_id="owner1", state="running")
-    page = web_env["client"].get("/apps/detail/sizescript", headers=_auth(web_env["admin_pat"])).text
+    page = web_env["client"].get("/_legacy/apps/detail/sizescript", headers=_auth(web_env["admin_pat"])).text
     assert "payload.size" in page
     assert "payload.mem_limit" not in page
     assert "payload.cpus" not in page
@@ -737,7 +737,7 @@ def test_detail_settings_script_sends_size_not_raw_limits(web_env):
 
 def test_detail_identity_cards_are_the_radio_control(web_env):
     _create_app_row(slug="idradio", owner_id="owner1", state="stopped")
-    page = web_env["client"].get("/apps/detail/idradio", headers=_auth(web_env["owner_pat"])).text
+    page = web_env["client"].get("/_legacy/apps/detail/idradio", headers=_auth(web_env["owner_pat"])).text
     assert 'role="radiogroup"' in page
     assert 'id="dda-identity"' in page
     assert '<select id="dda-identity"' not in page
@@ -749,13 +749,13 @@ def test_detail_identity_cards_are_the_radio_control(web_env):
 
 def test_detail_identity_viewer_card_is_checked_for_a_viewer_app(web_env):
     _create_app_row(slug="idviewer", owner_id="owner1", state="stopped")
-    page = web_env["client"].get("/apps/detail/idviewer", headers=_auth(web_env["owner_pat"])).text
+    page = web_env["client"].get("/_legacy/apps/detail/idviewer", headers=_auth(web_env["owner_pat"])).text
     assert 'value="viewer" class="dda-mode__input"' in page
 
 
 def test_detail_deployments_table_stacks_on_mobile_and_keeps_state_visible(web_env):
     _create_app_row(slug="depcss", owner_id="owner1", state="running")
-    page = web_env["client"].get("/apps/detail/depcss", headers=_auth(web_env["owner_pat"])).text
+    page = web_env["client"].get("/_legacy/apps/detail/depcss", headers=_auth(web_env["owner_pat"])).text
     assert 'class="dda-table dda-table--stack"' in page
     assert "attr(data-label)" in page
     assert "position: sticky" in page
@@ -768,7 +768,7 @@ def test_detail_deployments_table_stacks_on_mobile_and_keeps_state_visible(web_e
 
 def test_detail_tab_strip_shows_that_it_scrolls(web_env):
     _create_app_row(slug="tabfade", owner_id="owner1", state="running")
-    page = web_env["client"].get("/apps/detail/tabfade", headers=_auth(web_env["owner_pat"])).text
+    page = web_env["client"].get("/_legacy/apps/detail/tabfade", headers=_auth(web_env["owner_pat"])).text
     assert "scroll-snap-type" in page
     assert "has-more-end" in page
     assert "has-more-start" in page
@@ -780,21 +780,21 @@ def test_detail_granted_viewer_gets_no_workspace(web_env):
     _set_app_columns("wsviewer", env='{"FEATURE_FLAG": "enabled-for-owner"}')
     _grant_data_app("wsviewer", "other1", "dda-ws-viewers")
     c = web_env["client"]
-    resp = c.get("/apps/detail/wsviewer", headers=_auth(web_env["other_pat"]))
+    resp = c.get("/_legacy/apps/detail/wsviewer", headers=_auth(web_env["other_pat"]))
     assert resp.status_code == 200
     assert _panel_names(resp.text) == []
     for element_id in ("dda-tabs", "dda-secrets-form", "dda-delete-btn", "dda-settings-form", "dda-desc-form"):
         assert f'id="{element_id}"' not in resp.text, element_id
     assert "enabled-for-owner" not in resp.text
     assert 'id="dda-readiness"' in resp.text
-    owner = c.get("/apps/detail/wsviewer", headers=_auth(web_env["owner_pat"]))
+    owner = c.get("/_legacy/apps/detail/wsviewer", headers=_auth(web_env["owner_pat"]))
     assert "enabled-for-owner" in owner.text
 
 
 def test_detail_linked_app_renders_only_what_applies(web_env):
     _create_linked_row(slug="kbc-ws")
     c = web_env["client"]
-    resp = c.get("/apps/detail/kbc-ws", headers=_auth(web_env["admin_pat"]))
+    resp = c.get("/_legacy/apps/detail/kbc-ws", headers=_auth(web_env["admin_pat"]))
     assert resp.status_code == 200
     assert _panel_names(resp.text) == []
     for element_id in ("dda-readiness", "dda-secrets-form", "dda-settings-form", "dda-delete-btn", "dda-identity-form"):
@@ -805,7 +805,7 @@ def test_detail_linked_app_renders_only_what_applies(web_env):
 def test_detail_draft_has_no_data_files_or_identity_cards(web_env):
     _create_draft_row()
     c = web_env["client"]
-    resp = c.get("/apps/detail/wsparent--init", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps/detail/wsparent--init", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert _panel_names(resp.text) == ["settings", "secrets", "deployments", "logs"]
     assert 'id="dda-identity-form"' not in resp.text
@@ -822,7 +822,7 @@ def test_detail_page_never_renders_a_secret_value(web_env):
     _set_app_columns("wssecret", secrets_enc=encrypt_secret(blob).decode("ascii"))
     c = web_env["client"]
     for pat in ("owner_pat", "admin_pat"):
-        resp = c.get("/apps/detail/wssecret", headers=_auth(web_env[pat]))
+        resp = c.get("/_legacy/apps/detail/wssecret", headers=_auth(web_env[pat]))
         assert resp.status_code == 200
         assert "s3cr3t-never-in-html" not in resp.text
         assert "CRM_KEY" not in resp.text
@@ -833,7 +833,7 @@ def test_detail_secret_input_is_a_non_autofilling_password_field(web_env):
 
     _create_app_row(slug="wspw", owner_id="owner1", state="running")
     c = web_env["client"]
-    resp = c.get("/apps/detail/wspw", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps/detail/wspw", headers=_auth(web_env["owner_pat"]))
     field = re.search(r'<input[^>]*id="dda-secret-value"[^>]*>', resp.text).group(0)
     assert 'type="password"' in field
     assert 'autocomplete="new-password"' in field
@@ -871,7 +871,7 @@ def test_list_page_shows_last_deployed_and_a_details_link(web_env):
 
 def test_detail_wide_tables_stack_into_cards_on_mobile(web_env):
     _create_app_row(slug="mobilecards", owner_id="owner1", state="running")
-    page = web_env["client"].get("/apps/detail/mobilecards", headers=_auth(web_env["owner_pat"])).text
+    page = web_env["client"].get("/_legacy/apps/detail/mobilecards", headers=_auth(web_env["owner_pat"])).text
     assert page.count('class="dda-table dda-table--stack"') == 3
     for label in ("Preview", "Path", "Type", "Size", "Uploaded", "Name", "Updated"):
         assert f'"data-label": "{label}"' in page, label
@@ -881,13 +881,13 @@ def test_detail_wide_tables_stack_into_cards_on_mobile(web_env):
 
 def test_detail_table_wrapper_contains_its_screen_reader_text(web_env):
     _create_app_row(slug="srclip", owner_id="owner1", state="running")
-    page = web_env["client"].get("/apps/detail/srclip", headers=_auth(web_env["owner_pat"])).text
+    page = web_env["client"].get("/_legacy/apps/detail/srclip", headers=_auth(web_env["owner_pat"])).text
     assert ".dda-table-wrap { position: relative; overflow-x: auto;" in page
 
 
 def test_detail_long_values_break_at_separators_not_mid_word(web_env):
     _create_app_row(slug="wbrpage", owner_id="owner1", state="running")
-    page = web_env["client"].get("/apps/detail/wbrpage", headers=_auth(web_env["owner_pat"])).text
+    page = web_env["client"].get("/_legacy/apps/detail/wbrpage", headers=_auth(web_env["owner_pat"])).text
     assert 'document.createElement("wbr")' in page
     assert "breakable(file.path)" in page
     assert 'breakable(file.uploaded_by || "—")' in page
