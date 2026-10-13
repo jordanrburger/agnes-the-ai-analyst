@@ -1,4 +1,5 @@
 import {
+  Collapsible,
   MessageBubble,
   PromptInput,
   ResizableHandle,
@@ -7,6 +8,7 @@ import {
   SuggestedPrompt,
   ThinkingIndicator,
 } from '@keboola/design'
+import { ChevronRight } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import type { BuilderConversation } from './builder'
 import { LeaveGuard } from './leaveGuard'
@@ -34,6 +36,7 @@ export interface BuilderShellProps {
   intro: string
   config: ReactNode
   configLabel: string
+  configHint?: string
   placeholder?: string
   notes?: ReactNode
   approvals?: ReactNode
@@ -93,6 +96,7 @@ function Conversation({
                 key={suggestion}
                 label={suggestion}
                 variant="bubble"
+                icon={<></>}
                 onClick={() => ask(suggestion)}
               />
             ))}
@@ -116,12 +120,69 @@ function Conversation({
   )
 }
 
+export interface BuilderSectionProps {
+  number: number
+  title: string
+  summary?: ReactNode
+  defaultOpen?: boolean
+  actions?: ReactNode
+  children: ReactNode
+}
+
+export function BuilderSection({
+  number,
+  title,
+  summary,
+  defaultOpen = true,
+  actions,
+  children,
+}: BuilderSectionProps) {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="builder-section">
+      <div className="builder-section__head">
+        <Collapsible.Trigger className="builder-section__toggle">
+          <span className="builder-section__number" aria-hidden>
+            {number}
+          </span>
+          <h3>{title}</h3>
+          {summary && <span className="builder-section__summary">{summary}</span>}
+          <ChevronRight className="builder-section__chevron" aria-hidden />
+        </Collapsible.Trigger>
+        {actions && <div className="builder-section__actions">{actions}</div>}
+      </div>
+      <Collapsible.Content forceMount hidden={!open}>
+        <div className="builder-section__body">{children}</div>
+      </Collapsible.Content>
+    </Collapsible>
+  )
+}
+
+export interface BuilderItemProps {
+  title: ReactNode
+  actions?: ReactNode
+  children: ReactNode
+}
+
+export function BuilderItem({ title, actions, children }: BuilderItemProps) {
+  return (
+    <div className="builder-item">
+      <div className="builder-item__head">
+        <strong>{title}</strong>
+        {actions}
+      </div>
+      {children}
+    </div>
+  )
+}
+
 export function BuilderShell({
   header,
   conversation,
   intro,
   config,
   configLabel,
+  configHint,
   placeholder,
   notes,
   approvals,
@@ -140,8 +201,12 @@ export function BuilderShell({
   )
   const pane = (
     <section className="builder-shell__config" aria-label={configLabel}>
-      <Progress conversation={conversation} />
-      {config}
+      <header className="builder-shell__config-head">
+        <h2>{configLabel}</h2>
+        {configHint && <p>{configHint}</p>}
+        <Progress conversation={conversation} />
+      </header>
+      <div className="builder-shell__config-body">{config}</div>
     </section>
   )
   return (
