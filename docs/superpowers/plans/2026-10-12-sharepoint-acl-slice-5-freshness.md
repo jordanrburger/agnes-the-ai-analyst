@@ -11,9 +11,9 @@ accepted findings are folded in, rejected ones are listed at the end with the re
 freshness columns that slice 3's predicate reads (`delta_status`, `delta_synced_at`, `fetched_at`) are renewed only
 when the data really is current. Reads are not touched: `collection` mode stays exactly today's rule.
 
-**Alembic revision:** `0288_sharepoint_freshness`, `down_revision = "0287_sharepoint_walk_staging"` (assigned by
+**Alembic revision:** `0295_sharepoint_freshness`, `down_revision = "0287_sharepoint_walk_staging"` (assigned by
 sp-acl-impl-lead). Slice 3 takes `0281` on the same parent; whichever merges second re-points its `down_revision` in a
-new commit. Marker `migrations/shipped/0288_sharepoint_freshness` (empty file), `migrations/HEAD` updated.
+new commit. Marker `migrations/shipped/0295_sharepoint_freshness` (empty file), `migrations/HEAD` updated.
 
 ## The gate: nothing new runs before an admin's first walk
 
@@ -124,7 +124,7 @@ Order: 1 → 2, 3, 4 in parallel → 5, 6 → 7 → 8 → 9 → 10.
 
 ### Task 1. Schema, models, repository
 
-- `migrations/versions/0288_sharepoint_freshness.py` (the table above, `downgrade` drops in reverse), marker, HEAD.
+- `migrations/versions/0295_sharepoint_freshness.py` (the table above, `downgrade` drops in reverse), marker, HEAD.
 - Models: new columns and `SpDriveFolder`.
 - `SharePointDriveSyncPgRepository` (new): `managed_drives(cid)`, `any_managed_drive()`, `drive_sync(cid, did)`;
   `request_delta(cid, did) -> int | None` (`requested_gen += 1` on a managed drive only); `acquire_stream(cid, did,

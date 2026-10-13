@@ -1,7 +1,7 @@
 """sharepoint freshness: walk fence, content stream columns, folder tree, binding parents
 
-Revision ID: 0288_sharepoint_freshness
-Revises: 0287_sharepoint_walk_staging
+Revision ID: 0295_sharepoint_freshness
+Revises: 0288_drop_empty_analyst_facets
 Create Date: 2026-10-12
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0288_sharepoint_freshness"
-down_revision: str | Sequence[str] | None = "0287_sharepoint_walk_staging"
+revision: str = "0295_sharepoint_freshness"
+down_revision: str | Sequence[str] | None = "0288_drop_empty_analyst_facets"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
