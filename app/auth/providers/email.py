@@ -376,6 +376,9 @@ def _consume_token(email: str, token: str) -> dict:
     colliding = repo.list_by_email_ci(user.get("email") or email)
     if colliding and not bool(colliding[0].get("active", True)):
         raise HTTPException(status_code=403, detail="Account deactivated")
+    from app.auth.provisioning import ensure_default_agent
+
+    ensure_default_agent(user["id"])
     return user
 
 

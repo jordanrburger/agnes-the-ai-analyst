@@ -7,6 +7,7 @@ Mirrors ``cli/commands/admin_data_package.py``. Each subcommand maps
   - ``create``     → ``POST /api/admin/memory-domains``
   - ``edit``       → ``PUT /api/admin/memory-domains/{id}``
   - ``delete``     → ``DELETE /api/admin/memory-domains/{id}``
+  - ``restore``    → ``POST /api/admin/memory-domains/{id}/restore``
 
 Same ``--yes`` confirmation pattern as Data Package destructive ops.
 """
@@ -153,3 +154,14 @@ def delete_domain(
     if resp.status_code not in (200, 204):
         _fail(resp)
     typer.echo(f"Deleted memory_domain {domain_id}")
+
+
+@admin_memory_domain_app.command("restore")
+def restore_domain(
+    domain_id: str = typer.Argument(..., help="Domain id, as printed by delete (a deleted domain is not listed by slug)"),
+):
+    """Restore a deleted Memory Domain by id."""
+    resp = api_post(f"/api/admin/memory-domains/{domain_id}/restore")
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(f"Restored memory_domain {resp.json().get('id', domain_id)}")

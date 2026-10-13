@@ -531,6 +531,28 @@ def test_sessions_listing_carries_the_token_counters_on_both_backends(usage_repo
     assert row["cache_creation_tokens"] == 17
 
 
+def test_sessions_listing_puts_sessions_without_a_start_last_and_pages_stably(usage_repo):
+    repo, _, _ = usage_repo
+    now = datetime.now(UTC)
+    for name in ("e/b.jsonl", "e/a.jsonl"):
+        _seed_summary(repo, session_file=name, username="empty", started_at=None)
+    _seed_summary(repo, session_file="e/real.jsonl", username="empty", started_at=now)
+
+    def page(offset):
+        return [
+            r["session_file"]
+            for r in repo.sessions_list(
+                {"since": now - timedelta(days=1), "anchor": "uploaded", "username": "empty"},
+                sort_col="started_at",
+                direction="desc",
+                limit=2,
+                offset=offset,
+            )
+        ]
+
+    assert page(0) + page(2) == ["e/real.jsonl", "e/a.jsonl", "e/b.jsonl"]
+
+
 def test_tokens_totals_and_by_model(usage_repo):
     repo, _, _ = usage_repo
     now = datetime.now(UTC)

@@ -1665,13 +1665,23 @@ def _run_artifacts_refresh(payload: dict) -> dict:
             result="success",
             client_kind="scheduler",
         )
-        return result
     finally:
         if held_by_us is not None:
             try:
                 coordination().lease_release(lease_name, held_by_us)
             except CoordinationUnavailable:
                 pass
+    moved_to = result.get("head_moved_to") if isinstance(result, dict) else None
+    if moved_to is not None:
+        current = artifacts_repo().get(artifact_id)
+        if current is not None and current.get("status") != "trashed":
+            live_data_service().enqueue_initial_run(
+                current,
+                payload.get("requested_by"),
+                by_principal=bool(payload.get("requested_by_principal")),
+                for_head=int(moved_to),
+            )
+    return result
 
 
 def _run_artifacts_filtered_run(payload: dict) -> dict:
@@ -2279,6 +2289,30 @@ def _run_support_sync(payload: dict) -> dict | None:
     from app.worker.kinds_support_sync import run_support_sync
 
     return run_support_sync(payload)
+
+
+def _run_report_action_start(payload: dict) -> dict:
+    import asyncio
+
+    from app.chat.manager import get_current_chat_loop, get_current_chat_manager
+    from src.artifacts.action_runs import start_run
+
+    from src.artifacts.action_runs import settle_failed_start
+
+    manager = get_current_chat_manager()
+    loop = get_current_chat_loop()
+    try:
+        if manager is None or loop is None:
+            raise RuntimeError("report-action-start: chat is disabled on this worker process")
+        future = asyncio.run_coroutine_threadsafe(start_run(manager, payload["run_id"]), loop)
+        try:
+            return {"outcome": future.result(timeout=300)}
+        except BaseException:
+            future.cancel()
+            raise
+    except BaseException:
+        settle_failed_start(payload["run_id"])
+        raise
 
 
 def register_all_kinds() -> None:
@@ -2931,6 +2965,15 @@ def register_all_kinds() -> None:
     from app.chat.manager import get_current_chat_manager
 
     if get_current_chat_manager() is not None:
+        register_kind(
+            JobKind(
+                name="report-action-start",
+                handler=_run_report_action_start,
+                lane=AGENT_LANE,
+                lease_seconds=420,
+                retry_in_seconds=None,
+            )
+        )
         register_kind(
             JobKind(
                 name="agent_response",
