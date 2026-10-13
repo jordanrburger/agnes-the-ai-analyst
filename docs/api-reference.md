@@ -1187,6 +1187,7 @@ the three guards (no interactive session, no Admin group, PAT-only minting).
 - /api/admin/users/{user_id}/memberships
 - /api/admin/users/{user_id}/memberships/{group_id}
 - /api/admin/users/{user_id}/revoke-sessions
+- /api/admin/users/{user_id}/shares
 - /api/admin/users/{user_id}/sessions
 - /api/admin/users/{user_id}/sessions/download-all
 - /api/admin/users/{user_id}/sessions/{session_file}/download
