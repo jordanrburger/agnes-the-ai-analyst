@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { AppLink } from '../patterns/AppLink'
 import { CollapsibleList } from '../patterns/CollapsibleList'
 import { DetailPage, type DetailSection } from '../patterns'
@@ -101,7 +101,10 @@ function WhatsNewRoute() {
     enabled: page === 1,
   })
 
+  const shownPage = useRef(page)
   useEffect(() => {
+    if (shownPage.current === page) return
+    shownPage.current = page
     window.scrollTo(0, 0)
   }, [page])
 
