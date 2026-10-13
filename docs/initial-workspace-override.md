@@ -117,7 +117,11 @@ repository with no `sync_schedule` (absent or `null`) syncs on the default,
 `daily 03:30` (offset from the marketplaces job at 03:00 so the two nightly
 git-clone bursts don't stack); `sync_schedule: ""` disables auto-sync. An env
 override `SCHEDULER_INITIAL_WORKSPACE_SCHEDULE` takes precedence over both and
-becomes the default the admin page shows and the dialog starts on.
+becomes the default the admin page shows and the dialog starts on. While that
+override is set, the scheduler syncs on it even when the admin page shows
+**Disabled** or another schedule: the page shows the stored value, not the
+effective one. To stop auto-sync on such an instance, remove the env variable
+and restart the scheduler.
 
 When configured, every nightly run clones/fast-forwards the repo, drops the
 connector-manifest cache, re-runs the render dry-run, probes prompt
