@@ -12,9 +12,22 @@ starter are readable without signing in. Before creating one or adding a
 version, confirm with the user that everything in the bundle may be public
 — never put confidential brand guidance, internal names or secrets in it.
 
-Use one only when the user names it ("use the corporate design", "our
-brand, version 2") or when the artifact you are revising already carries
-one.
+## When to offer one
+
+The instance's design systems are data, not part of this skill, so look
+them up instead of waiting for the user to name one:
+
+- **The user names one** ("use the corporate design", "our brand, version
+  2"), or the artifact you are revising already carries one: use it.
+- **A new artifact, nothing named:** call `design_system_list()` once,
+  before you write the document. If it returns any, show the user their
+  names and one-line descriptions and ask whether to use one; recommend the
+  one that fits the audience (for example a company brand for a document
+  leaving the team). If it returns none, say nothing and publish without.
+- **The user declines,** or the artifact is a quick personal note: publish
+  without one, and do not ask again for later versions of that artifact.
+
+Never apply a design system the user has not confirmed.
 
 ## Author an artifact with a design system
 
