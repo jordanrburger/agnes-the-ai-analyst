@@ -4,7 +4,8 @@
     "0275_collection_name_is_id",
     "0276_agent_action_policy",
     "0277_report_actions",
-    "0278_retire_engagement_domain"
+    "0278_retire_engagement_domain",
+    "0279_sharepoint_read_foundation"
   ],
-  "stamp": "0279_memory_audience_group_ids"
+  "stamp": "0280_memory_audience_group_ids"
 }

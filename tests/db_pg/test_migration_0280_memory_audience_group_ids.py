@@ -6,8 +6,8 @@ from pathlib import Path
 import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_PREV = "0278_retire_engagement_domain"
-_THIS = "0279_memory_audience_group_ids"
+_PREV = "0279_sharepoint_read_foundation"
+_THIS = "0280_memory_audience_group_ids"
 
 AUDIENCES = {
     "named": ("group:Finance", "group:g_fin"),
