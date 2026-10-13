@@ -88,6 +88,7 @@ def _node(script: str) -> dict:
         "const _paintHistoryLoading = () => events.push('paint');\n"
         "const _clearHistoryLoading = () => events.push('clear');\n"
         "const _markConversationStarted = () => events.push('markStarted');\n"
+        "const _claimComposerDraft = () => {};\n"
         # The empty branch offers an artifact discussion's suggested questions
         # (issue #2983) from the sidebar row; no row here, and the chips are
         # tests/test_suggested_questions_chips.py's concern.

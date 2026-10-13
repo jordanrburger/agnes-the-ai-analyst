@@ -48,7 +48,6 @@ function WalletPersonRoute() {
       failed={<StateView state="failed" message="Failed to load this person." />}
       notFound={<StateView state="not_found" message={PERSON_NOT_FOUND} />}
     >
-      {shell.toasts}
       {controls.dialogs}
     </DetailPage>
   )

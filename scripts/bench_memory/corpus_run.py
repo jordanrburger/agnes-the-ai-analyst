@@ -142,6 +142,41 @@ def _user_id(email: str) -> str:
     return "corpus-" + email.split("@")[0]
 
 
+def _semantic_document(corpus: Corpus) -> dict:
+    company = corpus.company
+    glossary = [{"term": g["term"], "definition": g.get("text") or ""} for g in company.glossary if g.get("term")]
+    model = {
+        "name": "outfitters",
+        "datasets": [{"name": name, "source": name, "fields": []} for name in company.modeled_datasets],
+        "metrics": [{"name": metric.rsplit("/", 1)[-1]} for metric in company.modeled_metrics],
+        "custom_extensions": [{"vendor_name": "AGNES", "data": json.dumps({"glossary": glossary})}],
+    }
+    return {"version": "0.2.0.dev0", "semantic_model": [model]}
+
+
+def _seed_semantic_model(corpus: Corpus) -> None:
+    from src.repositories import semantic_model_repo
+
+    if not corpus.company.modeled_datasets and not corpus.company.modeled_metrics:
+        return
+    document = _semantic_document(corpus)
+    semantic_model_repo().upsert(
+        id="corpus/outfitters",
+        slug="outfitters",
+        name="Example Outfitters",
+        description="corpus semantic model",
+        document=yaml.safe_dump(document),
+        document_json=document,
+        spec_version=document["version"],
+        content_hash="corpus",
+        source="manual",
+        source_ref=None,
+        status="valid",
+        validation_errors=[],
+        validated_at=datetime.now(UTC),
+    )
+
+
 def _share_domains(corpus: Corpus, domain_ids: dict[str, str]) -> None:
     from src.db import SYSTEM_EVERYONE_GROUP
     from src.grant_scopes import EVERYONE
@@ -194,6 +229,7 @@ def _seed(corpus: Corpus, descriptions: dict[str, str]) -> tuple[dict[str, str],
             created_by="corpus",
         )
         seeded[item["id"]] = lesson_id
+    _seed_semantic_model(corpus)
     return domain_ids, seeded
 
 
@@ -263,7 +299,12 @@ def _signals_by_conversation() -> dict[str, list[dict]]:
     out: dict[str, list[dict]] = {}
     for row in rows:
         out.setdefault(row["thread_id"], []).append(
-            {"kind": row["signal_kind"], "subject": row["subject"], "statement": row["statement"]}
+            {
+                "kind": row["signal_kind"],
+                "subject": row["subject"],
+                "statement": row["statement"],
+                "entities": list(row.get("entities") or []),
+            }
         )
     return out
 
@@ -385,6 +426,10 @@ def _verdict(report: Report) -> str:
     return "meets criterion 2" if report.passes() else "misses criterion 2"
 
 
+def _held_source_gaps(meta: dict) -> int:
+    return sum(int((run or {}).get("held_source_gaps") or 0) for run in meta.get("improvement_runs") or [])
+
+
 def _markdown(report: Report, costs: dict, diagnostics: dict, meta: dict) -> str:
     lines = [
         "# Labelled corpus run",
@@ -394,6 +439,7 @@ def _markdown(report: Report, costs: dict, diagnostics: dict, meta: dict) -> str
         f"- Conversations analysed: {meta['analysed']} of {meta['total']}; proposals: {report.proposals}",
         f"- **Result: {_verdict(report)}**",
         f"- Judge failures (scored as unmatched; fix with matches-override.json): {len(meta.get('judge_errors') or {})}",
+        f"- Source gaps held for the semantic layer (not proposals, so not scored): {_held_source_gaps(meta)}",
         "",
         "| Measure | Value | Target |",
         "|---|---|---|",

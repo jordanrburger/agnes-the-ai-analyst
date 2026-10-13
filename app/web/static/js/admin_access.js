@@ -667,7 +667,7 @@
      have one; anything else keeps its analyst link. */
   const ENTITY_PAGE_ADMIN = {
     data_package: (id) => `/admin/data-packages/${encodeURIComponent(id)}`,
-    memory_domain: (id) => `/admin/corporate-memory?domain=${encodeURIComponent(id)}`,
+    memory_domain: (id) => `/admin/improvement/items?domain=${encodeURIComponent(id)}`,
   };
 
   /* The tier control, defined ONCE. Three surfaces render it — the group

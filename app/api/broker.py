@@ -75,6 +75,7 @@ from src.observability import otel as _otel
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import LlmCallRecord, build_record
 from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_export_response, scrub_logs, scrub_traces
+from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -594,6 +595,11 @@ def _require_scope(row: Dict[str, Any], *scopes: str) -> None:
         raise HTTPException(status_code=401, detail="ticket_scope_mismatch")
 
 
+_ACTION_MODE_PATH = re.compile(
+    r"^/api/mcp/passthrough/(?:tools|tools/[^/]+/call|sources/[^/]+)$",
+)
+
+
 def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> str:
     """Mint the JWT the replayed request runs under, for the ticket's session.
 
@@ -640,7 +646,7 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
             # deleted/missing agent must not silently regain the owner's
             # full authority via the plain-identity fall-through below.
             raise HTTPException(status_code=401, detail="ticket_agent_not_found")
-        if not agent_is_passthrough(agent):
+        if is_action_mode_session(session) or not agent_is_passthrough(agent):
             # Anything that is not an explicit all-'all' agent — including a
             # misconfigured/unknown mode value — takes the enforced
             # agent-session path; the resolver rebuilds the intersection
@@ -703,6 +709,18 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     # The gate decides on the SAME canonical path the dispatch will use
     # (``target.path`` is exactly ``request.url.path`` at replay time).
     match_path = target.path
+
+    session_row = await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))
+    if is_action_mode_session(session_row) and not (
+        row.get("scope") == "mcp" and method in ("GET", "POST") and _ACTION_MODE_PATH.match(match_path)
+    ):
+        log_safe(
+            action="broker_action_mode_path_rejected",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
+        raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
 
     # Admin mutations are never brokered — refuse before touching identity,
     # regardless of whether the resolved identity is itself an admin. The
@@ -869,6 +887,8 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
     ``require_admin`` route closed to it.
     """
     _require_scope(row, "foundation_mcp")
+    if is_action_mode_session(await asyncio.to_thread(lambda: chat_session_repo().get_session(row["session_id"]))):
+        raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
     if not foundation_mcp_enabled():
         raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
     from app.api import kai as kai_host

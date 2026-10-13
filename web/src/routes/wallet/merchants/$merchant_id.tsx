@@ -50,7 +50,6 @@ function WalletMerchantRoute() {
       failed={<StateView state="failed" message="Failed to load this merchant." />}
       notFound={<StateView state="not_found" message={MERCHANT_NOT_FOUND} />}
     >
-      {shell.toasts}
       {controls.dialogs}
     </DetailPage>
   )

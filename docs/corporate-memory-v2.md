@@ -1,4 +1,4 @@
-# Corporate memory v2 — item store, review queue, improvement agent, delivery and memory checks (M2a, M2b, M3, M4, M5a, M5b)
+# Corporate memory v2 — item store, review queue, improvement agent, delivery, memory checks and re-checks (M2a–M6)
 
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
@@ -176,11 +176,16 @@ set `corporate_memory_v2.model: claude-haiku-4-5-20251001` to keep memory on
 It reads only `memory_signals` — the lessons session analysis already
 extracted — never conversation transcripts. Signals are handled one
 conversation at a time. `user_taught`, `user_corrected` and `source_gap`
-signals each become a decision; `source_gap` signals, which describe a gap the
-assistant found in what is written down about the data, become memory
-proposals for now, and routing them to semantic-model edits arrives with the
-semantic-annotations work. `knowledge_missing` signals produce no proposal: the
-conversation is still consumed and the signal rows stay.
+signals each become a decision. A `source_gap` signal describes a gap the
+assistant found in what is written down about the data. When one of its
+entities names a dataset, field, metric or glossary term of a valid semantic
+model, and none names a registered table no semantic model covers, the fix
+belongs in that model, so the agent holds the signal and opens no memory
+proposal; routing it to a semantic-model edit arrives with the
+semantic-annotations work, and the run counts these in `held_source_gaps`. A
+source gap about a table no semantic model covers still becomes a memory
+proposal, the stopgap. `knowledge_missing` signals produce no proposal. In both
+held cases the conversation is still consumed and the signal rows stay.
 
 For each signal the agent finds the nearest active items and open proposals.
 With the `embeddings` extra installed the search is semantic; without it, it
@@ -226,8 +231,10 @@ shared with no group are not offered at all, so a domain the model names that
 no one receives is dropped like an unknown id.
 
 The agent cannot choose a group, so every proposal it writes has `audience:
-all` and carries the signal's `audience_hint` in its payload. A lesson whose
-hint is `team` or `engagement` is never auto-applied, whatever the approval
+all` and carries the signal's `audience_hint` in its payload (`org-wide`,
+`team` or `personal`; signals captured before 2026-10 may also carry
+`engagement`, which is treated like `team`). A lesson whose hint is anything
+but `org-wide` is never auto-applied, whatever the approval
 policy: the reviewer narrows its audience to the right `group:<id>` when
 approving it, or rejects it.
 
@@ -637,7 +644,9 @@ the change and the same number with it, then scores the result. It is
 `verified` when the candidate pass rate beats the baseline by at least
 `check_margin` and no proposal check and no regression check does worse with
 the change. Otherwise it is `unverified`, with a reason: `no_checks`,
-`incomplete`, `error`, `regression`, `no_lift`, `budget_exhausted`, `stale`
+`incomplete`, `error` (an attempt kept failing, or the model provider refused
+the drafting request outright; the worker log names the provider's reason),
+`regression`, `no_lift`, `budget_exhausted`, `stale`
 (the evaluation's run stopped making progress: its lease expired and nothing
 renewed it for 2 hours), `audience_not_checkable` or `directive_flagged` (the
 proposal carries directive findings, so its text is not run as an agent turn;
@@ -795,10 +804,12 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 |---|---|---|---|
 | Review | `/admin/improvement` | admins and memory curators | Proposals by view (Waiting, Applied, Rejected) with action, support, check result, a narrower suggested audience and directive findings. Admins also see semantic-layer proposals. |
 | Proposal | `/admin/improvement/proposals/{id}` | the same | Statement (beside the current item's for an update or conflict), evidence, checks and their runs, and for a semantic proposal its edit. Approve opens an edit-then-approve dialog; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
-| Memory items | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
+| Corporate memory (items) | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
 | Conflicts | `/admin/improvement/conflicts` | the same | `resolve_conflict` proposals, open and settled, naming the items involved. |
 | Source gaps | `/admin/improvement/source-gaps` | admins | Open semantic-layer proposals and the annotations already written. |
 | Open questions | `/admin/improvement/questions` | admins | Open knowledge questions, answered or dismissed here. |
+| Loop health | `/admin/improvement/health` | admins | Whether each job of the loop runs, what memory costs, the signals arriving and how reviewers judged each kind; see *Loop health and Impact* below. |
+| Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and chat conversations that used an item beside comparable ones. |
 
 Who reaches the page is the `memory_reviewer` check: an admin, or anyone
 holding a `memory_domain_curation` grant on at least one domain. Curators who
@@ -862,3 +873,163 @@ dismiss <id> [--note …] | reopen <id>`. Audit actions:
 - An item's detail carries `evidence`.
 - An approval records `edited_fields` on the proposal: which of title,
   statement, entities, audience and domains the reviewer changed.
+
+## Re-checks and staleness (M6)
+
+A memory item's adopted checks are run again, so an item that stopped being
+true, or stopped changing the answer, reaches a reviewer. A **Memory
+Re-check** runs only the baseline arm: the check runner's chat session
+receives the delivered bundle, which already contains the item, and no
+overlay. It shares M4's runner identity, `CHECK_RUN_LOCK`, daily budget and
+chat cap, so re-checks and proposal checks never run at the same time and
+never spend more than `check_daily_budget_usd` between them.
+
+**When an item is due.** An active item with at least one active check is
+due when a re-check was requested, or when `recheck_interval_days` (default
+`14`; `0` turns scheduled re-checks off) has passed since it was last
+checked, or since it last changed. Requests come from two places:
+
+- a reviewer approved a proposal after editing its statement: the adopted
+  checks were verified against the unedited text, so the item is re-checked
+  within the hour instead of within the interval, and its `verification` is
+  `unverified` until then;
+- a supporting Kai note was withdrawn and the item keeps other support
+  (`withdrawal.withdraw_evidence` → `recheck_items`;
+  `sync_kai_memory` reports `rechecks_requested`).
+
+**The job.** `corporate-memory-recheck` runs hourly on Postgres instances
+with `corporate_memory_v2.enabled` on. Like every scheduler row it is
+re-derived every minute, so it appears within a minute of the switch going on
+and disappears when it goes off, with no restart; a run that starts after the
+switch went off returns `skipped`. A tick re-checks at most three items,
+running every active check of each `check_runs_per_arm` times, within a
+780-second budget, so a verdict always covers all of the item's checks. It registers only on processes with a chat runtime, like
+`corporate-memory-check`.
+
+**What a verdict does.** Each re-check is a `memory_check_evaluations` row
+with `trigger = 'recheck'`, `item_id` and `item_revision` (no
+`proposal_id`); the proposal path never sees these rows.
+
+| Verdict | Evaluation | Item `verification` | Then |
+|---|---|---|---|
+| every check passed every run | `verified` / `recheck_passed` | `verified` | not due until the interval passes again |
+| a check never passed | `unverified` / `recheck_failed` | `failing` | one `update` proposal, unless one is already open for the item |
+| a check passed some runs | `unverified` / `recheck_flaky` | unchanged | not due until the interval passes again |
+| an attempt errored, the budget or chat cap ran out, the lease or deadline ran out | `unverified` with that reason, or paused and resumed next tick | unchanged | the item stays due and keeps its request |
+
+The `update` proposal carries the item's current statement unchanged, the
+reason "its memory check stopped passing: <question>", and one `recheck`
+evidence row per failing check (`source` `memory_check`, `thread_id` the
+evaluation id, the check's question, and "<passes>/<runs> passes; expected:
+…"). It is created `unverified` and is never sent to memory checks: checking
+an unchanged statement would only fail again. The reviewer edits and
+approves it, or rejects it and retires the item from its page. `recheck`
+evidence is never support for a revision.
+
+An item addressed to a group, or whose domains the check runner cannot see
+(no domain shared with Everyone), is never re-checked: the runner cannot act
+as the group. It gets one `unverified` / `audience_not_checkable` evaluation
+per revision and is never proposed for update on that basis.
+
+**Staleness.** Each tick also proposes retiring active items that nobody
+received or retrieved, and no re-check verified, for `stale_after_days`
+(default `90`; `0` turns it off), and that changed no later than that. At most
+ten such `retire` proposals open per tick, each with the reason "not used
+and not re-verified in <N> days" and no evidence. An item with an open
+`retire` proposal, or one rejected within the window, is skipped. `auto`
+never applies `retire`, so a person decides each one.
+
+## Loop health and Impact (M6)
+
+`GET /api/memory/pipeline?days=7` (`agnes admin memory pipeline [--days N]
+[--json]`) and the *Loop health* tab show, for the window:
+
+- **Runs** of `session-facets`, `corporate-memory-improve`,
+  `corporate-memory-check` and `corporate-memory-recheck`: queued and running
+  counts and the last ten runs with their counters and error;
+- **Cost** of the `corporate_memory` LLM workload per purpose, and today's
+  check spend against the budget;
+- **Signals** by kind and origin;
+- **Reviewer judgement** per signal kind: memory proposals approved as they
+  were, approved with edits and rejected in the window, and those still open;
+- **Embeddings**: on, or the lexical fallback (spec §10 criterion 8);
+- **Kai notes**: active and withdrawn.
+
+`GET /api/memory/impact?days=14` (`agnes admin memory impact [--days N]
+[--json]`) and the *Impact* tab give criterion 7's numbers: proposals
+created in the window, the share approved (applied ÷ decided), the share
+verified (verified ÷ checked by their memory checks), items delivered, and
+the chat conversations that used an item with their success rate (session
+analysis's `task_succeeded`). Beside them is the success rate of comparable
+conversations that used no item: those in the same topics when topic
+clustering has an active run (`basis: same_topics`), otherwise all chat
+conversations (`basis: all_conversations`), labelled on the page. Only chat
+conversations are attributed: analyst sessions have no record of which items
+they used yet. Both routes are admin only; on the DuckDB app-state backend
+they answer the typed `501`.
+
+## Enabling corporate memory on an instance
+
+Enabling an instance is an admin action on that instance: settings in `/admin/server-config` (or `agnes admin config`), plus the operator steps named below. No Terraform, Secret Manager entry or fleet `tfvars` change is involved. Run it on the development instance first, then on the pilot.
+
+### Before you start
+
+1. **The image carries M6**, meaning PR 4 is merged and the instance's release channel has a build after it. Check `/admin/server-config`: the `corporate_memory_v2` section lists `recheck_interval_days`.
+2. **The app-state backend is Postgres.** On DuckDB every memory route answers `501 requires_postgres_backend` and nothing runs.
+3. **The image is the `-rich` one** (the `agnes[embeddings]` extra) if you want topic comparison on *Impact* and embedding retrieval for the improvement agent. Without it, memory works with the lexical fallback, *Loop health* says so, and *Impact* compares with all chat conversations.
+4. **An LLM is configured** for structured extraction (the instance's `ai` settings), and the chat provider works, because memory checks run as real chat turns.
+5. **Estimate the backfill.** Turning memory on re-extracts the corpus once at signals prompt version 3 (spec §5.1). Open `/admin/session-analysis` and read the backfill estimate (#2541) for the selected version before turning the switch on.
+
+### Settings to turn on
+
+| Setting (`instance.yaml` path) | Switch name | Value | Why |
+|---|---|---|---|
+| `session_analysis.enabled` | `session_analysis` | `true` | Memory needs session analysis (spec §8.2). |
+| `session_analysis.model` | — | a small structured-extraction model id | One call per conversation; blank means the instance's frontier model. |
+| `session_analysis.clustering.enabled` | `session_analysis_clustering` | `true` (`-rich` image only) | Topics for *Impact*'s same-topic comparison. |
+| `corporate_memory_v2.enabled` | `corporate_memory_v2` | `true` | The rebuilt memory: signals, proposals, checks, delivery, re-checks. |
+| `corporate_memory_v2.approval_policy` | — | `review` | Every proposal waits for a person during the pilot (spec row 2). |
+| `corporate_memory_v2.min_distinct_users` | — | `2` | Only matters under `auto`. |
+| `corporate_memory_v2.check_daily_budget_usd` | — | `5` | Spec row 26. |
+| `corporate_memory_v2.check_runs_per_arm` | — | `3` | Spec row 26. |
+| `corporate_memory_v2.check_margin` | — | `0.5` | Spec row 26. |
+| `corporate_memory_v2.recheck_interval_days` | — | `14` | M6 default. |
+| `corporate_memory_v2.stale_after_days` | — | `90` | M6 default; a two-week pilot never reaches it. |
+| `corporate_memory_v2.trust_upstream_approval` | `memory_trust_upstream_approval` | `false` | Kai's approval does not count as review by default (spec row 9). |
+| `semantic_layer.annotations_enabled` | `semantic_annotations` | `true` | Source-gap proposals can be applied as semantic annotations (spec §5.10). |
+| `features.chat_user_memory` | `chat_user_memory` | `true` | **Suggest for everyone** on the chat line needs a personal notebook (spec row 19). |
+| `chat.daily_anthropic_spend_usd` | — | ≥ `check_daily_budget_usd` (default `20` is fine) | The check runner is bound by it too (spec row 34). |
+
+### Operator steps after the settings
+
+1. **Nothing to restart.** The settings are live: every request and every job reads them on each call, and the scheduler re-derives its job list every minute (`RECONCILE_INTERVAL_SECONDS`), so a row whose feature you just turned on is added within a minute. That covers `session-facets` (session analysis), `corporate-memory-improve` (hourly), `corporate-memory-check` (every 10 minutes) and `corporate-memory-recheck` (hourly).
+
+   **Verify they started:** open `/admin/improvement/health` → *Runs*, or run `agnes admin memory pipeline --json`. Within an hour `session-facets` has a recent run, and within 10 minutes `corporate-memory-check` does. "Run now" on `/admin/session-analysis` starts a session-analysis pass straight away.
+2. **Create memory domains** in `/admin/corporate-memory`. At least one is shared with **Everyone**, because a memory check runs only on everyone-addressed proposals and sees everyone's domains (spec rows 21 and 32). Share the group domains with their groups.
+3. **Name curators** in `/admin/access`: grant `memory_domain_curation` on a domain to the people who review it.
+4. **Kai notes** (instances with a Keboola connection only). In `/admin/semantic-layer`, make sure a Keboola Metastore semantic source with a `connection_id` is enabled. Its sweep imports approved Kai notes (M5b). Without one, the source is absent, not failing.
+5. **Tell the pilot users where to look:** `/memory/items` for what they receive, and **Suggest for everyone** in chat.
+
+### Checks after enabling (record the results on #3837)
+
+| When | Check | Where |
+|---|---|---|
+| +1 hour | Signals are arriving: counts by kind are rising. | `agnes admin memory signals list`, *Loop health* → Signals |
+| +1 day | The re-extraction finished, and its cost is what the estimate said. | `/admin/session-analysis`, *Loop health* → Cost |
+| +1 day | Proposals reach *Review*, memory checks run, and today's check spend stays under the budget. | *Review*, *Loop health* |
+| +2 days | An approved item reaches a chat. Ask a question it answers, then look at the item's *Usage*. | *Memory items* → item → Usage |
+| +7 days | Reviewer judgement per signal kind looks sane, with no kind mostly rejected. | *Loop health* → Reviewer judgement |
+| +14 days on the pilot | **Criterion 7:** *Impact* shows proposals created, share approved, share verified, items delivered, and conversations attributed with their success rate against the same topics. Paste a screenshot and the `agnes admin memory impact --days 14 --json` output on #3837, and close TEAG-283. | *Impact* |
+
+### Moving from development to pilot
+
+Move on when the development instance has run at least 7 days with:
+- no failed `corporate-memory-*` job left unexplained;
+- check spend under budget every day;
+- at least one item delivered and used.
+
+Then apply the same settings to the pilot `<instance>`. Domains and curators there are the pilot owner's call.
+
+### Turning it off
+
+Set `corporate_memory_v2.enabled: false`. Nothing is delivered, and checks, re-checks and signal capture stop. Items, proposals and signals are kept. Session analysis returns to its version 1 prompt and re-extracts nothing (spec §5.1). There is no legacy store to fall back to (spec row 35).

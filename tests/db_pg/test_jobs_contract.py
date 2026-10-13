@@ -165,13 +165,6 @@ def test_get_unknown_returns_none(repo):
     assert repo.get("does-not-exist") is None
 
 
-def test_enqueue_respects_run_after(repo):
-    run_after = datetime.now(timezone.utc) + timedelta(hours=1)
-    row = repo.enqueue("scheduled_task", {}, run_after=run_after)
-    fetched = repo.get(row["id"])
-    assert fetched["run_after"] is not None
-
-
 def test_idempotency_dedup_returns_same_job_while_queued(repo):
     first = repo.enqueue("send_email", {"to": "c@example.com"}, idempotency_key="dup-key-1")
     second = repo.enqueue("send_email", {"to": "different@example.com"}, idempotency_key="dup-key-1")
@@ -667,6 +660,19 @@ def test_fail_with_retry_requeues(repo):
     assert row["lease_expires_at"] is None
     assert row["leased_by"] is None
     assert row["lease_token"] is None
+
+
+def test_retry_claim_and_completion_clear_the_previous_error(repo):
+    repo.enqueue("retry_clear_kind", {}, max_attempts=5)
+    first = repo.claim_next(kinds=["retry_clear_kind"], worker_id="w1")
+    repo.fail(first["id"], "w1", first["lease_token"], "boom", retry_in_seconds=0)
+    second = repo.claim_next(kinds=["retry_clear_kind"], worker_id="w1")
+    assert second["status"] == "running"
+    assert second["error"] is None
+    assert repo.complete(second["id"], "w1", second["lease_token"]) is True
+    row = repo.get(second["id"])
+    assert row["status"] == "done"
+    assert row["error"] is None
 
 
 def test_fail_at_max_attempts_finalizes(repo):

@@ -100,7 +100,7 @@ def catalog(
         refresh_mode = t.get("refresh_mode") or "-"
         typer.echo(
             f"{t['id']:30s}  {t['source_type']:10s}  {t['query_mode']:8s}  "
-            f"{refresh_mode:10s}  {entity:18s}  {t.get('name', '')}"
+            f"{refresh_mode:10s}  {entity:18s}  {t.get('display_name') or t.get('name', '')}"
         )
 
 
@@ -250,7 +250,8 @@ def _echo_approval(approval) -> None:
         return
     line = f"Approval:     {state}"
     if state in ("approved", "lapsed"):
-        line += f" by {approval.get('approved_by')} at {approval.get('approved_at')}, max age {approval.get('max_age_s')}s"
+        approver = approval.get("approved_by_email") or approval.get("approved_by")
+        line += f" by {approver} at {approval.get('approved_at')}, max age {approval.get('max_age_s')}s"
         if approval.get("admin_override"):
             line += " (admin override)"
         if state == "lapsed":

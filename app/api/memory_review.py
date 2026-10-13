@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -15,6 +15,7 @@ from src.audit_helpers import log_safe
 from src.corporate_memory.curation import curated_domain_ids, sees_domains, sees_proposal
 from src.corporate_memory.retarget import retarget_to_memory
 from src.corporate_memory.review import ReviewError, decide, retire_item
+from src.corporate_memory.sharing import DomainSharing
 from src.repositories import (
     improvement_proposals_repo,
     memory_checks_repo,
@@ -64,6 +65,13 @@ class SemanticEditOut(BaseModel):
     supersedes_memory_item_ids: list[str]
 
 
+class MemorySharedWithOut(BaseModel):
+    kind: Literal["everyone", "groups", "admins_only"]
+    groups: list[str]
+    unshared_domains: list[str]
+    narrowed_by: list[str]
+
+
 class MemoryEvaluationSummaryOut(BaseModel):
     status: str
     reason: str | None
@@ -86,6 +94,9 @@ class MemoryProposalSummaryOut(BaseModel):
     domain_ids: list[str]
     conflict_item_ids: list[str]
     support_distinct_users: int
+    evidence_count: int = 0
+    signal_kinds: dict[str, int] = Field(default_factory=dict)
+    shared_with: MemorySharedWithOut
     directive_findings: list[dict[str, Any]]
     policy_decision: str | None
     decided_by: str | None
@@ -131,6 +142,7 @@ class MemoryItemOut(BaseModel):
     entities: list[str]
     audience: str
     domain_ids: list[str]
+    shared_with: MemorySharedWithOut
     proposal_id: str | None
     updated_at: str | None
 
@@ -294,8 +306,15 @@ def _evaluation(row: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
-def _summary(row: dict[str, Any], evaluation: dict[str, Any] | None = None) -> dict[str, Any]:
+def _summary(
+    row: dict[str, Any],
+    evaluation: dict[str, Any] | None,
+    sharing: DomainSharing,
+    evidence: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     payload = row.get("payload") or {}
+    audience = str(payload.get("audience") or "all")
+    domain_ids = list(payload.get("domain_ids") or [])
     return {
         "id": row["id"],
         "target_kind": row["target_kind"],
@@ -305,11 +324,14 @@ def _summary(row: dict[str, Any], evaluation: dict[str, Any] | None = None) -> d
         "subject": row["subject"],
         "title": str(payload.get("title") or row["subject"]),
         "statement": str(payload.get("statement") or ""),
-        "audience": str(payload.get("audience") or "all"),
+        "audience": audience,
         "audience_hint": payload.get("audience_hint"),
-        "domain_ids": list(payload.get("domain_ids") or []),
+        "domain_ids": domain_ids,
         "conflict_item_ids": list(payload.get("conflict_item_ids") or []),
         "support_distinct_users": int(row.get("support_distinct_users") or 0),
+        "evidence_count": int((evidence or {}).get("evidence_count") or 0),
+        "signal_kinds": dict((evidence or {}).get("signal_kinds") or {}),
+        "shared_with": sharing.describe(audience, domain_ids).as_dict(),
         "directive_findings": list(row.get("directive_findings") or []),
         "policy_decision": row.get("policy_decision"),
         "decided_by": row.get("decided_by"),
@@ -356,9 +378,10 @@ def _evidence(row: dict[str, Any]) -> MemoryEvidenceOut:
 
 def _proposal(row: dict[str, Any]) -> MemoryProposalOut:
     latest = memory_checks_repo().latest_evaluation(row["id"])
+    evidence = improvement_proposals_repo().evidence_summary([row["id"]]).get(row["id"])
     return MemoryProposalOut.model_validate(
         {
-            **_summary(row, latest),
+            **_summary(row, latest, DomainSharing.load(), evidence),
             "evidence": [_evidence(e) for e in row.get("evidence") or []],
             "verification": _verification(latest),
         }
@@ -389,8 +412,9 @@ def _sees_check(reviewer: _Reviewer, row: dict[str, Any]) -> bool:
     return True
 
 
-def _item(row: dict[str, Any], hidden: Collection[str] = frozenset()) -> MemoryItemOut:
-    out = MemoryItemOut.model_validate(_fields(MemoryItemOut, row, "updated_at"))
+def _item(row: dict[str, Any], hidden: Collection[str], sharing: DomainSharing) -> MemoryItemOut:
+    shared = sharing.describe(str(row.get("audience") or "all"), row.get("domain_ids") or []).as_dict()
+    out = MemoryItemOut.model_validate({**_fields(MemoryItemOut, row, "updated_at"), "shared_with": shared})
     return out.model_copy(update={"proposal_id": None}) if out.proposal_id in hidden else out
 
 
@@ -459,9 +483,15 @@ def list_memory_proposals(
         action=action,
         include_admin_only=reviewer.curated is None,
     )
-    evaluations = memory_checks_repo().latest_evaluations([r["id"] for r in rows])
+    ids = [r["id"] for r in rows]
+    evaluations = memory_checks_repo().latest_evaluations(ids)
+    evidence = improvement_proposals_repo().evidence_summary(ids)
+    sharing = DomainSharing.load()
     return MemoryProposalListResponse(
-        proposals=[MemoryProposalSummaryOut.model_validate(_summary(r, evaluations.get(r["id"]))) for r in rows]
+        proposals=[
+            MemoryProposalSummaryOut.model_validate(_summary(r, evaluations.get(r["id"]), sharing, evidence.get(r["id"])))
+            for r in rows
+        ]
     )
 
 
@@ -505,7 +535,7 @@ def decide_memory_proposal(
     annotation = result.get("annotation")
     response = MemoryDecisionOut(
         proposal=_proposal(result["proposal"]),
-        item=_item(item) if item else None,
+        item=_item(item, frozenset(), DomainSharing.load()) if item else None,
         annotation=SemanticAnnotationAdminOut.model_validate(annotation) if annotation else None,
     )
     if result["proposal"]["target_kind"] == SEMANTIC_TARGET_KIND:
@@ -553,7 +583,8 @@ def list_memory_items(
     else:
         rows = _curated_items(reviewer.curated, domain_id, status, limit)
     hidden = _hidden_proposals(reviewer, [r.get("proposal_id") for r in rows])
-    return MemoryItemListResponse(items=[_item(r, hidden) for r in rows])
+    sharing = DomainSharing.load()
+    return MemoryItemListResponse(items=[_item(r, hidden, sharing) for r in rows])
 
 
 @router.get("/items/{item_id}", response_model=MemoryItemDetailOut)
@@ -575,7 +606,7 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
     )
     return MemoryItemDetailOut.model_validate(
         {
-            **_item(row, hidden).model_dump(),
+            **_item(row, hidden, DomainSharing.load()).model_dump(),
             "revisions": [_revision(r, hidden) for r in revisions],
             "evidence": [_evidence(e) for e in evidence],
         }
@@ -624,7 +655,7 @@ def retire_memory_item(item_id: str, body: MemoryRetireIn, reviewer: _Reviewer =
         params={"note": body.note},
         result="success",
     )
-    return _item(retired, _hidden_proposals(reviewer, [retired.get("proposal_id")]))
+    return _item(retired, _hidden_proposals(reviewer, [retired.get("proposal_id")]), DomainSharing.load())
 
 
 @router.get("/checks", response_model=MemoryCheckListResponse)
