@@ -330,6 +330,7 @@ class CorpusChunksPgRepository:
         readable = scope.readable_chunks("rc")
         with self._engine.begin() as conn:
             conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
+            scope.tune_search_connection(conn)
             row = conn.execute(sa.text(f"SELECT COUNT(*) FROM {readable.text}"), readable.params).first()
         return int(row[0]) if row else 0
 
@@ -526,6 +527,7 @@ class CorpusChunksPgRepository:
             **scope_params,
         }
         with self._engine.connect() as conn:
+            scope.tune_search_connection(conn)
             rows = (
                 conn.execute(
                     sa.text(
@@ -784,5 +786,6 @@ class CorpusChunksPgRepository:
             "ORDER BY cc.file_id, cc.ordinal LIMIT :limit"
         )
         with self._engine.connect() as conn:
+            scope.tune_search_connection(conn)
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [dict(r, embedding=None) for r in rows]

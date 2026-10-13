@@ -1,7 +1,26 @@
 {
   "path": "/admin/news",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "News editor",
+    "chrome": "admin",
+    "guard": "news",
+    "admin": true
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin/news_editor.html"
+      ],
+      "react": [
+        "web/src/routes/admin/news.tsx",
+        "web/src/features/admin-news/"
+      ]
+    },
+    "shared": []
   },
   "gate": {
     "maxDiffRatio": 0.001,

@@ -42,12 +42,14 @@ def access_status(
         stats = drive.get("walk_stats") or {}
         typer.echo(
             f"drive {drive['drive_id']}: walk {drive['delta_status']} (last {drive.get('delta_synced_at') or 'never'}, "
-            f"{'fresh' if drive.get('fresh') else 'not fresh'}) · ACL Sets ok {sets.get('ok', 0)}, "
+            f"{'ready' if drive.get('fresh') else 'not ready'}) · ACL Sets ok {sets.get('ok', 0)}, "
             f"partial {sets.get('partial', 0)} · files bound {drive['bindings'].get('verified', 0)}, "
             f"unverified {drive['bindings'].get('unverified', 0)} · {stats.get('seconds', '-')} s"
         )
         if drive.get("walk_error"):
             typer.echo(f"  last error: {drive['walk_error']}")
+    for scope in body.get("not_walked_scopes") or []:
+        typer.echo(f"{scope['kind']} {scope['id']}: never walked (not ready)")
     entries = body.get("entries") or {}
     typer.echo(
         f"ignored permission entries: {entries.get('ignored_total', 0)} "
