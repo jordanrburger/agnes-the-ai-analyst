@@ -188,7 +188,10 @@ As built: an unread site policy (`status` other than `ok`, or no row) counts as 
 the `read_model` switch in `/admin/server-config` (help, option label, `_KNOWN_FIELDS` hint, switch description):
 Agnes does not enforce restricted site access or restricted content discovery; confirm with the tenant's IT that
 neither is used before the switch. Admin guide, design §3.4 / D15 and programme plan §6 step 4 updated. Custom
-permission levels without "Open Items" stay display-only (sp-acl-impl-lead, pending the product owner).
+permission levels without "Open Items" (product owner, 2026-10-13, option B): the same treatment. The site is not
+hidden; the connection panel, the wizard scope step and the `read_model` help, hint and switch description warn that
+Graph may report such a level as `read` and its holders may then read the content. Programme plan §1 and §6 step 4
+and design §3.4 / §9 updated. No storage, audit, migration or CLI.
 
 ### Task 7. Docs, changelog, glossary, C4
 

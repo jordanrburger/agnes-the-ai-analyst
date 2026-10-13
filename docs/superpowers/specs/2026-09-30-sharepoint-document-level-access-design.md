@@ -523,8 +523,8 @@ shared with someone outside them**. So a file-level ACL alone would over-grant t
   fallback this line used to describe would hide every SharePoint file on the first customer's tenant. Instead Agnes
   warns where an admin adds a SharePoint connection or scope and next to the `read_model` switch, and the customer's
   IT confirms before the switch that neither policy is used. A policy that is read (`status = 'ok'`) and restricts
-  the site is still applied as described above. Custom permission levels without "Open Items" (plan §1) keep their
-  own rule.
+  the site is still applied as described above. Custom permission levels without "Open Items" get the same
+  treatment (product owner, 2026-10-13, plan §1): the site is not hidden, and Agnes warns.
 - On a tenant that does not use either policy, which is probably the customer's case, nothing changes.
 - Whether both policies are readable app-only is a precondition (§9).
 
@@ -998,7 +998,10 @@ Still open:
   v6 (validation E11): a level built from View Items, Open, View Pages and Browse User Information, without Open
   Items, is reported as `restrictedView`, and the user cannot download the file. Which other combinations Graph
   flattens to `read` is still open; the site's role definitions are readable app-only, so the build flags any site
-  that defines a level without Open Items (implementation plan §1).
+  that defines a level without Open Items (implementation plan §1). Decided 2026-10-13 (product owner): such a
+  site is not hidden. Agnes warns on the connection panel, in the wizard scope step and in the `read_model` help
+  text that Graph may report the level as `read` and its holders may then read the content; the customer's IT is
+  consulted before the switch (plan §6 step 4).
 - **Site groups with hidden membership** (v6: measured, E10): such a group appears as an ordinary `siteGroup` entry
   and its members answer `403` through SharePoint REST with read-only consent. Whether a SharePoint-API full-control
   app can read them is not tested (no such app exists on the tenant); under N9 such a group grants nobody.

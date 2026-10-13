@@ -56,8 +56,11 @@ Not verified, and where the plan checks it:
   `write`, `owner` grant" rule handles it. PR #3319 saw another custom level reported as `read`, and read-only
   consent cannot read which level an entry uses. Slice 2 reads each
   site's role definitions (`_api/web/roledefinitions`); a site that defines a level without "Open Items" is flagged
-  on the connection page and its SharePoint content stays hidden until an admin confirms the level is not used for
-  documents (fail closed). Hidden-membership site groups are measured (validation E10).
+  on the connection page. Decided 2026-10-13 (product owner), the same lightweight treatment as restricted site
+  access: the site's content is not hidden. Agnes warns on the connection panel, in the wizard scope step and in
+  the `read_model` help text that such a level may be reported by Graph as `read` and Agnes may then let its holders
+  read the content. No storage, audit, migration or CLI. Hidden-membership site groups are measured (validation
+  E10).
 
 ## 2. How the switch-over works (refines design §7)
 
@@ -646,5 +649,8 @@ lost; every SharePoint file still bound; the leak matrix unchanged before and af
    content discovery on the connected sites (Agnes cannot read either with read-only consent and treats an unread
    policy as not restricted, design §3.4). Announce (D18), then switch the customer instance to `document`. TEAG-314's reworded negative test (O1(b)) runs
    there with `p-none`-like users, read-only.
+   After the first walk on the customer instance, and before the switch, check on the connection panel whether a
+   connected site defines a custom permission level without "Open Items". If one does, discuss how the level is used
+   with the customer's IT before the switch (§1, decided 2026-10-13).
 5. Slice 8 after two weeks on `document` without a rollback.
 6. Libraries with sensitive documents are added after slice 8 (§2).

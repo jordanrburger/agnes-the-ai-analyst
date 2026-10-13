@@ -251,6 +251,9 @@
         <p class="ds-wizard-lede">
           Agnes does not enforce SharePoint's restricted site access or restricted content discovery. A file on such a site is readable in Agnes by everyone its own permissions name, so confirm with your tenant's IT that neither policy is used on the sites you pick.
         </p>
+        <p class="ds-wizard-lede">
+          A site that defines a custom permission level without “Open Items” is not hidden either. SharePoint may report that level as read, and Agnes may then let the people who hold it read the content. The connection's document-permissions panel lists such sites after the first walk.
+        </p>
 
         {# What this connection already has configured, rendered from the
            scope rows alone — never from the live tree, which cannot show

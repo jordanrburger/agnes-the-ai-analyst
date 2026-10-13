@@ -9,3 +9,8 @@
 - The connection's *Document permissions* panel and `agnes admin sharepoint access status` show each library as
   ready or not ready, list scopes that were never walked, and count the documents hidden until their library is
   ready.
+- The SharePoint connection wizard and the `read_model` setting warn that the `document` read model does not
+  enforce restricted site access or restricted content discovery, and that a site's custom permission level without
+  "Open Items" may be reported as read, so its holders may read the content; the *Document permissions* panel repeats
+  the second warning next to each site that defines such a level. Confirm both with the tenant's IT before switching
+  to `document`.

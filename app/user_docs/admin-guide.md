@@ -449,6 +449,13 @@ site policy would stop them in SharePoint. Before you switch to `document`,
 confirm with your tenant's IT that neither policy is used on the connected
 sites.
 
+**Custom permission levels without "Open Items" are not hidden.** A site
+can define its own permission level. SharePoint may report a level without
+"Open Items" as read, and {{ brand }} may then let the people who hold it
+read the content. The document-permissions panel of the connection lists
+every site that defines such a level; before you switch to `document`,
+discuss with your tenant's IT how that level is used.
+
 Before the switch to `document`, {{ brand }} has to know which existing
 documents came from SharePoint. A background job works this out for every
 document, including documents that were moved to another collection and the
@@ -529,7 +536,8 @@ It also counts:
   search does not show them the document, and neither does {{ brand }}. To
   give them access in {{ brand }}, share the document with them directly in
   SharePoint.
-- **Custom permission levels without "Open Items"**, per site.
+- **Custom permission levels without "Open Items"**, per site. Such a site
+  is not hidden; see the warning above.
 - **SharePoint documents with no binding**, among them documents that have
   no SharePoint source id, which a walk cannot find. They stay hidden once
   the `document` read model is on.

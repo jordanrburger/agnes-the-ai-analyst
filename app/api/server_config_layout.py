@@ -1173,6 +1173,9 @@ FIELDS: dict[str, _Field] = {
         "Agnes does not enforce SharePoint's restricted site access or restricted content discovery: a file "
         "on such a site is readable in Agnes by everyone its own permissions name. Confirm with the tenant's "
         "IT that neither policy is used before you switch to document. "
+        "A site that defines a custom permission level without Open Items is not hidden: SharePoint may report "
+        "that level as read, and Agnes may then let its holders read the content. The connection panel lists "
+        "such sites; discuss how the level is used with the tenant's IT before you switch. "
         "Switching to the document model is refused until every document's origin has been classified.",
         "control": "radio",
         "option_labels": {

@@ -3548,7 +3548,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "every ingested SharePoint item has been classified by origin, and "
                 "needs the Postgres app-state backend. Restricted site access and "
                 "restricted content discovery are not enforced: confirm with the "
-                "tenant's IT that neither is used before you switch to document."
+                "tenant's IT that neither is used before you switch to document. "
+                "A custom permission level without Open Items may be reported as "
+                "read, and its holders may then read the content in Agnes."
             ),
         },
         "access": {
