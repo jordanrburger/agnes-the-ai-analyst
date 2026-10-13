@@ -137,6 +137,10 @@ describe('Your artifact agent', () => {
         body: { event_id: 'evt_skipped' },
       }),
     )
-    expect(await screen.findByText('Reported as missed')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Report a missed change' }),
+      ).not.toBeInTheDocument(),
+    )
   })
 })

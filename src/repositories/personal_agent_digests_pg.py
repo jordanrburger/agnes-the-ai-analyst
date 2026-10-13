@@ -33,14 +33,21 @@ class PersonalAgentDigestsPgRepository:
         terminal = {int(p): v for p, v in dispositions.items() if v in CLAIMED_DISPOSITIONS}
         if not terminal:
             return 0
-        events = conn.execute(
-            sa.text("SELECT position, event_id FROM artifact_events WHERE position IN :positions").bindparams(
-                sa.bindparam("positions", expanding=True)
-            ),
-            {"positions": list(terminal)},
-        ).all()
+        known = {
+            int(position): str(event_id)
+            for position, event_id in conn.execute(
+                sa.text("SELECT position, event_id FROM artifact_events WHERE position IN :positions").bindparams(
+                    sa.bindparam("positions", expanding=True)
+                ),
+                {"positions": list(terminal)},
+            )
+        }
         written = 0
-        for position, event_id in events:
+        for position, disposition in terminal.items():
+            event_id = known.get(position)
+            if event_id is None:
+                event_id = f"gone:{batch_id}:{position}"
+                disposition = "inaccessible"
             result = conn.execute(
                 sa.text(
                     "INSERT INTO personal_agent_dispositions (id, user_id, batch_id, event_id, disposition) "
@@ -51,7 +58,7 @@ class PersonalAgentDigestsPgRepository:
                     "uid": user_id,
                     "batch": batch_id,
                     "event": event_id,
-                    "disposition": terminal[int(position)],
+                    "disposition": disposition,
                 },
             )
             written += int(result.rowcount)
@@ -228,6 +235,12 @@ class PersonalAgentDigestsPgRepository:
 
     def release(self, digest_id: str) -> bool:
         with self._engine.begin() as conn:
+            locked = conn.execute(
+                sa.text("SELECT 1 FROM personal_agent_digests WHERE id = :id AND state = 'ready' FOR UPDATE"),
+                {"id": digest_id},
+            ).first()
+            if locked is None:
+                return False
             conn.execute(
                 sa.text(
                     "UPDATE personal_agent_digest_items SET state = 'pending', digest_id = NULL "
@@ -239,10 +252,8 @@ class PersonalAgentDigestsPgRepository:
                 sa.text("UPDATE personal_agent_dispositions SET digest_id = NULL WHERE digest_id = :id"),
                 {"id": digest_id},
             )
-            result = conn.execute(
-                sa.text("DELETE FROM personal_agent_digests WHERE id = :id AND state = 'ready'"), {"id": digest_id}
-            )
-        return bool(result.rowcount)
+            conn.execute(sa.text("DELETE FROM personal_agent_digests WHERE id = :id"), {"id": digest_id})
+        return True
 
     def items(self, digest_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -267,7 +278,7 @@ class PersonalAgentDigestsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT d.*, e.artifact_id, e.kind, e.thread_id, e.created_at AS event_created_at "
+                    "SELECT d.*, e.artifact_id, e.kind, e.thread_id, e.comment_id, e.created_at AS event_created_at "
                     "FROM personal_agent_dispositions d LEFT JOIN artifact_events e ON e.event_id = d.event_id "
                     "WHERE d.digest_id = :id AND d.disposition IN :names ORDER BY d.recorded_at, d.id"
                 ).bindparams(sa.bindparam("names", expanding=True)),
@@ -284,6 +295,22 @@ class PersonalAgentDigestsPgRepository:
                 ).first()
                 is not None
             )
+
+    def disposed_event(self, user_id: str, event_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT d.event_id, e.artifact_id, e.kind, e.thread_id, e.comment_id "
+                        "FROM personal_agent_dispositions d LEFT JOIN artifact_events e ON e.event_id = d.event_id "
+                        "WHERE d.user_id = :uid AND d.event_id = :event LIMIT 1"
+                    ),
+                    {"uid": user_id, "event": event_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
 
     def report_missed(self, user_id: str, event_id: str) -> dict[str, Any] | None:
         with self._engine.begin() as conn:

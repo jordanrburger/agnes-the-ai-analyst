@@ -107,10 +107,10 @@ def enqueue_due(now: datetime | None = None) -> int:
     return queued
 
 
-def run_digest_job(payload: dict, claim: Any) -> dict[str, Any]:
+def run_digest_job(payload: dict, claim: Any, now: datetime | None = None) -> dict[str, Any]:
     from src.personal_agent.batches import live_reason
     from src.personal_agent.delivery import enqueue_outbox
-    from src.repositories import personal_agent_digests_repo
+    from src.repositories import personal_agent_digests_repo, personal_agent_settings_repo
 
     user_id = str(payload.get("user_id") or "")
     if not digest_enabled() or live_reason(user_id) is not None:
@@ -119,7 +119,10 @@ def run_digest_job(payload: dict, claim: Any) -> dict[str, Any]:
         local_date = date.fromisoformat(str(payload.get("local_date")))
     except ValueError:
         return {"skipped": "bad_date"}
-    result = claim_digest(user_id, local_date, str(payload.get("timezone") or DEFAULT_ZONE), claim.lease_token)
+    zone, zone_name = _zone(personal_agent_settings_repo().get(user_id).get("timezone"))
+    if (now or datetime.now(UTC)).astimezone(zone).date() != local_date:
+        return {"skipped": "stale_date"}
+    result = claim_digest(user_id, local_date, zone_name, claim.lease_token)
     digest = result["digest"]
     if digest["state"] in ("ready", "composing"):
         outbox = personal_agent_digests_repo().outbox_for_digest(digest["id"])
@@ -146,6 +149,19 @@ def _titled(cache: dict[str, dict | None], artifact_id: str) -> dict[str, Any]:
         "artifact_id": artifact_id,
         "artifact_title": artifact.get("title"),
         "artifact_url": artifact_url(artifact),
+    }
+
+
+def _event_dep(row: dict[str, Any]) -> dict[str, Any] | None:
+    artifact_id = row.get("artifact_id")
+    if not artifact_id:
+        return None
+    thread_ids = [str(row["thread_id"])] if row.get("kind") in THREAD_KINDS and row.get("thread_id") else []
+    reply_ids = [str(row["comment_id"])] if thread_ids and row.get("comment_id") else []
+    return {
+        "artifact_id": str(artifact_id),
+        "thread_ids": thread_ids,
+        "reply_ids": [rid for rid in reply_ids if rid not in thread_ids],
     }
 
 
@@ -178,10 +194,8 @@ def render(digest_id: str, user: dict[str, Any]) -> dict[str, Any] | None:
     skipped = []
     for row in skipped_rows:
         artifact_id = row.get("artifact_id")
-        thread_ids = [str(row["thread_id"])] if row.get("kind") in THREAD_KINDS and row.get("thread_id") else []
-        if not artifact_id or not deps_readable_by(
-            judged, [{"artifact_id": str(artifact_id), "thread_ids": thread_ids}]
-        ):
+        dep = _event_dep(row)
+        if dep is None or not deps_readable_by(judged, [dep]):
             unavailable += 1
             continue
         skipped.append(
@@ -219,6 +233,12 @@ def render_recent(user: dict[str, Any], limit: int = LIST_LIMIT) -> list[dict[st
 
 
 def report_missed(user_id: str, event_id: str) -> dict[str, Any] | None:
-    from src.repositories import personal_agent_digests_repo
+    from src.repositories import personal_agent_digests_repo, users_repo
 
-    return personal_agent_digests_repo().report_missed(user_id, event_id)
+    repo = personal_agent_digests_repo()
+    event = repo.disposed_event(user_id, event_id)
+    person = users_repo().get_by_id(user_id)
+    dep = _event_dep(event) if event else None
+    if person is None or dep is None or not deps_readable_by({**person, "is_admin": False}, [dep]):
+        return None
+    return repo.report_missed(user_id, event_id)

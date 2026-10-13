@@ -288,3 +288,120 @@ def test_uncertain_inbox_retry_rechecks_access_before_sending(world, pg_engine, 
 
     assert delivery.deliver(outbox["id"]) == {"dropped": "access_changed"}
     assert rows(pg_engine, "SELECT * FROM notifications WHERE kind = 'personal_agent_message'") == []
+
+
+def test_stale_digest_job_does_nothing_and_today_creates_one(world, pg_engine, monkeypatch):
+    from app import notifications
+    from app.worker.registry import ClaimContext
+    from src.personal_agent import digest
+
+    monkeypatch.setattr(notifications, "publish_notification", lambda user, payload, **kw: None)
+    _produce(world, pg_engine, monkeypatch)
+    now = datetime(2027, 1, 6, 9, tzinfo=UTC)
+    stale = {"user_id": PERSON, "local_date": "2027-01-05", "timezone": "UTC"}
+    current = {"user_id": PERSON, "local_date": "2027-01-06", "timezone": "UTC"}
+
+    assert digest.run_digest_job(stale, ClaimContext("job_1", "lease_1"), now=now) == {"skipped": "stale_date"}
+    assert rows(pg_engine, "SELECT * FROM personal_agent_digests") == []
+    created = digest.run_digest_job(current, ClaimContext("job_2", "lease_2"), now=now)
+    assert created["created"] is True
+    assert rows(pg_engine, "SELECT state FROM personal_agent_digest_items")[0]["state"] in ("claimed", "delivered")
+
+
+def test_release_after_delivery_leaves_claims_intact(world, pg_engine, monkeypatch):
+    from src.repositories import personal_agent_digests_repo
+
+    _, digest_id = _claimed_digest(world, pg_engine, monkeypatch)
+    personal_agent_digests_repo().mark_delivered(digest_id, datetime.now(UTC))
+
+    assert personal_agent_digests_repo().release(digest_id) is False
+
+    assert rows(pg_engine, "SELECT state FROM personal_agent_digest_items")[0]["state"] == "delivered"
+    assert rows(pg_engine, "SELECT state FROM personal_agent_digests")[0]["state"] == "delivered"
+    assert all(
+        d["digest_id"] == digest_id for d in rows(pg_engine, "SELECT digest_id FROM personal_agent_dispositions")
+    )
+
+
+def test_disposition_survives_a_deleted_event_and_counts_as_inaccessible(world, pg_engine):
+    from src.repositories import personal_agent_digests_repo
+
+    repo = personal_agent_digests_repo()
+    with repo.engine.begin() as conn:
+        assert repo.record_dispositions(conn, PERSON, "pab_gone", {987654: "unimportant"}) == 1
+
+    stored = rows(pg_engine, "SELECT disposition FROM personal_agent_dispositions WHERE batch_id = 'pab_gone'")
+    assert [row["disposition"] for row in stored] == ["inaccessible"]
+
+
+def _comment_event(world, pg_engine, kind="comment"):
+    from src.repositories import artifact_comments_repo, artifact_events_repo
+    from tests.db_pg._personal_agent_wake_util import OWNER
+
+    pub = make_artifact(world)
+    thread = world.create_comment(actor={"id": OWNER}, artifact_id=pub["id"], body="A remark")
+    reply_row = artifact_comments_repo().add_reply(thread["id"], body="A reply", author_user_id=OWNER)
+    with pg_engine.begin() as conn:
+        event_id = artifact_events_repo().insert(
+            conn,
+            {
+                "artifact_id": pub["id"],
+                "kind": kind,
+                "audience": "recipient",
+                "actor_user_id": OWNER,
+                "actor_agent_id": None,
+                "target_user_id": PERSON,
+                "thread_id": thread["id"],
+                "comment_id": reply_row["id"],
+                "source_ref": uuid4_hex(),
+                "detail": {},
+            },
+        )
+    return pub, thread, reply_row, event_id
+
+
+def uuid4_hex():
+    from uuid import uuid4
+
+    return uuid4().hex
+
+
+def _dispose(pg_engine, event_id, digest_id=None):
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO personal_agent_dispositions (id, user_id, batch_id, event_id, disposition, digest_id) "
+                "VALUES (:id, :uid, 'pab_x', :event, 'unimportant', :digest)"
+            ),
+            {"id": f"pds_{uuid4_hex()}", "uid": PERSON, "event": event_id, "digest": digest_id},
+        )
+
+
+def test_skipped_event_with_a_deleted_reply_is_no_longer_available(world, pg_engine, monkeypatch):
+    from src.personal_agent import digest
+
+    _, digest_id = _claimed_digest(world, pg_engine, monkeypatch)
+    _, _, reply_row, event_id = _comment_event(world, pg_engine)
+    _dispose(pg_engine, event_id, digest_id)
+    assert [s["event_id"] for s in digest.render(digest_id, _person())["skipped"]] == [event_id]
+
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM artifact_comment_replies WHERE id = :id"), {"id": reply_row["id"]})
+    after = digest.render(digest_id, _person())
+
+    assert after["skipped"] == []
+    assert after["unavailable_count"] >= 1
+
+
+def test_report_missed_is_refused_when_the_event_is_no_longer_readable(world, pg_engine, monkeypatch):
+    from src.personal_agent import digest
+
+    pub, _, _, event_id = _comment_event(world, pg_engine)
+    _dispose(pg_engine, event_id)
+    assert digest.report_missed(PERSON, event_id)["created"] is True
+
+    from tests.db_pg._personal_agent_wake_util import narrow
+
+    narrow(pg_engine, pub["id"])
+
+    assert digest.report_missed(PERSON, event_id) is None
