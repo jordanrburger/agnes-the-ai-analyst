@@ -516,3 +516,27 @@ def test_a_failed_start_job_settles_the_run_it_was_for(actions_env, monkeypatch)
     with pytest.raises(RuntimeError):
         kinds._run_report_action_start({"run_id": second["id"]})
     assert action_runs.status(env["artifact"], _reader(), second["id"])["status"] == "unknown"
+
+
+def test_an_action_workspace_carries_the_agents_instructions_and_nothing_else(actions_env, tmp_path):
+    from app.chat.action_mode import ACTION_MODE_CLAUDE_MD
+    from app.chat.manager import ChatManager
+    from app.chat.workdir import WorkdirManager
+
+    env = actions_env
+
+    class Core:
+        def _load_agent_row(self, agent_id):
+            return env["agents"].get_by_id(agent_id)
+
+    session = SimpleNamespace(id="chat_action_1", agent_id="agent-linear")
+    text = ChatManager._action_claude_md(Core(), session)
+    assert text.startswith(ACTION_MODE_CLAUDE_MD) and "Open one issue." in text
+    bare = SimpleNamespace(id="chat_action_2", agent_id=None)
+    assert ChatManager._action_claude_md(Core(), bare) == ACTION_MODE_CLAUDE_MD
+
+    manager = WorkdirManager.__new__(WorkdirManager)
+    manager._data_dir = tmp_path
+    root = manager.prepare_action_session_dir(session.id, text)
+    assert sorted(p.name for p in root.iterdir()) == [".claude", "CLAUDE.md", "work"]
+    assert "Open one issue." in (root / "CLAUDE.md").read_text(encoding="utf-8")
