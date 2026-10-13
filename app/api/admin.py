@@ -1057,6 +1057,18 @@ def _validate_retention_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+def _validate_certified_queries_section(sections: dict[str, dict[str, Any]]) -> None:
+    section = sections.get("certified_queries")
+    if not isinstance(section, dict) or section.get("check_time") is None:
+        return
+    from src.semantic.certified_query_checks import normalize_check_time
+
+    try:
+        normalize_check_time(section["check_time"])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
 def _validate_session_analysis_section(sections: dict[str, dict[str, Any]]) -> None:
     """Reject a cadence the resolver would not be able to read.
 
@@ -1158,6 +1170,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_filtered_runs_per_hour",
         "max_filtered_runs_per_identity_per_hour",
         "max_filtered_cache_bytes_per_artifact",
+        "viewer_results_per_query",
     }
 )
 
@@ -1378,8 +1391,13 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 detail=(
                     f"artifacts.limits.{extra[0]} cannot be changed here; only form_response_max_bytes, "
                     "max_filtered_runs_per_hour, max_filtered_runs_per_identity_per_hour and "
-                    "max_filtered_cache_bytes_per_artifact are."
+                    "max_filtered_cache_bytes_per_artifact and viewer_results_per_query are."
                 ),
+            )
+        kept = limits.get("viewer_results_per_query")
+        if kept is not None and (isinstance(kept, bool) or not isinstance(kept, int) or not 1 <= kept <= 50):
+            raise HTTPException(
+                status_code=422, detail="artifacts.limits.viewer_results_per_query must be an integer from 1 to 50"
             )
         for field in (
             "max_filtered_runs_per_hour",
@@ -1866,6 +1884,34 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"of {_SUPPORT_RETRY_INTERVAL_MIN}, at least {_SUPPORT_RETRY_INTERVAL_MIN}): the "
                 f"scheduler runs on whole minutes, got {interval!r}"
             ),
+        )
+
+
+def _validate_sharepoint_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("sharepoint")
+    if not isinstance(patch, dict) or patch.get("read_model") != "document":
+        return
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    if switch_value("sharepoint_read_model") == "document":
+        return
+    if not use_pg():
+        raise HTTPException(status_code=422, detail="requires_postgres_backend")
+    from src.sharepoint_access.origin import classification_pending
+
+    if classification_pending() > 0:
+        from src.repositories import jobs_repo
+
+        jobs_repo().enqueue(
+            "sharepoint-origin-classify", {"requested": True}, idempotency_key="sharepoint-origin-classify"
+        )
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "sharepoint_origin_classification_pending",
+                "message": ("Classifying SharePoint documents by origin has started. Retry the save in a few minutes."),
+            },
         )
 
 
@@ -2641,6 +2687,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # instance.yaml/env-only, unrendered here, same as before this section
     # existed — declaring one field does not require declaring its siblings.
     "retention",
+    "certified_queries",
     # `artifacts` is editable for `code_review.model` and `status_bars.*` —
     # see `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked
     # switch stays locked.
@@ -2721,6 +2768,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_filtered_runs_per_hour"),
         ("limits", "max_filtered_runs_per_identity_per_hour"),
         ("limits", "max_filtered_cache_bytes_per_artifact"),
+        ("limits", "viewer_results_per_query"),
         ("reports", "recommended_design_system"),
         ("reports", "recommended_content_system"),
     ),
@@ -2884,7 +2932,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "data_apps": "live",
     "agents": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
-    "sharepoint": "live",  # matches its switch — no other known key under this section
+    "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
     "artifacts": "live",
@@ -2895,6 +2943,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "upload": "live",
     "agent_runtime": "live",
     "knowledge": "live",
+    "certified_queries": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
     "semantic_layer": "live",
@@ -3470,6 +3519,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "stay in the wizard. New feature — off by default."
             ),
         },
+        "read_model": {
+            "kind": "select",
+            "options": ["collection", "document"],
+            "default": _switch_default_path(("sharepoint", "read_model"), "collection"),
+            "hint": (
+                "Which access model decides who sees SharePoint content. collection "
+                "(default): a document is visible through the collection it was "
+                "ingested into. document: each document is visible according to its "
+                "own SharePoint permissions. Switching to document is refused until "
+                "every ingested SharePoint item has been classified by origin, and "
+                "needs the Postgres app-state backend."
+            ),
+        },
     },
     "access_policies": {
         "enabled": {
@@ -3734,6 +3796,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "(POST /api/v1/sessions/{session_id}/files/link and the agent_session_file_download "
                 "MCP tool). Clamped to 60-86400; default 600. Read on every mint, so a save applies "
                 "to the next link without a restart."
+            ),
+        },
+    },
+    "certified_queries": {
+        "check_time": {
+            "kind": "string",
+            "default": "02:30",
+            "hint": (
+                "Time of day (HH:MM, UTC) when the daily sweep re-runs every certified query that an "
+                "artifact uses. Only a daily time is accepted. A check counts as overdue after 26 hours, "
+                "so moving the time later can leave a check overdue until the sweep next runs. Read on "
+                "every scheduler reconcile (about a minute), no restart."
             ),
         },
     },
@@ -4014,6 +4088,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "(1024 to 204800, the document-comment size cap). Read per call, so a save applies to the next answer."
                     ),
                 },
+                "viewer_results_per_query": {
+                    "kind": "int",
+                    "default": 5,
+                    "hint": (
+                        "Recent per-reader results of each query that stay inspectable by id (1 to 50). "
+                        "Read per call."
+                    ),
+                },
                 "max_filtered_runs_per_hour": {
                     "kind": "int",
                     "default": 60,
@@ -4175,6 +4257,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "is delivered."
             ),
         },
+        "model": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Model for the memory signal pass, the improvement agent and memory-check drafting. "
+                "Blank: claude-haiku-5-5 when the AI provider is Anthropic or Vertex, falling back to the "
+                "session analysis model for the run when the provider reports Haiku 5.5 unavailable; with an "
+                "OpenAI-compatible provider, the session analysis model. A model set here is used as is, "
+                "with no fallback. Read on every run, no restart."
+            ),
+        },
         "approval_policy": {
             "kind": "select",
             "options": ["review", "auto"],
@@ -4211,6 +4304,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 4,
             "hint": "How many memory-check attempts of one proposal run at the same time. The check runner may hold this many chat sessions at once, above chat.concurrency_per_user. Clamped 1-16.",
+        },
+        "recheck_interval_days": {
+            "kind": "int",
+            "default": 14,
+            "hint": "Re-run each memory item's checks this often, within the daily check budget. 0 runs re-checks only when one is requested (an edited approval, a withdrawn Kai note). Clamped 0-365.",
+        },
+        "stale_after_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": "Propose retiring a memory item nobody used and no re-check verified for this many days. A person decides each proposal. 0 never proposes it. Clamped 0-3650.",
         },
         "trust_upstream_approval": {
             "kind": "bool",
@@ -4445,6 +4548,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 120,
             "hint": "Seconds a stopping gateway lets running calls finish before it ends them.",
+        },
+        "context_turns": {
+            "kind": "int",
+            "default": 12,
+            "hint": "How many of the latest chat messages the voice agent hears about when a call starts from an open chat.",
+        },
+        "context_max_chars": {
+            "kind": "int",
+            "default": 6000,
+            "hint": "Upper bound on the characters of chat history given to the voice agent when a call starts from an open chat.",
         },
     },
     "graph": {
@@ -4878,6 +4991,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "permissions, and Admins can request a stop of an agent run from the API, the CLI "
                 "and MCP. OFF answers 409 feature_disabled. Turn on only once every gateway, API "
                 "process and worker runs a release with the cancellation core."
+            ),
+        },
+        "report_actions_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "report_actions_enabled", False),
+            "hint": (
+                "Report actions: published reports can declare actions that start a pinned agent with the "
+                "reader's own frozen results after the reader confirms them. OFF answers 409 feature_disabled "
+                "on every action route and refuses declarations. Turn on only once every gateway, API process "
+                "and worker runs a release that carries it."
             ),
         },
         "stack_auto_membership": {
@@ -7491,6 +7614,7 @@ def update_server_config(
     _validate_upload_section(request.sections)
 
     _validate_retention_section(request.sections)
+    _validate_certified_queries_section(request.sections)
 
     # session_analysis.interval: a duration the resolver can actually read.
     # The resolver falls back silently by design, so this is the only place a
@@ -7532,6 +7656,7 @@ def update_server_config(
     # never typed.
     _validate_support_section(scrubbed_sections)
     _validate_jira_section(scrubbed_sections)
+    _validate_sharepoint_section(scrubbed_sections)
     _validate_group_sources_section(scrubbed_sections)
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)

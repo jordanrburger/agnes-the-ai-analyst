@@ -5,6 +5,8 @@ import threading
 import pytest
 import sqlalchemy as sa
 
+pytestmark = pytest.mark.pg_only
+
 
 @pytest.fixture
 def pg_modes(state_backend, tmp_path, monkeypatch, pg_engine):

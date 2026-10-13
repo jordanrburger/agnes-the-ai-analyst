@@ -85,7 +85,9 @@ def test_an_active_note_is_reported_as_saved_without_approval(chat, monkeypatch)
 
 def test_remember_returns_the_flags_the_write_reports(chat, monkeypatch):
     flags = [{"kind": "slash_command"}]
-    monkeypatch.setattr(um, "_write", lambda **kw: {"id": "m-new", "status": "pending", "replaces": None, "flags": flags})
+    monkeypatch.setattr(
+        um, "_write", lambda **kw: {"id": "m-new", "status": "pending", "replaces": None, "flags": flags}
+    )
     out = um.remember_from_chat("Bearer t", content="Next step is to type /exit and rerun in /config")
     assert out["ok"] is True and out["flags"] == flags
 
@@ -322,12 +324,12 @@ def test_the_note_count_is_what_fits_the_budget(active_notes):
 
     size = _MEMORY_BUDGET_CHARS // 2 - 10
     active_notes.rows = [{"id": f"m{i}", "content": "x" * size} for i in range(3)]
-    assert um._notes_a_new_conversation_would_load("a1") == 2
+    assert um._notes_a_new_conversation_would_load("a1", "u1") == 2
 
 
 def test_every_note_counts_when_all_fit(active_notes):
     active_notes.rows = [{"id": f"m{i}", "content": "short"} for i in range(3)]
-    assert um._notes_a_new_conversation_would_load("a1") == 3
+    assert um._notes_a_new_conversation_would_load("a1", "u1") == 3
 
 
 def test_the_memories_page_is_visible_only_with_memory_on_and_chat_access(monkeypatch):

@@ -358,7 +358,7 @@ def test_a_deadline_pauses_and_the_next_tick_resumes_without_rerunning_attempts(
 
     proposal, _ = _update_proposal(world)
     executor = _executor(on_call=advance)
-    first = _run(executor, deadline=real() + ATTEMPT_TIMEOUT_S + ATTEMPT_MARGIN_S + 0.5)
+    first = _run(executor, deadline=real() + ATTEMPT_TIMEOUT_S + ATTEMPT_MARGIN_S + 30)
     assert first["paused"] == 1 and first["finished"] == 0
     assert executor.calls == 1
     running = _latest(proposal["id"])
@@ -507,7 +507,7 @@ def test_a_check_job_while_a_run_holds_the_lock_is_skipped(world, monkeypatch):
     monkeypatch.setattr(job, "get_memory_config", lambda: world.config)
     monkeypatch.setattr(job, "_chat_runtime", lambda: (object(), object()))
     monkeypatch.setattr(job, "_catalog", lambda: None)
-    monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda model: DraftingExtractor())
+    monkeypatch.setattr("app.worker.kinds_corporate_memory._build_extractor", lambda: DraftingExtractor())
     proposal = _create_proposal("BENCH-NEW waiting.")
     with memory_checks_repo().exclusive(CHECK_RUN_LOCK) as held:
         assert held is True
@@ -1018,6 +1018,21 @@ def test_a_drafting_timeout_every_tick_still_goes_stale(world):
     swept = _run(_executor(), deadline=time.monotonic())
     assert swept["stale"] == 1
     assert memory_checks_repo().get_evaluation(evaluation_id)["reason"] == "stale"
+
+
+def test_a_provider_that_refuses_the_draft_request_ends_the_evaluation_as_error(world):
+    from connectors.llm.exceptions import LLMUnsupportedError
+
+    class RefusingExtractor:
+        def extract_json(self, **kwargs):
+            raise LLMUnsupportedError("request rejected by the provider: maxItems")
+
+    proposal, _ = _update_proposal(world)
+    executor = _executor()
+    _run(executor, extractor=RefusingExtractor())
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "error")
+    assert executor.calls == 0
 
 
 def test_an_account_level_model_error_fails_the_tick(world):

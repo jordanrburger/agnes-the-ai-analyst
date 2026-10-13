@@ -258,7 +258,7 @@ def policied_relation(table_id: str, principal, *, dialect: str = "duckdb") -> P
     if not policy_sql:
         return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id, **names)
 
-    if _is_admin_bypass(principal):
+    if is_admin_bypass(principal):
         return PoliciedRelation(relation_sql=base_view_sql, params={}, policied=False, table_id=resolved_id, **names)
 
     user_id, user_email, live_groups = _resolve_identity(principal, table_id=resolved_id)
@@ -517,10 +517,14 @@ def find_registry_row(name_or_id: str) -> dict | None:
     seen_ids: set = set()
     name_index = getattr(repo, "list_name_index", None)
     if name_index is not None:
-        name_hits = [repo.get(row_id) for row_id, name in name_index() if str(name or "").lower() == wanted]
+        index = name_index()
+        id_hit = repo.get(name_or_id) if any(row_id == name_or_id for row_id, _name in index) else None
+        name_hits = [repo.get(row_id) for row_id, name in index if str(name or "").lower() == wanted]
     else:
-        name_hits = [r for r in repo.list_all() if str(r.get("name") or "").lower() == wanted]
-    for row in [repo.get(name_or_id)] + name_hits:
+        rows = repo.list_all()
+        id_hit = next((r for r in rows if r.get("id") == name_or_id), None)
+        name_hits = [r for r in rows if str(r.get("name") or "").lower() == wanted]
+    for row in [id_hit] + name_hits:
         if row is None:
             continue
         row_id = row.get("id")
@@ -556,7 +560,7 @@ def _resolve_table_row(table_id: str) -> dict:
     return row
 
 
-def _is_admin_bypass(principal) -> bool:
+def is_admin_bypass(principal) -> bool:
     """§12 — admin bypass follows the credential *surface*, not merely group
     membership: a ``surface='stack'`` PAT (the ``agnes init`` default) is
     filtered like any analyst even when its holder is an Admin. Only a plain
@@ -584,34 +588,25 @@ def _resolve_identity(principal, *, table_id: str):
     calls it when the policy text needs it.
     """
     from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from app.auth.human_caller import resolve_human_caller
 
-    if isinstance(principal, DataAppViewerPrincipal):
-        # A hosted data app querying as its VIEWER (`data_identity='viewer'`):
-        # `$user_*` binds to whoever is looking at the app, never to the
-        # app's owner — the owner-identity reading is exactly what the
-        # default `owner` mode (the container's own `AGNES_TOKEN`) already
-        # gives, and the opt-in exists to get the other answer.
-        user_id, user_email = principal.viewer_user_id, principal.viewer_email
-        return user_id, user_email, lambda: _live_groups(user_id)
     if isinstance(principal, SessionPrincipal):
         raise PolicyIdentityUnresolvable(
             f"table {table_id!r} has a per-user access policy; this session has "
             "multiple participants and no single identity to bind it against -- "
             "open the table in a solo session"
         )
+    caller = resolve_human_caller(principal)
     if isinstance(principal, AgentPrincipal):
-        # C2.3, shared-agent runtime: `$user_*` binds to the CALLER — whoever
-        # is actually driving this turn — never the agent's owner. For an
-        # owner running their own agent the two are the same identity, so
-        # this is a no-op change there; the whole point is a shared agent's
-        # row policy filtering by the GRANTEE who is asking, not the person
-        # who built it. `caller_user_id`/`caller_email` default to None only
-        # for constructors that predate C2.3 (older tests) — every real
-        # production `AgentPrincipal` (`app.auth.pat_resolver`) always
-        # supplies both, so the owner fallback below is never exercised
-        # there.
-        user_id = principal.caller_user_id or principal.owner_user_id
-        user_email = principal.caller_email or principal.owner_email
+        if caller is None:
+            user_id = principal.owner_user_id
+            user_email = principal.caller_email or principal.owner_email
+        else:
+            user_id = caller.user_id
+            user_email = caller.email or principal.owner_email
+        return user_id, user_email, lambda: _live_groups(user_id)
+    if isinstance(principal, DataAppViewerPrincipal):
+        user_id, user_email = principal.viewer_user_id, principal.viewer_email
         return user_id, user_email, lambda: _live_groups(user_id)
     if isinstance(principal, dict):
         user_id, user_email = principal.get("id"), principal.get("email")
@@ -1635,7 +1630,7 @@ def policy_fingerprint(table_id: str, principal) -> str | None:
     policy_sql = row.get("access_policy_sql")
     if not policy_sql:
         return None
-    if _is_admin_bypass(principal):
+    if is_admin_bypass(principal):
         return None
 
     _, user_email, groups = policy_cache_identity(principal, table_id=row["id"])

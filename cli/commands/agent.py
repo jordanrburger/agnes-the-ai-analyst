@@ -546,6 +546,66 @@ def agent_sign_ins(
         typer.echo(f"  {source_id}: {_SIGN_IN_MODE_TEXT.get(mode, mode)}")
 
 
+def _scalar(raw: str):
+    import json
+
+    import math
+
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return raw
+    if isinstance(parsed, float) and not math.isfinite(parsed):
+        raise typer.BadParameter(f"{raw!r} is not a finite number")
+    return parsed if isinstance(parsed, (str, int, float, bool)) else raw
+
+
+@agent_app.command("action-policy")
+def agent_action_policy(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    tool: list[str] = typer.Option([], "--tool", help="Passthrough tool id this agent may call in an action"),
+    fixed: list[str] = typer.Option(
+        [], "--fixed", help="TOOL_ID:ARG=VALUE, the argument must always have exactly this value"
+    ),
+    allowed: list[str] = typer.Option(
+        [], "--allowed", help="TOOL_ID:ARG=V1,V2, the argument must be one of these values"
+    ),
+    clear: bool = typer.Option(False, "--clear", help="Remove the action policy"),
+):
+    """Show or set which MCP tools this agent may call in an action, and which argument values it may use."""
+    row = _resolve_agent(slug)
+    if clear and (tool or fixed or allowed):
+        typer.echo("--clear cannot be combined with --tool, --fixed or --allowed.", err=True)
+        raise typer.Exit(2)
+    if clear or tool or fixed or allowed:
+        policy: dict = {} if clear else {t: {} for t in tool}
+        for option, key, split in ((fixed, "fixed", False), (allowed, "allowed", True)):
+            for item in option:
+                target, _, value = item.partition("=")
+                tool_id, _, arg = target.partition(":")
+                if not tool_id or not arg or not value:
+                    typer.echo(f"Expected TOOL_ID:ARG=VALUE, got {item!r}", err=True)
+                    raise typer.Exit(2)
+                policy.setdefault(tool_id, {})[arg] = {
+                    key: [_scalar(v) for v in value.split(",")] if split else _scalar(value)
+                }
+        resp = api_put(f"/api/v1/agents/{row['id']}", json={"action_policy": policy})
+        if resp.status_code != 200:
+            _fail(resp)
+        row = resp.json()
+    current = row.get("action_policy") or {}
+    if not current:
+        typer.echo(f"{slug}: no action policy; the agent cannot run in action mode.")
+        return
+    for tool_id, constraints in sorted(current.items()):
+        typer.echo(f"  {tool_id}")
+        for arg, rule in sorted(constraints.items()):
+            if "fixed" in rule:
+                typer.echo(f"    {arg} = {rule['fixed']}")
+            else:
+                typer.echo(f"    {arg} in {', '.join(str(v) for v in rule['allowed'])}")
+
+
 @scope_app.command("set")
 def scope_set(
     slug: str = typer.Argument(..., help="Agent slug"),

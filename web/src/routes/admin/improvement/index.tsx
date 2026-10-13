@@ -25,7 +25,7 @@ import {
 import type { ProposalSummary } from '../../../features/improvement/types'
 
 const SUBTITLE =
-  'What Agnes learned from conversations and wants to change in memory. Read the evidence and the check result, then approve, edit or reject each proposal.'
+  'What Agnes learned from conversations and proposes to change in corporate memory or the semantic layer. Each row says what is proposed, why, who receives it, what the checks found and what to do next.'
 
 function validateSearch(raw: Record<string, unknown>): { view?: ProposalView } & ListSearch {
   return { ...listSearch(raw), ...viewSearch(raw) }
@@ -49,7 +49,11 @@ function ReviewRoute() {
   const view = search.view ?? 'waiting'
   const update = useCallback(
     (patch: ListSearch) =>
-      void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
+      void navigate({
+        resetScroll: false,
+        search: (prev) => ({ ...prev, ...patch }),
+        replace: true,
+      }),
     [navigate],
   )
   const { term, setTerm, selection, setSelection } = useListState(search, update)
@@ -87,6 +91,7 @@ function ReviewRoute() {
           activeId={view}
           onSelect={(id) =>
             void navigate({
+              resetScroll: false,
               search: (prev) => ({
                 ...prev,
                 view: id === 'waiting' ? undefined : (id as ProposalView),
@@ -116,7 +121,7 @@ function ReviewRoute() {
         error: proposals.error,
       }}
       body={{
-        columns: proposalColumns(isAdmin),
+        columns: proposalColumns(isAdmin, domains.data ?? []),
         rowKey: (row) => row.id,
         onRowActivate: open,
         messages: {

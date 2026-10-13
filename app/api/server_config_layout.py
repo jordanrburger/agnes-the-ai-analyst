@@ -587,6 +587,16 @@ FIELDS: dict[str, _Field] = {
         "healthy before answering, 0 to 120 seconds. Zero means do not "
         "wait.",
     },
+    "certified_queries.check_time": {
+        "label": "Certified query check time",
+        "area": "knowledge",
+        "group": "Certified queries",
+        "tier": "advanced",
+        "help": "Time of day (HH:MM, UTC) when the daily sweep re-runs every certified query an "
+        "artifact uses. Only a daily time is accepted. Moving it later can leave a check "
+        "overdue until the sweep next runs.",
+        "control": "text",
+    },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
         "area": "privacy",
@@ -774,6 +784,13 @@ FIELDS: dict[str, _Field] = {
         "group": "Integrations",
         "tier": "advanced",
         "help": "How many filtered runs one backing account or viewer may start per hour across all reports. 0 means no cap.",
+    },
+    "artifacts.limits.viewer_results_per_query": {
+        "label": "Per-reader results kept per query",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many recent per-reader results of each query stay inspectable by id, 1 to 50.",
     },
     "artifacts.limits.max_filtered_cache_bytes_per_artifact": {
         "label": "Filtered result cache per report",
@@ -1123,6 +1140,21 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "When a graph node is visible: if any of its supporting documents is "
         "readable (default), or only if all of them are, which hides more.",
+    },
+    "sharepoint.read_model": {
+        "label": "How SharePoint access is decided",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Under the collection model SharePoint content is shown to the readers of the collection it "
+        "sits in. The document model will judge each document by its own SharePoint permissions; until "
+        "those checks ship it hides SharePoint content from everyone except an admin with full access. "
+        "Switching to the document model is refused until every document's origin has been classified.",
+        "control": "radio",
+        "option_labels": {
+            "collection": ["Collection model", "The current behavior. Keep it until the document model is complete"],
+            "document": ["Document model", "Not complete yet: hides SharePoint content from everyone except full-access admins"],
+        },
     },
     "acl_sync.guarantee_mode": {
         "label": "Document permission safety",
@@ -2595,6 +2627,20 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "Seconds a stopping server lets running calls finish before ending them.",
     },
+    "voice.context_turns": {
+        "label": "Chat messages a call hears about",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "How many of the latest messages of an open chat the voice agent is told about when you call from that chat.",
+    },
+    "voice.context_max_chars": {
+        "label": "Characters of chat a call hears about",
+        "area": "ai",
+        "group": "Voice calls",
+        "tier": "advanced",
+        "help": "The most chat text, in characters, the voice agent is given when you call from an open chat. Older messages are dropped first.",
+    },
     "agents.run_start_deadline_seconds": {
         "label": "Start a queued agent run within",
         "area": "server",
@@ -2748,6 +2794,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Whoever started a run, the agent's owner and admins can stop it. Turn on only "
         "after every server process runs a release that supports it.",
     },
+    "features.report_actions_enabled": {
+        "label": "Let reports start an agent action",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A published report can offer actions that start a chosen agent with the reader's own numbers, "
+        "after the reader confirms them. Turn on only after every server process runs a release that supports it.",
+    },
     "agents.agent_run_cancel_lock_timeout_ms": {
         "label": "Wait for a run before retrying a stop",
         "area": "server",
@@ -2771,6 +2825,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "seconds",
         "help": "How long a download link to a file an agent made stays valid. Between 60 and 86,400.",
+    },
+    "corporate_memory_v2.model": {
+        "label": "Memory model",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The AI model that turns conversations into memory proposals and drafts their checks. "
+        "Blank uses Claude Haiku 5.5, or the analysis model when Haiku 5.5 isn't available.",
+        "control": "model",
     },
     "corporate_memory_v2.approval_policy": {
         "label": "Who applies memory proposals",
@@ -2833,6 +2896,23 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many attempts of one proposal's memory check run at the same time. The check runner may hold "
         "this many chat sessions at once. Between 1 and 16.",
+    },
+    "corporate_memory_v2.recheck_interval_days": {
+        "label": "Re-check memory items every",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Days between re-runs of each memory item's checks, within the daily check budget. A check that "
+        "stops passing opens a proposal to update the item. 0 re-checks only when one is requested. Between 0 and "
+        "365.",
+    },
+    "corporate_memory_v2.stale_after_days": {
+        "label": "Propose retiring unused items after",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Days without use and without a passing re-check before an item is proposed for retirement. A "
+        "person decides each proposal. 0 never proposes it. Between 0 and 3650.",
     },
     "voice.switchboard_number": {
         "label": "Switchboard number",

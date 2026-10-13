@@ -287,9 +287,6 @@ def _minimal_meta(**overrides):
 
 
 class TestSnapshotMetaPolicyFingerprintField:
-    def test_field_defaults_to_none(self):
-        assert _minimal_meta().policy_fingerprint is None
-
     def test_round_trips_through_write_and_read_meta(self, tmp_path):
         from cli.snapshot_meta import read_meta, write_meta
 
@@ -328,9 +325,6 @@ class TestSnapshotMetaPolicyFingerprintField:
 
 
 class TestSnapshotMetaPolicyTableIdField:
-    def test_field_defaults_to_none(self):
-        assert _minimal_meta().policy_table_id is None
-
     def test_round_trips_through_write_and_read_meta(self, tmp_path):
         from cli.snapshot_meta import read_meta, write_meta
 

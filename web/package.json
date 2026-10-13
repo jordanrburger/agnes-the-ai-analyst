@@ -29,7 +29,7 @@
     "build:vendor-mermaid": "node scripts/build-vendor-mermaid.mjs"
   },
   "dependencies": {
-    "@keboola/design": "13.1.0",
+    "@keboola/design": "13.1.1",
     "@tanstack/react-query": "5.103.2",
     "@tanstack/react-router": "1.170.38",
     "openapi-fetch": "0.17.0",

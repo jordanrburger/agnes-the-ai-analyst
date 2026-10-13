@@ -66,6 +66,7 @@ from src.models.connections import ConnectionSecret, SourceConnection
 from src.models.data_app_tables import DataAppTable
 from src.models.data_apps import DataApp
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
+from src.models.agent_action_policy import AgentActionTool
 from src.models.agent_connection_sign_ins import AgentConnectionSignIn
 from src.models.content_system_example_imports import ContentSystemExampleImport
 from src.models.design_systems import DesignSystem, DesignSystemVersion
@@ -167,6 +168,7 @@ from src.models.session_topics import (
     SessionTopicRun,
 )
 from src.models.share_requests import ShareRequest
+from src.models.sharepoint_access import SpContentDependency
 from src.models.sharepoint_state import SharepointConnectionState, SharepointCrawlItem
 from src.models.sso import SsoConfig, UserExternalIdentity
 from src.models.store import (
@@ -406,6 +408,7 @@ __all__ = [
     "ShareRequest",
     "SharepointConnectionState",
     "SharepointCrawlItem",
+    "SpContentDependency",
     "SourceConnection",
     "SsoConfig",
     "StoreEntity",

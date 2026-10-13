@@ -4,7 +4,7 @@ import hashlib
 import time
 from collections.abc import Iterable, Mapping, Sequence
 
-from app.instance_config import get_memory_config, get_session_analysis_config
+from app.instance_config import get_memory_config
 from app.worker.registry import job_max_attempts
 from src.repositories import jobs_repo
 from src.repository_errors import RequiresPostgresBackend
@@ -68,10 +68,9 @@ def run_corporate_memory_checks(payload: dict) -> dict:
     from src.corporate_memory.check_runner import run_checks
 
     ensure_memory_check_runner_user()
-    cfg = get_session_analysis_config() or {}
     stats = run_checks(
         executor=ChatTurnExecutor(manager, loop),
-        extractor=_build_extractor(cfg.get("model")),
+        extractor=_build_extractor(),
         deadline=time.monotonic() + CHECK_TICK_BUDGET_SECONDS,
         catalog=_catalog(),
         proposal_ids=payload.get("proposal_ids"),

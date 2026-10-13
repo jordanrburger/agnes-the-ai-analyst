@@ -639,6 +639,41 @@ class TestPostServerConfigDailyBackupRetention:
         assert not (tmp_path / "state" / "instance.yaml").exists()
 
 
+class TestPostServerConfigCertifiedQueriesCheckTime:
+    def test_admin_sets_a_daily_time_and_the_scheduler_resolves_it(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"certified_queries": {"check_time": "04:15"}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
+
+        from src.semantic.certified_query_checks import check_schedule
+
+        assert check_schedule() == "daily 04:15"
+
+    @pytest.mark.parametrize("bad", ["25:00", "2:30", "every 5m", "cron 0 2 * * *", "02:30,04:00", 230, True])
+    def test_anything_but_a_daily_time_is_refused(self, seeded_app, tmp_path, monkeypatch, bad):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"certified_queries": {"check_time": bad}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 422, resp.text
+        assert not (tmp_path / "state" / "instance.yaml").exists()
+
+    def test_the_default_applies_when_unset(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        from src.semantic.certified_query_checks import check_schedule
+
+        assert check_schedule() == "daily 02:30"
+
+
 class TestPostServerConfigServerSection:
     def test_admin_can_set_public_url(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -2345,3 +2380,13 @@ console.log(JSON.stringify([...html.matchAll(/data-array-item="\\d+" value="([^"
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout) == ["a", "b"]
+
+
+def test_sharepoint_read_model_document_is_refused_on_duckdb(seeded_app):
+    r = seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"sharepoint": {"read_model": "document"}}},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"] == "requires_postgres_backend"

@@ -60,6 +60,7 @@ let _userNoteCount = 3;
 let _sessionHasTurns = false;
 let currentChatId = null;
 let _sessionsCache = [];
+const _unsentChats = new Set();
 let _pendingAgentId = null;
 let _pendingAgentPicked = false;
 let _agentsCache = [{ id: "d", slug: "agnes", is_default: true }, { id: "r", slug: "revenue", is_default: false }];

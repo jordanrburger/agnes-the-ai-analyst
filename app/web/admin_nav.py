@@ -405,15 +405,9 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "when": "can_studio",
             },
             {
-                "label": "Corporate memory",
-                "href": "/admin/corporate-memory",
-                "gloss": "Create and share memory domains",
-                "match": ["/admin/corporate-memory"],
-            },
-            {
                 "label": "Improvement",
                 "href": IMPROVEMENT_PATH,
-                "gloss": "Review what Agnes learned and what it changed",
+                "gloss": "Review proposed changes to corporate memory and the semantic layer",
                 "match": [IMPROVEMENT_PATH],
                 "when": "can_corporate_memory",
                 "tabs": [
@@ -423,7 +417,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                         "match": [IMPROVEMENT_PATH, f"{IMPROVEMENT_PATH}/proposals"],
                     },
                     {
-                        "label": "Memory items",
+                        "label": "Corporate memory",
                         "href": f"{IMPROVEMENT_PATH}/items",
                         "match": [f"{IMPROVEMENT_PATH}/items"],
                     },
@@ -441,6 +435,16 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                         "label": "Open questions",
                         "href": f"{IMPROVEMENT_PATH}/questions",
                         "match": [f"{IMPROVEMENT_PATH}/questions"],
+                    },
+                    {
+                        "label": "Loop health",
+                        "href": f"{IMPROVEMENT_PATH}/health",
+                        "match": [f"{IMPROVEMENT_PATH}/health"],
+                    },
+                    {
+                        "label": "Impact",
+                        "href": f"{IMPROVEMENT_PATH}/impact",
+                        "match": [f"{IMPROVEMENT_PATH}/impact"],
                     },
                 ],
             },

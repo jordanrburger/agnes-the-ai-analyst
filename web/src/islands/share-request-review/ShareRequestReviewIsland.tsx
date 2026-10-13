@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { adminAgentsApi } from '../../features/admin-agents/api'
 import { useAgentInventory, useShareRequests } from '../../features/agent-sharing/api'
 import { shareRequestsOldestFirst } from '../../features/agent-sharing/requests'
@@ -52,7 +52,6 @@ async function outcomeOf(api: ApiClient, wanted: Wanted): Promise<string> {
 
 function Review({ api, wanted }: { api: ApiClient; wanted: Wanted }) {
   const client = useMemo(() => adminAgentsApi(api), [api])
-  const toast = useAppToast()
   const inventory = useAgentInventory(client)
   const { requests } = useShareRequests(inventory.data?.rows, {})
   const { openId, setOpenId, open, panel, dialogs } = useRequestReview({
@@ -86,7 +85,7 @@ function Review({ api, wanted }: { api: ApiClient; wanted: Wanted }) {
     return () => {
       live = false
     }
-  }, [api, wanted, setOpenId, toast])
+  }, [api, wanted, setOpenId])
 
   useEffect(() => {
     if (openId && inventory.data && !open) {

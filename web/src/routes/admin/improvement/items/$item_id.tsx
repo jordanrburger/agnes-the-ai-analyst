@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import { useAppToast } from '../../../../components/Toaster'
+import { toast } from '../../../../patterns/toast'
 import { ConfirmAction, DetailPage, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import { itemAside, itemHeader, itemSections } from '../../../../features/improvement/item-sections'
@@ -16,7 +16,6 @@ function ItemRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const [retiring, setRetiring] = useState(false)
   const [note, setNote] = useState('')
 

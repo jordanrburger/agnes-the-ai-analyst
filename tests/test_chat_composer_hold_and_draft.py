@@ -40,7 +40,7 @@ def _read() -> str:
 
 def _draft_block() -> str:
     js = _read()
-    return js[js.index("const COMPOSER_DRAFT_KEY = `agnes-chat-composer:${currentUserEmail}`;") : js.index("// Gap C (TEAG-126, minimal)")]
+    return js[js.index("const COMPOSER_DRAFT_PREFIX = `agnes-chat-composer:${currentUserEmail}:`;") : js.index("// Gap C (TEAG-126, minimal)")]
 
 
 def _hold_block() -> str:
@@ -63,6 +63,7 @@ def _node(script: str) -> dict:
         pytest.skip("node not available")
     harness = (
         "const currentUserEmail = 'a@example.com';\n"
+        "let _initialSessionId = null;\n"
         "const store = new Map();\n"
         "let storageBroken = false;\n"
         "const sessionStorage = {\n"
@@ -73,6 +74,7 @@ def _node(script: str) -> dict:
         "const attrs = new Map();\n"
         "const ta = { value: '', readOnly: false,\n"
         "  setAttribute: (k, v) => attrs.set(k, v), removeAttribute: (k) => attrs.delete(k) };\n"
+        "const $ = () => ta;\n"
         # The real autosizeComposer's only effect that matters here: it mirrors the draft.
         "function autosizeComposer() { _saveComposerDraft(ta.value); }\n" + _draft_block() + _hold_block()
     )
@@ -91,7 +93,7 @@ def test_the_draft_is_written_and_an_empty_composer_removes_it():
         "_saveComposerDraft('half a question');\n"
         "const saved = _readComposerDraft();\n"
         "_saveComposerDraft('   ');\n"
-        "console.log(JSON.stringify({ saved, after: _readComposerDraft(), has: store.has(COMPOSER_DRAFT_KEY) }));\n"
+        "console.log(JSON.stringify({ saved, after: _readComposerDraft(), has: store.has(_composerDraftKey(null)) }));\n"
     )
     assert res == {"saved": "half a question", "after": "", "has": False}
 
@@ -178,7 +180,7 @@ def test_a_draft_typed_behind_a_refused_send_survives_the_sign_in_recovery():
 def test_the_draft_key_is_not_the_sign_in_stash():
     """Sharing the 401 key would restore the lost text twice: the stash
     merges what was already lost with what was typed."""
-    assert "`agnes-chat-composer:${currentUserEmail}`" in _draft_block()
+    assert "`agnes-chat-composer:${currentUserEmail}:`" in _draft_block()
     assert "agnes-chat-draft" not in _draft_block()
 
 
@@ -263,11 +265,11 @@ def test_submit_releases_the_hold_on_both_outcomes():
 def test_a_cleared_first_message_keeps_its_draft_until_the_socket_settles():
     head = _submit_head()
     clear = head.index('    ta.value = "";\n    autosizeComposer();\n    // The box is empty but')
-    assert head.index("_saveComposerDraft(text);", clear) > clear
+    assert head.index("_saveComposerDraft(text, draftOwner);", clear) > clear
     # Once the socket is up the draft still holds the typed text — unless the
     # reader has typed something new meanwhile — because the runner may be
     # booting and the message has not left the tab yet.
-    assert "if (ta && !keepComposer && !ta.value.trim()) _saveComposerDraft(draftText);" in head
+    assert "if (ta && !keepComposer && !ta.value.trim()) _saveComposerDraft(draftText, draftOwner);" in head
 
 
 def _submit_body() -> str:
@@ -282,7 +284,7 @@ def test_the_draft_is_dropped_only_once_the_message_is_taken_over():
     not-sent row, the onboarding card or another conversation's queue takes it
     over — and only while it is still that message's."""
     body = _submit_body()
-    assert "if (!keepComposer && _readComposerDraft() === draftText) _saveComposerDraft(\"\");" in body
+    assert "if (!keepComposer && _readComposerDraft(draftOwner) === draftText) _saveComposerDraft(\"\", draftOwner);" in body
     send = body.index('ws.send(JSON.stringify({ type: "user_msg"')
     assert body.index("_dropDraft();", send) > send
     never_left = body.index("const _neverLeft = () => {")

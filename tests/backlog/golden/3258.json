@@ -1,0 +1,57 @@
+{
+  "issue": 3258,
+  "rules_version": "v2 (1bc2c6bcf0)",
+  "title": "Rebuild corporate memory on session analysis (self-improvement loop, phase 1)",
+  "body": "Corporate memory is rebuilt from the ground up, on top of session analysis. This is phase 1 of a self-improvement loop: phase 1 delivers a **working corporate memory**; skills (phase 2) and prompts (phase 3) come afterwards, on the same machinery.\n\n**Spec:** [`docs/superpowers/specs/2026-10-01-corporate-memory-rebuild-design.md`](https://github.com/keboola/agnes-the-ai-analyst/blob/claude/kio-agnes-corporate-memory-965e7c/docs/superpowers/specs/2026-10-01-corporate-memory-rebuild-design.md)\n\n## Why rebuild\n\nCorporate memory has not reliably made an agent answer better since it shipped. The causes are structural:\n\n- **It never learned from conversations.** Until #2720 (2026-09-22) the transcript detector sent every transcript to the LLM as empty turns. The queue was fed only by the `CLAUDE.local.md` collector.\n- **Approved did not mean delivered.** Under the default `distribution_mode: hybrid`, an approved, non-required item reaches only users who personally upvoted it (`app/api/memory.py:2027`).\n- **Governance fails open.** No `corporate_memory` block → items are auto-approved (`services/corporate_memory/governance.py`); the transcript path ignores `approval_mode` entirely.\n- **Nothing is evidence.** Confidence is a fixed lookup configured at startup, category is hardcoded, dedup merges a statement with its negation (#3226).\n- **It shares nothing with session analysis**, which already reads both corpora correctly, reconciles against real feedback and records cost.\n- **It cannot prove it helps.** Nothing measures whether a delivered item changed an answer.\n\n## Phase 1 in one paragraph\n\nSession analysis gains a `knowledge_signal` facet; flagged conversations get a targeted excerpt pass that writes **memory signals**. A seeded **improvement agent** groups signals, compares them with existing items, and writes **improvement proposals** (create / update / retire / resolve conflict) with evidence and distinct-user support. Each proposal gets a **memory check** run with and without the candidate (an on-instance ad-hoc eval). Proposals are reviewed by a person by default (fail closed), or auto-applied under an explicit opt-in policy. **Approved means delivered** through the existing `km_*.md` channel and `knowledge_search`; delivered items are attributed in session analysis and re-checked over time.\n\n## What survives\n\n`km_*.md` delivery and the `build_agent_bundle` seam, memory domains and their grants, the directive scan, the detection-run ledger, the safety-sandwich prompt pattern. The collector, verification detector, confidence/governance/dedup/contradiction modules, memory mining, `distribution_mode` and upvote-gated delivery are deleted (§9 of the spec).\n\n## Acceptance (spec §10)\n\n- [ ] Worked example automated end to end (teach → signal → proposal → check → approve → next user answered correctly)\n- [ ] Labelled corpus of ≥40 conversations: precision ≥ 0.8, recall ≥ 0.7 on taught/corrected, zero proposals naming a person, contradictions never merged\n- [ ] #3226 cases as regression tests\n- [ ] Fail closed with no configuration\n- [ ] Approved-means-delivered contract test across all four delivery consumers\n- [ ] Cost reported per conversation in the `llm_calls` ledger; checks inside a daily budget\n- [ ] Live on the development instance, then the pilot instance (TEAG-283), with the Impact view populated after two weeks\n- [ ] No new cloud dependency; works without the embeddings extra\n\n## Decisions needed before planning\n\nSpec §13: signal as a facet field vs separate pass; auto-approval defaults; non-admin domain curators; `CLAUDE.local.md` as a signal source; check budget default; fate of legacy items that never pass a check; showing users why an item reached them.\n\n## Related\n\n- #2522 (session analysis umbrella, TEAG-23): phase 1 depends on increment 1\n- #3113: personal chat memory: separate, with a one-way \"propose to the organisation\" bridge\n- #2525 / #2531: eval harness and tool-call capture\n- `docs/superpowers/specs/2026-09-05-knowledge-evaluation-and-improvement-loop-design.md`: check model adopted; its W3 superseded for memory\n- Closes by construction: #3226. Moots: #757. Narrows: #221.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n",
+  "kind": "initiative",
+  "inherits": null,
+  "issue_type": null,
+  "labels": [],
+  "state": "open",
+  "has_parent": false,
+  "parent": null,
+  "sub_issue_count": 11,
+  "assignees": [
+    "jordanrburger"
+  ],
+  "priority": null,
+  "effort": null,
+  "missing_sections": [
+    "Goal",
+    "Success metric",
+    "Scope",
+    "Out of scope"
+  ],
+  "expected": {
+    "C1-title-format": "fail",
+    "C2-title-outcome": "pass",
+    "C3-type": "fail",
+    "C4-area": "fail",
+    "C5-priority": "fail",
+    "C6-effort": "fail",
+    "C7-readiness": "fail",
+    "C8-header-line": "fail",
+    "C9-related": "pass",
+    "C10-no-duplicate": "pass",
+    "C11-no-sensitive-data": "pass",
+    "C12-labels-allowlist": "pass",
+    "C13-agent-footer": "n/a",
+    "I1-registry": "fail",
+    "I2-owner": "fail",
+    "I3-children": "pass"
+  },
+  "reasons": {
+    "C1-title-format": "Title does not match '<Area>: <outcome>' (no capitalised area prefix before ': ').",
+    "C2-title-outcome": "Names a verifiable end state for an epic (memory rebuilt on session analysis).",
+    "C3-type": "No issue type set; kind was inferred from labels and content.",
+    "C4-area": "No area:* label.",
+    "C5-priority": "Priority field is not set.",
+    "C6-effort": "Effort field is not set.",
+    "C7-readiness": "No ready:r0..r3 label.",
+    "C8-header-line": "Body does not start with '**Where:** ...  **In short:** ...'.",
+    "C10-no-duplicate": "The Related section explains how #2522, #3113 and #3226 differ.",
+    "C11-no-sensitive-data": "No credentials, client names or personal data.",
+    "I1-registry": "Listed as epic of memory-rebuild in features.yml (#4154) with a status, but with no owner (owner: null), and the issue carries no feature:memory-rebuild label.",
+    "I2-owner": "No owner in the registry: features.yml (#4154) has owner: null for memory-rebuild, so the assignee (jordanrburger) cannot be matched to a feature owner."
+  }
+}

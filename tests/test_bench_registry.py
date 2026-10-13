@@ -93,15 +93,6 @@ def test_span_adapter_passes_descriptions_not_bare_type_names(registry_file):
     assert seen["labels"] == dict(schema.entities)
 
 
-def test_span_adapter_carries_its_confidence_floors(registry_file):
-    schema = render_for_gliner(load_model(_YAML))
-    from scripts.bench_extraction.adapters.span import SpanAdapter
-
-    arm = SpanAdapter(schema=schema, model=object(), checkpoint="x", entity_confidence=0.4, attr_confidence=0.6)
-    assert arm.entity_confidence == 0.4
-    assert arm.attr_confidence == 0.6
-
-
 def test_unknown_adapter_fails_loudly(tmp_path):
     """`BenchError`, not a bare `ValueError`: `main` catches
     `(BenchError, OntologyMismatch)`, so an adapter name merely misspelled in

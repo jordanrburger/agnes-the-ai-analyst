@@ -301,6 +301,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiIssues` Issue reports and support mirror — Support intake and push secrets [in-process]
   - ← `apiNotify` Notifications and operator mirrors — Support intake URL, secret and cutover settings [in-process]
   - ← `apiWalletApi` Agent wallet API — Wallet signing key and RPC URL [in-process]
+  - ← `apiSharepointAccess` SharePoint read scope — Reads sharepoint.read_model on every call [in-process]
   - ← `wkMirror` Object store and distribution mirror — Distribution bucket and signed-URL mode [in-process]
 
 ##### HTTP middleware — `apiMiddleware`
@@ -431,6 +432,7 @@ Turns the caller's credential into an identity: cookie or bearer JWT or PAT by h
   - ← `apiArtifactsReader` Artifacts reader host — Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session revocation [in-process]
   - ← `apiMarketplaceServer` Aggregated marketplace server — PAT from HTTP Basic [in-process]
   - ← `apiWeb` Web pages — Resolves the cookie session [in-process]
+  - ← `apiSharepointAccess` SharePoint read scope — Takes the human caller and the admin bypass from the authenticated request [in-process]
 
 ##### Access gates — `apiAccess`
 
@@ -812,6 +814,7 @@ Corporate memory: memory domains, memory signals, the proposal review queue and 
   - → `apiKnowledgeSearch` Knowledge search — Fans one query over collections, knowledge and tables [in-process]
   - → `wkMemoryCapture` Corporate memory capture — Proposal review, item retirement, problem reports queued for the improvement agent, moving a semantic proposal to memory and answering an open knowledge question, which queues a direct-only corporate-memory-improve run [in-process]
   - → `appState` App state — memory_items with their usage and dismissals, proposals, memory_open_questions, memory signals from problem reports and answered questions, memory domains, digests and suggestions [SQL]
+  - → `apiSharepointAccess` SharePoint read scope — Gates memory and digest delivery on their sources [in-process]
 - Used by:
   - ← `gwWorkspace` Workspace and profile staging — Corporate memory as .claude/rules/km\_\*.md [in-process]
   - ← `cliPull` Pull and distribution sync — Memory bundle, knowledge digests and knowledge packages [HTTPS]
@@ -840,6 +843,7 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
   - → `wkCrawler` SharePoint crawler — Graph client, subscriptions, shard preview and the source ACL ingest gate [in-process]
   - → `extracts` Extracts tree — Deletes a purged derived table's parquet and drops its view [File]
   - → `wkOrchestrator` SyncOrchestrator — Rebuilds the collection source after a purge [in-process]
+  - → `apiSharepointAccess` SharePoint read scope — Scopes file lists, previews and search to what the caller may read [in-process]
 - Used by:
   - ← `sharepoint` Microsoft SharePoint — Change notifications [HTTPS]
   - ← `wkRuntime` Job runtime — collections-purge runs the derived-table purge [in-process]
@@ -879,10 +883,31 @@ Hybrid retrieval over the caller's granted Collection chunks (lexical overlap pl
 - Uses:
   - → `apiRepositories` App-state repositories — Candidate chunks, memory items, metrics and glossary [in-process]
   - → `appState` App state — BM25 indexes on the DuckDB backend [DuckDB]
+  - → `apiSharepointAccess` SharePoint read scope — Scopes chunk search and digest reads [in-process]
 - Used by:
   - ← `apiRepositories` App-state repositories — BM25 indexes on the DuckDB backend [in-process]
   - ← `apiKnowledgeApi` Corporate memory and knowledge API — Fans one query over collections, knowledge and tables [in-process]
   - ← `cliQuery` Query, catalog and snapshots — Reuses the server's retrieval scoring [in-process]
+
+##### SharePoint read scope — `apiSharepointAccess`
+
+*Component · Python*
+
+The one place that decides which corpus files, chunks, claims and aliases a caller may read, and the one reader of the sharepoint.read_model switch. A ReadScope built from the authenticated request turns the collection grants, audience tiers and the read model into SQL that every read path applies before any cap, count or rank; in document mode SharePoint-origin content is hidden from all but an admin whose request carries a full-access credential. Also holds the origin classification that marks which corpus files came from SharePoint (a light-lane job, whose completion gates the switch), and the dependency store that records which files a digest, memory revision or agent note was built from, so derived copies are readable only when their sources are.
+
+- Uses:
+  - → `appState` App state — corpus_files origin, content dependencies and the read model's inputs [SQL]
+  - → `apiConfig` Runtime configuration, switches and secrets — Reads sharepoint.read_model on every call [in-process]
+  - → `apiPatResolver` Caller resolution — Takes the human caller and the admin bypass from the authenticated request [in-process]
+- Used by:
+  - ← `apiCollectionsApi` Collections and fact graph API — Scopes file lists, previews and search to what the caller may read [in-process]
+  - ← `apiKnowledgeSearch` Knowledge search — Scopes chunk search and digest reads [in-process]
+  - ← `apiKnowledgeApi` Corporate memory and knowledge API — Gates memory and digest delivery on their sources [in-process]
+  - ← `apiLibraryModels` Library read models — Scopes Library counts [in-process]
+  - ← `apiWeb` Web pages — Scopes page reads of files and the graph [in-process]
+  - ← `apiMcp` MCP server — Scopes the graph tools [in-process]
+  - ← `gwChatManager` ChatManager — Scopes chat document links and agent ingredients to the user [in-process]
+  - ← `wkRuntime` Job runtime — sharepoint-origin-classify marks SharePoint-origin files [in-process]
 
 #### Agents and MCP
 
@@ -975,6 +1000,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiPatResolver` Caller resolution — PAT authentication [in-process]
   - → `analytics` Analytics plane — Constrained SELECT for /api/mcp/query-table [DuckDB]
   - → `apiPolicies` Table access policies — Substitutes the table's access policy in the per-table SELECT [in-process]
+  - → `apiSharepointAccess` SharePoint read scope — Scopes the graph tools [in-process]
 - Used by:
   - ← `mcpClients` MCP client — MCP tools [Streamable HTTP + OAuth 2.1]
   - ← `apiBroker` Secret broker — Relays the kai engine's MCP requests [HTTP]
@@ -1192,6 +1218,7 @@ One server-side derivation per surface: build_library_model, the stack resolver,
   - → `apiAccess` Access gates — Classifies the caller and checks grants [in-process]
   - → `apiGrants` Grant resolution — Table RBAC [in-process]
   - → `appState` App state — Packages, memory domains, grants, subscriptions and agents [SQL]
+  - → `apiSharepointAccess` SharePoint read scope — Scopes Library counts [in-process]
 - Used by:
   - ← `apiGrants` Grant resolution — Stack-gates every non-admin table check through the caller's data packages [in-process]
   - ← `apiManifest` Distribution and sync API — Which packages are in the caller's stack [in-process]
@@ -1612,6 +1639,7 @@ Every server-rendered page (base_ds and base_page templates with page-model help
   - → `apiArtifactsService` Artifacts service — Artifact list, detail and content-system pages [in-process]
   - → `googleFonts` Google Fonts — Pages link the Inter font stylesheet the browser loads on the default theme [HTTPS]
   - → `cdnjs` cdnjs — /admin/prompts links the CodeMirror editor the browser loads [HTTPS]
+  - → `apiSharepointAccess` SharePoint read scope — Scopes page reads of files and the graph [in-process]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Mounts static files, the SPA shell and every REST router [in-process]
   - ← `spaShell` SPA runtime and typed API client — Bootstrap JSON (user, CSRF token, routes) and the hashed bundle [HTML + JSON]
@@ -1717,6 +1745,7 @@ The agent API: POST /api/v1/agents/{slug}/responses (with the durable-runs switc
 Owns every live chat and agent session on its replica: create, spawn through a sandbox provider, turn pump, seq-stamped broadcast, idle reap, takeover of a foreign session, delegation and auto-title. Built only in a gateway-role process; a session's live state exists only on the replica holding its chat:{id} lease.
 
 - Uses:
+  - → `apiSharepointAccess` SharePoint read scope — Scopes chat document links and agent ingredients to the user [in-process]
   - → `gwRouting` Routing lease — Claims, renews and releases chat:{id} [in-process]
   - → `gwReplay` Replay and inbound streams — Stamps a seq on every outbound frame [in-process]
   - → `gwProvider` Sandbox providers — Spawns, pauses, resumes and kills the session's sandbox [in-process]
@@ -1969,6 +1998,7 @@ Durable jobs with lease and heartbeat: the data path (connectors, orchestrator, 
 Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh lease_token per claim), heartbeat at a third of the lease, reap expired leases and drain on shutdown; a stale slot's late write is rejected by its lease_token. Lanes are heavy, light, agent and extraction, chosen with AGNES_WORKER_LANES; a process that runs extraction also starts an implicit interactive lane for sharepoint-folder-reindex. register_all_kinds holds the handlers for about 50 job kinds; agent_response and agent_run register only where a live ChatManager exists.
 
 - Uses:
+  - → `apiSharepointAccess` SharePoint read scope — sharepoint-origin-classify marks SharePoint-origin files [in-process]
   - → `appState` App state — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
   - → `apiManifest` Distribution and sync API — data-refresh runs the \_run_sync body [in-process]
   - → `wkOrchestrator` SyncOrchestrator — analytics-rebuild, analytics-migrate, jira-refresh, ducklake-maintenance [in-process]
@@ -1977,7 +2007,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkFacts` Fact extraction — sharepoint-facts-extraction [in-process]
   - → `wkMarketplaceSync` Marketplace sync — marketplaces-sync [in-process]
   - → `wkMemoryCapture` Corporate memory capture — corporate-memory-improve [in-process]
-  - → `wkMemoryChecks` Corporate memory checks — corporate-memory-check, claimed only by a process that runs chat [in-process]
+  - → `wkMemoryChecks` Corporate memory checks — corporate-memory-check and corporate-memory-recheck, claimed only by a process that runs chat [in-process]
   - → `wkSessionCollector` Session collector — session-collector [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review and usage jobs [in-process]
@@ -2344,22 +2374,22 @@ Corporate memory capture and review: the signal pass over analysed conversations
   - ← `apiAgentsApi` Agent profiles API — Queues a direct-only corporate-memory-improve run [job queue]
   - ← `apiSessionPipeline` Session pipeline — Captures memory signals [in-process]
   - ← `wkRuntime` Job runtime — corporate-memory-improve [in-process]
-  - ← `wkMemoryChecks` Corporate memory checks — Reads proposals and items; an applied proposal's checks become its item's checks [in-process]
+  - ← `wkMemoryChecks` Corporate memory checks — Reads proposals and items; an applied proposal's checks become its item's checks; a failing or stale item gets an update or retire proposal [in-process]
   - ← `wkSessionAnalysis` Session facet analysis — session-facets captures memory signals [in-process]
 
 ##### Corporate memory checks — `wkMemoryChecks`
 
 *Component · Python, LLM*
 
-The corporate-memory-check job: drafts one or two questions with must and must-not phrases for each proposal addressed to everyone, runs each as a headless one-shot agent turn several times without the change and several times with it applied as a candidate overlay, and marks the proposal verified or unverified, including budget_exhausted when the day's cap is spent. Runs as the memory-check-runner system identity with the everyone scope, never Admin; its sessions are kept out of session analysis, signals, usage and history. Runs every ten minutes on processes that run chat; request_memory_checks queues a prioritised run for named proposals. An applied proposal's checks become its item's checks.
+The corporate-memory-check job: drafts one or two questions with must and must-not phrases for each proposal addressed to everyone, runs each as a headless one-shot agent turn several times without the change and several times with it applied as a candidate overlay, and marks the proposal verified or unverified, including budget_exhausted when the day's cap is spent. Runs as the memory-check-runner system identity with the everyone scope, never Admin; its sessions are kept out of session analysis, signals, usage and history. Runs every ten minutes on processes that run chat; request_memory_checks queues a prioritised run for named proposals. An applied proposal's checks become its item's checks. The hourly corporate-memory-recheck job re-runs each item's checks with the item as delivered, under the same identity, lock and budget: a check that stops passing opens an update proposal with the failing run as evidence, an edited approval or a withdrawn Kai note requests one sooner, and items nobody used and nothing re-verified for stale_after_days are proposed for retirement.
 
 - Uses:
   - → `gwChatManager` ChatManager — Runs each check attempt as a headless one-shot turn on the live ChatManager [in-process]
   - → `apiBroker` Secret broker — Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger [in-process]
-  - → `wkMemoryCapture` Corporate memory capture — Reads proposals and items; an applied proposal's checks become its item's checks [in-process]
+  - → `wkMemoryCapture` Corporate memory capture — Reads proposals and items; an applied proposal's checks become its item's checks; a failing or stale item gets an update or retire proposal [in-process]
   - → `appState` App state — memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget [SQL]
 - Used by:
-  - ← `wkRuntime` Job runtime — corporate-memory-check, claimed only by a process that runs chat [in-process]
+  - ← `wkRuntime` Job runtime — corporate-memory-check and corporate-memory-recheck, claimed only by a process that runs chat [in-process]
 
 ##### Session facet analysis — `wkSessionAnalysis`
 
@@ -2724,6 +2754,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiWalletAccess` Paid access adapters — Access credentials and usage [SQL]
   - ← `apiVoice` Voice calls — voice_calls, phone numbers and vault secrets [SQL]
   - ← `apiWeb` Web pages — Page data [SQL]
+  - ← `apiSharepointAccess` SharePoint read scope — corpus_files origin, content dependencies and the read model's inputs [SQL]
   - ← `gwChatApi` Chat API — chat_sessions and chat_messages [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs and session artifacts [SQL]
   - ← `gwChatManager` ChatManager — chat_sessions, chat_messages, participants and user_workdirs [SQL]

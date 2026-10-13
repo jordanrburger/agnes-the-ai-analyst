@@ -309,8 +309,9 @@ def _library_type_map(user: dict) -> list[dict]:
         if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
             return []
         from src.repositories import graph_repo
+        from src.sharepoint_access.scope import read_scope_for_request
 
-        counts = graph_repo().count_visible_nodes_by_type(user)
+        counts = graph_repo().count_visible_nodes_by_type(read_scope_for_request(user))
     except Exception:
         logger.debug("library: type map unavailable", exc_info=True)
         return []
@@ -1549,6 +1550,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # number of collections the caller can see. The batch resolves that set
     # once — visibility still decided inside the repo, never here.
     _node_counts: dict = {}
+    from src.sharepoint_access.scope import read_scope_for_request
+
+    _facts_scope = read_scope_for_request(auth.user)
     if facts_repo_ is not None:
         # Admin god-mode widens this to EVERY collection (not just owned or
         # granted) so an admin-visible-only card's "N facts" is the real
@@ -1558,35 +1562,33 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             c["id"] for c in _all_cols if caller_is_admin or c.get("created_by") == uid or c["id"] in granted_to_me
         ]
         try:
-            if caller_is_admin:
-                # `count_visible_nodes_for_collections` is a Python-level batch
-                # over an exact, per-caller visibility CTE — but that CTE is
-                # still ONE STATEMENT PER COLLECTION (its own docstring says
-                # so), and on an admin Library that sees every collection
-                # (390 here) that alone cost minutes (incident, 2026-09-03).
-                # `approximate_counts_for_collections` is a single flat
-                # `GROUP BY corpus_id` and is scoped, by its own contract, to
-                # exactly this caller shape — `_readable_ids(caller) is None`
-                # — which `caller_is_admin` stands in for without importing the
-                # repo's private RBAC resolver here.
+            if _facts_scope.admin_fast_path(caller_is_admin):
                 approx = facts_repo_.approximate_counts_for_collections(_visible_ids)
                 _node_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
             else:
-                _node_counts = facts_repo_.count_visible_nodes_for_collections(auth.user, _visible_ids)
+                _node_counts = facts_repo_.count_visible_nodes_for_collections(_facts_scope, _visible_ids)
         except Exception as e:
             logger.warning("/library: fact counts failed: %s", e)
     # `file_count` per collection, in ONE query — replaces the per-collection
     # `list_for_corpus` fetch every card used to pay to learn its own count.
-    # The only per-collection file read the index still does is the single
-    # bounded `limit=1` fetch below, for the one-file "this card IS the file"
-    # case — a folder's own rows are never listed here at all now, however
-    # small (round 2 of the incident fix — see `_LIBRARY_FOLDER_PEEK`).
     _file_counts: dict = {}
     if cf_repo is not None:
         try:
-            _file_counts = cf_repo.count_by_corpus()
+            _file_counts = cf_repo.count_by_corpus(_facts_scope)
         except Exception as e:
             logger.warning("/library: file counts failed: %s", e)
+    _single_files: dict = {}
+    if cf_repo is not None:
+        _single_ids = [
+            c["id"]
+            for c in _all_cols
+            if _file_counts.get(c["id"], 0) == 1
+            and (caller_is_admin or c.get("created_by") == uid or c["id"] in granted_to_me)
+        ]
+        try:
+            _single_files = cf_repo.list_for_corpora(_single_ids, scope=_facts_scope)
+        except Exception as e:
+            logger.warning("/library: single-file rows failed: %s", e)
     # Which connected system each collection MIRRORS (SharePoint …) — one
     # connections read for the page, shown on the folder row so a reader can
     # tell a SharePoint mirror from an upload at a glance
@@ -1612,13 +1614,16 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     if facts_repo_ is not None and _entity_facets:
         try:
             _entity_top = facts_repo_.facet_top_values_for_collections(
+                _facts_scope,
                 _visible_ids,
                 types=[t for t, _k, _lbl in _entity_facets],
                 limit_per_type=_LIBRARY_ENTITY_FACET_LIMIT,
             )
             _menu_fact_ids = [v["fact_id"] for vals in _entity_top.values() for v in vals]
             if _menu_fact_ids:
-                _entity_values = facts_repo_.facet_membership_for_collections(_visible_ids, _menu_fact_ids)
+                _entity_values = facts_repo_.facet_membership_for_collections(
+                    _facts_scope, _visible_ids, _menu_fact_ids
+                )
         except Exception as e:
             # Fails soft exactly as the type map does: the facets are a
             # refinement on a page whose job is the inventory, so a graph
@@ -1649,10 +1654,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             files: list = []
             first_file = None
             if file_count == 1:
-                try:
-                    files = cf_repo.list_for_corpus(col["id"], limit=1)
-                except Exception:
-                    files = []
+                files = _single_files.get(col["id"], [])[:1]
                 if files:
                     f0 = files[0]
                     first_file = {
@@ -2056,7 +2058,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     from app.services.library_grants import granted_plugins, granted_recipes
     from app.services.stack_resolver import StackResolver
 
-    resolver = StackResolver()
+    resolver = StackResolver(memoize_reads=True)
 
     def _granted_ids(rt: str) -> set:
         try:
@@ -2289,11 +2291,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         row_meta = e.category or ""
                     else:
                         n_items = dom_counts.get(e.id, 0)
-                        # A domain with KNOWN-zero content has nothing to opt
-                        # into — same rule as the standalone page
-                        # (_has_content): hidden unless the mandate itself is
-                        # required. Admins manage empty placeholders at
-                        # /admin/corporate-memory#domains.
                         if n_items == 0 and e.requirement != "required":
                             continue
                         row_meta = f"{n_items} item{'s' if n_items != 1 else ''}"
@@ -2731,6 +2728,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         _glossary_count = 0
         _has_readable_model = False
         _model_count = 0
+        _certified_query_count = 0
 
         try:
             from src.rbac import get_accessible_tables
@@ -2796,7 +2794,21 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         except Exception as e:  # noqa: BLE001 — one lost count, not the row
             logger.warning("/library: could not resolve a readable semantic model: %s", e)
 
-        if _visible_metrics or _glossary_count or _has_readable_model:
+        try:
+            from app.instance_config import get_metric_governance_enabled
+
+            if get_metric_governance_enabled():
+                from app.api.certified_queries import _Reach
+                from src.repositories import certified_queries_repo
+
+                _reach = _Reach(auth.user, conn)
+                _certified_query_count = sum(
+                    1 for q in certified_queries_repo().list_active() if _reach.readable(q["sql"])
+                )
+        except Exception as e:  # noqa: BLE001 — one lost count, not the row
+            logger.warning("/library: could not count certified queries: %s", e)
+
+        if _visible_metrics or _glossary_count or _has_readable_model or _certified_query_count:
             library_definitions = {
                 # First in the sentence, because it is the thing that CONTAINS
                 # the other two: a metric and a glossary term are declared by a
@@ -2808,33 +2820,15 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 # The sentence says "N glossary terms"; N saturates at the
                 # read limit, so say so rather than stating a cap as a total.
                 "glossary_count_label": _glossary_count_label(_glossary_count),
-                # Where the strip's ONE link lands. The strip offers a single
-                # call to action by design — two competing links beside a
-                # sentence is the band this replaced — so the target has to
-                # carry what the two links used to say between them.
-                #
-                # Always the Metrics tab, for every caller. The fork this
-                # replaced sent a reader who could read a document to the bare
-                # `/semantic-layer` (its Models tab) and everyone else to the
-                # metrics — written before this card's own copy became "21
-                # metrics, 12 glossary terms". Against that sentence the Models
-                # tab shows NEITHER of the two things just counted: the reader
-                # clicks a promise about words and numbers and arrives at a list
-                # of documents. The tab strip carries them on to the models in
-                # one click, which is the right way round.
-                # ...with one exception the paragraph above did not consider:
-                # an instance that HAS a semantic layer but no metrics in it.
-                # Sending that reader to the metrics tab lands them on the one
-                # empty list on the page, having just been told the layer holds
-                # 40 glossary terms (Devin Review on #2069). Pick the first tab
-                # that actually holds something, in the order the card counts
-                # them; metrics stay the default whenever they exist.
+                "certified_query_count": _certified_query_count,
                 "browse_href": (
-                    "/semantic-layer?tab=all_metrics"
+                    "/semantic-layer"
+                    if _has_readable_model
+                    else "/semantic-layer?tab=all_metrics"
                     if _visible_metrics
                     else "/semantic-layer?tab=all_glossary"
                     if _glossary_count
-                    else "/semantic-layer"
+                    else "/certified-queries"
                 ),
             }
     except Exception as e:

@@ -1,10 +1,10 @@
 {
   "path": "/admin/users",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Users",
     "chrome": "admin",
     "admin": true,
@@ -12,9 +12,23 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [
+      ".apg-sechead__title",
+      ".index-section .apg-sechead__count",
+      "#sa-count",
+      ".sa-page .sub",
+      "#sa-loading",
+      "[data-state-kind=\"failed\"]",
+      ".ds-dropdown-name",
+      "thead",
+      ".toggle",
+      "[role=\"switch\"]"
+    ],
+    "reason": "The React sections carry an h2 title and a head count; the twin's heads are a count span (#users-count holds the same people readout React shows in the toolbar, compared unmasked) and a 'Service accounts' label. The service-account blurb is page copy the IndexSection head has no slot for. A failed service-account load shows the server's reason in React and 'HTTP <status>' on the twin. The legacy group dropdown composes its name from a hidden span; React names the Select with its selected group. The React table header comes from IndexBody (an 'Actions' column header the twin keeps screen-reader only). The active toggle is a design-system Switch in React and a checkbox on the twin, both named 'Active — <email>'."
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/admin/users",
+    "flipped": "2026-10-12",
     "heads": {
       "jinja": [
         "app/web/templates/admin_users.html",
