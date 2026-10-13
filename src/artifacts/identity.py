@@ -31,6 +31,8 @@ def is_agent_credential(actor: Any) -> bool:
         return True
     if isinstance(actor, dict):
         return bool(
-            actor.get("principal") is not None or actor.get("agent_id") or actor.get("pat_kind") == AGENT_PAT_KIND
+            actor.get("principal") is not None
+            or actor.get("agent_id")
+            or AGENT_PAT_KIND in (actor.get("pat_kind"), actor.get("token_type"))
         )
     return bool(getattr(actor, "agent_id", None))
