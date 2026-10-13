@@ -2392,10 +2392,11 @@ def test_sharepoint_read_model_document_is_refused_on_duckdb(seeded_app):
     assert r.json()["detail"] == "requires_postgres_backend"
 
 
-def test_sharepoint_access_refresh_jitter_boundary_is_refused(seeded_app):
+@pytest.mark.parametrize("refresh_hours", [20, 24])
+def test_sharepoint_access_refresh_at_or_near_max_age_is_refused(seeded_app, refresh_hours):
     r = seeded_app["client"].post(
         "/api/admin/server-config",
-        json={"sections": {"sharepoint": {"access": {"refresh_interval_hours": 20, "max_age_hours": 24}}}},
+        json={"sections": {"sharepoint": {"access": {"refresh_interval_hours": refresh_hours, "max_age_hours": 24}}}},
         headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
     )
     assert r.status_code == 422
@@ -2409,14 +2410,4 @@ def test_sharepoint_unrelated_key_save_ignores_stored_invalid_access(monkeypatch
         "app.instance_config.get_value",
         lambda *a, **k: {"refresh_interval_hours": 24, "max_age_hours": 24},
     )
-    _validate_sharepoint_section({"sharepoint": {"read_model": "collection"}})
-
-
-def test_sharepoint_access_refresh_not_below_max_age_is_refused(seeded_app):
-    r = seeded_app["client"].post(
-        "/api/admin/server-config",
-        json={"sections": {"sharepoint": {"access": {"refresh_interval_hours": 24, "max_age_hours": 24}}}},
-        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-    )
-    assert r.status_code == 422
-    assert r.json()["detail"]["error"] == "sharepoint_access_invalid"
+    assert _validate_sharepoint_section({"sharepoint": {"read_model": "collection"}}) is None

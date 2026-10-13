@@ -1068,7 +1068,7 @@ async def probe_unique_permissions(access_token: str, drive_id: str, item_ids: L
                 resp = await client.post(
                     f"{GRAPH_BASE}/$batch",
                     json={"requests": requests},
-                    headers={"Authorization": f"Bearer {access_token}", **(headers or {})},
+                    headers={"Authorization": f"Bearer {access_token}"},
                     timeout=_GRAPH_TIMEOUT_S,
                 )
             if resp.status_code != 200:
