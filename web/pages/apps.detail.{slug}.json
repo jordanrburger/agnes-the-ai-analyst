@@ -33,7 +33,10 @@
       ".page-header__actions",
       ".page-header__facts",
       ".detail-page__aside",
-      "#identity",
+      "#identity form",
+      "#settings [role='combobox']",
+      "#dda-sleep-mode",
+      "#dda-size-select",
       ".detail-type",
       ".detail-hero__meta",
       ".detail-hero__actions",
@@ -44,9 +47,17 @@
       "#dda-identity-note",
       "#dda-identity-form",
       "#logs pre",
-      "#dda-logs"
+      "#dda-logs",
+      ".tab-strip",
+      "#readiness",
+      "#secrets",
+      "#deployments",
+      "#data-tables",
+      "#files",
+      "#logs",
+      "#delete"
     ],
     "seed": "data-app",
-    "reason": "The React head lays the same controls out through the DetailPage header: state is a badge rather than a fact and a hero chip, Slug / Deployed SHA / URL sit in the Details aside, Owner / Sharing / Data packages are header facts, Deploy is the primary action with Stop and Share… in the ⋯ menu instead of a row of buttons and two visibility chips, the local-AI handoff is the header's secondary action without its help line, and Data identity is a design-system Select whose closed trigger shows only the chosen option. Those regions are masked on both sides; the title, description, back link and logs still compare. The log body is masked too: it is whatever the app runner returns, and the gate server runs none (React names the error code, legacy the HTTP status)."
+    "reason": "The React head lays the same controls out through the DetailPage header: state is a badge rather than a fact and a hero chip, Slug / Deployed SHA / URL sit in the Details aside, Owner / Sharing / Data packages are header facts, Deploy is the primary action with Stop and Share… in the ⋯ menu instead of a row of buttons and two visibility chips, the local-AI handoff is the header's secondary action without its help line, and Data identity's radiogroup-with-per-option-prose is a design-system Select whose closed trigger shows only the chosen option (its heading and lede still compare; only the control itself, `#identity form`, is masked, matching legacy's own `#dda-identity-form`). Those regions are masked on both sides; the title, description, back link and logs still compare. The log body is masked too: it is whatever the app runner returns, and the gate server runs none (React names the error code, legacy the HTTP status). Legacy lays Settings/Secrets/Deployments/Data/Files/Logs out as a `.tab-strip` of tabs with one panel visible at a time (only Settings, the default, is extracted — the rest are `hidden`); the React head is a DetailPage with every section stacked and visible at once. The tab strip itself and the non-Settings sections (`#readiness`, `#secrets`, `#deployments`, `#data-tables`, `#files`, `#logs`, `#delete`) are masked so the comparison is scoped to the content both heads actually show together: the Settings tab's Runtime settings, Data identity and Description cards. Sleep mode and Size are the same design-system Select pattern — a combobox trigger button showing only the chosen option, not a native multi-option control — so `#settings [role='combobox']` masks just those two controls (Jinja shows every option as plain text via a native <select>); the fields' labels, help text and the idle-timeout/env-vars controls around them still compare."
   }
 }

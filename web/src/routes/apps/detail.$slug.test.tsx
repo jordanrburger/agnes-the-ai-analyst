@@ -297,7 +297,10 @@ describe('DataAppDetailPage', () => {
     )
     mount()
     await screen.findByText('My App')
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    const identity = screen
+      .getByRole('heading', { name: 'Data identity' })
+      .closest('[id]') as HTMLElement
+    await user.click(within(identity).getByRole('button', { name: 'Save' }))
     await waitFor(() =>
       expect(shownToasts()).toEqual([{ text: 'Saved — redeploy triggered.', kind: 'success' }]),
     )
@@ -372,7 +375,10 @@ describe('DataAppDetailPage', () => {
     })
     mount()
     await screen.findByText('My App')
-    await user.click(screen.getByRole('button', { name: 'Save' }))
+    const identity = screen
+      .getByRole('heading', { name: 'Data identity' })
+      .closest('[id]') as HTMLElement
+    await user.click(within(identity).getByRole('button', { name: 'Save' }))
     await screen.findByText('This shares with a lot of people.')
     await user.click(screen.getByRole('button', { name: 'Proceed anyway' }))
     await waitFor(() => expect(confirmed).toBe(true))

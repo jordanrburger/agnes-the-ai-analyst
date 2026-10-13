@@ -41,16 +41,41 @@ const IDENTITY_OPTIONS: SelectOption[] = [
 ]
 
 const SLEEP_MODE_OPTIONS: SelectOption[] = [
-  { value: 'recreate', label: 'Recreate — rebuilds the idle container on the next request' },
-  { value: 'pause', label: 'Pause — freezes it and resumes faster' },
+  { value: 'recreate', label: 'Recreate' },
+  { value: 'pause', label: 'Pause' },
 ]
 
+const SLEEP_MODE_HELP =
+  'Recreate removes the idle container and rebuilds it on the next request. Pause freezes it and resumes faster.'
+
 const SIZE_OPTIONS: SelectOption[] = [
-  { value: 'xsmall', label: 'Xsmall — 512m / 0.5 CPU' },
-  { value: 'small', label: 'Small — 1g / 1 CPU' },
-  { value: 'medium', label: 'Medium — 2g / 2 CPU' },
-  { value: 'large', label: 'Large — 4g / 4 CPU' },
+  { value: 'xsmall', label: 'Xsmall — 512 MiB memory, 0.5 CPU' },
+  { value: 'small', label: 'Small — 1 GiB memory, 1 CPU' },
+  { value: 'medium', label: 'Medium — 2 GiB memory, 2 CPUs' },
+  { value: 'large', label: 'Large — 4 GiB memory, 4 CPUs' },
 ]
+
+const IDLE_TIMEOUT_MIN = 300
+const IDLE_TIMEOUT_MAX = 86400
+
+interface EnvRow {
+  name: string
+  value: string
+}
+
+function parseEnv(raw: string | null | undefined): EnvRow[] {
+  if (!raw) return []
+  try {
+    const obj: unknown = JSON.parse(raw)
+    if (!obj || typeof obj !== 'object') return []
+    return Object.entries(obj as Record<string, unknown>).map(([name, value]) => ({
+      name,
+      value: typeof value === 'string' ? value : String(value),
+    }))
+  } catch {
+    return []
+  }
+}
 
 function identityNoteOwner(ownerEmail: string): string {
   return (
@@ -114,12 +139,22 @@ function IdentitySection({
   form: FormSections
 }) {
   const note = (
-    <p>
+    <p id="dda-identity-note">
       {app.data_identity === 'viewer' ? IDENTITY_NOTE_VIEWER : identityNoteOwner(app.owner_email)}
     </p>
   )
   if (!canEdit) return note
-  return <IdentityForm api={api} app={app} form={form} intro={note} />
+  return (
+    <>
+      {note}
+      <IdentityForm
+        api={api}
+        app={app}
+        form={form}
+        intro={<p>Decides whose data grants the app reads Agnes data with. Pick one, then save.</p>}
+      />
+    </>
+  )
 }
 
 function IdentityForm({
@@ -316,6 +351,71 @@ function DescriptionOverrideSection({
   )
 }
 
+function sizeReadout(app: DataAppDetail): string {
+  const option = SIZE_OPTIONS.find((o) => o.value === app.size)
+  if (option) return option.label
+  if (app.resources) {
+    const cpus = app.resources.cpus ?? undefined
+    const noun = cpus !== undefined && cpus <= 1 ? 'CPU' : 'CPUs'
+    return `Custom — ${app.resources.memory} memory${cpus !== undefined ? `, ${cpus} ${noun}` : ''}`
+  }
+  return '—'
+}
+
+function EnvVarsEditor({ rows, onChange }: { rows: EnvRow[]; onChange: (rows: EnvRow[]) => void }) {
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3" role="group" aria-label="Environment variables">
+      <div>
+        <Label>Environment variables</Label>
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          Stored in clear and visible to the app&apos;s owner and admins. Use the Secrets tab for
+          credentials. Names starting with <code>AGNES_</code> are reserved.
+        </p>
+      </div>
+      {rows.length === 0 && (
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">No environment variables set.</p>
+      )}
+      {rows.map((row, index) => (
+        <div key={index} className="tw:flex tw:flex-wrap tw:items-end tw:gap-3">
+          <TextInput
+            aria-label="Variable name"
+            value={row.name}
+            onValueChange={(name) =>
+              onChange(rows.map((r, i) => (i === index ? { ...r, name } : r)))
+            }
+            placeholder="NAME"
+          />
+          <TextInput
+            aria-label={`Value of ${row.name || 'new variable'}`}
+            value={row.value}
+            onValueChange={(value) =>
+              onChange(rows.map((r, i) => (i === index ? { ...r, value } : r)))
+            }
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            aria-label={`Remove ${row.name || 'variable'}`}
+            onClick={() => onChange(rows.filter((_, i) => i !== index))}
+          >
+            Remove
+          </Button>
+        </div>
+      ))}
+      <div>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => onChange([...rows, { name: '', value: '' }])}
+        >
+          Add variable
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 function SettingsSection({
   api,
   app,
@@ -329,51 +429,120 @@ function SettingsSection({
 }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
+  const [envRows, setEnvRows] = useState<EnvRow[]>(() => parseEnv(app.env))
+  const initialEnvNames = useMemo(
+    () => new Set(parseEnv(app.env).map((row) => row.name)),
+    [app.env],
+  )
+
+  return (
+    <>
+      {form.body(
+        {
+          id: 'settings',
+          title: 'Runtime settings',
+          submitLabel: 'Save settings',
+          intro: (
+            <p>
+              Idle timeout and sleep mode apply live. Size and environment variables are baked into
+              the container, so they take effect after a redeploy.
+            </p>
+          ),
+          fields: [
+            {
+              kind: 'number',
+              name: 'idle_timeout_s',
+              label: 'Idle timeout (seconds)',
+              min: 0,
+              help: `Between ${IDLE_TIMEOUT_MIN} and ${IDLE_TIMEOUT_MAX}. After this long without a request the app goes to sleep.`,
+            },
+            {
+              kind: 'select',
+              name: 'sleep_mode',
+              label: 'Sleep mode',
+              required: true,
+              options: SLEEP_MODE_OPTIONS,
+              help: SLEEP_MODE_HELP,
+            },
+            isAdmin
+              ? {
+                  kind: 'select',
+                  name: 'size',
+                  label: 'Size',
+                  options: SIZE_OPTIONS,
+                  help: 'How much memory and CPU the container gets. Takes effect after a redeploy.',
+                }
+              : {
+                  kind: 'readonly',
+                  name: 'size',
+                  label: 'Size',
+                  value: sizeReadout(app),
+                },
+          ],
+          values: {
+            idle_timeout_s: app.idle_timeout_s ?? 1800,
+            sleep_mode: app.sleep_mode ?? 'recreate',
+            size: app.size ?? '',
+          },
+          onSubmit: async (values) => {
+            const env: Record<string, string> = {}
+            const names = new Set<string>()
+            for (const row of envRows) {
+              if (!row.name) continue
+              env[row.name] = row.value
+              names.add(row.name)
+            }
+            const unsetEnv = [...initialEnvNames].filter((name) => !names.has(name))
+            await client.patch(app.slug, {
+              idle_timeout_s:
+                typeof values.idle_timeout_s === 'number' ? values.idle_timeout_s : 1800,
+              sleep_mode: values.sleep_mode === 'pause' ? 'pause' : 'recreate',
+              ...(isAdmin && values.size ? { size: values.size as string } : {}),
+              env,
+              ...(unsetEnv.length ? { unset_env: unsetEnv } : {}),
+              confirm_broad_share: false,
+            })
+            toast('Settings saved', 'success')
+            await queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
+          },
+        },
+        app.slug,
+      )}
+      <EnvVarsEditor rows={envRows} onChange={setEnvRows} />
+    </>
+  )
+}
+
+function DescriptionSection({
+  api,
+  app,
+  form,
+}: {
+  api: ApiClient
+  app: DataAppDetail
+  form: FormSections
+}) {
+  const client = useMemo(() => dataAppDetailApi(api), [api])
+  const queryClient = useQueryClient()
 
   return form.body(
     {
-      id: 'settings',
-      title: 'Runtime settings',
-      submitLabel: 'Save settings',
-      intro: (
-        <p>
-          Idle timeout and sleep mode apply live. Size is baked into the container, so it takes
-          effect after a redeploy.
-        </p>
-      ),
+      id: 'app-description',
+      title: 'Description',
+      intro: <p>The one-line summary readers see in the library and on this page.</p>,
       fields: [
-        { kind: 'number', name: 'idle_timeout_s', label: 'Idle timeout (seconds)', min: 0 },
         {
-          kind: 'select',
-          name: 'sleep_mode',
-          label: 'Sleep mode',
-          required: true,
-          options: SLEEP_MODE_OPTIONS,
+          kind: 'text',
+          name: 'app_description',
+          label: 'Description',
+          placeholder: 'Custom description…',
         },
-        isAdmin
-          ? { kind: 'select', name: 'size', label: 'Size', options: SIZE_OPTIONS }
-          : {
-              kind: 'readonly',
-              name: 'size',
-              label: 'Size',
-              value: app.resources
-                ? `${app.resources.memory} / ${app.resources.cpus ?? '—'} CPU`
-                : '—',
-            },
       ],
-      values: {
-        idle_timeout_s: app.idle_timeout_s ?? 1800,
-        sleep_mode: app.sleep_mode ?? 'recreate',
-        size: app.size ?? '',
-      },
+      values: { app_description: app.description_override ?? app.description ?? '' },
       onSubmit: async (values) => {
-        await client.patch(app.slug, {
-          idle_timeout_s: typeof values.idle_timeout_s === 'number' ? values.idle_timeout_s : 1800,
-          sleep_mode: values.sleep_mode === 'pause' ? 'pause' : 'recreate',
-          ...(isAdmin && values.size ? { size: values.size as string } : {}),
-          confirm_broad_share: false,
-        })
-        toast('Settings saved', 'success')
+        const description = typeof values.app_description === 'string' ? values.app_description : ''
+        await client.patch(app.slug, { description, confirm_broad_share: false })
+        toast('Saved', 'success')
         await queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
       },
     },
@@ -797,6 +966,11 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       title: 'Runtime settings',
       body: <SettingsSection api={ctx.api} app={app} isAdmin={ctx.isAdmin} form={ctx.form} />,
     })
+    sections.push({
+      id: 'description',
+      title: 'Description',
+      body: <DescriptionSection api={ctx.api} app={app} form={ctx.form} />,
+    })
     if (!app.is_draft) {
       sections.push({
         id: 'secrets',
@@ -819,6 +993,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
     sections.push({
       id: 'files',
       title: 'Files',
+      frame: false,
       body: <FilesSection api={ctx.api} app={app} />,
     })
     sections.push({
