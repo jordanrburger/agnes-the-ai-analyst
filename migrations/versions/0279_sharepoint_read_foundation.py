@@ -1,7 +1,7 @@
 """sharepoint read foundation: corpus_files.sp_origin and the sp_content_dependencies store
 
-Revision ID: 0278_sharepoint_read_foundation
-Revises: 0277_report_actions
+Revision ID: 0279_sharepoint_read_foundation
+Revises: 0278_retire_engagement_domain
 Create Date: 2026-10-12
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0278_sharepoint_read_foundation"
-down_revision: str | Sequence[str] | None = "0277_report_actions"
+revision: str = "0279_sharepoint_read_foundation"
+down_revision: str | Sequence[str] | None = "0278_retire_engagement_domain"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
