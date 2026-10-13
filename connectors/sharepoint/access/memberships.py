@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
@@ -61,11 +62,17 @@ async def refresh_user(http: AccessHttp, repo: Any, user: dict[str, Any], tenant
     return "ok"
 
 
-async def refresh_site(
-    http: AccessHttp, repo: Any, connection_id: str, site_id: str, site_url: str, tenant_id: str
-) -> dict[str, int]:
-    counts = {"groups": 0, "forbidden": 0, "failed": 0}
-    rest = SpRest(http, site_url)
+PART_DEADLINE_S = 45.0
+
+
+def _group_sort_key(group: dict[str, Any]) -> int:
+    try:
+        return int(group.get("Id"))
+    except (TypeError, ValueError):
+        return -1
+
+
+async def _refresh_site_policy(rest: SpRest, repo: Any, connection_id: str, site_id: str, site_url: str) -> None:
     try:
         definitions = await rest.role_definitions()
         role_status, levels = "ok", levels_without_open_items(definitions)
@@ -79,64 +86,130 @@ async def refresh_site(
         role_definitions_status=role_status,
         levels_without_open_items=levels,
     )
-    for group in await rest.site_groups():
-        group_id, title = str(group.get("Id")), group.get("Title")
-        counts["groups"] += 1
-        try:
-            users = await rest.group_members(group_id)
-        except SharePointGraphError as exc:
-            counts["failed"] += 1
-            repo.record_site_group_attempt_failed(connection_id, site_id, group_id, title=title, error=str(exc))
-            continue
-        if isinstance(users, Forbidden):
-            counts["forbidden"] += 1
-            previous = repo.replace_site_group_snapshot(
-                connection_id, site_id, group_id, title=title, status="forbidden", members=()
-            )
-            if previous != "forbidden":
-                logger.info(
-                    "sharepoint site group membership is hidden and grants nobody: connection=%s site=%s "
-                    "group=%s reason=members answer 403",
-                    connection_id,
-                    site_id,
-                    group_id,
-                )
-            continue
-        principals, skipped = map_site_group_members(list(users), tenant_id)
-        if skipped:
+
+
+async def _refresh_group(
+    rest: SpRest, repo: Any, connection_id: str, site_id: str, group: dict[str, Any], tenant_id: str
+) -> str:
+    group_id, title = str(group.get("Id")), group.get("Title")
+    try:
+        users = await rest.group_members(group_id)
+    except SharePointGraphError as exc:
+        repo.record_site_group_attempt_failed(connection_id, site_id, group_id, title=title, error=str(exc))
+        return "failed"
+    if isinstance(users, Forbidden):
+        previous = repo.replace_site_group_snapshot(
+            connection_id, site_id, group_id, title=title, status="forbidden", members=()
+        )
+        if previous != "forbidden":
             logger.info(
-                "sharepoint site group members not mapped: connection=%s site=%s group=%s count=%d claim_types=%s",
+                "sharepoint site group membership is hidden and grants nobody: connection=%s site=%s "
+                "group=%s reason=members answer 403",
                 connection_id,
                 site_id,
                 group_id,
-                len(skipped),
-                ",".join(sorted({login.split("|")[0] or "none" for login in skipped})),
             )
-        repo.replace_site_group_snapshot(connection_id, site_id, group_id, title=title, status="ok", members=principals)
-    return counts
+        return "forbidden"
+    principals, skipped = map_site_group_members(list(users), tenant_id)
+    if skipped:
+        logger.info(
+            "sharepoint site group members not mapped: connection=%s site=%s group=%s count=%d claim_types=%s",
+            connection_id,
+            site_id,
+            group_id,
+            len(skipped),
+            ",".join(sorted({login.split("|")[0] or "none" for login in skipped})),
+        )
+    repo.replace_site_group_snapshot(connection_id, site_id, group_id, title=title, status="ok", members=principals)
+    return "ok"
 
 
-async def refresh_connection(connection_id: str) -> dict[str, Any]:
-    from src.repositories import sharepoint_acl_repo, sharepoint_memberships_repo
+async def refresh_site_groups(
+    http: AccessHttp,
+    repo: Any,
+    connection_id: str,
+    site_id: str,
+    site_url: str,
+    tenant_id: str,
+    *,
+    after_group: int | None,
+    deadline: float,
+) -> tuple[dict[str, int], int | None]:
+    counts = {"groups": 0, "forbidden": 0, "failed": 0}
+    rest = SpRest(http, site_url)
+    if after_group is None:
+        await _refresh_site_policy(rest, repo, connection_id, site_id, site_url)
+    groups = sorted(await rest.site_groups(), key=_group_sort_key)
+    pending = [g for g in groups if after_group is None or _group_sort_key(g) > after_group]
+    last: int | None = None
+    for group in pending:
+        if last is not None and time.monotonic() >= deadline:
+            return counts, last
+        outcome = await _refresh_group(rest, repo, connection_id, site_id, group, tenant_id)
+        counts["groups"] += 1
+        last = _group_sort_key(group)
+        if outcome != "ok":
+            counts[outcome] += 1
+    return counts, None
+
+
+async def refresh_due_users(
+    http: AccessHttp, repo: Any, tenant_id: str, *, after_user: str | None, deadline: float
+) -> tuple[dict[str, int], str | None]:
+    counts = {"users_ok": 0, "users_failed": 0}
+    older = datetime.now(UTC) - timedelta(hours=access_settings().refresh_interval_hours)
+    due = sorted(
+        (
+            u
+            for u in repo.users_due(tenant_id, older, provider_type=entra_provider_type())
+            if after_user is None or str(u["user_id"]) > after_user
+        ),
+        key=lambda u: str(u["user_id"]),
+    )
+    last: str | None = None
+    for user in due:
+        if last is not None and time.monotonic() >= deadline:
+            return counts, last
+        outcome = await refresh_user(http, repo, user, tenant_id)
+        counts["users_ok" if outcome == "ok" else "users_failed"] += 1
+        last = str(user["user_id"])
+    return counts, None
+
+
+def connection_sites(connection_id: str) -> dict[str, str]:
+    from src.repositories import sharepoint_acl_repo
+
+    return {d["site_id"]: d["web_url"] for d in sharepoint_acl_repo().drive_status(connection_id) if d.get("site_id")}
+
+
+async def refresh_part(connection_id: str, part: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    from src.repositories import sharepoint_memberships_repo
 
     connection = load_connection(connection_id)
     settings = resolve_sharepoint_settings(connection)
     tenant_id = settings.tenant_id.lower()
     repo = sharepoint_memberships_repo()
-    sites = {d["site_id"]: d["web_url"] for d in sharepoint_acl_repo().drive_status(connection_id) if d.get("site_id")}
-    summary: dict[str, Any] = {"sites": 0, "users_ok": 0, "users_failed": 0, "groups": 0, "forbidden_groups": 0}
+    deadline = time.monotonic() + PART_DEADLINE_S
     async with access_http(settings) as http:
-        for site_id, site_url in sites.items():
-            try:
-                counts = await refresh_site(http, repo, connection_id, site_id, site_url, tenant_id)
-            except SharePointGraphError as exc:
-                logger.warning("sharepoint site refresh failed: connection=%s site=%s: %s", connection_id, site_id, exc)
-                continue
-            summary["sites"] += 1
-            summary["groups"] += counts["groups"]
-            summary["forbidden_groups"] += counts["forbidden"]
-        older = datetime.now(UTC) - timedelta(hours=access_settings().refresh_interval_hours)
-        for user in repo.users_due(tenant_id, older, provider_type=entra_provider_type()):
-            outcome = await refresh_user(http, repo, user, tenant_id)
-            summary["users_ok" if outcome == "ok" else "users_failed"] += 1
-    return summary
+        if part["kind"] == "site":
+            site_id = str(part["site_id"])
+            site_url = connection_sites(connection_id).get(site_id)
+            if site_url is None:
+                return {"site_id": site_id, "status": "site_gone"}, None
+            counts, next_group = await refresh_site_groups(
+                http,
+                repo,
+                connection_id,
+                site_id,
+                site_url,
+                tenant_id,
+                after_group=part.get("after_group"),
+                deadline=deadline,
+            )
+            follow = None if next_group is None else {"kind": "site", "site_id": site_id, "after_group": next_group}
+            return {"site_id": site_id, **counts}, follow
+        counts_u, next_user = await refresh_due_users(
+            http, repo, tenant_id, after_user=part.get("after_user"), deadline=deadline
+        )
+        follow = None if next_user is None else {"kind": "users", "after_user": next_user}
+        return counts_u, follow

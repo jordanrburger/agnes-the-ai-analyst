@@ -203,6 +203,22 @@ def test_second_walk_bumps_only_the_changed_set(graph, pg_env):  # noqa: F811
     ]
 
 
+def _refresh_memberships(connection_id: str) -> tuple[dict[str, int], int]:
+    parts = [{"kind": "site", "site_id": site} for site in sorted(memberships.connection_sites(connection_id))]
+    parts.append({"kind": "users"})
+    totals: dict[str, int] = {}
+    runs = 0
+    while parts:
+        summary, follow = asyncio.run(memberships.refresh_part(connection_id, parts.pop(0)))
+        runs += 1
+        for key, value in summary.items():
+            if isinstance(value, int):
+                totals[key] = totals.get(key, 0) + value
+        if follow is not None:
+            parts.append(follow)
+    return totals, runs
+
+
 def test_membership_refresh_snapshots_users_and_site_groups(graph, pg_env):  # noqa: F811
     asyncio.run(walk.run_walk("conn1", DRIVE))
     with pg_env.begin() as conn:
@@ -217,8 +233,8 @@ def test_membership_refresh_snapshots_users_and_site_groups(graph, pg_env):  # n
                 ),
                 {"u": user_id, "pt": memberships.entra_provider_type(), "s": oid, "t": TENANT, "e": f"{user_id}@x"},
             )
-    summary = asyncio.run(memberships.refresh_connection("conn1"))
-    assert summary["users_ok"] == 2 and summary["forbidden_groups"] == 1
+    summary, _runs = _refresh_memberships("conn1")
+    assert summary["users_ok"] == 2 and summary["forbidden"] == 1
     repo = sharepoint_memberships_repo()
     full = repo.user_snapshot("u_full")
     assert {(p.kind, p.ref) for p in full["members"]} == {
@@ -247,7 +263,7 @@ def test_failed_membership_refresh_keeps_the_last_complete_snapshot(graph, pg_en
             ),
             {"pt": memberships.entra_provider_type(), "t": TENANT},
         )
-    asyncio.run(memberships.refresh_connection("conn1"))
+    _refresh_memberships("conn1")
     repo = sharepoint_memberships_repo()
     before = repo.user_snapshot("u_full")
     with pg_env.begin() as conn:
@@ -264,7 +280,7 @@ def test_failed_membership_refresh_keeps_the_last_complete_snapshot(graph, pg_en
         return original(request)
 
     graph.handler = failing
-    summary = asyncio.run(memberships.refresh_connection("conn1"))
+    summary, _runs = _refresh_memberships("conn1")
     after = repo.user_snapshot("u_full")
     assert summary["users_failed"] == 1
     assert after["generation"] == before["generation"] and after["members"] == before["members"]
@@ -274,9 +290,20 @@ def test_failed_membership_refresh_keeps_the_last_complete_snapshot(graph, pg_en
 def test_walk_logs_each_entry_of_a_hidden_membership_group(graph, pg_env, caplog):  # noqa: F811
     graph.permissions["folder-b"].append(_perm("p-hidden", {"siteGroup": {"id": "9"}}))
     asyncio.run(walk.run_walk("conn1", DRIVE))
-    asyncio.run(memberships.refresh_connection("conn1"))
+    _refresh_memberships("conn1")
     with caplog.at_level("INFO", logger="connectors.sharepoint.access.walk"):
         asyncio.run(walk.run_walk("conn1", DRIVE))
     lines = [r.getMessage() for r in caplog.records if "hidden_membership" in r.getMessage()]
     assert len(lines) == 1
     assert "item=folder-b permission=p-hidden" in lines[0] and "principal=9" in lines[0]
+
+
+def test_a_membership_part_past_its_deadline_continues_where_it_stopped(graph, pg_env, monkeypatch):  # noqa: F811
+    asyncio.run(walk.run_walk("conn1", DRIVE))
+    monkeypatch.setattr(memberships, "PART_DEADLINE_S", 0.0)
+    summary, runs = _refresh_memberships("conn1")
+    assert summary["groups"] == 2 and runs == 3
+    assert _rows(pg_env, "SELECT group_id, status FROM sp_site_group_snapshots ORDER BY 1") == [
+        ("5", "ok"),
+        ("9", "forbidden"),
+    ]

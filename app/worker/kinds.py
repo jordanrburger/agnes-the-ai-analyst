@@ -2224,6 +2224,12 @@ def _run_sp_membership_refresh(payload: dict) -> dict:
     return run_sp_membership_refresh(payload)
 
 
+def _run_sp_membership_part(payload: dict) -> dict:
+    from app.worker.kinds_sharepoint_access import run_sp_membership_part
+
+    return run_sp_membership_part(payload)
+
+
 def _run_certified_queries_check(payload: dict) -> dict:
     from app.worker.kinds_certified_query_checks import run_certified_queries_check
 
@@ -2691,8 +2697,17 @@ def register_all_kinds() -> None:
         JobKind(
             name="sp-membership-refresh",
             handler=_run_sp_membership_refresh,
-            lane=EXTRACTION_LANE,
-            lease_seconds=_DEFAULT_EXTRACTION_LEASE_S,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-membership-part",
+            handler=_run_sp_membership_part,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
         )
     )
