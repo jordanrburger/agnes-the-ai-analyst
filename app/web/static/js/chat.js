@@ -7562,7 +7562,8 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     // login, not a warning about history they cannot reach either way.
     const authHandled = handleExpiredSession(err);
     const transient = !(err && err.status) || err.status >= 500;
-    const knownEmpty = _createdThisTab.has(chatId) && !_startedThisTab.has(chatId);
+    const meta = _sessionsCache.find((s) => s.id === chatId);
+    const knownEmpty = _createdThisTab.has(chatId) && !_startedThisTab.has(chatId) && !(meta && meta.message_count > 0);
     const offerRetry = switching && !authHandled && transient && !knownEmpty;
     if (switching) {
       _clearHistoryLoading();
