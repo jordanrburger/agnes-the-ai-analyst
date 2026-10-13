@@ -39,6 +39,13 @@ PNG = base64.b64decode(
 )
 
 
+def _store_bytes(issue_id: str, attachment_id: str, data: bytes) -> str:
+    from app.api.issues import attachment_dir, attachment_rel_path, publish_bytes
+
+    publish_bytes(attachment_dir(issue_id), attachment_id, data)
+    return attachment_rel_path(issue_id, attachment_id)
+
+
 @pytest.fixture(autouse=True)
 def _env(monkeypatch, tmp_path):
     monkeypatch.setenv("AGNES_SUPPORT_PUSH_SECRET", SECRET)
@@ -95,12 +102,10 @@ def _inbound(client, token, *, fetched: bool = True, ext_ids=("26793",)) -> dict
     row = _file(client, token)
     assert _push(client, [_change(row["id"], comments=[_support_comment(ext_ids)])]).status_code == 200
     if fetched:
-        from app.services.support_sender import _store_attachment_bytes
-
         repo = _repo()
         for ref in repo.list_pending_attachments(limit=100):
             if ref["issue_id"] == row["id"]:
-                path = _store_attachment_bytes(row["id"], ref["external_attachment_id"], PNG)
+                path = _store_bytes(row["id"], ref["external_attachment_id"], PNG)
                 assert repo.mark_attachment_stored(ref["id"], stored_path=path) is True
     return row
 

@@ -4460,7 +4460,7 @@ attaches one PNG (magic-byte checked, 3 MiB cap) under
 `GET /api/issues/{issue_id}/attachments/{attachment_id}` (reporter or admin)
 streams a file that came with a comment synced from the external support
 tracker. The push names each file as a ref and this instance fetches the
-bytes once, storing them under
+bytes once, in pieces, for a file of up to 50,000,000 bytes, storing them under
 `{DATA_DIR}/issues/{id}/attachments/{attachment_id}`; the route answers `404`
 for a file that does not exist, one whose bytes have not been fetched yet and
 one that could not be fetched at all, because they are one answer to a reader

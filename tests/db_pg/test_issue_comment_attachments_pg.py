@@ -83,6 +83,13 @@ def _change(issue_id: str, attachments: list[dict] | None, **over) -> dict:
     return change
 
 
+
+def _store_bytes(issue_id: str, attachment_id: str, data: bytes) -> str:
+    from app.api.issues import attachment_dir, attachment_rel_path, publish_bytes
+
+    publish_bytes(attachment_dir(issue_id), attachment_id, data)
+    return attachment_rel_path(issue_id, attachment_id)
+
 def _push(client, changes: list[dict]):
     return client.post(
         "/api/support/changes",
@@ -210,12 +217,11 @@ class TestServe:
         row = _file_report(client, token)
         assert _push(client, [_change(row["id"], [_attachment()])]).status_code == 200
 
-        from app.services.support_sender import _store_attachment_bytes
         from src.repositories import issue_reports_repo
 
         repo = issue_reports_repo()
         ref = next(p for p in repo.list_pending_attachments() if p["issue_id"] == row["id"])
-        path = _store_attachment_bytes(row["id"], "26793", PNG)
+        path = _store_bytes(row["id"], "26793", PNG)
         repo.mark_attachment_stored(ref["id"], stored_path=path)
         return row
 
@@ -282,11 +288,10 @@ class TestServe:
         )
         assert _push(c, [_change(theirs["id"], [_attachment()])]).status_code == 200
 
-        from app.services.support_sender import _store_attachment_bytes
 
         ref = next(p for p in repo.list_pending_attachments() if p["issue_id"] == theirs["id"])
         repo.mark_attachment_stored(
-            ref["id"], stored_path=_store_attachment_bytes(theirs["id"], "26793", PNG)
+            ref["id"], stored_path=_store_bytes(theirs["id"], "26793", PNG)
         )
 
         url = f"/api/issues/{theirs['id']}/attachments/26793"
@@ -306,13 +311,12 @@ class TestServe:
         ref = _attachment(id="26794", filename="evil.svg", media_type="image/svg+xml")
         assert _push(c, [_change(row["id"], [ref])]).status_code == 200
 
-        from app.services.support_sender import _store_attachment_bytes
         from src.repositories import issue_reports_repo
 
         repo = issue_reports_repo()
         stored = next(p for p in repo.list_pending_attachments() if p["issue_id"] == row["id"])
         repo.mark_attachment_stored(
-            stored["id"], stored_path=_store_attachment_bytes(row["id"], "26794", b"<svg/>")
+            stored["id"], stored_path=_store_bytes(row["id"], "26794", b"<svg/>")
         )
 
         got = c.get(f"/api/issues/{row['id']}/attachments/26794", headers=_auth(tok))
@@ -333,13 +337,12 @@ class TestServe:
         ref = _attachment(id="26795", filename='a".png\r\nX-Evil: 1')
         assert _push(c, [_change(row["id"], [ref])]).status_code == 200
 
-        from app.services.support_sender import _store_attachment_bytes
         from src.repositories import issue_reports_repo
 
         repo = issue_reports_repo()
         stored = next(p for p in repo.list_pending_attachments() if p["issue_id"] == row["id"])
         repo.mark_attachment_stored(
-            stored["id"], stored_path=_store_attachment_bytes(row["id"], "26795", PNG)
+            stored["id"], stored_path=_store_bytes(row["id"], "26795", PNG)
         )
 
         got = c.get(f"/api/issues/{row['id']}/attachments/26795", headers=_auth(tok))
@@ -532,9 +535,137 @@ class TestFetchGuards:
 
         monkeypatch.setattr(sender.support_config, "outbound_can_reach_tracker", lambda: True)
         calls = []
-        monkeypatch.setattr(sender, "fetch_attachment", lambda r: calls.append(r) or True)
+        monkeypatch.setattr(sender, "fetch_attachment", lambda r, **k: calls.append(r) or True)
         assert sender.fetch_pending_attachments(deadline=sender.time.monotonic() - 1) == 1
         assert len(calls) == 1
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode()
+
+
+def _sender_in_pieces(data: bytes, step: int, second_piece=None):
+    asked: list[int] = []
+
+    def post(payload, *, op):
+        offset = payload["offset"]
+        asked.append(offset)
+        piece = data[offset : offset + step]
+        end = offset + len(piece)
+        answer = {
+            "ok": True,
+            "size": len(data),
+            "offset": offset,
+            "next_offset": end if end < len(data) else None,
+            "data_base64": _b64(piece),
+        }
+        if second_piece is not None and offset == step:
+            answer = second_piece(answer)
+        return answer
+
+    return post, asked
+
+
+@PG_ONLY
+class TestChunkedFetch:
+    STEP = 32
+
+    def _queued(self, client, token, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        row = _file_report(client, token)
+        assert _push(client, [_change(row["id"], [_attachment(size=len(PNG))])]).status_code == 200
+
+        from src.repositories import issue_reports_repo
+
+        repo = issue_reports_repo()
+        return row, repo, next(p for p in repo.list_pending_attachments() if p["issue_id"] == row["id"])
+
+    def _left_on_disk(self, issue_id):
+        from app.api.issues import attachment_dir
+
+        directory = attachment_dir(issue_id)
+        return sorted(p.name for p in directory.iterdir()) if directory.exists() else []
+
+    def test_a_file_in_pieces_lands_whole(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, _repo, ref = self._queued(c, tok, tmp_path, monkeypatch)
+
+        import app.services.support_sender as sender
+
+        post, asked = _sender_in_pieces(PNG, self.STEP)
+        monkeypatch.setattr(sender, "_post", post)
+        assert sender.fetch_attachment(ref) is True
+
+        assert asked == list(range(0, len(PNG), self.STEP)) and len(asked) == 3
+        assert self._left_on_disk(row["id"]) == ["26793"]
+        got = c.get(f"/api/issues/{row['id']}/attachments/26793", headers=_auth(tok))
+        assert got.status_code == 200 and got.content == PNG
+
+    @pytest.mark.parametrize(
+        "second_piece",
+        [
+            lambda a: {**a, "offset": 0},
+            lambda a: {**a, "size": a["size"] + 1},
+            lambda a: {**a, "next_offset": a["next_offset"] + 1},
+            lambda a: {**a, "data_base64": _b64(PNG)},
+            lambda a: {k: v for k, v in a.items() if k != "next_offset"},
+        ],
+        ids=["offset-not-echoed", "size-changed", "gap-after-piece", "past-the-end", "whole-file-mid-way"],
+    )
+    def test_a_bad_piece_discards_the_file_and_backs_off(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch, second_piece
+    ):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, repo, ref = self._queued(c, tok, tmp_path, monkeypatch)
+
+        import app.services.support_sender as sender
+
+        post, asked = _sender_in_pieces(PNG, self.STEP, second_piece)
+        monkeypatch.setattr(sender, "_post", post)
+        assert sender.fetch_attachment(ref) is False
+
+        assert asked[:2] == [0, self.STEP]
+        assert self._left_on_disk(row["id"]) == []
+        stored = repo.get_attachment(row["id"], "26793")
+        assert stored["stored_path"] is None and stored["fetch_error"] is None
+        assert ref["id"] not in {p["id"] for p in repo.list_pending_attachments()}
+
+    def test_a_permanent_refusal_mid_file_stamps_it(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, repo, ref = self._queued(c, tok, tmp_path, monkeypatch)
+
+        import app.services.support_sender as sender
+
+        pieces, _ = _sender_in_pieces(PNG, self.STEP)
+        refusal = sender.SendResult(permanent_error="400 invalid_payload from support intake")
+        monkeypatch.setattr(
+            sender, "_post", lambda payload, *, op: pieces(payload, op=op) if payload["offset"] == 0 else refusal
+        )
+        assert sender.fetch_attachment(ref) is False
+
+        assert self._left_on_disk(row["id"]) == []
+        assert repo.get_attachment(row["id"], "26793")["fetch_error"] == "400 invalid_payload from support intake"
+
+    def test_a_fetch_cut_by_the_deadline_stays_due_without_counting_a_failure(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, repo, ref = self._queued(c, tok, tmp_path, monkeypatch)
+
+        import app.services.support_sender as sender
+
+        post, asked = _sender_in_pieces(PNG, self.STEP)
+        monkeypatch.setattr(sender, "_post", post)
+        assert sender.fetch_attachment(ref, deadline=sender.time.monotonic() - 1) is False
+
+        assert asked == [0]
+        assert self._left_on_disk(row["id"]) == []
+        again = next(p for p in repo.list_pending_attachments() if p["id"] == ref["id"])
+        assert again["attempts"] == 0 and repo.get_attachment(row["id"], "26793")["fetch_error"] is None
 
 
 class TestDrainPacing:
@@ -552,7 +683,7 @@ class TestDrainPacing:
         rows = [{"id": f"ica_{n}"} for n in range(3)]
         monkeypatch.setattr(sender, "_repo", lambda: type("R", (), {"list_pending_attachments": staticmethod(lambda **k: rows)})())
         calls = []
-        monkeypatch.setattr(sender, "fetch_attachment", lambda r: calls.append(r["id"]) or True)
+        monkeypatch.setattr(sender, "fetch_attachment", lambda r, **k: calls.append(r["id"]) or True)
 
         # 18 s of budget against a 30 s margin: the old test was true on entry.
         budget = sender.time.monotonic() + 18
@@ -584,9 +715,8 @@ class TestStoragePath:
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
 
         from app.api.issues import attachment_dir
-        from app.services.support_sender import _store_attachment_bytes
 
-        path = _store_attachment_bytes("iss_abc", "26793", PNG)
+        path = _store_bytes("iss_abc", "26793", PNG)
         assert path == "issues/iss_abc/attachments/26793"
         target = attachment_dir("iss_abc")
         assert (target / "26793").read_bytes() == PNG
@@ -596,8 +726,7 @@ class TestStoragePath:
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
 
         from app.api.issues import attachment_dir
-        from app.services.support_sender import _store_attachment_bytes
 
-        _store_attachment_bytes("iss_abc", "26793", b"old")
-        _store_attachment_bytes("iss_abc", "26793", PNG)
+        _store_bytes("iss_abc", "26793", b"old")
+        _store_bytes("iss_abc", "26793", PNG)
         assert (attachment_dir("iss_abc") / "26793").read_bytes() == PNG
