@@ -1126,6 +1126,22 @@ def _create(ctx: _Ctx) -> None:
             f"{len(queries)} quer" + ("y" if len(queries) == 1 else "ies") + (f" ({_names(names)})" if names else ""),
         )
         _live_queries(ctx, queries)
+    declared = ctx.get("actions")
+    if isinstance(declared, list) and declared:
+        for position, action in enumerate(declared[:8], start=1):
+            if not isinstance(action, dict):
+                ctx.fact(f"Report action {position}", "not a valid declaration")
+                continue
+            task = str(action.get("task") or "")
+            inputs = action.get("inputs") if isinstance(action.get("inputs"), dict) else {}
+            mapping = ", ".join(f"{k}={v}" for k, v in inputs.items())
+            ctx.fact(
+                f"Report action: {action.get('label') or action.get('id')}",
+                f"agent {action.get('agent_id')}"
+                + (f"; inputs {mapping}" if mapping else "")
+                + f"; task: {task[:400]}"
+                + (" [truncated]" if len(task) > 400 else ""),
+            )
     ctx.fact("Summary", _str(ctx.get("summary")))
     keywords = _list(ctx.get("keywords"))
     ctx.fact("Keywords", _names(keywords) if keywords else None)

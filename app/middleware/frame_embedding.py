@@ -27,7 +27,6 @@ EMBEDDABLE_PAGES: tuple[EmbeddablePage, ...] = (
     EmbeddablePage(
         "/admin/store/submissions/{submission_id}", section="store", review="store-submission-detail"
     ),
-    EmbeddablePage("/admin/corporate-memory", section="corporate-memory", review="corporate-memory"),
     EmbeddablePage("/marketplace/flea/{entity_id}", section="store", review="store-entry"),
 )
 

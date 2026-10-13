@@ -47,6 +47,7 @@ def _isolated_debounce_state(monkeypatch):
     monkeypatch.setattr(tables_service, "_last_rebuild_at", {})
     monkeypatch.setattr(tables_service, "_pending_rebuild", {})
     monkeypatch.setattr(tables_service, "_rebuild_failures", {})
+    monkeypatch.setattr(tables_service, "_appended_tables", {})
     yield
     for timer in list(tables_service._pending_rebuild.values()):
         timer.cancel()
@@ -105,18 +106,6 @@ def test_sources_are_debounced_independently(ducklake, monkeypatch):
     tables_service._maybe_schedule_rebuild_for_append("data_app_a")
     tables_service._maybe_schedule_rebuild_for_append("data_app_b")
     assert sorted(c[0] for c in spy.calls) == ["data_app_a", "data_app_b"]
-
-
-def test_legacy_backend_never_rebuilds_on_append(monkeypatch):
-    import src.analytics_backend as ab
-
-    monkeypatch.setattr(ab, "analytics_backend", lambda: "legacy")
-    spy = _Spy()
-    monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
-    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    assert spy.calls == []
-    assert tables_service._pending_rebuild == {}
 
 
 def test_a_failed_leading_rebuild_is_retried_after_the_window(ducklake, monkeypatch):
@@ -323,3 +312,72 @@ def test_rebuild_if_owed_keeps_the_markers_when_the_rebuild_fails(data_dir, monk
     assert tables_service.pending_rebuild_sources() == ["data_app_compacted"], (
         "a touched source is recorded BEFORE the rebuild runs, so a failure cannot lose it"
     )
+
+
+def _write_extract(data_dir, source, table):
+    import duckdb
+
+    source_dir = data_dir / "extracts" / source
+    (source_dir / "data").mkdir(parents=True)
+    duckdb.connect().execute(
+        f"COPY (SELECT 1 AS q1) TO '{source_dir / 'data' / (table + '.parquet')}' (FORMAT PARQUET)"
+    )
+    ext = duckdb.connect(str(source_dir / "extract.duckdb"))
+    ext.execute(
+        "CREATE TABLE _meta (table_name VARCHAR, description VARCHAR, rows BIGINT, size_bytes BIGINT, "
+        "extracted_at TIMESTAMP, query_mode VARCHAR)"
+    )
+    ext.execute(f"INSERT INTO _meta VALUES ('{table}', '', 1, 10, now(), 'local')")
+    ext.close()
+
+
+def test_an_append_stamps_its_own_table_and_leaves_other_tables_last_sync_alone(data_dir):
+    from src.repositories import sync_state_repo
+
+    _write_extract(data_dir, "data_app_a", "app_answers")
+    _write_extract(data_dir, "keboola", "orders")
+    repo = sync_state_repo()
+    repo.update_sync("orders", rows=1, file_size_bytes=10, hash="h")
+    before = repo.get_table_state("orders")["last_sync"]
+
+    tables_service._maybe_schedule_rebuild_for_append("data_app_a", "app_answers")
+
+    stamped = repo.get_table_state("app_answers")
+    assert stamped is not None and stamped["hash"]
+    assert repo.get_table_state("orders")["last_sync"] == before
+
+
+def test_a_failed_append_refresh_leaves_a_marker_that_a_successful_retry_clears(data_dir):
+    from src.repositories import sync_state_repo
+
+    assert tables_service._refresh_after_append("data_app_a") is False
+    assert tables_service.pending_rebuild_sources() == ["data_app_a"]
+
+    _write_extract(data_dir, "data_app_a", "app_answers")
+    assert tables_service._refresh_after_append("data_app_a") is True
+    assert tables_service.pending_rebuild_sources() == []
+    assert sync_state_repo().get_table_state("app_answers") is not None
+
+
+def test_an_append_refresh_leaves_sibling_tables_of_the_same_app_unstamped(data_dir):
+    import duckdb
+
+    from src.repositories import sync_state_repo
+
+    _write_extract(data_dir, "data_app_a", "app_answers")
+    ext = duckdb.connect(str(data_dir / "extracts" / "data_app_a" / "extract.duckdb"))
+    ext.execute("INSERT INTO _meta VALUES ('app_other', '', 1, 10, now(), 'local')")
+    ext.close()
+
+    tables_service._maybe_schedule_rebuild_for_append("data_app_a", "app_answers")
+
+    assert sync_state_repo().get_table_state("app_answers") is not None
+    assert sync_state_repo().get_table_state("app_other") is None
+
+
+def test_a_successful_append_refresh_keeps_a_marker_left_by_a_failed_delete_rebuild(data_dir):
+    _write_extract(data_dir, "data_app_a", "app_answers")
+    tables_service._mark_rebuild_pending("data_app_a")
+
+    assert tables_service._refresh_after_append("data_app_a") is True
+    assert tables_service.pending_rebuild_sources() == ["data_app_a"]

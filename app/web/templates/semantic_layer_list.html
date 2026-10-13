@@ -132,6 +132,9 @@
   </button>
   {% endfor %}
 </div>
+{% if can_metric_governance %}
+<p class="sl-crosslink"><a href="/certified-queries">Certified queries &rarr;</a></p>
+{% endif %}
 {# `aria-live`: the count and the state below it ARE the answer to what the
    reader just typed, and without this a screen-reader user types into the box
    and hears nothing at all. `polite`, so it waits for a pause instead of
@@ -302,6 +305,7 @@
    back" (tabs, count, rows). Bigger than the gaps inside either group, so the
    eye finds the two zones without reading them. */
 .sl-tabs { margin: 20px 0 0; }
+.sl-crosslink { margin: 8px 0 0; font-size: 13px; }
 /* Three tabs with counts do not fit 375px, so the strip scrolls — and a strip
    that scrolls with its last tab cut flush at the edge looks clipped rather
    than scrollable. The padding leaves a sliver of the next tab showing, which
