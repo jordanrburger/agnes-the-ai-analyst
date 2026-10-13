@@ -660,6 +660,43 @@ class TestChunkedFetch:
         assert repo.get_attachment(row["id"], "26793")["fetch_error"] is None
 
 
+    def test_the_first_file_of_a_drain_lands_whole_however_short_the_budget(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, _repo, _ref = self._queued(c, tok, tmp_path, monkeypatch)
+
+        import app.services.support_sender as sender
+
+        monkeypatch.setattr(sender.support_config, "outbound_can_reach_tracker", lambda: True)
+        post, asked = _sender_in_pieces(PNG, self.STEP)
+        monkeypatch.setattr(sender, "_post", post)
+        assert sender.fetch_pending_attachments(deadline=sender.time.monotonic() - 1) == 1
+
+        assert len(asked) == 3
+        assert self._left_on_disk(row["id"]) == ["26793"]
+
+    def test_an_empty_ref_answered_in_pieces_is_held_to_the_size_the_tracker_gives(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _file_report(c, tok)
+        empty = _attachment(id="26799", filename="notes.txt", media_type="text/plain", size=0)
+        assert _push(c, [_change(row["id"], [empty])]).status_code == 200
+
+        import app.services.support_sender as sender
+        from src.repositories import issue_reports_repo
+
+        answer = {"size": 1, "offset": 0, "next_offset": None, "data_base64": ""}
+        monkeypatch.setattr(sender, "_post", lambda *a, **k: answer)
+        repo = issue_reports_repo()
+        ref = next(p for p in repo.list_pending_attachments() if p["issue_id"] == row["id"])
+        assert sender.fetch_attachment(ref) is False
+        assert repo.get_attachment(row["id"], "26799")["stored_path"] is None
+
 class TestDrainPacing:
     """The deadline must bound the drain without preventing it."""
 

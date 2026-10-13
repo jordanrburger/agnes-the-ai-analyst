@@ -1493,7 +1493,9 @@ def send_pending_uploads(
     return _drain(
         _UPLOAD_DRAIN_LOCK,
         lambda: _repo().list_pending_uploads(limit=limit),
-        lambda row: _guarded("comment_attachment", str(row.get("id")), lambda: _send_upload(row, _repo())[0].ok),
+        lambda row, _deadline: _guarded(
+            "comment_attachment", str(row.get("id")), lambda: _send_upload(row, _repo())[0].ok
+        ),
         deadline=deadline,
         what="upload send",
         first_row_always=first_row_always,
@@ -1621,7 +1623,7 @@ def _receive_attachment(row: dict[str, Any], out: BinaryIO, declared: int, deadl
             raise _FetchStopped()
         answer = _attachment_get(row, offset if declared else None)
         piece = _decoded_piece(answer, attachment_id, declared - offset)
-        if "next_offset" not in answer or not declared:
+        if "next_offset" not in answer:
             answer = {"offset": 0, "size": declared, "next_offset": None}
         problem = _piece_problem(answer, piece, offset, declared)
         if problem:
@@ -1748,8 +1750,7 @@ def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str
     rounded up to whole minutes), which leaves a budget barely over the
     margin, and a budget under it would make the test
     true on entry, every tick would break before doing anything, and nothing
-    would ever drain. Guaranteeing one call costs at most one timeout's
-    overrun, and the lock keeps that from compounding.
+    would ever drain.
 
     ``first_row_always=False`` drops that guarantee, for a caller whose later
     phases need the time more than this queue needs the one call — and that
@@ -1767,17 +1768,20 @@ def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str
             return 0
         done = 0
         for position, row in enumerate(rows):
-            if (position or not first_row_always) and _near_deadline(deadline):
+            bounded = bool(position) or not first_row_always
+            if bounded and _near_deadline(deadline):
                 logger.info("support %s stopped at its deadline; the rest stays queued", what)
                 break
-            if one(row):
+            if one(row, deadline if bounded else None):
                 done += 1
         return done
     finally:
         lock.release()
 
 
-def fetch_pending_attachments(*, limit: int = _ATTACHMENT_BATCH, deadline: float | None = None) -> int:
+def fetch_pending_attachments(
+    *, limit: int = _ATTACHMENT_BATCH, deadline: float | None = None, first_row_always: bool = True
+) -> int:
     """Fetch whatever files are due, and return how many landed.
 
     Both triggers call this, the same way both call :func:`deliver_report`:
@@ -1794,7 +1798,8 @@ def fetch_pending_attachments(*, limit: int = _ATTACHMENT_BATCH, deadline: float
     return _drain(
         _ATTACHMENT_DRAIN_LOCK,
         lambda: _repo().list_pending_attachments(limit=limit),
-        lambda row: fetch_attachment(row, deadline=deadline),
+        lambda row, row_deadline: fetch_attachment(row, deadline=row_deadline),
         deadline=deadline,
         what="attachment fetch",
+        first_row_always=first_row_always,
     )
