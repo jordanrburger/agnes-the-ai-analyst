@@ -386,7 +386,7 @@ describe('MyIssuesPage closed report', () => {
     expect(within(panel).queryByRole('button', { name: 'Post comment' })).toBeNull()
     expect(document.getElementById('iss-attach-input')).toBeNull()
     expect(within(panel).getByText('Replies closed')).toBeInTheDocument()
-    expect(within(panel).getByText(/This report is closed, so replies/)).toBeInTheDocument()
+    expect(within(panel).getByText(CLOSED)).toBeInTheDocument()
     await userEvent.click(within(panel).getByRole('button', { name: 'Report a new problem' }))
     expect(window.AgnesIssueReport?.open).toHaveBeenCalledTimes(1)
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -396,8 +396,9 @@ describe('MyIssuesPage closed report', () => {
     delete window.AgnesIssueReport
     mountClosed(true)
     const panel = await screen.findByRole('dialog')
-    await within(panel).findByText(/This report is closed, so replies/)
-    expect(within(panel).queryByRole('button', { name: 'Report a new problem' })).toBeNull()
+    await within(panel).findByText(CLOSED)
+    expect(within(panel).queryByRole('button', { name: /report a new problem/i })).toBeNull()
+    expect(within(panel).queryByRole('link', { name: /report a new problem/i })).toBeNull()
   })
 
   it('keeps the reply box on a report whose replies are open', async () => {

@@ -1366,7 +1366,7 @@ tr.is-expired,
   }
 }
 
-.side-panel__body:last-child {
+.side-panel__body--end {
   padding-bottom: 16px;
 }
 

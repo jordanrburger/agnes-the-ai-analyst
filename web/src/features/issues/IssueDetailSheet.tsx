@@ -314,10 +314,7 @@ function RepliesClosed({ admin, onReportNew }: { admin: boolean; onReportNew?: (
   return (
     <Alert>
       <div className="tw:flex tw:flex-col tw:items-start tw:gap-3">
-        <p>
-          This report is closed, so replies are turned off. If you still need help, start a new
-          report.
-        </p>
+        <p>This report is closed. If you still need help, report a new problem.</p>
         {onReportNew && (
           <Button type="button" onClick={onReportNew}>
             Report a new problem

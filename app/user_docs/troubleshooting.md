@@ -210,7 +210,7 @@ When support replies, you also get a notification in your [Inbox](/inbox) that
 opens the report.
 Once support closes a report for good, the report is marked **Replies
 closed** and takes no more comments: report a new problem instead, with
-**Report a new problem** on that report.
+**Report a new problem** on that report or **Report a problem**.
 
 From the CLI:
 

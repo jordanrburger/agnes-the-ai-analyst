@@ -156,7 +156,7 @@ export function SidePanel({
         ) : (
           <Sheet.Header title={title} description={subtitle} />
         )}
-        <Sheet.Body className="side-panel__body">{children}</Sheet.Body>
+        <Sheet.Body className={footer ? undefined : 'side-panel__body--end'}>{children}</Sheet.Body>
         {footer && <Sheet.Footer>{footer}</Sheet.Footer>}
       </Sheet.Content>
     </Sheet>
