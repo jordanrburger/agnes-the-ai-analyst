@@ -78,13 +78,14 @@ class SpContentDependenciesPgRepository:
 
     def turn_ids_for_sessions(self, session_ids: Sequence[str]) -> tuple[list[str], bool]:
         query = sa.text(
-            "SELECT DISTINCT turn_id, role FROM chat_messages "
+            "SELECT DISTINCT session_id, turn_id, role FROM chat_messages "
             "WHERE session_id = ANY(:session_ids) AND (turn_id IS NOT NULL OR role = 'user')"
         )
         with self._engine.connect() as conn:
             rows = conn.execute(query, {"session_ids": list(session_ids)}).all()
-        turn_ids = sorted({row[0] for row in rows if row[0]})
-        untracked = any(row[0] is None for row in rows)
+        turn_ids = sorted({row[1] for row in rows if row[1]})
+        seen = {row[0] for row in rows}
+        untracked = any(row[1] is None for row in rows) or not set(session_ids) <= seen
         return turn_ids, untracked
 
     def sharepoint_files(self, file_ids: Sequence[str]) -> list[tuple[str, str]]:

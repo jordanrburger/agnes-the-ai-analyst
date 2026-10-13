@@ -191,8 +191,15 @@ def test_an_agent_note_carries_its_session_files_and_the_owner_view_follows_them
     record_note_dependencies("note_sp", "s_read")
     record_note_dependencies("note_unknown", "s_untracked")
     record_note_dependencies("note_from_a_laptop_agent", None)
+    record_note_dependencies("note_from_a_deleted_chat", "s_without_messages")
     dependencies.record(SubjectKind.AGENT_MEMORY, "note_typed", [])
-    notes = [{"id": "note_sp"}, {"id": "note_unknown"}, {"id": "note_from_a_laptop_agent"}, {"id": "note_typed"}]
+    notes = [
+        {"id": "note_sp"},
+        {"id": "note_unknown"},
+        {"id": "note_from_a_laptop_agent"},
+        {"id": "note_from_a_deleted_chat"},
+        {"id": "note_typed"},
+    ]
     _document_mode(monkeypatch)
 
     stack = read_scope_for_request({**admin, "credential_surface": "stack"})
@@ -204,7 +211,7 @@ def test_an_agent_note_carries_its_session_files_and_the_owner_view_follows_them
 def test_document_mode_packages_leave_sharepoint_chunks_out_and_older_builds_unservable(pg_env, monkeypatch):
     import duckdb
 
-    from src.knowledge_packaging import artifacts_dir, load_state, run_packaging_pass, servable
+    from src.knowledge_packaging import artifact_path, load_state, run_packaging_pass, servable
     from src.repositories import corpus_chunks_repo
 
     _sharepoint_corpus()
@@ -223,7 +230,7 @@ def test_document_mode_packages_leave_sharepoint_chunks_out_and_older_builds_uns
     assert not servable(collection_build)
     assert run_packaging_pass()["built"] == ["col_sp"]
     assert servable(load_state()["col_sp"])
-    con = duckdb.connect(str(artifacts_dir() / "col_sp.duckdb"), read_only=True)
+    con = duckdb.connect(str(artifact_path("col_sp", True)), read_only=True)
     try:
         assert con.execute("SELECT file_id FROM chunks").fetchall() == [("f_up",)]
     finally:

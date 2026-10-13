@@ -70,6 +70,7 @@ ARTIFACT_FORMAT_VERSION = 1
 _STATE_FILE = "state.json"
 SHAREPOINT_EXCLUDED_KEY = "sharepoint_excluded"
 SHAREPOINT_ORIGIN = "sharepoint"
+SHAREPOINT_EXCLUDED_SUFFIX = ".sp-excluded.duckdb"
 
 #: Default page size for the bounded chunk reads below — small enough to
 #: keep memory flat regardless of corpus size (a 384-dim float embedding
@@ -144,6 +145,16 @@ def sharepoint_excluded_now() -> bool:
     from src.sharepoint_access.scope import sp_enforced_now
 
     return sp_enforced_now()
+
+
+def artifact_path(corpus_id: str, sharepoint_excluded: bool = False) -> Path:
+    suffix = SHAREPOINT_EXCLUDED_SUFFIX if sharepoint_excluded else ".duckdb"
+    return artifacts_dir() / f"{corpus_id}{suffix}"
+
+
+def _unlink_artifacts(corpus_id: str) -> None:
+    for excluded in (False, True):
+        artifact_path(corpus_id, excluded).unlink(missing_ok=True)
 
 
 def servable(entry: Dict[str, Any]) -> bool:
@@ -258,7 +269,7 @@ def build_artifact(
     """
     d = artifacts_dir()
     d.mkdir(parents=True, exist_ok=True)
-    dest = d / f"{corpus_id}.duckdb"
+    dest = artifact_path(corpus_id, exclude_sharepoint)
     for stale in d.glob(f"{corpus_id}.duckdb.build.*.tmp"):
         stale.unlink(missing_ok=True)
     tmp = d / f"{corpus_id}.duckdb.build.{uuid.uuid4().hex[:12]}.tmp"
@@ -336,7 +347,7 @@ def _withdraw_oversized(
     fingerprint: Optional[str] = None,
     sharepoint_excluded: bool = False,
 ) -> None:
-    (artifacts_dir() / f"{corpus_id}.duckdb").unlink(missing_ok=True)
+    _unlink_artifacts(corpus_id)
     entry: Dict[str, Any] = {
         "skipped_reason": "too_large",
         "chunks": chunks,
@@ -430,7 +441,7 @@ def run_packaging_pass(
                 continue
             fp = corpus_fingerprint(cid, batch_size=batch_size, exclude_sharepoint=exclude)
             prior = state.get(cid) or {}
-            artifact = artifacts_dir() / f"{cid}.duckdb"
+            artifact = artifact_path(cid, exclude)
             if prior.get("fingerprint") == fp and bool(prior.get(SHAREPOINT_EXCLUDED_KEY)) == exclude:
                 if prior.get("skipped_reason") == "too_large":
                     summary["skipped_too_large"].append(cid)
@@ -470,7 +481,7 @@ def run_packaging_pass(
             summary["errors"].append({"corpus_id": cid, "error": str(exc)})
     if not interrupted:
         for cid in sorted(set(state) - live_ids):
-            (artifacts_dir() / f"{cid}.duckdb").unlink(missing_ok=True)
+            _unlink_artifacts(cid)
             state.pop(cid, None)
             summary["pruned"].append(cid)
         _save_state(state)
