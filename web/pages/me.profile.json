@@ -14,7 +14,12 @@
       "jinja": [
         "app/web/templates/profile.html",
         "app/web/templates/_profile_tokens.html",
-        "app/web/templates/_profile_troubleshooting.html"
+        "app/web/templates/_profile_troubleshooting.html",
+        "app/web/static/css/catalog_card.css",
+        "app/web/static/css/ds_dropdown.css",
+        "app/web/static/css/filter_toolbar.css",
+        "app/web/static/css/section_card.css",
+        "app/web/static/css/table_policy.css"
       ],
       "react": [
         "web/src/routes/me/profile.tsx",
