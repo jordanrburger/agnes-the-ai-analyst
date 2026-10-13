@@ -34,13 +34,17 @@ web UI works on a fresh deployment without an offline asset pipeline.
 - **Project:** [mermaid](https://github.com/mermaid-js/mermaid) — diagrams from text
 - **Version:** 11.17.2
 - **License:** MIT
-- **Source:** built from the npm package by `web/scripts/build-vendor-mermaid.mjs`
-  (`pnpm --dir web run build:vendor-mermaid`), not copied from a CDN. The
-  published `dist/mermaid.min.js` bundles its own DOMPurify, pinned upstream
-  below the version that fixes GHSA-mmhx-hgw6-hjvh; building the same entry
-  point here lets the workspace's `overrides` lift it. Rebuild rather than
-  hand-edit, and verify the output still ends with the `globalThis["mermaid"]`
-  assignment below.
+- **Source:** **built, not downloaded** — `scripts/vendor/mermaid/build.sh`,
+  which pins mermaid, DOMPurify and esbuild exactly, bundles
+  `scripts/vendor/mermaid/entry.mjs` into one classic-script IIFE and writes
+  this file. Same provenance pattern as `three.iife.min.js` and
+  `codemirror.min.js`. The published `dist/mermaid.min.js` carries its own
+  DOMPurify, held upstream below the version that fixes GHSA-mmhx-hgw6-hjvh,
+  which is why this is built rather than copied from
+  `https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js` as it used to
+  be; the script overrides that pin and fails rather than writing a bundle
+  carrying the wrong one. Rebuild rather than hand-edit, and verify the output
+  still ends with the `globalThis["mermaid"]` assignment below.
 - **Used in:** `app/web/static/js/chat.js` (` ```mermaid ` fences in assistant
   replies) and the artifacts reader's `/_static/mermaid.min.js`.
 - **Size:** 3.5 MB — by far the largest asset here, so it is **not** loaded
