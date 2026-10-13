@@ -1117,7 +1117,7 @@ def _viewer(user: Any) -> str | None:
     return ArtifactsService.content_system_viewer(user)
 
 
-def _arguments_of(frame: dict) -> dict | None:
+def arguments_of(frame: dict) -> dict | None:
     """The raw arguments: the provider's ``arguments`` key, else the
     ``command`` when it is the engine provider's JSON (a frame replayed by
     an older provider)."""
@@ -1167,7 +1167,7 @@ def attach_artifact_preview(frame: dict, user: Any, *, engine: bool = False) -> 
     tool naming."""
     from app.chat.approval_actions import ACTION_APPROVAL_REASON, mask_secret_arguments
 
-    arguments = _arguments_of(frame)
+    arguments = arguments_of(frame)
     frame.pop("arguments", None)
     mask_secret_arguments(frame, bare_tool_name(frame.get("tool"), engine=engine))
     preview = build_artifact_preview(frame.get("tool"), arguments, user, engine=engine)
@@ -1188,6 +1188,7 @@ __all__ = [
     "PREVIEW_TEXT_MAX_CHARS",
     "QUERY_SQL_MAX_CHARS",
     "THREAD_LABEL_MAX_CHARS",
+    "arguments_of",
     "artifact_write_kind",
     "attach_artifact_preview",
     "bare_tool_name",

@@ -139,12 +139,11 @@ def _render_approval_request() -> str:
 def test_chat_card_headlines_the_write_and_renders_the_preview():
     fn = _render_approval_request()
     assert "const previewApi = window.ArtifactApprovalPreview;" in fn
-    assert "`Approval required · ${previewApi.headline(preview)}`" in fn
-    # The body goes through the SAME sanitising renderer as assistant text.
-    assert fn.count("previewApi.render(preview, { renderMarkdown: renderMarkdownSafe, brand: _brandName() })") == 2, (
-        "with and without a command block; the brand comes from chat.js's own seam"
-    )
-    # A plan card is untouched: the preview branch is gated on `!planText`.
+    assert "_approvalQuestion(described.sentence)" in fn
+    js = _read(CHAT_JS)
+    obj = js[js.index("function _approvalObject(") :]
+    obj = obj[: obj.index("\n}\n")]
+    assert "previewApi.render(preview, { renderMarkdown: renderMarkdownSafe, brand: _brandName() })" in obj
     assert "!planText && previewApi && frame.preview" in fn
 
 
@@ -1133,8 +1132,7 @@ def test_long_unbroken_text_wraps_inside_every_part_of_the_card():
     assert ".cloud-chat-approval-preview-body :is(code, pre)" in preview
     chat = _read(CHAT_CSS)
     for rule in (
-        ".cloud-chat-approval .cloud-chat-tool-name {",
-        ".cloud-chat-approval .cloud-chat-tool-summary {",
+        ".cloud-chat-approval-question {",
         ".cloud-chat-approval-details .cloud-chat-approval-cmd code {",
     ):
         block = chat[chat.index(rule) :]
