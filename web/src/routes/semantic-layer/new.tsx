@@ -54,7 +54,7 @@ function SemanticModelBuilderRoute() {
 
   const [draft, setDraft] = useState<ModelDraft>(EMPTY_DRAFT)
   const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
+  const [savedDraft, setSavedDraft] = useState<ModelDraft | null>(null)
   const [message, setMessage] = useState<SaveMessage | null>(null)
   const sent = useRef<ModelDraft>(EMPTY_DRAFT)
 
@@ -76,19 +76,15 @@ function SemanticModelBuilderRoute() {
     suggestions: STARTERS,
   })
 
-  const edit = (next: ModelDraft) => {
-    setDraft(next)
-    setSaved(false)
-  }
-
   const save = () => {
+    const submitted = draft
     setSaving(true)
     setMessage(null)
     client
-      .apply(documentText(draft), draft.description || '')
+      .apply(documentText(submitted), submitted.description || '')
       .then((result) => {
-        setSaved(true)
-        setMessage(outcomeMessage(result, draft.name))
+        setSavedDraft(submitted)
+        setMessage(outcomeMessage(result, submitted.name))
       })
       .catch((error: unknown) => setMessage(saveErrorMessage(error)))
       .finally(() => setSaving(false))
@@ -100,11 +96,11 @@ function SemanticModelBuilderRoute() {
   const config = blocked ? (
     <Note
       tone="warn"
-      heading="You cannot author semantic models here"
+      heading="Authoring is turned off here"
       action={{ label: 'Back to the semantic layer', href: '/semantic-layer' }}
     >
-      Your account has no permission to create a semantic model on this instance. Ask an admin for
-      access, or ask them to author the model for you.
+      Only admins can author semantic models while Studio is off on this instance. Ask an admin to
+      turn Studio on, or to author the model for you.
     </Note>
   ) : (
     <div className="tw:flex tw:flex-col tw:gap-3">
@@ -127,7 +123,7 @@ function SemanticModelBuilderRoute() {
           {
             id: 'draft',
             title: 'Draft',
-            content: <ModelForm draft={draft} onChange={edit} disabled={saving} />,
+            content: <ModelForm draft={draft} onChange={setDraft} disabled={saving} />,
           },
           {
             id: 'document',
@@ -153,7 +149,7 @@ function SemanticModelBuilderRoute() {
       placeholder="Tell me what this model should describe…"
       config={config}
       configLabel="Semantic model"
-      dirty={!saved && isDirty(draft)}
+      dirty={draft !== savedDraft && isDirty(draft)}
       tabParam={VIEW_PARAM}
     />
   )

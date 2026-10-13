@@ -30,12 +30,30 @@ export function emptyMetric(): MetricDraft {
   return { name: '', expression: '', dialect: 'ANSI_SQL', description: '' }
 }
 
-export function keyedUpsert<T extends { name: string }>(current: T[], incoming: T[]): T[] {
+function completeDataset(item: Partial<DatasetDraft>, base?: DatasetDraft): DatasetDraft {
+  return {
+    ...(base ?? emptyDataset()),
+    ...item,
+    fields: item.fields
+      ? item.fields.map((field) => ({ ...emptyField(), ...field }))
+      : (base?.fields ?? []),
+  }
+}
+
+function completeMetric(item: Partial<MetricDraft>, base?: MetricDraft): MetricDraft {
+  return { ...(base ?? emptyMetric()), ...item }
+}
+
+export function keyedUpsert<T extends { name: string }>(
+  current: T[],
+  incoming: Partial<T>[],
+  complete: (item: Partial<T>, base?: T) => T,
+): T[] {
   const next = [...current]
   for (const item of incoming) {
     const index = item.name ? next.findIndex((row) => row.name === item.name) : -1
-    if (index >= 0) next[index] = { ...next[index], ...item }
-    else next.push(item)
+    if (index >= 0) next[index] = complete(item, next[index])
+    else next.push(complete(item))
   }
   return next
 }
@@ -45,8 +63,9 @@ export function applyPatch(draft: ModelDraft, patch: ModelPatch, sent: ModelDraf
   if (patch.name != null && draft.name === sent.name) next.name = patch.name
   if (patch.description != null && draft.description === sent.description)
     next.description = patch.description
-  if (patch.datasets) next.datasets = keyedUpsert(draft.datasets, patch.datasets)
-  if (patch.metrics) next.metrics = keyedUpsert(draft.metrics, patch.metrics)
+  if (patch.datasets)
+    next.datasets = keyedUpsert(draft.datasets, patch.datasets, completeDataset)
+  if (patch.metrics) next.metrics = keyedUpsert(draft.metrics, patch.metrics, completeMetric)
   return next
 }
 

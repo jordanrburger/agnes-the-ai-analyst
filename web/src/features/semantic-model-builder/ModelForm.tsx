@@ -261,14 +261,16 @@ export function ModelForm({ draft, onChange, disabled }: ModelFormProps) {
           disabled={disabled}
           onChange={(name) => set({ name })}
         />
-        <TextField
-          id="smb-description"
-          label="Description"
-          value={draft.description}
-          placeholder="Retail domain: orders and customers."
-          disabled={disabled}
-          onChange={(description) => set({ description })}
-        />
+        <FormGroup>
+          <Label htmlFor="smb-description">Description</Label>
+          <Textarea
+            id="smb-description"
+            value={draft.description}
+            placeholder="Retail domain: orders and customers."
+            disabled={disabled}
+            onChange={(event) => set({ description: event.target.value })}
+          />
+        </FormGroup>
       </SectionCard>
       <SectionCard
         id="smb-datasets"
