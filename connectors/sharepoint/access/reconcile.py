@@ -83,6 +83,16 @@ def _apply(intent: EnqueueIntent) -> None:
         enqueue_membership_refresh(cid)
 
 
+def _walk_live(row: dict[str, Any]) -> bool:
+    from app.worker.kinds_sharepoint_access import walk_idempotency_key
+    from src.repositories import jobs_repo
+
+    key = walk_idempotency_key(str(row["connection_id"]), str(row["drive_id"]))
+    return any(
+        j["idempotency_key"] == key for j in jobs_repo().list_by_idempotency_prefix(key, statuses=["queued", "running"])
+    )
+
+
 def run_dispatch() -> dict[str, Any]:
     from app.worker.kinds_sharepoint_access import sync_webhook_plumbing
     from src.repositories import sharepoint_drive_sync_repo
@@ -94,7 +104,7 @@ def run_dispatch() -> dict[str, Any]:
         for row in rows:
             if row.get("content_read_at") is not None:
                 repo.reset_content_stream(str(row["connection_id"]), str(row["drive_id"]))
-    rows = [{**row, "content_managed": document_mode} for row in rows]
+    rows = [{**row, "content_managed": document_mode, "walk_running": _walk_live(row)} for row in rows]
     intents = plan_dispatch(rows, datetime.now(UTC), access_settings())
     failed = 0
     for intent in intents:

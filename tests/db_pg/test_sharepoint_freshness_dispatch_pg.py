@@ -137,6 +137,19 @@ def test_a_gap_with_no_live_walk_restarts_the_walk(pg_env):  # noqa: F811
     assert dict(_live(pg_env))["sp-acl-walk"] == 1
 
 
+def test_a_walk_that_died_without_finishing_is_queued_again(pg_env):  # noqa: F811
+    _make_drive(pg_env, "d1", reconciled_at=datetime.now(UTC))
+    with pg_env.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE sp_drives SET acl_gap_since = now(), walk_started_at = now(), "
+                "walk_finished_at = now() - interval '1 hour' WHERE drive_id = 'd1'"
+            )
+        )
+    run_dispatch()
+    assert dict(_live(pg_env))["sp-acl-walk"] == 1
+
+
 def test_a_missing_membership_chain_is_restarted_and_a_live_one_is_kept(pg_env):  # noqa: F811
     _make_drive(pg_env, "d1", reconciled_at=datetime.now(UTC))
     assert "sp-membership-refresh" not in dict(_live(pg_env))
