@@ -170,12 +170,15 @@ def _add_new_roots(connection_id: str, drive_id: str, scan: _AncestorScan, new_r
         bindings_read_version=scan.bindings_version,
     )
     try:
-        sharepoint_acl_repo().commit_acl_page(connection_id, drive_id, epoch, effects, sync.get("acl_cursor"))
+        report = sharepoint_acl_repo().commit_acl_page(connection_id, drive_id, epoch, effects, sync.get("acl_cursor"))
     except LeaseLost:
         logger.info("sharepoint acl refresh of drive %s lost the lease before adding new roots", drive_id)
+        schedule_ancestor_retry(connection_id, drive_id)
         return 0
     finally:
         sync_repo.request_delta(connection_id, drive_id)
+    if report.bound < len(moves):
+        schedule_ancestor_retry(connection_id, drive_id)
     return len(sets)
 
 

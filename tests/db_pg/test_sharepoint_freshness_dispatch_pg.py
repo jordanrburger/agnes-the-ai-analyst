@@ -273,6 +273,7 @@ def test_a_binding_moved_after_the_refresh_read_is_not_overwritten(refreshed, pg
 
     assert stats["new_roots"] == 1
     assert _bound_root(pg_env, "f_plain") == ("folder-b", "verified")
+    assert dict(_live(pg_env))["sp-acl-refresh"] == 1
 
 
 def test_a_failed_ancestor_read_schedules_another_refresh(refreshed, pg_env):  # noqa: F811
