@@ -93,6 +93,8 @@ def _concrete_path(route) -> str:
         return route.path.replace(match.group(0), slug).removesuffix("$") + "dataset:orders"
     if route.entity == "store_submission":
         return route.path.replace(match.group(0), _mk_store_submission())
+    if route.entity == "user":
+        return route.path.replace(match.group(0), "analyst1")
     if route.entity == "recipe_by_slug":
         return route.path.replace(match.group(0), _mk_recipe())
     if route.entity == "data_app":

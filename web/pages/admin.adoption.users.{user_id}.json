@@ -1,0 +1,33 @@
+{
+  "path": "/admin/adoption/users/{user_id}",
+  "status": {
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Adoption · user",
+    "chrome": "admin",
+    "admin": true,
+    "entity": "user"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "user"
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_adoption_user.html",
+        "app/web/static/css/ds_dropdown.css"
+      ],
+      "react": [
+        "web/src/routes/admin/adoption_.users.$user_id.tsx",
+        "web/src/features/admin-adoption-user/"
+      ]
+    },
+    "shared": [
+      "web/src/features/admin-adoption/"
+    ]
+  }
+}

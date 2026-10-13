@@ -27,7 +27,7 @@ const SEARCH_DELAY_MS = 250
 const PEOPLE = { one: 'person', other: 'people' }
 const SKILLS = { one: 'skill', other: 'skills' }
 const TOP_SKILLS = 10
-const dayLabel = new Intl.DateTimeFormat('en-US', {
+export const dayLabel = new Intl.DateTimeFormat('en-US', {
   month: 'short',
   day: 'numeric',
   timeZone: 'UTC',
@@ -232,7 +232,7 @@ const WINDOW_LABELS: Record<AdoptionWindow, string> = {
   '30d': 'Last 30d',
 }
 
-function WindowSelect({
+export function WindowSelect({
   window,
   onChange,
 }: {

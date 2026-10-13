@@ -8767,6 +8767,9 @@ async def admin_adoption_page(
     return templates.TemplateResponse(request, "admin_adoption.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/adoption/users/{{user_id}}", response_class=HTMLResponse, include_in_schema=False
+)
 @router.get("/admin/adoption/users/{user_id}", response_class=HTMLResponse)
 async def admin_adoption_user_page(
     user_id: str,
