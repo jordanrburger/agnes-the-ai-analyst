@@ -163,7 +163,11 @@ function AgentSchedulesRoute() {
   const show: ScheduleShowFilter =
     owner.data && applyShow(all, requestedShow).length === 0 ? 'all' : requestedShow
   const setShow = (next: ScheduleShowFilter) =>
-    void navigate({ search: next === 'all' ? {} : { show: next }, replace: true })
+    void navigate({
+      resetScroll: false,
+      search: next === 'all' ? {} : { show: next },
+      replace: true,
+    })
   const filtered = applyAgentSelection(applyShow(all, show), agentSelection)
 
   const openedHash = useRef<string | null>(null)

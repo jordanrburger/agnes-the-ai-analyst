@@ -49,7 +49,11 @@ function QuestionsRoute() {
   const view = search.view ?? 'open'
   const update = useCallback(
     (patch: ListSearch) =>
-      void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
+      void navigate({
+        resetScroll: false,
+        search: (prev) => ({ ...prev, ...patch }),
+        replace: true,
+      }),
     [navigate],
   )
   const { term, setTerm } = useListState(search, update)
@@ -108,6 +112,7 @@ function QuestionsRoute() {
           activeId={view}
           onSelect={(id) =>
             void navigate({
+              resetScroll: false,
               search: (prev) => ({
                 ...prev,
                 view: id === 'open' ? undefined : (id as QuestionView),

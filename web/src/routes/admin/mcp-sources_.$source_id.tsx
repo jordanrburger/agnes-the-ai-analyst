@@ -116,7 +116,7 @@ function McpSourceDetailRoute() {
     if (!connectResult) return
     if (connectResult.error) toast(`Connect failed: ${connectResult.error}`, 'error')
     if (connectResult.connected) toast('Connected', 'success')
-    void navigate({ search: {}, replace: true })
+    void navigate({ resetScroll: false, search: {}, replace: true })
   }, [connectResult, navigate, toast])
 
   const refresh = () => queryClient.invalidateQueries({ queryKey })

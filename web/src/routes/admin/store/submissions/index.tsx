@@ -73,6 +73,7 @@ function StoreSubmissionsRoute() {
   const setFilters = (patch: Partial<SubmissionsFilters>, resetPage = true) => {
     void navigate({
       search: { ...filters, ...patch, skip: resetPage ? 0 : (patch.skip ?? filters.skip) },
+      resetScroll: patch.skip !== undefined,
     })
   }
 

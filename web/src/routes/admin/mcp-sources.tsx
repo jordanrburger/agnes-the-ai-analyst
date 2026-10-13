@@ -73,7 +73,7 @@ function MCPSourcesRoute() {
     Promise.all([invalidate(), queryClient.invalidateQueries({ queryKey: CATALOG_QUERY_KEY })])
   const openCatalog = useCallback(() => {
     openedInApp.current = true
-    void navigate({ search: { add: 1 } })
+    void navigate({ resetScroll: false, search: { add: 1 } })
   }, [navigate])
   const closeCatalog = useCallback(() => {
     if (openedInApp.current) {
@@ -81,7 +81,7 @@ function MCPSourcesRoute() {
       router.history.back()
       return
     }
-    void navigate({ search: {}, replace: true })
+    void navigate({ resetScroll: false, search: {}, replace: true })
   }, [navigate, router])
   const duplicates = duplicateNames(sources.data)
   const brand = bootstrap.instance.brand || 'Agnes'

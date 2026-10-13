@@ -34,7 +34,8 @@ function ArtifactsFiltersRoute() {
   }, [wantsNew])
   const rewrite = legacy ? JSON.stringify(nextSearch(search)) : null
   useEffect(() => {
-    if (rewrite) navigate({ search: JSON.parse(rewrite) as FiltersSearch, replace: true })
+    if (rewrite)
+      navigate({ resetScroll: false, search: JSON.parse(rewrite) as FiltersSearch, replace: true })
   }, [rewrite, navigate])
   return (
     <ArtifactsFiltersPage

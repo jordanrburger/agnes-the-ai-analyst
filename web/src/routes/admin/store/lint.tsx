@@ -130,6 +130,7 @@ function StoreLintRoute() {
             includeDismissed={includeDismissed}
             onToggleDismissed={() =>
               void navigate({
+                resetScroll: false,
                 search: includeDismissed ? {} : { include_dismissed: true },
               })
             }

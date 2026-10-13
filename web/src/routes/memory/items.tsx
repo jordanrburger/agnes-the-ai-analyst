@@ -58,6 +58,7 @@ function ReceivedItemsRoute() {
     if (term === (search.q ?? '')) return
     const timer = window.setTimeout(() => {
       void navigate({
+        resetScroll: false,
         search: (prev) => ({ ...prev, q: term.trim() === '' ? undefined : term.trim() }),
         replace: true,
       })
@@ -116,6 +117,7 @@ function ReceivedItemsRoute() {
           activeId={view}
           onSelect={(id) => {
             void navigate({
+              resetScroll: false,
               search: (prev) => ({ ...prev, view: id === 'dismissed' ? 'dismissed' : undefined }),
             })
           }}
@@ -137,6 +139,7 @@ function ReceivedItemsRoute() {
         onChange: (next: FacetSelection) => {
           const domain = next.domain ?? []
           void navigate({
+            resetScroll: false,
             search: (prev) => ({ ...prev, domain: domain.length > 0 ? [...domain] : undefined }),
           })
         },

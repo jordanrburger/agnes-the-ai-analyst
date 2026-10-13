@@ -129,6 +129,7 @@ function SemanticModelOverviewRoute() {
             const next = OVERVIEW_TABS.find((t) => tabHref(slug, t, search) === selected.href)
             if (next) {
               void navigate({
+                resetScroll: false,
                 search: (prev) => validateSearch({ ...prev, tab: next, q: undefined }),
               })
             }
@@ -148,6 +149,7 @@ function SemanticModelOverviewRoute() {
         value: q,
         onChange: (value) =>
           void navigate({
+            resetScroll: false,
             search: (prev) => validateSearch({ ...prev, q: value.trim() ? value : undefined }),
             replace: true,
           }),
