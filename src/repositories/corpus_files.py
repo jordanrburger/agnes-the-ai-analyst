@@ -246,6 +246,25 @@ class CorpusFilesRepository:
         readable = _readable_ids(scope) if scope is not None and scope.sp_active else None
         return {r[0]: int(r[1]) for r in rows if readable is None or r[0] in readable}
 
+    def list_for_corpora(
+        self, corpus_ids: list[str], *, scope: ReadScope | None = None
+    ) -> dict[str, list[dict[str, Any]]]:
+        readable = _readable_ids(scope)
+        ids = [str(c) for c in dict.fromkeys(corpus_ids) if c]
+        out: dict[str, list[dict[str, Any]]] = {c: [] for c in ids}
+        ids = [c for c in ids if readable is None or c in readable]
+        if not ids:
+            return out
+        rows = self.conn.execute(
+            f"SELECT {self._SELECT} FROM corpus_files WHERE list_contains(?, corpus_id) "
+            f"ORDER BY corpus_id, {self._ORDER_SQL['oldest']}",
+            [ids],
+        ).fetchall()
+        for r in rows:
+            row = self._decode_row(dict(zip(self._COLS, r)))
+            out[str(row["corpus_id"])].append(row)
+        return out
+
     def search_across_corpora(self, q: str, *, limit: int = 50, scope: ReadScope | None = None) -> list[dict[str, Any]]:
         """Files across EVERY corpus whose filename or path matches ``q``.
 
