@@ -359,7 +359,6 @@ def test_external_send_rechecks_the_gate_after_the_earlier_send(world, pg_engine
     assert (state[0]["slack_state"], state[0]["telegram_state"]) == ("sent", "skipped")
 
 
-
 def test_external_send_left_pending_resumes_and_filters_the_appended_link(world, pg_engine, monkeypatch):
     import sqlalchemy as sa
 
