@@ -17,12 +17,12 @@ from app.services.agent_ingredients import knowledge_sources_for
 
 
 class _CountBlowsUp:
-    def count_by_corpus(self):
+    def count_by_corpus(self, scope=None):
         raise RuntimeError("count backend unavailable")
 
 
 class _CountWorks:
-    def count_by_corpus(self):
+    def count_by_corpus(self, scope=None):
         return {"col-1": 3}
 
 
@@ -38,9 +38,7 @@ def one_collection(monkeypatch):
     monkeypatch.setattr(
         repos,
         "file_corpora_repo",
-        lambda: type(
-            "R", (), {"list_all": staticmethod(lambda: [{"id": "col-1", "name": "Handbook"}])}
-        )(),
+        lambda: type("R", (), {"list_all": staticmethod(lambda: [{"id": "col-1", "name": "Handbook"}])})(),
     )
     return monkeypatch
 

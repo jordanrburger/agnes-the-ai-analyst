@@ -3554,8 +3554,7 @@ class _Ingestor:
         from app.api.collections import _upsert_corpus_file
         from src.file_storage import store_corpus_bytes
 
-        data = markdown.encode("utf-8")
-        stored = store_corpus_bytes(collection_id, filename, data)
+        stored = store_corpus_bytes(collection_id, filename, markdown.encode("utf-8"))
         existed = self._sources_repo.resolve(collection_id, stable_id) is not None
         file_id, needs_processing, _claims_purged = _upsert_corpus_file(
             collection_id,
@@ -3571,6 +3570,7 @@ class _Ingestor:
             size_bytes=stored.size_bytes,
             storage_path=stored.storage_path,
             sources_repo=self._sources_repo,
+            sp_origin="sharepoint",
         )
         if needs_processing:
             from src.ingest.runner import ingest_file

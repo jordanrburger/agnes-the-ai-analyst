@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from src.sharepoint_access.scope import read_scope_for_user as _scope
 import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -259,7 +260,7 @@ def test_a_pass_writes_claims_through_the_real_ingest_chokepoint(pg_env):
 
     from src.repositories import graph_repo
 
-    found = graph_repo().search({"id": "admin1"}, type="engagement", filters={}, q=None, limit=10)
+    found = graph_repo().search(_scope({"id": "admin1"}), type="engagement", filters={}, q=None, limit=10)
     assert [s["id"] for s in found["subjects"]] == ["engagement:northwind-rollout"] or found["subjects"]
 
 
@@ -1605,7 +1606,7 @@ def test_batch_pass_writes_claims_through_the_real_ingest_chokepoint(pg_env):
 
     from src.repositories import graph_repo
 
-    found = graph_repo().search({"id": "admin1"}, type="engagement", filters={}, q=None, limit=10)
+    found = graph_repo().search(_scope({"id": "admin1"}), type="engagement", filters={}, q=None, limit=10)
     assert found["subjects"], "the batch pass's facts must be readable back through the real search path"
 
 

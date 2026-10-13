@@ -497,10 +497,11 @@ def _document(ref: str, user: dict, conn: duckdb.DuckDBPyConnection) -> dict[str
     tool call) is a separate change, deliberately left out of this fix.
     """
     from app.chat.document_links import resolve_document_matches
+    from src.sharepoint_access.scope import read_scope_for_request
 
     out = _blank("document", ref)
 
-    matches = resolve_document_matches(ref, user)
+    matches = resolve_document_matches(ref, user, read_scope_for_request(user))
     if not matches:
         out["status"] = "missing"
         out["detail"] = "No file you can open matches this citation — nothing here is named that."
