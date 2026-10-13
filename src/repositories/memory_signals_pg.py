@@ -3,7 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterator, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 
@@ -27,11 +28,15 @@ NOTE_THREAD_PREFIX = "note:"
 KAI_MEMORY_SOURCE = "keboola_kai_memory"
 DIRECT_PROMPT_VERSION = 0
 EXPLICIT_SIGNAL_KIND = "user_taught"
+ORIGIN_PERSONAL_CAPTURE = "personal_capture"
+ORIGIN_PERSONAL_DECLINE = "personal_decline"
 _CONFLICT_KEYS = {
     ORIGIN_EXPLICIT_CAPTURE: (("source", "thread_id", "turn_id", "capture_id"), "origin = 'explicit_capture'"),
     ORIGIN_EXTERNAL_KB: (("source", "source_ref", "external_id"), "origin = 'external_kb'"),
     ORIGIN_OPEN_QUESTION: (("source", "thread_id", "capture_id"), "origin = 'open_question'"),
     ORIGIN_ITEM_REPORT: (("source", "thread_id", "capture_id"), "origin = 'item_report'"),
+    ORIGIN_PERSONAL_CAPTURE: (("owner_user_id", "source", "thread_id", "content_hash"), "origin = 'personal_capture'"),
+    ORIGIN_PERSONAL_DECLINE: (("owner_user_id", "content_hash"), "origin = 'personal_decline'"),
 }
 
 _JSON_FIELDS = ("evidence_turn_ids", "entities", "pii_findings")
@@ -297,6 +302,7 @@ class MemorySignalsPgRepository:
             sa.select(table.c.id)
             .where(
                 table.c.origin != ORIGIN_SESSION_ANALYSIS,
+                table.c.owner_user_id.is_(None),
                 table.c.consumed_at.is_(None),
                 table.c.withdrawn_at.is_(None),
                 table.c.attempts < max_attempts,
@@ -576,6 +582,7 @@ class MemorySignalsPgRepository:
                 table.c.thread_id == thread_id,
                 table.c.prompt_version == prompt_version,
                 table.c.origin == ORIGIN_SESSION_ANALYSIS,
+                table.c.owner_user_id.is_(None),
             )
             .order_by(table.c.signal_ordinal)
         )
@@ -639,7 +646,12 @@ class MemorySignalsPgRepository:
         include_direct: bool = False,
     ) -> list[dict[str, Any]]:
         table = self._table
-        stmt = sa.select(table).order_by(table.c.created_at.desc(), table.c.id).limit(limit)
+        stmt = (
+            sa.select(table)
+            .where(table.c.owner_user_id.is_(None))
+            .order_by(table.c.created_at.desc(), table.c.id)
+            .limit(limit)
+        )
         if kind is not None:
             stmt = stmt.where(table.c.signal_kind == kind)
         if prompt_version is not None:
@@ -649,7 +661,11 @@ class MemorySignalsPgRepository:
 
     def counts_by_kind(self, *, prompt_version: int | None = None, include_direct: bool = False) -> dict[str, int]:
         table = self._table
-        stmt = sa.select(table.c.signal_kind, sa.func.count()).group_by(table.c.signal_kind)
+        stmt = (
+            sa.select(table.c.signal_kind, sa.func.count())
+            .where(table.c.owner_user_id.is_(None))
+            .group_by(table.c.signal_kind)
+        )
         if prompt_version is not None:
             stmt = stmt.where(self._version_filter(prompt_version, include_direct))
         with self._engine.connect() as conn:
@@ -657,7 +673,7 @@ class MemorySignalsPgRepository:
 
     def volume_since(self, since: datetime) -> dict[str, dict[str, int]]:
         table = self._table
-        recent = table.c.created_at >= since
+        recent = sa.and_(table.c.created_at >= since, table.c.owner_user_id.is_(None))
         with self._engine.connect() as conn:
             kinds = conn.execute(
                 sa.select(table.c.signal_kind, sa.func.count()).where(recent).group_by(table.c.signal_kind)
@@ -676,3 +692,120 @@ class MemorySignalsPgRepository:
         with self._engine.connect() as conn:
             active, gone = conn.execute(stmt).one()
         return {"active": int(active or 0), "withdrawn": int(gone or 0)}
+
+    def record_personal_signals(
+        self,
+        *,
+        source: str,
+        thread_id: str,
+        conversation_end: datetime | None,
+        prompt_version: int,
+        rows: list[dict[str, Any]],
+    ) -> int:
+        inserted = 0
+        with self._engine.begin() as conn:
+            for row in rows:
+                stmt = pg_insert(self._table).values(
+                    id="msig_" + secrets.token_hex(8),
+                    origin=ORIGIN_PERSONAL_CAPTURE,
+                    source=source,
+                    thread_id=thread_id,
+                    prompt_version=prompt_version,
+                    conversation_end=conversation_end,
+                    **row,
+                )
+                created = conn.execute(
+                    stmt.on_conflict_do_nothing(
+                        index_elements=["owner_user_id", "source", "thread_id", "content_hash"],
+                        index_where=sa.text("origin = 'personal_capture'"),
+                    ).returning(self._table.c.id)
+                ).first()
+                inserted += created is not None
+        return inserted
+
+    def personal_signals_for_conversation(self, *, source: str, thread_id: str) -> list[dict[str, Any]]:
+        table = self._table
+        stmt = (
+            sa.select(table)
+            .where(
+                table.c.source == source,
+                table.c.thread_id == thread_id,
+                table.c.origin == ORIGIN_PERSONAL_CAPTURE,
+            )
+            .order_by(table.c.created_at, table.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
+
+    def mark_personal_routed(self, signal_id: str, *, note_id: str | None) -> None:
+        table = self._table
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.update(table)
+                .where(table.c.id == signal_id, table.c.owner_user_id.isnot(None))
+                .values(consumed_at=sa.func.now(), capture_id=note_id)
+            )
+
+    def record_personal_decline(self, *, owner_user_id: str, content_hash: str) -> None:
+        stmt = pg_insert(self._table).values(
+            id="msig_" + secrets.token_hex(8),
+            origin=ORIGIN_PERSONAL_DECLINE,
+            source="personal",
+            thread_id="decline",
+            signal_ordinal=0,
+            prompt_version=DIRECT_PROMPT_VERSION,
+            signal_kind="user_stated_self",
+            subject="",
+            statement="",
+            evidence_quote="",
+            evidence_turn_ids=[],
+            entities=[],
+            pii_findings=[],
+            owner_user_id=owner_user_id,
+            content_hash=content_hash,
+        )
+        with self._engine.begin() as conn:
+            conn.execute(
+                stmt.on_conflict_do_nothing(
+                    index_elements=["owner_user_id", "content_hash"],
+                    index_where=sa.text("origin = 'personal_decline'"),
+                )
+            )
+
+    def personal_declined(self, *, owner_user_id: str, content_hash: str) -> bool:
+        table = self._table
+        stmt = sa.select(sa.literal(1)).where(
+            table.c.origin == ORIGIN_PERSONAL_DECLINE,
+            table.c.owner_user_id == owner_user_id,
+            table.c.content_hash == content_hash,
+        )
+        with self._engine.connect() as conn:
+            return conn.execute(stmt).first() is not None
+
+    def unconsumed_personal_signals(
+        self, *, owner_user_id: str, since: datetime, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        table = self._table
+        stmt = (
+            sa.select(table)
+            .where(
+                table.c.origin == ORIGIN_PERSONAL_CAPTURE,
+                table.c.owner_user_id == owner_user_id,
+                table.c.consumed_at.is_(None),
+                table.c.created_at >= since,
+            )
+            .order_by(table.c.created_at, table.c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
+
+    @contextmanager
+    def personal_routing_lock(self, owner_user_id: str) -> Iterator[None]:
+        key = sa.func.hashtext(f"personal-routing:{owner_user_id}")
+        with self._engine.connect() as conn:
+            conn.execute(sa.select(sa.func.pg_advisory_lock(key)))
+            try:
+                yield
+            finally:
+                conn.execute(sa.select(sa.func.pg_advisory_unlock(key)))

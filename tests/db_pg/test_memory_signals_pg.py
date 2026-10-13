@@ -226,3 +226,43 @@ def test_a_failed_capture_never_reopens_a_completed_capture_of_the_same_state(pg
     assert _incomplete(repo) is None
     assert repo.pending_captures(source="chat", prompt_version=2, thread_ids=["c1"]) == {}
     assert [r["subject"] for r in repo.list_signals(limit=10)] == ["done"]
+
+
+def test_a_personal_signal_and_a_decline_are_invisible_to_every_organisation_read(pg_engine, monkeypatch):
+    repo = _make_repo(pg_engine, monkeypatch)
+    personal = {
+        **_row(1, "user's manager", kind="user_stated_self"),
+        "owner_user_id": "u1",
+        "audience_hint": "personal",
+        "content_hash": "c1",
+    }
+    assert _replace(repo, [_row(0, "active customer")], version=4) is True
+    assert (
+        repo.record_personal_signals(
+            source="chat", thread_id="c1", conversation_end=T0, prompt_version=4, rows=[personal]
+        )
+        == 1
+    )
+    assert (
+        repo.record_personal_signals(
+            source="chat", thread_id="c1", conversation_end=T0, prompt_version=4, rows=[personal]
+        )
+        == 0
+    )
+    assert _replace(repo, [_row(0, "active customer")], version=4) is True
+    repo.record_personal_decline(owner_user_id="u1", content_hash="h1")
+    repo.record_personal_decline(owner_user_id="u1", content_hash="h1")
+
+    assert [r["subject"] for r in repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=4)] == [
+        "active customer"
+    ]
+    assert {r["subject"] for r in repo.list_signals(limit=10, prompt_version=4, include_direct=True)} == {
+        "active customer"
+    }
+    assert repo.counts_by_kind(prompt_version=4, include_direct=True) == {"user_taught": 1}
+    assert repo.claim_direct(limit=10, lease_seconds=60, max_attempts=3) == []
+    assert [r["subject"] for r in repo.personal_signals_for_conversation(source="chat", thread_id="c1")] == [
+        "user's manager"
+    ]
+    assert repo.personal_declined(owner_user_id="u1", content_hash="h1") is True
+    assert repo.personal_declined(owner_user_id="u2", content_hash="h1") is False
