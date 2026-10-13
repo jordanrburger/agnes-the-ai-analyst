@@ -520,6 +520,11 @@ alias that only one deleted file carried disappears while its entity stays throu
 8. **Staleness**: the `sharepoint.access` section read by `settings.py`: `max_age_hours` (24, clamped 1–72),
    `refresh_interval_hours` (2), `reconcile_interval_hours` (3), with the cross-key check (refresh + jitter < max
    age) in one place.
+   **Bounds** (agreed in slice 5's e2e, 2026-10-13): access changes (a permission change, a file moved under other
+   permissions, including into a new root during a `410` gap) are applied on the ACL stream within 5 min, measured
+   at about 35 s. The content stream keeps today's `extraction.webhook_min_interval_s` guard, so a content-only
+   change (an edit, a new file, a move out of every scope) is applied within `webhook_min_interval_s` + about 15 s
+   of the previous content read; access changes stay within 5 min.
 9. **The crawler's fast path** stops using the shard planner and folder-delta targets; full crawls and shards stay
    for the reconcile and first load. Failed-item replay moves to the reconcile.
 

@@ -525,7 +525,13 @@ extraction) while the read model is `collection`.
 When the read model is `document`, {{ brand }} also takes over the content
 of every walked library and listens for permission changes: SharePoint's
 change notification then reports content and permission changes, and
-{{ brand }} applies both within minutes. The 5-minute check stays as the
+{{ brand }} applies both within minutes. A change of who may read a document
+(a permission changed, or the document moved under other permissions) is
+applied within 5 minutes, usually within a minute. A change of the content
+itself (an edit, a new document, a document moved out of every scoped folder)
+waits until `extraction.webhook_min_interval_s` (default 300 seconds) has
+passed since the previous content read, so it arrives within that interval
+plus about 15 seconds. The 5-minute check stays as the
 backstop, so a lost notification, or a notification subscription that has
 lapsed, delays a change by about 5 minutes instead of losing it. What the
 switch starts is described under
