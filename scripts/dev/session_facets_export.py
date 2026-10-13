@@ -20,6 +20,7 @@ import os
 import re
 import secrets
 import sys
+from collections import Counter
 from datetime import UTC, datetime
 
 FACET_COLUMNS = (
@@ -141,6 +142,107 @@ def switch_state() -> dict:
     return state
 
 
+def shape_facet(row: dict, hashed, scrub_text: bool) -> dict:
+    row = {k: v for k, v in row.items() if k in FACET_COLUMNS}
+    signals = row.pop("knowledge_signals", None)
+    if isinstance(signals, str):
+        try:
+            signals = json.loads(signals)
+        except ValueError:
+            signals = None
+    signals = signals if isinstance(signals, list) else []
+    row["knowledge_signal_count"] = len(signals)
+    row["knowledge_signal_kinds"] = sorted({str(s.get("kind")) for s in signals if isinstance(s, dict)})
+    row["knowledge_signal_subjects"] = [
+        scrub(str(s.get("subject") or ""), scrub_text) for s in signals if isinstance(s, dict)
+    ]
+    row["thread"] = hashed(row["source"], row.pop("thread_id"))
+    start = row.pop("conversation_start", None)
+    if isinstance(start, datetime):
+        start = start.isoformat()
+    row["conversation_month"] = start[:7] if start else None
+    row["has_explicit_feedback"] = bool((row.pop("explicit_feedback", None) or "").strip())
+    for key in ("task_label", "task_summary", "failure_detail", "improvement_suggestion"):
+        if key in row:
+            row[key] = scrub(row[key], scrub_text)
+    return {k: jsonable(v) for k, v in row.items()}
+
+
+def local_aggregates(facets: list[dict]) -> dict:
+    by_cat = Counter((f["source"], f.get("task_category") or "<null>") for f in facets)
+    by_sent = Counter(
+        (f["source"], f.get("user_sentiment") or "<null>", f.get("estimated_satisfaction"), f.get("task_succeeded"))
+        for f in facets
+    )
+    return {
+        "category_by_source": [{"source": s, "task_category": c, "n": n} for (s, c), n in by_cat.most_common()],
+        "sentiment_crosstab": [
+            {"source": s, "user_sentiment": u, "estimated_satisfaction": e, "task_succeeded": t, "n": n}
+            for (s, u, e, t), n in by_sent.most_common()
+        ],
+    }
+
+
+def export_api(profile: str, *, limit: int | None, scrub_text: bool, salt: str) -> dict:
+    os.environ["AGNES_PROFILE"] = profile
+    from cli.client import api_get
+    from cli.config import get_server_url
+
+    def hashed(source: str, thread_id: str) -> str:
+        return hashlib.sha256(f"{salt}|{source}|{thread_id}".encode()).hexdigest()[:16]
+
+    def get(path: str, **params) -> dict:
+        response = api_get(f"/api/admin/session-analysis{path}", params=params, timeout=120.0)
+        response.raise_for_status()
+        return response.json()
+
+    out: dict = {
+        "exported_at": datetime.now(UTC).isoformat(),
+        "scrubbed": scrub_text,
+        "mode": "api",
+        "server_host_hash": hashlib.sha256(get_server_url().encode()).hexdigest()[:12],
+        "read_only": "http GET only",
+    }
+    status = get("/status")
+    out["switches"] = {k: status.get(k) for k in ("enabled", "corpora", "model", "analyzed_count")}
+    rows: list[dict] = []
+    page = 500
+    while True:
+        batch = get("/facets", limit=page, offset=len(rows))
+        rows.extend(batch.get("rows") or [])
+        if not batch.get("rows") or len(rows) >= (batch.get("total") or 0) or (limit and len(rows) >= limit):
+            break
+    if limit:
+        rows = rows[:limit]
+    out["facets"] = [shape_facet(row, hashed, scrub_text) for row in rows]
+    out.update(local_aggregates(out["facets"]))
+    topics = get("/topics")
+    out["switches"]["clustering_available"] = topics.get("available")
+    out["switches"]["clustering_reason"] = topics.get("reason")
+    out["topic_runs"] = [topics["run"]] if topics.get("run") else []
+    out["active_topics"] = [
+        {
+            k: (scrub(v, scrub_text) if isinstance(v, str) and "name" in k else v)
+            for k, v in t.items()
+            if k != "centroid"
+        }
+        for t in topics.get("topics") or []
+    ]
+    out["active_assignments"] = []
+    return out
+
+
+def summarize(out: dict) -> dict:
+    total = len(out["facets"])
+    other = sum(1 for f in out["facets"] if f.get("task_category") == "other")
+    out["summary"] = {
+        "facets_exported": total,
+        "other_share": round(other / total, 4) if total else None,
+        "active_topic_count": len(out["active_topics"]),
+    }
+    return out
+
+
 def export(dsn: str, *, limit: int | None, scrub_text: bool, salt: str) -> dict:
     def hashed(source: str, thread_id: str) -> str:
         return hashlib.sha256(f"{salt}|{source}|{thread_id}".encode()).hexdigest()[:16]
@@ -180,28 +282,7 @@ def export(dsn: str, *, limit: int | None, scrub_text: bool, salt: str) -> dict:
         if limit:
             sql += f" LIMIT {int(limit)}"
         cur.execute(sql)
-        facets = []
-        for row in rows_as_dicts(cur):
-            signals = row.pop("knowledge_signals", None)
-            if isinstance(signals, str):
-                try:
-                    signals = json.loads(signals)
-                except ValueError:
-                    signals = None
-            signals = signals if isinstance(signals, list) else []
-            row["knowledge_signal_count"] = len(signals)
-            row["knowledge_signal_kinds"] = sorted({str(s.get("kind")) for s in signals if isinstance(s, dict)})
-            row["knowledge_signal_subjects"] = [
-                scrub(str(s.get("subject") or ""), scrub_text) for s in signals if isinstance(s, dict)
-            ]
-            row["thread"] = hashed(row["source"], row.pop("thread_id"))
-            start = row.pop("conversation_start", None)
-            row["conversation_month"] = start.strftime("%Y-%m") if start else None
-            row["has_explicit_feedback"] = bool((row.pop("explicit_feedback", None) or "").strip())
-            for key in ("task_label", "task_summary", "failure_detail", "improvement_suggestion"):
-                if key in row:
-                    row[key] = scrub(row[key], scrub_text)
-            facets.append({k: jsonable(v) for k, v in row.items()})
+        facets = [shape_facet(row, hashed, scrub_text) for row in rows_as_dicts(cur)]
         out["facets"] = facets
 
         out["embeddings"] = None
@@ -247,15 +328,7 @@ def export(dsn: str, *, limit: int | None, scrub_text: bool, salt: str) -> dict:
                     for r in rows_as_dicts(cur)
                 ]
         conn.rollback()
-
-    total = len(out["facets"])
-    other = sum(1 for f in out["facets"] if f.get("task_category") == "other")
-    out["summary"] = {
-        "facets_exported": total,
-        "other_share": round(other / total, 4) if total else None,
-        "active_topic_count": len(out["active_topics"]),
-    }
-    return out
+    return summarize(out)
 
 
 def main() -> int:
@@ -264,14 +337,23 @@ def main() -> int:
     parser.add_argument("--out", default="-", help="Output path, '-' for stdout (default).")
     parser.add_argument("--limit", type=int, default=None, help="Export at most N facet rows (newest first).")
     parser.add_argument("--no-scrub", action="store_true", help="Keep free text exactly as stored.")
+    parser.add_argument(
+        "--api-profile",
+        default=None,
+        help="Read through the admin HTTP API with this agnes CLI profile instead of Postgres.",
+    )
     parser.add_argument("--salt", default=None, help="Salt for thread-id hashes; random per run by default.")
     args = parser.parse_args()
 
-    dsn = args.dsn or os.environ.get("DATABASE_URL") or os.environ.get("AGNES_DB_URL")
-    if not dsn:
-        print("no DSN: pass --dsn or set DATABASE_URL", file=sys.stderr)
-        return 2
-    result = export(dsn, limit=args.limit, scrub_text=not args.no_scrub, salt=args.salt or secrets.token_hex(8))
+    salt = args.salt or secrets.token_hex(8)
+    if args.api_profile:
+        result = summarize(export_api(args.api_profile, limit=args.limit, scrub_text=not args.no_scrub, salt=salt))
+    else:
+        dsn = args.dsn or os.environ.get("DATABASE_URL") or os.environ.get("AGNES_DB_URL")
+        if not dsn:
+            print("no DSN: pass --dsn, set DATABASE_URL, or use --api-profile", file=sys.stderr)
+            return 2
+        result = export(dsn, limit=args.limit, scrub_text=not args.no_scrub, salt=salt)
     payload = json.dumps(result, ensure_ascii=False, indent=1, default=str)
     if args.out == "-":
         sys.stdout.write(payload)
