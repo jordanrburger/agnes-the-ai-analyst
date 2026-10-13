@@ -43,13 +43,21 @@ function Harness({
 
 async function mountEditor() {
   const spy = vi.fn()
+  const panelChange = vi.fn()
   const view = render(
-    <SidePanel open onOpenChange={() => {}} title="Report">
+    <SidePanel open onOpenChange={panelChange} title="Report">
       <Harness spy={spy} max={8000} />
     </SidePanel>,
   )
   const box = await screen.findByLabelText('Reply')
-  return { ...view, box, exported: () => spy.mock.lastCall?.[0] as string | undefined }
+  return {
+    ...view,
+    box,
+    panelChange,
+    toolbar: () =>
+      within(screen.getByRole('dialog')).getByRole('toolbar', { name: 'Formatting options' }),
+    exported: () => spy.mock.lastCall?.[0] as string | undefined,
+  }
 }
 
 function thread(markdown: string): HTMLElement {
@@ -70,24 +78,18 @@ const texts = (nodes: HTMLElement[]) => nodes.map((node) => node.textContent)
 
 type User = ReturnType<typeof userEvent.setup>
 
-function toolbarButton(toolbar: HTMLElement, icon: string): HTMLElement {
-  const button = toolbar.querySelector(`svg.lucide-${icon}`)?.closest('button')
-  if (!button) throw new Error(`no toolbar button for ${icon}`)
-  return button
-}
-
-const click = (icon: string) => (toolbar: HTMLElement, user: User) =>
-  user.click(toolbarButton(toolbar, icon))
+const click = (name: string) => (toolbar: HTMLElement, user: User) =>
+  user.click(within(toolbar).getByRole('button', { name }))
 
 const TOOLBAR_ACTIONS: [string, (toolbar: HTMLElement, user: User) => Promise<void>, string][] = [
-  ['bold', click('bold'), '**word**'],
-  ['italic', click('italic'), '*word*'],
-  ['strikethrough', click('strikethrough'), '~~word~~'],
-  ['inline code', click('code'), '`word`'],
-  ['bullet list', click('list'), '- word'],
-  ['numbered list', click('list-ordered'), '1. word'],
-  ['quote', click('quote'), '> word'],
-  ['code block', click('square-code'), '```\nword\n```'],
+  ['bold', click('Bold'), '**word**'],
+  ['italic', click('Italic'), '*word*'],
+  ['strikethrough', click('Strikethrough'), '~~word~~'],
+  ['inline code', click('Inline Code'), '`word`'],
+  ['bullet list', click('Bullet List'), '- word'],
+  ['numbered list', click('Numbered List'), '1. word'],
+  ['quote', click('Quote'), '> word'],
+  ['code block', click('Code Block'), '```\nword\n```'],
   [
     'heading',
     async (toolbar, user) => {
@@ -99,8 +101,8 @@ const TOOLBAR_ACTIONS: [string, (toolbar: HTMLElement, user: User) => Promise<vo
   [
     'link',
     async (toolbar, user) => {
-      await user.click(toolbarButton(toolbar, 'link'))
-      await user.tab()
+      await click('Insert Link')(toolbar, user)
+      await user.click(within(toolbar).getByLabelText('URL'))
       await user.keyboard('https://example.com/a_b{Enter}')
     },
     '[word](https://example.com/a_b)',
@@ -227,11 +229,10 @@ describe('IssueCommentEditor', () => {
   it('applies each toolbar action to the selection inside the panel', async () => {
     for (const [name, apply, expected] of TOOLBAR_ACTIONS) {
       const user = userEvent.setup({ delay: null })
-      const { box, exported, unmount } = await mountEditor()
+      const { box, toolbar, exported, unmount } = await mountEditor()
       typeComment(box, 'word')
       selectAllText(box)
-      const panel = screen.getByRole('dialog')
-      await apply(within(panel).getByRole('toolbar', { name: 'Formatting options' }), user)
+      await apply(toolbar(), user)
       await waitFor(() => expect(exported(), name).toBe(expected))
       unmount()
     }
@@ -255,6 +256,18 @@ describe('IssueCommentEditor', () => {
       check(html, box)
       unmount()
     }
+  })
+
+  it('closes only the link panel on Escape, leaving the issue panel open', async () => {
+    const user = userEvent.setup({ delay: null })
+    const { toolbar, panelChange } = await mountEditor()
+    await click('Insert Link')(toolbar(), user)
+    await within(toolbar()).findByLabelText('URL')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(within(toolbar()).queryByLabelText('URL')).toBeNull())
+    expect(panelChange).not.toHaveBeenCalled()
+    await user.keyboard('{Escape}')
+    expect(panelChange).toHaveBeenCalledWith(false)
   })
 
   it('keeps an HTML paste on the HTML import', async () => {
