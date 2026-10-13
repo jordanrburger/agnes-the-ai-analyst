@@ -718,7 +718,10 @@ the login, and the type names and field and option ids copied from the 10a
 lookups (never from issue text); `create` and `field` refuse a type or an id
 that is not in `types.json` or `fields.json`.
 
-Before the first write, the script validates every `labels-<key>.json`: a
+Before the first write, the script checks that every draft file the plan
+needs exists and is not empty (title, body and labels for each key in `KEYS`,
+each comment in `COMMENTS`), so a parent is never filed while a child's files
+are missing. It then validates every planned `labels-<key>.json`: a
 JSON array of strings, each label made of letters, digits, `:._/ -` only,
 allowed by `labels.yml` and present in `labels.json`. Any other value stops
 the script before anything is written. `set -euo pipefail` stops at the first
@@ -735,10 +738,12 @@ HAVE=<RUN>/labels.json
 TYPES=<RUN>/types.json
 FIELDS=<RUN>/fields.json
 ME=<login>
+KEYS=(<every issue key this plan creates, e.g. p 1 2>)
+COMMENTS=(<every comment number this plan posts, or nothing>)
 test -s "$HAVE" && test -s "$TYPES" && test -s "$FIELDS"
 touch "$L"
 
-(cd "$MAIN" && python - "$W" "$HAVE" <<'AGNES_PY'
+(cd "$MAIN" && python - "$W" "$HAVE" "${#KEYS[@]}" "${KEYS[@]}" "${COMMENTS[@]}" <<'AGNES_PY'
 import json
 import re
 import sys
@@ -747,11 +752,20 @@ from pathlib import Path
 from scripts.backlog.lint_issue import load_labels
 
 drafts, live_path = Path(sys.argv[1]), Path(sys.argv[2])
+key_count = int(sys.argv[3])
+keys, comments = sys.argv[4 : 4 + key_count], sys.argv[4 + key_count :]
 live = {entry["name"] for entry in json.loads(live_path.read_text(encoding="utf-8"))}
 allowed = Path(".github/backlog/labels.yml")
 allowlist = load_labels(allowed) if allowed.is_file() else None
 problems = []
-for path in sorted(drafts.glob("labels-*.json")):
+if not keys and not comments:
+    problems.append("the plan creates no issue and posts no comment")
+required = [f"{kind}-{key}.{ext}" for key in keys for kind, ext in (("title", "txt"), ("issue", "md"), ("labels", "json"))]
+required += [f"comment-{number}.md" for number in comments]
+for name in required:
+    if not (drafts / name).is_file() or not (drafts / name).read_text(encoding="utf-8").strip():
+        problems.append(f"{name}: missing or empty")
+for path in sorted(drafts / f"labels-{key}.json" for key in keys if (drafts / f"labels-{key}.json").is_file()):
     labels = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(labels, list):
         problems.append(f"{path.name}: not a JSON array")
