@@ -1,7 +1,26 @@
 {
   "path": "/admin",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Overview",
+    "chrome": "admin",
+    "admin": true
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_hub.html",
+        "app/web/static/js/admin/admin_dashboard.js"
+      ],
+      "react": [
+        "web/src/routes/admin/index.tsx",
+        "web/src/features/admin-dashboard/"
+      ]
+    },
+    "shared": []
   },
   "gate": {
     "maxDiffRatio": 0.001,
