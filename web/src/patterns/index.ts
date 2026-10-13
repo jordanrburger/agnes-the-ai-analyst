@@ -16,6 +16,7 @@ export {
 } from './CollapsibleList'
 export { AppLink } from './AppLink'
 export { CodeBlock, type CodeBlockProps } from './CodeBlock'
+export { TranscriptView, type TranscriptViewProps } from './TranscriptView'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
 export {

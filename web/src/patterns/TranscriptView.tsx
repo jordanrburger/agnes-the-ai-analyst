@@ -1,0 +1,211 @@
+import {
+  Badge,
+  ButtonInline,
+  Collapsible,
+  InlineStepDetail,
+  InlineStepGroup,
+  InlineStepLabel,
+  MessageBubble,
+  Switch,
+} from '@keboola/design'
+import { ChevronRight } from '@keboola/design/icons'
+import { useMemo, useState } from 'react'
+import { CodeBlock } from './CodeBlock'
+import { ProseBlock } from './ProseView'
+import { StateView } from './StateView'
+import {
+  buildTurns,
+  formatDuration,
+  formatTokens,
+  formatUsd,
+  isErrorCard,
+  isInjected,
+  toolRuns,
+  type TextCard,
+  type ToolCard,
+  type TranscriptEvent,
+  type TranscriptTurn,
+} from './transcript'
+
+export type { TranscriptEvent } from './transcript'
+
+export interface TranscriptViewProps {
+  events: readonly TranscriptEvent[]
+  turnCosts?: Readonly<Record<string, number | null>>
+  emptyText?: string
+}
+
+function toolLabel(card: ToolCard): string {
+  return card.call?.tool_name || card.result?.tool_name || 'tool'
+}
+
+function inputText(input: unknown): string {
+  if (input === undefined || input === null) return ''
+  if (typeof input === 'string') return input
+  return JSON.stringify(input, null, 2)
+}
+
+function ToolStep({ card }: { card: ToolCard }) {
+  const error = isErrorCard(card)
+  const input = inputText(card.call?.input)
+  return (
+    <>
+      <InlineStepLabel variant={error ? 'error' : card.result ? 'success' : 'dismissed'}>
+        {toolLabel(card)}
+        {card.result?.duration_ms != null && (
+          <span className="transcript__muted"> · {formatDuration(card.result.duration_ms)}</span>
+        )}
+      </InlineStepLabel>
+      <InlineStepDetail>
+        <div className="transcript__tool">
+          {card.call === null && (
+            <p className="transcript__muted">Result without its call in this transcript.</p>
+          )}
+          {input !== '' && <CodeBlock label={`${toolLabel(card)} input`} code={input} />}
+          {card.result ? (
+            <CodeBlock
+              label={`${toolLabel(card)} ${error ? 'error' : 'result'}`}
+              code={card.result.text}
+            />
+          ) : (
+            <p className="transcript__muted">No result: the call was interrupted.</p>
+          )}
+        </div>
+      </InlineStepDetail>
+    </>
+  )
+}
+
+function ToolRun({ cards, errors }: { cards: ToolCard[]; errors: number }) {
+  const [open, setOpen] = useState(false)
+  const names = [...new Set(cards.map(toolLabel))].join(', ')
+  const label = `${cards.length} tool ${cards.length === 1 ? 'call' : 'calls'}${
+    errors ? `, ${errors} failed` : ''
+  }: ${names}`
+  return (
+    <InlineStepGroup
+      label={label}
+      variant={errors ? 'error' : 'success'}
+      isExpanded={open}
+      onToggle={() => setOpen((v) => !v)}
+      surface="var(--ds-surface)"
+    >
+      {cards.map((card) => (
+        <ToolStep key={card.key} card={card} />
+      ))}
+    </InlineStepGroup>
+  )
+}
+
+function Message({ card }: { card: TextCard }) {
+  if (isInjected(card)) {
+    return <CodeBlock label="Injected by the client" code={card.ev.text} />
+  }
+  return (
+    <MessageBubble variant={card.ev.role === 'user' ? 'user' : 'assistant'}>
+      <ProseBlock source={card.ev.text} />
+    </MessageBubble>
+  )
+}
+
+function TurnBody({ turn, showTools }: { turn: TranscriptTurn; showTools: boolean }) {
+  return (
+    <div className="transcript__body">
+      {toolRuns(turn.cards).map((run) =>
+        run.type === 'card' ? (
+          run.card.group === 'text' ? (
+            <Message key={run.card.key} card={run.card} />
+          ) : null
+        ) : showTools ? (
+          <ToolRun key={run.key} cards={run.cards} errors={run.errors} />
+        ) : null,
+      )}
+    </div>
+  )
+}
+
+function TurnChips({ turn, cost }: { turn: TranscriptTurn; cost: number | null | undefined }) {
+  return (
+    <span className="transcript__chips">
+      {turn.toolCount > 0 && (
+        <Badge color="gray-inverse">
+          {turn.toolCount} {turn.toolCount === 1 ? 'tool' : 'tools'}
+        </Badge>
+      )}
+      {turn.errorCount > 0 && (
+        <Badge color="red">
+          {turn.errorCount} {turn.errorCount === 1 ? 'error' : 'errors'}
+        </Badge>
+      )}
+      {turn.tokens !== null && (
+        <Badge color="gray-inverse">{formatTokens(turn.tokens)} tokens</Badge>
+      )}
+      {cost != null && <Badge color="gray-inverse">{formatUsd(cost)}</Badge>}
+      {turn.wallMs > 0 && <Badge color="gray-inverse">{formatDuration(turn.wallMs)}</Badge>}
+    </span>
+  )
+}
+
+export function TranscriptView({
+  events,
+  turnCosts = {},
+  emptyText = 'This transcript has no messages.',
+}: TranscriptViewProps) {
+  const turns = useMemo(() => buildTurns(events), [events])
+  const [open, setOpen] = useState<ReadonlySet<string>>(
+    () => new Set(turns.slice(-1).map((t) => t.key)),
+  )
+  const [showTools, setShowTools] = useState(true)
+
+  if (turns.length === 0) return <StateView state="empty" message={emptyText} />
+
+  const toggle = (key: string, next: boolean) =>
+    setOpen((prev) => {
+      const out = new Set(prev)
+      if (next) out.add(key)
+      else out.delete(key)
+      return out
+    })
+
+  return (
+    <div className="transcript">
+      <div className="transcript__controls">
+        <Switch size="small" checked={showTools} onCheckedChange={setShowTools}>
+          Show tool calls
+        </Switch>
+        <span className="transcript__control-links">
+          <ButtonInline color="link" onClick={() => setOpen(new Set(turns.map((t) => t.key)))}>
+            Expand all
+          </ButtonInline>
+          <ButtonInline color="link" onClick={() => setOpen(new Set())}>
+            Collapse all
+          </ButtonInline>
+        </span>
+      </div>
+      <ol className="transcript__turns">
+        {turns.map((turn) => (
+          <li
+            key={turn.key}
+            className={`transcript__turn${turn.errorCount ? ' transcript__turn--error' : ''}`}
+          >
+            <Collapsible open={open.has(turn.key)} onOpenChange={(v) => toggle(turn.key, v)}>
+              <Collapsible.Trigger className="transcript__head">
+                <ChevronRight className="transcript__chevron" aria-hidden />
+                <span className="transcript__title">
+                  {turn.index === 0 ? 'Before the first prompt' : `Turn ${turn.index}`}
+                </span>
+                <TurnChips turn={turn} cost={turnCosts[turn.key]} />
+                {(turn.prompt ?? turn.reply) && (
+                  <span className="transcript__preview">{turn.prompt ?? turn.reply}</span>
+                )}
+              </Collapsible.Trigger>
+              <Collapsible.Content>
+                <TurnBody turn={turn} showTools={showTools} />
+              </Collapsible.Content>
+            </Collapsible>
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}

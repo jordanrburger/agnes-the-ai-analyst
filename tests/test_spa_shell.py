@@ -206,10 +206,10 @@ def test_param_route_requires_entity(tmp_path: Path) -> None:
         parse_spa_routes(json.loads(p.read_text()))
 
 
-def test_param_route_allows_one_parameter_only(tmp_path: Path) -> None:
+def test_param_route_with_several_parameters_needs_a_multi_parameter_entity(tmp_path: Path) -> None:
     p = tmp_path / "routes.json"
     p.write_text(json.dumps({"routes": [{"path": "/a/{x}/b/{y}", "spa": True, "entity": "data_package"}]}))
-    with pytest.raises(ValueError, match="one path parameter"):
+    with pytest.raises(ValueError, match="several path parameters"):
         parse_spa_routes(json.loads(p.read_text()))
 
 

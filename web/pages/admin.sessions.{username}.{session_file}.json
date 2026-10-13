@@ -1,0 +1,28 @@
+{
+  "path": "/admin/sessions/{username}/{session_file}",
+  "status": {
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Session transcript",
+    "chrome": "admin",
+    "admin": true,
+    "entity": "session_transcript"
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_session_detail.html",
+        "app/web/static/js/session_transcript.js",
+        "app/web/static/js/session_transcript_model.js",
+        "app/web/static/js/issue_markdown.js"
+      ],
+      "react": [
+        "web/src/routes/admin/sessions/$username/$session_file.tsx",
+        "web/src/features/admin-session-detail/"
+      ]
+    },
+    "shared": []
+  }
+}
