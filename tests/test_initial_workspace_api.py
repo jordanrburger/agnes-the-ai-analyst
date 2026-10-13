@@ -1078,10 +1078,8 @@ def test_admin_post_sync_schedule_empty_clears(web_client):
     """An empty-string sync_schedule clears it (disable auto-sync).
 
     The overlay stores an explicit ``""`` (NOT null) so the scheduler can tell
-    "admin cleared → disable" apart from "never configured → default" — both of
-    which get_value otherwise collapses to its default (#622 Slice 3 PR-B
-    review). The API echoes ``""`` too, so a client can tell disabled from the
-    default cadence."""
+    "admin cleared → disable" apart from "never configured → default", and the
+    API echoes ``""`` so a client can tell disabled from the default cadence."""
     import yaml
 
     from app.secrets import _state_dir
