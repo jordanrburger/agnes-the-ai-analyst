@@ -152,8 +152,8 @@ function AdminNewsRoute() {
         open={editing}
         onOpenChange={setEditing}
         draft={draft.data ?? null}
-        draftLoaded={draft.isSuccess}
-        draftError={draft.error?.message ?? null}
+        draftLoaded={draft.data !== undefined}
+        draftError={draft.data === undefined ? (draft.error?.message ?? null) : null}
         client={client}
         forms={forms}
         onSave={(input) => save.mutateAsync(input)}
