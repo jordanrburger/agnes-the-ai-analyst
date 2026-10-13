@@ -677,6 +677,24 @@ class TestChunkedFetch:
         assert len(asked) == 3
         assert self._left_on_disk(row["id"]) == ["26793"]
 
+    def test_the_first_file_of_a_drain_still_stops_once_its_grace_runs_out(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, _repo, _ref = self._queued(c, tok, tmp_path, monkeypatch)
+
+        import app.services.support_sender as sender
+
+        monkeypatch.setattr(sender.support_config, "outbound_can_reach_tracker", lambda: True)
+        monkeypatch.setattr(sender, "_FIRST_FILE_GRACE_SECONDS", 0.0)
+        post, asked = _sender_in_pieces(PNG, self.STEP)
+        monkeypatch.setattr(sender, "_post", post)
+        assert sender.fetch_pending_attachments(deadline=sender.time.monotonic() - 1) == 0
+
+        assert asked == [0]
+        assert self._left_on_disk(row["id"]) == []
+
     def test_an_empty_ref_answered_in_pieces_is_held_to_the_size_the_tracker_gives(
         self, state_backend, seeded_app_both, tmp_path, monkeypatch
     ):

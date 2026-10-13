@@ -1508,6 +1508,8 @@ def send_pending_uploads(
 
 _ATTACHMENT_BATCH = 10
 
+_FIRST_FILE_GRACE_SECONDS = 120.0
+
 #: Held for the length of one drain, and never waited on.
 #:
 #: Selecting from the queue does not claim (see
@@ -1725,7 +1727,16 @@ def fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> b
     return _guarded("attachment_get", str(row.get("id")), lambda: _fetch_attachment(row, deadline=deadline))
 
 
-def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str, first_row_always: bool = True) -> int:
+def _drain(
+    lock: Lock,
+    read: Any,
+    one: Any,
+    *,
+    deadline: float | None,
+    what: str,
+    first_row_always: bool = True,
+    first_row_grace: float = 0.0,
+) -> int:
     """Run one queue drain: gate, lock, read, then ``one`` per row until done.
 
     The shared scaffold of :func:`fetch_pending_attachments` and
@@ -1772,7 +1783,10 @@ def _drain(lock: Lock, read: Any, one: Any, *, deadline: float | None, what: str
             if bounded and _near_deadline(deadline):
                 logger.info("support %s stopped at its deadline; the rest stays queued", what)
                 break
-            if one(row, deadline if bounded else None):
+            row_deadline = deadline
+            if not bounded and deadline is not None:
+                row_deadline = max(deadline, time.monotonic() + first_row_grace)
+            if one(row, row_deadline):
                 done += 1
         return done
     finally:
@@ -1802,4 +1816,5 @@ def fetch_pending_attachments(
         deadline=deadline,
         what="attachment fetch",
         first_row_always=first_row_always,
+        first_row_grace=_FIRST_FILE_GRACE_SECONDS,
     )
