@@ -6,9 +6,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-EXPECT_KEYS = ("must_contain", "must_not_contain", "tables", "metrics", "expected_source")
+EXPECT_KEYS = ("must_contain", "must_not_contain", "must_state", "tables", "metrics", "expected_source")
 MAX_LITERALS = 5
 MAX_LITERAL_CHARS = 120
+MAX_STATE_CHARS = 300
 MAX_IDS = 5
 _ID = re.compile(r"^[A-Za-z0-9_.:/-]{1,200}$")
 SOURCE_KINDS = ("memory_item", "annotation")
@@ -28,6 +29,7 @@ class CheckExpect:
     tables: tuple[str, ...]
     metrics: tuple[str, ...]
     expected_source: dict | None
+    must_state: str | None = None
 
 
 def normalise_text(text: str) -> str:
@@ -61,6 +63,18 @@ def _ids(raw: Any) -> tuple[str, ...]:
     return tuple(values)
 
 
+def _state(raw: Any) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ExpectError("invalid_state")
+    if not raw.strip():
+        raise ExpectError("empty_state")
+    if len(raw) > MAX_STATE_CHARS:
+        raise ExpectError("state_too_long")
+    return raw
+
+
 def _source(raw: Any) -> dict | None:
     if raw is None:
         return None
@@ -83,20 +97,24 @@ def parse_expect(raw: Mapping) -> CheckExpect:
         tables=_ids(raw.get("tables")),
         metrics=_ids(raw.get("metrics")),
         expected_source=_source(raw.get("expected_source")),
+        must_state=_state(raw.get("must_state")),
     )
-    if not expect.must_contain and not expect.must_not_contain:
+    if not expect.must_contain and not expect.must_not_contain and not expect.must_state:
         raise ExpectError("answer_expectation_required")
     return expect
 
 
 def expect_to_json(expect: CheckExpect) -> dict:
-    return {
+    block: dict[str, Any] = {
         "must_contain": list(expect.must_contain),
         "must_not_contain": list(expect.must_not_contain),
         "tables": list(expect.tables),
         "metrics": list(expect.metrics),
         "expected_source": dict(expect.expected_source) if expect.expected_source else None,
     }
+    if expect.must_state:
+        block["must_state"] = expect.must_state
+    return block
 
 
 def to_benchmark_expect(expect: CheckExpect, *, lesson_id: str | None = None) -> dict:

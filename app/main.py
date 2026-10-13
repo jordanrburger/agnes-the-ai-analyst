@@ -653,6 +653,7 @@ from app.api.admin_service_accounts import router as admin_service_accounts_rout
 from app.api.admin_session_analysis import router as admin_session_analysis_router
 from app.api.admin_sessions import router as admin_sessions_router
 from app.api.admin_sharepoint import router as admin_sharepoint_router
+from app.api.admin_sharepoint_access import router as admin_sharepoint_access_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
@@ -3428,6 +3429,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_group_sources_entra_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
+    app.include_router(admin_sharepoint_access_router)
     app.include_router(sharepoint_webhooks_router)
     app.include_router(admin_extraction_router)
     app.include_router(admin_processes_router)

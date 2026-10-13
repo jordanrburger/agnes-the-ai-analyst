@@ -11,8 +11,15 @@ export type SourceMode = 'editor' | 'git'
 export const PROMPT_KINDS: readonly PromptKind[] = ['install', 'workspace', 'facts-extraction']
 
 export interface PromptsData {
-  prompts: Record<PromptKind, Prompt>
+  prompts: Partial<Record<PromptKind, Prompt>>
   files: IwtFiles
+}
+
+export function presentPrompts(data: PromptsData): [PromptKind, Prompt][] {
+  return PROMPT_KINDS.flatMap((kind) => {
+    const prompt = data.prompts[kind]
+    return prompt ? [[kind, prompt] as [PromptKind, Prompt]] : []
+  })
 }
 
 export function promptsApi(api: ApiClient) {
@@ -23,7 +30,10 @@ export function promptsApi(api: ApiClient) {
       const [install, workspace, facts, files] = await Promise.all([
         get('install'),
         get('workspace'),
-        get('facts-extraction'),
+        get('facts-extraction').catch((error: unknown) => {
+          if (error instanceof ApiError && error.status === 501) return undefined
+          throw error
+        }),
         unwrap(api.GET('/api/admin/prompts/iwt-files')),
       ])
       return { prompts: { install, workspace, 'facts-extraction': facts }, files }
@@ -61,3 +71,31 @@ export function failureMessage(error: unknown): string {
   }
   return error instanceof Error ? error.message : String(error)
 }
+
+export type Repository = components['schemas']['AdminInitialWorkspaceResponse']
+export type RepositorySync = components['schemas']['AdminInitialWorkspaceSyncResponse']
+export type RepositoryBody = components['schemas']['RegisterRequest']
+export type AgentBinding = components['schemas']['AgentPromptBindingRow']
+
+export function repositoryApi(api: ApiClient) {
+  const agent = (agentId: string) => ({ params: { path: { agent_id: agentId } } })
+  return {
+    load: () => unwrap(api.GET('/api/admin/initial-workspace')),
+    save: (body: RepositoryBody) => unwrap(api.POST('/api/admin/initial-workspace', { body })),
+    remove: () =>
+      unwrap(api.DELETE('/api/admin/initial-workspace', { params: { query: { purge: true } } })),
+    sync: () => unwrap(api.POST('/api/admin/initial-workspace/sync')),
+    agents: async () => (await unwrap(api.GET('/api/admin/agents/prompt-bindings'))).agents,
+    bindAgent: (agentId: string, gitPath: string) =>
+      unwrap(
+        api.PUT('/api/admin/agents/{agent_id}/prompt-binding', {
+          ...agent(agentId),
+          body: { git_path: gitPath },
+        }),
+      ),
+    unbindAgent: (agentId: string) =>
+      unwrap(api.DELETE('/api/admin/agents/{agent_id}/prompt-binding', agent(agentId))),
+  }
+}
+
+export type RepositoryApi = ReturnType<typeof repositoryApi>

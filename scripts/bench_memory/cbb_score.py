@@ -109,8 +109,9 @@ def literal_hits(answer: str, phrases: Sequence[str]) -> list[str]:
 def judge_answer(extractor: Any, *, question: str, statement: str, expect: Mapping, answer: str) -> dict:
     from src.observability.llm_context import llm_context
 
+    claim = f"EXPECTED CLAIM:\n{expect['must_state']}\n\n" if expect.get("must_state") else ""
     prompt = (
-        f"QUESTION:\n{question}\n\nCOMPANY FACT:\n{statement}\n\n"
+        f"QUESTION:\n{question}\n\nCOMPANY FACT:\n{statement}\n\n{claim}"
         f"USUALLY CONTAINS: {json.dumps(list(expect.get('must_contain') or []))}\n"
         f"MUST NOT CONTAIN: {json.dumps(list(expect.get('must_not_contain') or []))}\n\nANSWER:\n{answer}\n"
     )

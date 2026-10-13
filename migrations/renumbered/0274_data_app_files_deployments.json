@@ -6,7 +6,9 @@
     "0277_report_actions",
     "0278_retire_engagement_domain",
     "0279_sharepoint_read_foundation",
-    "0280_memory_audience_group_ids"
+    "0280_memory_audience_group_ids",
+    "0286_sharepoint_permission_store",
+    "0287_sharepoint_walk_staging"
   ],
-  "stamp": "0281_data_app_files_deployments"
+  "stamp": "0288_data_app_files_deployments"
 }
