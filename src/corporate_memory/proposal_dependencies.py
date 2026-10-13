@@ -30,11 +30,12 @@ def _thread(evidence: Evidence) -> str:
 
 def revision_files(item_ids: Iterable[str]) -> FileSet:
     items = memory_items_repo()
-    wanted = list(item_ids)
-    found = [item for item in (items.get(item_id) for item_id in wanted) if item]
-    if len(found) < len(wanted):
-        return UNKNOWN
-    subjects = [memory_revision_subject_id(item) for item in found]
+    subjects: list[str] = []
+    for item_id in dict.fromkeys(item_ids):
+        revisions = items.list_revisions(item_id)
+        if not revisions:
+            return UNKNOWN
+        subjects += [memory_revision_subject_id({"id": item_id, "revision": r["revision"]}) for r in revisions]
     return files_for(SubjectKind.MEMORY_REVISION, subjects) if subjects else KNOWN_EMPTY
 
 
@@ -85,8 +86,7 @@ def _target_ids(proposal: Mapping[str, Any]) -> list[str]:
 def proposal_files(proposal: Mapping[str, Any]) -> FileSet:
     merged = revision_files(_target_ids(proposal))
     for evidence in proposal.get("evidence") or []:
-        if evidence.get("withdrawn_at") is None:
-            merged = merged.union(_evidence_files(evidence))
+        merged = merged.union(_evidence_files(evidence))
     return merged
 
 
