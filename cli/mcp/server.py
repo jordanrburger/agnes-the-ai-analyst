@@ -956,6 +956,7 @@ def pull(skip_materialize: bool = False) -> dict:
         # round 2 finding 2).
         "access_policy_auto_snapshots": list(getattr(result, "access_policy_auto_snapshots", []) or []),
         "access_policy_auto_snapshot_skipped": list(getattr(result, "access_policy_auto_snapshot_skipped", []) or []),
+        "remote_removed": list(getattr(result, "remote_removed", []) or []),
         "passthrough_removed": list(getattr(result, "passthrough_removed", []) or []),
         "passthrough_unattributed": list(getattr(result, "passthrough_unattributed", []) or []),
         "passthrough_quarantine": getattr(result, "passthrough_quarantine", None),

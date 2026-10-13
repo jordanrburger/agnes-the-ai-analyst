@@ -35,6 +35,7 @@ __all__ = [
     "artifact_not_found_hint",
     "policied_auto_snapshot_skip_hint",
     "policied_table_snapshot_hint",
+    "remote_copies_removed_notice",
     "remote_table_hint",
     "row_scope_note",
     "row_scope_note_from_header",
@@ -109,6 +110,16 @@ def policied_table_snapshot_hint(table: str, *, surface: str = "cli", policied: 
         f"`{table}` is now server_only -- agnes pull will not download its raw "
         f"parquet anymore. Fetch {filtered_copy} instead:\n"
         f'  agnes snapshot create {table} --where "<predicate>" --ttl 4h'
+    )
+
+
+def remote_copies_removed_notice(names: list[str]) -> str:
+    removed = sorted(names)
+    listed = ", ".join(f"`{name}`" for name in removed[:3])
+    more = f" (+{len(removed) - 3} more)" if len(removed) > 3 else ""
+    return (
+        f"{len(removed)} table(s) switched to remote and their local copy was removed: {listed}{more}. "
+        "`agnes query` now runs them server-side."
     )
 
 

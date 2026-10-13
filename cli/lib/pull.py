@@ -164,6 +164,7 @@ class PullResult:
     # must not claim a `snapshot create` fetch is "policy-applied" for a
     # table with no policy to apply (Devin review, PR #2519).
     server_only_policied: list[str] = field(default_factory=list)
+    remote_removed: list[str] = field(default_factory=list)
     passthrough_removed: list[str] = field(default_factory=list)
     passthrough_unattributed: list[str] = field(default_factory=list)
     passthrough_quarantine: str | None = None
@@ -1625,8 +1626,7 @@ def run_pull(
         # ``local_tables[stem]`` sync_state row. The unconditional view
         # rebuild in step 6 then drops the now-orphaned view automatically
         # (it DROPs all views, then recreates only from parquets still on
-        # disk). Remote tables have no flat parquet so they're untouched;
-        # materialized tables DO have a flat parquet and are pruned like any
+        # disk). Materialized tables DO have a flat parquet and are pruned like any
         # other table when they leave the stack (intended). User-created BASE
         # TABLEs live in analytics.duckdb (not under server/parquet/) so they're
         # never pruned. Done before
@@ -1640,6 +1640,8 @@ def run_pull(
         server_only_names = {
             tid for tid, info in server_tables.items() if info.get("server_only") and not info.get("stored_withheld")
         }
+        remote_names = {tid for tid, info in server_tables.items() if info.get("query_mode") == "remote"}
+        no_local_copy_names = server_only_names | remote_names
         # `server_only` alone doesn't mean a policy is attached (a registry
         # table can be globally server_only with no policy at all) -- kept
         # separate so the pull hint below doesn't call an unpolicied
@@ -1664,14 +1666,17 @@ def run_pull(
         # can hit the same id — appending from each would double it (Devin
         # review: a single switched table counted, and reported, twice).
         newly_server_only: set[str] = set()
-        if parquet_dir.exists() and (authorized_names is not None or server_only_names):
+        newly_remote: set[str] = set()
+        if parquet_dir.exists() and (authorized_names is not None or no_local_copy_names):
             for pq_file in sorted(parquet_dir.glob("*.parquet")):
                 stem = pq_file.stem
                 authorized = authorized_names is None or stem in authorized_names
-                if authorized and stem not in server_only_names:
+                if authorized and stem not in no_local_copy_names:
                     continue
                 if authorized and stem in server_only_names:
                     newly_server_only.add(stem)
+                elif authorized:
+                    newly_remote.add(stem)
                 pq_file.unlink(missing_ok=True)
                 local_tables.pop(stem, None)
                 result.tables_removed += 1
@@ -1685,15 +1690,18 @@ def run_pull(
                     continue
                 tid = tdir.name
                 authorized = authorized_names is None or tid in authorized_names
-                if authorized and tid not in server_only_names:
+                if authorized and tid not in no_local_copy_names:
                     continue
                 if authorized and tid in server_only_names:
                     newly_server_only.add(tid)
+                elif authorized:
+                    newly_remote.add(tid)
                 shutil.rmtree(tdir, ignore_errors=True)
                 local_tables.pop(tid, None)
                 result.tables_removed += 1
             result.server_only_removed.extend(sorted(newly_server_only))
             result.server_only_policied.extend(sorted(newly_server_only & policied_names))
+            result.remote_removed.extend(sorted(newly_remote))
 
         # Computed AFTER the prune, so "still resolves locally" is the truth and
         # not a prediction — and persisted, because the signal it is derived
@@ -1705,7 +1713,7 @@ def run_pull(
         blocked_snapshot_names = _blocked_snapshot_names(
             server_tables,
             authorized_names,
-            server_only_names,
+            no_local_copy_names,
             previously_local=previously_local,
             # `set(local_tables)` alone misses a table that just turned
             # policied + server_only THIS pull: its raw parquet was pruned
