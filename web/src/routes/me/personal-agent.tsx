@@ -51,6 +51,18 @@ function PersonalAgentRoute() {
     },
     onError: (e) => toast.error(failureText(e)),
   })
+  const decide = useMutation({
+    mutationFn: ({ ruleId, confirm }: { ruleId: string; confirm: boolean }) =>
+      confirm ? api.confirmRule(ruleId) : api.rejectRule(ruleId),
+    onSuccess: (_data, { confirm }) => {
+      toast.success(confirm ? 'Change confirmed.' : 'Proposal rejected.')
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: agentKeys.status }),
+        queryClient.invalidateQueries({ queryKey: agentKeys.rules }),
+      ])
+    },
+    onError: (e) => toast.error(failureText(e)),
+  })
   const saveSettings = async (values: FormValues) => {
     await api.update({
       auto_follow: values.auto_follow === true,
@@ -78,8 +90,11 @@ function PersonalAgentRoute() {
           opened: opened.data,
           form,
           reporting: report.isPending ? (report.variables ?? null) : null,
+          deciding: decide.isPending ? (decide.variables?.ruleId ?? null) : null,
           onSaveSettings: saveSettings,
           onReport: (eventId) => report.mutate(eventId),
+          onConfirmRule: (ruleId) => decide.mutate({ ruleId, confirm: true }),
+          onRejectRule: (ruleId) => decide.mutate({ ruleId, confirm: false }),
         })
       }
     >

@@ -97,24 +97,67 @@ function settingsSection(
   }
 }
 
-function rulesBody(rules: Rule[]) {
-  if (rules.length === 0)
-    return (
-      <p>
-        No standing rules. Ask your agent in a chat to follow one, for example “tell me when the
-        pricing artifact changes”.
-      </p>
-    )
+function proposalFacts(
+  rules: Rule[],
+  deciding: string | null,
+  onConfirm: (ruleId: string) => void,
+  onReject: (ruleId: string) => void,
+): Fact[] {
+  return rules.map((rule) => ({
+    label: rule.action === 'remove' ? 'Proposed removal' : 'Proposed rule',
+    value: (
+      <>
+        <span>{rule.text}</span>{' '}
+        <Button size="small" disabled={deciding === rule.id} onClick={() => onConfirm(rule.id)}>
+          Confirm
+        </Button>{' '}
+        <Button
+          variant="secondary"
+          size="small"
+          disabled={deciding === rule.id}
+          onClick={() => onReject(rule.id)}
+        >
+          Reject
+        </Button>
+      </>
+    ),
+    key: rule.id,
+  }))
+}
+
+function rulesBody(
+  rules: Rule[],
+  deciding: string | null,
+  onConfirm: (ruleId: string) => void,
+  onReject: (ruleId: string) => void,
+) {
+  const live = rules.filter((rule) => rule.state !== 'proposed')
+  const proposed = rules.filter((rule) => rule.state === 'proposed')
   return (
     <>
-      <FactList
-        facts={rules.map((rule) => ({
-          label: `Rule ${rule.version}`,
-          value: rule.text,
-          key: rule.id,
-        }))}
-      />
-      <p>To change or remove a rule, ask your agent in a chat.</p>
+      {proposed.length > 0 && (
+        <>
+          <p>Your agent proposed these changes. Nothing changes until you confirm.</p>
+          <FactList facts={proposalFacts(proposed, deciding, onConfirm, onReject)} />
+        </>
+      )}
+      {live.length === 0 ? (
+        <p>
+          No standing rules. Ask your agent in a chat to propose one, for example “tell me when the
+          pricing artifact changes”.
+        </p>
+      ) : (
+        <>
+          <FactList
+            facts={live.map((rule) => ({
+              label: `Rule ${rule.version}`,
+              value: rule.text,
+              key: rule.id,
+            }))}
+          />
+          <p>To change or remove a rule, ask your agent in a chat.</p>
+        </>
+      )}
     </>
   )
 }
@@ -277,8 +320,11 @@ export function agentSections({
   opened,
   form,
   reporting,
+  deciding,
   onSaveSettings,
   onReport,
+  onConfirmRule,
+  onRejectRule,
 }: {
   status: AgentStatus
   settings: AgentSettings | undefined
@@ -286,8 +332,11 @@ export function agentSections({
   opened: Digest | undefined
   form: FormSections
   reporting: string | null
+  deciding: string | null
   onSaveSettings: (values: FormValues) => Promise<unknown>
   onReport: (eventId: string) => void
+  onConfirmRule: (ruleId: string) => void
+  onRejectRule: (ruleId: string) => void
 }): DetailSection[] {
   const sections: DetailSection[] = [
     { id: 'status', title: 'Status', body: <FactList facts={statusFacts(status)} /> },
@@ -310,7 +359,11 @@ export function agentSections({
     })
   }
   sections.push(
-    { id: 'rules', title: 'Rules', body: rulesBody(status.rules) },
+    {
+      id: 'rules',
+      title: 'Rules',
+      body: rulesBody(status.rules, deciding, onConfirmRule, onRejectRule),
+    },
     { id: 'wakes', title: 'Latest wakes', body: wakesBody(status) },
     { id: 'digests', title: 'Daily digests', body: digestsBody(digests, reporting, onReport) },
   )

@@ -15,6 +15,7 @@ export const agentKeys = {
   status: ['me', 'personal-agent'] as const,
   settings: ['me', 'personal-agent', 'settings'] as const,
   digests: ['me', 'personal-agent', 'digests'] as const,
+  rules: ['me', 'personal-agent', 'rules'] as const,
 }
 
 export function personalAgentApi(api: ApiClient) {
@@ -30,6 +31,18 @@ export function personalAgentApi(api: ApiClient) {
       ),
     update: (body: AgentSettingsUpdate) =>
       unwrap(api.PATCH('/api/me/personal-agent/settings', { body })),
+    confirmRule: (ruleId: string) =>
+      unwrap(
+        api.POST('/api/me/personal-agent/rules/{rule_id}/confirm', {
+          params: { path: { rule_id: ruleId } },
+        }),
+      ),
+    rejectRule: (ruleId: string) =>
+      unwrap(
+        api.POST('/api/me/personal-agent/rules/{rule_id}/reject', {
+          params: { path: { rule_id: ruleId } },
+        }),
+      ),
     reportMissed: (eventId: string) =>
       unwrap(api.POST('/api/me/personal-agent/missed', { body: { event_id: eventId } })),
   }
