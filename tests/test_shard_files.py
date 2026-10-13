@@ -5,7 +5,20 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci.shard_files import discover, file_weights, main, pack, restrict, weights_for
+from scripts.ci.shard_files import (
+    assign_chunks,
+    chunk_count,
+    chunk_of,
+    discover,
+    file_node_weights,
+    file_weights,
+    main,
+    pack,
+    parse_entry,
+    restrict,
+    split_units,
+    weights_for,
+)
 
 
 def _touch(root: Path, *relative: str) -> None:
@@ -161,3 +174,114 @@ class TestShardFilesOption:
         result = self._collect(tmp_path, "\n", "tests/test_shard_files.py")
         assert result.returncode == 4, result.stdout + result.stderr
         assert "lists no test files" in result.stdout + result.stderr
+
+
+def _heavy_durations() -> dict[str, float]:
+    durations = {f"tests/test_heavy.py::t{i}": 10.0 for i in range(20)}
+    durations.update({f"tests/test_small{i}.py::t": 5.0 for i in range(20)})
+    return durations
+
+
+class TestSplitting:
+    def test_a_file_under_the_fraction_of_a_shard_is_not_split(self):
+        assert chunk_count(10.0, 100.0, 0.25) == 1
+        assert chunk_count(25.0, 100.0, 0.25) == 1
+
+    def test_a_heavy_file_is_cut_so_no_chunk_exceeds_the_fraction(self):
+        assert chunk_count(200.0, 100.0, 0.25) == 8
+
+    def test_chunks_balance_the_measured_tests(self):
+        weights = {f"f::t{i}": float(i + 1) for i in range(10)}
+        assignment = assign_chunks(weights, 2)
+        loads = [sum(w for n, w in weights.items() if assignment[n] == c) for c in (0, 1)]
+        assert abs(loads[0] - loads[1]) <= 1.0
+
+    def test_split_units_cover_the_files_weight_and_leave_light_files_whole(self):
+        durations = _heavy_durations()
+        weights = file_weights(sorted({k.split("::")[0] for k in durations}), durations)
+        units = split_units(weights, durations, 3)
+        assert "tests/test_small0.py" in units and "tests/test_heavy.py" not in units
+        chunks = {u: w for u, w in units.items() if u.startswith("tests/test_heavy.py#")}
+        assert len(chunks) > 1 and sum(chunks.values()) == pytest.approx(200.0)
+        assert sum(units.values()) == pytest.approx(sum(weights.values()))
+
+    def test_packing_the_units_levels_the_shards_a_whole_file_could_not(self):
+        durations = _heavy_durations()
+        weights = file_weights(sorted({k.split("::")[0] for k in durations}), durations)
+        whole = max(sum(weights[f] for f in shard) for shard in pack(weights, 4))
+        split = pack(split_units(weights, durations, 4), 4)
+        units = split_units(weights, durations, 4)
+        assert max(sum(units[u] for u in shard) for shard in split) < whole
+
+    def test_entries_round_trip_and_whole_files_are_not_entries(self):
+        assert parse_entry("tests/test_a.py#2/4") == ("tests/test_a.py", 1, 4)
+        assert parse_entry("tests/test_a.py") is None
+        with pytest.raises(ValueError):
+            parse_entry("tests/test_a.py#5/4")
+
+    def test_every_collected_test_runs_in_exactly_one_shard_even_when_durations_miss_it(self):
+        durations = _heavy_durations()
+        collected = [f"tests/test_heavy.py::t{i}" for i in range(20)]
+        collected += [f"tests/test_heavy.py::new{i}[case-{i}]" for i in range(60)]
+        durations.pop("tests/test_heavy.py::t3")
+        weights = file_weights(sorted({k.split("::")[0] for k in durations}), durations)
+        units = split_units(weights, durations, 4)
+        chunks = {parse_entry(u)[1:] for u in units if parse_entry(u)}
+        n = next(iter(chunks))[1]
+        assignment = assign_chunks(file_node_weights("tests/test_heavy.py", durations), n)
+        shard_of_chunk = {}
+        for index, shard in enumerate(pack(units, 4)):
+            for entry in shard:
+                if parse_entry(entry):
+                    shard_of_chunk[parse_entry(entry)[1]] = index
+        assert sorted(shard_of_chunk) == list(range(n))  # every chunk is on some shard
+        placed: dict[str, list[int]] = {node: [] for node in collected}
+        for node in collected:
+            placed[node].append(shard_of_chunk[chunk_of(node, assignment, n)])
+        assert all(len(shards) == 1 for shards in placed.values())
+
+    def test_the_cli_lists_chunk_entries_that_cover_every_chunk_once(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.chdir(tmp_path)
+        durations = _heavy_durations()
+        _touch(tmp_path, "tests/test_heavy.py", *(f"tests/test_small{i}.py" for i in range(20)))
+        (tmp_path / "durations.json").write_text(json.dumps(durations))
+        lines = []
+        for group in range(1, 5):
+            assert main(["--splits", "4", "--group", str(group), "--durations", "durations.json", "tests"]) == 0
+            lines += capsys.readouterr().out.split()
+        chunk_entries = [line for line in lines if "#" in line]
+        n = parse_entry(chunk_entries[0])[2]
+        assert sorted(parse_entry(e)[1] for e in chunk_entries) == list(range(n))
+        assert sorted(line for line in lines if "#" not in line) == sorted(f"tests/test_small{i}.py" for i in range(20))
+
+
+class TestShardChunksInPytest:
+    """The root conftest keeps, per chunk entry, exactly the tests `chunk_of` assigns to it."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def _collect(self, tmp_path, listing: str) -> set[str]:
+        import subprocess
+        import sys
+
+        shard_list = tmp_path / "shard.txt"
+        shard_list.write_text(listing)
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
+             "--shard-files", str(shard_list), "tests/", "--ignore=tests/db_pg"],
+            cwd=self.ROOT, capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        assert result.returncode == 0, result.stdout + result.stderr
+        return {line for line in result.stdout.splitlines() if "::" in line}
+
+    def test_the_chunks_of_a_file_partition_its_tests(self, tmp_path):
+        whole = self._collect(tmp_path, "tests/test_shard_files.py\n")
+        parts = [self._collect(tmp_path, f"tests/test_shard_files.py#{k}/3\n") for k in (1, 2, 3)]
+        assert whole and set().union(*parts) == whole
+        assert sum(len(part) for part in parts) == len(whole)
+
+    def test_a_shard_holding_two_chunks_runs_their_union(self, tmp_path):
+        both = self._collect(tmp_path, "tests/test_shard_files.py#1/3\ntests/test_shard_files.py#3/3\n")
+        one = self._collect(tmp_path, "tests/test_shard_files.py#1/3\n")
+        three = self._collect(tmp_path, "tests/test_shard_files.py#3/3\n")
+        assert both == one | three

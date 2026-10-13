@@ -177,22 +177,71 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 _SHARD_FILES: pytest.StashKey[frozenset[Path]] = pytest.StashKey()
+# repo-relative path -> (chunks of it this shard runs, 0-based; how many chunks the file is cut into)
+_SHARD_CHUNKS: pytest.StashKey[dict[str, tuple[frozenset[int], int]]] = pytest.StashKey()
 
 
 def _shard_files(config: pytest.Config) -> frozenset[Path] | None:
-    """The ``--shard-files`` list as resolved paths, or ``None`` without the option."""
+    """The ``--shard-files`` list as resolved paths, or ``None`` without the option.
+
+    A line is a whole file (``tests/test_a.py``) or one chunk of a heavy file
+    (``tests/test_a.py#2/4``, see ``scripts/ci/shard_files.py``); a file listed
+    only by chunks is still collected, and ``_keep_shard_chunks`` then drops
+    the tests that belong to its other chunks.
+    """
     listing = config.getoption("--shard-files")
     if listing is None:
         return None
     if _SHARD_FILES not in config.stash:
+        from scripts.ci.shard_files import parse_entry
+
         root = config.rootpath
-        paths = frozenset(
-            (root / line.strip()).resolve() for line in Path(listing).read_text().splitlines() if line.strip()
-        )
-        if not paths:
+        whole: set[str] = set()
+        chunked: dict[str, tuple[set[int], int]] = {}
+        for line in Path(listing).read_text().splitlines():
+            entry = line.strip()
+            if not entry:
+                continue
+            parsed = parse_entry(entry)
+            if parsed is None:
+                whole.add(entry)
+                continue
+            path, chunk, chunks = parsed
+            chunked.setdefault(path, (set(), chunks))[0].add(chunk)
+        if not whole and not chunked:
             raise pytest.UsageError(f"--shard-files {listing} lists no test files")
-        config.stash[_SHARD_FILES] = paths
+        config.stash[_SHARD_FILES] = frozenset((root / path).resolve() for path in whole | set(chunked))
+        config.stash[_SHARD_CHUNKS] = {
+            path: (frozenset(held), chunks) for path, (held, chunks) in chunked.items() if path not in whole
+        }
     return config.stash[_SHARD_FILES]
+
+
+def _keep_shard_chunks(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Drop the tests of a split file that another shard runs (``--shard-files`` chunk entries)."""
+    if _shard_files(config) is None:
+        return
+    chunked = config.stash[_SHARD_CHUNKS]
+    if not chunked:
+        return
+    from scripts.ci.shard_files import assign_chunks, chunk_of, file_node_weights
+
+    durations = load_recorded_durations()
+    assignments = {
+        path: assign_chunks(file_node_weights(path, durations), chunks) for path, (_, chunks) in chunked.items()
+    }
+    kept: list[pytest.Item] = []
+    dropped: list[pytest.Item] = []
+    for item in items:
+        path = item.nodeid.split("::", 1)[0]
+        if path not in chunked:
+            kept.append(item)
+            continue
+        held, chunks = chunked[path]
+        (kept if chunk_of(item.nodeid, assignments[path], chunks) in held else dropped).append(item)
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
 
 
 _IMPACTED_FILES: pytest.StashKey[frozenset[Path] | None] = pytest.StashKey()
@@ -389,6 +438,7 @@ def pytest_collection_modifyitems(
     config: pytest.Config,
     items: list[pytest.Item],
 ) -> None:
+    _keep_shard_chunks(config, items)
     lane = config.getoption("--lane")
     if lane == "full":
         return
