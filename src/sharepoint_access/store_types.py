@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 
 
@@ -81,6 +82,8 @@ class WalkResult:
     acl_cursor: str | None
     stats: dict = field(default_factory=dict)
     folders: tuple[FolderParent, ...] = ()
+    reads_at: datetime | None = None
+    reads_binding_version: int | None = None
 
 
 @dataclass(frozen=True)

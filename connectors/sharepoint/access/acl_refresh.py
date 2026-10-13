@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import logging
 import random
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from connectors.sharepoint.access.ancestry import MAX_DEPTH, ParentSource, nearest_acl_root
+from connectors.sharepoint.access.http import AccessHttp
 from connectors.sharepoint.access.walk import (
     access_http,
     drive_site,
@@ -15,9 +18,36 @@ from connectors.sharepoint.access.walk import (
 )
 from connectors.sharepoint.settings import resolve_sharepoint_settings
 from src.sharepoint_access.settings import REFRESH_JITTER_FRACTION, access_settings
-from src.sharepoint_access.store_types import AclPageEffects, LeaseLost, Stream
+from src.sharepoint_access.store_types import AclPageEffects, AclSetRead, FileMove, FolderParent, LeaseLost, Stream
 
 logger = logging.getLogger(__name__)
+
+MAX_ANCESTOR_LOOKUPS = 2000
+
+
+@dataclass(frozen=True)
+class _AncestorScan:
+    folders: frozenset[str]
+    parents: dict[str, str | None]
+    items: frozenset[str]
+    drive_root: str | None
+    lookups: int
+
+
+async def _bound_ancestors(http: AccessHttp, repo: Any, connection_id: str, drive_id: str) -> _AncestorScan:
+    items = repo.bound_item_parents(connection_id, drive_id)
+    known = {**repo.folder_parents(connection_id, drive_id), **{i: p for i, p in items.items() if p}}
+    resolver = ParentSource(http, drive_id, known, max_lookups=MAX_ANCESTOR_LOOKUPS, max_depth=MAX_DEPTH)
+    folders: set[str] = set()
+    for item_id in sorted(items):
+        folders.update(await resolver.ancestors(item_id))
+    return _AncestorScan(
+        folders=frozenset(folders),
+        parents=resolver.folder_links(()),
+        items=frozenset(items),
+        drive_root=resolver.drive_root(),
+        lookups=resolver.lookups,
+    )
 
 
 def due_cutoff(now: datetime, refresh_interval_hours: int, jitter: float) -> datetime:
@@ -35,16 +65,36 @@ async def run_acl_refresh(connection_id: str, drive_id: str, *, all_sets: bool =
     if not all_sets:
         cutoff = due_cutoff(datetime.now(UTC), access_settings().refresh_interval_hours, random.random())
     due = repo.sets_due_refresh(connection_id, drive_id, cutoff)
-    stats: dict[str, Any] = {"due": len(due), "changed": 0, "failed": 0, "skipped_changed_meanwhile": 0, "inherited": 0}
+    stats: dict[str, Any] = {
+        "due": len(due),
+        "changed": 0,
+        "failed": 0,
+        "skipped_changed_meanwhile": 0,
+        "inherited": 0,
+        "ancestor_folders": 0,
+        "parent_lookups": 0,
+        "permission_reads": 0,
+        "new_roots": 0,
+    }
     if not due:
         return stats
     root = next((str(s["root_item_id"]) for s in due if s["parent_acl_set_id"] is None), "")
+    known_roots = set(repo.acl_roots(connection_id, drive_id))
     settings = resolve_sharepoint_settings(load_connection(connection_id))
+    scan: _AncestorScan | None = None
+    extra: list[str] = []
     async with access_http(settings) as http:
         site = await drive_site(http, drive_id)
-        reads, _, site_group_entries = await read_acl_sets(
-            http, drive_id, [str(s["root_item_id"]) for s in due], root, settings.tenant_id, site.site_id
+        if all_sets:
+            scan = await _bound_ancestors(http, repo, connection_id, drive_id)
+            extra = sorted(scan.folders - known_roots)
+            root = root or scan.drive_root or ""
+            stats["ancestor_folders"] = len(scan.folders)
+            stats["parent_lookups"] = scan.lookups
+        reads, batch_stats, site_group_entries = await read_acl_sets(
+            http, drive_id, [str(s["root_item_id"]) for s in due] + extra, root, settings.tenant_id, site.site_id
         )
+    stats["permission_reads"] = batch_stats.sub_requests
     changed = []
     inherited: dict[str, int] = {}
     for target in due:
@@ -62,10 +112,51 @@ async def run_acl_refresh(connection_id: str, drive_id: str, *, all_sets: bool =
             changed.append(change)
     stats["changed"] = len(changed)
     stats["inherited"] = _remove_inherited_roots(connection_id, drive_id, inherited)
+    if scan is not None:
+        new_reads = {r: reads[r] for r in extra if r in reads and not reads[r].failed}
+        stats["new_roots"] = _add_new_roots(connection_id, drive_id, scan, new_reads)
     log_exclusions(connection_id, site.site_id, drive_id, tuple(changed))
     if site_group_entries:
         log_hidden_membership_entries(connection_id, site.site_id, drive_id, site_group_entries)
     return stats
+
+
+def _add_new_roots(connection_id: str, drive_id: str, scan: _AncestorScan, new_reads: dict[str, AclSetRead]) -> int:
+    from src.repositories import sharepoint_acl_repo, sharepoint_drive_sync_repo
+
+    if not new_reads:
+        return 0
+    before = set(sharepoint_acl_repo().acl_roots(connection_id, drive_id)) - set(new_reads)
+    after = before | set(new_reads)
+    sets = tuple(
+        AclSetRead(
+            root,
+            nearest_acl_root(root, scan.parents, before, include_self=False),
+            read.principals,
+            read.exclusions,
+        )
+        for root, read in sorted(new_reads.items())
+    )
+    moves = tuple(
+        FileMove(item, scan.parents.get(item), nearest_acl_root(item, scan.parents, after))
+        for item in sorted(scan.items)
+        if nearest_acl_root(item, scan.parents, after) != nearest_acl_root(item, scan.parents, before)
+    )
+    folders = tuple(FolderParent(item, parent) for item, parent in sorted(scan.parents.items()) if item in scan.folders)
+    sync_repo = sharepoint_drive_sync_repo()
+    epoch = sync_repo.acquire_stream(connection_id, drive_id, Stream.ACL)
+    sync = sync_repo.drive_sync(connection_id, drive_id) or {}
+    effects = AclPageEffects(
+        sets=sets, folder_upserts=folders, file_moves=moves, subtree_rebinds=tuple(sorted(new_reads))
+    )
+    try:
+        sharepoint_acl_repo().commit_acl_page(connection_id, drive_id, epoch, effects, sync.get("acl_cursor"))
+    except LeaseLost:
+        logger.info("sharepoint acl refresh of drive %s lost the lease before adding new roots", drive_id)
+        return 0
+    finally:
+        sync_repo.request_delta(connection_id, drive_id)
+    return len(sets)
 
 
 def _remove_inherited_roots(connection_id: str, drive_id: str, read_versions: dict[str, int]) -> int:

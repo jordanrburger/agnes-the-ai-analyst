@@ -3,9 +3,11 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
+from connectors.sharepoint.access.ancestry import ancestor_folders
 from connectors.sharepoint.access.bind_plan import plan_bindings
 from connectors.sharepoint.access.enumerate import enumerate_drive, latest_cursor
 from connectors.sharepoint.access.http import AccessHttp
@@ -190,10 +192,14 @@ async def _walk(
     acl_cursor = await latest_cursor(http, drive_id, acl=True)
     ingested = repo.ingested_items(connection_collection_ids(config))
     inventory = await enumerate_drive(http, drive_id, ingested.keys())
-    candidates = sorted(inventory.shared)
+    ancestors = {a for item in inventory.files_seen for a in ancestor_folders(item, inventory.parents)}
+    candidates = sorted(inventory.shared | ancestors)
+    reads_at = datetime.now(UTC)
+    reads_binding_version = repo.binding_version(connection_id, drive_id)
     reads, batch_stats, site_group_entries = await read_acl_sets(
         http, drive_id, candidates, inventory.root_id or "", settings.tenant_id, site.site_id
     )
+    reads = {item: read for item, read in reads.items() if not (read.failed and item not in inventory.shared)}
     plan = plan_bindings(inventory, reads.keys(), ingested)
     sets = tuple(
         AclSetRead(
@@ -212,6 +218,7 @@ async def _walk(
         "distinct_items": inventory.distinct_items,
         "enumeration_seconds": inventory.seconds,
         "candidates": len(candidates),
+        "ancestor_folders": len(ancestors),
         "roots": len(sets),
         "failed_reads": sum(1 for s in sets if s.failed),
         "permission_reads": batch_stats.sub_requests,
@@ -233,6 +240,8 @@ async def _walk(
         content_cursor=content_cursor,
         acl_cursor=acl_cursor,
         stats=stats,
+        reads_at=reads_at,
+        reads_binding_version=reads_binding_version,
         folders=tuple(
             FolderParent(item_id, parent)
             for item_id, parent in sorted(inventory.parents.items())

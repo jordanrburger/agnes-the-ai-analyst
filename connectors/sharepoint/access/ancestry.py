@@ -142,3 +142,30 @@ class ParentSource:
 
     async def left_the_scope(self, item_id: str, scope_folder_ids: Collection[str], *, whole_drive: bool) -> bool:
         return await self.in_scope(item_id, scope_folder_ids, whole_drive=whole_drive) is False
+
+    async def ancestors(self, item_id: str) -> list[str]:
+        await self._load_chain(item_id, ())
+        return ancestor_folders(item_id, self._parents, self._roots)
+
+    @property
+    def lookups(self) -> int:
+        return self._lookups
+
+    def folder_links(self, exclude: Collection[str]) -> dict[str, str | None]:
+        return {item: parent for item, parent in self._parents.items() if item not in exclude}
+
+    def drive_root(self) -> str | None:
+        return self._drive_root()
+
+
+def ancestor_folders(item_id: str, parents: Mapping[str, str | None], roots: Collection[str] = ()) -> list[str]:
+    chain: list[str] = []
+    current = parents.get(item_id)
+    for _ in range(MAX_DEPTH):
+        if current is None:
+            return chain
+        chain.append(current)
+        if current in roots or current not in parents:
+            return chain
+        current = parents[current]
+    return chain

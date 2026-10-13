@@ -96,6 +96,16 @@ _VERIFY = sa.text(
 )
 
 
+def _newer(fetched_at: datetime | None, than: datetime) -> bool:
+    return fetched_at is not None and fetched_at > than
+
+
+def _older_binding(bindings: sa.Table, read_version: int | None) -> sa.ColumnElement[bool]:
+    if read_version is None:
+        return sa.true()
+    return bindings.c.binding_version <= read_version
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -170,11 +180,13 @@ class SharePointAclPgRepository:
             drive = lock_fenced(conn, d, connection_id, drive_id, epoch, "walk_epoch")
             binding_version = int(drive["binding_version"]) + 1
             self._replace_folder_tree(conn, connection_id, drive_id, result.folders)
-            ids, changed = self._apply_sets(conn, connection_id, drive_id, result.sets, now)
+            ids, changed = self._apply_sets(
+                conn, connection_id, drive_id, result.sets, now, keep_newer_than=result.reads_at
+            )
             written = {read.root_item_id for read in result.sets}
             bound = self._write_bindings(conn, connection_id, drive_id, result, ids, binding_version, now)
             unverified = self._unverify_unseen(conn, connection_id, drive_id, result)
-            deleted = self._delete_gone_sets(conn, connection_id, drive_id, written)
+            deleted = self._delete_gone_sets(conn, connection_id, drive_id, written, keep_newer_than=result.reads_at)
             conn.execute(
                 sa.update(d)
                 .where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
@@ -372,6 +384,21 @@ class SharePointAclPgRepository:
                 items.setdefault(str(item_id), []).append(str(file_id))
         return items
 
+    def binding_version(self, connection_id: str, drive_id: str) -> int | None:
+        d = self._drives
+        stmt = sa.select(d.c.binding_version).where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
+        with self._engine.connect() as conn:
+            value = conn.execute(stmt).scalar_one_or_none()
+        return int(value) if value is not None else None
+
+    def bound_item_parents(self, connection_id: str, drive_id: str) -> dict[str, str | None]:
+        b = self._bindings
+        stmt = sa.select(b.c.item_id, b.c.parent_item_id).where(
+            b.c.connection_id == connection_id, b.c.drive_id == drive_id
+        )
+        with self._engine.connect() as conn:
+            return {str(i): p for i, p in conn.execute(stmt)}
+
     def folder_parents(self, connection_id: str, drive_id: str) -> dict[str, str | None]:
         f = self._folders
         stmt = sa.select(f.c.item_id, f.c.parent_item_id).where(
@@ -387,7 +414,14 @@ class SharePointAclPgRepository:
             return {str(r): int(i) for r, i in conn.execute(stmt)}
 
     def _apply_sets(
-        self, conn: Connection, connection_id: str, drive_id: str, reads: Iterable[AclSetRead], now: datetime
+        self,
+        conn: Connection,
+        connection_id: str,
+        drive_id: str,
+        reads: Iterable[AclSetRead],
+        now: datetime,
+        *,
+        keep_newer_than: datetime | None = None,
     ) -> tuple[dict[str, int], list[ChangedSet]]:
         reads = list(reads)
         if not reads:
@@ -402,6 +436,7 @@ class SharePointAclPgRepository:
                     self._sets.c.version,
                     self._sets.c.principals_hash,
                     self._sets.c.status,
+                    self._sets.c.fetched_at,
                 ).where(
                     self._sets.c.connection_id == connection_id,
                     self._sets.c.drive_id == drive_id,
@@ -412,6 +447,9 @@ class SharePointAclPgRepository:
         ids: dict[str, int] = {root: int(row["id"]) for root, row in existing.items()}
         changed: list[ChangedSet] = []
         for read in _top_down(reads):
+            prior = existing.get(read.root_item_id)
+            if keep_newer_than is not None and prior is not None and _newer(prior["fetched_at"], keep_newer_than):
+                continue
             parent_id = ids.get(read.parent_root_item_id) if read.parent_root_item_id else None
             set_id, change = self._write_set(conn, connection_id, drive_id, read, parent_id, existing, now)
             ids[read.root_item_id] = set_id
@@ -715,6 +753,7 @@ class SharePointAclPgRepository:
                     "bound_at",
                 )
             },
+            where=_older_binding(self._bindings, result.reads_binding_version),
         )
         conn.execute(stmt, rows)
         return len(rows)
@@ -726,14 +765,25 @@ class SharePointAclPgRepository:
             b.c.connection_id == connection_id,
             b.c.drive_id == drive_id,
             b.c.binding_state == "verified",
+            _older_binding(b, result.reads_binding_version),
         )
         if seen:
             stmt = stmt.where(b.c.corpus_file_id.not_in(seen))
         return int(conn.execute(stmt.values(binding_state="unverified")).rowcount or 0)
 
-    def _delete_gone_sets(self, conn: Connection, connection_id: str, drive_id: str, keep_ids: set[str]) -> int:
+    def _delete_gone_sets(
+        self,
+        conn: Connection,
+        connection_id: str,
+        drive_id: str,
+        keep_ids: set[str],
+        *,
+        keep_newer_than: datetime | None = None,
+    ) -> int:
         s = self._sets
         stmt = sa.delete(s).where(s.c.connection_id == connection_id, s.c.drive_id == drive_id)
+        if keep_newer_than is not None:
+            stmt = stmt.where(sa.or_(s.c.fetched_at.is_(None), s.c.fetched_at <= keep_newer_than))
         if keep_ids:
             stmt = stmt.where(s.c.root_item_id.not_in(sorted(keep_ids)))
         return int(conn.execute(stmt).rowcount or 0)

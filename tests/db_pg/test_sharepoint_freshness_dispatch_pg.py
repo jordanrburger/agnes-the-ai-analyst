@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from connectors.sharepoint.access import acl_refresh, jobs
 from connectors.sharepoint.access.http import AccessHttp
 from connectors.sharepoint.access.reconcile import plan_dispatch, run_dispatch
+from connectors.sharepoint.graph_batch import BatchStats
 from src.repositories import sharepoint_acl_repo
 from src.sharepoint_access.settings import access_settings
 from src.sharepoint_access.store_types import AclSetRead
@@ -176,7 +177,7 @@ def test_refresh_failed_read_keeps_the_version_and_records_the_attempt(refreshed
     async def failing(http, drive_id, candidates, root_id, tenant_id, site_id):
         return (
             {c: AclSetRead(c, None, failed=True, error="/permissions answered HTTP 500") for c in candidates},
-            None,
+            BatchStats(),
             [],
         )
 
@@ -220,6 +221,50 @@ def test_an_inherited_root_changed_after_the_read_is_kept(refreshed, pg_env, mon
     stats = asyncio.run(acl_refresh.run_acl_refresh("conn1", DRIVE, all_sets=True))
     assert stats["inherited"] == 0
     assert _set_row(pg_env, "folder-b")[0] == 2
+
+
+def _bound_root(pg_env, file_id: str) -> tuple[str, str]:  # noqa: F811
+    with pg_env.connect() as conn:
+        return tuple(
+            conn.execute(
+                sa.text(
+                    "SELECT s.root_item_id, b.binding_state FROM sp_file_bindings b "
+                    "JOIN sp_acl_sets s ON s.id = b.acl_set_id WHERE b.corpus_file_id = :f"
+                ),
+                {"f": file_id},
+            ).one()
+        )
+
+
+def test_refresh_finds_a_folder_that_broke_inheritance_above_a_bound_file(refreshed, pg_env):  # noqa: F811
+    from tests.db_pg.test_sharepoint_walk_pg import _perm
+
+    assert _bound_root(pg_env, "f_plain") == ("root", "verified")
+    refreshed.permissions["folder-a"] = [_perm("p-only", {"user": {"id": "only-oid"}})]
+
+    stats = asyncio.run(acl_refresh.run_acl_refresh("conn1", DRIVE, all_sets=True))
+
+    assert stats["new_roots"] == 1 and stats["ancestor_folders"] == 3
+    assert _bound_root(pg_env, "f_plain") == ("folder-a", "verified")
+    assert _bound_root(pg_env, "f_b") == ("folder-b", "verified")
+
+
+def test_a_walk_commit_keeps_a_root_a_refresh_found_after_the_walk_read(refreshed, pg_env, monkeypatch):  # noqa: F811
+    from connectors.sharepoint.access import walk as walk_module
+    from tests.db_pg.test_sharepoint_walk_pg import _perm
+
+    real = walk_module.read_acl_sets
+
+    async def read_then_refresh(*args, **kwargs):
+        result = await real(*args, **kwargs)
+        refreshed.permissions["folder-a"] = [_perm("p-only", {"user": {"id": "only-oid"}})]
+        await acl_refresh.run_acl_refresh("conn1", DRIVE, all_sets=True)
+        return result
+
+    monkeypatch.setattr(walk_module, "read_acl_sets", read_then_refresh)
+    asyncio.run(walk_module.run_walk("conn1", DRIVE))
+
+    assert _bound_root(pg_env, "f_plain") == ("folder-a", "verified")
 
 
 def test_a_drive_behind_in_collection_mode_gets_the_acl_job_only(pg_env, monkeypatch):  # noqa: F811

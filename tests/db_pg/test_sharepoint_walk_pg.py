@@ -53,6 +53,7 @@ class FakeGraph:
                 _perm("p-site", {"siteGroup": {"id": "5"}}, inherited=True),
                 _perm("p-admin", {"user": {"id": "ADMIN-OID"}}, roles=("owner",), inherited=True),
             ],
+            "folder-a": [_perm("p-site", {"siteGroup": {"id": "5"}}, inherited=True)],
             "folder-b": [_perm("p-g", {"group": {"id": "group-oid"}}), _perm("p-app", {"application": {"id": "a"}})],
             "item-unique": [
                 _perm("p-direct", {"user": {"id": "direct-oid"}}),
@@ -146,7 +147,7 @@ def _rows(engine, sql: str) -> list[tuple]:
 
 def test_walk_writes_sets_bindings_and_exclusions(graph, pg_env):  # noqa: F811
     summary = asyncio.run(walk.run_walk("conn1", DRIVE))
-    assert summary["roots"] == 3 and summary["candidates"] == 4
+    assert summary["roots"] == 3 and summary["candidates"] == 5
     assert _rows(
         pg_env,
         "SELECT c.root_item_id, p.root_item_id FROM sp_acl_sets c LEFT JOIN sp_acl_sets p ON p.id = c.parent_acl_set_id ORDER BY 1",
