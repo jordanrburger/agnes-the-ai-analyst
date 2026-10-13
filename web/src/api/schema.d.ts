@@ -30688,6 +30688,11 @@ export interface components {
             last_synced_at?: string | null;
             /** Sync Schedule */
             sync_schedule?: string | null;
+            /**
+             * Sync Schedule Default
+             * @default daily 03:30
+             */
+            sync_schedule_default: string;
             /** Url */
             url?: string | null;
         };

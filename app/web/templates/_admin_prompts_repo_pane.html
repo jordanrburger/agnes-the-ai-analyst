@@ -295,7 +295,8 @@ const IW_API = "/api/admin/initial-workspace";
 // save when the admin actually changed it — sending it unconditionally would
 // turn an edit of an unrelated field (URL/branch/token) into an accidental
 // clear, flipping an instance off the default cadence to disabled (#653 review).
-let iwOriginalSchedule = "";
+let iwOriginalSchedule = null;
+let iwScheduleBaseline = "";
 
 // ── Helpers (re-provided) ──
 function escHtml(s) {
@@ -453,9 +454,11 @@ function iwRender(data) {
   const tokenLine = data.has_token
     ? '<span class="badge badge--success">PAT set</span>'
     : '<span class="badge">no PAT</span>';
-  const scheduleLine = data.sync_schedule
-    ? `<code>${escHtml(data.sync_schedule)}</code>`
-    : '<span style="color: var(--text-secondary, #9ca3af);">disabled (manual sync only)</span>';
+  const scheduleLine = data.sync_schedule === ""
+    ? '<span style="color: var(--text-secondary, #9ca3af);">disabled (manual sync only)</span>'
+    : data.sync_schedule
+      ? `<code>${escHtml(data.sync_schedule)}</code>`
+      : `<code>${escHtml(data.sync_schedule_default)}</code> <span style="color: var(--text-secondary, #9ca3af);">(default)</span>`;
   const lastError = data.last_error
     ? `<div class="cfg-field"><label>Last sync error</label><div><div class="iw-banner error is-visible" style="margin:0;">${escHtml(data.last_error)}</div></div></div>`
     : "";
@@ -506,6 +509,7 @@ function iwRender(data) {
 // HH:MM" shape round-trips through "Custom" (raw text) instead of being
 // silently narrowed or dropped.
 function parseSchedule(raw) {
+  if (raw === null || raw === undefined) return { mode: "daily", time: "03:30", custom: "" };
   if (!raw) return { mode: "disabled", time: "03:30", custom: "" };
   const m = /^daily (\d{2}:\d{2})$/.exec(raw.trim());
   if (m) return { mode: "daily", time: m[1], custom: "" };
@@ -574,8 +578,9 @@ function iwOpenModal(editing, data) {
   document.getElementById("iw-modal-save").textContent = editing ? "Save changes" : "Link repository";
   document.getElementById("iw-url").value = (editing && data) ? (data.url || "") : "";
   document.getElementById("iw-branch").value = (editing && data) ? (data.branch || "") : "";
-  iwOriginalSchedule = (editing && data) ? (data.sync_schedule || "") : "";
+  iwOriginalSchedule = (editing && data) ? data.sync_schedule : null;
   const parsed = parseSchedule(iwOriginalSchedule);
+  iwScheduleBaseline = buildSchedule(parsed.mode, parsed.time, parsed.custom);
   setDsDropdownValue("iw-schedule-mode-dd", parsed.mode);
   document.getElementById("iw-schedule-time").value = parsed.time;
   document.getElementById("iw-schedule-custom").value = parsed.custom;
@@ -610,7 +615,7 @@ async function iwSave() {
   // actually changed the field — otherwise editing URL/branch/token would
   // re-send the prefilled value and, when that value is empty, silently
   // disable an instance running on the default cadence (#653 review).
-  if (schedule !== iwOriginalSchedule) body.sync_schedule = schedule;
+  if (schedule !== iwScheduleBaseline) body.sync_schedule = schedule;
   // Only include token when admin typed one — empty string means "leave existing alone"
   if (token) body.token = token;
   try {

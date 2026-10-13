@@ -50,7 +50,7 @@ from src.process_restart import (
     TARGET_SCHEDULER,
     supervisor_detected,
 )
-from src.scheduler import is_table_due
+from src.scheduler import INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT, is_table_due
 
 setup_logging(__name__)
 logger = logging.getLogger(__name__)
@@ -307,7 +307,7 @@ def _seconds_to_schedule(seconds: int) -> str:
     return f"every {minutes}m"
 
 
-_IW_SYNC_SCHEDULE_DEFAULT = "daily 03:30"
+_IW_SYNC_SCHEDULE_DEFAULT = INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT
 
 # Sentinel distinguishing "key absent / YAML null" (use the default) from an
 # explicit empty string (admin cleared → disable). get_value collapses both a

@@ -16,6 +16,7 @@ import {
   failureMessage,
   type AgentBinding,
   type PromptsData,
+  type Repository,
   type RepositoryApi,
   type RepositoryBody,
   type RepositorySync,
@@ -41,8 +42,9 @@ function when(value: string | null | undefined): string {
   return value ? new Date(value).toLocaleString() : 'Never'
 }
 
-function scheduleText(value: string | null | undefined): string {
-  return value ? value : 'Disabled'
+function scheduleText(repo: Repository): string {
+  if (repo.sync_schedule === '') return 'Disabled'
+  return repo.sync_schedule || `${repo.sync_schedule_default} (default)`
 }
 
 const BINDABLE = [
@@ -162,7 +164,7 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
     ? [
         { label: 'URL', value: repo.url ?? '' },
         { label: 'Branch', value: repo.branch || 'Default branch' },
-        { label: 'Auto-sync', value: scheduleText(repo.sync_schedule) },
+        { label: 'Auto-sync', value: scheduleText(repo) },
         { label: 'Last synced', value: when(repo.last_synced_at) },
         {
           label: 'Last commit',

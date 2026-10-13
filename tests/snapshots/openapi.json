@@ -2149,6 +2149,11 @@
             ],
             "title": "Sync Schedule"
           },
+          "sync_schedule_default": {
+            "default": "daily 03:30",
+            "title": "Sync Schedule Default",
+            "type": "string"
+          },
           "url": {
             "anyOf": [
               {

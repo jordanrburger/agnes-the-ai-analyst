@@ -184,6 +184,8 @@ def classify_schedule(schedule: str | None) -> str:
 #: empty — an operator override first, then the OSS-historical default.
 MATERIALIZED_DEFAULT_SCHEDULE = "every 1h"
 
+INITIAL_WORKSPACE_SYNC_SCHEDULE_DEFAULT = "daily 03:30"
+
 
 def effective_sync_schedule(row: dict) -> str | None:
     """The schedule the sweep ACTUALLY applies to a registry row.
