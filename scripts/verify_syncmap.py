@@ -686,9 +686,6 @@ def check_entity_scoped_authz(added: dict[str, list[tuple[int, str]]], sources: 
     return findings
 
 
-_THREADPOOL_CALLS = frozenset({"run_in_threadpool", "to_thread", "run_sync"})
-
-
 def _call_name(call: ast.Call) -> str:
     func = call.func
     if isinstance(func, ast.Name):
@@ -698,18 +695,24 @@ def _call_name(call: ast.Call) -> str:
     return ""
 
 
-def _repo_calls_on_loop(node: ast.AST) -> list[ast.Call]:
+def _local_helpers(route: ast.AsyncFunctionDef) -> dict[str, ast.FunctionDef]:
+    return {n.name: n for n in ast.walk(route) if isinstance(n, ast.FunctionDef)}
+
+
+def _repo_calls_on_loop(
+    node: ast.AST, helpers: dict[str, ast.FunctionDef], entered: frozenset[str] = frozenset()
+) -> list[ast.Call]:
     found: list[ast.Call] = []
     for child in ast.iter_child_nodes(node):
         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
             continue
         if isinstance(child, ast.Call):
             name = _call_name(child)
-            if name in _THREADPOOL_CALLS:
-                continue
             if name.endswith("_repo"):
                 found.append(child)
-        found.extend(_repo_calls_on_loop(child))
+            elif isinstance(child.func, ast.Name) and name in helpers and name not in entered:
+                found.extend(_repo_calls_on_loop(helpers[name], helpers, entered | {name}))
+        found.extend(_repo_calls_on_loop(child, helpers, entered))
     return found
 
 
@@ -730,7 +733,7 @@ def check_async_route_blocking_repo(added: dict[str, list[tuple[int, str]]], sou
             signature_lines = {node.lineno, *(d.lineno for d in node.decorator_list)}
             if not signature_lines & added_linenos:
                 continue
-            calls = _repo_calls_on_loop(node)
+            calls = _repo_calls_on_loop(node, _local_helpers(node))
             if not calls:
                 continue
             findings.append(

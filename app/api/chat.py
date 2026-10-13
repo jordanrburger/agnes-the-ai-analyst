@@ -709,11 +709,6 @@ def _attribution_fields(s: Any, display: dict[str, AgentDisplay], unattended: se
     }
 
 
-#: How many DISTINCT artifact-discuss subjects one session listing resolves.
-#: `profile_subject_summary` does a synchronous artifact read + grant check
-#: per distinct subject, so an unbounded listing could do unbounded sync DB
-#: work inside the single `asyncio.to_thread` call below. Beyond the cap a
-#: row simply has no `subject` — the UI already tolerates its absence.
 SESSION_SUBJECT_RESOLUTION_CAP = 50
 
 
@@ -721,9 +716,7 @@ def _resolve_session_subjects(sessions: list[Any], user: dict) -> dict[tuple[str
     """The synchronous half of a listing's subject projection: resolves every
     DISTINCT ``(profile, profile_subject_id)`` pair in ``sessions`` — up to
     :data:`SESSION_SUBJECT_RESOLUTION_CAP` — via `profile_subject_summary`,
-    which does an artifact read and a grant check. Meant to run inside ONE
-    `asyncio.to_thread` call per listing, never one thread hop per session,
-    so the event loop is blocked for the whole projection exactly once."""
+    which does an artifact read and a grant check."""
     resolved: dict[tuple[str, str, int | None], dict | None] = {}
     for s in sessions:
         key = _subject_key(s)

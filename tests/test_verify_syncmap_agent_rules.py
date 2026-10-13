@@ -404,6 +404,19 @@ def test_sync_route_or_threadpool_work_is_not_reported(source: str):
     assert check_async_route_blocking_repo(added, sources) == []
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "return await asyncio.to_thread(things_repo().list_all)",
+        "def _read():\n        return things_repo().list_all()\n\n    return _read()",
+    ],
+)
+def test_repo_work_evaluated_on_the_loop_before_or_without_a_thread_hop_is_refused(body: str):
+    source = _ASYNC_ROUTE.replace("return things_repo().list_all()", body)
+    added, sources = _py("app/api/things.py", source)
+    assert [f.severity for f in check_async_route_blocking_repo(added, sources)] == [BLOCKING]
+
+
 def test_existing_async_route_with_an_edited_body_is_not_reported():
     added, sources = _py("app/api/things.py", _ASYNC_ROUTE, added=[3])
     assert check_async_route_blocking_repo(added, sources) == []
