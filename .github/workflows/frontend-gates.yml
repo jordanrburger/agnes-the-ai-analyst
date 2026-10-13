@@ -68,7 +68,7 @@ jobs:
 
   frontend-gates:
     needs: decide
-    if: always() && (needs.decide.result != 'success' || needs.decide.outputs.run == 'true')
+    if: ${{ !cancelled() && (needs.decide.result != 'success' || needs.decide.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
