@@ -33,10 +33,6 @@ export default defineConfig({
     },
   },
   server: { port: 5173, strictPort: true, origin: 'http://localhost:5173' },
-  // Two projects: the 50 `.test.ts` files (pure logic) never touch the DOM, so
-  // they run under `node` and skip jsdom setup; `.test.tsx` route/component
-  // tests keep jsdom + Testing Library setup. A `.ts` test that needs a DOM
-  // opts in with a per-file `// @vitest-environment jsdom` comment.
   test: {
     projects: [
       {
