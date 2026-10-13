@@ -1,6 +1,6 @@
-# SharePoint delta feed vs. every action that can change access (test tenant, 2026-10-01/02)
+# SharePoint delta feed vs. every action that can change access (test tenant, 2026-10-01/02, 2026-10-12/13)
 
-> **Status:** research reference, 2026-10-01/02 (round 2 on FullControl vs Read.All: §10; round 3 on the app-only change log: §11). Empirical: every claim is tagged with
+> **Status:** research reference, 2026-10-01/02 (round 2 on FullControl vs Read.All: §10; round 3 on the app-only change log: §11), round 4 on Sites.Selected 2026-10-12/13 (§12). Empirical: every claim is tagged with
 > the experiment that showed it on a Microsoft 365 trial tenant (E-numbers, P-numbers).
 > Scope: what SharePoint / Microsoft Graph *do*, independent of how Agnes calls them.
 > It is the map for the future SharePoint change-detection and permission-mirroring
@@ -564,7 +564,7 @@ It gives detail (which item, which group, which role definition) that delta lack
 - E03-E13 (content, delta options, lag, scale, 410, ids) are as in the first version and are still valid.
 - New this round: the permission catalogue P01-P58, E21/E22b/E23/E24/E31/E32/E33 (group site, Sites.Selected and gaps, library level, the Read.All 410 cause, owner claim, membership cache), the webhook run E30, and the Graph-only rerun E06 with cleanup.
 - Tenant findings: device-code sign-in is blocked by security defaults (AADSTS530035); B2B invitations were refused on day 1 and accepted on day 2 (§2.8).
-- 2026-10-12, round 4 (§12): Sites.Selected for document-level access. SharePoint-API Sites.Selected per site role (E-H), Graph R1 at Selected-`read` (E-I), one site grant for Graph and SharePoint REST (E-J, E-K), checked against Microsoft's documentation; Graph application permissions for membership reads (E-L), User.Read.All alone for a user-side snapshot (E-M); the combined app on the mirror library, a hidden-membership site group, and site metadata readable without a grant (E-N); the SharePoint change log at Sites.Selected `read` (E-O).
+- 2026-10-12/13, round 4 (§12): Sites.Selected for document-level access. SharePoint-API Sites.Selected per site role (E-H), Graph R1 at Selected-`read` (E-I), one site grant for Graph and SharePoint REST (E-J, E-K), checked against Microsoft's documentation; Graph application permissions for membership reads (E-L), User.Read.All alone for a user-side snapshot (E-M); the combined app on the mirror library, a hidden-membership site group, and site metadata readable without a grant (E-N); and, on 2026-10-13, the SharePoint change log at Sites.Selected `read` (E-O).
 
 ## 10. Addendum, round 2: E-A..E-E (FullControl vs Read.All), 2026-10-02 12:41-13:08 UTC
 
@@ -782,7 +782,7 @@ Creating `research-delta-spmanage` (SharePoint-API Sites.Manage.All) to find the
 8. R2 role assignments are 403 at this permission; HasUniqueRoleAssignments, site groups, members and role definitions are readable.
 9. Verdict: getchanges can be the primary feed for item, folder, library and web ACL changes with plain Graph delta and no full control, PLUS /groups/delta for Entra and an SP-group membership poll (sitegroups/users diff), because the app-only log is blind to SP group membership. Main-session caveat: that poll cannot read groups set to "only members can view membership" (403, §10.6), and site admins are invisible app-only at this permission (§10.6).
 
-## 12. Addendum, round 4 (E-H): SharePoint-API Sites.Selected, app-only, 2026-10-12 07:3x-07:43 UTC
+## 12. Addendum, round 4 (E-H..E-O, 2026-10-12/13): Sites.Selected for document-level access; E-H: SharePoint-API Sites.Selected, app-only, 2026-10-12 07:3x-07:43 UTC
 
 Question (#3787, SharePoint document-level access): is app-only SharePoint REST with the SharePoint-API
 `Sites.Selected` permission and a per-site grant enough to read what document-level access needs?
