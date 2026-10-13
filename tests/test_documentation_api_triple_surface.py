@@ -2046,6 +2046,11 @@ _EXEMPT: dict[str, str] = {
         "agent-invokable tool would give a prompt-injected session a "
         "one-call identity map of the instance; it is not analyst tooling"
     ),
+    "/api/users/{user_id}/identity-relink": (
+        "admin relink of a user's SSO identity and SharePoint membership snapshot — CLI-reachable via "
+        "`agnes admin relink-identity`, never MCP-exposed under the standing credential-provisioning "
+        "exemption in CONTRIBUTING.md: it re-points which upstream identity the account authenticates as"
+    ),
     "/api/admin/sso/identities/{user_id}": (
         "admin unlink of one external identity — CLI-reachable via `agnes "
         "admin sso unlink`, deliberately never MCP-exposed: unlinking "
@@ -2121,6 +2126,12 @@ _EXEMPT: dict[str, str] = {
         "/effective-access is grandfathered REST-only for the same reason. "
         "If an `agnes admin simulate <user>` CLI ever lands, this should "
         "join its cohort rather than stay exempt"
+    ),
+    "/api/admin/users/{user_id}/shares": (
+        "feeds the Shares section of the admin person page — what one person "
+        "owns that is shared and with which groups, the person-side view of "
+        "/admin/access rows. Same UI-support reason as the grandfathered "
+        "sibling /effective-access: no analyst or agent workflow asks it"
     ),
     "/api/admin/users/{user_id}/revoke-sessions": (
         "server-side session termination without deactivation (issue #1676 "
@@ -2789,6 +2800,11 @@ _EXEMPT: dict[str, str] = {
         "persistence, no analyst CLI/MCP analogue."
     ),
     "/api/admin/reports/marketplace-digest": _REPORTS_REASON,
+    "/api/admin/dashboard/overview": (
+        "Render-path data for the /admin dashboard's setup chain and 'Needs you' "
+        "approval queues: every row is a count over a page an admin can already "
+        "open, and exists to link there. `agnes admin` already reaches each queue."
+    ),
     "/api/admin/dashboard/signals": (
         "Render-path split for the /admin dashboard's 'Needs fixing' zone, not a "
         "capability: every signal it returns is a count over a page an admin can "
@@ -2932,6 +2948,23 @@ _EXEMPT: dict[str, str] = {
     # ACL-permissions snapshot (TCRD-296 gap #79) — reads ALREADY-CAPTURED
     # Graph permissions (no live Graph call of its own), same admin/ops
     # display-primitive class as shard-plan above.
+    "/api/admin/sharepoint/connections/{connection_id}/access": (
+        "document-permission status of a SharePoint connection — CLI-reachable (agnes admin sharepoint access "
+        "status), never MCP-exposed under the standing operator security-posture diagnostics exemption in "
+        "CONTRIBUTING.md: it enumerates who can read what and where consent is missing"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/access/consent-check": (
+        "read-only consent probe of a SharePoint connection — CLI-reachable (agnes admin sharepoint access "
+        "consent-check), never MCP-exposed under the standing operator security-posture diagnostics exemption"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/access/walk": (
+        "admin trigger for the sp-acl-walk job — CLI-reachable (agnes admin sharepoint access walk), not "
+        "MCP-exposed, same reasoning as the acl-sync trigger: an operator job trigger, not an analyst surface"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
+        "admin trigger for one sp-membership-refresh run — CLI-reachable (agnes admin sharepoint access "
+        "membership-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
+    ),
     "/api/admin/sharepoint/connections/{connection_id}/acl-snapshot": (
         "who SharePoint itself says can see each scope, already captured by the "
         "sharepoint-acl-sync job — CLI-reachable (agnes admin sharepoint acl-snapshot) but "

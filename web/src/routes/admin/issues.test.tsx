@@ -204,9 +204,10 @@ describe('AdminIssuesPage', () => {
         'This report is closed in the support tracker, so replies are turned off.',
       ),
     ).toBeInTheDocument()
+    expect(within(panel).getByText('Replies closed')).toBeInTheDocument()
     expect(within(panel).queryByLabelText('Reply')).toBeNull()
     expect(within(panel).queryByRole('button', { name: 'Send reply' })).toBeNull()
-    expect(within(panel).queryByRole('link', { name: 'report a new problem' })).toBeNull()
+    expect(within(panel).queryByRole('button', { name: 'Report a new problem' })).toBeNull()
   })
 
   it('offers Clear external link on a report closed by a push that named no ticket', async () => {

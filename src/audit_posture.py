@@ -309,6 +309,11 @@ POSTURE: dict[str, str] = {
     # trigger. Handler writes nothing itself; the fallback middleware emits
     # this cataloged action on its behalf (src/audit_events.py CATALOG).
     "POST /api/admin/sharepoint/connections/{connection_id}/acl-sync": "sharepoint_acl.sync_triggered",
+    "POST /api/admin/sharepoint/connections/{connection_id}/access/walk": "sharepoint.access_walk_requested",
+    "POST /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
+        "sharepoint.membership_refresh_requested"
+    ),
+    "POST /api/admin/sharepoint/connections/{connection_id}/access/consent-check": "sharepoint.consent_checked",
     # SharePoint subtree sweep (2026-08-31 plan, Task 8) — admin "re-check
     # subtrees now" trigger. Same "handler writes nothing itself; fallback
     # middleware emits" posture as the acl-sync trigger right above.
@@ -884,6 +889,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/users/{user_id}": "user.update",
     "POST /api/users": "user.create",
     "POST /api/users/{user_id}/activate": "user.update",
+    "POST /api/users/{user_id}/identity-relink": "user.identity_relink",
     "POST /api/users/{user_id}/deactivate": "user.update",
     "POST /api/users/{user_id}/reset-password": "user.reset_password",
     "POST /api/users/{user_id}/set-password": "user.set_password",
@@ -1158,6 +1164,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/users/{user_id}/effective-access": "exempt:ui_support",
     "GET /api/admin/users/{user_id}/library-preview": "exempt:ui_support",
     "GET /api/admin/users/{user_id}/memberships": "exempt:ui_support",
+    "GET /api/admin/users/{user_id}/shares": "exempt:ui_support",
     "GET /api/me/effective-access": "exempt:self",
     # -- app.api.activity --
     "GET /api/admin/activity": "activity.read",
@@ -1216,6 +1223,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.admin_contributed_skills --
     "GET /api/admin/contributed-skills": "exempt:ui_support",
     # -- app.api.admin_dashboard --
+    "GET /api/admin/dashboard/overview": "exempt:ui_support",
     "GET /api/admin/dashboard/signals": "exempt:ui_support",
     # -- app.api.admin_datasource_secrets --
     "GET /api/admin/datasource-secrets": "datasource.secret.read",
@@ -1329,6 +1337,7 @@ READ_POSTURE: dict[str, str] = {
     # (people, groups) with access, the same "another entity's identity
     # data" class as an admin cross-user read.
     "GET /api/admin/sharepoint/connections/{connection_id}/acl-snapshot": "sharepoint_connection.acl_snapshot_read",
+    "GET /api/admin/sharepoint/connections/{connection_id}/access": "sharepoint.access_status_read",
     "GET /api/admin/sharepoint/connections/{connection_id}/certificate": "sharepoint_connection.certificate_read",
     "GET /api/admin/sharepoint/connections/{connection_id}/changes": "sharepoint_connection.changes_read",
     # The source card's "Facts → graph" cell, fetched lazily per connection
@@ -1996,6 +2005,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/adoption": "exempt:ui_support",
     "GET /_legacy/admin/adoption": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
+    "GET /_legacy/admin/adoption/users/{user_id}": "exempt:ui_support",
+    "GET /_legacy/admin/sessions/{username}/{session_file}": "exempt:ui_support",
     # Lists other people's agents (owner, reach, grants, live tokens) — new
     # admin reach, so a real read action rather than the HTML-shell exemption.
     "GET /admin/agents": "admin.agents_browse",
@@ -2044,6 +2055,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/news": "exempt:ui_support",
     "GET /admin/ontology": "exempt:ui_support",
     "GET /admin/prompts": "exempt:ui_support",
+    "GET /_legacy/admin/prompts": "exempt:ui_support",
     "GET /admin/scheduler-runs": "exempt:ui_support",
     "GET /admin/semantic-layer": "exempt:ui_support",
     "GET /admin/semantic-sources": "exempt:ui_support",
@@ -2060,6 +2072,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/store/submissions": "exempt:ui_support",
     "GET /_legacy/admin/mcp-sources/{source_id}": "exempt:ui_support",
     "GET /_legacy/admin/users": "exempt:ui_support",
+    "GET /_legacy/admin/users/{user_id}": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /admin/studio": "exempt:ui_support",
     "GET /admin/studio/suggestions": "exempt:ui_support",
@@ -2671,6 +2684,9 @@ JOB_POSTURE: dict[str, str] = {
     "admin-queue-notifications": "job.run",
     "sharepoint-crawl-watch": "job.run",
     "sharepoint-origin-classify": "job.run",
+    "sp-acl-walk": "job.run",
+    "sp-membership-refresh": "job.run",
+    "sp-membership-part": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",
     "agent-job-sweep": "job.run",
