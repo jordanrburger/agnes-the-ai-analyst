@@ -1,0 +1,242 @@
+import { Button } from '@keboola/design'
+import {
+  CollapsibleList,
+  FactList,
+  Note,
+  StateView,
+  type DetailHeader,
+  type DetailSection,
+  type Fact,
+} from '../../patterns'
+import type { FormSection, FormSections, FormValues } from '../../patterns/FormPage'
+import { formatDateTime, plural } from '../admin-users/format'
+import type { AgentSettings, AgentStatus, Digest, Rule } from './api'
+import { agentState, digestLabel, dispositionText, wakeLabel } from './format'
+
+export function agentHeader(
+  status: AgentStatus,
+  busy: boolean,
+  onTogglePause: () => void,
+): DetailHeader {
+  const userPaused = status.pause_reason === 'user'
+  const canToggle = status.provisioned && (status.pause_reason === null || userPaused)
+  return {
+    eyebrow: 'Your account',
+    title: 'Your artifact agent',
+    subtitle: 'Watches the artifacts you follow and tells you only about changes that matter.',
+    secondaryAction: canToggle ? (
+      <Button variant="secondary" disabled={busy} onClick={onTogglePause}>
+        {userPaused ? 'Resume agent' : 'Pause agent'}
+      </Button>
+    ) : undefined,
+  }
+}
+
+export function agentNotes(status: AgentStatus) {
+  if (status.pause_reason !== 'budget') return null
+  return (
+    <Note tone="warn">
+      Your agent has used this month’s budget and wakes again next month. Nothing is lost: changes
+      wait for it.
+    </Note>
+  )
+}
+
+function statusFacts(status: AgentStatus): Fact[] {
+  const { spend } = status
+  return [
+    { label: 'Agent', value: agentState(status) },
+    {
+      label: `Spend ${spend.period}`,
+      value: `$${spend.settled_usd.toFixed(4)} of $${spend.cap_usd.toFixed(2)}`,
+    },
+    { label: 'Parked for the next digest', value: String(status.pending_digest_items) },
+    { label: 'Changes you reported as missed', value: String(status.missed_reports) },
+  ]
+}
+
+function settingsSection(
+  settings: AgentSettings,
+  onSave: (values: FormValues) => Promise<unknown>,
+): FormSection {
+  return {
+    id: 'agent-settings',
+    title: 'Settings',
+    fields: [
+      {
+        kind: 'toggle',
+        name: 'auto_follow',
+        label: 'Follow artifacts automatically',
+        help: 'Follow what you create, publish, comment on or are mentioned in.',
+      },
+      {
+        kind: 'text',
+        name: 'digest_local_time',
+        label: 'Digest time',
+        required: true,
+        placeholder: '08:00',
+        pattern: { regex: '^([01]\\d|2[0-3]):[0-5]\\d$', message: 'Use HH:MM, for example 08:00.' },
+      },
+      {
+        kind: 'text',
+        name: 'timezone',
+        label: 'Time zone',
+        placeholder: 'Europe/Prague',
+        help: 'An IANA name. Left empty, the digest follows UTC.',
+      },
+    ],
+    values: {
+      auto_follow: settings.auto_follow,
+      digest_local_time: settings.digest_local_time,
+      timezone: settings.timezone ?? '',
+    },
+    onSubmit: onSave,
+  }
+}
+
+function rulesBody(rules: Rule[]) {
+  if (rules.length === 0)
+    return (
+      <p>
+        No standing rules. Ask your agent in a chat to follow one, for example “tell me when the
+        pricing artifact changes”.
+      </p>
+    )
+  return (
+    <>
+      <FactList
+        facts={rules.map((rule) => ({
+          label: `Rule ${rule.version}`,
+          value: rule.text,
+          key: rule.id,
+        }))}
+      />
+      <p>To change or remove a rule, ask your agent in a chat.</p>
+    </>
+  )
+}
+
+function wakesBody(status: AgentStatus) {
+  if (status.batches.length === 0) return <p>No wakes yet.</p>
+  return (
+    <FactList
+      facts={status.batches.map((wake) => ({
+        label: wakeLabel(wake),
+        value: `${plural(wake.events, 'event', 'events')}: ${dispositionText(wake.dispositions)}`,
+        key: wake.id,
+      }))}
+    />
+  )
+}
+
+function digestDetail(
+  digest: Digest,
+  reporting: string | null,
+  onReport: (eventId: string) => void,
+) {
+  return (
+    <>
+      {digest.items.length > 0 && (
+        <FactList
+          facts={digest.items.map((item) => ({
+            label: item.artifact_title ?? item.artifact_id,
+            value: item.artifact_url ? (
+              <a href={item.artifact_url}>{item.summary}</a>
+            ) : (
+              item.summary
+            ),
+            key: item.id,
+          }))}
+        />
+      )}
+      {digest.skipped.length > 0 && (
+        <FactList
+          facts={digest.skipped.map((event) => ({
+            label: `Skipped: ${event.artifact_title ?? event.artifact_id}`,
+            value: event.reported ? (
+              'Reported as missed'
+            ) : (
+              <Button
+                variant="secondary"
+                size="small"
+                disabled={reporting === event.event_id}
+                onClick={() => onReport(event.event_id)}
+              >
+                Report a missed change
+              </Button>
+            ),
+            key: event.event_id,
+          }))}
+        />
+      )}
+      {digest.unavailable_count > 0 && (
+        <p>
+          {plural(
+            digest.unavailable_count,
+            'item no longer available',
+            'items no longer available',
+          )}
+        </p>
+      )}
+    </>
+  )
+}
+
+function digestsBody(
+  digests: Digest[] | undefined,
+  reporting: string | null,
+  onReport: (eventId: string) => void,
+) {
+  if (digests === undefined) return <StateView state="loading" message="Loading digests…" />
+  if (digests.length === 0)
+    return <p>No digests yet. One arrives on a day your agent has something to report.</p>
+  return (
+    <CollapsibleList
+      label="Daily digests"
+      initialCount={7}
+      items={digests.map((digest) => ({
+        id: digest.id,
+        summary: `${digestLabel(digest)} (${formatDateTime(digest.created_at)})`,
+        detail: digestDetail(digest, reporting, onReport),
+      }))}
+    />
+  )
+}
+
+export function agentSections({
+  status,
+  settings,
+  digests,
+  form,
+  reporting,
+  onSaveSettings,
+  onReport,
+}: {
+  status: AgentStatus
+  settings: AgentSettings | undefined
+  digests: Digest[] | undefined
+  form: FormSections
+  reporting: string | null
+  onSaveSettings: (values: FormValues) => Promise<unknown>
+  onReport: (eventId: string) => void
+}): DetailSection[] {
+  const sections: DetailSection[] = [
+    { id: 'status', title: 'Status', body: <FactList facts={statusFacts(status)} /> },
+  ]
+  if (settings) {
+    sections.push({
+      id: 'settings',
+      title: 'Settings',
+      body: form.body(
+        settingsSection(settings, onSaveSettings),
+        `${settings.auto_follow}:${settings.digest_local_time}:${settings.timezone ?? ''}`,
+      ),
+    })
+  }
+  sections.push(
+    { id: 'rules', title: 'Rules', body: rulesBody(status.rules) },
+    { id: 'wakes', title: 'Latest wakes', body: wakesBody(status) },
+    { id: 'digests', title: 'Daily digests', body: digestsBody(digests, reporting, onReport) },
+  )
+  return sections
+}

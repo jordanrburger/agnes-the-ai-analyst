@@ -4,7 +4,7 @@ import logging
 import re
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from src.personal_agent.batches import day_start, live_reason
 from src.personal_agent.owner_reads import deps_still_valid
@@ -15,6 +15,9 @@ log = logging.getLogger(__name__)
 DELIVER_JOB_KIND = "personal-agent-deliver"
 DELIVER_BATCH_LIMIT = 100
 INBOX_TITLE = "Your artifact agent"
+SUGGESTION_LABEL = "Suggested by your artifact agent: "
+SUGGESTION_MAX_CHARS = 500
+SUGGESTION_NOTE = "Open to review a draft request from your agent."
 DIGEST_TITLE = "Your artifact agent: daily digest"
 LINK_REMOVED = "[link removed]"
 _LINK = re.compile(r"(?:https?://|www\.)[^\s<>()\[\]{}\"']+", re.IGNORECASE)
@@ -85,13 +88,42 @@ def _blocked(repo: Any, outbox_id: str, user_id: str) -> tuple[str, str] | None:
     return None
 
 
+def chat_link(agent_slug: str, suggestion: str) -> str:
+    query = urlencode({"agent": agent_slug, "q": SUGGESTION_LABEL + suggestion}, quote_via=quote)
+    return f"/chat?{query}"
+
+
+def _suggestion(row: dict[str, Any]) -> tuple[str, str] | None:
+    from src.repositories import agents_repo, personal_agent_batches_repo, personal_agents_repo
+
+    if row.get("digest_id"):
+        return None
+    intent = personal_agent_batches_repo().outbox_intent(str(row["id"]))
+    raw = (intent or {}).get("payload", {}).get("suggest_chat")
+    text = " ".join(str(raw or "").split())[:SUGGESTION_MAX_CHARS]
+    binding = personal_agents_repo().get(str(row["user_id"]))
+    agent = agents_repo().get_by_id(str(binding["agent_id"])) if binding else None
+    slug = str((agent or {}).get("slug") or "")
+    if not text or not slug:
+        return None
+    return text, chat_link(slug, text)
+
+
 def _inbox_payload(row: dict[str, Any]) -> dict[str, Any]:
+    body = row["text"]
+    url = row.get("url")
+    suggestion = _suggestion(row)
+    if suggestion is not None:
+        from app.notifications import INBOX_BODY_MAX
+
+        body = f"{body[: INBOX_BODY_MAX - len(SUGGESTION_NOTE) - 1]}\n{SUGGESTION_NOTE}"
+        url = suggestion[1]
     return {
         "kind": "personal_agent_message",
         "title": DIGEST_TITLE if row.get("digest_id") else INBOX_TITLE,
-        "body": row["text"],
+        "body": body,
         "event_key": f"personal_agent:{row['id']}",
-        "url": row.get("url"),
+        "url": url,
     }
 
 
