@@ -308,14 +308,15 @@ function PendingChips({
 }
 
 function RepliesClosed({ admin, onReportNew }: { admin: boolean; onReportNew?: () => void }) {
-  if (admin) {
-    return <Alert>This report is closed in the support tracker, so replies are turned off.</Alert>
-  }
   return (
     <Alert>
       <div className="tw:flex tw:flex-col tw:items-start tw:gap-3">
-        <p>This report is closed. If you still need help, report a new problem.</p>
-        {onReportNew && (
+        <p>
+          {admin
+            ? 'This report is closed in the support tracker, so replies are turned off.'
+            : 'This report is closed. If you still need help, report a new problem.'}
+        </p>
+        {!admin && onReportNew && (
           <Button type="button" onClick={onReportNew}>
             Report a new problem
           </Button>
