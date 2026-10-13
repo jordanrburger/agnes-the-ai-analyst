@@ -30489,6 +30489,8 @@ export interface components {
             mine: boolean;
             /** Payload Hash */
             payload_hash?: string | null;
+            /** Payload Withheld */
+            payload_withheld?: boolean | null;
             /** Prepared Expires At */
             prepared_expires_at?: string | null;
             /** Scope */

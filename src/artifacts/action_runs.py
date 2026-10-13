@@ -33,7 +33,7 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if isinstance(value, datetime) else None
 
 
-def view(run: dict[str, Any], *, owner: bool) -> dict[str, Any]:
+def view(run: dict[str, Any], *, owner: bool, reveal: bool = True) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": run["id"],
         "artifact_id": run["artifact_id"],
@@ -49,18 +49,41 @@ def view(run: dict[str, Any], *, owner: bool) -> dict[str, Any]:
         "mine": owner,
     }
     if owner:
-        payload = run.get("frozen_payload") or {}
         out.update(
             {
                 "session_id": run.get("session_id"),
                 "payload_hash": run["payload_hash"],
-                "task": payload.get("task"),
-                "inputs": payload.get("inputs") or [],
-                "agent": payload.get("agent"),
                 "prepared_expires_at": _iso(run.get("prepared_expires_at")),
             }
         )
+        if reveal:
+            payload = run.get("frozen_payload") or {}
+            out.update(
+                {
+                    "task": payload.get("task"),
+                    "inputs": payload.get("inputs") or [],
+                    "agent": payload.get("agent"),
+                }
+            )
+        else:
+            out["payload_withheld"] = True
     return out
+
+
+def payload_allowed(artifact: dict, reader: dict, http_request: Any = None) -> bool:
+    from src.artifacts.live_data import live_data_service
+    from src.source_access.refusals import SourceAccessRefusal
+
+    live = live_data_service()
+    mode = artifact.get("data_mode") or "none"
+    try:
+        if mode == "viewer":
+            return live.viewer_inspection_gate(artifact, reader, http_request) is None
+        if mode == "shared":
+            live._require_audience(artifact)
+    except (ArtifactError, SourceAccessRefusal):
+        return False
+    return True
 
 
 def _head_version(artifact: dict) -> dict[str, Any]:
@@ -267,6 +290,12 @@ async def start_run(manager: Any, run_id: str) -> str:
     if run is None or run["status"] != "running" or run.get("session_id"):
         return "skipped"
     reader = await asyncio.to_thread(users_repo().get_by_id, run["reader_user_id"])
+    current = await asyncio.to_thread(actions.template_fingerprint, run["agent_id"])
+    if current is None or current != run["template_fingerprint"]:
+        await asyncio.to_thread(
+            repo.finish, run_id, "failed", from_statuses=("running",), error_code="action_template_changed"
+        )
+        return "failed"
     payload = run["frozen_payload"]
 
     async def bind(session_id: str) -> None:
@@ -311,7 +340,7 @@ def settle_failed_start(run_id: str) -> str | None:
     return "failed"
 
 
-def status(artifact: dict, reader: dict, run_id: str) -> dict[str, Any]:
+def status(artifact: dict, reader: dict, run_id: str, http_request: Any = None) -> dict[str, Any]:
     repo = _repo()
     run = repo.get(run_id)
     if run is None or run["artifact_id"] != artifact["id"]:
@@ -319,7 +348,8 @@ def status(artifact: dict, reader: dict, run_id: str) -> dict[str, Any]:
     owner = run["reader_user_id"] == _reader_id(reader)
     if not owner and not (run["scope_mode"] == "shared" and run["status"] in RESERVED + ("failed", "cancelled")):
         raise _refuse("action_run_not_found", 404, "no such action run")
-    return view(_settle(repo, run), owner=owner)
+    reveal = not owner or payload_allowed(artifact, reader, http_request)
+    return view(_settle(repo, run), owner=owner, reveal=reveal)
 
 
 def record_outcome(

@@ -50,6 +50,7 @@ class ActionRun(BaseModel):
     inputs: list[dict[str, Any]] | None = None
     agent: dict[str, Any] | None = None
     prepared_expires_at: str | None = None
+    payload_withheld: bool | None = None
 
 
 class PrepareOut(BaseModel):
@@ -181,6 +182,13 @@ def action_run_status(run_id: str, request: Request, ctx: Any = Depends(_require
     reader = _person(user, request)
     _gate()
     try:
-        return action_runs.status(pub, reader, run_id)
+        out = action_runs.status(pub, reader, run_id, request)
     except ArtifactError as exc:
         raise _translate(exc) from exc
+    log_safe(
+        user_id=human_id(user),
+        action="artifact.action.read",
+        resource=pub["id"],
+        params={"run_id": run_id, "status": out["status"], "withheld": bool(out.get("payload_withheld"))},
+    )
+    return out

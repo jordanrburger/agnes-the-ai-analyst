@@ -1155,6 +1155,17 @@
             ],
             "title": "Payload Hash"
           },
+          "payload_withheld": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload Withheld"
+          },
           "prepared_expires_at": {
             "anyOf": [
               {

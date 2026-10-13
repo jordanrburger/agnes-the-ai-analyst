@@ -2816,6 +2816,11 @@ CATALOG: dict[str, AuditEvent] = {
         "A reader prepared a report action: its inputs were frozen from their own results and the exact task "
         "shown; nothing was started.",
     ),
+    "artifact.action.read": AuditEvent(
+        "artifact.action.read",
+        "read",
+        "A reader opened an action run: its status and, for the reader who confirmed it, the frozen task and numbers.",
+    ),
     "artifact.action.confirm": AuditEvent(
         "artifact.action.confirm",
         "mutation",

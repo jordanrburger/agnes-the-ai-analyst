@@ -474,8 +474,7 @@ def test_the_silent_sink_detaches_when_the_first_turn_is_done(actions_env):
         await action_runs.start_run(manager, run["id"])
         assert len(manager.sinks) == 1
         await manager.sinks[0].send_json({"type": "done"})
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.3)
 
     asyncio.run(go())
     assert manager.sinks == []
@@ -540,3 +539,68 @@ def test_an_action_workspace_carries_the_agents_instructions_and_nothing_else(ac
     root = manager.prepare_action_session_dir(session.id, text)
     assert sorted(p.name for p in root.iterdir()) == [".claude", "CLAUDE.md", "work"]
     assert "Open one issue." in (root / "CLAUDE.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("frames", "status", "code"),
+    [
+        ([{"type": "done", "completion": "executor_end"}], "succeeded", None),
+        (
+            [{"type": "error", "kind": "engine_failed"}, {"type": "done", "completion": "executor_end"}],
+            "failed",
+            "engine_failed",
+        ),
+        ([{"type": "cancelled"}, {"type": "done"}], "cancelled", None),
+        ([{"type": "done"}], "unknown", "completion_unverified"),
+    ],
+)
+def test_the_end_of_the_turn_settles_the_run(actions_env, frames, status, code):
+    env = actions_env
+    _publish(env)
+    run = _prepared(env)["run"]
+    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
+    manager = FakeManager()
+
+    async def go():
+        await action_runs.start_run(manager, run["id"])
+        sink = manager.sinks[0]
+        for frame in frames:
+            await sink.send_json(frame)
+        await asyncio.sleep(0.3)
+
+    asyncio.run(go())
+    shown = action_runs.status(env["artifact"], _reader(), run["id"])
+    assert shown["status"] == status and shown["error_code"] == code
+    assert manager.sinks == []
+
+
+def test_a_start_after_the_agent_changed_refuses_the_run(actions_env):
+    env = actions_env
+    _publish(env)
+    run = _prepared(env)["run"]
+    action_runs.confirm(env["artifact"], _reader(), run["id"], run["payload_hash"])
+    env["policies"].replace("agent-linear", {"linear_create_issue": {"team": {"fixed": "OPS"}}}, OWNER)
+    manager = FakeManager()
+    assert asyncio.run(action_runs.start_run(manager, run["id"])) == "failed"
+    assert manager.created == []
+    shown = action_runs.status(env["artifact"], _reader(), run["id"])
+    assert shown["status"] == "failed" and shown["error_code"] == "action_template_changed"
+
+
+def test_the_frozen_task_is_withheld_once_viewer_data_authorization_is_gone(actions_env, monkeypatch):
+    env = actions_env
+    _publish(env)
+    env["repo"].set_data_settings(env["artifact"]["id"], data_mode="viewer", data_identity_user_id=None)
+    env["artifact"] = env["repo"].get(env["artifact"]["id"])
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: uid == OWNER)
+    from src.artifacts import code_review as cr
+
+    cr.admin_decide(
+        env["artifact"], number=None, decision="approve", reason="checked", admin_id=OWNER, repo=env["repo"]
+    )
+    result_id = env["live"].refresh_viewer(env["artifact"], viewer=_reader())["results"]["revenue"]["result_id"]
+    run = action_runs.prepare(env["artifact"], _reader(), "file-issue", {"revenue": result_id})["run"]
+    assert action_runs.status(env["artifact"], _reader(), run["id"])["task"]
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: False)
+    shown = action_runs.status(env["artifact"], _reader(), run["id"])
+    assert shown["payload_withheld"] is True and "task" not in shown and shown["status"] == "prepared"
