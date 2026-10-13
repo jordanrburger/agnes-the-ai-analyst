@@ -290,7 +290,7 @@ def _set_admin_membership(
 
 
 @router.get("", response_model=list[UserResponse])
-async def list_users(
+def list_users(
     search: str | None = Query(default=None, description="Filter by email or name (case-insensitive)"),
     group_id: str | None = Query(default=None, description="Filter to members of this group"),
     limit: int = Query(default=1000, ge=1, le=10000),
@@ -312,7 +312,7 @@ async def list_users(
 
 
 @router.get("/summary", response_model=UsersSummaryResponse)
-async def users_summary(user: dict = Depends(require_admin)):
+def users_summary(user: dict = Depends(require_admin)):
     """Headline numbers for the /admin/users page: total accounts, the
     sign-in domains the instance allows, and how many groups the Google
     Workspace sync owns."""
