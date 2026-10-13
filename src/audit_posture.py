@@ -585,6 +585,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/data-apps/{slug}/files/{path:path}": "data_app.file_put",
     "DELETE /api/data-apps/{slug}/files/{path:path}": "data_app.file_delete",
     "POST /api/data-apps/{slug}/deployments/{deployment_id}/rollback": "data_app.rollback",
+    "POST /api/data-apps/{slug}/deployments/{deployment_id}/approve": "data_app.deployment_approve",
     "PUT /api/admin/data-app-files-secrets/{name}": "data_app_files.secret.set",
     "DELETE /api/admin/data-app-files-secrets/{name}": "data_app_files.secret.clear",
     # -- app.api.data_apps_git -------------------------------------------------
@@ -2942,6 +2943,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "data_app_deployments_list": "exempt:ui_support",
     "data_app_deployment_get": "data_app.deployment_read",
     "data_app_deployment_rollback": "data_app.rollback",
+    "data_app_deployment_approve": "data_app.deployment_approve",
     "data_app_file_put": "data_app.file_put",
     "data_app_files_list": "exempt:ui_support",
     "data_app_file_delete": "data_app.file_delete",

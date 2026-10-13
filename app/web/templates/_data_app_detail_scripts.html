@@ -97,6 +97,9 @@
     rollback_target_not_prod: "Only a production deployment can be rolled back to.",
     rollback_target_not_deployed: "That deployment never reached a running state, so it cannot be restored.",
     rollback_sha_unavailable: "The commit of that deployment is no longer in the app's repository, so it cannot be restored.",
+    rollback_target_not_approved: "That deployment hasn't been approved for production yet — approve it first.",
+    approve_target_not_succeeded: "Only a succeeded deployment can be approved.",
+    approve_target_already_final: "That deployment is already approved.",
     prod_on_draft: "A draft cannot be rolled back; deploy it again instead.",
     external_repo_sha_unsupported: "Apps from an external repository always deploy the latest commit, so a rollback is not possible.",
     invalid_path: "The path is not valid: use letters, digits, dots, dashes and underscores, with at most 16 folders.",
@@ -670,7 +673,20 @@
 
     function canRollBack(item) {
       return !cfg.isDraft && cfg.repoMode !== "external" && item.mode === "prod" && !!item.sha &&
-        ["succeeded", "superseded"].indexOf(item.state) !== -1 && item.sha !== cfg.deployedSha;
+        ["succeeded", "superseded"].indexOf(item.state) !== -1 && item.approval_state === "final" &&
+        item.sha !== cfg.deployedSha;
+    }
+
+    function canApprove(item) {
+      return ["succeeded", "superseded"].indexOf(item.state) !== -1 && item.approval_state !== "final";
+    }
+
+    async function approve(item) {
+      setResult(result, "Approving…", null);
+      const r = await call("POST", "/deployments/" + encodeURIComponent(item.id) + "/approve", { json: {} });
+      if (!r.ok) { setResult(result, describeError(r, "Approval failed."), "error"); return; }
+      setResult(result, "Approved " + shortSha(item.sha) + " for production.", "ok");
+      loadDeployments();
     }
 
     async function rollBack(item) {
@@ -752,6 +768,13 @@
       items.forEach((item) => {
         const actions = el("div", { class: "dda-row-actions" },
           el("button", { type: "button", class: "btn btn-secondary btn-sm", text: "Details", "aria-label": "Details of deployment from " + (item.started_at || item.id), onclick: () => showDetail(item) }));
+        if (canApprove(item)) {
+          actions.append(el("button", {
+            type: "button", class: "btn btn-secondary btn-sm", text: "Approve",
+            "aria-label": "Approve the version deployed " + (item.started_at || item.id) + " for production",
+            onclick: () => approve(item)
+          }));
+        }
         if (canRollBack(item)) {
           actions.append(el("button", {
             type: "button", class: "btn btn-secondary btn-sm", text: "Roll back",
@@ -766,6 +789,7 @@
         const triggerCell = el("td", { class: "nowrap", "data-label": "Trigger" }, triggerText);
         const row = el("tr", { "data-id": item.id },
           el("td", { class: "nowrap", "data-label": "State" }, badge(item.state, stateClass(item.state))),
+          el("td", { class: "nowrap", "data-label": "Approval" }, badge(item.approval_state === "final" ? "final" : "draft", item.approval_state === "final" ? "succeeded" : "")),
           el("td", { class: "nowrap", "data-label": "Commit" }, shaCell),
           triggerCell,
           el("td", { class: "nowrap", "data-label": "Started" }, formatTime(item.started_at)),

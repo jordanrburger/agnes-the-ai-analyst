@@ -18,6 +18,7 @@ from app.api.data_apps import (
     run_recorded_deploy,
 )
 from app.auth.dependencies import _get_db, get_current_user, reject_keboola_header_credential
+from src.audit_helpers import log_safe
 from src.data_apps import deployments
 from src.data_apps.git_repos import resolve_ref
 from src.repositories import data_app_deployments_repo
@@ -37,6 +38,7 @@ class DataAppDeploymentOut(BaseModel):
     state: str
     error: str
     rollback_of: str | None = None
+    approval_state: str
 
 
 class DataAppDeploymentDetailOut(DataAppDeploymentOut):
@@ -104,6 +106,8 @@ async def rollback_data_app_deployment(
         raise HTTPException(status_code=409, detail="rollback_target_not_prod")
     if target["state"] not in ("succeeded", "superseded"):
         raise HTTPException(status_code=409, detail="rollback_target_not_deployed")
+    if target["approval_state"] != "final":
+        raise HTTPException(status_code=409, detail="rollback_target_not_approved")
     sha = target["sha"]
     if not sha or not await run_in_threadpool(resolve_ref, slug, sha):
         raise HTTPException(status_code=409, detail="rollback_sha_unavailable")
@@ -117,3 +121,27 @@ async def rollback_data_app_deployment(
         rollback_of=deployment_id,
         audit_action="data_app.rollback",
     )
+
+
+@router.post(
+    "/{slug}/deployments/{deployment_id}/approve",
+    dependencies=[Depends(reject_keboola_header_credential)],
+    response_model=DataAppDeploymentOut,
+)
+async def approve_data_app_deployment(slug: str, deployment_id: str, user: dict = Depends(require_data_app_authoring)):
+    row = _authorized_row(slug, user)
+    target = await run_in_threadpool(_deployment_or_404, row["id"], deployment_id)
+    if target["state"] not in ("succeeded", "superseded"):
+        raise HTTPException(status_code=409, detail="approve_target_not_succeeded")
+    if target["approval_state"] == "final":
+        raise HTTPException(status_code=409, detail="approve_target_already_final")
+    approved = await run_in_threadpool(data_app_deployments_repo().approve, row["id"], deployment_id)
+    if approved is None:
+        raise HTTPException(status_code=409, detail="approve_target_not_succeeded")
+    log_safe(
+        user_id=user["id"],
+        action="data_app.deployment_approve",
+        resource=f"data_app:{slug}",
+        params={"deployment_id": deployment_id, "sha": approved["sha"]},
+    )
+    return deployments.serialize(approved)

@@ -1,0 +1,2 @@
+### Added
+- **Deployments need approval before rollback.** A hosted data app's deployment history row starts `approval_state: "draft"`; the owner (or an admin) approves a succeeded or superseded one with `POST /api/data-apps/{slug}/deployments/{id}/approve` (CLI `agnes app deployments approve`, MCP `data_app_deployment_approve`), setting it to `final`. `POST .../rollback` now refuses a `draft` deployment with `409 rollback_target_not_approved` — only an approved version can be redeployed to.

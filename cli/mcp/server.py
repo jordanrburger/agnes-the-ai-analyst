@@ -1947,6 +1947,33 @@ def data_app_deployment_rollback(slug: str, deployment_id: str, confirm_sha: str
         raise ValueError(_mcp_error(f"data_app_deployment_rollback({slug}, {deployment_id})", exc)) from exc
 
 
+@tool(read_only=False, idempotent=True)
+def data_app_deployment_approve(slug: str, deployment_id: str) -> dict:
+    """Approve a hosted app's succeeded deployment for production - owner/Admin only.
+
+    A deployment starts in ``approval_state: "draft"``; approving it sets
+    it to ``"final"``, which is what makes it an eligible target for
+    ``data_app_deployment_rollback`` (a draft one is refused with
+    ``rollback_target_not_approved``). Refused when the deployment never
+    succeeded (``approve_target_not_succeeded``) or is already approved
+    (``approve_target_already_final``).
+
+    Args:
+        slug:          The app's slug.
+        deployment_id: The deployment id from ``data_app_deployments_list``.
+
+    Returns the deployment record with its updated ``approval_state``.
+    Mirrors ``POST /api/data-apps/{slug}/deployments/{id}/approve`` and
+    ``agnes app deployments approve``.
+    """
+    try:
+        return api_post_json(
+            f"/api/data-apps/{quote(slug, safe='')}/deployments/{quote(deployment_id, safe='')}/approve", {}
+        )
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_deployment_approve({slug}, {deployment_id})", exc)) from exc
+
+
 #: App states the proxy already serves, i.e. the ones a preview iframe can be
 #: pointed straight at. A COPY of ``app.api.data_apps.REACHABLE_STATES``: this
 #: module also runs on an analyst's laptop and must not import the server side

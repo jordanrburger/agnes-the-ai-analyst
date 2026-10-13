@@ -273,10 +273,6 @@ describe('DataAppDetailPage', () => {
 
   it('shows a failure toast when a file delete fails', async () => {
     const user = userEvent.setup()
-    const toasts: { msg: string; kind?: string }[] = []
-    vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-      toasts.push(opts)
-    })
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     handlers.set(`GET /api/data-apps/${SLUG}/files`, () =>
       json({ files: [{ path: 'notes.txt', size_bytes: 12, uploaded_by: 'ada@example.com' }] }),
@@ -287,7 +283,9 @@ describe('DataAppDetailPage', () => {
     mount()
     await screen.findByText('notes.txt')
     await user.click(screen.getByRole('button', { name: 'Delete file' }))
-    await waitFor(() => expect(toasts).toEqual([{ msg: 'Failed: file_not_found', kind: 'error' }]))
+    await waitFor(() =>
+      expect(shownToasts()).toEqual([{ text: 'Failed: file_not_found', kind: 'error' }]),
+    )
   })
 
   it('saves a data identity change and toasts the redeploy result', async () => {

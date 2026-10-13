@@ -20831,6 +20831,10 @@
       },
       "DataAppDeploymentDetailOut": {
         "properties": {
+          "approval_state": {
+            "title": "Approval State",
+            "type": "string"
+          },
           "deploy_check": {
             "anyOf": [
               {
@@ -20922,6 +20926,7 @@
           "triggered_by",
           "state",
           "error",
+          "approval_state",
           "log_tail"
         ],
         "title": "DataAppDeploymentDetailOut",
@@ -20929,6 +20934,10 @@
       },
       "DataAppDeploymentOut": {
         "properties": {
+          "approval_state": {
+            "title": "Approval State",
+            "type": "string"
+          },
           "error": {
             "title": "Error",
             "type": "string"
@@ -21003,7 +21012,8 @@
           "trigger",
           "triggered_by",
           "state",
-          "error"
+          "error",
+          "approval_state"
         ],
         "title": "DataAppDeploymentOut",
         "type": "object"
@@ -113288,6 +113298,79 @@
           }
         },
         "summary": "Get Data App Deployment",
+        "tags": [
+          "data-apps"
+        ]
+      }
+    },
+    "/api/data-apps/{slug}/deployments/{deployment_id}/approve": {
+      "post": {
+        "operationId": "approve_data_app_deployment_api_data_apps__slug__deployments__deployment_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataAppDeploymentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Data App Deployment",
         "tags": [
           "data-apps"
         ]

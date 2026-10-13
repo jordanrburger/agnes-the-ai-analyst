@@ -67,6 +67,11 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
         "app deployments rollback",
         "data_app_deployment_rollback",
     ),
+    "deployments_approve": (
+        "POST /api/data-apps/{slug}/deployments/{deployment_id}/approve",
+        "app deployments approve",
+        "data_app_deployment_approve",
+    ),
 }
 
 UI_SURFACE: dict[str, tuple[str, str]] = {
@@ -105,6 +110,7 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "deployments_list": ("data_app_detail.html", "dda-deployments-body"),
     "deployments_show": ("data_app_detail.html", "dda-deployment-detail"),
     "deployments_rollback": ("data_app_detail.html", "dda-deployments-panel"),
+    "deployments_approve": ("data_app_detail.html", "dda-deployments-panel"),
 }
 
 EXEMPT_ROUTES: dict[str, str] = {

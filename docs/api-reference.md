@@ -6686,6 +6686,7 @@ Linked rows come from two places, and which one a row came from is the
 - /api/data-apps/{slug}/deploy
 - /api/data-apps/{slug}/deployments
 - /api/data-apps/{slug}/deployments/{deployment_id}
+- /api/data-apps/{slug}/deployments/{deployment_id}/approve
 - /api/data-apps/{slug}/deployments/{deployment_id}/rollback
 - /api/data-apps/{slug}/drafts
 - /api/data-apps/{slug}/drafts/{draft_slug}
@@ -6707,25 +6708,33 @@ hosted app - `POST /{slug}/deploy`, a rollback, and the wake-on-request
 redeploy of a sleeping `recreate` app - leaves one row, including a deploy that
 failed or was refused (the row carries the short `error`). `GET /{slug}/deployments?limit=`
 (default 20, max 200, newest first) lists `{id, sha, mode, ref, trigger,
-triggered_by, started_at, finished_at, state, error, rollback_of}` without logs;
-`state` is `deploying`, `succeeded`, `failed` or `superseded` (a later success
-of the same mode replaced it); `trigger` is `manual`, `rollback` or
-`wake-redeploy`. `GET /{slug}/deployments/{id}` adds `deploy_check` (a capped
+triggered_by, started_at, finished_at, state, error, rollback_of, approval_state}`
+without logs; `state` is `deploying`, `succeeded`, `failed` or `superseded` (a
+later success of the same mode replaced it, or a newer deploy started while
+this one was still `deploying`); `trigger` is `manual`, `rollback` or
+`wake-redeploy`; `approval_state` is `draft` (every row starts here) or
+`final`. `GET /{slug}/deployments/{id}` adds `deploy_check` (a capped
 summary of the deploy-time exposure scan) and `log_tail` (the runner's last
 lines captured when the deployment finished, capped at 64 KiB); `404
-deployment_not_found`. `POST /{slug}/deployments/{id}/rollback` redeploys that
+deployment_not_found`. `POST /{slug}/deployments/{id}/approve` marks a
+`succeeded` or `superseded` deployment `final` (audited as
+`data_app.deployment_approve`); refused with `409 approve_target_not_succeeded`
+for one that never succeeded and `409 approve_target_already_final` for one
+already approved. `POST /{slug}/deployments/{id}/rollback` redeploys that
 deployment's sha through the same path as `POST /{slug}/deploy` with `sha`
 (trigger `rollback`, `rollback_of` set, audited as `data_app.rollback`); refused
 with `409 rollback_sha_unavailable` when the commit is no longer in the app's
 repo, `409 rollback_target_not_deployed` for a failed deployment,
-`400 prod_on_draft` for a draft and `400 external_repo_sha_unsupported` for an
-external repo. All three are owner/Admin only - a view grantee does not see
-deploy logs. History is kept per app up to `data_apps.deployments_keep`
+`409 rollback_target_not_approved` for a `draft` one, `400 prod_on_draft` for a
+draft and `400 external_repo_sha_unsupported` for an external repo. All four
+routes are owner/Admin only - a view grantee does not see deploy logs. History
+is kept per app up to `data_apps.deployments_keep`
 (default 50, editable in `/admin/server-config`) and deleted with the app.
 `GET /{slug}` carries `last_deployment` `{id, sha, state, finished_at}` (viewers
 get no `id`). A DuckDB-backed instance answers `501 requires_postgres_backend`
-on the three routes. CLI: `agnes app deployments ls|show|rollback`. MCP:
+on these routes. CLI: `agnes app deployments ls|show|approve|rollback`. MCP:
 `data_app_deployments_list`, `data_app_deployment_get`,
+`data_app_deployment_approve`,
 `data_app_deployment_rollback` (requires `confirm_sha`, the target sha prefix).
 
 `POST /{slug}/deploy` fast-forwards the app's internal git repo's

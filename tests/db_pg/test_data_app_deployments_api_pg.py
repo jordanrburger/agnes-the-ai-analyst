@@ -119,6 +119,12 @@ def _list(env, token=None, **params):
     )
 
 
+def _approve(env, deployment_id, token=None):
+    return env["client"].post(
+        f"/api/data-apps/{env['slug']}/deployments/{deployment_id}/approve", headers=_auth(token or env["owner_token"])
+    )
+
+
 def _two_deploys(env):
     _commit(env["slug"], env["data_dir"], "one")
     first = _deploy(env).json()["deployed_sha"]
@@ -327,6 +333,7 @@ class TestRollback:
         first, _second = _two_deploys(env)
         target = _list(env).json()["deployments"][-1]
         assert target["sha"] == first
+        assert _approve(env, target["id"]).status_code == 200
         resp = env["client"].post(
             f"/api/data-apps/{env['slug']}/deployments/{target['id']}/rollback", headers=_auth(env["owner_token"])
         )
@@ -360,6 +367,7 @@ class TestRollback:
             keep=50,
         )
         repo.finish(ghost["id"], state="succeeded")
+        assert _approve(env, ghost["id"]).status_code == 200
         resp = env["client"].post(
             f"/api/data-apps/{env['slug']}/deployments/{ghost['id']}/rollback", headers=_auth(env["owner_token"])
         )
@@ -399,6 +407,53 @@ class TestRollback:
         )
         assert resp.status_code == 400
         assert resp.json()["detail"] == "prod_on_draft"
+
+    def test_a_succeeded_deployment_starts_draft_and_must_be_approved_to_roll_back(self, env):
+        _commit(env["slug"], env["data_dir"], "one")
+        sha = _deploy(env).json()["deployed_sha"]
+        target = _list(env).json()["deployments"][0]
+        assert target["approval_state"] == "draft"
+
+        resp = env["client"].post(
+            f"/api/data-apps/{env['slug']}/deployments/{target['id']}/rollback", headers=_auth(env["owner_token"])
+        )
+        assert resp.status_code == 409
+        assert resp.json()["detail"] == "rollback_target_not_approved"
+
+        approve_resp = _approve(env, target["id"])
+        assert approve_resp.status_code == 200, approve_resp.text
+        assert approve_resp.json()["approval_state"] == "final"
+        assert _list(env).json()["deployments"][0]["approval_state"] == "final"
+
+        _commit(env["slug"], env["data_dir"], "two")
+        _deploy(env)
+        rollback_resp = env["client"].post(
+            f"/api/data-apps/{env['slug']}/deployments/{target['id']}/rollback", headers=_auth(env["owner_token"])
+        )
+        assert rollback_resp.status_code == 200, rollback_resp.text
+        assert rollback_resp.json()["deployed_sha"] == sha
+
+    def test_approving_twice_or_an_unsucceeded_deployment_is_refused(self, env):
+        _commit(env["slug"], env["data_dir"], "one")
+        _deploy(env)
+        target = _list(env).json()["deployments"][0]
+        assert _approve(env, target["id"]).status_code == 200
+        assert _approve(env, target["id"]).status_code == 409
+
+        env["runner"].fail_up = True
+        _commit(env["slug"], env["data_dir"], "two")
+        failed_resp = _deploy(env)
+        assert failed_resp.status_code == 502
+        failed = _list(env).json()["deployments"][0]
+        assert failed["state"] == "failed"
+        assert _approve(env, failed["id"]).status_code == 409
+
+    def test_a_stranger_cannot_approve(self, env):
+        _commit(env["slug"], env["data_dir"], "one")
+        _deploy(env)
+        target = _list(env).json()["deployments"][0]
+        resp = _approve(env, target["id"], token=env["other_token"])
+        assert resp.status_code == 403
 
 
 class TestDelete:

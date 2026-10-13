@@ -291,7 +291,9 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "chat.question_answer": AuditEvent("chat.question_answer", "mutation", "A chat Q&A turn completed."),
     "chat.secrets.update": AuditEvent("chat.secrets.update", "mutation", "A chat sandbox's secrets were updated."),
-    "ai.key.update": AuditEvent("ai.key.update", "mutation", "The AI key saved from the admin page was set or removed."),
+    "ai.key.update": AuditEvent(
+        "ai.key.update", "mutation", "The AI key saved from the admin page was set or removed."
+    ),
     "ai.key.read": AuditEvent("ai.key.read", "read", "Whether an AI key is saved from the admin page was read."),
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
     "chat.tool_call": AuditEvent("chat.tool_call", "mutation", "A chat sandbox tool call ran."),
@@ -550,7 +552,9 @@ CATALOG: dict[str, AuditEvent] = {
         "wallet.mandate.read", "read", "Spending Mandates were listed, or one was read with its usage."
     ),
     "wallet.mandate.updated": AuditEvent(
-        "wallet.mandate.updated", "mutation", "A Spending Mandate's task, amount, cap, expiry or allowed spenders were edited."
+        "wallet.mandate.updated",
+        "mutation",
+        "A Spending Mandate's task, amount, cap, expiry or allowed spenders were edited.",
     ),
     "wallet.mandate.revoke": AuditEvent("wallet.mandate.revoke", "mutation", "A Spending Mandate was revoked."),
     "wallet.overview.read": AuditEvent(
@@ -598,10 +602,14 @@ CATALOG: dict[str, AuditEvent] = {
         "Agnes resolved an Agent Wallet notice itself because the condition it reported recovered.",
     ),
     "wallet.notice_settings.read": AuditEvent(
-        "wallet.notice_settings.read", "read", "A person read their own Agent Wallet email preference and hidden notice kinds."
+        "wallet.notice_settings.read",
+        "read",
+        "A person read their own Agent Wallet email preference and hidden notice kinds.",
     ),
     "wallet.notice_settings.update": AuditEvent(
-        "wallet.notice_settings.update", "mutation", "A person changed their own Agent Wallet email preference or the notice kinds they hide."
+        "wallet.notice_settings.update",
+        "mutation",
+        "A person changed their own Agent Wallet email preference or the notice kinds they hide.",
     ),
     "wallet.trend.read": AuditEvent(
         "wallet.trend.read", "read", "The Agent Wallet daily spend trend for a period was read."
@@ -671,7 +679,9 @@ CATALOG: dict[str, AuditEvent] = {
         "wallet.status.read", "read", "An agent read its Spending Mandate balance and recent Wallet Purchases."
     ),
     "wallet.history.read": AuditEvent(
-        "wallet.history.read", "read", "A person's own Wallet Purchase history was read, by them or by their chat agent."
+        "wallet.history.read",
+        "read",
+        "A person's own Wallet Purchase history was read, by them or by their chat agent.",
     ),
     "wallet.discover.read": AuditEvent(
         "wallet.discover.read",
@@ -1644,7 +1654,9 @@ CATALOG: dict[str, AuditEvent] = {
         "A metric owner or admin changed whether reports may refresh the metric's numbers when a reader opens them.",
     ),
     "certified_query.create": AuditEvent(
-        "certified_query.create", "mutation", "A certified query (a parameterised SELECT answering a question) was created."
+        "certified_query.create",
+        "mutation",
+        "A certified query (a parameterised SELECT answering a question) was created.",
     ),
     "certified_query.update": AuditEvent(
         "certified_query.update", "mutation", "A certified query's text, parameters or metric link was changed."
@@ -1918,7 +1930,9 @@ CATALOG: dict[str, AuditEvent] = {
         "A combined search ran across documents, the knowledge base, and the table catalog.",
     ),
     "source_access.refused": AuditEvent(
-        "source_access.refused", "read", "A source-native (passthrough) data request was refused with a structured reason."
+        "source_access.refused",
+        "read",
+        "A source-native (passthrough) data request was refused with a structured reason.",
     ),
     "source_access.token_refresh_failed": AuditEvent(
         "source_access.token_refresh_failed",
@@ -2219,6 +2233,11 @@ CATALOG: dict[str, AuditEvent] = {
         "data_app.deployment_read",
         "read",
         "One deployment's record of a hosted data app, including its captured runner log tail, was read.",
+    ),
+    "data_app.deployment_approve": AuditEvent(
+        "data_app.deployment_approve",
+        "mutation",
+        "A hosted data app's succeeded deployment was approved for production, making it a rollback target.",
     ),
     "data_app_files.secret.set": AuditEvent(
         "data_app_files.secret.set",

@@ -426,6 +426,10 @@ _COHORT: dict[str, tuple[str, str]] = {
         "app deployments rollback",
         "data_app_deployment_rollback",
     ),
+    "/api/data-apps/{slug}/deployments/{deployment_id}/approve": (
+        "app deployments approve",
+        "data_app_deployment_approve",
+    ),
     # Artifacts (spec 2026-09-15, plan Task 6). One cohort row per PATH (`_live_surface_paths` collapses
     # methods), matching the MCP foundation tool list of spec §15:
     # artifact_create/update/get/list/versions/diff/comments/comment/share,

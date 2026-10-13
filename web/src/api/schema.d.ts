@@ -17057,6 +17057,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/data-apps/{slug}/deployments/{deployment_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Data App Deployment */
+        post: operations["approve_data_app_deployment_api_data_apps__slug__deployments__deployment_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/data-apps/{slug}/deployments/{deployment_id}/rollback": {
         parameters: {
             query?: never;
@@ -36849,6 +36866,8 @@ export interface components {
         };
         /** DataAppDeploymentDetailOut */
         DataAppDeploymentDetailOut: {
+            /** Approval State */
+            approval_state: string;
             /** Deploy Check */
             deploy_check?: {
                 [key: string]: unknown;
@@ -36880,6 +36899,8 @@ export interface components {
         };
         /** DataAppDeploymentOut */
         DataAppDeploymentOut: {
+            /** Approval State */
+            approval_state: string;
             /** Error */
             error: string;
             /** Finished At */
@@ -84626,6 +84647,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataAppDeploymentDetailOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_data_app_deployment_api_data_apps__slug__deployments__deployment_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataAppDeploymentOut"];
                 };
             };
             /** @description Not authenticated */

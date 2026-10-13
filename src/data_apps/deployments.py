@@ -15,6 +15,7 @@ LIST_DEFAULT_LIMIT = 20
 LIST_MAX_LIMIT = 200
 
 STATES = ("deploying", "succeeded", "failed", "superseded")
+APPROVAL_STATES = ("draft", "final")
 TRIGGERS = ("manual", "rollback", "wake-redeploy")
 MODES = ("prod", "dev")
 
@@ -80,6 +81,7 @@ def serialize(item: dict[str, Any], *, full: bool = False) -> dict[str, Any]:
         "state": item["state"],
         "error": item["error"],
         "rollback_of": item["rollback_of"],
+        "approval_state": item.get("approval_state", "draft"),
     }
     if full:
         out["deploy_check"] = item.get("deploy_check")

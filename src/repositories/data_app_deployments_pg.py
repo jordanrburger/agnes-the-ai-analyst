@@ -8,7 +8,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
 _SUMMARY_COLUMNS = (
-    "id, app_id, sha, mode, ref, trigger, triggered_by, started_at, finished_at, state, error, rollback_of"
+    "id, app_id, sha, mode, ref, trigger, triggered_by, started_at, finished_at, state, error, rollback_of, "
+    "approval_state"
 )
 _FULL_COLUMNS = f"{_SUMMARY_COLUMNS}, deploy_check, log_tail"
 
@@ -162,6 +163,24 @@ class DataAppDeploymentsPgRepository:
     def latest(self, app_id: str) -> dict[str, Any] | None:
         rows = self.list_for_app(app_id, limit=1)
         return rows[0] if rows else None
+
+    def approve(self, app_id: str, deployment_id: str) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"""
+                        UPDATE data_app_deployments SET approval_state = 'final'
+                        WHERE app_id = :app_id AND id = :id AND state IN ('succeeded', 'superseded')
+                        RETURNING {_SUMMARY_COLUMNS}
+                        """
+                    ),
+                    {"app_id": app_id, "id": deployment_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
 
     def delete_for_app(self, app_id: str) -> int:
         with self._engine.begin() as conn:

@@ -122,6 +122,12 @@ export function dataAppDetailApi(api: ApiClient) {
           params: { path: { slug, deployment_id: deploymentId } },
         }),
       ),
+    approveDeployment: (slug: string, deploymentId: string): Promise<DataAppDeployment> =>
+      unwrap(
+        api.POST('/api/data-apps/{slug}/deployments/{deployment_id}/approve', {
+          params: { path: { slug, deployment_id: deploymentId } },
+        }),
+      ),
     tables: (slug: string): Promise<{ tables: DataAppTable[] }> =>
       unwrap(
         api.GET('/api/data-apps/{slug}/tables', {

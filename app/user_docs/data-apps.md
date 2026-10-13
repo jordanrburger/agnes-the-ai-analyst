@@ -165,10 +165,12 @@ Every time an app is deployed, {{ brand }} keeps a record: which version
 (commit) went out, who started it, whether it worked, and the last lines of the
 app's log from that moment, so you can see why a deploy failed without the app
 running. A deploy that was refused or failed is recorded too. Only the app's
-owner and admins see this history. If a new version misbehaves, roll back to the
-version of an earlier successful deployment; the app is redeployed on that code
-and the rollback is recorded as a deployment of its own. A version can only be
-rolled back to while its commit still exists in the app's repository. The
+owner and admins see this history. A succeeded deployment starts as a draft
+version; approve it to make it eligible for rollback. If a new version
+misbehaves, roll back to an earlier approved version; the app is redeployed on
+that code and the rollback is recorded as a deployment of its own. A version
+can only be rolled back to while its commit still exists in the app's
+repository. The
 history keeps the most recent deployments of each app (50 by default; an admin
 can change it) and goes away when the app is deleted. It is available when your
 {{ brand }} runs on the Postgres backend.

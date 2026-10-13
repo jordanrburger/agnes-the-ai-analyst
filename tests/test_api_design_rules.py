@@ -102,6 +102,7 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # state-machine (approve also replays the payload into the real resource).
         "/api/admin/authoring-suggestions/{sid}/approve",
         "/api/admin/authoring-suggestions/{sid}/reject",
+        "/api/data-apps/{slug}/deployments/{deployment_id}/approve",
         # NOTE: share-request lifecycle (C6) deliberately does NOT join the
         # three entries above. It was allowlisted here for one round, then
         # reworked instead to PATCH /api/admin/share-requests/{id} with

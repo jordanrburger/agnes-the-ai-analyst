@@ -329,7 +329,6 @@ function SettingsSection({
 }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
 
   return form.body(
     {
@@ -385,7 +384,6 @@ function SettingsSection({
 function SecretsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const [name, setName] = useState('')
   const [value, setValue] = useState('')
 
@@ -482,7 +480,6 @@ function SecretsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
 function DeploymentsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
 
   const list = useQuery({
     queryKey: DEPLOYMENTS_QUERY_KEY(app.slug),
@@ -501,8 +498,18 @@ function DeploymentsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
     onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
   })
 
+  const approve = useMutation({
+    mutationFn: (deploymentId: string) => client.approveDeployment(app.slug, deploymentId),
+    onSuccess: () => {
+      toast('Approved for production', 'success')
+      return queryClient.invalidateQueries({ queryKey: DEPLOYMENTS_QUERY_KEY(app.slug) })
+    },
+    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
+  })
+
   const columns: Column<DataAppDeployment>[] = [
     { id: 'state', header: 'State', cell: (d) => d.state },
+    { id: 'approval', header: 'Approval', cell: (d) => d.approval_state },
     { id: 'commit', header: 'Commit', cell: (d) => <code>{(d.sha || '—').slice(0, 12)}</code> },
     { id: 'trigger', header: 'Trigger', cell: (d) => d.trigger },
     { id: 'started', header: 'Started', cell: (d) => d.started_at ?? '—' },
@@ -510,18 +517,35 @@ function DeploymentsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
     {
       id: 'actions',
       header: '',
-      cell: (d) =>
-        !app.is_draft && (d.state === 'succeeded' || d.state === 'superseded') ? (
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            disabled={rollback.isPending}
-            onClick={() => rollback.mutate(d.id)}
-          >
-            Roll back
-          </Button>
-        ) : null,
+      cell: (d) => {
+        const deployed = d.state === 'succeeded' || d.state === 'superseded'
+        return (
+          <div className="tw:flex tw:gap-2">
+            {deployed && d.approval_state !== 'final' && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                disabled={approve.isPending}
+                onClick={() => approve.mutate(d.id)}
+              >
+                Approve
+              </Button>
+            )}
+            {!app.is_draft && deployed && d.approval_state === 'final' && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                disabled={rollback.isPending}
+                onClick={() => rollback.mutate(d.id)}
+              >
+                Roll back
+              </Button>
+            )}
+          </div>
+        )
+      },
     },
   ]
 
@@ -531,7 +555,7 @@ function DeploymentsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
         Newest first.{' '}
         {app.is_draft
           ? 'A draft records no commit, so there is nothing to roll back to.'
-          : 'Roll back to redeploy the commit of an earlier production deployment.'}
+          : 'A succeeded deploy starts as a draft version — approve it to make it a rollback target.'}
       </p>
       <IndexBody
         columns={columns}
@@ -601,7 +625,6 @@ function bytesLabel(n: number): string {
 export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const toast = useAppToast()
   const [picked, setPicked] = useState<File | null>(null)
 
   const list = useQuery({
@@ -695,7 +718,6 @@ export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail 
 
 function DeleteSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
-  const toast = useAppToast()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState('')

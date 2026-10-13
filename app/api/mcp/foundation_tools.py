@@ -1124,6 +1124,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "data_app_deployments_list",
     "data_app_deployment_get",
     "data_app_deployment_rollback",
+    "data_app_deployment_approve",
     # Wave 3C in-chat preview loop (Task 4/5) — chat-surface-ONLY render
     # directives for the split-pane preview iframe (spec §7/§9): no REST/CLI
     # analogue exists or is planned (the fixed render-directive JSON these
@@ -1275,6 +1276,7 @@ DATA_APP_TOOL_NAMES: tuple[str, ...] = (
     "data_app_deployments_list",
     "data_app_deployment_get",
     "data_app_deployment_rollback",
+    "data_app_deployment_approve",
     "agnes_data_app_preview",
     "agnes_data_app_refresh",
     "agnes_data_app_close",
@@ -8997,6 +8999,34 @@ def register_foundation_tools(
                 f"{base_url}/api/data-apps/{_path_segment(slug)}/deployments/{_path_segment(deployment_id)}/rollback",
                 headers=headers_fn(),
                 timeout=660,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=True)
+    async def data_app_deployment_approve(slug: str, deployment_id: str) -> dict:
+        """Approve a hosted app's succeeded deployment for production - owner/Admin only.
+
+        A deployment starts in ``approval_state: "draft"``; approving it sets
+        it to ``"final"``, which is what makes it an eligible target for
+        ``data_app_deployment_rollback`` (a draft one is refused with
+        ``rollback_target_not_approved``). Refused when the deployment never
+        succeeded (``approve_target_not_succeeded``) or is already approved
+        (``approve_target_already_final``).
+
+        Args:
+            slug:          The app's slug.
+            deployment_id: The deployment id from ``data_app_deployments_list``.
+
+        Returns the deployment record with its updated ``approval_state``.
+        Mirrors ``POST /api/data-apps/{slug}/deployments/{id}/approve`` and
+        ``agnes app deployments approve``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/data-apps/{_path_segment(slug)}/deployments/{_path_segment(deployment_id)}/approve",
+                headers=headers_fn(),
+                timeout=30,
             )
             _raise_for_status_with_detail(r)
             return r.json()

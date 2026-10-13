@@ -352,6 +352,7 @@ STDIO_TOOL_NAMES = frozenset(
         "data_app_deployments_list",
         "data_app_deployment_get",
         "data_app_deployment_rollback",
+        "data_app_deployment_approve",
         "agnes_data_app_preview",
         "agnes_data_app_refresh",
         "agnes_data_app_close",

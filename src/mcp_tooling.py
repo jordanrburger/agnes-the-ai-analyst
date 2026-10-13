@@ -1039,6 +1039,7 @@ TITLE_OVERRIDES: dict[str, str] = {
     "data_app_stop": "Stop Data App",
     "data_app_file_put": "Upload Data App File",
     "data_app_deployment_rollback": "Deploy Earlier Data App Version (Rollback)",
+    "data_app_deployment_approve": "Approve Data App Deployment",
     "graph_neighbors": "Get Node Neighbors",
     "graph_edges": "List Node Edges Of One Type",
     "graph_claims": "Get Node Claims",

@@ -38,6 +38,7 @@ Deployment history (``app/api/data_apps_deployments.py``):
 
   - ``deployments ls <slug>``                  GET    /api/data-apps/{slug}/deployments
   - ``deployments show <slug> <id>``           GET    /api/data-apps/{slug}/deployments/{id}
+  - ``deployments approve <slug> <id>``        POST   /api/data-apps/{slug}/deployments/{id}/approve
   - ``deployments rollback <slug> <id>``       POST   /api/data-apps/{slug}/deployments/{id}/rollback
 
 App-owned files (``app/api/data_apps_files.py``):
@@ -213,6 +214,12 @@ _ERROR_MESSAGES = {
     "rollback_sha_unavailable": "That deployment's commit is no longer in the app's git repo, so it cannot be redeployed.",
     "rollback_target_not_deployed": "That deployment never went live (it failed or is still running) - pick a succeeded one.",
     "rollback_target_not_prod": "Only a production deployment can be rolled back to.",
+    "rollback_target_not_approved": (
+        "That deployment hasn't been approved for production — approve it first "
+        "with `agnes app deployments approve <slug> <id>`."
+    ),
+    "approve_target_not_succeeded": "Only a succeeded (or later superseded) deployment can be approved.",
+    "approve_target_already_final": "That deployment is already approved.",
     "invalid_path": "Invalid file path — relative, letters/digits/._- only, no empty or dot segments, no leading dot.",
     "content_type_not_allowed": "That file type is not allowed for app files.",
     "content_type_mismatch": "The file content or extension does not match its declared content type.",
@@ -982,7 +989,9 @@ def _print_settings_result(body: dict) -> None:
 @data_apps_app.command("set")
 def set_settings(
     slug: str = typer.Argument(..., help="App slug"),
-    idle_timeout: int | None = typer.Option(None, "--idle-timeout", help="Seconds idle before the app sleeps (300-86400)"),
+    idle_timeout: int | None = typer.Option(
+        None, "--idle-timeout", help="Seconds idle before the app sleeps (300-86400)"
+    ),
     sleep_mode: str | None = typer.Option(None, "--sleep-mode", help="'recreate' or 'pause'"),
     size: SizeChoice | None = typer.Option(
         None, "--size", help="Size class: xsmall, small, medium or large (Admin only; needs a redeploy)"
@@ -1095,8 +1104,7 @@ def secrets_set(
     """
     if from_stdin:
         value = sys.stdin.read()
-        if value.endswith("\n"):
-            value = value[:-1]
+        value = value.removesuffix("\n")
     else:
         value = typer.prompt(name, hide_input=True)
     if not value:
@@ -1867,11 +1875,12 @@ def deployments_ls(
         typer.echo("No deployments recorded.")
         typer.echo(f"Try: agnes app deploy {slug}")
         return
-    typer.echo(f"{'ID':34s} {'SHA':10s} {'STATE':11s} {'TRIGGER':14s} {'STARTED':26s} BY")
+    typer.echo(f"{'ID':34s} {'SHA':10s} {'STATE':11s} {'APPROVAL':8s} {'TRIGGER':14s} {'STARTED':26s} BY")
     for d in rows:
         typer.echo(
             f"{d.get('id', ''):34s} {_short_sha(d.get('sha', '')):10s} {d.get('state', ''):11s} "
-            f"{d.get('trigger', ''):14s} {d.get('started_at') or '':26s} {d.get('triggered_by', '')}"
+            f"{d.get('approval_state', 'draft'):8s} {d.get('trigger', ''):14s} "
+            f"{d.get('started_at') or '':26s} {d.get('triggered_by', '')}"
         )
 
 
@@ -1896,7 +1905,10 @@ def deployments_show(
         typer.echo(body.get("log_tail", ""))
         return
     typer.echo(f"Deployment: {body.get('id')}")
-    typer.echo(f"  state: {body.get('state')}  mode: {body.get('mode')}  trigger: {body.get('trigger')}")
+    typer.echo(
+        f"  state: {body.get('state')}  approval: {body.get('approval_state', 'draft')}  "
+        f"mode: {body.get('mode')}  trigger: {body.get('trigger')}"
+    )
     typer.echo(f"  sha: {body.get('sha') or '-'}  ref: {body.get('ref') or '-'}")
     typer.echo(f"  started: {body.get('started_at')}  finished: {body.get('finished_at') or '-'}")
     typer.echo(f"  triggered by: {body.get('triggered_by') or '-'}")
@@ -1907,6 +1919,25 @@ def deployments_show(
     _print_deploy_check(body.get("deploy_check"))
     typer.echo("--- log tail ---")
     typer.echo(body.get("log_tail", ""))
+
+
+@deployments_app.command("approve")
+def deployments_approve(
+    slug: str = typer.Argument(..., help="App slug"),
+    deployment_id: str = typer.Argument(..., metavar="ID", help="Deployment id from `deployments ls`"),
+    json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Approve a succeeded deployment for production, making it a rollback target (owner/Admin only)."""
+    resp = api_post(f"/api/data-apps/{slug}/deployments/{deployment_id}/approve", json={})
+    if resp.status_code == 404 and _raw_detail(resp) != "deployment_not_found":
+        _not_found(slug)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if json:
+        typer.echo(json_lib.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Approved {body.get('id')} (sha {_short_sha(body.get('sha', ''))}) for production.")
 
 
 @deployments_app.command("rollback")
