@@ -49,7 +49,7 @@ def current_states(artifact_ids: list[str]) -> list[tuple[str, str, str]]:
 
     repo = artifacts_repo()
     states: list[tuple[str, str, str]] = []
-    for artifact_id in artifact_ids:
+    for artifact_id in dict.fromkeys(artifact_ids):
         row = repo.get(artifact_id)
         if row is None:
             continue
