@@ -173,8 +173,9 @@ function Person({ row }: { row: AdoptionUserRow }) {
   return row.user_id ? <a href={`/admin/adoption/users/${row.user_id}`}>{label}</a> : label
 }
 
-function userColumns(now: number): Column<AdoptionUserRow>[] {
+function userColumns(now: number, rows: AdoptionUserRow[]): Column<AdoptionUserRow>[] {
   return [
+    { id: 'rank', header: '#', cell: (row) => rows.indexOf(row) + 1 },
     { id: 'person', header: 'User', cell: (row) => <Person row={row} /> },
     { id: 'time', header: 'Time spent', cell: (row) => `${row.active_hours}h` },
     { id: 'sessions', header: 'Sessions', cell: (row) => formatCount(row.sessions) },
@@ -211,7 +212,7 @@ function UsersTable({
           : 'empty'
   return (
     <IndexBody<AdoptionUserRow>
-      columns={userColumns(Date.now())}
+      columns={userColumns(Date.now(), query.data ?? [])}
       rows={query.data}
       rowKey={(row) => row.user_id ?? row.username ?? row.email ?? ''}
       state={state}

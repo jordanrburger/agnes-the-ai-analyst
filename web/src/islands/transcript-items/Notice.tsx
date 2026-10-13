@@ -4,7 +4,8 @@ import { NOTICE_ACTION, type NoticeDetail } from './events'
 type Props = { notice: NoticeDetail; retired: boolean }
 
 export function Notice({ notice, retired }: Props) {
-  const act = () => document.dispatchEvent(new CustomEvent(NOTICE_ACTION, { detail: { id: notice.id } }))
+  const act = () =>
+    document.dispatchEvent(new CustomEvent(NOTICE_ACTION, { detail: { id: notice.id } }))
   return (
     <Alert
       variant={notice.tone === 'error' ? 'error' : notice.tone === 'info' ? 'info' : 'warning'}

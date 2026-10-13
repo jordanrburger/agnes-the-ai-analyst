@@ -25,7 +25,12 @@ export type ArtifactItem = {
   audience?: string
 }
 
-export type ArtifactDetail = { id: string; slot: HTMLElement; artifact: ArtifactItem; undoable: boolean }
+export type ArtifactDetail = {
+  id: string
+  slot: HTMLElement
+  artifact: ArtifactItem
+  undoable: boolean
+}
 
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null
@@ -37,9 +42,17 @@ function text(value: unknown): string | undefined {
 
 export function asNotice(detail: unknown): NoticeDetail | null {
   const d = record(detail)
-  if (!d || typeof d.id !== 'string' || !(d.slot instanceof HTMLElement) || !text(d.text)) return null
+  if (!d || typeof d.id !== 'string' || !(d.slot instanceof HTMLElement) || !text(d.text))
+    return null
   const tone: Tone = d.tone === 'error' ? 'error' : d.tone === 'info' ? 'info' : 'warn'
-  return { id: d.id, slot: d.slot, text: d.text as string, tone, detail: text(d.detail), actionLabel: text(d.actionLabel) }
+  return {
+    id: d.id,
+    slot: d.slot,
+    text: d.text as string,
+    tone,
+    detail: text(d.detail),
+    actionLabel: text(d.actionLabel),
+  }
 }
 
 const READER_URL = /^https:\/\/[^/]+\/p\/[A-Za-z0-9_-]+$/
@@ -49,7 +62,13 @@ export function asArtifact(detail: unknown): ArtifactDetail | null {
   const a = record(d?.artifact)
   if (!d || !a || typeof d.id !== 'string' || !(d.slot instanceof HTMLElement)) return null
   const url = typeof a.url === 'string' ? a.url.replace(/\/+$/, '') : ''
-  if (!READER_URL.test(url) || !text(a.id) || !Number.isInteger(a.version) || (a.version as number) < 1) return null
+  if (
+    !READER_URL.test(url) ||
+    !text(a.id) ||
+    !Number.isInteger(a.version) ||
+    (a.version as number) < 1
+  )
+    return null
   return {
     id: d.id,
     slot: d.slot,
@@ -104,10 +123,15 @@ export function asRun(detail: unknown): RunDetail | null {
   return { id: d.id, slot: d.slot, live: d.live === true }
 }
 
-export function asStepPatch(detail: unknown): ({ runId: string; stepId: string } & Partial<Step>) | null {
+export function asStepPatch(
+  detail: unknown,
+): ({ runId: string; stepId: string } & Partial<Step>) | null {
   const d = record(detail)
   if (!d || typeof d.runId !== 'string' || typeof d.stepId !== 'string') return null
-  const patch: { runId: string; stepId: string } & Partial<Step> = { runId: d.runId, stepId: d.stepId }
+  const patch: { runId: string; stepId: string } & Partial<Step> = {
+    runId: d.runId,
+    stepId: d.stepId,
+  }
   if (typeof d.tool === 'string') patch.tool = d.tool
   if (text(d.present)) patch.present = d.present as string
   if (text(d.past)) patch.past = d.past as string
@@ -116,14 +140,16 @@ export function asStepPatch(detail: unknown): ({ runId: string; stepId: string }
   if (typeof d.startedAt === 'number') patch.startedAt = d.startedAt
   if (typeof d.elapsedMs === 'number') patch.elapsedMs = d.elapsedMs
   if (text(d.approval)) patch.approval = d.approval as string
-  if (typeof d.href === 'string' && d.href.startsWith('/') && !d.href.startsWith('//')) patch.href = d.href
+  if (typeof d.href === 'string' && d.href.startsWith('/') && !d.href.startsWith('//'))
+    patch.href = d.href
   if (text(d.errorText)) patch.errorText = d.errorText as string
   const c = record(d.connect)
   if (c && text(c.label) && typeof c.href === 'string' && c.href.startsWith('/')) {
     patch.connect = { label: c.label as string, href: c.href }
   }
   if (d.resultNode instanceof Node) patch.resultNode = d.resultNode
-  if (Array.isArray(d.inputNodes)) patch.inputNodes = d.inputNodes.filter((n): n is Node => n instanceof Node)
+  if (Array.isArray(d.inputNodes))
+    patch.inputNodes = d.inputNodes.filter((n): n is Node => n instanceof Node)
   return patch
 }
 
