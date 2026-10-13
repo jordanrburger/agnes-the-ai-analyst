@@ -44,19 +44,26 @@ def _as_object(result: Any) -> Any:
     return result
 
 
-def state_changes(artifact_ids: list[str], told: dict[str, str]) -> list[tuple[str, str, str]]:
+def current_states(artifact_ids: list[str]) -> list[tuple[str, str, str]]:
     from src.repositories import artifacts_repo
 
     repo = artifacts_repo()
-    changes: list[tuple[str, str, str]] = []
+    states: list[tuple[str, str, str]] = []
     for artifact_id in artifact_ids:
         row = repo.get(artifact_id)
         if row is None:
             continue
         state = TRASHED if row.get("status") == TRASHED else AVAILABLE
-        if told.get(artifact_id, AVAILABLE) != state:
-            changes.append((artifact_id, _plain_title(row.get("title")), state))
-    return changes
+        states.append((artifact_id, _plain_title(row.get("title")), state))
+    return states
+
+
+def unsaid(states: list[tuple[str, str, str]], told: dict[str, str]) -> list[tuple[str, str, str]]:
+    return [(i, title, state) for i, title, state in states if told.get(i, AVAILABLE) != state]
+
+
+def state_changes(artifact_ids: list[str], told: dict[str, str]) -> list[tuple[str, str, str]]:
+    return unsaid(current_states(artifact_ids), told)
 
 
 def _plain_title(title: Any) -> str:
@@ -79,4 +86,4 @@ def note_for(changes: list[tuple[str, str, str]]) -> str:
     return "[Agnes note, not written by the user. Since your last turn:\n" + "\n".join(lines) + "]\n\n"
 
 
-__all__ = ["AVAILABLE", "TRASHED", "chat_artifact_ids", "note_for", "state_changes"]
+__all__ = ["AVAILABLE", "TRASHED", "chat_artifact_ids", "current_states", "note_for", "state_changes", "unsaid"]
