@@ -407,8 +407,8 @@ def _truncate_pg_user_tables(request) -> Iterator[None]:
     """Auto-applied per-test cleanup for tests that use
     ``pg_engine_with_schema``.
 
-    Yields immediately (no setup cost) and on teardown TRUNCATEs all
-    ``public`` tables except ``alembic_version``, leaving the schema intact
+    Yields immediately (no setup cost) and on teardown TRUNCATEs the
+    ``public`` tables that hold rows (never ``alembic_version``), leaving the schema intact
     so the module-scoped alembic fixture can be reused by the next test.
 
     Tests that do NOT use ``pg_engine_with_schema`` are unaffected — the

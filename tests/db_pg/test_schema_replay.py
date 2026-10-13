@@ -193,17 +193,33 @@ def test_leftover_ddl_is_detected_and_the_schema_rebuilt(at_head, ddl):
     assert _schema_replay.reset_to_head(engine) is True
 
 
-def test_a_reset_forgets_the_enforcement_snapshot_cached_under_the_epoch_it_restores(at_head):
+def test_a_reset_does_not_serve_the_enforcement_snapshot_of_an_earlier_test(at_head, monkeypatch, request):
+    from src import db_pg
+    from src.repositories import table_registry_repo
     from src.source_access import modes
 
     engine, _ = at_head
-    with engine.begin() as conn:
-        conn.execute(sa.text("UPDATE bigquery_enforcement_epoch SET epoch = epoch + 1"))
-    modes._CACHED[0] = object()
+    monkeypatch.setenv("AGNES_DB_URL", str(engine.url))
+    db_pg.dispose()
+    request.addfinalizer(db_pg.dispose)
+    request.addfinalizer(modes.reset_enforcement_cache)
+    modes.reset_enforcement_cache()
+
+    def register(table_id):
+        table_registry_repo().register(
+            id=table_id, name=table_id, source_type="bigquery", bucket="b", source_table=table_id, query_mode="remote"
+        )
+
+    def snapshot_ids():
+        return {str(row["id"]) for row in modes.current_snapshot().rows}
+
+    register("first")
+    assert snapshot_ids() == {"first"}
 
     assert _schema_replay.reset_to_head(engine) is True
+    register("second")
 
-    assert modes._CACHED[0] is None
+    assert snapshot_ids() == {"second"}
 
 
 def test_a_reset_schema_is_the_migrated_one(at_head):
