@@ -1,2 +1,0 @@
-### Fixed
-- **A chat answer that finished while the page missed its end no longer stays on "working".** The page already reconnects when its connection stops answering. If the connection kept answering but the page never received the end of the answer, it waited indefinitely. The chat socket's `pong` now says whether a turn is in flight. When two checks in a row say nothing is running while the page still shows the answer as in progress, the page reconnects by itself and shows the finished answer.

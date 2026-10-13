@@ -1,2 +1,0 @@
-### Fixed
-- Saving `/admin/server-config` asks for a restart only when a setting that is read at startup actually changed. The verdict used to cover a whole section, so turning off corporate-memory transcript extraction, or raising the per-user chat concurrency cap, was reported as needing an api and worker restart although both apply immediately. A save that changes nothing no longer asks for a restart, and `corporate_memory.confidence` and the startup-only `chat` limits still do.
