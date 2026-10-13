@@ -11,9 +11,9 @@ accepted findings are folded in, rejected ones are listed at the end with the re
 freshness columns that slice 3's predicate reads (`delta_status`, `delta_synced_at`, `fetched_at`) are renewed only
 when the data really is current. Reads are not touched: `collection` mode stays exactly today's rule.
 
-**Alembic revision:** `0285_sharepoint_freshness`, `down_revision = "0280_sharepoint_permission_store"` (assigned by
+**Alembic revision:** `0288_sharepoint_freshness`, `down_revision = "0287_sharepoint_walk_staging"` (assigned by
 sp-acl-impl-lead). Slice 3 takes `0281` on the same parent; whichever merges second re-points its `down_revision` in a
-new commit. Marker `migrations/shipped/0285_sharepoint_freshness` (empty file), `migrations/HEAD` updated.
+new commit. Marker `migrations/shipped/0288_sharepoint_freshness` (empty file), `migrations/HEAD` updated.
 
 ## The gate: nothing new runs before an admin's first walk
 
@@ -74,7 +74,7 @@ recreates them without the header and the #3449 cursor and crawler delta links r
    predicate/dependencies, models, migrations, tests; `crawler.py`, `admin_sharepoint.py`, `graph_pg.py`,
    `facts_extraction.py` may not grow (net lines).
 
-## Data model (migration 0285, models in `src/models/sharepoint_access.py`)
+## Data model (migration 0288, models in `src/models/sharepoint_access.py`)
 
 | Change | Why |
 |---|---|
@@ -124,7 +124,7 @@ Order: 1 → 2, 3, 4 in parallel → 5, 6 → 7 → 8 → 9 → 10.
 
 ### Task 1. Schema, models, repository
 
-- `migrations/versions/0285_sharepoint_freshness.py` (the table above, `downgrade` drops in reverse), marker, HEAD.
+- `migrations/versions/0288_sharepoint_freshness.py` (the table above, `downgrade` drops in reverse), marker, HEAD.
 - Models: new columns and `SpDriveFolder`.
 - `SharePointDriveSyncPgRepository` (new): `managed_drives(cid)`, `any_managed_drive()`, `drive_sync(cid, did)`;
   `request_delta(cid, did) -> int | None` (`requested_gen += 1` on a managed drive only); `acquire_stream(cid, did,
@@ -338,7 +338,7 @@ mode the matrix must equal slice 2's output (no read change). Scenarios:
 
 | Effect | Verdict |
 |---|---|
-| Migration 0285 | no change (nullable columns / defaults on new tables, one new empty table; no existing app table touched) |
+| Migration 0288 | no change (nullable columns / defaults on new tables, one new empty table; no existing app table touched) |
 | Webhook, crawler fast path, #3449 cursor | no change for an unmanaged drive (every drive until an admin's first walk); **change** after the first walk: that drive's notifications take the generation path, `corpus-extraction` is no longer enqueued by its webhook |
 | Subscriptions | no change before the first walk; **change** after it: delete + recreate once with `includesecuritywebhooks` (a few seconds without a subscription per drive) |
 | New jobs | no change before the first walk (no scheduler row, nothing enqueued); **change** after it: `sp-delta`, `sp-content-delta`, `sp-acl-refresh`, `sp-reconcile`, `sp-freshness-dispatch` every 5 min, 288 delta reads per drive per day; content Graph calls of `sp-content-delta` are rate-limited (70 % of the tenant budget) |

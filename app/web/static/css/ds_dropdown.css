@@ -137,3 +137,40 @@
     font-weight: 600;
     color: var(--ds-primary);
 }
+
+.ds-dropdown-search {
+    position: sticky;
+    top: -6px;
+    margin: -6px -6px 6px;
+    padding: 6px;
+    background: var(--ds-surface);
+    border-bottom: 1px solid var(--ds-border);
+    list-style: none;
+}
+.ds-dropdown-search-input {
+    box-sizing: border-box;
+    width: 100%;
+    height: 32px;
+    padding: 0 10px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--ds-text-primary);
+    background: var(--ds-surface);
+    border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius-btn);
+}
+.ds-dropdown-search-input:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: -1px;
+    border-color: var(--ds-primary);
+}
+.ds-dropdown-search-empty {
+    padding: 8px 10px;
+    font-size: 13px;
+    color: var(--ds-text-muted);
+    list-style: none;
+}
+.ds-dropdown-search-empty[hidden],
+.ds-dropdown-menu-item[hidden] {
+    display: none;
+}

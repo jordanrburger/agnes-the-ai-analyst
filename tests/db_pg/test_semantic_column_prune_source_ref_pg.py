@@ -20,6 +20,8 @@ import pytest
 
 from src.semantic.projection import project_document
 
+pytestmark = pytest.mark.pg_only
+
 
 def _skip_unless_pg(state_backend) -> None:
     if state_backend != "pg":

@@ -14,6 +14,7 @@ import {
   type Column,
   type DetailSection,
   type KpiTile,
+  TimeRange,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
 import { formatDateTime, formatRelative, plural } from '../admin-users/format'
@@ -81,28 +82,6 @@ function tokenTotal(totals: SelfTokens['totals']): number {
 function formatCost(totals: SelfTokens['totals']): string {
   if (totals.cost_complete !== false) return formatUsd(totals.cost_usd ?? null)
   return totals.cost_usd ? `${formatUsd(totals.cost_usd)} + unknown` : 'unknown (no price table)'
-}
-
-function DaysSelect({
-  days,
-  choices,
-  onChange,
-}: {
-  days: number
-  choices: number[]
-  onChange: (days: number) => void
-}) {
-  return (
-    <div className="tw:w-40">
-      <Select
-        aria-label="Time range"
-        sizing="medium"
-        items={choices.map((choice) => ({ value: String(choice), label: `Last ${choice} days` }))}
-        value={String(days)}
-        onValueChange={(value) => onChange(Number(value))}
-      />
-    </div>
-  )
 }
 
 function RhythmSelect({
@@ -304,10 +283,14 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
         ? `Updating to the last ${ctx.days} days — still showing ${strip.range_label} · UTC`
         : `Your own picture for the selected period. An active day is a day with at least one session. ${strip.range_label} · UTC`,
       actions: (
-        <DaysSelect
-          days={ctx.days}
-          choices={summary.period_days_choices}
-          onChange={ctx.onDaysChange}
+        <TimeRange
+          value={String(ctx.days)}
+          options={summary.period_days_choices.map((choice) => ({
+            value: String(choice),
+            label: `${choice}d`,
+            title: `Last ${choice} days`,
+          }))}
+          onChange={(value) => ctx.onDaysChange(Number(value))}
         />
       ),
       body: <KpiTiles label="Your activity" tiles={overviewTiles(summary, ctx.api)} columns={3} />,

@@ -130,7 +130,7 @@ async def create_service_account(
 
 
 @router.get("", response_model=list[ServiceAccountResponse])
-async def list_service_accounts(
+def list_service_accounts(
     admin: dict = Depends(require_admin),
 ):
     """Every service account with a per-account PAT summary (count,

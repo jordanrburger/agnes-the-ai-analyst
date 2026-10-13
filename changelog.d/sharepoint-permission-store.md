@@ -22,12 +22,12 @@
   example from Okta to Entra) still replaces the link at the next sign-in.
 
 ### Internal
-- Alembic revision `0280_sharepoint_permission_store` (Postgres only) adds eleven empty tables: `sp_drives`,
+- Alembic revision `0286_sharepoint_permission_store` (Postgres only) adds eleven empty tables: `sp_drives`,
   `sp_acl_sets`, `sp_acl_set_principals`, `sp_acl_entry_exclusions`, `sp_file_bindings`, `sp_site_policies`,
   `sp_site_policy_principals`, `sp_membership_snapshots`, `sp_membership_snapshot_members`,
   `sp_site_group_snapshots`, `sp_site_group_snapshot_members`. New job kinds `sp-acl-walk` and
   `sp-membership-refresh`, both on the light lane and time-sliced: a walk works in 50 s slices, keeps its delta page
-  link, staged items and permission reads in Postgres (Alembic revision `0281_sharepoint_walk_staging`:
+  link, staged items and permission reads in Postgres (Alembic revision `0287_sharepoint_walk_staging`:
   `sp_drives.walk_checkpoint`, `sp_walk_items`, `sp_walk_reads`) and resumes from that checkpoint after a restart;
   the refresh only enqueues `sp-membership-part` jobs, one per site and one for due users, each stopping after 45 s
   and continuing in a new job. None of them runs until an admin starts a walk. `sharepoint-origin-classify` moves

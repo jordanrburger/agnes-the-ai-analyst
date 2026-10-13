@@ -112,7 +112,11 @@ function ItemsRoute() {
   const view = search.view ?? 'active'
   const update = useCallback(
     (patch: ListSearch) =>
-      void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
+      void navigate({
+        resetScroll: false,
+        search: (prev) => ({ ...prev, ...patch }),
+        replace: true,
+      }),
     [navigate],
   )
   const { term, setTerm, selection, setSelection } = useListState(search, update)
@@ -133,6 +137,7 @@ function ItemsRoute() {
     if (!requestedDomain || !domains.data) return
     const name = domains.data.find((d) => d.id === requestedDomain)?.name
     void navigate({
+      resetScroll: false,
       search: (prev) => ({
         ...prev,
         domain: undefined,
@@ -172,6 +177,7 @@ function ItemsRoute() {
           activeId={view}
           onSelect={(id) =>
             void navigate({
+              resetScroll: false,
               search: (prev) => ({
                 ...prev,
                 view: id === 'retired' ? ('retired' as const) : undefined,

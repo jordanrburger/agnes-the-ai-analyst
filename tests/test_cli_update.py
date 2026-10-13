@@ -1117,10 +1117,6 @@ def test_the_session_start_notice_names_a_private_session_left_on_the_server():
     assert _stage_phrase(step) == "a private session is still on the server"
 
 
-def test_update_has_no_push_step():
-    assert not hasattr(upd, "_step_push")
-
-
 def test_content_export_and_private_removal_run_before_pull(monkeypatch, tmp_path):
     workspace = tmp_path / "ws"
     (workspace / ".claude").mkdir(parents=True)

@@ -58,6 +58,7 @@ function ImpactRoute() {
           activeId={String(days)}
           onSelect={(id) =>
             void navigate({
+              resetScroll: false,
               search: (prev) => ({
                 ...prev,
                 days: Number(id) === DEFAULT_DAYS ? undefined : Number(id),
@@ -94,6 +95,7 @@ function ImpactRoute() {
             value: term,
             onChange: (next) =>
               void navigate({
+                resetScroll: false,
                 search: (prev) => ({ ...prev, q: next === '' ? undefined : next }),
                 replace: true,
               }),

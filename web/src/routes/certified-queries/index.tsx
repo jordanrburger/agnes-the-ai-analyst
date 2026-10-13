@@ -50,6 +50,7 @@ function CertifiedQueriesRoute() {
     if (term === (search.q ?? '')) return
     const timer = window.setTimeout(() => {
       void navigate({
+        resetScroll: false,
         search: (prev) => ({ ...prev, q: term.trim() === '' ? undefined : term.trim() }),
         replace: true,
       })
@@ -96,6 +97,7 @@ function CertifiedQueriesRoute() {
           activeId={search.state ?? 'all'}
           onSelect={(id) => {
             void navigate({
+              resetScroll: false,
               search: (prev) => ({
                 ...prev,
                 state: id === 'all' ? undefined : (id as QuerySearch['state']),
@@ -118,6 +120,7 @@ function CertifiedQueriesRoute() {
         selection: ownerSelection,
         onChange: (next: FacetSelection) => {
           void navigate({
+            resetScroll: false,
             search: (prev) => ({
               ...prev,
               owner: (next.owner ?? []).length > 0 ? 'mine' : undefined,

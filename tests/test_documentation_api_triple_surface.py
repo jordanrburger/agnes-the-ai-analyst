@@ -2095,6 +2095,12 @@ _EXEMPT: dict[str, str] = {
     # It used to be in both places — an inline prose entry here and the
     # constant there — and a dict keeps the LAST value, so this one was dead
     # text that read like the live justification.
+    "/api/me/profile": (
+        "web-page-only read backing the /me/profile SPA migration — every "
+        "field is already CLI-reachable on its own (`agnes whoami` for the "
+        "account, memberships and linked identity, `agnes auth` for the "
+        "session); the page needs them in one round trip"
+    ),
     "/api/me/setup-code": (
         "browser-session mint behind the /home universal setup prompt — a signed-in "
         "person's page asks for a single-use code that the CLI then consumes via "
@@ -2788,6 +2794,11 @@ _EXEMPT: dict[str, str] = {
         "persistence, no analyst CLI/MCP analogue."
     ),
     "/api/admin/reports/marketplace-digest": _REPORTS_REASON,
+    "/api/admin/dashboard/overview": (
+        "Render-path data for the /admin dashboard's setup chain and 'Needs you' "
+        "approval queues: every row is a count over a page an admin can already "
+        "open, and exists to link there. `agnes admin` already reaches each queue."
+    ),
     "/api/admin/dashboard/signals": (
         "Render-path split for the /admin dashboard's 'Needs fixing' zone, not a "
         "capability: every signal it returns is a count over a page an admin can "

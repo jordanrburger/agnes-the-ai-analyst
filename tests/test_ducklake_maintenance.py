@@ -164,6 +164,7 @@ class TestRegistration:
             "sp-acl-refresh",
             "sp-reconcile",
             "sp-freshness-dispatch",
+            "sp-membership-part",
             "wallet-catalog-sync",
             "agent-job-deliveries",
             "agent-job-sweep",

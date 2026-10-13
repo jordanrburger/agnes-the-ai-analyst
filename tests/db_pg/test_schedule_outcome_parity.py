@@ -10,6 +10,8 @@ import uuid
 
 import pytest
 
+pytestmark = pytest.mark.pg_only
+
 
 @pytest.fixture
 def pg_env(seeded_app_both):
