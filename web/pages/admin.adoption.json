@@ -1,10 +1,29 @@
 {
   "path": "/admin/adoption",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Adoption",
+    "chrome": "admin",
+    "admin": true
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": []
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_adoption.html",
+        "app/web/static/css/ds_dropdown.css"
+      ],
+      "react": [
+        "web/src/routes/admin/adoption.tsx",
+        "web/src/features/admin-adoption/"
+      ]
+    },
+    "shared": []
   }
 }

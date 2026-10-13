@@ -27,10 +27,21 @@ from app.chat import (
     agent_profile,
     agent_run_cancel,
     approval_actions,
+    approval_policy,
     approval_preview,
+    artifact_state_notes,
     inbound,
     routing,
     runner,
+)
+from app.chat.action_mode import (
+    ACTION_MODE_CLAUDE_MD,
+    ACTION_MODE_ENV,
+    ActionModeRefused,
+    action_binding,
+    is_action_mode_session,
+    require_enforcing_provider,
+    validate_action_session,
 )
 from app.chat.agent_run_chat import (
     ChatRun,
@@ -207,6 +218,8 @@ _SPAWN_RECLAIM_MAX_ATTEMPTS = 3
 #: finding the bet already spent — and long enough that clicking in and out of
 #: the composer costs one pre-warm, not one per click.
 _PREWARM_COOLDOWN_SECONDS = 30.0
+
+_ARTIFACT_STATE_RECHECK_S = 0.25
 
 # Session routing lease (wave-2F task 1 — see app/chat/routing.py). Claimed
 # for `chat:{chat_id}` when a session becomes live in this process's
@@ -873,6 +886,9 @@ class LiveSession:
     #: made a reconnect skip everything said since (review on #1145).
     #: Cleared on respawn: the request_id belongs to the dead runner.
     pending_approvals: dict = field(default_factory=dict)
+    prompt_free_approvals: set = field(default_factory=set)
+    artifact_states_told: dict = field(default_factory=dict)
+    artifact_ids_seen: list = field(default_factory=list)
     #: Question cards (AskUserQuestion round-trip) raised but not yet
     #: answered, keyed by request_id. Same lifecycle rules as
     #: ``pending_approvals`` — outside the turn buffer, replayed to newly
@@ -2458,7 +2474,9 @@ class ChatManager:
                 in_flight.cancel()
                 await asyncio.wait({in_flight}, timeout=cancel_budget)
         if not await self._within(self.harvest_session_now(chat_id), final_budget):
-            logger.warning("stop teardown: the final harvest of %s (turn %s) did not finish; proceeding", chat_id, turn_id)
+            logger.warning(
+                "stop teardown: the final harvest of %s (turn %s) did not finish; proceeding", chat_id, turn_id
+            )
 
     async def _finish_settled_stop_teardown(self, chat_id: str, live: LiveSession) -> None:
         async with self._get_session_lock(chat_id):
@@ -3041,6 +3059,30 @@ class ChatManager:
                 user_email,
             )
         return created
+
+    async def create_action_session(self, *, user_email: str, agent_id: str, title: str | None = None) -> ChatSession:
+        from src.agent_action_policy import ACTION_MODE_PROFILE
+        from src.repositories import RequiresPostgresBackend, agent_action_policy_repo
+
+        require_enforcing_provider(self._provider)
+        try:
+            policy = await asyncio.to_thread(agent_action_policy_repo().policy_for_agent, agent_id)
+        except RequiresPostgresBackend as exc:
+            raise ActionModeRefused(
+                "action_mode_requires_postgres", "Actions need the Postgres app-state backend."
+            ) from exc
+        if not policy:
+            raise ActionModeRefused("action_policy_missing", "This agent has no action policy.")
+        return await self.create_session(
+            user_email=user_email,
+            surface=Surface.WEB,
+            title=title,
+            profile=ACTION_MODE_PROFILE,
+            agent_id=agent_id,
+            profile_context_json=action_binding(agent_id),
+            memory_off=True,
+            origin="session",
+        )
 
     def _open_session_ids(self, user_email: str) -> tuple[set[str], bool]:
         """``user_email``'s live chat sessions ACROSS gateways — the set the
@@ -3871,6 +3913,31 @@ class ChatManager:
             self._audit_companion_denied(session, refused.reason, stage=stage)
             raise
 
+    def _action_resume_rejected(self, session: ChatSession) -> bool:
+        if not is_action_mode_session(session):
+            return False
+        require_enforcing_provider(self._provider)
+        validate_action_session(session)
+        return self._workdir_mgr.existing_action_session_dir(session.id) is None
+
+    def _prepare_action_session_dir(self, session: ChatSession, *, reuse: bool = False) -> Path:
+        require_enforcing_provider(self._provider)
+        validate_action_session(session)
+        if reuse:
+            existing = self._workdir_mgr.existing_action_session_dir(session.id)
+            if existing is not None:
+                return existing
+        return self._workdir_mgr.prepare_action_session_dir(session.id, self._action_claude_md(session))
+
+    def _action_claude_md(self, session: ChatSession) -> str:
+        from src.voice.instructions import resolve_agent_instructions
+
+        agent_row = self._load_agent_row(session.agent_id)
+        text = resolve_agent_instructions(agent_row).text.strip() if agent_row else ""
+        if not text:
+            return ACTION_MODE_CLAUDE_MD
+        return f"{ACTION_MODE_CLAUDE_MD}\n# Agent instructions\n\n{text}\n"
+
     async def _prepare_companion_respawn(self, session: ChatSession, live: LiveSession, *, stage: str) -> Path | None:
         """Before ANY ``_spawn_runner`` that reuses an existing session
         directory (``_respawn_fresh``, the crash loop, the pin-change
@@ -3880,6 +3947,10 @@ class ChatManager:
         a non-companion session (nothing to do). Raises
         :class:`CompanionRefused` (audited) — the caller decides whether that
         ends recovery or propagates."""
+        if is_action_mode_session(session):
+            session_dir = await asyncio.to_thread(self._prepare_action_session_dir, session)
+            live.session_dir = session_dir
+            return session_dir
         if not is_artifact_bound(session):
             return None
         prof, resolution = await asyncio.to_thread(self._resolve_companion_or_refuse, session, stage=stage)
@@ -4028,6 +4099,9 @@ class ChatManager:
 
             inter = compute_grant_intersection(emails, self._repo._conn)
             session_dir = self._workdir_mgr.prepare_ephemeral_session_dir(chat_id, emails, inter)
+        elif is_action_mode_session(session):
+            emails = []
+            session_dir = self._prepare_action_session_dir(session)
         else:
             emails = []  # participant_emails is empty for single-user sessions
             self._workdir_mgr.ensure_user_workdir(session.user_email)
@@ -4106,11 +4180,9 @@ class ChatManager:
         # _spawn_runner (next line) is what actually uploads it into the
         # remote sandbox, so this must run first or the agent never sees
         # its memories. Never raises — see agent_profile.materialize_memories.
-        if agent_row is not None:
+        if agent_row is not None and not is_action_mode_session(session):
             if companion is None:
-                agent_profile.materialize_memories(
-                    agent_row, session_dir, agent_profile.memory_reader_ids(session)
-                )
+                agent_profile.materialize_memories(agent_row, session_dir, agent_profile.memory_reader_ids(session))
             # A companion materializes NO notebook (B1): not the pinned
             # agent's — it contributes instructions only — and not the
             # reader's default agent's either, which would otherwise ride
@@ -4184,9 +4256,7 @@ class ChatManager:
             # inbound_task's docstring for why this is NOT part of `tasks`.
             live.inbound_task = asyncio.create_task(self._inbound_consumer_loop(live))
             if agent_row is not None:
-                agent_profile.record_snapshot(
-                    chat_id, agent_row, None if session.is_co_session else session.user_email
-                )
+                agent_profile.record_snapshot(chat_id, agent_row, None if session.is_co_session else session.user_email)
             return live
         except Exception:
             self._live.pop(chat_id, None)
@@ -4725,7 +4795,11 @@ class ChatManager:
             # runner back — reconnect or fresh spawn alike (B6). The live
             # stays PAUSED on refusal; nothing is destroyed or minted.
             await self._assert_companion_ok(session, stage="resume")
-            if session is None or not self._is_current_protocol(session):
+            if (
+                session is None
+                or not self._is_current_protocol(session)
+                or self._action_resume_rejected(session)
+            ):
                 # Destroy the old (paused, billable) sandbox BEFORE respawning —
                 # _respawn_fresh overwrites sandbox_id via set_sandbox_ref, so
                 # without this the paused microVM is orphaned and leaks until its
@@ -4830,6 +4904,10 @@ class ChatManager:
         cancelled_run = await self._refuse_cancelled_respawn(session.id, sandbox_id=session.sandbox_id)
         if cancelled_run is not None:
             raise AgentRunCancelled(session.id, cancelled_run)
+        if self._action_resume_rejected(session):
+            await self._destroy_old_sandbox(session)
+            self._repo.clear_sandbox_ref(session.id)
+            return await self._spawn_live(session)
         if not self._is_current_protocol(session):
             # Force a fresh spawn rather than resume a possibly-legacy runner.
             # Destroy the old (paused, billable) sandbox BEFORE clearing its
@@ -4865,6 +4943,9 @@ class ChatManager:
 
             inter = compute_grant_intersection(emails, self._repo._conn)
             session_dir = self._workdir_mgr.prepare_ephemeral_session_dir(session.id, emails, inter)
+        elif is_action_mode_session(session):
+            emails = []
+            session_dir = self._prepare_action_session_dir(session, reuse=True)
         else:
             emails = []
             self._workdir_mgr.ensure_user_workdir(session.user_email)
@@ -5101,6 +5182,9 @@ class ChatManager:
 
             inter = compute_grant_intersection(emails, self._repo._conn)
             session_dir = self._workdir_mgr.prepare_ephemeral_session_dir(chat_id, emails, inter)
+        elif is_action_mode_session(session):
+            emails = []
+            session_dir = self._prepare_action_session_dir(session)
         else:
             emails = []
             self._workdir_mgr.ensure_user_workdir(session.user_email)
@@ -5590,6 +5674,12 @@ class ChatManager:
                 env["AGNES_GIT_BROKER"] = "1"
         if not foundation_mcp_enabled():
             env["AGNES_FOUNDATION_MCP"] = "0"
+        if is_action_mode_session(session):
+            require_enforcing_provider(self._provider)
+            validate_action_session(session)
+            env[ACTION_MODE_ENV] = "1"
+            env["AGNES_FOUNDATION_MCP"] = "0"
+            env.pop("AGNES_GIT_BROKER", None)
         argv = ["python3", "/work/runner.py", "--session-id", session.id]
         handle = await self._spawn_with_capacity_reclaim(
             workdir=session_dir, env=env, argv=argv, sandbox_template=sandbox_template
@@ -5777,6 +5867,13 @@ class ChatManager:
             return
         main = ticket_repo().mint(live.chat_id, "main")
         mcp = ticket_repo().mint(live.chat_id, "mcp")
+        if is_action_mode_session(live):
+            payload = json.dumps({"type": "ticket_push", "main": main, "mcp": mcp}) + "\n"
+            async with live._stdin_lock:
+                live.handle.stdin.write(payload.encode("utf-8"))
+                await live.handle.stdin.drain()
+            self._known_protocol_sessions.add(live.chat_id)
+            return
         # Minted unconditionally even when data_apps.enabled=false — harmless:
         # the broker's /api/broker/data-apps route confines replay to
         # /api/data-apps/*, and every handler under that prefix 404s via its
@@ -5908,6 +6005,12 @@ class ChatManager:
                 # before the fan-out, so the pending registry a reconnect
                 # replays carries it too.
                 frame["allow_session"] = False
+            if frame.get("type") == "approval_request" and await self._allow_without_prompt(live, frame):
+                continue
+            if frame.get("type") == "approval_resolved" and frame.get("request_id") in live.prompt_free_approvals:
+                live.prompt_free_approvals.discard(frame.get("request_id"))
+                if frame.get("decision") in ("allow", "allow_session"):
+                    continue
             if frame.get("type") == "approval_request":
                 # A readable card for an artifact write (#2983): the ONE seam
                 # both providers pass through, so the native runner and the
@@ -7417,6 +7520,7 @@ class ChatManager:
         await self._enforce_companion_turn(live, sender_email)
         await self._refresh_native_exec_profile(live)
         await self._refuse_cancelled_delivery(live, turn_id)
+        artifact_states = await self._artifact_states(live)
         queued_turn_id: str | None = None
         new_turn_id: str | None = None
         opened_own_turn = False
@@ -7424,6 +7528,8 @@ class ChatManager:
         try:
             async with live._stdin_lock:
                 await self._refuse_foreign_turn_at_delivery(live.chat_id, turn_id)
+                artifact_states = await self._fresh_artifact_states(live, artifact_states)
+                text, states_to_tell = self._with_artifact_state_note(live, text, artifact_states)
                 # Turn bookkeeping runs INSIDE the lock, immediately before
                 # the write it describes. `LiveSession` holds exactly one
                 # turn — one id, one span, one `agent_runs` row — so
@@ -7488,6 +7594,7 @@ class ChatManager:
                 write_started = True
                 stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+                live.artifact_states_told.update(states_to_tell)
                 await self._durable.mark_delivered(live, queued_turn_id)
                 dispatched_run = live.run_for_turn.get(queued_turn_id)
                 if dispatched_run is not None:
@@ -7739,6 +7846,7 @@ class ChatManager:
         live.run_bindings.clear()
         retired = list(live.pending_approvals)
         live.pending_approvals.clear()
+        live.prompt_free_approvals.clear()
         for request_id in retired:
             await self._broadcast(
                 live,
@@ -7897,6 +8005,83 @@ class ChatManager:
             },
         )
         await self._deliver_local_approval(live, request_id, "allow")
+        return True
+
+    async def _artifact_states(self, live: LiveSession) -> list[tuple[str, str, str]]:
+        engine = getattr(self._provider, "provides_own_credentials", False) is True
+        try:
+            recent = await asyncio.to_thread(
+                lambda: artifact_state_notes.chat_artifact_ids(
+                    self._repo.list_recent_messages(live.chat_id), engine=engine
+                )
+            )
+            live.artifact_ids_seen.extend(i for i in dict.fromkeys(recent) if i not in live.artifact_ids_seen)
+            return await asyncio.to_thread(artifact_state_notes.current_states, list(live.artifact_ids_seen))
+        except Exception:
+            logger.warning("artifact state note failed for session %s", live.chat_id, exc_info=True)
+            return []
+
+    async def _fresh_artifact_states(
+        self, live: LiveSession, snapshot: list[tuple[str, str, str]]
+    ) -> list[tuple[str, str, str]]:
+        if not snapshot:
+            return snapshot
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(artifact_state_notes.current_states, [i for i, _t, _s in snapshot]),
+                _ARTIFACT_STATE_RECHECK_S,
+            )
+        except Exception:
+            return snapshot
+
+    @staticmethod
+    def _with_artifact_state_note(
+        live: LiveSession, text: str, states: list[tuple[str, str, str]]
+    ) -> tuple[str, dict[str, str]]:
+        changes = artifact_state_notes.unsaid(states, live.artifact_states_told)
+        if not changes:
+            return text, {}
+        return artifact_state_notes.note_for(changes) + text, {
+            artifact_id: state for artifact_id, _title, state in changes
+        }
+
+    async def _allow_without_prompt(self, live: LiveSession, frame: dict) -> bool:
+        request_id = str(frame.get("request_id") or "")
+        if not request_id or live.handle is None or frame.get("plan"):
+            return False
+        if live.surface == Surface.API.value or is_artifact_profile(live.profile):
+            return False
+        engine = getattr(self._provider, "provides_own_credentials", False) is True
+        tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
+        if tool not in approval_policy.PROMPT_FREE_TOOLS:
+            return False
+        arguments = approval_preview.arguments_of(frame)
+        try:
+            if await asyncio.to_thread(approval_preview.artifact_write_kind, frame.get("tool"), engine=engine) is None:
+                return False
+            principal = await asyncio.to_thread(
+                lambda: approval_preview.lookup_principal(self._repo.get_session(live.chat_id), live.user_email)
+            )
+            allowed = await asyncio.to_thread(approval_policy.skips_prompt, tool, arguments, principal)
+        except Exception:
+            logger.warning("approval policy check failed for session %s", live.chat_id, exc_info=True)
+            return False
+        if not allowed:
+            return False
+        live.prompt_free_approvals.add(request_id)
+        if not await self._deliver_local_approval(live, request_id, "allow"):
+            live.prompt_free_approvals.discard(request_id)
+            return False
+        write_audit(
+            user_email=live.user_email,
+            action="chat.approval_auto_allowed",
+            details={
+                "session_id": live.chat_id,
+                "request_id": request_id,
+                "tool": tool,
+                "grant_key": "private_artifact",
+            },
+        )
         return True
 
     async def _deliver_local_approval(self, live: LiveSession, request_id: str, decision: str) -> bool:

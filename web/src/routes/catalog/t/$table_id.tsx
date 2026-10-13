@@ -39,7 +39,7 @@ function CatalogTableDetailRoute() {
 
   useEffect(() => {
     if (query.data) {
-      document.title = `${query.data.name} — Table — ${bootstrap.instance.name}`
+      document.title = `${query.data.display_name || query.data.name} — Table — ${bootstrap.instance.name}`
     }
   }, [query.data, bootstrap.instance.name])
 
@@ -50,7 +50,7 @@ function CatalogTableDetailRoute() {
         eyebrow: 'Table',
         kind: 'table',
         facts: headerFacts(table),
-        title: table.name,
+        title: table.display_name || table.name,
         subtitle: table.description || undefined,
         back:
           bootstrap.chat_return ??

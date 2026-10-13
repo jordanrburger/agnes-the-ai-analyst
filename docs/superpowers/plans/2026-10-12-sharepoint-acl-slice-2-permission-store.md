@@ -15,7 +15,7 @@ today, and `document` mode keeps slice 1's blanket hide until slice 3.
 `read`, Graph `User.Read.All`. Nothing in this slice needs more; a call that answers `401`/`403` is shown on the
 consent check, never retried as an error loop.
 
-**Alembic revision:** `0280_sharepoint_permission_store`, `down_revision = "0274_sharepoint_read_foundation"`
+**Alembic revision:** `0280_sharepoint_permission_store`, `down_revision = "0278_sharepoint_read_foundation"`
 (assigned by sp-acl-impl-lead). Before un-drafting: `git ls-tree origin/main migrations/versions/` and open PRs;
 renumber if `0280` is taken. Append the id to `migrations/shipped_revision_ids.txt`.
 

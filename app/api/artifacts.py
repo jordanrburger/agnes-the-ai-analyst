@@ -196,6 +196,13 @@ class ArtifactCreate(BaseModel):
         ),
     )
     queries: list[dict] | None = None
+    actions: list[dict] | None = Field(
+        default=None,
+        description=(
+            "Report actions for this first version: a list of {id, label, agent_id, task, inputs} "
+            "(needs the report_actions switch)."
+        ),
+    )
     starter: Literal["report"] | None = Field(
         default=None,
         description=(
@@ -257,6 +264,14 @@ class VersionSubmit(BaseModel):
             "Live-data bundle for this version. Omitted or null keeps the base "
             "version's bundle (carried forward unchanged); [] removes it; a list "
             "replaces it."
+        ),
+    )
+    actions: list[dict] | None = Field(
+        default=None,
+        description=(
+            "Report actions for this version: a list of {id, label, agent_id, task, inputs}, where task holds "
+            "{alias} placeholders and inputs maps each alias to a query name of this version (needs the "
+            "report_actions switch). Omitted or null keeps the base version's actions; [] removes them."
         ),
     )
     # Wave 3: the version's summary and keywords (``src/artifacts/summaries.py``
@@ -763,6 +778,7 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
             content_system_ref=content_system,
             writing_style_ref=body.writing_style,
             queries=body.queries,
+            actions=body.actions,
             summary=body.summary,
             keywords=body.keywords,
             cover=body.cover,
@@ -960,6 +976,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
             content_system_ref=RefChange.from_request(body.model_fields_set, "content_system", body.content_system),
             writing_style_ref=RefChange.from_request(body.model_fields_set, "writing_style", body.writing_style),
             queries=body.queries,
+            actions=body.actions,
             summary=body.summary,
             keywords=body.keywords,
             require_head=body.require_head,

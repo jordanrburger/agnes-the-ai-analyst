@@ -608,6 +608,16 @@ FIELDS: dict[str, _Field] = {
         "healthy before answering, 0 to 120 seconds. Zero means do not "
         "wait.",
     },
+    "certified_queries.check_time": {
+        "label": "Certified query check time",
+        "area": "knowledge",
+        "group": "Certified queries",
+        "tier": "advanced",
+        "help": "Time of day (HH:MM, UTC) when the daily sweep re-runs every certified query an "
+        "artifact uses. Only a daily time is accepted. Moving it later can leave a check "
+        "overdue until the sweep next runs.",
+        "control": "text",
+    },
     "retention.web_journeys_days": {
         "label": "Keep chat timing samples for",
         "area": "privacy",
@@ -2804,6 +2814,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Whoever started a run, the agent's owner and admins can stop it. Turn on only "
         "after every server process runs a release that supports it.",
+    },
+    "features.report_actions_enabled": {
+        "label": "Let reports start an agent action",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "A published report can offer actions that start a chosen agent with the reader's own numbers, "
+        "after the reader confirms them. Turn on only after every server process runs a release that supports it.",
     },
     "agents.agent_run_cancel_lock_timeout_ms": {
         "label": "Wait for a run before retrying a stop",
