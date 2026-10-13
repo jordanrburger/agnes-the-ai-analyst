@@ -527,7 +527,18 @@ of every walked library and listens for permission changes: SharePoint's
 change notification then reports content and permission changes, and
 {{ brand }} applies both within minutes. A change of who may read a document
 (a permission changed, or the document moved under other permissions) is
-applied within 5 minutes, usually within a minute. A change of the content
+usually applied within a minute of the notification. A permission change on a
+folder, a library or the site makes Microsoft forget {{ brand }}'s place in the
+change list (see below); {{ brand }} then re-reads, first, only the
+permissions on the path of the documents it serves, so the change arrives
+within the notification time plus about (path sets × 5 ÷
+`sharepoint.access.rate_limit_ru_per_minute`) minutes plus 10 seconds. The
+connection's permission status shows the path sets of the last full refresh
+and how long they took. A folder that newly stops inheriting is found either
+by that refresh or by the background re-walk, whichever finishes first; when
+the documents you serve sit in more than about 9,000 folders at the default
+rate, the re-walk (about 45 minutes per million items) is the faster one. This
+is the limit of read-only consent to SharePoint. A change of the content
 itself (an edit, a new document, a document moved out of every scoped folder)
 waits until `extraction.webhook_min_interval_s` (default 300 seconds) has
 passed since the previous content read, so it arrives within that interval

@@ -520,11 +520,20 @@ alias that only one deleted file carried disappears while its entity stays throu
 8. **Staleness**: the `sharepoint.access` section read by `settings.py`: `max_age_hours` (24, clamped 1–72),
    `refresh_interval_hours` (2), `reconcile_interval_hours` (3), with the cross-key check (refresh + jitter < max
    age) in one place.
-   **Bounds** (agreed in slice 5's e2e, 2026-10-13): access changes (a permission change, a file moved under other
-   permissions, including into a new root during a `410` gap) are applied on the ACL stream within 5 min, measured
-   at about 35 s. The content stream keeps today's `extraction.webhook_min_interval_s` guard, so a content-only
-   change (an edit, a new file, a move out of every scope) is applied within `webhook_min_interval_s` + about 15 s
-   of the previous content read; access changes stay within 5 min.
+   **Bounds** (agreed in slice 5's e2e, 2026-10-13). Detection is the webhook (measured 29–33 s) or the 5-min
+   backstop. A permission change the ACL delta reports, and a file moved under other permissions (including into a
+   new root during a `410` gap), is applied right after detection (measured about 35 s end to end). A change that
+   costs a `410` (read-only consent, O2: a folder, library or web permission change) is applied by the full refresh,
+   whose first phase reads only the sets on the path of served files (ancestor folders, roots above bound files, the
+   drive root) and commits them before the rest: detection + `path_sets` × 5 RU / `rate_limit_ru_per_minute` + about
+   10 s (mirror-a: 475 reads in 2 min 12 s for the whole refresh). **O2 limit for a newly broken folder**: such a
+   folder is found by whichever of the two `410` paths finishes first, so the bound is detection + min(phase-1 reads
+   × 5 / rate + ~10 s, the walk's listing (~45 min per million items) + its permission reads). The crossover is about
+   9,000 path folders at the default 1,000 RU/min. Production profile (1.16M items, 186k folders): if every file is
+   served, phase 1 would need ~186k reads (~15 h), so the walk path applies (~45 min). The status shows `path_sets` of
+   the last full refresh, so an admin sees which side of the crossover a drive is on. The content stream keeps
+   today's `extraction.webhook_min_interval_s` guard, so a content-only change (an edit, a new file, a move out of
+   every scope) is applied within `webhook_min_interval_s` + about 15 s of the previous content read.
 9. **The crawler's fast path** stops using the shard planner and folder-delta targets; full crawls and shards stay
    for the reconcile and first load. Failed-item replay moves to the reconcile.
 
