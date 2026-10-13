@@ -1,14 +1,16 @@
 ### Added
-- **SharePoint document permissions are now read, not yet used.** *Read permissions now* on a SharePoint
-  connection's card (or `agnes admin sharepoint access walk <connection>`) walks every library its scopes cover,
+- **SharePoint document permissions are now read, not yet used.** `agnes admin sharepoint access walk
+  <connection>` walks every library a SharePoint connection's scopes cover,
   reads who may open each folder and file with its own permissions, and links every held document to the
   permissions that apply to it. Members of Entra groups, owners of Microsoft 365 groups and SharePoint site groups
   are kept as membership snapshots of everyone who signs in through the Microsoft SSO sign-in, renewed in the
   background once a walk has run. A *Document permissions* panel (and `agnes admin sharepoint access status`) shows
   walks, ignored permission entries, documents with redeemed organization links, membership snapshots and readiness
   for the `document` read model; *Check consent* (`agnes admin sharepoint access consent-check`) tests the
-  read-only Microsoft consent the feature needs. Nothing runs until an admin starts a walk, and who can read what
-  does not change in this release.
+  read-only Microsoft consent the feature needs. The panel and its buttons (*Read permissions now*, *Check
+  consent*) appear on a connection's card only once a walk of it has started or the `document` read model is on,
+  so the first walk is started from the CLI. Nothing runs until an admin starts a walk, and who can read what
+  does not change in this release. A person's login in an ignored-entry log line is masked.
 - New `sharepoint.access` settings: `rate_limit_ru_per_minute`, `refresh_interval_hours`, `max_age_hours`.
 - `agnes admin relink-identity <email>` (`POST /api/users/{user_id}/identity-relink`) removes a person's linked SSO
   identity and SharePoint membership snapshot, so their next sign-in links the identity it asserts.

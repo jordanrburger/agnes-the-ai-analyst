@@ -9,7 +9,7 @@ from urllib.parse import quote
 from connectors.sharepoint.access.bind_plan import plan_bindings
 from connectors.sharepoint.access.enumerate import enumerate_drive, latest_cursor
 from connectors.sharepoint.access.http import AccessHttp
-from connectors.sharepoint.access.principals import map_permissions
+from connectors.sharepoint.access.principals import map_permissions, mask_login
 from connectors.sharepoint.access.rate_limit import ResourceUnitLimiter, ru_cost
 from connectors.sharepoint.drive_paths import connection_collection_ids, scope_drives_and_sites
 from connectors.sharepoint.graph_batch import BatchStats, batch_get
@@ -96,7 +96,7 @@ def _log_exclusions(connection_id: str, site_id: str, drive_id: str, changed: tu
                     change.root_item_id,
                     ex.permission_id,
                     ex.entry_kind,
-                    ex.principal,
+                    mask_login(ex.principal),
                     ex.reason,
                 )
 

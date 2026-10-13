@@ -1289,25 +1289,26 @@ function _spFactsPanelHtml(row) {
    are on screen, same "loading placeholder → filled by a separate
    request" pattern the Facts tile already used. */
 function _spAccessPanelHtml(row) {
+  const docPerms = Boolean(((SOURCE_PIPELINES[row.id] || {}).file_source || {}).document_permissions);
   const toolbar = `
     <button type="button" class="btn btn-secondary" onclick="openSpWizardForConnection('${row.id}')">Edit sharing&hellip;</button>
     <button type="button" class="btn btn-secondary" onclick="spAclSyncNow('${row.id}')">Sync now</button>
-    <button type="button" class="btn btn-secondary" onclick="toggleSpMapGroupsForm('${row.id}')">Map site groups&hellip;</button>
+    <button type="button" class="btn btn-secondary" onclick="toggleSpMapGroupsForm('${row.id}')">Map site groups&hellip;</button>${docPerms ? `
     <button type="button" class="btn btn-secondary" onclick="spAccessWalk('${row.id}')">Read permissions now</button>
-    <button type="button" class="btn btn-secondary" onclick="spConsentCheck('${row.id}')">Check consent</button>`;
+    <button type="button" class="btn btn-secondary" onclick="spConsentCheck('${row.id}')">Check consent</button>` : ""}`;
   const body = `
   <div class="ds-src__fact" id="ds-sp-acl-${row.id}">
     <span class="ds-src__fact-k" title="Who can see this content in SharePoint itself — informational metadata, independent of Agnes access (the grants below). Only a scope that was already in access mode 'mirrored' derives Agnes access from this. Mirrored mode is retired for new scopes because switching to it removed the scope's documents; SharePoint permissions will be enforced per document by the document access model instead.">SharePoint says</span>
     <span class="ds-src__fact-v" style="color:var(--ds-text-muted)">loading&hellip;</span>
     <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="toggleSpAclSnapshotDrawer('${row.id}')">View</button></span>
   </div>
-  <div class="ds-sp-scopes-drawer" id="ds-sp-acl-drawer-${row.id}" hidden></div>
+  <div class="ds-sp-scopes-drawer" id="ds-sp-acl-drawer-${row.id}" hidden></div>${docPerms ? `
   <div class="ds-src__fact">
     <span class="ds-src__fact-k" title="Per-document permissions read from SharePoint (ACL Sets, file bindings, membership snapshots). Reads do not use them yet.">Document permissions</span>
     <span class="ds-src__fact-v" style="color:var(--ds-text-muted)">Permission walks, ignored entries, membership snapshots and readiness.</span>
     <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="toggleSpDocPermissionsDrawer('${row.id}')">View</button></span>
   </div>
-  <div class="ds-sp-scopes-drawer" id="ds-sp-docperm-drawer-${row.id}" hidden></div>
+  <div class="ds-sp-scopes-drawer" id="ds-sp-docperm-drawer-${row.id}" hidden></div>` : ""}
   <div id="sp-access-body-${row.id}"><div class="ds-empty">Expand the card to load access details.</div></div>
   <div class="sp-popover" id="sp-mapgroups-form-${row.id}" hidden></div>
   <div class="ds-conn-test-result" id="sp-access-result-${row.id}"></div>`;
