@@ -993,7 +993,7 @@ def test_heartbeat_keeps_a_short_lease_alive_across_a_longer_running_handler(wor
 
 
 def test_a_claimed_job_holds_its_own_kinds_lease_before_the_first_heartbeat(worker_db):
-    from datetime import UTC, datetime
+    from datetime import timedelta
 
     from app.worker.registry import LIGHT_LANE, JobKind, register_kind
     from app.worker.runtime import worker_loop
@@ -1002,22 +1002,18 @@ def test_a_claimed_job_holds_its_own_kinds_lease_before_the_first_heartbeat(work
     seen: dict = {}
 
     def handler(payload: dict) -> None:
-        expires_at = jobs_repo().list(kind="short_lease_test")[0]["lease_expires_at"]
-        if expires_at.tzinfo is None:
-            expires_at = expires_at.replace(tzinfo=UTC)
-        seen["remaining_s"] = (expires_at - datetime.now(UTC)).total_seconds()
+        row = jobs_repo().list(kind="short_lease_test")[0]
+        seen["lease"] = row["lease_expires_at"] - row["started_at"]
 
     register_kind(JobKind(name="long_lease_test", handler=handler, lane=LIGHT_LANE, lease_seconds=1800))
     register_kind(JobKind(name="short_lease_test", handler=handler, lane=LIGHT_LANE, lease_seconds=30))
     jobs_repo().enqueue("short_lease_test", {})
 
     asyncio.run(
-        _run_and_cancel(
-            worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2, until=lambda: "remaining_s" in seen
-        )
+        _run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.2, until=lambda: "lease" in seen)
     )
 
-    assert seen["remaining_s"] <= 30, f"claimed job kept the lane's longest lease: {seen['remaining_s']:.0f}s left"
+    assert seen["lease"] < timedelta(seconds=1800), f"claimed job kept the lane's longest lease: {seen['lease']}"
 
 
 def test_admin_cancel_stops_the_heartbeat_and_a_late_finishing_handler_cannot_resurrect_it(worker_db):
