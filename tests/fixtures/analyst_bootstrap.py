@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import socket
 import subprocess
@@ -343,9 +344,9 @@ def _grant_table_access(web_session: httpx.Client, group_id: str, table_id: str)
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
-def fastapi_test_server(tmp_path: Path) -> Iterator[_ServerHandle]:
-    """Boot a real FastAPI server in a uvicorn subprocess against tmp_path DATA_DIR.
+@contextlib.contextmanager
+def start_test_server(base_dir: Path) -> Iterator[_ServerHandle]:
+    """Boot a real FastAPI server in a uvicorn subprocess against base_dir DATA_DIR.
 
     Pre-seeds:
     - Two users: admin@example.com (Admin group) and analyst@example.com
@@ -355,14 +356,14 @@ def fastapi_test_server(tmp_path: Path) -> Iterator[_ServerHandle]:
     - Three tables in `table_registry`, one per query_mode (local,
       materialized, remote).
 
-    The subprocess inherits `DATA_DIR=tmp_path/agnes-data` plus whatever
+    The subprocess inherits `DATA_DIR=base_dir/agnes-data` plus whatever
     `JWT_SECRET_KEY` / `TESTING` is in the environment, so the parent
     process can verify JWTs against the same secret it issued.
 
     Port is allocated via `_find_free_port` so xdist workers don't
     collide. Server is shut down via SIGTERM in the fixture teardown.
     """
-    data_dir = tmp_path / "agnes-data"
+    data_dir = base_dir / "agnes-data"
     data_dir.mkdir(parents=True, exist_ok=True)
     seeded = _seed_db(data_dir)
 
@@ -378,7 +379,7 @@ def fastapi_test_server(tmp_path: Path) -> Iterator[_ServerHandle]:
     # Disable LOCAL_DEV_MODE — the smoke test must exercise real auth.
     env.pop("LOCAL_DEV_MODE", None)
 
-    log_path = tmp_path / "server.log"
+    log_path = base_dir / "server.log"
     log_file = log_path.open("wb")
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app",
@@ -413,6 +414,18 @@ def fastapi_test_server(tmp_path: Path) -> Iterator[_ServerHandle]:
         yield handle
     finally:
         handle.shutdown()
+
+
+@pytest.fixture
+def fastapi_test_server(tmp_path: Path) -> Iterator[_ServerHandle]:
+    """Function-scoped server: a fresh uvicorn + seeded DB per test.
+
+    See :func:`start_test_server` for what is seeded. A module that only
+    READS through the server can start one per module instead (see
+    ``tests/test_reader_smoke_matrix.py``).
+    """
+    with start_test_server(tmp_path) as handle:
+        yield handle
 
 
 @pytest.fixture
@@ -476,12 +489,7 @@ def test_pat_no_grants(fastapi_test_server: _ServerHandle) -> str:
     )
 
 
-@pytest.fixture
-def zero_grants_workspace(
-    tmp_path: Path,
-    fastapi_test_server: _ServerHandle,
-    test_pat_no_grants: str,
-) -> Path:
+def init_zero_grants_workspace(base_dir: Path, server: _ServerHandle, pat: str) -> Path:
     """Run `agnes init` with the no-grants PAT; return the workspace path.
 
     Subprocess invocation (not in-process Typer call) so the test
@@ -490,9 +498,9 @@ def zero_grants_workspace(
     `AGNES_CONFIG_DIR=<tmp>/agnes-config` so this test does not stomp on
     the developer's `~/.config/agnes/`.
     """
-    workspace = tmp_path / "workspace"
+    workspace = base_dir / "workspace"
     workspace.mkdir()
-    config_dir = tmp_path / "agnes-config"
+    config_dir = base_dir / "agnes-config"
     config_dir.mkdir()
 
     # Always invoke via `python -m cli.main` rather than the .venv/bin/agnes
@@ -511,15 +519,15 @@ def zero_grants_workspace(
     # `agnes init` installs a launcher shortcut into the shell rc under
     # $HOME — redirect it into tmp so the subprocess cannot append marker
     # blocks to the developer's real ~/.zshrc (guard in tests/conftest.py).
-    fake_home = tmp_path / "fake-home"
+    fake_home = base_dir / "fake-home"
     fake_home.mkdir(parents=True, exist_ok=True)
     env["HOME"] = str(fake_home)
 
     result = subprocess.run(
         cmd + [
             "init",
-            "--server-url", fastapi_test_server.url,
-            "--token", test_pat_no_grants,
+            "--server-url", server.url,
+            "--token", pat,
             "--workspace", str(workspace),
         ],
         env=env,
@@ -533,3 +541,13 @@ def zero_grants_workspace(
         f"--- stderr ---\n{result.stderr}"
     )
     return workspace
+
+
+@pytest.fixture
+def zero_grants_workspace(
+    tmp_path: Path,
+    fastapi_test_server: _ServerHandle,
+    test_pat_no_grants: str,
+) -> Path:
+    """Run `agnes init` with the no-grants PAT; return the workspace path."""
+    return init_zero_grants_workspace(tmp_path, fastapi_test_server, test_pat_no_grants)
