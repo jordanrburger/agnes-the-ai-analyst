@@ -1648,6 +1648,16 @@ function renderSystemNote(text, tone, { action, detail } = {}) {
       })();
   note.setAttribute("role", "status");
   note.dataset.liveNote = "1";
+  if (detail) {
+    const more = document.createElement("details");
+    more.className = "cloud-chat-system-note-detail";
+    const summary = document.createElement("summary");
+    summary.textContent = "Technical details";
+    const code = document.createElement("code");
+    code.textContent = detail;
+    more.append(summary, code);
+    (note.querySelector(".notice__msg") || note).appendChild(more);
+  }
   if (action) {
     _retireNoteAction();
     const btn = document.createElement("button");

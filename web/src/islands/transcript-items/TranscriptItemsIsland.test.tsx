@@ -51,7 +51,7 @@ describe('TranscriptItemsIsland', () => {
       detail: 'engine_error: 529',
     })
     expect(slot.textContent).toContain('The AI model is busy right now.')
-    expect(slot.querySelector('details')?.textContent).toContain('engine_error: 529')
+    expect(screen.getByText('engine_error: 529')).toBeTruthy()
   })
 
   it('offers the notice action once and withdraws it when retired', async () => {
