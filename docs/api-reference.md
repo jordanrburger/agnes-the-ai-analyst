@@ -2441,10 +2441,10 @@ entries by reason and kind, hidden-membership site groups, files with redeemed
 organization links and their distinct redeemers); site-group snapshot statuses;
 per-site role-definition flags; membership snapshot counts; `not_walked_scopes`
 (scope drives and sites with no walk yet); and `readiness` (origin
-classification pending, every drive walked, `drives_fresh` (every drive fresh and
-no file hidden, so a site library that was never walked keeps it false), SharePoint files with no
+classification pending, every drive walked and fresh, SharePoint files with no
 binding, and `files_not_ready`: SharePoint files hidden in the `document` read
-model because no fresh, verified binding covers them). `POST …/access/walk` enqueues one `sp-acl-walk` job per drive
+model because no fresh, verified binding covers them, which includes the files of a
+site library that has no drive row yet because it was never walked). `POST …/access/walk` enqueues one `sp-acl-walk` job per drive
 the scopes cover (walks run one at a time) and names sites whose drives the app
 cannot see. `POST …/access/membership-refresh` runs one refresh of the site-group
 and user membership snapshots now. `POST …/access/consent-check` runs live,

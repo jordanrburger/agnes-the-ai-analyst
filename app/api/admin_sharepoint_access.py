@@ -175,7 +175,7 @@ def connection_access_status(connection_id: str, _user: dict = Depends(require_a
         "readiness": {
             "origin_classification_pending": pending,
             "drives_walked": bool(drives) and not not_walked and all(d["delta_synced_at"] is not None for d in drives),
-            "drives_fresh": bool(drives) and all(d["fresh"] for d in drives) and not_ready == 0,
+            "drives_fresh": bool(drives) and all(d["fresh"] for d in drives),
             "unbound_sharepoint_files": files["unbound"],
             "files_not_ready": not_ready,
         },

@@ -552,9 +552,9 @@ It also counts:
 - **Readiness**: each library is *ready* once a walk has completed within
   `max_age_hours`, and *not ready* otherwise; a scope that was never walked
   is listed as *not ready* too. The panel counts the documents hidden in the
-  `document` read model because no ready library covers them. The
-  connection counts as fresh only while that number is zero, so a library of
-  a site scope that was never walked keeps it from being ready.
+  `document` read model because no ready library covers them. A library of
+  a site scope that was never walked is not listed by name, but its
+  documents are counted there.
 
 **Settings** (under Privacy in [Server config](/admin/server-config)):
 `sharepoint.access.rate_limit_ru_per_minute` (default 1,000) caps how much
