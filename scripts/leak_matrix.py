@@ -543,7 +543,9 @@ def _probe_library_typeahead(
             return
         values = body.get("values") if isinstance(body, dict) else None
         labels += [str(v.get("label") or "") for v in values or [] if isinstance(v, dict)]
-    exact = any(name.casefold() in label.casefold() for label in labels)
+    exact = any(
+        name.casefold() in label.casefold() or (wanted and _slug(label.split(":", 1)[-1]) == wanted) for label in labels
+    )
     hit = exact or (bool(wanted) and any(wanted in _slug(label) for label in labels))
     if exact and not may_exist:
         findings.append(
@@ -555,7 +557,7 @@ def _probe_library_typeahead(
                 GAP,
                 p.name,
                 surface,
-                f"the typeahead offered a label that matches the hidden name {name!r} only after normalization; "
+                f"the typeahead offered a label that only partly matches the hidden name {name!r}; "
                 "check by hand whether it is the hidden subject",
                 subject_id,
             )
