@@ -195,3 +195,14 @@ def test_a_session_without_a_delivery_record_opens_unknown_turns(world):
     turn_record.on_open(live)
 
     assert "unknown" in _kinds("t-resumed")
+
+
+def test_memory_delivered_mid_turn_reaches_the_open_turn(world):
+    session = _session()
+    _open_turn(session.id, "t-mid")
+
+    turn_record._propagate_to_open_turns(
+        [session.id], turn_record.PushedContent(files=(("f_sp", world["sha"]),), known=True)
+    )
+
+    assert dependencies.file_rows(SubjectKind.CHAT_TURN, ["t-mid"]) == [("f_sp", world["sha"])]

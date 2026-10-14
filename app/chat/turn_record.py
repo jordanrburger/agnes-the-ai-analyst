@@ -88,10 +88,32 @@ def _accumulate(subject_id: str, pushed: PushedContent) -> None:
             logger.warning("sharepoint turn record: delivery %s left without a record", subject_id, exc_info=True)
 
 
+def _propagate_to_open_turns(session_ids: list[str], pushed: PushedContent) -> None:
+    for session_id in session_ids:
+        try:
+            turn_id = turn_marks.open_turn_id(session_id)
+            if turn_id is None:
+                continue
+            if not pushed.known:
+                turn_marks.fail_turn(turn_id)
+            else:
+                turn_marks.add_files(turn_id, pushed.files)
+        except Exception:
+            logger.warning("sharepoint turn record: open turn of %s not updated", session_id, exc_info=True)
+
+
 def record_delivery(session: Any) -> None:
     if not _postgres():
         return
-    _accumulate(session_delivery_id(str(session.id)), pushed_content(session))
+    pushed = pushed_content(session)
+    _accumulate(session_delivery_id(str(session.id)), pushed)
+    _propagate_to_open_turns([str(session.id)], pushed)
+
+
+def _user_session_ids(user_email: str) -> list[str]:
+    from src.repositories import chat_session_repo
+
+    return [str(s.id) for s in chat_session_repo().list_sessions(user_email, include_profiled=True, limit=50)]
 
 
 def record_user_delivery(user_email: str) -> None:
@@ -103,13 +125,22 @@ def record_user_delivery(user_email: str) -> None:
         from app.chat.memory_rules import user_memory_refs
 
         subjects = [f"{item_id}:{revision}" for item_id, revision in user_memory_refs(user_email)]
-        dependencies.record(kind, subject_id, dependencies.file_rows(SubjectKind.MEMORY_REVISION, subjects))
+        files = dependencies.file_rows(SubjectKind.MEMORY_REVISION, subjects)
+        dependencies.record(kind, subject_id, files)
+        pushed = PushedContent(files=tuple(sorted(files)), known=True)
     except Exception:
         logger.warning("sharepoint turn record: user memory delivery not recorded for %s", user_email, exc_info=True)
+        pushed = UNKNOWN_PUSH
         try:
             turn_marks.fail_subject(kind, subject_id)
         except Exception:
             logger.warning("sharepoint turn record: user delivery %s left without a record", user_email, exc_info=True)
+    try:
+        session_ids = _user_session_ids(user_email)
+    except Exception:
+        logger.warning("sharepoint turn record: sessions of %s unreadable", user_email, exc_info=True)
+        return
+    _propagate_to_open_turns(session_ids, pushed)
 
 
 def _links_user(session: Any) -> bool:
