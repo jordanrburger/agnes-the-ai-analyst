@@ -90,9 +90,6 @@ def _normalized(schema: dict) -> dict:
     merge magnet that reds every version-bump PR without ever catching a real
     API change, so it is normalized out on both sides.
 
-    The members of an ``anyOf``/``oneOf`` are compared as a set: pydantic emits
-    them in the order the union's arguments were first seen in the process, which
-    differs between a CI shard and a local run for ``Optional[Union[int, float]]``.
     Everything else is compared verbatim: the generator sorts keys, so the
     comparison is order-independent and deterministic.
     """
