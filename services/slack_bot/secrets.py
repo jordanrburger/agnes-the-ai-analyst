@@ -14,11 +14,11 @@ SLACK_SECRET_NAMES = (
 SLACK_SECRETS_CHANGED_CHANNEL = "slack-secrets-changed"
 
 
-def announce_slack_secrets_changed() -> None:
+def announce_slack_secrets_changed(name: str = "") -> None:
     try:
         from app.coordination.factory import coordination
 
-        coordination().publish(SLACK_SECRETS_CHANGED_CHANNEL, "")
+        coordination().publish(SLACK_SECRETS_CHANGED_CHANNEL, name)
     except Exception:
         logger.warning("could not announce a Slack secret change; Socket Mode keeps its current tokens")
 

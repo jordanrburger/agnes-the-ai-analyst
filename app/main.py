@@ -1219,8 +1219,10 @@ def _follow_slack_secret_changes(app) -> None:
         _reconcile_slack_bot_identity(app), name="slack-identity-reconciler"
     )
 
-    def _apply_slack_secret_change() -> None:
+    def _apply_slack_secret_change(changed_name: str) -> None:
         if getattr(app.state, "slack_socket_closed", False):
+            return
+        if changed_name == "SLACK_SIGNING_SECRET":
             return
         app.state.slack_socket_token_generation = getattr(app.state, "slack_socket_token_generation", 0) + 1
         for name in ("slack_socket_wake", "slack_identity_wake"):
@@ -1228,8 +1230,8 @@ def _follow_slack_secret_changes(app) -> None:
             if wake is not None:
                 wake.set()
 
-    def _on_slack_secrets_changed(_message: str) -> None:
-        loop.call_soon_threadsafe(_apply_slack_secret_change)
+    def _on_slack_secrets_changed(message: str) -> None:
+        loop.call_soon_threadsafe(_apply_slack_secret_change, message)
 
     app.state.slack_secrets_unsubscribe = coordination().subscribe(
         SLACK_SECRETS_CHANGED_CHANNEL, _on_slack_secrets_changed
