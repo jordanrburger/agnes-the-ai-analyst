@@ -233,6 +233,12 @@ the admin page shows as "Probe & test". A probe is never embedded or
 clustered: the assign job treats its row like one with no facet text and
 retracts any embedding it held from an earlier extraction.
 
+A thumb or an external outcome that arrives after extraction makes the
+conversation count again: when the late-feedback sweep decides its verdict
+from that feedback, it clears `is_probe`, matching the rule's own refusal of
+a conversation with feedback. The row still has no facet text, so the audit
+lists it as unlabelled.
+
 The flag is written at extraction, so it applies to new conversations and
 to ones re-extracted after a prompt-version bump. Rows extracted before the
 column existed keep `is_probe = false` until then: the rule needs the
@@ -742,7 +748,9 @@ clustering is enabled, same off-by-default discipline as `session-facets`.
 There is **no scheduler row for `session-topics-fit`.** The fit is
 job-chained from the end of every assign tick instead of cron'd: if there is
 no active run, the active run's `embedding_version` no longer matches the
-current `EMBEDDING_VERSION` constant, the run is older than
+current `EMBEDDING_VERSION` constant or its embedding model differs from the
+configured one (incremental assignment pauses until the refit, as for a
+version change), the run is older than
 `refit_interval_days`, the last cold refit is older than
 `cold_refit_interval_days`, or drift exceeds `refit_drift_threshold`, the
 assign job enqueues a fit under the **fixed** idempotency key
@@ -762,8 +770,8 @@ A **warm refit** is the routine. It starts KMeans from the active run's
 centroids (the miscellaneous bucket excluded) and runs it once from there
 (`n_init = 1`). When the new `k` is larger, the extra centres are
 farthest-point seeds: each is the conversation farthest from every centre
-chosen so far. When it is smaller, the start is the largest previous
-topics. A topic that started from a previous centroid keeps that topic's
+chosen so far. When it is smaller, the start is the previous topics with
+the most members today (fit-time members plus incremental assignments). A topic that started from a previous centroid keeps that topic's
 `topic_id`; a new one is numbered past the previous run's highest id. The
 age and drift triggers start warm refits.
 

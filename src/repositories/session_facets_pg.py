@@ -31,6 +31,9 @@ _DELETE_CHUNK = 1000
 MAX_PAGE = 500
 
 
+
+_FEEDBACK_SIGNAL_SOURCES = frozenset({"explicit_feedback", "external_outcome"})
+
 class SessionFacetsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -263,6 +266,7 @@ class SessionFacetsPgRepository:
                 )
             )
             .values(
+                **({"is_probe": False} if success_signal_source in _FEEDBACK_SIGNAL_SOURCES else {}),
                 extracted_at=extracted_at,
                 task_succeeded=task_succeeded,
                 failure_type=failure_type,

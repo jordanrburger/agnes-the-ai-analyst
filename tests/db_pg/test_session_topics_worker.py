@@ -446,6 +446,22 @@ def test_assignment_continues_while_a_refit_is_merely_overdue(
     assert result["assigned"] == 1, "a stale-but-active run must still receive new assignments"
 
 
+def test_an_embedding_model_change_enqueues_a_cold_refit_and_pauses_assignment(
+    monkeypatch, pg_app, clustering_on, fake_embedder, seed_facets
+):
+    seed_facets([("chat", "t1", "alpha"), ("chat", "t2", "beta")])
+    worker.run_assign({})
+    worker.run_fit({})
+
+    monkeypatch.setattr(worker, "embedding_model_name", lambda: "another-model")
+    seed_facets([("chat", "t3", "gamma")])
+    result = worker.run_assign({})
+
+    assert result["refit_enqueued"] == "embedding_model_changed"
+    assert result["assigned"] == 0
+    assert worker.run_fit({})["fit_mode"] == "cold"
+
+
 def test_run_assign_places_a_new_conversation_via_nearest_centroid(pg_app, clustering_on, fake_embedder, seed_facets):
     """Fix round 1 (FIX 6): no prior test called run_assign with an active
     run already in place, so _assign_pending/nearest_centroid were never

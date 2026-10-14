@@ -263,7 +263,7 @@ def run_assign(payload: dict[str, Any]) -> dict[str, Any]:
     # only rows that already HAVE an assignment, and `pending_count` counts
     # only rows with no embedding at all, so neither number would ever show
     # the stall.
-    if run is not None and refit_reason != "embedding_version_changed":
+    if run is not None and refit_reason not in _STALE_SPACE_REASONS:
         assigned = _assign_pending(topics, run)
 
     if refit_reason is not None:
@@ -419,6 +419,8 @@ def _refit_reason(run: dict[str, Any] | None, topics: Any, cfg: dict[str, Any]) 
         # The stored centroids are points in the OLD vector space. Assigning
         # against them is meaningless, not merely imprecise.
         return "embedding_version_changed"
+    if _embedding_model_changed(run):
+        return "embedding_model_changed"
     completed = run.get("completed_at")
     if completed is not None:
         age = datetime.now(UTC) - completed
@@ -432,6 +434,13 @@ def _refit_reason(run: dict[str, Any] | None, topics: Any, cfg: dict[str, Any]) 
     return None
 
 
+_STALE_SPACE_REASONS = frozenset({"embedding_version_changed", "embedding_model_changed"})
+
+
+def _embedding_model_changed(run: dict[str, Any]) -> bool:
+    return run.get("embedding_model") is not None and run["embedding_model"] != embedding_model_name()
+
+
 def _cold_refit_due(topics: Any, cfg: dict[str, Any]) -> bool:
     last_cold = topics.last_cold_completed_at()
     return last_cold is None or datetime.now(UTC) - last_cold > timedelta(days=cfg["cold_refit_interval_days"])
@@ -440,11 +449,17 @@ def _cold_refit_due(topics: Any, cfg: dict[str, Any]) -> bool:
 def _fit_mode(payload: dict[str, Any], run: dict[str, Any] | None, topics: Any, cfg: dict[str, Any]) -> str:
     if payload.get("mode") == "cold" or run is None:
         return "cold"
-    if run.get("embedding_version") != EMBEDDING_VERSION or run.get("embedding_model") != embedding_model_name():
+    if run.get("embedding_version") != EMBEDDING_VERSION or _embedding_model_changed(run):
         return "cold"
     if _cold_refit_due(topics, cfg):
         return "cold"
     return "warm"
+
+
+def _previous_topics_by_live_size(topics: Any, run_id: str) -> list[dict[str, Any]]:
+    live = {topic_id: sum(by_source.values()) for topic_id, by_source in topics.topic_source_breakdown(run_id).items()}
+    previous = [t for t in topics.topics_for(run_id) if not t["is_misc"]]
+    return sorted(previous, key=lambda t: (-live.get(t["topic_id"], 0), t["topic_id"]))
 
 
 def _enqueue_fit(reason: str) -> None:
@@ -496,7 +511,7 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
         return _skip(f"not enough analysed conversations to cluster ({len(rows)} < {cfg['min_conversations']})")
 
     active = topics.active_run()
-    previous = [t for t in topics.topics_for(active["id"]) if not t["is_misc"]] if active is not None else []
+    previous = _previous_topics_by_live_size(topics, active["id"]) if active is not None else []
     fit_mode = _fit_mode(payload, active, topics, cfg) if previous else "cold"
 
     run_id = str(uuid.uuid4())
