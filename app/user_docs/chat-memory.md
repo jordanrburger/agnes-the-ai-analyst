@@ -8,7 +8,7 @@ requires: chat_user_memory
 
 {{ brand }} can remember a few things about you from one conversation to the next, so you don't have to repeat them: a standing preference ("answer in Czech", "show amounts in thousands") or what you work on ("I own the EMEA renewals forecast").
 
-A note can also be about the people you work with, as they relate to you — who your manager is, or what a client asked you for — and it names them, so it still makes sense later. The chat also sees the date each note was saved. When the chat knows the date, a date you mention, such as "last Friday", is written into the note as the calendar date; otherwise the note keeps your words, and its saved date shows roughly when you said them.
+A note can also be about the people you work with, as they relate to you — who your manager is, or a client's standing requirement, never a one-off request for the task at hand — and it names them, so it still makes sense later. The chat also sees the date each note was saved. When the chat knows the date, a date you mention, such as "last Friday", is written into the note as the calendar date; otherwise the note keeps your words, and its saved date shows roughly when you said them.
 
 ## Nothing is kept until you say so
 

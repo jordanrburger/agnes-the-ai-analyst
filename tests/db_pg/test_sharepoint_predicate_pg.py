@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 import sqlalchemy as sa
 
@@ -306,6 +308,57 @@ def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, 
     if mode == "document":
         assert listed & set(FILES) == _readable_files(user_id)
     assert chunk_files == listed
+
+
+def test_folder_gate_and_shared_job_counts_follow_each_readers_acl_sets(store):
+    from app.auth.human_caller import HumanCaller
+    from connectors.sharepoint import crawler
+    from connectors.sharepoint.access.folders import nearest_acl_set
+    from src.sharepoint_access.scope import ReadScope, SharePointReader
+
+    _exec(
+        "INSERT INTO sp_drive_folders (connection_id, drive_id, item_id, parent_item_id) "
+        "VALUES (:c, 'd_ok', 'A', 'root-2')",
+        c=CONN,
+    )
+
+    class GraphParents:
+        async def get_json(self, url):
+            if "/items/new-folder?" not in url:
+                raise crawler.GraphGone(url)
+            return {"id": "new-folder", "parentReference": {"id": "A", "driveId": "d_ok"}}
+
+    def scope_of(user_id: str) -> ReadScope:
+        return ReadScope(
+            {"id": user_id},
+            SharePointReader(HumanCaller(user_id, None)),
+            True,
+            False,
+            known_readable=frozenset({"col_a", "col_b"}),
+        )
+
+    def opens(scope: ReadScope, item_id: str) -> bool:
+        return asyncio.run(scope.can_open_folder(lambda: nearest_acl_set(CONN, "d_ok", item_id, GraphParents())))
+
+    direct, member = scope_of("u_direct"), scope_of("u_member")
+    assert not opens(direct, "A") and not opens(direct, "new-folder")
+    assert opens(member, "A") and opens(member, "new-folder")
+    assert not opens(member, "unknown")
+
+    job = {"rel_path": "Shared Documents/A"}
+    result = {
+        "files_indexed": 4,
+        "file_outcomes": {
+            "files_seen": ["f_direct", "f_group", "f_unverified", "f_tenant"],
+            "files_indexed": ["f_direct", "f_group", "f_unverified", "f_tenant"],
+        },
+    }
+    assert direct.folder_result_projection(job, result) == {
+        "counts": {"files_seen": 1, "files_indexed": 1, "files_unchanged": 0, "files_failed": 0, "files_removed": 0},
+        "permission_check": "waiting",
+    }
+    assert member.folder_result_projection(job, result)["counts"]["files_indexed"] == 2
+    assert member.folder_result_projection(job, {"files_indexed": 4})["counts"]["files_indexed"] == 0
 
 
 def test_a_moved_file_takes_its_readable_collection_with_it(store, monkeypatch):

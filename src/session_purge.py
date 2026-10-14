@@ -265,11 +265,24 @@ def _unshared_thread_ids(report: PurgeReport, keys: list[str]) -> list[str]:
         return own
     try:
         claimed = usage_repo().session_ids_claimed_by_other_files(derived, keys)
+        held = _held_by_other_owners(derived, _owner_user_ids(keys))
     except Exception:
         logger.exception("session purge: could not tell which session ids other transcripts still use")
         report.failed.append("session_facets")
         return own
-    return list(dict.fromkeys([*own, *(thread_id for thread_id in derived if thread_id not in claimed)]))
+    spared = claimed | held
+    return list(dict.fromkeys([*own, *(thread_id for thread_id in derived if thread_id not in spared)]))
+
+
+def _held_by_other_owners(thread_ids: list[str], owners: list[str]) -> set[str]:
+    from src.repositories import client_sessions_repo
+
+    try:
+        stored = client_sessions_repo().owners_by_client_session_id(thread_ids)
+    except RequiresPostgresBackend:
+        return set()
+    allowed = set(owners)
+    return {thread_id for thread_id, users in stored.items() if not users <= allowed}
 
 
 def _content_thread_ids(session_file: str) -> list[str]:

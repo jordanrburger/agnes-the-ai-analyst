@@ -1,7 +1,7 @@
 """memory signals: an owner for personal signals and personal declines
 
-Revision ID: 0306_memory_signals_personal
-Revises: 0305_sp_binding_corpus_id
+Revision ID: 0307_memory_signals_personal
+Revises: 0306_artifact_follows_and_events
 Create Date: 2026-10-13
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0306_memory_signals_personal"
-down_revision: str | Sequence[str] | None = "0305_sp_binding_corpus_id"
+revision: str = "0307_memory_signals_personal"
+down_revision: str | Sequence[str] | None = "0306_artifact_follows_and_events"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

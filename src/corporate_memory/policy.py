@@ -29,10 +29,12 @@ def _trusted_upstream(proposal: dict[str, Any], payload: dict[str, Any], config:
     )
 
 
-def policy_decision(proposal: dict[str, Any], config: dict[str, Any] | None) -> str:
+def policy_decision(proposal: dict[str, Any], config: dict[str, Any] | None, *, manifest_unknown: bool = False) -> str:
     if (proposal.get("target_kind") or "memory") != "memory":
         return "review"
     if not config:
+        return "review"
+    if manifest_unknown:
         return "review"
     payload = proposal.get("payload") or {}
     if payload.get("admin_only") is True:
