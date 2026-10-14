@@ -604,6 +604,14 @@ def _restore_silenced_logger_levels():
 
 
 @pytest.fixture(autouse=True)
+def _settle_setup_rail_refresh(monkeypatch):
+    yield
+    dashboard = sys.modules.get("app.services.admin_dashboard")
+    if dashboard is not None and dashboard._setup_rail_refreshing.acquire(timeout=30):
+        dashboard._setup_rail_refreshing.release()
+
+
+@pytest.fixture(autouse=True)
 def _flea_guardrails_disabled_by_default(monkeypatch):
     """Default flea-market upload pipeline to OFF for every test.
 
