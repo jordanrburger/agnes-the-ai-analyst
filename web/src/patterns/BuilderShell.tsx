@@ -1,5 +1,7 @@
 import {
+  Button,
   Collapsible,
+  Combobox,
   MessageBubble,
   PromptInput,
   ResizableHandle,
@@ -10,11 +12,13 @@ import {
 } from '@keboola/design'
 import { ChevronRight } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
-import type { BuilderConversation } from './builder'
+import { builderErrorText, type BuilderConversation } from './builder'
 import { LeaveGuard } from './leaveGuard'
 import { Note } from './Note'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { ProseBlock } from './ProseView'
+import { matchesAllTerms } from './quickFilter'
+import { StateView } from './StateView'
 import { useNarrow } from './useNarrow'
 import './patterns.css'
 
@@ -42,6 +46,12 @@ export interface BuilderShellProps {
   approvals?: ReactNode
   dirty?: boolean
   tabParam?: string
+  blocked?: BuilderBlocked
+}
+
+export interface BuilderBlocked {
+  message: ReactNode
+  action?: { label: string; href: string }
 }
 
 function Progress({ conversation }: { conversation: BuilderConversation }) {
@@ -176,6 +186,119 @@ export function BuilderItem({ title, actions, children }: BuilderItemProps) {
   )
 }
 
+export interface BuilderLinkOption {
+  value: string
+  label: string
+}
+
+export interface BuilderLinkProps {
+  label: string
+  choiceLabel: string
+  submitLabel?: string
+  busyLabel?: string
+  empty: string
+  loadError: string
+  load: () => Promise<BuilderLinkOption[]>
+  link: (value: string) => Promise<ReactNode>
+}
+
+type LinkStep =
+  | { kind: 'idle' }
+  | { kind: 'loading' }
+  | { kind: 'failed' }
+  | { kind: 'choosing'; options: BuilderLinkOption[] }
+  | { kind: 'done'; message: ReactNode }
+
+export function BuilderLink({
+  label,
+  choiceLabel,
+  submitLabel = 'Link',
+  busyLabel = 'Linking…',
+  empty,
+  loadError,
+  load,
+  link,
+}: BuilderLinkProps) {
+  const [step, setStep] = useState<LinkStep>({ kind: 'idle' })
+  const [chosen, setChosen] = useState<BuilderLinkOption | null>(null)
+  const [linking, setLinking] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const open = () => {
+    setStep({ kind: 'loading' })
+    load()
+      .then((options) => setStep({ kind: 'choosing', options }))
+      .catch(() => setStep({ kind: 'failed' }))
+  }
+  const submit = () => {
+    if (!chosen) return
+    setLinking(true)
+    setError(null)
+    link(chosen.value)
+      .then((message) => setStep({ kind: 'done', message }))
+      .catch((reason: unknown) => setError(builderErrorText(reason)))
+      .finally(() => setLinking(false))
+  }
+
+  if (step.kind === 'idle')
+    return (
+      <div className="builder-link">
+        <Button variant="secondary" onClick={open}>
+          {label}
+        </Button>
+      </div>
+    )
+  if (step.kind === 'loading') return <StateView state="loading" message={choiceLabel} />
+  if (step.kind === 'failed')
+    return (
+      <Note tone="warn" action={{ label: 'Try again', onClick: open }}>
+        {loadError}
+      </Note>
+    )
+  if (step.kind === 'done') return <Note tone="neutral">{step.message}</Note>
+  if (step.options.length === 0) return <Note tone="neutral">{empty}</Note>
+  return (
+    <div className="builder-link">
+      <div className="builder-link__row">
+        <Combobox<BuilderLinkOption>
+          aria-label={choiceLabel}
+          placeholder={choiceLabel}
+          items={step.options}
+          value={chosen}
+          disabled={linking}
+          filter={(option, query) => matchesAllTerms(option.label, query)}
+          itemToStringLabel={(option) => option.label}
+          isItemEqualToValue={(a, b) => a.value === b.value}
+          onValueChange={(next) => setChosen(next ?? null)}
+        />
+        <Button variant="primary" disabled={!chosen || linking} onClick={submit}>
+          {linking ? busyLabel : submitLabel}
+        </Button>
+      </div>
+      {error && <Note tone="warn">{error}</Note>}
+    </div>
+  )
+}
+
+function Blocked({ blocked }: { blocked: BuilderBlocked }) {
+  const { action } = blocked
+  return (
+    <div className="builder-shell__blocked">
+      <StateView
+        state="blocked"
+        message={blocked.message}
+        action={
+          action && (
+            <Button asChild variant="secondary">
+              <a href={action.href}>{action.label}</a>
+            </Button>
+          )
+        }
+      />
+    </div>
+  )
+}
+
 export function BuilderShell({
   header,
   conversation,
@@ -188,8 +311,16 @@ export function BuilderShell({
   approvals,
   dirty = false,
   tabParam,
+  blocked,
 }: BuilderShellProps) {
   const stacked = useNarrow(BUILDER_STACK_QUERY)
+  if (blocked)
+    return (
+      <div className="builder-shell">
+        <PageHeader {...header} />
+        <Blocked blocked={blocked} />
+      </div>
+    )
   const chat = (
     <Conversation
       conversation={conversation}
