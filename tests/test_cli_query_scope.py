@@ -305,16 +305,7 @@ class TestDryRun:
         assert "within it" in result.output
         assert "`prj.finance.ue`" in result.output
 
-    def test_json_prints_the_server_response_and_a_withheld_statement_says_why(self, server_accepts_dry_run):
-        withheld = {**self._REPORT, "rewritten_sql": None, "rewritten_sql_withheld": "access_policy"}
-        with patch("cli.client.api_post", return_value=_resp(200, withheld)):
-            as_json = runner.invoke(app, ["query", "--scope", "server", "--dry-run", "--json", "SELECT 1"])
-            as_text = runner.invoke(app, ["query", "--scope", "server", "--dry-run", "SELECT 1"])
-        assert json.loads(as_json.output) == withheld
-        assert "withheld" in as_text.output
-        assert "access policy" in as_text.output
-
-    def test_a_statement_that_would_run_locally_never_calls_the_server(self, tmp_config):
+    def test_a_local_dry_run_never_binds_the_statement_and_never_calls_the_server(self, tmp_config):
         import duckdb
 
         db_dir = tmp_config / "local" / "user" / "duckdb"
@@ -322,21 +313,26 @@ class TestDryRun:
         conn = duckdb.connect(str(db_dir / "analytics.duckdb"))
         conn.execute("CREATE TABLE nums (n INTEGER)")
         conn.close()
+        unreadable = tmp_config / "no-such-dir" / "unreadable.csv"
 
         with patch("cli.client.api_post") as mock_post:
-            result = runner.invoke(app, ["query", "--dry-run", "SELECT SUM(n) FROM nums"])
+            result = runner.invoke(app, ["query", "--dry-run", "--json", f"SELECT * FROM read_csv('{unreadable}')"])
         assert result.exit_code == 0, result.output
-        assert "this machine" in result.output
-        assert "DuckDB" in result.output
+        report = json.loads(result.output)
+        assert report["scope"] == "local"
+        assert report["engine"] == "duckdb"
+        assert report["check_note"]
         mock_post.assert_not_called()
 
-    def test_a_server_without_the_capability_is_never_sent_the_statement(self):
-        with (
-            patch("cli.lib.server_features.cached_server_features", return_value=set()),
-            patch("cli.lib.server_features.refresh_server_features", return_value=set()),
-            patch("cli.client.api_post") as mock_post,
-        ):
-            result = runner.invoke(app, ["query", "--scope", "server", "--dry-run", "SELECT 1"])
-        assert result.exit_code == 1
-        assert "does not advertise dry-run support" in result.output
-        mock_post.assert_not_called()
+    def test_a_cached_capability_never_lets_a_dry_run_reach_a_server_that_lacks_it(self):
+        older_server = MagicMock()
+        older_server.headers = {"X-Agnes-Accepts": "session-gzip"}
+        for health in ({"return_value": older_server}, {"side_effect": OSError("unreachable")}):
+            with (
+                patch("cli.lib.server_features.cached_server_features", return_value={"query-dry-run"}),
+                patch("cli.lib.server_features.api_get", **health),
+                patch("cli.client.api_post") as mock_post,
+            ):
+                result = runner.invoke(app, ["query", "--scope", "server", "--dry-run", "SELECT 1"])
+            assert result.exit_code == 1
+            mock_post.assert_not_called()

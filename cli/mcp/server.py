@@ -51,7 +51,6 @@ from cli.config import get_server_url, get_token
 from cli.lib.client_session import search_session_params
 from cli.lib.query_dry_run import (
     UNSUPPORTED_SERVER_MESSAGE,
-    explain_locally,
     local_report,
     server_supports_query_dry_run,
 )
@@ -135,24 +134,13 @@ def _dry_run_query(sql: str, scope: str) -> dict:
     chosen, note = "server", None
     if scope == "local":
         workspace = _require_workspace()
-        db_path = local_db_path(workspace)
-        if db_path is None:
+        if local_db_path(workspace) is None:
             raise FileNotFoundError(f"Local DuckDB not found under {workspace}. Run pull() first to sync data.")
-        try:
-            explain_locally(db_path, sql)
-        except LocalTableMiss as miss:
-            raise ValueError(f"query failed: {miss.original}\n{remote_table_hint(miss.table, surface='mcp')}") from miss
         return local_report(sql)
     if scope == "auto":
-        workspace = resolve_data_workspace()
-        chosen, note = decide_scope(sql, workspace)
+        chosen, note = decide_scope(sql, resolve_data_workspace())
         if chosen == "local":
-            try:
-                explain_locally(local_db_path(workspace), sql)
-            except LocalTableMiss as miss:
-                chosen, note = "server", table_miss_note(miss.table)
-            else:
-                return local_report(sql)
+            return local_report(sql)
     result = _post_query(sql, limit=1, dry_run=True)
     result["scope"] = chosen
     if note:
@@ -646,8 +634,11 @@ def query(
                to the engine, so a wrong table rewrite is visible; it is
                withheld when a table in the statement has an access policy.
                A statement that reads BigQuery under your own identity has no
-               estimate. ``scope="local"`` only checks the statement against
-               the local DuckDB; ``limit`` does not apply.
+               estimate. ``scope="local"`` (and ``auto`` when a local DuckDB
+               exists) reports the local engine without checking the statement
+               (``check_note`` says so); use ``scope="server"`` for the
+               server's checks and the BigQuery estimate. ``limit`` does not
+               apply.
 
     Returns ``{"columns": [...], "rows": [[...], ...], "truncated": bool,
     "scope": "local" | "server", "note": str (only on a fallback),

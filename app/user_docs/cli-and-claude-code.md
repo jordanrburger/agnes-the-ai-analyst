@@ -252,7 +252,10 @@ wrong rewrite is easy to spot. That SQL is left out when a table in the
 statement has an access policy. A query that reads BigQuery under your own
 Google account has no estimate, because BigQuery applies the cost limit when
 it runs. Add `--json` for the raw answer. If the server is too old to support
-dry runs, the command stops without sending anything.
+dry runs, or cannot be reached to confirm it, the command stops without sending
+anything. With data pulled to your machine, a plain `--dry-run` does not check
+the statement locally; add `--remote` to have the server check it and estimate
+the BigQuery scan.
 
 A query that runs on BigQuery is refused with `bq_sql_read_differently` when
 BigQuery would read one of its strings or comments differently than

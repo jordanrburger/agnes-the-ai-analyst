@@ -293,14 +293,11 @@ def _query_auto(sql: str, fmt: str, limit: int, *, auto_snapshot: bool = False):
 _ENGINE_LABELS = {"duckdb": "DuckDB", "bigquery": "BigQuery", "databricks": "Databricks"}
 
 
-def _check_locally(sql: str) -> None:
-    from cli.lib.query_dry_run import explain_locally
+def _require_local_db(sql: str) -> None:
     from cli.lib.workspace_resolve import resolve_data_workspace
 
-    local_dir = resolve_data_workspace()
-    if decide_scope(sql, local_dir)[0] == "server":
+    if decide_scope(sql, resolve_data_workspace())[0] == "server":
         raise _LocalDbMissing()
-    explain_locally(local_dir / "user" / "duckdb" / "analytics.duckdb", sql)
 
 
 def _dry_run(sql: str, fmt: str, scope: str):
@@ -310,7 +307,7 @@ def _dry_run(sql: str, fmt: str, scope: str):
         _dry_run_remote(sql, fmt)
         return
     try:
-        _check_locally(sql)
+        _require_local_db(sql)
     except WorkspaceProfileMismatch as exc:
         refuse_profile_mismatch(exc, 'query --remote --dry-run "<SQL>"')
     except _LocalDbMissing:
@@ -319,17 +316,6 @@ def _dry_run(sql: str, fmt: str, scope: str):
             raise typer.Exit(1)
         typer.echo(no_local_data_note(), err=True)
         _dry_run_remote(sql, fmt)
-    except _LocalTableMiss as miss:
-        if scope == "local":
-            typer.echo(f"Query error: {miss.original}", err=True)
-            typer.echo("", err=True)
-            typer.echo(remote_table_hint(miss.table, surface="cli"), err=True)
-            raise typer.Exit(1)
-        typer.echo(table_miss_note(miss.table), err=True)
-        _dry_run_remote(sql, fmt)
-    except Exception as e:
-        typer.echo(f"Query error: {e}", err=True)
-        raise typer.Exit(1)
     else:
         _print_dry_run(local_report(sql), fmt)
 
@@ -366,8 +352,10 @@ def _print_dry_run(report: dict, fmt: str):
         return
     from cli.commands.snapshot import _format_size
 
-    where = "this machine" if report.get("scope") == "local" else "the server"
-    typer.echo(f"Dry run, checked on {where}: nothing was executed.")
+    if report.get("scope") == "local":
+        typer.echo("Dry run on this machine: nothing was executed and the statement was not checked.")
+    else:
+        typer.echo("Dry run, checked on the server: nothing was executed.")
     typer.echo(f"Engine:         {_ENGINE_LABELS.get(report.get('engine'), report.get('engine'))}")
     estimated = report.get("estimated_bytes")
     if estimated is not None:
@@ -388,6 +376,8 @@ def _print_dry_run(report: dict, fmt: str):
         typer.echo(report["rewritten_sql"])
     elif report.get("rewritten_sql_withheld") == "access_policy":
         typer.echo("Rewritten SQL:  withheld, because a table in this statement has an access policy.")
+    if report.get("check_note"):
+        typer.echo(report["check_note"])
 
 
 def _normalize_sql(sql: str) -> str:
