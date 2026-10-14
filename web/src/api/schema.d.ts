@@ -40921,9 +40921,22 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** IssueAttachmentRef */
+        IssueAttachmentRef: {
+            /** Filename */
+            filename: string;
+            /** Id */
+            id: string;
+        };
         /**
          * IssueComment
          * @description One comment in a report's thread, with the files uploaded onto it.
+         *
+         *     The three attachment lists name files support attached that the thread
+         *     cannot show, by the tracker id in their URL. ``removed_attachments``:
+         *     support removed the file. ``unavailable_attachments``: the instance
+         *     stopped trying to fetch it. ``pending_attachments``: it has not been
+         *     fetched yet. A file is in at most one list, removed first.
          */
         IssueComment: {
             /** Author Display Name */
@@ -40946,12 +40959,20 @@ export interface components {
             /** Issue Id */
             issue_id: string;
             /**
+             * Pending Attachments
+             * @default []
+             */
+            pending_attachments: components["schemas"]["IssueAttachmentRef"][];
+            /**
              * Removed Attachments
              * @default []
              */
-            removed_attachments: {
-                [key: string]: unknown;
-            }[];
+            removed_attachments: components["schemas"]["IssueAttachmentRef"][];
+            /**
+             * Unavailable Attachments
+             * @default []
+             */
+            unavailable_attachments: components["schemas"]["IssueAttachmentRef"][];
             /**
              * Uploads
              * @default []
