@@ -56,6 +56,7 @@ export function CompletenessPanel({ api, row, onClose }: Props) {
   })
   const recount = async () => {
     setRecounting(true)
+    await queryClient.cancelQueries({ queryKey })
     await queryClient
       .fetchQuery({
         queryKey,
