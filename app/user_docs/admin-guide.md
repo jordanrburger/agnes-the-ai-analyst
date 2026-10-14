@@ -452,15 +452,42 @@ person's right to read a SharePoint document is based on. It has two values.
   data is older than the limit, are hidden from everyone; the connection's
   *Document permissions* panel shows such a library as *not ready*. Search
   snippets of a collection with audience classes follow the same rule as its
-  previews. Knowledge-graph entity names, Library facets, and the digests
-  and memory built from SharePoint documents are still hidden in this
-  release. The exception is an admin signed in through the browser, or using
+  previews. Knowledge-graph entity names and Library facets are still hidden
+  in this release. The exception is an admin signed in through the browser, or using
   a credential with full access, who reads everything; an admin's credential
   limited to the data stack is checked like anyone else's. Documents that did
   not come from SharePoint, such as uploads, stay visible to their usual
   readers. In this release permissions are re-read only when an admin starts
   a walk, so the data turns stale after `max_age_hours`; keep `collection`
   until the release that refreshes permissions continuously.
+
+**Content built from SharePoint documents follows the documents.** In
+`document` mode {{ brand }} remembers which SharePoint documents each piece of
+derived content was built from, and shows it only to a person who can read
+every one of them:
+
+- a **digest** answers *not found* to anyone who cannot read all its source
+  documents. When a source document leaves the digest's collections, the next
+  regeneration starts from scratch instead of building on the previous text;
+- a **corporate memory item** learned from conversations is delivered only to
+  people who can read every SharePoint document those conversations used. A
+  proposal still applies automatically under `approval_policy: auto`, but only
+  once {{ brand }} knows which documents its conversations used; until then it
+  waits for a curator. Items made before this release are delivered as before;
+- an **agent memory note** written in a conversation that used SharePoint
+  documents is loaded, listed and counted only for people who can read those
+  documents. Notes from before this release load as before;
+- knowledge learned from a session on an analyst's laptop, and a note written
+  outside a {{ brand }} conversation (for example by Claude Code with `agnes
+  memory notes add`), are delivered as before, like tables. {{ brand }} cannot see which
+  SharePoint documents such a session read, so this content is not checked
+  against document permissions;
+- **`agnes pull`** ships knowledge packages without SharePoint content. A
+  package built before the switch is refused (`sharepoint_package_withdrawn`)
+  until the next packaging run rebuilds it, and `agnes pull` removes the old
+  copy from the laptop.
+
+In `collection` mode all of these behave exactly as before.
 
 **Restricted site access and restricted content discovery are not
 enforced.** SharePoint Advanced Management can limit a whole site to some

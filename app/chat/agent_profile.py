@@ -1173,7 +1173,7 @@ def memory_audience_is_public(session: Any) -> bool:
 
 def active_memories_for_readers(agent_row: dict, reader_ids: list[str], *, shared_only: bool = False) -> list[dict]:
     from src.repositories import agent_memories_repo
-    from src.sharepoint_access.manifest import readable_agent_memories
+    from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 
     owner = agent_row.get("owner_user_id")
     visible = [
@@ -1181,7 +1181,7 @@ def active_memories_for_readers(agent_row: dict, reader_ids: list[str], *, share
         for m in agent_memories_repo().list_active(agent_row["id"])
         if memory_visible_to(m, owner, reader_ids) and (not shared_only or m.get("shared_at") is not None)
     ]
-    return readable_agent_memories(reader_ids, visible)
+    return readable_agent_memories(reader_scopes(reader_ids), visible)
 
 
 def _rendered_memories_with_count(

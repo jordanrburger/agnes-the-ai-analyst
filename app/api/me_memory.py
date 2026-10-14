@@ -14,6 +14,8 @@ from app.chat import user_memory
 from src.audit_helpers import log_safe
 from src.corporate_memory import explicit_capture
 from src.repositories import agent_memories_repo, agents_repo, client_sessions_repo, memory_signals_repo
+from src.sharepoint_access.manifest import readable_agent_memories
+from src.sharepoint_access.scope import read_scope_for_request
 
 router = APIRouter(prefix="/api/me/memory", tags=["me-memory"])
 
@@ -202,7 +204,7 @@ def list_notes(status: str | None = None, user: dict = Depends(current_user)) ->
         raise _err(exc) from exc
     if agent is None:
         return {"data": [], "has_more": False, "next_cursor": None}
-    rows = agent_memories_repo().list_for_agent(agent["id"], status)
+    rows = readable_agent_memories([read_scope_for_request(user)], agent_memories_repo().list_for_agent(agent["id"], status))
     in_budget = _in_budget_ids(agent["id"])
     return {
         "data": [MemoryRow(**_serialize_memory(r, in_budget)) for r in rows],
