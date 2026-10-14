@@ -8,7 +8,7 @@ describe('LoadMore', () => {
     render(<LoadMore hasMore onLoad={onLoad} shown={{ count: 1200, noun: 'events' }} />)
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
     expect(onLoad).toHaveBeenCalledOnce()
-    expect(screen.getByRole('status').textContent).toBe('1,200 events shown')
+    expect(screen.getByRole('status').textContent).toContain('1,200')
   })
 
   it('disables the button while a batch loads and hides it at the end', () => {

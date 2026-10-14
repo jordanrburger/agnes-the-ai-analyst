@@ -824,7 +824,14 @@ and `/api/admin/telemetry/identities`.
   their own default agent writes no entry while that agent is not limited in
   any way.
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
-  and AI cost.
+  and AI cost. Pick a time window, search the events, or narrow them by
+  user, tool, source and event type; each filter shows how many events it
+  would leave. The summary tiles filter too: Distinct users and Distinct
+  tools group the usage by user or tool, and Error rate shows only failed
+  tool calls. Usage is grouped by day, user, tool, source or reference, or
+  shown as raw events; click a row to filter by it. Long results are paged,
+  newest first, up to the first 50,000 events; narrow the filters to reach
+  older ones. The Cost tile follows only the window and the user filter.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
   {{ brand }}. The User, Model and Tag filters have a search box: type

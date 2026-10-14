@@ -27,6 +27,7 @@ import {
   FILTER_KEYS,
   GROUP_BYS,
   LLM_WINDOWS,
+  MAX_OFFSET,
   PAGE_SIZE,
   TELEMETRY_WINDOWS,
   summaryWindow,
@@ -175,7 +176,9 @@ function kpiTiles(
     {
       label: 'Cost',
       value: formatUsd(kpis.cost_usd ?? null),
-      footnote: 'LLM spend in window · all usage, unfiltered',
+      footnote: filters.username
+        ? `LLM spend in window · ${filters.username} only, other filters ignored`
+        : 'LLM spend in window · all users, other filters ignored',
     },
   ]
 }
@@ -305,7 +308,12 @@ function EventsTable({
         <Pager
           label="Usage pages"
           page={page}
-          range={{ total: query.data.total, pageSize: PAGE_SIZE, noun: 'events' }}
+          range={{
+            total: query.data.total,
+            pageSize: PAGE_SIZE,
+            noun: 'events',
+            reachable: MAX_OFFSET + PAGE_SIZE,
+          }}
           previousLabel="Newer"
           nextLabel="Older"
         />
@@ -558,6 +566,7 @@ export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext
           label="Group usage by"
           source={{ param: 'group' }}
           defaultTab="day"
+          resetParams={['page']}
           tabs={GROUP_BYS.map((groupBy) => ({
             id: groupBy,
             title: GROUP_TITLES[groupBy],

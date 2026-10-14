@@ -14,6 +14,7 @@ export const LLM_WINDOWS = ['1d', '7d', '30d', 'all'] as const
 export type LlmWindow = (typeof LLM_WINDOWS)[number]
 
 export const PAGE_SIZE = 100
+export const MAX_OFFSET = 50_000
 
 export interface UsageEventRow {
   id?: string | number | null
