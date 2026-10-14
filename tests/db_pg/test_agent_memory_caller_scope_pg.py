@@ -64,7 +64,7 @@ def shared_agent(state_backend, seeded_app_both):
 def _notebook(session) -> str:
     from app.api.kai import _agent_workspace_members
 
-    return _agent_workspace_members(session).get(".claude/agent-memory.md", b"").decode("utf-8")
+    return _agent_workspace_members(session).get(".claude/rules/agent_memory.md", b"").decode("utf-8")
 
 
 def test_a_shared_caller_gets_only_their_own_notes_until_the_owner_shares(shared_agent):
@@ -90,6 +90,18 @@ def test_a_shared_caller_gets_only_their_own_notes_until_the_owner_shares(shared
 
     assert _notebook(sessions["colleague2@test.com"]) == ""
 
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo
+
+    channel_thread = chat_session_repo().create_session(
+        user_email="admin@test.com",
+        surface=Surface.SLACK_THREAD,
+        slack_channel_id="C1",
+        slack_thread_ts="1.0",
+        agent_id=agent_id,
+    )
+    assert _notebook(channel_thread) == ""
+
     shared = env["client"].patch(
         f"/api/v1/agents/{agent_id}/memories/{shared_agent['owner_note']}",
         json={"action": "share"},
@@ -100,6 +112,8 @@ def test_a_shared_caller_gets_only_their_own_notes_until_the_owner_shares(shared
     assert OWNER_NOTE in _notebook(analyst_session)
     colleague_view = _notebook(sessions["colleague2@test.com"])
     assert OWNER_NOTE in colleague_view and CALLER_NOTE not in colleague_view
+    channel_view = _notebook(channel_thread)
+    assert OWNER_NOTE in channel_view and CALLER_NOTE not in channel_view
 
     env["client"].patch(
         f"/api/v1/agents/{agent_id}/memories/{shared_agent['owner_note']}",
