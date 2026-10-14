@@ -1,6 +1,6 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { useState } from 'react'
-import { RowActions, type RowAction } from '../../patterns'
+import { RowActions, formatTimestamp, type RowAction } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import type { ScheduleRow } from './types'
 
@@ -36,16 +36,12 @@ const VERB: Record<string, string> = {
   needs_attention: 'A tool call was refused',
 }
 
-function formatTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-}
-
 function whatHappened(a: NonNullable<ScheduleRow['attention_summary']>): string {
   if (a.count === 1) {
     const verb = VERB[a.last_status ?? ''] ?? 'Needs you'
-    return a.last_at ? `${verb} ${formatTime(a.last_at)}` : verb
+    return a.last_at ? `${verb} ${formatTimestamp(a.last_at)}` : verb
   }
-  const since = a.first_at ? ` since ${formatTime(a.first_at)}` : ''
+  const since = a.first_at ? ` since ${formatTimestamp(a.first_at)}` : ''
   return a.all_failed ? `Failed ${a.count} times${since}` : `${a.count} runs need you${since}`
 }
 

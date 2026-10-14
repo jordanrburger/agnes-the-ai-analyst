@@ -1,11 +1,17 @@
 import { Button, FormGroup, Label, Link, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { FactList, type DetailHeader, type DetailSection, type Fact } from '../../patterns'
+import {
+  FactList,
+  Timestamp,
+  type DetailHeader,
+  type DetailSection,
+  type Fact,
+} from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import type { FormSections } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
-import { formatDate, plural } from '../admin-users/format'
+import { plural } from '../admin-users/format'
 import { AccessBody, accessMeta, GroupsBody, PolicyBody } from './access'
 import { profileKeys, type EffectiveAccess, type MeProfileApi, type Profile } from './api'
 import { NotificationsBody, notificationsMeta } from './notifications'
@@ -170,7 +176,11 @@ export function profileAside(profile: Profile, access: AccessQuery): DetailSecti
   const facts: Fact[] = [
     { key: 'email', label: 'Email', value: account.email },
     { key: 'name', label: 'Display name', value: account.name || '—' },
-    { key: 'since', label: 'Member since', value: formatDate(account.created_at) },
+    {
+      key: 'since',
+      label: 'Member since',
+      value: <Timestamp value={account.created_at} dateOnly />,
+    },
     { key: 'groups', label: 'Groups', value: String(profile.memberships.length) },
   ]
   if (access.data)

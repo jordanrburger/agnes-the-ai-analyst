@@ -288,3 +288,9 @@ full-suite run, so a finished page took one to two days to land. The shared
 registry conflict D5 avoided is gone since the per-page `web/pages/*.json`
 files (#3944).
 **Source:** keboola/agnes-the-ai-analyst#3132 (2026-10-13)
+
+### D28: How does a page show a date or time?
+
+**Answer:** Through the `Timestamp` pattern, or `formatTimestamp` / `formatAbsolute` / `formatExact` from the patterns barrel where a string is needed. Relative under 7 days, otherwise the browser locale's medium date and short time in the viewer's zone, with local and UTC on hover. A page never calls `toLocaleString` or `Intl.DateTimeFormat` on a date and never writes its own "N days ago". Principle: `docs/ux-principles/dates.md`.
+**Why:** Pages formatted the same moment five different ways, and a server time in UTC could not be told from a local one.
+**Source:** keboola/agnes-the-ai-analyst#4125
