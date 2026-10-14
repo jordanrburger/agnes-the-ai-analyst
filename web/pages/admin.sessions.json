@@ -32,9 +32,7 @@
       ".obs-subtitle",
       ".obs-narrative",
       ".obs-window",
-      ".apg-timerange",
       ".obs-kpi-label",
-      ".kpi-tile__label",
       ".obs-kpis",
       "#obs-kpis",
       ".obs-filters",
@@ -43,7 +41,10 @@
       ".index-page > p",
       ".index-page .tab-strip",
       ".index-toolbar",
-      ".index-page__body"
+      ".index-page > [aria-label=\"Window\"]",
+      ".index-page > [aria-label=\"Session totals\"]",
+      ".index-page .data-table-wrap",
+      ".index-page .state-panel"
     ],
     "reason": "The twin draws its eyebrow, intro, narrative, window dropdown, KPI cards, filter row and session table by hand with inline styles; React has no eyebrow, renders the intro and narrative as plain paragraphs, KpiTiles with sparklines, a segmented TimeRange, ViewTabs for the twin's errors checkbox and sort, the IndexPage toolbar with the shared Filter and Display menus, and the IndexPage table and pager. Each pair is masked on both heads."
   }
