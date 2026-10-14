@@ -117,7 +117,11 @@ function AdminExtractionRoute() {
   })
 
   const setSearch = (patch: Partial<ExtractionSearch>) =>
-    void navigate({ search: (prev) => validateSearch({ ...prev, ...patch }), replace: true })
+    void navigate({
+      search: (prev) => validateSearch({ ...prev, ...patch }),
+      replace: true,
+      resetScroll: false,
+    })
 
   const rows = fleet.data?.connections
   const connectionItems = (allConnections.data?.connections ?? [])

@@ -60,10 +60,19 @@ export const FLEET_COLUMNS: Column<FleetRow>[] = [
     id: 'files',
     header: 'Files',
     cell: (row) =>
-      row.run
-        ? `${fmtNum(row.run.files_done)} / ${fmtNum(row.run.files_seen)}` +
-          (row.run.filtered_by_age ? ` (${fmtNum(row.run.filtered_by_age)} filtered by age)` : '')
-        : '—',
+      row.run ? (
+        <span className="tw:whitespace-nowrap">
+          {`${fmtNum(row.run.files_done)} / ${fmtNum(row.run.files_seen)}`}
+          {row.run.filtered_by_age ? (
+            <>
+              <br />
+              {`${fmtNum(row.run.filtered_by_age)} filtered by age`}
+            </>
+          ) : null}
+        </span>
+      ) : (
+        '—'
+      ),
   },
   { id: 'rate', header: 'Files/min', cell: (row) => fmtRate(row.files_per_min) },
   { id: 'facts', header: 'Facts', cell: (row) => factsText(row.facts) },
