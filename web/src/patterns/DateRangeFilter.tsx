@@ -1,0 +1,61 @@
+import { DateRangePicker, type DateRange } from '@keboola/design'
+
+export interface DateRangeValue {
+  since: string
+  until: string
+}
+
+export interface DateRangeFilterProps {
+  value: DateRangeValue
+  onChange: (value: DateRangeValue) => void
+  placeholder?: string
+  disabled?: boolean
+}
+
+function parseDay(day: string): Date | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
+  if (!match) return undefined
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+}
+
+function formatDay(date: Date | undefined): string {
+  if (!date) return ''
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day}`
+}
+
+function daysAgo(days: number): DateRange {
+  const to = new Date()
+  const from = new Date(to.getFullYear(), to.getMonth(), to.getDate() - days)
+  return { from, to }
+}
+
+const PRESETS = [
+  { label: 'Last 7 days', range: daysAgo(7) },
+  { label: 'Last 30 days', range: daysAgo(30) },
+  { label: 'Last 90 days', range: daysAgo(90) },
+  { label: 'All time' },
+]
+
+export function DateRangeFilter({
+  value,
+  onChange,
+  placeholder = 'All time',
+  disabled,
+}: DateRangeFilterProps) {
+  const from = parseDay(value.since)
+  const to = parseDay(value.until)
+  const range: DateRange | undefined = from ? { from, to } : undefined
+  return (
+    <DateRangePicker
+      value={range}
+      onChange={(next) => onChange({ since: formatDay(next?.from), until: formatDay(next?.to) })}
+      presets={PRESETS}
+      placeholder={placeholder}
+      disabled={disabled}
+      disabledDays={{ after: new Date() }}
+      align="end"
+    />
+  )
+}

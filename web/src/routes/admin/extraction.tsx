@@ -96,6 +96,10 @@ function AdminExtractionRoute() {
     queryFn: () => client.fleet(scope),
     refetchInterval: REFRESH_MS,
   })
+  const allConnections = useQuery({
+    queryKey: [...FLEET_KEY, 'all'],
+    queryFn: () => client.fleet('all'),
+  })
   const breakdown = useQuery({
     queryKey: ['admin-extraction', 'breakdown', connection, since, until],
     queryFn: () => client.breakdown(connection as string, since, until),
@@ -116,16 +120,28 @@ function AdminExtractionRoute() {
     void navigate({ search: (prev) => validateSearch({ ...prev, ...patch }), replace: true })
 
   const rows = fleet.data?.connections
-  const connectionItems = (fleet.data?.connections ?? []).map((row) => ({
-    value: row.connection_id,
-    label: row.connection_name || row.connection_id,
-  }))
+  const connectionItems = (allConnections.data?.connections ?? [])
+    .map((row) => ({
+      value: row.connection_id,
+      label: row.connection_name || row.connection_id,
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label))
   const totals = fleet.data?.totals
   const jobs = fleet.data?.jobs ?? {}
   const jobFacts = Object.entries(jobs).map(([kind, counts]) => ({
     label: kind,
     value: `${counts.running ?? 0} running · ${counts.queued ?? 0} queued`,
   }))
+  const facts = totals
+    ? [
+        {
+          label: 'Est. cost',
+          value: fmtCost(totals.estimated_cost_usd),
+          hint: totals.cost_note || undefined,
+        },
+        ...jobFacts,
+      ]
+    : jobFacts
 
   const rowActions = (row: FleetRow) => {
     const id = row.connection_id
@@ -181,9 +197,14 @@ function AdminExtractionRoute() {
   return (
     <IndexPage
       header={{
-        title: 'Extraction',
-        subtitle:
-          'Fleet view of SharePoint extraction runs: pace, stuck crawls, cost and reconciliation.',
+        title: 'Data',
+        subtitle: (
+          <>
+            One screen for every SharePoint connection's crawl and fact-graph pass: is it on pace,
+            is anything stuck, what is it costing. Connections live at{' '}
+            <a href="/admin/data-sources">Sources</a>.
+          </>
+        ),
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/extraction')} />}
       views={
@@ -211,16 +232,11 @@ function AdminExtractionRoute() {
                 { label: 'Files/min', value: fmtRate(totals.files_per_min) },
                 { label: 'Facts docs done', value: fmtNum(totals.facts_docs_done) },
                 { label: 'Stuck', value: fmtNum(totals.stuck) },
-                {
-                  label: 'Est. cost',
-                  value: fmtCost(totals.estimated_cost_usd),
-                  footnote: totals.cost_note,
-                },
               ]}
               columns={4}
             />
           ) : null}
-          <FactStrip label="Background jobs" facts={jobFacts} />
+          <FactStrip label="Cost and background jobs" facts={facts} />
         </>
       }
       sections={
