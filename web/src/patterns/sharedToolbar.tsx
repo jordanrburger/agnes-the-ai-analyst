@@ -60,11 +60,13 @@ export function mergeFacets(sections: SharedSection<unknown>[]): {
       ? first.label
       : `${members.map((m) => m.section.name).join(' / ')} · ${first.label}`
     const counts = members.some((m) => m.facet.counts)
-      ? members.reduce<Record<string, number>>((acc, m) => {
-          for (const [value, n] of Object.entries(m.facet.counts ?? {}))
-            acc[value] = (acc[value] ?? 0) + n
-          return acc
-        }, {})
+      ? Object.fromEntries(
+          members.reduce((acc, m) => {
+            for (const [value, n] of Object.entries(m.facet.counts ?? {}))
+              acc.set(value, (acc.get(value) ?? 0) + n)
+            return acc
+          }, new Map<string, number>()),
+        )
       : undefined
     return {
       ...first,
