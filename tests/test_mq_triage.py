@@ -435,13 +435,15 @@ REMOVED = datetime(2026, 10, 14, 12, 0, tzinfo=UTC)
 @pytest.mark.parametrize(
     ("enqueued", "culprit"),
     [
-        pytest.param(REMOVED - timedelta(minutes=5), 12, id="ahead-at-the-removal"),
+        pytest.param(REMOVED - timedelta(minutes=15), 12, id="ahead-at-the-removal"),
+        pytest.param(REMOVED - timedelta(minutes=5), None, id="behind-at-the-removal"),
         pytest.param(REMOVED + timedelta(minutes=5), None, id="entered-after-the-removal"),
     ],
 )
-def test_a_queue_conflict_blames_only_a_pr_that_was_queued_at_the_removal(enqueued, culprit):
+def test_a_queue_conflict_blames_only_a_pr_that_was_ahead_at_the_removal(enqueued, culprit):
     result = mq.Conflict(True, 12, ("notes.md",))
-    verdict = mq.classify_conflict(result, "merge_conflict", {12: enqueued}, REMOVED, "checked", "main")
+    entered = REMOVED - timedelta(minutes=10)
+    verdict = mq.classify_conflict(result, "merge_conflict", {12: enqueued}, REMOVED, "checked", "main", entered)
     assert (verdict.cls, verdict.culprit, verdict.blocker) == (mq.QUEUE_CONFLICT, culprit, 12)
 
 

@@ -10,8 +10,8 @@ from dataclasses import dataclass
 
 DESCRIPTION = "Take a PR back out of the merge queue until it re-ran what the queue left failed or unfinished."
 RETRY_LABEL = "queue-retry"
-RETEST_LABEL = "ejection-retest"
 RETEST_CHECK = "ejection-retest"
+CI_WORKFLOW = "ci.yml"
 MAX_FAILURES_LISTED = 5
 TEST_ID = re.compile(r"^(tests|connectors)/\S+\.py::\S")
 
@@ -58,7 +58,9 @@ def decide(removal: Removal | None, retest: str, has_retry_label: bool) -> Decis
     return Decision("dequeue", f"{RETEST_CHECK} is {retest} on this head")
 
 
-def comment_body(removal: Removal, head: str, retest: str, failures: list[str], run_url: str | None) -> str:
+def comment_body(
+    removal: Removal, head: str, retest: str, failures: list[str], run_url: str | None, rerun: str | None
+) -> str:
     lines = [
         (
             f"Taken back out of the merge queue: on {removal.at} the queue ejected this PR for failed checks, "
@@ -73,8 +75,14 @@ def comment_body(removal: Removal, head: str, retest: str, failures: list[str], 
         lines.append("")
     if run_url:
         lines.extend([f"Merge-group run: {run_url}", ""])
+    absent = (
+        f"CI is re-running on this head now ({rerun}); queue the PR again once `{RETEST_CHECK}` is green."
+        if rerun
+        else f"Re-run CI on this head (`gh run rerun` on its latest CI run, or push), then queue the PR again once "
+        f"`{RETEST_CHECK}` is green."
+    )
     steps = {
-        "absent": f"CI is re-running now (the `{RETEST_LABEL}` label started it); queue the PR again once `{RETEST_CHECK}` is green.",
+        "absent": absent,
         "pending": f"Wait for `{RETEST_CHECK}` to finish on this head, then queue the PR again.",
         "failure": "The re-run failed: fix it and push; the next CI run re-checks it.",
     }
@@ -102,16 +110,17 @@ def _graphql(query: str, **variables: object) -> dict:
     return json.loads(_gh(*args))
 
 
-def retest_status(check_runs: list[dict]) -> str:
-    if not check_runs:
+def retest_status(check_runs: list[dict], since: str) -> str:
+    runs = [run for run in check_runs if (run.get("started_at") or "") >= since and run.get("conclusion") != "skipped"]
+    if not runs:
         return "absent"
-    latest = max(check_runs, key=lambda run: run.get("started_at") or "")
+    latest = max(runs, key=lambda run: run.get("started_at") or "")
     if latest.get("status") != "completed":
         return "pending"
     return "success" if latest.get("conclusion") == "success" else "failure"
 
 
-def _retest_status(repo: str, head: str) -> str:
+def _retest_status(repo: str, head: str, since: str) -> str:
     runs = json.loads(
         _gh(
             "api",
@@ -120,7 +129,22 @@ def _retest_status(repo: str, head: str) -> str:
             ".check_runs",
         )
     )
-    return retest_status(runs)
+    return retest_status(runs, since)
+
+
+def _rerun_ci(repo: str, head: str) -> str | None:
+    runs = json.loads(
+        _gh(
+            "api",
+            f"repos/{repo}/actions/workflows/{CI_WORKFLOW}/runs?head_sha={head}&event=pull_request&per_page=1",
+            "--jq",
+            "[.workflow_runs[] | {id, status, html_url}]",
+        )
+    )
+    if not runs or runs[0]["status"] != "completed":
+        return None
+    _gh("api", "-X", "POST", f"repos/{repo}/actions/runs/{runs[0]['id']}/rerun")
+    return runs[0]["html_url"]
 
 
 def _labels(repo: str, number: int) -> set[str]:
@@ -178,7 +202,9 @@ def main() -> int:
         if nodes
         else None
     )
-    retest = _retest_status(args.repo, args.head) if removal and removal.reason == "failed_checks" else "absent"
+    retest = (
+        _retest_status(args.repo, args.head, removal.at) if removal and removal.reason == "failed_checks" else "absent"
+    )
     decision = decide(removal, retest, RETRY_LABEL in _labels(args.repo, args.pr))
     print(f"#{args.pr}: {decision.action} ({decision.reason})")
     if decision.action not in ("allow-once", "dequeue"):
@@ -195,8 +221,12 @@ def main() -> int:
 
     assert removal is not None
     _graphql(_DEQUEUE, id=current["id"])
+    rerun = None
     if retest == "absent":
-        _gh("pr", "edit", str(args.pr), "--repo", args.repo, "--add-label", RETEST_LABEL)
+        try:
+            rerun = _rerun_ci(args.repo, args.head)
+        except subprocess.CalledProcessError as error:
+            print(f"#{args.pr}: could not re-run CI ({error.stderr.strip()[:200]})")
     try:
         failures, run_url = _failures(args.repo, removal.group_commit) if removal.group_commit else ([], None)
     except subprocess.CalledProcessError as error:
@@ -210,7 +240,7 @@ def main() -> int:
         args.repo,
         "--body-file",
         "-",
-        stdin=comment_body(removal, args.head, retest, failures, run_url),
+        stdin=comment_body(removal, args.head, retest, failures, run_url, rerun),
     )
     return 0
 

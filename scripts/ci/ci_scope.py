@@ -447,8 +447,8 @@ def plan(
 ) -> Plan:
     scope, tests, reason = decide(repo_dir, base_sha, head_sha, impacted=impacted)
     extra = sorted(set(also) - set(tests))
-    if extra and scope in (IMPACTED, DOCS):
-        scope, tests = IMPACTED, sorted({*tests, *extra})
+    if extra and scope in (IMPACTED, DOCS, SAMPLE):
+        scope, tests = (SAMPLE if scope == SAMPLE else IMPACTED), sorted({*tests, *extra})
         reason = f"{reason}; plus {len(extra)} test files the merge queue left failed or unfinished"
     if scope == FULL:
         try:

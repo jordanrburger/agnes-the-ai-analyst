@@ -644,6 +644,15 @@ def _removal(event: dict) -> Removal:
     )
 
 
+def entered_queue_before(events: Sequence[dict], at: datetime) -> datetime | None:
+    added = [
+        datetime.fromisoformat(e["createdAt"])
+        for e in events
+        if e["__typename"] == "AddedToMergeQueueEvent" and datetime.fromisoformat(e["createdAt"]) <= at
+    ]
+    return max(added, default=None)
+
+
 def latest_ejection(events: Sequence[dict]) -> Removal | None:
     removals = [_removal(e) for e in events if e["__typename"] == "RemovedFromMergeQueueEvent"]
     removals = [r for r in removals if r.reason not in LANDED_REASONS]
@@ -1118,7 +1127,8 @@ def triage(gh: GitHub, number: int, run_id: int | None, who: Identity, cfg: Conf
 
     reason = report.reason
     if reason in CONFLICT_REASONS | BUILD_REASONS or (reason in CI_REASONS and not target_runs):
-        return finish(conflict_verdict(gh, number, pr["headRefOid"], reason, entries, at, cfg, repo))
+        entered = entered_queue_before(events, at)
+        return finish(conflict_verdict(gh, number, pr["headRefOid"], reason, entries, at, entered, cfg, repo))
     if reason not in CI_REASONS and reason != "run":
         actor = removal.actor if removal else ""
         return finish(
@@ -1165,6 +1175,7 @@ def conflict_verdict(
     reason: str,
     entries: dict[int, tuple[int, datetime]],
     removed_at: datetime,
+    entered_at: datetime | None,
     cfg: Config,
     repo: Path,
 ) -> Verdict:
@@ -1179,20 +1190,33 @@ def conflict_verdict(
     queue = ", ".join(f"#{n}" for n in ahead) or "nothing"
     checked = f"checked {cfg.base_branch}@{base[:10]} + queue {queue} in queue order, as it is now"
     enqueued = {n: at for n, (_, at) in entries.items()}
-    return classify_conflict(result, reason, enqueued, removed_at, checked, cfg.base_branch)
+    return classify_conflict(result, reason, enqueued, removed_at, checked, cfg.base_branch, entered_at)
 
 
 def classify_conflict(
-    result: Conflict, reason: str, enqueued: dict[int, datetime], removed_at: datetime, checked: str, base: str
+    result: Conflict,
+    reason: str,
+    enqueued: dict[int, datetime],
+    removed_at: datetime,
+    checked: str,
+    base: str,
+    entered_at: datetime | None = None,
 ) -> Verdict:
     if result.conflicts:
         partner = f"#{result.with_pr}" if result.with_pr else base
         evidence = [f"conflicts now with {partner} in {', '.join(result.files)}", checked]
         culprit = result.with_pr
-        if result.with_pr is not None and enqueued.get(result.with_pr, removed_at) > removed_at:
+        partner_at = enqueued.get(result.with_pr, removed_at) if result.with_pr is not None else removed_at
+        if result.with_pr is not None and partner_at > removed_at:
             culprit = None
             evidence.append(
-                f"#{result.with_pr} entered the queue at {enqueued[result.with_pr].isoformat()}, after the removal: "
+                f"#{result.with_pr} entered the queue at {partner_at.isoformat()}, after the removal: "
+                "it did not cause the removal, it blocks a re-enqueue"
+            )
+        elif result.with_pr is not None and entered_at is not None and partner_at > entered_at:
+            culprit = None
+            evidence.append(
+                f"#{result.with_pr} entered the queue at {partner_at.isoformat()}, behind this PR: "
                 "it did not cause the removal, it blocks a re-enqueue"
             )
         if result.skipped:

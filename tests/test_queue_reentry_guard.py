@@ -2,7 +2,6 @@ import pytest
 
 from scripts.ci.queue_reentry_guard import (
     MAX_FAILURES_LISTED,
-    RETEST_LABEL,
     RETRY_LABEL,
     Removal,
     comment_body,
@@ -47,23 +46,36 @@ def test_a_pr_ejected_on_failed_checks_reenters_only_after_its_retest_passed(rem
         pytest.param(
             [{"status": "completed", "conclusion": "cancelled", "started_at": "1"}], "failure", id="cancelled"
         ),
+        pytest.param(
+            [{"status": "completed", "conclusion": "skipped", "started_at": "2"}], "absent", id="skipped-not-ejected"
+        ),
+        pytest.param(
+            [{"status": "completed", "conclusion": "success", "started_at": "0"}], "absent", id="passed-before-ejection"
+        ),
     ],
 )
-def test_the_latest_retest_check_decides_its_status(runs, status):
-    assert retest_status(runs) == status
+def test_the_latest_retest_check_since_the_ejection_decides_its_status(runs, status):
+    assert retest_status(runs, "1") == status
 
 
-def test_the_comment_carries_the_head_the_failures_the_run_and_both_labels():
+def test_the_comment_carries_the_head_the_failures_the_run_the_rerun_and_the_label():
     failures = [f"tests/test_x.py::test_{i}: failed" for i in range(MAX_FAILURES_LISTED + 2)]
 
-    body = comment_body(EJECTED, "b1cbcbf90abc", "absent", failures, "https://github.com/o/r/actions/runs/1")
+    body = comment_body(
+        EJECTED,
+        "b1cbcbf90abc",
+        "absent",
+        failures,
+        "https://github.com/o/r/actions/runs/1",
+        "https://github.com/o/r/actions/runs/2",
+    )
 
     assert "b1cbcbf90" in body
     assert all(failure in body for failure in failures[:MAX_FAILURES_LISTED])
     assert failures[MAX_FAILURES_LISTED] not in body
     assert "https://github.com/o/r/actions/runs/1" in body
     assert RETRY_LABEL in body
-    assert RETEST_LABEL in body
+    assert "https://github.com/o/r/actions/runs/2" in body
 
 
 def test_only_annotations_that_name_a_test_are_listed():
