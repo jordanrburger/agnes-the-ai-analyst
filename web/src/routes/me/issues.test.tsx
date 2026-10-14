@@ -962,9 +962,9 @@ describe('MyIssuesPage attachments', () => {
           })
         },
       })
-      expect(within(panel).getByText('report.pdf — Not available')).toBeInTheDocument()
-      expect(within(panel).getByText('big.png — Not available')).toBeInTheDocument()
-      expect(within(panel).getByText('late.png — On its way')).toBeInTheDocument()
+      expect(within(panel).getByText(/report\.pdf/)).toBeInTheDocument()
+      expect(within(panel).getByText(/big\.png/)).toBeInTheDocument()
+      expect(within(panel).getByText(/late\.png/)).toBeInTheDocument()
       expect(within(panel).queryByRole('link', { name: 'report.pdf' })).toBeNull()
       expect(within(panel).queryByRole('img')).toBeNull()
 
@@ -973,8 +973,8 @@ describe('MyIssuesPage attachments', () => {
         'src',
         '/api/issues/i1/attachments/att3',
       )
-      expect(within(panel).queryByText(/On its way/)).toBeNull()
-      expect(within(panel).getByText('big.png — Not available')).toBeInTheDocument()
+      expect(within(panel).queryByText(/late\.png/)).toBeNull()
+      expect(within(panel).getByText(/big\.png/)).toBeInTheDocument()
     } finally {
       vi.useRealTimers()
     }

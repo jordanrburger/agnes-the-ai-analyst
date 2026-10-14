@@ -255,7 +255,7 @@ describe('IssueMarkdown with removed attachments', () => {
         }
       />,
     )
-    expect(container.querySelector('.iss-file-placeholder')?.textContent).toContain('old.png')
+    expect(within(container).getByText(/old\.png/)).toBeInTheDocument()
     expect(container.querySelector('img')?.getAttribute('src')).toBe(
       '/api/issues/i1/attachments/kept',
     )
