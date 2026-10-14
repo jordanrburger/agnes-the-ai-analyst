@@ -6,7 +6,7 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0298_attachment_fetch_faults"
+_PREV = "0299_source_gaps_off_review"
 _THIS = "0305_sp_binding_corpus_id"
 
 
