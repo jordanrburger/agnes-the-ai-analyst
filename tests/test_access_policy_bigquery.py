@@ -441,3 +441,28 @@ class TestFailClosedOnBigQueryExecutionFailure:
         assert r.status_code == 500, r.text
         assert original_sql not in stub_analytics.fetchmany_calls
         assert stub_analytics.fetchmany_calls == []
+
+
+class TestDryRunNeverRevealsPolicySql:
+    def test_a_policied_table_withholds_the_rewritten_sql_for_the_caller_and_for_an_admin(
+        self, policied_bq_invoices, stub_bq_for_endpoint, monkeypatch
+    ):
+        def _executed(*_args, **_kwargs):
+            raise AssertionError("a dry run must not execute the statement on BigQuery")
+
+        monkeypatch.setattr("app.api.query.run_bq_query_to_arrow", _executed, raising=False)
+
+        for token in (policied_bq_invoices["team_a_token"], policied_bq_invoices["admin_token"]):
+            r = policied_bq_invoices["client"].post(
+                "/api/query",
+                json={"sql": "SELECT * FROM invoices", "dry_run": True},
+                headers=_auth(token),
+            )
+
+            assert r.status_code == 200, r.text
+            body = r.json()
+            assert body["dry_run"] is True
+            assert body["engine"] == "bigquery"
+            assert body["rewritten_sql"] is None
+            assert body["rewritten_sql_withheld"] == "access_policy"
+            assert "list_contains" not in r.text
