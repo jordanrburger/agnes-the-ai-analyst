@@ -47,7 +47,6 @@ from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
     get_agent_profiles_enabled,
-    get_company_decisions_enabled,
     get_contribute_skill_enabled,
     get_instance_brand,
     get_instance_brand_short,
@@ -67,6 +66,7 @@ from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.router import (
     _artifacts_enabled,
     _build_context,
+    _company_decisions_available,
     _detail_back,
     _get_or_mint_web_csrf,
     _issue_reporting_available,
@@ -146,7 +146,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "contribute_skill": get_contribute_skill_enabled,
     "mcp_connector_ui": get_mcp_connector_ui_enabled,
     "metric_governance": get_metric_governance_enabled,
-    "company_decisions": get_company_decisions_enabled,
+    "company_decisions": _company_decisions_available,
     "news": get_news_enabled,
     "corporate_memory_v2": _corporate_memory_available,
 }

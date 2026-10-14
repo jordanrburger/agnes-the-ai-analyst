@@ -1,0 +1,15 @@
+{
+  "path": "/decisions/$",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Decision",
+    "chrome": "app",
+    "guard": "company_decisions",
+    "admin": false,
+    "entity": "company_decision"
+  }
+}
