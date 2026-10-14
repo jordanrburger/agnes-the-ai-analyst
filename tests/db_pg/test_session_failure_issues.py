@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -8,6 +9,7 @@ from app.worker import kinds_session_failure_issues as job
 from src.session_analysis.failure_issues import SYSTEM_REPORTER_ID
 
 NOW = datetime.now(UTC).replace(microsecond=0)
+MODEL_TEXT = "model-text-7f3e9a"
 CFG = {"min_conversations": 3, "min_users": 2, "window_days": 14, "max_sessions_per_update": 25}
 
 
@@ -36,10 +38,10 @@ def _failure(thread_id, user_id, *, ended, tool="run_query", failure_type="tool_
             "model": "test",
             "prompt_version": 1,
             "task_category": "data-analysis",
-            "task_summary": "transcript-only words that must stay out of the issue",
+            "task_summary": MODEL_TEXT,
             "task_succeeded": False,
             "failure_type": failure_type,
-            "failure_detail": f"The {tool} tool returned a server error.",
+            "failure_detail": MODEL_TEXT,
             "tools_used": [tool, "search"],
             "tool_count_by_name": {tool: 2, "search": 1},
             "tool_error_count": 1,
@@ -67,8 +69,7 @@ def test_recurring_tool_failure_files_one_evidenced_issue(pg_app):
     assert issue["context_json"]["session_analysis_cluster"] == "tool_error:run_query"
     assert issue["context_json"]["conversations"] == 3
     assert "https://agnes.example.com/admin/session-analysis?thread=t0&source=chat" in issue["body"]
-    assert "transcript-only" not in issue["body"]
-    assert "server error" not in issue["body"]
+    assert MODEL_TEXT not in json.dumps(issue, default=str)
 
 
 def test_threshold_needs_both_conversations_and_distinct_users(pg_app):

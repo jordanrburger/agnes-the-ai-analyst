@@ -25,11 +25,13 @@ class SessionFailureIssuesPgRepository:
             acquired = bool(
                 conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtext(:name))"), {"name": _RUN_LOCK_NAME}).scalar()
             )
+            conn.commit()
             try:
                 yield acquired
             finally:
                 if acquired:
                     conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:name))"), {"name": _RUN_LOCK_NAME})
+                    conn.commit()
         finally:
             conn.close()
 
