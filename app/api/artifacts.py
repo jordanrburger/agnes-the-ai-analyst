@@ -141,6 +141,8 @@ def _actor(user: Any, *, level: str | None = None) -> dict:
     out: dict[str, Any] = {"id": human_id(user), "agent_id": getattr(user, "agent_id", None)}
     if isinstance(user, PRINCIPAL_TYPES):
         out["principal"] = user
+    if isinstance(user, dict) and user.get("pat_kind") == "agent_pat":
+        out["pat_kind"] = "agent_pat"
     if level is not None:
         out["level"] = level
     return out

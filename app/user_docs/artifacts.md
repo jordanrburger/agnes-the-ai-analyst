@@ -797,6 +797,17 @@ copies any of the four. In the command line the Knowledge map is
 
 ## Following and presenting
 
+- {{ brand }} can **follow** artifacts for you, once your administrator has
+  switched the personal artifact agent on. You follow an artifact by creating
+  or publishing it, commenting or replying on it, being mentioned in it or
+  having it shared with you; just opening one follows it for 14 days. In your
+  first follow {{ brand }} also looks back 30 days at what you already took
+  part in. A follow is private to you and different from a watch: it decides
+  which changes concern you, a watch decides where updates are delivered.
+  Unfollow an artifact and nothing you do on it follows it again until you
+  follow it by hand. Turn automatic following off for yourself with
+  `agnes artifact follow settings --auto-follow off`; read what you follow with
+  `agnes artifact follow list` and the changes with `agnes artifact events`.
 - **Watch** an artifact someone shared with you — the *Watch* toggle on its
   row at [Artifacts](/artifacts) — to be told about new versions and
   comments. Manage what you watch and where the updates go at
