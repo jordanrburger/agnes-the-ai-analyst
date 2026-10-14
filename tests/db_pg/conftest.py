@@ -504,10 +504,10 @@ def _seed_both(state_backend, tmp_path, monkeypatch) -> dict:
 
     if state_backend == "duckdb":
         # DuckDB side: ensure system DB is created + system groups seeded
-        from src.db import close_system_db, get_system_db
+        from src.db import _seed_system_groups, close_system_db, get_system_db
 
         close_system_db()
-        get_system_db()  # triggers _ensure_schema + _seed_system_groups
+        _seed_system_groups(get_system_db())
 
     u = users_repo()
     u.create(id="admin1", email="admin@test.com", name="Admin")

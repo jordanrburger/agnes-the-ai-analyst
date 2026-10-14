@@ -342,7 +342,19 @@ matched exactly, a two-part path in the project the job runs in, and a table
 the caller may not read is never named) when, outside string literals and comments
 (read by BigQuery's own lexical rules), it contains:
 
-- a backtick, anywhere;
+- a backtick-quoted name that could be part of a path: anything between
+  backticks that is not a plain identifier (a letter or underscore, then
+  letters, digits or underscores; so a dot, a dash, a space, a backslash, a
+  leading digit or nothing at all), or a quoted name directly followed by a
+  `.` (a quoted project, dataset, table or alias used as a qualifier, as in
+  `` `ds`.t `` or `` `t`.col ``); an unterminated backtick is refused too. A
+  plain quoted identifier that is not followed by a `.` stays allowed: a
+  column or alias quoted to escape a reserved word (`` r.`orders` ``,
+  `` AS `group` ``) and a one-part table name (`` FROM `orders` ``), which is
+  read as the same single-part name as the unquoted one. Naming a project or
+  dataset takes a dot: inside the backticks or after them it is refused by
+  this rule, and before them it makes a multi-part table reference, refused
+  by the next one;
 - a table reference of two or more parts (`dataset.table`,
   `project.dataset.table`, `bq.dataset.table`, a quoted or dashed variant)
   that is not a catalog name. A table reference is what follows `FROM`
@@ -1030,8 +1042,11 @@ id.
 - **Daily byte quota** under-counts queries over row-level-security tables,
   because BigQuery does not report their bytes.
 - **Non-admins name tables by catalog name** on the service path while any
-  table reads as passthrough: backticks, multi-part table names and project
-  numbers are refused, and so is a correlated array path written as a table.
+  table reads as passthrough: backtick-quoted paths (a quoted name holding
+  a dot, dash or space, or followed by a dot), multi-part table names and
+  project numbers are refused, and so is a correlated array path written as
+  a table. A plain quoted identifier, such as a column `` r.`orders` ``,
+  stays allowed.
 - **Some BigQuery syntax is refused on the service path** while any table
   reads as passthrough, because the parser does not know it: `APPENDS`,
   `CHANGES`, `ML.EVALUATE`, `ML.TRANSFORM`, `ML.ENTITY_FEATURES_AT_TIME`,

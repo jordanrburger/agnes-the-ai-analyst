@@ -3490,6 +3490,11 @@ p.connection__result {
   background: var(--ds-surface);
 }
 
+.index-page > .kpi-tiles,
+.index-page > .fact-strip {
+  margin-bottom: 14px;
+}
+
 .fact-strip__fact {
   display: flex;
   flex-direction: column;
