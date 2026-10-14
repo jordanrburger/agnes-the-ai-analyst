@@ -11,7 +11,10 @@ from src.db_pg import Base
 
 class DataAppDeployment(Base):
     __tablename__ = "data_app_deployments"
-    __table_args__ = (sa.Index("ix_data_app_deployments_app_started", "app_id", sa.text("started_at DESC")),)
+    __table_args__ = (
+        sa.Index("ix_data_app_deployments_app_started", "app_id", sa.text("started_at DESC")),
+        sa.CheckConstraint("approval_state IN ('draft', 'final')", name="ck_data_app_deployments_approval_state"),
+    )
 
     id: Mapped[str] = mapped_column(sa.String, primary_key=True)
     app_id: Mapped[str] = mapped_column(sa.String, nullable=False)
@@ -25,6 +28,7 @@ class DataAppDeployment(Base):
     )
     finished_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     state: Mapped[str] = mapped_column(sa.String, nullable=False, server_default="deploying")
+    approval_state: Mapped[str] = mapped_column(sa.String, nullable=False, server_default="draft")
     error: Mapped[str] = mapped_column(sa.String, nullable=False, server_default="")
     deploy_check: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     log_tail: Mapped[str] = mapped_column(sa.Text, nullable=False, server_default="")
