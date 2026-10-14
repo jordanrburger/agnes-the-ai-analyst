@@ -8708,6 +8708,7 @@ async def admin_sessions_page(
     return templates.TemplateResponse(request, "admin_sessions.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/session-analysis", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/session-analysis", response_class=HTMLResponse)
 async def admin_session_analysis_page(
     request: Request,
