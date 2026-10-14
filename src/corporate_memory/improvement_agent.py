@@ -263,15 +263,11 @@ class _Run:
         rejected = self._rejected_match(query, ranked, ranked_embedded)
         if rejected is not None:
             candidate, score = rejected
-            evidence = _evidence(signal)
-            new_users = self.proposals.reteaching_users(candidate.id, evidence)
             deliberate = signal.get("confirmed_by_user") is True or bool(signal.get("approved_upstream"))
-            if (
-                new_users is not None
-                and new_users < REOPEN_MIN_NEW_USERS
-                and not deliberate
-                and self.proposals.record_reteaching(candidate.id, evidence)
-            ):
+            new_users = self.proposals.record_reteaching(
+                candidate.id, _evidence(signal), reopen_at=0 if deliberate else REOPEN_MIN_NEW_USERS
+            )
+            if new_users is not None and new_users < REOPEN_MIN_NEW_USERS and not deliberate:
                 logger.info(
                     "memory-improvement: signal %s/%s#%s not proposed: %s:%s (score %.2f)",
                     signal.get("source"),
