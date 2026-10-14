@@ -170,16 +170,23 @@ def metadata_error(document: dict[str, Any], cfg: dict[str, Any]) -> str | None:
     published = normalize_issuer(str(document.get("issuer") or ""))
     if published != normalize_issuer(cfg.get("issuer")):
         return f"discovery document names issuer {published or '(none)'!r}, not the configured issuer"
-    host = issuer_host(cfg.get("issuer"))
     for key in _ENDPOINT_KEYS:
-        value = str(document.get(key) or "")
-        parts = urlsplit(value)
-        if not value:
-            return f"discovery document has no {key}"
-        if parts.scheme != "https":
-            return f"{key} must be an https:// URL, got {value!r}"
-        if parts.netloc.lower() != host:
-            return f"{key} is on {parts.netloc!r}, not on the issuer host {host!r}"
+        problem = endpoint_error(document, cfg, key)
+        if problem:
+            return problem
+    return None
+
+
+def endpoint_error(document: dict[str, Any], cfg: dict[str, Any], key: str) -> str | None:
+    host = issuer_host(cfg.get("issuer"))
+    value = str(document.get(key) or "")
+    parts = urlsplit(value)
+    if not value:
+        return f"discovery document has no {key}"
+    if parts.scheme != "https":
+        return f"{key} must be an https:// URL, got {value!r}"
+    if parts.netloc.lower() != host:
+        return f"{key} is on {parts.netloc!r}, not on the issuer host {host!r}"
     return None
 
 

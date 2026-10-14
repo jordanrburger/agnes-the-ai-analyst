@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.responses import RedirectResponse
@@ -90,6 +91,7 @@ def _okta_metadata(**overrides):
         "authorization_endpoint": OKTA_ISSUER + "/oauth2/v1/authorize",
         "token_endpoint": OKTA_ISSUER + "/oauth2/v1/token",
         "jwks_uri": OKTA_ISSUER + "/oauth2/v1/keys",
+        "userinfo_endpoint": OKTA_ISSUER + "/oauth2/v1/userinfo",
     }
     doc.update(overrides)
     return doc
@@ -100,13 +102,15 @@ class _FakeOAuthClient:
     a per-flow OAuth state (like the real client), and returns a canned
     token from the callback exchange."""
 
-    def __init__(self, token=None, exchange_error=None, metadata=None):
+    def __init__(self, token=None, exchange_error=None, metadata=None, userinfo_response=None):
         self.token = token
         self.exchange_error = exchange_error
         self.metadata = _okta_metadata() if metadata is None else metadata
+        self.userinfo_response = userinfo_response
         self.authorize_kwargs: dict = {}
         self.states: list[str] = []
         self.authorize_access_token = AsyncMock(side_effect=self._exchange)
+        self.userinfo = AsyncMock(side_effect=self._userinfo)
 
     async def load_server_metadata(self):
         return self.metadata
@@ -125,6 +129,11 @@ class _FakeOAuthClient:
         if self.exchange_error is not None:
             raise self.exchange_error
         return self.token
+
+    async def _userinfo(self, **kwargs):
+        if self.userinfo_response is None:
+            raise httpx.ConnectError("userinfo endpoint unreachable")
+        return self.userinfo_response
 
 
 def _install_fake_client(monkeypatch, **kwargs) -> _FakeOAuthClient:
@@ -545,11 +554,12 @@ def test_login_404_when_not_in_allowlist(sso_pg, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _run_flow(client, monkeypatch, *, userinfo, next_path=None, exchange_error=None):
+def _run_flow(client, monkeypatch, *, userinfo, next_path=None, exchange_error=None, **fake_kwargs):
     fake = _install_fake_client(
         monkeypatch,
         token={"userinfo": userinfo} if userinfo is not None else {},
         exchange_error=exchange_error,
+        **fake_kwargs,
     )
     url = "/auth/sso/login" + (f"?next={next_path}" if next_path else "")
     r1 = client.get(url, follow_redirects=False)
@@ -632,6 +642,53 @@ def test_callback_okta_error_paths(sso_okta_pg, monkeypatch):
         assert r.status_code in (302, 307), expected
         assert r.headers["location"] == f"/login?error={expected}"
         assert "access_token" not in r.headers.get("set-cookie", "")
+
+
+def _okta_id_token_without_email_verified():
+    claims = _okta_userinfo()
+    del claims["email_verified"]
+    return claims
+
+
+_OKTA_USERINFO_ANSWER = {"sub": "00u1abcDEF", "email": "user@example.com", "email_verified": True}
+
+
+def test_callback_okta_reads_email_verified_from_userinfo_when_the_id_token_omits_it(sso_okta_pg, monkeypatch):
+    client, _ = sso_okta_pg
+    fake, r = _run_flow(
+        client,
+        monkeypatch,
+        userinfo=_okta_id_token_without_email_verified(),
+        userinfo_response=_OKTA_USERINFO_ANSWER,
+        next_path="/catalog",
+    )
+    assert r.headers["location"] == "/catalog"
+    assert "access_token" in r.headers.get("set-cookie", "")
+    assert fake.userinfo.await_count == 1
+
+    from src.repositories import user_external_identities_repo, users_repo
+
+    user = users_repo().get_by_email("user@example.com")
+    assert user_external_identities_repo().get_by_user_id(user["id"])["subject"] == "00u1abcDEF"
+
+
+def test_callback_okta_userinfo_cannot_verify_a_different_identity(sso_okta_pg, monkeypatch):
+    client, _ = sso_okta_pg
+    without_claim = _okta_id_token_without_email_verified()
+    cases = [
+        (without_claim, {**_OKTA_USERINFO_ANSWER, "sub": "00uSOMEONEELSE"}, None, 1),
+        (without_claim, {**_OKTA_USERINFO_ANSWER, "email": "other@example.com"}, None, 1),
+        (without_claim, {**_OKTA_USERINFO_ANSWER, "email_verified": False}, None, 1),
+        (without_claim, {"sub": "00u1abcDEF", "email": "user@example.com"}, None, 1),
+        (without_claim, _OKTA_USERINFO_ANSWER, _okta_metadata(userinfo_endpoint="https://evil.example/userinfo"), 0),
+        (without_claim, _OKTA_USERINFO_ANSWER, _okta_metadata(userinfo_endpoint=None), 0),
+        (_okta_userinfo(email_verified=False), _OKTA_USERINFO_ANSWER, None, 0),
+    ]
+    for id_token, answer, metadata, expected_calls in cases:
+        fake, r = _run_flow(client, monkeypatch, userinfo=id_token, userinfo_response=answer, metadata=metadata)
+        assert r.headers["location"] == "/login?error=sso_email_unverified", answer
+        assert "access_token" not in r.headers.get("set-cookie", "")
+        assert fake.userinfo.await_count == expected_calls, answer
 
 
 def test_callback_okta_second_login_is_a_subject_hit(sso_okta_pg, monkeypatch):
