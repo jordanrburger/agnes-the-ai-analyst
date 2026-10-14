@@ -16,6 +16,7 @@ export type LlmWindow = (typeof LLM_WINDOWS)[number]
 export const PAGE_SIZE = 100
 
 export interface UsageEventRow {
+  id?: string | number | null
   occurred_at?: string | null
   username?: string | null
   source?: string | null
@@ -86,7 +87,9 @@ function baseQuery({ window, q }: TelemetryFilters) {
   return { since_minutes: Number(window), q: q || undefined }
 }
 
-export function summaryWindow(window: TelemetryWindow): '7d' | '30d' | 'all' {
+export type SummaryWindow = '7d' | '30d' | 'all'
+
+export function summaryWindow(window: TelemetryWindow): SummaryWindow {
   const minutes = Number(window)
   if (minutes <= 10080) return '7d'
   if (minutes <= 43200) return '30d'

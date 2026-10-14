@@ -3,9 +3,11 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import {
+  FactStrip,
   IndexBody,
   KpiTiles,
   ListSearch,
+  StateView,
   TimeRange,
   UrlTabs,
   type Column,
@@ -19,11 +21,13 @@ import {
   LLM_WINDOWS,
   PAGE_SIZE,
   TELEMETRY_WINDOWS,
+  summaryWindow,
   telemetryApi,
   type GroupBy,
   type LlmGroup,
   type LlmWindow,
   type QueryTableRow,
+  type SummaryWindow,
   type TelemetryFilters,
   type TelemetryKpis,
   type TelemetryWindow,
@@ -55,6 +59,12 @@ const LLM_OPTIONS: TimeRangeOption<LlmWindow>[] = LLM_WINDOWS.map((value) => ({
   value,
   ...LLM_LABELS[value],
 }))
+
+const SUMMARY_TITLES: Record<SummaryWindow, string> = {
+  '7d': 'last 7 days',
+  '30d': 'last 30 days',
+  all: 'all time',
+}
 
 const GROUP_TITLES: Record<GroupBy, string> = {
   day: 'Day',
@@ -97,6 +107,24 @@ function kpiTiles(kpis: TelemetryKpis): KpiTile[] {
       footnote: 'LLM spend in window · all usage, unfiltered',
     },
   ]
+}
+
+function KpiOverview({ api, filters }: { api: ApiClient; filters: TelemetryFilters }) {
+  const query = useQuery({
+    queryKey: ['admin-telemetry', 'kpis', filters.window, filters.q],
+    queryFn: () => telemetryApi(api).kpis(filters),
+    placeholderData: keepPreviousData,
+  })
+  if (query.data) {
+    return (
+      <KpiTiles label="Usage in the selected window" tiles={kpiTiles(query.data)} columns={3} />
+    )
+  }
+  return query.isError ? (
+    <StateView state="failed" message="Failed to load usage metrics." />
+  ) : (
+    <StateView state="loading" message="Loading usage metrics…" />
+  )
 }
 
 type EventRow = UsageQuery['rows'][number]
@@ -165,7 +193,7 @@ function EventsTable({
       <IndexBody<EventRow>
         columns={groupBy === 'raw' ? RAW_COLUMNS : groupColumns(groupBy)}
         rows={query.data?.rows}
-        rowKey={(row) => `${row.occurred_at ?? row.bucket}:${row.username ?? ''}:${whatOf(row)}`}
+        rowKey={(row) => String(groupBy === 'raw' ? row.id : row.bucket)}
         state={state}
         tableClassName="ds-table"
         messages={{
@@ -208,31 +236,45 @@ const QUERY_COLUMNS: Column<QueryTableRow>[] = [
 
 function QueryTelemetryTable({ api, window }: { api: ApiClient; window: TelemetryWindow }) {
   const query = useQuery({
-    queryKey: ['admin-telemetry', 'queries', window],
+    queryKey: ['admin-telemetry', 'queries', summaryWindow(window)],
     queryFn: () => telemetryApi(api).queryTelemetry(window),
   })
-  const tables = query.data?.top_tables ?? []
+  const data = query.data
+  const tables = data?.top_tables ?? []
   return (
-    <IndexBody<QueryTableRow>
-      columns={QUERY_COLUMNS}
-      rows={tables}
-      rowKey={(row) => row.table_id ?? ''}
-      state={
-        query.isPending
-          ? 'loading'
-          : query.isError
-            ? 'failed'
-            : tables.length > 0
-              ? 'ready'
-              : 'empty'
-      }
-      tableClassName="ds-table"
-      messages={{
-        loading: 'Loading query telemetry…',
-        empty: 'No query activity in this window.',
-        failed: 'Failed to load query telemetry.',
-      }}
-    />
+    <>
+      {data && (
+        <FactStrip
+          label="Query totals"
+          facts={[
+            { label: 'Scanned', value: formatBytes(data.total_scan_bytes) },
+            { label: 'Remote queries', value: count(data.remote_queries) },
+            { label: 'Local queries', value: count(data.local_queries) },
+            { label: 'Snapshots', value: count(data.snapshot_creates) },
+          ]}
+        />
+      )}
+      <IndexBody<QueryTableRow>
+        columns={QUERY_COLUMNS}
+        rows={tables}
+        rowKey={(row) => row.table_id ?? ''}
+        state={
+          query.isPending
+            ? 'loading'
+            : query.isError
+              ? 'failed'
+              : tables.length > 0
+                ? 'ready'
+                : 'empty'
+        }
+        tableClassName="ds-table"
+        messages={{
+          loading: 'Loading query telemetry…',
+          empty: 'No query activity in this window.',
+          failed: 'Failed to load query telemetry.',
+        }}
+      />
+    </>
   )
 }
 
@@ -261,30 +303,42 @@ function LlmCostTable({ api, window }: { api: ApiClient; window: LlmWindow }) {
   })
   const needsPostgres = query.error instanceof ApiError && query.error.status === 501
   const groups = query.data?.groups ?? []
+  const totals = query.data?.totals
   return (
-    <IndexBody<LlmGroup>
-      columns={LLM_COLUMNS}
-      rows={groups}
-      rowKey={(row) => row.key ?? ''}
-      state={
-        query.isPending
-          ? 'loading'
-          : needsPostgres
-            ? 'blocked'
-            : query.isError
-              ? 'failed'
-              : groups.length > 0
-                ? 'ready'
-                : 'empty'
-      }
-      tableClassName="ds-table"
-      messages={{
-        loading: 'Loading LLM cost…',
-        empty: 'No LLM calls in this window.',
-        failed: 'Failed to load LLM cost.',
-        blocked: 'LLM cost needs the Postgres app-state backend.',
-      }}
-    />
+    <>
+      {totals && (
+        <FactStrip
+          label="LLM cost totals"
+          facts={[
+            { label: 'Spend', value: `$${(totals.cost_usd ?? 0).toFixed(4)}` },
+            { label: 'Calls', value: count(totals.calls) },
+          ]}
+        />
+      )}
+      <IndexBody<LlmGroup>
+        columns={LLM_COLUMNS}
+        rows={groups}
+        rowKey={(row) => row.key ?? ''}
+        state={
+          query.isPending
+            ? 'loading'
+            : needsPostgres
+              ? 'blocked'
+              : query.isError
+                ? 'failed'
+                : groups.length > 0
+                  ? 'ready'
+                  : 'empty'
+        }
+        tableClassName="ds-table"
+        messages={{
+          loading: 'Loading LLM cost…',
+          empty: 'No LLM calls in this window.',
+          failed: 'Failed to load LLM cost.',
+          blocked: 'LLM cost needs the Postgres app-state backend.',
+        }}
+      />
+    </>
   )
 }
 
@@ -308,7 +362,7 @@ export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext
       actions: (
         <TimeRange value={filters.window} options={WINDOW_OPTIONS} onChange={onWindowChange} />
       ),
-      body: <KpiTiles label="Usage in the selected window" tiles={kpiTiles(kpis)} columns={3} />,
+      body: <KpiOverview api={api} filters={filters} />,
     },
     {
       id: 'events',
@@ -334,7 +388,7 @@ export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext
     {
       id: 'queries',
       title: 'Query telemetry',
-      meta: 'Top tables',
+      meta: `Top tables · ${SUMMARY_TITLES[summaryWindow(filters.window)]}`,
       body: <QueryTelemetryTable api={api} window={filters.window} />,
     },
     {
