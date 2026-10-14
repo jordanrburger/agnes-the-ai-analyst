@@ -26,6 +26,7 @@ Example: an agent working with `revenue/mrr` finds that its description never sa
 | R2 | Are source gaps "data requests"? | No. A source gap is "what's written about the data is wrong or silent". A **Data Request** is "the data isn't in Agnes". Its first producer is the "I can't answer" tool's missing-data branch, stored as an Improvement Proposal with `target_kind='data_request'` and behaving like a Certification Request (votes, requester told). | Jordan (recommendation accepted), agreed with the producer's session |
 | R3 | Who is a "data admin"? | The Admin group. Tables have no owner, and data packages have only free-text `owner_name`/`owner_team`, so there's nobody finer to route to. | Fact on `main` |
 | R4 | Do owner items include metric approval reasons ("your approval needed", "approval lapsed")? | Open: asked on #4215. The design allows it with no rework (§4). | Padák |
+| R5 | Does the owner see a finding's raw evidence excerpts? | **Open, for Jordan.** The excerpts come from *other people's* conversations and can quote table rows or SharePoint documents the owner may not be able to read. Recommended: until the source-access gate that #4344 and the provenance spec are defining exists, an owner sees an **evidence summary** (how many conversations, distinct people, when, which signal kinds) and not the raw excerpts. Admins see everything as today. Once the gate exists, owners see the excerpts it allows. The alternative is raw excerpts now, as R1 first said. | Jordan |
 
 Conservative defaults taken without asking (say if any is wrong):
 
@@ -80,10 +81,12 @@ For each metric with an active, person owner, it counts what waits on that owner
 
 **Decide a finding about their metric (R1).** The reviewer identity in `app/api/memory_review.py` / `src/corporate_memory/curation.py` gains `owned_metric_ids`, read while `metric_governance` is on. With it:
 
-- `sees_proposal` admits a `semantic_model` proposal whose payload `metric_id` the reviewer owns, with its evidence.
+- `sees_proposal` admits a `semantic_model` proposal whose payload `metric_id` the reviewer owns. What of its evidence they see follows R5: by default an evidence summary, not raw excerpts.
 - `decide` lets that reviewer approve (with the one editable field, `new_text`) or reject it. Approval still goes through `decide_locked`, which writes the semantic annotation, so every check stays.
 - `memory_reviewer_visible` is also true for a person who owns a metric with an open finding, so the existing proposal page opens for them. Listings show them only their own metrics' findings.
 - Nothing else widens. Memory proposals, source gaps, promotion (#4426) and retargeting stay as they are.
+- **An owner's decision is never automatic.** There is no policy or auto-approval path for owner routes; a person clicks. It is audited as the owner acting: the existing `semantic_finding.*` actions through `log_safe`, with `params.as = "metric_owner"` (admins `"admin"`), registered in `src/audit_events.py`.
+- **One seam.** Owner scope is one function, `metric_owner_scope(user) -> frozenset[str]` in `src/corporate_memory/curation.py`, that `_Reviewer`, `sees_proposal` and `memory_reviewer_visible` call. Phase 2's reviewer scopes (M10+) replace that call with their scope, with no other change. The `decide` change in `review.py` is one branch, kept small because #4344 also touches the file; whichever lands second rebases.
 
 **See and resolve reports on their metric.** The metric's page (`/metric-catalog/<metric_id>`) gets a **Waiting on you** section, shown to the owner and to admins when something waits. It lists open findings (each linking to its proposal page) and open reports (question, when, a Resolve action with a note). It is served by:
 
@@ -121,7 +124,7 @@ The section is a new pattern slot on Padák's metric page; the #4215 comment tel
 ## 9. Tests (CLAUDE.md exceptions)
 
 - **Basic coverage of the new feature**: one finding on an owned metric gives its owner one item, the owner decides it, and the item is handled; the same finding with governance off goes to admins.
-- **Security**: a non-owner, non-admin gets 403/404 on the finding, its evidence, the waiting endpoint and resolution; an owner of metric A cannot decide a finding on metric B.
+- **Security**: an owner sees the evidence summary, not the excerpts (R5 default); a non-owner, non-admin gets 403/404 on the finding, its evidence, the waiting endpoint and resolution; an owner of metric A cannot decide a finding on metric B.
 - **Non-obvious logic**: the re-arm-only-on-growth rule, and the rolled-up queue's count.
 
 Everything else is verified by running it on a local Postgres instance: file findings, reports and certification requests, and watch the Inbox.
