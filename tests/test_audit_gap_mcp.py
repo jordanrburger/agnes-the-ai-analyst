@@ -55,13 +55,18 @@ def _as_dict(v):
 # ---------------------------------------------------------------------------
 
 
-def test_tool_call_dispatch_wrapper_logs_one_row(seeded_app):
+def test_tool_call_dispatch_wrapper_logs_one_row(seeded_app, monkeypatch):
+    from types import SimpleNamespace
+
     from mcp.server.mcpserver import MCPServer
 
+    from app.api.mcp import tools_generator
     from app.api.mcp.tools_generator import install_tool_call_audit
     from src import audit_context
     from src.repositories import audit_repo
 
+    clock = [0.0]
+    monkeypatch.setattr(tools_generator, "time", SimpleNamespace(perf_counter=lambda: clock[0]))
     mcp = MCPServer("test-dispatch", instructions="t")
     seen: dict = {}
 
@@ -71,9 +76,7 @@ def test_tool_call_dispatch_wrapper_logs_one_row(seeded_app):
         # captured here (not after asyncio.run() returns) because a Task's
         # contextvar copy never propagates back to the caller.
         seen["client_kind"] = audit_context.auto_client_kind()
-        # Long enough that a duration measured around THIS call is clearly
-        # distinguishable from one measured before it started.
-        await asyncio.sleep(0.02)
+        clock[0] += 0.25
         return x
 
     wrapped = install_tool_call_audit(mcp, caller_id_fn=lambda: "audit-gap-u1")
@@ -94,7 +97,7 @@ def test_tool_call_dispatch_wrapper_logs_one_row(seeded_app):
     # before dispatch measured only the gates and reported a ~100 ms p95 for
     # tools that take seconds.
     assert row["result"] == "success"
-    assert row["duration_ms"] is not None and row["duration_ms"] >= 15, row["duration_ms"]
+    assert row["duration_ms"] == 250, row["duration_ms"]
 
 
 def test_installing_the_audit_twice_still_writes_one_row_per_call(seeded_app):
@@ -129,21 +132,26 @@ def test_installing_the_tools_list_filter_twice_keeps_one_filter(seeded_app):
     assert len(mcp.middleware) == before + 1
 
 
-def test_tool_call_dispatch_wrapper_times_and_marks_a_failing_tool(seeded_app):
+def test_tool_call_dispatch_wrapper_times_and_marks_a_failing_tool(seeded_app, monkeypatch):
     """A tool that raises still leaves its row — after the call, with the
     measured duration and an ``error`` result — and the exception propagates
     unchanged (the low-level server turns it into the MCP error result)."""
+    from types import SimpleNamespace
+
     from mcp.server.mcpserver import MCPServer
 
+    from app.api.mcp import tools_generator
     from app.api.mcp.tools_generator import install_tool_call_audit
     from src.audit_helpers import classify_result
     from src.repositories import audit_repo
 
+    clock = [0.0]
+    monkeypatch.setattr(tools_generator, "time", SimpleNamespace(perf_counter=lambda: clock[0]))
     mcp = MCPServer("test-dispatch-err", instructions="t")
 
     @mcp.tool()
     async def boom(x: int) -> int:
-        await asyncio.sleep(0.02)
+        clock[0] += 0.25
         raise ValueError("no")
 
     wrapped = install_tool_call_audit(mcp, caller_id_fn=lambda: "audit-gap-u-err")
@@ -156,7 +164,7 @@ def test_tool_call_dispatch_wrapper_times_and_marks_a_failing_tool(seeded_app):
     assert row["resource"] == "mcp_tool:boom"
     assert set(_as_dict(row["params"]).keys()) == {"tool", "args_hash"}, "never the raw arguments"
     assert classify_result(row["result"]) == "error", row["result"]
-    assert row["duration_ms"] is not None and row["duration_ms"] >= 15, row["duration_ms"]
+    assert row["duration_ms"] == 250, row["duration_ms"]
 
 
 def test_tool_call_dispatch_wrapper_skips_unresolved_caller(seeded_app):

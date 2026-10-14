@@ -402,14 +402,29 @@ class TestMaintenanceRebuildMutualExclusion:
     serializes — i.e. this proves the fix holds even in the mode where
     Postgres isn't around to help."""
 
-    def test_maintenance_blocks_until_simulated_rebuild_releases(self, ducklake_env):
+    def test_maintenance_blocks_until_simulated_rebuild_releases(self, ducklake_env, monkeypatch):
         import threading
-        import time
 
         from app.worker.kinds import register_all_kinds
         from app.worker.registry import JOB_KINDS
+        from src import orchestrator
         from src.orchestrator import rebuild_mutex
+        from tests._wait import wait_until
 
+        class _ObservedLock:
+            def __init__(self) -> None:
+                self._lock = threading.Lock()
+                self.attempts = 0
+
+            def __enter__(self):
+                self.attempts += 1
+                return self._lock.__enter__()
+
+            def __exit__(self, *exc):
+                return self._lock.__exit__(*exc)
+
+        observed = _ObservedLock()
+        monkeypatch.setattr(orchestrator, "_rebuild_lock", observed)
         register_all_kinds()
 
         events: list[str] = []
@@ -434,9 +449,7 @@ class TestMaintenanceRebuildMutualExclusion:
         maintenance_thread = threading.Thread(target=_run_maintenance)
         maintenance_thread.start()
 
-        # Give the maintenance thread a beat to reach (and block on) the
-        # mutex before the simulated rebuild releases it.
-        time.sleep(0.3)
+        wait_until(lambda: observed.attempts >= 2)
         assert "maintenance-done" not in events, "maintenance must not proceed while a rebuild holds rebuild_mutex()"
 
         release_rebuild.set()

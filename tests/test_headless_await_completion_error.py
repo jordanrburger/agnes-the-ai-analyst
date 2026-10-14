@@ -128,10 +128,12 @@ def test_a_turn_in_flight_waits_and_returns_the_answer_from_its_done_frame(monke
     monkeypatch.setattr(headless, "_harvest_after_turn", _harvest)
 
     async def _run():
+        mgr.attached = asyncio.Event()
         task = asyncio.create_task(
             headless.await_completion(mgr, chat_id="c1", timeout_s=5, agent_id="a", owner_user_id="u")
         )
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(mgr.attached.wait(), timeout=2)
+        await asyncio.sleep(0)
         assert not task.done()
         sink = mgr.seated
         await sink.send_json({"type": "assistant_message", "content": "late answer"})
@@ -143,6 +145,7 @@ def test_a_turn_in_flight_waits_and_returns_the_answer_from_its_done_frame(monke
     async def _attach(chat_id, sink, is_primary=False):
         mgr.seated = sink
         await original_attach(chat_id, sink, is_primary=is_primary)
+        mgr.attached.set()
 
     mgr.attach = _attach
     out = asyncio.run(_run())

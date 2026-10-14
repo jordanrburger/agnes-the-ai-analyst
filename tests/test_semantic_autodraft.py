@@ -73,7 +73,14 @@ class TestClearPendingForDocument:
                 }
             ]
         }
-        clear_pending_for_document(document)  # must not raise
+        from src.repositories import table_registry_repo
+
+        before = table_registry_repo().list_all()
+
+        clear_pending_for_document(document)
+
+        assert table_registry_repo().list_all() == before
+        assert {row["id"] for row in before} >= {"orders", "customers"}
 
     def _pg_path_clears(self, monkeypatch):
         import src.repositories as repos

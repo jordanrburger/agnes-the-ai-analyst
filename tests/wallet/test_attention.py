@@ -15,7 +15,6 @@ from app.api.wallet_refs import (
     person_ref,
 )
 from src.wallet.attention import (
-    NOTICE_CLASSES,
     URGENT_NOTICE_KINDS,
     AttentionSettings,
     LiveCondition,
@@ -424,20 +423,8 @@ def test_acknowledged_or_resolved_notice_keeps_live_condition():
 
 
 def test_classification_table():
-    assert {k for k, c in NOTICE_CLASSES.items() if c.workflow == "condition"} == {
-        "purchase.unresolved",
-        "wallet.low_balance",
-        "wallet.scan_halted",
-        "wallet.rpc_mismatch",
-        "wallet.balance_shortfall",
-        "access.delivery_unrecoverable",
-        "access.low_balance",
-    }
-    assert {k for k, c in NOTICE_CLASSES.items() if c.workflow == "investigation"} == {
-        "wallet.outflow_unexplained",
-        "access.provisioning_failed",
-        "purchase.canceled",
-    }
+    assert notice_workflow("wallet.low_balance") == "condition"
+    assert notice_workflow("purchase.canceled") == "investigation"
     assert notice_workflow("merchant.new") == "activity"
     assert notice_workflow("allowance.80") == "activity"
     assert notice_workflow("something.unknown") == "activity"

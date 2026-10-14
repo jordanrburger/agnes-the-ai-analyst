@@ -17,6 +17,7 @@ returns early without one), and a failure in it must not cost us the rebuild.
 """
 
 import ast
+import logging
 from pathlib import Path
 
 import pytest
@@ -282,7 +283,9 @@ class TestConsistencyCheckAnnouncesItsWrites:
 
         assert enqueued == ["jira-refresh", "jira-refresh-followup"]
 
-    def test_an_unreachable_queue_does_not_raise(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_an_unreachable_queue_does_not_raise(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
         """It runs from a systemd timer and as a plain script, and its writes are already durable."""
         from connectors.jira.scripts.consistency_check import Config, JiraConsistencyChecker
 
@@ -302,7 +305,9 @@ class TestConsistencyCheckAnnouncesItsWrites:
             )
         )
 
-        checker._enqueue_jira_refresh()  # must not raise
+        with caplog.at_level(logging.WARNING, logger="connectors.jira.scripts.consistency_check"):
+            checker._enqueue_jira_refresh()
+        assert "Could not enqueue jira-refresh after the consistency check: no queue here" in caplog.text
 
     def test_run_check_actually_calls_it(self) -> None:
         """A helper nothing invokes is decoration."""

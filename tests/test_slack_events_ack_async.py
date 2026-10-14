@@ -11,12 +11,14 @@ import asyncio
 import hashlib
 import hmac
 import json
+import threading
 import time
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.slack import router as slack_router
+from tests._wait import wait_until
 
 _SECRET = "ack-async-secret"
 
@@ -41,33 +43,31 @@ def test_events_endpoint_acks_before_slow_dispatch(monkeypatch):
     monkeypatch.setenv("SLACK_SIGNING_SECRET", _SECRET)
 
     dispatched: list[dict] = []
+    release = threading.Event()
 
     async def slow_dispatch(app, event):
-        # 5s mock dispatch — must stay > the 3.0s assertion below to catch a regression back to await
-        await asyncio.sleep(5)  # simulate sandbox spawn > 3s budget
+        await asyncio.to_thread(release.wait, 5)
         dispatched.append(event)
 
-    # Patch the symbol used inside the endpoint module.
     import app.api.slack as slack_api
     monkeypatch.setattr(slack_api, "dispatch_event", slow_dispatch)
 
     app = FastAPI()
     app.include_router(slack_router)
 
+    event = {"type": "message", "channel_type": "im", "channel": "D1", "user": "U1", "ts": "1.1", "text": "hi"}
     with TestClient(app) as client:
-        payload = {
-            "type": "event_callback",
-            "event": {"type": "message", "channel_type": "im",
-                      "channel": "D1", "user": "U1", "ts": "1.1", "text": "hi"},
-        }
-        start = time.monotonic()
-        resp = _signed_post(client, payload)
-        elapsed = time.monotonic() - start
+        try:
+            resp = _signed_post(client, {"type": "event_callback", "event": event})
+            acked_before_dispatch_finished = dispatched == []
+        finally:
+            release.set()
+        wait_until(lambda: dispatched)
 
     assert resp.status_code == 200
     assert resp.json() == {"ok": True}
-    # The ack must beat Slack's 3s budget despite the 5s dispatch body.
-    assert elapsed < 3.0, f"ack took {elapsed:.2f}s — should not await dispatch"
+    assert acked_before_dispatch_finished
+    assert dispatched == [event]
 
 
 def test_url_verification_still_returns_challenge(monkeypatch):

@@ -275,15 +275,19 @@ def test_interactivity_endpoint_bad_signature_401(monkeypatch):
 
 
 def test_interactivity_endpoint_does_not_block_on_slow_handler(monkeypatch):
-    import json, time
+    import json
+    import threading
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     import app.api.slack as slack_api
+    from tests._wait import wait_until
+
+    handled: list = []
+    release = threading.Event()
 
     async def slow_dispatch(app, interaction):
-        await asyncio.sleep(5)  # > Slack's 3s budget
-    # Use the real _schedule (create_task) so the slow handler runs detached;
-    # the test asserts the response returns long before the 5s sleep completes.
+        await asyncio.to_thread(release.wait, 5)
+        handled.append(interaction)
     monkeypatch.setattr(slack_api, "dispatch_interaction", slow_dispatch)
 
     app = FastAPI()
@@ -295,13 +299,18 @@ def test_interactivity_endpoint_does_not_block_on_slow_handler(monkeypatch):
         "actions": [{"action_id": blocks.ACTION_STOP, "value": "{}"}],
     })
     body, ts, sig = _signed_form_request(monkeypatch, payload, good_sig=True)
-    t0 = time.monotonic()
-    r = TestClient(app).post("/api/slack/interactivity", content=body,
-                             headers={"X-Slack-Request-Timestamp": ts, "X-Slack-Signature": sig,
-                                      "Content-Type": "application/x-www-form-urlencoded"})
-    elapsed = time.monotonic() - t0
+    with TestClient(app) as client:
+        try:
+            r = client.post("/api/slack/interactivity", content=body,
+                            headers={"X-Slack-Request-Timestamp": ts, "X-Slack-Signature": sig,
+                                     "Content-Type": "application/x-www-form-urlencoded"})
+            answered_before_handler_finished = handled == []
+        finally:
+            release.set()
+        wait_until(lambda: handled)
     assert r.status_code == 200
-    assert elapsed < 3.0, f"endpoint blocked {elapsed:.2f}s on slow handler"
+    assert answered_before_handler_finished
+    assert [(h.action_id, h.slack_user_id) for h in handled] == [(blocks.ACTION_STOP, "U1")]
 
 
 def test_interactivity_endpoint_acks_and_schedules(monkeypatch):

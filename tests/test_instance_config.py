@@ -2,6 +2,8 @@
 
 import pytest
 
+from tests._wait import wait_until
+
 
 class TestInstanceConfig:
 
@@ -1294,8 +1296,17 @@ class TestPersistedInstanceId:
         # A slow-but-LIVE holder: this test process's own pid, taken now.
         lock.write_text(f"{os_mod.getpid()} {time.time():.3f}")
 
-        monkeypatch.setattr(mod, "_REPAIR_WAIT_SECONDS", 0.05)
+        monkeypatch.setattr(mod, "_REPAIR_WAIT_SECONDS", 0.0)
         monkeypatch.setattr(mod, "_CREATE_GRACE_SECONDS", 0.05)
+        real_is_abandoned = mod._lock_is_abandoned
+        verdicts: list[bool] = []
+
+        def _recording_is_abandoned(candidate):
+            verdict = real_is_abandoned(candidate)
+            verdicts.append(verdict)
+            return verdict
+
+        monkeypatch.setattr(mod, "_lock_is_abandoned", _recording_is_abandoned)
 
         result: dict = {}
 
@@ -1304,8 +1315,8 @@ class TestPersistedInstanceId:
 
         t = threading.Thread(target=_waiter)
         t.start()
-        # The holder takes its time, then publishes and releases.
-        time.sleep(0.4)
+        wait_until(lambda: verdicts)
+        assert verdicts == [False]
         assert lock.exists(), "a live holder's lock must not be broken on a timer"
         path.write_text("holders-id")
         lock.unlink()

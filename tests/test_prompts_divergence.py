@@ -382,7 +382,7 @@ def test_t11_editor_mode_no_git_path_not_diverged(admin_client):
 # ===========================================================================
 
 
-def test_t10_sync_audit_diverged_prompts(tmp_path, monkeypatch):
+def test_t10_sync_audit_diverged_prompts(tmp_path, monkeypatch, shared_app):
     """T10: admin_sync stamps `diverged_prompts` into the
     initial_workspace.sync audit params — populated when a bound prompt's file
     moved, [] when nothing bound diverged. Driven against a real file:// repo."""
@@ -419,10 +419,7 @@ def test_t10_sync_audit_diverged_prompts(tmp_path, monkeypatch):
     _git("remote", "add", "origin", str(bare), cwd=work)
     url = bare.resolve().as_uri()
 
-    from app.main import create_app
-
-    app = create_app()
-    client = TestClient(app)
+    client = TestClient(shared_app)
 
     # admin
     from argon2 import PasswordHasher

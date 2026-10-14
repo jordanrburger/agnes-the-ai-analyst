@@ -324,11 +324,14 @@ def test_validation_refuses_a_cte_named_like_the_table(alias):
 def test_validation_still_accepts_an_unrelated_cte():
     from src.access_policy_validate import validate_policy_sql
 
-    validate_policy_sql(
-        "WITH recent AS (SELECT * FROM sales) SELECT * FROM recent",
-        table_id="coll_t",
-        table_name="sales",
-        mapping_table_names=set(),
-        for_remote=False,
-        view_name="coll_t",
+    assert (
+        validate_policy_sql(
+            "WITH recent AS (SELECT * FROM sales) SELECT * FROM recent",
+            table_id="coll_t",
+            table_name="sales",
+            mapping_table_names=set(),
+            for_remote=False,
+            view_name="coll_t",
+        )
+        is None
     )

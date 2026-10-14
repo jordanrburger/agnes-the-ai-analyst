@@ -1584,11 +1584,14 @@ def test_the_crawl_seam_still_runs_for_a_different_connection_while_one_is_locke
 
 
 def test_duckdb_fallback_partitions_never_contend_with_each_other():
-    from connectors.sharepoint.state_store import facts_pass_lock
+    from connectors.sharepoint.state_store import any_facts_pass_running, facts_pass_lock
 
+    held_inside = []
     with facts_pass_lock("conn-parts", partition=(0, 3)):
         with facts_pass_lock("conn-parts", partition=(1, 3)):
-            pass  # must not raise — distinct dict keys
+            held_inside.append(any_facts_pass_running("conn-parts"))
+    assert held_inside == [True]
+    assert any_facts_pass_running("conn-parts") is False
 
 
 def test_duckdb_fallback_same_partition_twice_is_refused():
@@ -2395,12 +2398,17 @@ class TestFailedBatchResultsReachTheLedger:
         assert call["usage"] is None
 
     def test_recording_never_costs_the_pass(self, monkeypatch):
-        def _boom(**_kw):
+        attempts = []
+
+        def _boom(**kw):
+            attempts.append(kw["subject_id"])
             raise RuntimeError("ledger down")
 
         monkeypatch.setattr("src.observability.record_generation", _boom, raising=False)
 
-        fe.record_batch_failure("anthropic", "claude-haiku-4-5", "cf_1", "errored")  # must not raise
+        fe.record_batch_failure("anthropic", "claude-haiku-4-5", "cf_1", "errored")
+
+        assert attempts == ["cf_1"]
 
     def test_an_answer_whose_document_vanished_still_records_its_real_usage(self, monkeypatch):
         """The model answered and the tokens were spent; only the document is
