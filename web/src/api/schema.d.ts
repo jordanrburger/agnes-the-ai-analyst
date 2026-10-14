@@ -21210,6 +21210,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/proposals/{proposal_id}/promotion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Promote Source Gap
+         * @description Promote an open source gap into a proposal reviewers decide. Admins only.
+         *
+         *     `to: "memory"` (the default) turns the gap into a memory proposal in Review, keeping its id, evidence and rule
+         *     statement, and queues its memory checks; `statement` and `domain_ids` replace the gap's own when given. Like a
+         *     proposal moved over from the semantic layer, it stays admin-only, because its evidence may quote conversations
+         *     about data a domain's curators cannot read.
+         *     `to: "semantic_model"` opens a semantic-layer proposal at `address` with `op` and `new_text`, copies the gap's
+         *     evidence onto it and closes the gap (`policy_decision` `promoted`). Answers with the proposal that now waits
+         *     for review.
+         */
+        post: operations["promote_source_gap_api_memory_proposals__proposal_id__promotion_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/proposals/{proposal_id}/retargeting": {
         parameters: {
             query?: never;
@@ -34439,6 +34467,19 @@ export interface components {
             /** Redirect Url */
             redirect_url: string;
         };
+        /** BackfillEstimate */
+        BackfillEstimate: {
+            /** Analyzed Count */
+            analyzed_count: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Estimated Usd */
+            estimated_usd: number | null;
+            /** Model */
+            model: string;
+            /** Per Conversation Usd */
+            per_conversation_usd: number;
+        };
         /** BalanceCheck */
         BalanceCheck: {
             /** Block */
@@ -35129,6 +35170,21 @@ export interface components {
             icon_key: string;
             /** Name */
             name: string;
+        };
+        /** CategoryRow */
+        CategoryRow: {
+            /** Cost */
+            cost: number;
+            /** Succeeded */
+            succeeded: number;
+            /** Task Category */
+            task_category: string | null;
+            /** Tokens */
+            tokens: number;
+            /** Tool Errors */
+            tool_errors: number;
+            /** Total */
+            total: number;
         };
         /** CertificationRequest */
         CertificationRequest: {
@@ -35892,6 +35948,13 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** ClusteringAvailability */
+        ClusteringAvailability: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason: string | null;
+        };
         /** CodeReviewAuthor */
         CodeReviewAuthor: {
             /** Approved */
@@ -36632,6 +36695,8 @@ export interface components {
             connections?: string[] | null;
             /** Description */
             description?: string | null;
+            /** Graph Mode */
+            graph_mode?: string | null;
             /** Greeting */
             greeting?: string | null;
             /** Instructions */
@@ -37304,6 +37369,15 @@ export interface components {
             signed_count: number;
             /** Signed Pending Usd */
             signed_pending_usd: string;
+        };
+        /** DailyTrendRow */
+        DailyTrendRow: {
+            /** Day */
+            day: string | null;
+            /** Succeeded */
+            succeeded: number;
+            /** Total */
+            total: number;
         };
         /** DashboardOverviewResponse */
         DashboardOverviewResponse: {
@@ -39478,6 +39552,158 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** FacetPage */
+        FacetPage: {
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Rows */
+            rows: components["schemas"]["FacetRow"][];
+            /** Total */
+            total: number;
+        };
+        /** FacetRow */
+        FacetRow: {
+            /**
+             * Abandonment Risk Score
+             * @default 0
+             */
+            abandonment_risk_score: number;
+            /**
+             * Assistant Responded After Last Tool
+             * @default true
+             */
+            assistant_responded_after_last_tool: boolean;
+            /**
+             * Contains Code
+             * @default false
+             */
+            contains_code: boolean;
+            /**
+             * Conversation Completed
+             * @default false
+             */
+            conversation_completed: boolean;
+            /** Conversation End */
+            conversation_end?: string | null;
+            /** Conversation Language */
+            conversation_language?: string | null;
+            /** Conversation Start */
+            conversation_start?: string | null;
+            /** Estimated Satisfaction */
+            estimated_satisfaction?: number | null;
+            /** Explicit Feedback */
+            explicit_feedback?: string | null;
+            /** Extracted At */
+            extracted_at?: string | null;
+            /** Failure Category */
+            failure_category?: string | null;
+            /** Failure Detail */
+            failure_detail?: string | null;
+            /** Failure Type */
+            failure_type?: string | null;
+            /** Feedback Seen At */
+            feedback_seen_at?: string | null;
+            /**
+             * Final Assistant Message Complete
+             * @default true
+             */
+            final_assistant_message_complete: boolean;
+            /**
+             * Flags
+             * @default []
+             */
+            flags: ("low_confidence" | "contradiction" | "uncategorised" | "unlabelled")[];
+            /**
+             * Follow Up Question
+             * @default false
+             */
+            follow_up_question: boolean;
+            /** Improvement Suggestion */
+            improvement_suggestion?: string | null;
+            /**
+             * Is Technical Failure
+             * @default false
+             */
+            is_technical_failure: boolean;
+            /**
+             * Is Very Long Conversation
+             * @default false
+             */
+            is_very_long_conversation: boolean;
+            /**
+             * Is Very Short Conversation
+             * @default false
+             */
+            is_very_short_conversation: boolean;
+            /** Knowledge Signals */
+            knowledge_signals?: unknown[] | null;
+            /** Last Message Role */
+            last_message_role?: string | null;
+            /** Llm Failure Detail */
+            llm_failure_detail?: string | null;
+            /** Llm Failure Type */
+            llm_failure_type?: string | null;
+            /** Message Count */
+            message_count?: number | null;
+            /** Model */
+            model?: string | null;
+            /** Outcome Type */
+            outcome_type?: string | null;
+            /** Prompt Version */
+            prompt_version?: number | null;
+            /** Source */
+            source: string;
+            /** Success Signal Source */
+            success_signal_source?: string | null;
+            /** Task Category */
+            task_category?: string | null;
+            /**
+             * Task Completed
+             * @default false
+             */
+            task_completed: boolean;
+            /** Task Label */
+            task_label?: string | null;
+            /**
+             * Task Succeeded
+             * @default false
+             */
+            task_succeeded: boolean;
+            /** Task Success Confidence */
+            task_success_confidence?: number | null;
+            /** Task Summary */
+            task_summary?: string | null;
+            /** Thread Id */
+            thread_id: string;
+            /** Tool Call Count */
+            tool_call_count?: number | null;
+            /** Tool Count By Name */
+            tool_count_by_name?: {
+                [key: string]: number;
+            } | null;
+            /**
+             * Tool Error Count
+             * @default 0
+             */
+            tool_error_count: number;
+            /** Tools Used */
+            tools_used?: string[] | null;
+            /** Total Cost */
+            total_cost?: number | null;
+            /** Total Tokens */
+            total_tokens?: number | null;
+            /** Turn Count */
+            turn_count?: number | null;
+            /**
+             * User Acknowledgment
+             * @default false
+             */
+            user_acknowledgment: boolean;
+            /** User Sentiment */
+            user_sentiment?: string | null;
+        };
         /** FacetUserCount */
         FacetUserCount: {
             /** Count */
@@ -39539,6 +39765,26 @@ export interface components {
              * @default false
              */
             dry_run: boolean;
+        };
+        /** FailureTypeRow */
+        FailureTypeRow: {
+            /** Failure Type */
+            failure_type: string | null;
+            /** Total */
+            total: number;
+        };
+        /** FaithfulExtraction */
+        FaithfulExtraction: {
+            /** Prompt Version */
+            prompt_version: number;
+            row: components["schemas"]["FacetRow"];
+            /**
+             * State
+             * @constant
+             */
+            state: "faithful";
+            /** Transcript */
+            transcript: string;
         };
         /** FeedbackBody */
         FeedbackBody: {
@@ -40078,6 +40324,15 @@ export interface components {
             source: "own" | "shared" | "none";
             /** @description Your own mandate that lapsed, when this purchase moved to the shared budget. */
             switched_from?: components["schemas"]["FundingSwitched"] | null;
+        };
+        /** GoneExtraction */
+        GoneExtraction: {
+            row: components["schemas"]["FacetRow"];
+            /**
+             * State
+             * @constant
+             */
+            state: "gone";
         };
         /** GrantResponse */
         GrantResponse: {
@@ -40941,9 +41196,22 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** IssueAttachmentRef */
+        IssueAttachmentRef: {
+            /** Filename */
+            filename: string;
+            /** Id */
+            id: string;
+        };
         /**
          * IssueComment
          * @description One comment in a report's thread, with the files uploaded onto it.
+         *
+         *     The three attachment lists name files support attached that the thread
+         *     cannot show, by the tracker id in their URL. ``removed_attachments``:
+         *     support removed the file. ``unavailable_attachments``: the instance
+         *     stopped trying to fetch it. ``pending_attachments``: it has not been
+         *     fetched yet. A file is in at most one list, removed first.
          */
         IssueComment: {
             /** Author Display Name */
@@ -40966,12 +41234,20 @@ export interface components {
             /** Issue Id */
             issue_id: string;
             /**
+             * Pending Attachments
+             * @default []
+             */
+            pending_attachments: components["schemas"]["IssueAttachmentRef"][];
+            /**
              * Removed Attachments
              * @default []
              */
-            removed_attachments: {
-                [key: string]: unknown;
-            }[];
+            removed_attachments: components["schemas"]["IssueAttachmentRef"][];
+            /**
+             * Unavailable Attachments
+             * @default []
+             */
+            unavailable_attachments: components["schemas"]["IssueAttachmentRef"][];
             /**
              * Uploads
              * @default []
@@ -43540,6 +43816,11 @@ export interface components {
             id: string;
             /** Policy Decision */
             policy_decision: string | null;
+            /**
+             * Promoted From Source Gap
+             * @default false
+             */
+            promoted_from_source_gap: boolean;
             /** Retargeted From */
             retargeted_from?: string | null;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
@@ -43598,6 +43879,11 @@ export interface components {
             id: string;
             /** Policy Decision */
             policy_decision: string | null;
+            /**
+             * Promoted From Source Gap
+             * @default false
+             */
+            promoted_from_source_gap: boolean;
             /** Retargeted From */
             retargeted_from?: string | null;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
@@ -43764,6 +44050,25 @@ export interface components {
             };
             /** Signals */
             signals: components["schemas"]["MemorySignalOut"][];
+        };
+        /** MemorySourceGapPromotionIn */
+        MemorySourceGapPromotionIn: {
+            /** Address */
+            address?: string | null;
+            /** Domain Ids */
+            domain_ids?: string[] | null;
+            /** New Text */
+            new_text?: string | null;
+            /** Op */
+            op?: ("append_caveat" | "replace_text") | null;
+            /** Statement */
+            statement?: string | null;
+            /**
+             * To
+             * @default memory
+             * @enum {string}
+             */
+            to: "memory" | "semantic_model";
         };
         /** MemoryVerificationOut */
         MemoryVerificationOut: {
@@ -46096,6 +46401,21 @@ export interface components {
                 [key: string]: string;
             } | null;
         };
+        /** PromptDisclosure */
+        PromptDisclosure: {
+            /** Failure Types */
+            failure_types: string[];
+            /** Outcome Types */
+            outcome_types: string[];
+            /** Prompt Version */
+            prompt_version: number;
+            /** Sentiments */
+            sentiments: string[];
+            /** System Prompt */
+            system_prompt: string;
+            /** Task Categories */
+            task_categories: string[];
+        };
         /** PromptGetResponse */
         PromptGetResponse: {
             /** Base Sha */
@@ -46693,6 +47013,10 @@ export interface components {
              */
             status: "current" | "delayed" | "halted";
         };
+        /** ReextractResult */
+        ReextractResult: {
+            row: components["schemas"]["FacetRow"] | null;
+        };
         /** ReferenceBody */
         ReferenceBody: {
             /** Certified Query Id */
@@ -46701,6 +47025,16 @@ export interface components {
             reference_request: {
                 [key: string]: unknown;
             };
+        };
+        /** RefitResult */
+        RefitResult: {
+            /** Reason */
+            reason: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "enqueued" | "skipped";
         };
         /**
          * RefreshGroupsResponse
@@ -47146,6 +47480,17 @@ export interface components {
             /** Secret */
             secret?: string | null;
         };
+        /** RunCorpusDetail */
+        RunCorpusDetail: {
+            /** Corpus */
+            corpus: string;
+            /** Reason */
+            reason?: string | null;
+            /** Stats */
+            stats?: {
+                [key: string]: unknown;
+            } | null;
+        };
         /**
          * RunFixOut
          * @description The next step for a failed or waiting run — see `src.agent_runs.fix_for`.
@@ -47268,6 +47613,13 @@ export interface components {
             /** Url */
             url?: string | null;
             usage: components["schemas"]["RunUsageOut"];
+        };
+        /** RunResult */
+        RunResult: {
+            /** Detail */
+            detail: components["schemas"]["RunCorpusDetail"][];
+            /** Started */
+            started: string[];
         };
         /** RunScriptRequest */
         RunScriptRequest: {
@@ -48554,6 +48906,13 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** SentimentRow */
+        SentimentRow: {
+            /** Total */
+            total: number;
+            /** User Sentiment */
+            user_sentiment: string | null;
+        };
         /** ServerConfigHistoryResponse */
         ServerConfigHistoryResponse: {
             /** Entries */
@@ -48684,6 +49043,76 @@ export interface components {
             roles: string[];
             /** Supervised */
             supervised: boolean;
+        };
+        /** SessionAnalysisAudit */
+        SessionAnalysisAudit: {
+            /** Contradictions */
+            contradictions: number;
+            /** Days */
+            days: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Flagged */
+            flagged: number;
+            /** Low Confidence */
+            low_confidence: number;
+            /** Low Confidence Below */
+            low_confidence_below: number;
+            /** Total */
+            total: number;
+            /** Uncategorised */
+            uncategorised: number;
+            /** Unlabelled */
+            unlabelled: number;
+            /** Verdict Only */
+            verdict_only: number;
+        };
+        /** SessionAnalysisStatus */
+        SessionAnalysisStatus: {
+            /** Analyzed Count */
+            analyzed_count: number;
+            clustering: components["schemas"]["ClusteringAvailability"];
+            /** Corpora */
+            corpora: string[];
+            /** Enabled */
+            enabled: boolean;
+            /** Interval Label */
+            interval_label: string | null;
+            /** Interval Minutes */
+            interval_minutes: number | null;
+            /** Last Analyst Run */
+            last_analyst_run: string | null;
+            /** Max Concurrent */
+            max_concurrent: number | null;
+            /** Max Conversations Per Run */
+            max_conversations_per_run: number | null;
+            /** Model */
+            model: string;
+        };
+        /** SessionAnalysisSummary */
+        SessionAnalysisSummary: {
+            /** Behavioral Failures */
+            behavioral_failures: number;
+            /** By Category */
+            by_category: components["schemas"]["CategoryRow"][];
+            /** By Day */
+            by_day: components["schemas"]["DailyTrendRow"][];
+            /** By Failure Type */
+            by_failure_type: components["schemas"]["FailureTypeRow"][];
+            /** By Sentiment */
+            by_sentiment: components["schemas"]["SentimentRow"][];
+            /** By Source */
+            by_source: components["schemas"]["SourceRow"][];
+            /** Days */
+            days: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Succeeded */
+            succeeded: number;
+            /** Technical Failures */
+            technical_failures: number;
+            /** Total */
+            total: number;
         };
         /**
          * SessionArchivedResponse
@@ -49611,6 +50040,15 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** SourceRow */
+        SourceRow: {
+            /** Source */
+            source: string | null;
+            /** Succeeded */
+            succeeded: number;
+            /** Total */
+            total: number;
+        };
         /** SourceRowOut */
         SourceRowOut: {
             /** Code */
@@ -49987,6 +50425,17 @@ export interface components {
             summary: {
                 [key: string]: number | string;
             };
+        };
+        /** StaleExtraction */
+        StaleExtraction: {
+            /** Current Prompt Version */
+            current_prompt_version: number;
+            row: components["schemas"]["FacetRow"];
+            /**
+             * State
+             * @constant
+             */
+            state: "stale";
         };
         /** StatsRebuildRequest */
         StatsRebuildRequest: {
@@ -51121,6 +51570,18 @@ export interface components {
             /** Tool Id */
             tool_id: string;
         };
+        /** ToolUsage */
+        ToolUsage: {
+            /** Rows */
+            rows: components["schemas"]["ToolUsageRow"][];
+        };
+        /** ToolUsageRow */
+        ToolUsageRow: {
+            /** Calls */
+            calls: number;
+            /** Tool */
+            tool: string | null;
+        };
         /** ToolsetOut */
         ToolsetOut: {
             /**
@@ -51237,6 +51698,72 @@ export interface components {
             /** Settled Usd */
             settled_usd: string;
         };
+        /** Topic */
+        Topic: {
+            /**
+             * By Source
+             * @default {}
+             */
+            by_source: {
+                [key: string]: number;
+            };
+            /**
+             * Is Misc
+             * @default false
+             */
+            is_misc: boolean;
+            /** Mean Distance */
+            mean_distance?: number | null;
+            /** Medoid Source */
+            medoid_source?: string | null;
+            /** Medoid Thread Id */
+            medoid_thread_id?: string | null;
+            /** Provisional Name */
+            provisional_name?: string | null;
+            /** Run Id */
+            run_id: string;
+            /** Size */
+            size: number;
+            /** Topic Id */
+            topic_id: number;
+        };
+        /** TopicConversation */
+        TopicConversation: {
+            /** Assigned By */
+            assigned_by?: string | null;
+            /** Conversation Start */
+            conversation_start?: string | null;
+            /** Distance */
+            distance?: number | null;
+            /** Source */
+            source: string;
+            /** Task Category */
+            task_category?: string | null;
+            /** Task Label */
+            task_label?: string | null;
+            /** Task Succeeded */
+            task_succeeded?: boolean | null;
+            /** Task Summary */
+            task_summary?: string | null;
+            /** Thread Id */
+            thread_id: string;
+        };
+        /** TopicConversations */
+        TopicConversations: {
+            /** Conversations */
+            conversations: components["schemas"]["TopicConversation"][];
+            /** Reason */
+            reason: string | null;
+            /** Topic Id */
+            topic_id: number;
+        };
+        /** TopicDrift */
+        TopicDrift: {
+            /** Incremental */
+            incremental: number;
+            /** Total */
+            total: number;
+        };
         /** TopicImpactOut */
         TopicImpactOut: {
             /** Attributed */
@@ -51251,6 +51778,52 @@ export interface components {
             unattributed: number;
             /** Unattributed Succeeded */
             unattributed_succeeded: number;
+        };
+        /** TopicRun */
+        TopicRun: {
+            /** Algorithm */
+            algorithm?: string | null;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Embedding Model */
+            embedding_model?: string | null;
+            /** Embedding Version */
+            embedding_version?: number | null;
+            /** Error */
+            error?: string | null;
+            /** Id */
+            id: string;
+            /** K */
+            k?: number | null;
+            /** Mean Distance */
+            mean_distance?: number | null;
+            /** N Conversations */
+            n_conversations?: number | null;
+            /** N Init */
+            n_init?: number | null;
+            /** Random Seed */
+            random_seed?: number | null;
+            /** Status */
+            status: string;
+        };
+        /** TopicsOverview */
+        TopicsOverview: {
+            /** Available */
+            available: boolean;
+            drift: components["schemas"]["TopicDrift"];
+            /** Pending Embeddings */
+            pending_embeddings: number;
+            /** Reason */
+            reason: string | null;
+            /** Refit Available */
+            refit_available: boolean;
+            /** Refit Reason */
+            refit_reason: string | null;
+            run: components["schemas"]["TopicRun"] | null;
+            /** Topics */
+            topics: components["schemas"]["Topic"][];
         };
         /** TranscriptCounts */
         TranscriptCounts: {
@@ -51762,6 +52335,8 @@ export interface components {
             connections_mode?: string | null;
             /** Description */
             description?: string | null;
+            /** Graph Mode */
+            graph_mode?: string | null;
             /** Greeting */
             greeting?: string | null;
             /** Instructions */
@@ -69988,9 +70563,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SessionAnalysisAudit"];
                 };
             };
             /** @description Not authenticated */
@@ -70038,9 +70611,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["BackfillEstimate"];
                 };
             };
             /** @description Not authenticated */
@@ -70101,9 +70672,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["FacetPage"];
                 };
             };
             /** @description Not authenticated */
@@ -70151,9 +70720,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["FaithfulExtraction"] | components["schemas"]["StaleExtraction"] | components["schemas"]["GoneExtraction"];
                 };
             };
             /** @description Not authenticated */
@@ -70201,9 +70768,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ReextractResult"];
                 };
             };
             /** @description Not authenticated */
@@ -70248,9 +70813,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["PromptDisclosure"];
                 };
             };
             /** @description Not authenticated */
@@ -70298,9 +70861,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["RunResult"];
                 };
             };
             /** @description Not authenticated */
@@ -70345,9 +70906,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SessionAnalysisStatus"];
                 };
             };
             /** @description Not authenticated */
@@ -70395,9 +70954,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SessionAnalysisSummary"];
                 };
             };
             /** @description Not authenticated */
@@ -70446,9 +71003,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ToolUsage"];
                 };
             };
             /** @description Not authenticated */
@@ -70493,9 +71048,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["TopicsOverview"];
                 };
             };
             /** @description Not authenticated */
@@ -70540,9 +71093,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["RefitResult"];
                 };
             };
             /** @description Not authenticated */
@@ -70591,9 +71142,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["TopicConversations"];
                 };
             };
             /** @description Not authenticated */
@@ -94674,6 +95223,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryEvaluationQueuedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    promote_source_gap_api_memory_proposals__proposal_id__promotion_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemorySourceGapPromotionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryProposalOut"];
                 };
             };
             /** @description Not authenticated */

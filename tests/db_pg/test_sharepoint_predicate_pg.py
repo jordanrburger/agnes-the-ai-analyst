@@ -156,12 +156,15 @@ def _seed() -> None:
     _seed_collection(collection_id="col_up", created_by="uploader1")
     _seed_corpus_file(corpus_id="col_up", file_id="f_upload")
     for file_id, (set_id, state) in FILES.items():
-        _seed_corpus_file(corpus_id="col_b" if file_id == "f_group" else "col_a", file_id=file_id)
+        corpus_id = "col_b" if file_id == "f_group" else "col_a"
+        _seed_corpus_file(corpus_id=corpus_id, file_id=file_id)
         _exec("UPDATE corpus_files SET sp_origin = 'sharepoint' WHERE id = :f", f=file_id)
         _exec(
-            "INSERT INTO sp_file_bindings (corpus_file_id, connection_id, site_id, drive_id, item_id, acl_set_id, "
-            "binding_state, binding_version, bound_at) VALUES (:f, :c, :s, :d, :f, :set, :st, 1, now())",
+            "INSERT INTO sp_file_bindings (corpus_file_id, corpus_id, connection_id, site_id, drive_id, item_id, "
+            "acl_set_id, binding_state, binding_version, bound_at) "
+            "VALUES (:f, :corpus, :c, :s, :d, :f, :set, :st, 1, now())",
             f=file_id,
+            corpus=corpus_id,
             c=CONN,
             s=DRIVES[SETS[set_id][0]][0],
             d=SETS[set_id][0],
@@ -303,3 +306,18 @@ def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, 
     if mode == "document":
         assert listed & set(FILES) == _readable_files(user_id)
     assert chunk_files == listed
+
+
+def test_a_moved_file_takes_its_readable_collection_with_it(store, monkeypatch):
+    from src.repositories import users_repo
+    from src.sharepoint_access import read_model
+    from src.sharepoint_access.scope import read_scope_for_user
+
+    monkeypatch.setattr(read_model, "current", lambda: "document")
+    _exec("UPDATE corpus_files SET corpus_id = 'col_b' WHERE id = 'f_direct'")
+    scope = read_scope_for_user(users_repo().get_by_id("u_direct"))
+    assert scope._with_readable_documents(frozenset({"col_a", "col_b", "col_empty", "col_up"})) == {
+        "col_b",
+        "col_empty",
+        "col_up",
+    }

@@ -16,6 +16,7 @@ import type {
   Pipeline,
   Proposal,
   ProposalListParams,
+  PromoteBody,
   ProposalSummary,
   RetargetBody,
   ShareTarget,
@@ -50,6 +51,13 @@ export function improvementApi(api: ApiClient) {
     retarget: (id: string, body: RetargetBody): Promise<Proposal> =>
       unwrap(
         api.POST('/api/memory/proposals/{proposal_id}/retargeting', {
+          params: { path: { proposal_id: id } },
+          body,
+        }),
+      ),
+    promote: (id: string, body: PromoteBody): Promise<Proposal> =>
+      unwrap(
+        api.POST('/api/memory/proposals/{proposal_id}/promotion', {
           params: { path: { proposal_id: id } },
           body,
         }),

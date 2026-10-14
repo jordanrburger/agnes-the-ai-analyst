@@ -415,6 +415,14 @@ class SharePointAclPgRepository:
             )
         return int(result.rowcount or 0)
 
+    @staticmethod
+    def _collections_of(conn: Connection, file_ids: Iterable[str]) -> dict[str, str]:
+        rows = conn.execute(
+            sa.text("SELECT id, corpus_id FROM corpus_files WHERE id = ANY(:ids) FOR KEY SHARE"),
+            {"ids": sorted(set(file_ids))},
+        )
+        return {str(r[0]): str(r[1]) for r in rows}
+
     def upsert_unverified_bindings(self, connection_id: str, drive_id: str, rows: Iterable[UnverifiedBinding]) -> int:
         batch = list(rows)
         if not batch:
@@ -432,9 +440,11 @@ class SharePointAclPgRepository:
             )
             if drive is None:
                 raise LookupError(f"drive {drive_id} of connection {connection_id} is not registered")
+            corpus_of = self._collections_of(conn, [x.corpus_file_id for x in batch])
             values = [
                 {
                     "corpus_file_id": x.corpus_file_id,
+                    "corpus_id": corpus_of.get(x.corpus_file_id),
                     "connection_id": connection_id,
                     "site_id": drive["site_id"],
                     "drive_id": drive_id,
@@ -451,7 +461,7 @@ class SharePointAclPgRepository:
                 index_elements=["corpus_file_id"],
                 set_={
                     col: stmt.excluded[col]
-                    for col in ("connection_id", "site_id", "drive_id", "item_id", "parent_item_id")
+                    for col in ("corpus_id", "connection_id", "site_id", "drive_id", "item_id", "parent_item_id")
                 },
             )
             conn.execute(stmt, values)
@@ -905,9 +915,12 @@ class SharePointAclPgRepository:
         binding_version: int,
         now: datetime,
     ) -> int:
+        bound = [b for b in result.bindings if b.root_item_id in ids]
+        corpus_of = self._collections_of(conn, [b.corpus_file_id for b in bound])
         rows = [
             {
                 "corpus_file_id": b.corpus_file_id,
+                "corpus_id": corpus_of.get(b.corpus_file_id),
                 "connection_id": connection_id,
                 "site_id": result.site_id,
                 "drive_id": drive_id,
@@ -918,8 +931,7 @@ class SharePointAclPgRepository:
                 "parent_item_id": b.parent_item_id,
                 "bound_at": now,
             }
-            for b in result.bindings
-            if b.root_item_id in ids
+            for b in bound
         ]
         if not rows:
             return 0
@@ -929,6 +941,7 @@ class SharePointAclPgRepository:
             set_={
                 col: stmt.excluded[col]
                 for col in (
+                    "corpus_id",
                     "connection_id",
                     "site_id",
                     "drive_id",

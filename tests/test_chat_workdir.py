@@ -231,6 +231,25 @@ def test_prepare_session_dir_without_profile_symlinks_claude_md(workdir_mgr: Wor
     assert (sdir / "CLAUDE.md").is_symlink()
 
 
+def test_graph_free_claude_md_stays_in_its_session_and_keeps_workspace_skills(workdir_mgr: WorkdirManager):
+    workdir_mgr.ensure_user_workdir("u@x")
+    ws = workdir_mgr.user_workspace("u@x")
+    shared_prompt = (ws / "CLAUDE.md").read_text(encoding="utf-8")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_graph_off")
+    assert (sdir / "CLAUDE.md").is_symlink()
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_graph_off", claude_md_override="graph-free prompt")
+
+    assert (ws / "CLAUDE.md").read_text(encoding="utf-8") == shared_prompt
+    assert (sdir / "CLAUDE.md").read_text(encoding="utf-8") == "graph-free prompt"
+    assert (sdir / ".claude").is_symlink()
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_graph_off")
+
+    assert (sdir / "CLAUDE.md").is_symlink()
+    assert (sdir / "CLAUDE.md").read_text(encoding="utf-8") == shared_prompt
+
+
 def test_prepare_session_dir_removes_an_agent_memory_left_in_the_shared_workspace(workdir_mgr: WorkdirManager):
     workdir_mgr.ensure_user_workdir("u@x")
     ws = workdir_mgr.user_workspace("u@x")
