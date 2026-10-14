@@ -136,7 +136,7 @@ def test_failing_jobs_go_by_the_failed_step_and_skip_the_aggregators():
 def test_a_failure_that_follows_one_pr_queued_ahead_is_caused_by_it():
     target, groups = _groups("groups_caused_by_ahead_run38450687489.json")
     [failure] = _log("caused_by_ahead_spa_job115480820120.txt", job="test-shard (6)")
-    verdict = mq.assess(failure, 4345, target, groups, frozenset(), CFG.evidence_max_groups)
+    verdict = mq.assess(failure, 4345, target, groups, frozenset(), CFG.evidence_max_groups, head_green=False)
     assert (verdict.cls, verdict.culprit) == (mq.CAUSED_BY_AHEAD, 4294)
     assert verdict.confidence == "high"
 
@@ -144,7 +144,7 @@ def test_a_failure_that_follows_one_pr_queued_ahead_is_caused_by_it():
 def test_a_failure_in_every_group_of_one_pr_whatever_its_companions_is_its_own_defect():
     target, groups = _groups("groups_own_defect_pr3463.json")
     [failure] = _log("own_defect_alembic_job115501851612.txt", job="test-pg (8)", step="Run Postgres contract tests")
-    verdict = mq.assess(failure, 3463, target, groups, frozenset(), CFG.evidence_max_groups)
+    verdict = mq.assess(failure, 3463, target, groups, frozenset(), CFG.evidence_max_groups, head_green=False)
     assert verdict.cls == mq.OWN_DEFECT
     assert verdict.confidence == "high"
 
@@ -155,7 +155,9 @@ def test_own_defect_outranks_a_flaky_failure_in_the_same_group():
         *_log("vitest_unhandled_job115697012054.txt", job="Web unit tests (shard 3/3)", step="Unit tests"),
         *_log("own_defect_alembic_job115501851612.txt", job="test-pg (8)", step="Run Postgres contract tests"),
     ]
-    verdicts = [mq.assess(f, 3463, target, groups, frozenset(), CFG.evidence_max_groups) for f in failures]
+    verdicts = [
+        mq.assess(f, 3463, target, groups, frozenset(), CFG.evidence_max_groups, head_green=True) for f in failures
+    ]
     assert [v.cls for v in verdicts] == [mq.FLAKY_SINGLE, mq.OWN_DEFECT]
     assert mq.combine(verdicts).cls == mq.OWN_DEFECT
 
@@ -164,21 +166,53 @@ def test_a_failing_test_the_pr_changed_is_its_own_defect_on_first_sight():
     target, groups = _groups("groups_flaky_single_run38452105877.json")
     [failure] = _log("flaky_single_linear_job115485570837.txt", job="test-shard (5)")
     diff = frozenset({"tests/test_ingest_convert_image_disclosure.py"})
-    verdict = mq.assess(failure, 4349, target, groups, diff, CFG.evidence_max_groups)
+    verdict = mq.assess(failure, 4349, target, groups, diff, CFG.evidence_max_groups, head_green=False)
     assert (verdict.cls, verdict.confidence) == (mq.OWN_DEFECT, "high")
 
 
-def test_a_timing_failure_seen_in_no_other_group_is_flaky():
+@pytest.mark.parametrize(
+    ("head_green", "expected"),
+    [
+        pytest.param(True, mq.FLAKY_SINGLE, id="passed-at-the-same-head"),
+        pytest.param(False, mq.UNKNOWN, id="first-failure-without-a-pass"),
+    ],
+)
+def test_a_failure_seen_in_no_other_group_is_flaky_only_when_the_head_passed_it(head_green, expected):
     target, groups = _groups("groups_flaky_single_run38452105877.json")
     [failure] = _log("flaky_single_linear_job115485570837.txt", job="test-shard (5)")
-    verdict = mq.assess(failure, 4349, target, groups, frozenset(), CFG.evidence_max_groups)
-    assert verdict.cls == mq.FLAKY_SINGLE
+    verdict = mq.assess(failure, 4349, target, groups, frozenset(), CFG.evidence_max_groups, head_green=head_green)
+    assert verdict.cls == expected
+
+
+@pytest.mark.parametrize(
+    ("earlier_head", "expected"),
+    [
+        pytest.param("b" * 40, mq.OWN_DEFECT, id="same-head-recurs"),
+        pytest.param("a" * 40, mq.UNKNOWN, id="earlier-revision-does-not-count"),
+    ],
+)
+def test_recurrence_follows_a_pr_only_at_the_same_head(earlier_head, expected):
+    def group(sha: str, members: list[tuple[int, str]]) -> mq.Group:
+        return mq.Group(
+            head_sha=sha,
+            created_at=datetime(2026, 10, 14, tzinfo=UTC),
+            entry_pr=members[-1][0],
+            members=tuple(mq.Member(pr, head, sha) for pr, head in members),
+            status="failed",
+            signatures=frozenset({LINEAR_TIMING}),
+        )
+
+    target = group("1" * 40, [(11, "c" * 40), (7, "b" * 40)])
+    earlier = group("2" * 40, [(12, "d" * 40), (7, earlier_head)])
+    [failure] = _log("flaky_single_linear_job115485570837.txt", job="test-shard (5)")
+    verdict = mq.assess(failure, 7, target, [target, earlier], frozenset(), CFG.evidence_max_groups, head_green=False)
+    assert verdict.cls == expected
 
 
 def test_a_worker_crash_is_infra_and_counts_the_groups_it_recurs_in():
     target, groups = _groups("groups_caused_by_ahead_run38450687489.json")
     [failure] = _log("infra_crash_segfault_job115485546624.txt")
-    verdict = mq.assess(failure, 4289, target, groups, frozenset(), CFG.evidence_max_groups)
+    verdict = mq.assess(failure, 4289, target, groups, frozenset(), CFG.evidence_max_groups, head_green=False)
     assert verdict.cls == mq.INFRA_CRASH
     hits = sum(SETUP_RAIL_CRASH in g.signatures for g in groups)
     assert hits > 1
@@ -206,6 +240,23 @@ def test_the_latest_ejection_skips_the_landing_and_carries_the_group_commit():
     assert removal.reason == "failed_checks"
     assert removal.at == datetime(2026, 10, 14, 5, 7, 51, tzinfo=UTC)
     assert removal.before_commit and len(removal.before_commit) == 40
+
+
+def test_the_timeline_is_read_back_to_its_first_page():
+    events = _events("timeline_pr4349.json")
+
+    class Pages:
+        owner, name = "o", "r"
+
+        def graphql(self, query: str, **variables: object) -> dict:
+            assert variables["before"] == "c1"
+            page = {"nodes": events[:10], "pageInfo": {"hasPreviousPage": False, "startCursor": "c0"}}
+            return {"repository": {"pullRequest": {"timelineItems": page}}}
+
+    latest = {"nodes": events[10:], "pageInfo": {"hasPreviousPage": True, "startCursor": "c1"}}
+    read = mq.timeline_events(Pages(), 4349, latest)
+    assert read == events
+    assert mq.attempts_since(read, datetime(2026, 10, 14, 2, 0, tzinfo=UTC)) == 3
 
 
 def test_attempts_count_only_ci_removals_since_the_head_commit():
@@ -259,8 +310,8 @@ def test_own_rows_list_only_own_prs_that_are_queued_or_out_of_the_queue():
     assert [(r.number, r.state) for r in rows] == [(4294, "ejected"), (9003, "queued")]
 
 
-def _verdict(cls: str, culprit: int | None = None, conflicts: bool = False) -> mq.Verdict:
-    return mq.Verdict(cls, "high", culprit, conflicts=conflicts)
+def _verdict(cls: str, culprit: int | None = None, conflicts: bool = False, blocker: int | None = None) -> mq.Verdict:
+    return mq.Verdict(cls, "high", culprit, conflicts=conflicts, blocker=blocker)
 
 
 @pytest.mark.parametrize(
@@ -278,14 +329,17 @@ def _verdict(cls: str, culprit: int | None = None, conflicts: bool = False) -> m
         (_verdict(mq.INFRA_CRASH), {"attempts": CFG.infra_reenqueue_cap + 1}, "report"),
         (_verdict(mq.FLAKY_SINGLE), {"attempts": CFG.flaky_reenqueue_cap}, "reenqueue"),
         (_verdict(mq.FLAKY_SINGLE), {"attempts": CFG.flaky_reenqueue_cap + 1}, "report"),
-        (_verdict(mq.QUEUE_CONFLICT, 7, True), {"in_queue": {7}}, "wait: #7"),
+        (_verdict(mq.QUEUE_CONFLICT, 7, True, 7), {"in_queue": {7}}, "wait: #7"),
+        (_verdict(mq.QUEUE_CONFLICT, None, True, 8), {"in_queue": {8}}, "wait: #8"),
         (_verdict(mq.QUEUE_CONFLICT, None, True), {}, "rebase"),
         (_verdict(mq.QUEUE_CONFLICT), {}, "reenqueue"),
         (_verdict(mq.UNKNOWN), {}, "report"),
+        (_verdict(mq.FLAKY_SINGLE), {"stale": True}, "review"),
+        (_verdict(mq.OWN_DEFECT), {"stale": True, "state": "queued"}, "none: the PR is in the queue again"),
     ],
 )
 def test_next_action_only_acts_on_own_prs_out_of_the_queue(verdict, kwargs, starts):
-    args = {"own": True, "state": "ejected", "in_queue": set(), "attempts": 1, **kwargs}
+    args = {"own": True, "state": "ejected", "in_queue": set(), "attempts": 1, "stale": False, **kwargs}
     assert mq.next_action(verdict, cfg=CFG, **args).startswith(starts)
 
 
@@ -369,8 +423,26 @@ def test_a_pr_that_conflicts_only_with_one_queued_ahead_names_it_and_the_files(r
     clean = _branch(repo, "clean", base, {"other.md": "alpha\nbeta\n"})
     ahead = _branch(repo, "ahead", base, {"notes.md": "one\ntwo\nthree\nfrom ahead\n"})
     own = _branch(repo, "own", base, {"notes.md": "one\ntwo\nthree\nfrom own\n"})
+    objects = _git(repo, "count-objects", "-v")
     result = mq.check_conflict(repo, base, [(11, clean), (12, ahead)], own)
     assert result == mq.Conflict(True, 12, ("notes.md",))
+    assert _git(repo, "count-objects", "-v") == objects
+
+
+REMOVED = datetime(2026, 10, 14, 12, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("enqueued", "culprit"),
+    [
+        pytest.param(REMOVED - timedelta(minutes=5), 12, id="ahead-at-the-removal"),
+        pytest.param(REMOVED + timedelta(minutes=5), None, id="entered-after-the-removal"),
+    ],
+)
+def test_a_queue_conflict_blames_only_a_pr_that_was_queued_at_the_removal(enqueued, culprit):
+    result = mq.Conflict(True, 12, ("notes.md",))
+    verdict = mq.classify_conflict(result, "merge_conflict", {12: enqueued}, REMOVED, "checked", "main")
+    assert (verdict.cls, verdict.culprit, verdict.blocker) == (mq.QUEUE_CONFLICT, culprit, 12)
 
 
 def test_a_pr_that_conflicts_with_the_base_itself_names_no_pr(repo):

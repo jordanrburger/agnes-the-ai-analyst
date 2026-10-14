@@ -70,6 +70,11 @@ lists nothing.
 
 Act only when the row says `own` and the PR is out of the queue.
 
+When the ejected group tested an earlier head than the PR has now, the class
+describes that earlier head and `Next step` says `review`: do not re-enqueue on
+the strength of it. Queue the current head once Devin's status is on it, as in
+step 4 below.
+
 - **`own_defect`** — the failure follows your PR across groups, or the
   failing test is in your diff.
   1. Make sure the PR is not in the queue. If someone re-enqueued it on the
@@ -103,9 +108,13 @@ Act only when the row says `own` and the PR is out of the queue.
   in a worktree and push with `--force-with-lease`. Resolve only a trivial
   conflict where both sides appended to the same place, by keeping both
   sides; anything else, stop and report to the user. Re-enqueue once Devin's
-  status is on the rebased head, as above.
+  status is on the rebased head, as above. The check runs against the queue as
+  it is now: a PR that entered after the removal is named as the one to wait
+  for, never as the cause of the removal.
 - **`flaky_single`** — one assertion, usually timing based, that no other
-  group shows and your diff does not touch. Re-enqueue once
+  group shows and your diff does not touch, while the same head passed it on
+  its own CI or in a green group. A first failure without such a pass is
+  `unknown`: reproduce it before anything else. Re-enqueue once
   (`flaky_reenqueue_cap`). If it fails again, the next triage reclassifies it.
 - **`unknown`** — report it to the user with the evidence. Take no action.
   This includes a manual removal: someone took the PR out on purpose.

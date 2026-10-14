@@ -5,8 +5,11 @@ head, on PR-vs-main merge conflicts and on review comments. It never sees the
 merge queue: merge-group CI runs on temporary ``gh-readonly-queue/main/pr-<N>-<sha>``
 branches, so the PR head stays green while the queue removes the PR
 (``RemovedFromMergeQueueEvent``) and turns auto-merge off. This script reads
-those removals for the skill ``merge-queue-babysit``. It is read-only: it never
-enqueues, dequeues, pushes or comments.
+those removals for the skill ``merge-queue-babysit``. It is read-only on GitHub:
+it never enqueues, dequeues, pushes or comments. Locally it fetches the commits it
+reads without writing a ref, and builds its trial merges in a throwaway object
+directory, so the repository it runs in gains no ref, no working-tree change and
+no object from them.
 
 ``own`` lists the session user's own open PRs that are in the queue, or were
 removed from it and not queued again. A PR is own when the user ``gh`` runs as
@@ -55,12 +58,22 @@ merge-group run given with ``--run``) and:
                         queue order. The first PR whose addition makes the
                         merge conflict, and the files, are named.
    ``flaky_single``     one test failure that occurs in no other group and is
-                        not in the PR's diff.
+                        not in the PR's diff, while the same PR head passed that
+                        workflow on its own CI or in a green merge group. A first
+                        failure without such a pass is ``unknown``.
    ``unknown``          anything else, never a guess.
 
    With several failures in one group the strongest wins: ``own_defect``, then
    ``caused_by_ahead``, then ``unknown``, then ``infra_crash``, then
    ``flaky_single``.
+
+   Recurrence counts a PR at one head: a group that held an earlier revision
+   of a PR says nothing about its current one. When the ejected group tested
+   an earlier head than the PR has now, the class still describes that group,
+   but the next step is to wait for the review of the current head, never to
+   re-enqueue. A ``queue_conflict`` names a PR as the culprit only when it was
+   already in the queue at the removal; a PR that entered later and conflicts
+   now is reported as the blocker of a re-enqueue, not as the cause.
 
 Removal reasons seen on GitHub (``RemovedFromMergeQueueEvent.reason`` is an
 undocumented string): ``merged`` and ``already_merged`` (landed),
@@ -84,6 +97,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, fields
@@ -242,6 +256,7 @@ class Verdict:
     evidence: list[str] = field(default_factory=list)
     action: str = ""
     conflicts: bool = False
+    blocker: int | None = None
 
 
 def clean_line(line: str) -> str:
@@ -457,8 +472,8 @@ _GIT_ENV = {
 }
 
 
-def _merge_tree(repo: Path, ours: str, theirs: str) -> tuple[bool, str, tuple[str, ...]]:
-    proc = git(repo, "merge-tree", "--write-tree", "--name-only", "--no-messages", ours, theirs, check=False)
+def _merge_tree(repo: Path, ours: str, theirs: str, env: dict[str, str]) -> tuple[bool, str, tuple[str, ...]]:
+    proc = git(repo, "merge-tree", "--write-tree", "--name-only", "--no-messages", ours, theirs, env=env, check=False)
     if proc.returncode not in (0, 1):
         raise RuntimeError(f"git merge-tree failed: {proc.stderr.strip()}")
     lines = [line for line in proc.stdout.splitlines() if line]
@@ -466,19 +481,30 @@ def _merge_tree(repo: Path, ours: str, theirs: str) -> tuple[bool, str, tuple[st
 
 
 def check_conflict(repo: Path, base: str, ahead: Sequence[tuple[int, str]], own_head: str) -> Conflict:
-    conflicts, _, files = _merge_tree(repo, base, own_head)
+    common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+    with tempfile.TemporaryDirectory(prefix="mq-triage-objects-") as scratch:
+        env = {
+            **os.environ,
+            **_GIT_ENV,
+            "GIT_OBJECT_DIRECTORY": scratch,
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(Path(common) / "objects"),
+        }
+        return _replay(repo, base, ahead, own_head, env)
+
+
+def _replay(repo: Path, base: str, ahead: Sequence[tuple[int, str]], own_head: str, env: dict[str, str]) -> Conflict:
+    conflicts, _, files = _merge_tree(repo, base, own_head, env)
     if conflicts:
         return Conflict(True, None, files)
-    env = {**os.environ, **_GIT_ENV}
     current = base
     skipped: list[int] = []
     for pr, head in ahead:
-        broken, tree, _ = _merge_tree(repo, current, head)
+        broken, tree, _ = _merge_tree(repo, current, head, env)
         if broken:
             skipped.append(pr)
             continue
         current = git(repo, "commit-tree", tree, "-p", current, "-p", head, "-m", f"#{pr}", env=env).stdout.strip()
-        conflicts, _, files = _merge_tree(repo, current, own_head)
+        conflicts, _, files = _merge_tree(repo, current, own_head, env)
         if conflicts:
             return Conflict(True, pr, files, tuple(skipped))
     return Conflict(False, None, (), tuple(skipped))
@@ -493,7 +519,14 @@ def _cleared(pr: int, head: str | None, groups: Sequence[Group]) -> bool:
 
 
 def assess(
-    failure: Failure, pr: int, target: Group, groups: Sequence[Group], diff: frozenset[str], shown: int
+    failure: Failure,
+    pr: int,
+    target: Group,
+    groups: Sequence[Group],
+    diff: frozenset[str],
+    shown: int,
+    *,
+    head_green: bool,
 ) -> Verdict:
     hits = _groups_with(failure.signature, groups)
     others = [g for g in hits if g.head_sha != target.head_sha]
@@ -510,16 +543,29 @@ def assess(
     if failure.test_file and failure.test_file in diff:
         return Verdict(OWN_DEFECT, "high", evidence=[f"{failure.signature}: {failure.test_file} is in this PR's diff"])
     heads = {m.pr: m.head for m in target.members}
-    common = frozenset.intersection(*(g.prs for g in hits)) if hits else frozenset()
-    suspects = {p for p in common if not _cleared(p, heads.get(p), groups)}
+    shared = (
+        frozenset.intersection(*(frozenset((m.pr, m.head) for m in g.members) for g in hits)) if hits else frozenset()
+    )
+    common = frozenset(p for p, _ in shared)
+    suspects = {p for p, head in shared if not _cleared(p, head, groups)}
     listed = "; ".join(f"#{g.entry_pr}@{g.head_sha[:10]}" for g in hits[:shown])
     more = f"; {len(hits) - shown} more" if len(hits) > shown else ""
     where = f"{failure.signature} failed in {len(hits)} group(s): {listed}{more}"
     if not others:
-        if failure.kind == TEST:
+        if failure.kind != TEST:
+            return Verdict(UNKNOWN, "low", evidence=[f"{where}; a non-test step that does not recur"])
+        if head_green or _cleared(pr, heads.get(pr), groups):
             confidence = "medium" if len(groups) > 1 else "low"
-            return Verdict(FLAKY_SINGLE, confidence, evidence=[f"{where}; no other group in the window has it"])
-        return Verdict(UNKNOWN, "low", evidence=[f"{where}; a non-test step that does not recur"])
+            return Verdict(
+                FLAKY_SINGLE,
+                confidence,
+                evidence=[f"{where}; no other group in the window has it, and #{pr} passed it at the same head"],
+            )
+        return Verdict(
+            UNKNOWN,
+            "low",
+            evidence=[f"{where}; a first failure, and #{pr} never passed it at the same head: reproduce it"],
+        )
     if suspects == {pr}:
         confidence = "high" if len(hits) >= 3 else "medium"
         companions = {frozenset(g.prs - {pr}) for g in hits}
@@ -642,11 +688,17 @@ def attempts_since(events: Sequence[dict], since: datetime) -> int:
     )
 
 
-def next_action(verdict: Verdict, *, own: bool, state: str, in_queue: set[int], attempts: int, cfg: Config) -> str:
+def next_action(
+    verdict: Verdict, *, own: bool, state: str, in_queue: set[int], attempts: int, stale: bool, cfg: Config
+) -> str:
     if not own:
         return "none: not an own PR, read-only"
     if state == "landed":
         return "none: the PR has landed"
+    if stale and state == "queued":
+        return "none: the PR is in the queue again, at a newer head than the one ejected"
+    if stale:
+        return "review: the ejection tested an earlier head; queue the current head once Devin's review is on it"
     if state == "queued" and verdict.cls == OWN_DEFECT and attempts > 0:
         return "dequeue: queued again on the failing head; gh pr merge <N> --disable-auto, then fix"
     if state == "queued":
@@ -658,8 +710,8 @@ def next_action(verdict: Verdict, *, own: bool, state: str, in_queue: set[int], 
             return f"wait: #{verdict.culprit} is still in the queue; re-enqueue once it has left"
         return f"reenqueue: #{verdict.culprit} has left the queue"
     if verdict.cls == QUEUE_CONFLICT:
-        if verdict.culprit is not None and verdict.culprit in in_queue:
-            return f"wait: #{verdict.culprit} is still in the queue; then rebase on the base branch and re-enqueue"
+        if verdict.blocker is not None and verdict.blocker in in_queue:
+            return f"wait: #{verdict.blocker} is still in the queue; then rebase on the base branch and re-enqueue"
         if verdict.conflicts:
             return "rebase: rebase on the base branch, then re-enqueue"
         return "reenqueue: no conflict against the base branch and the queue now"
@@ -723,20 +775,43 @@ class GitHub:
         return Identity(user["login"], frozenset(emails))
 
 
-_EVENTS = """
-timelineItems(last: 100, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT,
-                                      AUTO_MERGE_DISABLED_EVENT]) {
+_EVENT_TYPES = "itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, AUTO_MERGE_DISABLED_EVENT]"
+
+_EVENT_PAGE = """
+  pageInfo { hasPreviousPage startCursor }
   nodes {
     __typename
     ... on AddedToMergeQueueEvent { createdAt }
     ... on RemovedFromMergeQueueEvent { createdAt reason actor { login } beforeCommit { oid } }
     ... on AutoMergeDisabledEvent { createdAt reason }
   }
-}
+"""
+
+_EVENTS = (
+    "timelineItems(last: 100, "
+    + _EVENT_TYPES
+    + ") {"
+    + _EVENT_PAGE
+    + """}
 commits(last: 100) {
   nodes { commit { oid message committedDate authors(first: 10) { nodes { email user { login } } } } }
 }
 """
+)
+
+_TIMELINE_QUERY = (
+    """
+query($owner: String!, $name: String!, $number: Int!, $before: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { timelineItems(last: 100, before: $before, """
+    + _EVENT_TYPES
+    + ") {"
+    + _EVENT_PAGE
+    + """} }
+  }
+}
+"""
+)
 
 _PR_FIELDS = "number title url isDraft headRefOid author { login } autoMergeRequest { enabledAt }" + _EVENTS
 
@@ -744,7 +819,7 @@ _QUEUE_QUERY = """
 query($owner: String!, $name: String!, $branch: String!) {
   repository(owner: $owner, name: $name) {
     mergeQueue(branch: $branch) {
-      entries(first: 100) { nodes { position state pullRequest { number } } }
+      entries(first: 100) { nodes { position state enqueuedAt pullRequest { number } } }
     }
   }
 }
@@ -786,12 +861,30 @@ def _commits(pr: dict) -> list[dict]:
     return out
 
 
-def queue_positions(gh: GitHub, cfg: Config) -> dict[int, int]:
+def queue_entries(gh: GitHub, cfg: Config) -> dict[int, tuple[int, datetime]]:
     data = gh.graphql(_QUEUE_QUERY, owner=gh.owner, name=gh.name, branch=cfg.base_branch)
     queue = data["repository"]["mergeQueue"]
     if queue is None:
         return {}
-    return {n["pullRequest"]["number"]: n["position"] for n in queue["entries"]["nodes"]}
+    return {
+        n["pullRequest"]["number"]: (n["position"], datetime.fromisoformat(n["enqueuedAt"]))
+        for n in queue["entries"]["nodes"]
+    }
+
+
+def queue_positions(gh: GitHub, cfg: Config) -> dict[int, int]:
+    return {n: position for n, (position, _) in queue_entries(gh, cfg).items()}
+
+
+def timeline_events(gh: GitHub, number: int, page: dict) -> list[dict]:
+    events = list(page["nodes"])
+    info = page["pageInfo"]
+    while info["hasPreviousPage"]:
+        data = gh.graphql(_TIMELINE_QUERY, owner=gh.owner, name=gh.name, number=number, before=info["startCursor"])
+        earlier = data["repository"]["pullRequest"]["timelineItems"]
+        events = [*earlier["nodes"], *events]
+        info = earlier["pageInfo"]
+    return events
 
 
 def open_prs(gh: GitHub, cfg: Config) -> list[dict]:
@@ -859,6 +952,20 @@ def _runs_in_window(gh: GitHub, start: datetime, end: datetime, cfg: Config) -> 
         f"repos/{gh.repo}/actions/runs?event=merge_group&per_page=100&created={span}", ".workflow_runs[]"
     )
     return [r for r in runs if r["name"] in cfg.workflows]
+
+
+def passed_own_ci(gh: GitHub, head: str, workflows: Iterable[str]) -> bool:
+    wanted = set(workflows)
+    runs = gh.rest_lines(
+        f"repos/{gh.repo}/actions/runs?event=pull_request&head_sha={head}&per_page=100", ".workflow_runs[]"
+    )
+    latest: dict[str, dict] = {}
+    for run in runs:
+        if run["name"] in wanted and (
+            run["name"] not in latest or run["created_at"] > latest[run["name"]]["created_at"]
+        ):
+            latest[run["name"]] = run
+    return bool(wanted) and wanted <= latest.keys() and all(r.get("conclusion") == "success" for r in latest.values())
 
 
 def _run_failures(gh: GitHub, run: dict, cfg: Config) -> list[Failure]:
@@ -959,14 +1066,17 @@ class Report:
     verdict: Verdict = field(default_factory=lambda: Verdict(UNKNOWN, "low"))
     attempts: int = 0
     history_groups: int = 0
+    head: str = ""
+    ejected_head: str = ""
 
 
 def triage(gh: GitHub, number: int, run_id: int | None, who: Identity, cfg: Config, repo: Path) -> Report:
     pr = gh.graphql(_PR_QUERY, owner=gh.owner, name=gh.name, number=number)["repository"]["pullRequest"]
-    events = pr["timelineItems"]["nodes"]
+    events = timeline_events(gh, number, pr["timelineItems"])
     commits = _commits(pr)
     because = is_own((pr.get("author") or {}).get("login"), commits, who)
-    positions = queue_positions(gh, cfg)
+    entries = queue_entries(gh, cfg)
+    positions = {n: position for n, (position, _) in entries.items()}
     report = Report(
         number,
         pr["title"],
@@ -974,6 +1084,7 @@ def triage(gh: GitHub, number: int, run_id: int | None, who: Identity, cfg: Conf
         because is not None,
         because or "",
         "queued" if number in positions else queue_state(events).state,
+        head=pr["headRefOid"],
     )
     head_time = datetime.fromisoformat(commits[-1]["committedDate"]) if commits else datetime.min.replace(tzinfo=UTC)
     report.attempts = attempts_since(events, head_time)
@@ -985,6 +1096,7 @@ def triage(gh: GitHub, number: int, run_id: int | None, who: Identity, cfg: Conf
             state=report.state,
             in_queue=set(positions),
             attempts=report.attempts,
+            stale=bool(report.ejected_head) and report.ejected_head != report.head,
             cfg=cfg,
         )
         report.verdict = verdict
@@ -1006,7 +1118,7 @@ def triage(gh: GitHub, number: int, run_id: int | None, who: Identity, cfg: Conf
 
     reason = report.reason
     if reason in CONFLICT_REASONS | BUILD_REASONS or (reason in CI_REASONS and not target_runs):
-        return finish(conflict_verdict(gh, number, pr["headRefOid"], reason, positions, cfg, repo))
+        return finish(conflict_verdict(gh, number, pr["headRefOid"], reason, entries, at, cfg, repo))
     if reason not in CI_REASONS and reason != "run":
         actor = removal.actor if removal else ""
         return finish(
@@ -1025,21 +1137,39 @@ def triage(gh: GitHub, number: int, run_id: int | None, who: Identity, cfg: Conf
     report.group = [m.pr for m in target.members]
     report.failures = failures_by_sha[head_sha]
     report.history_groups = len(groups)
+    report.ejected_head = next((m.head for m in target.members if m.pr == number), "")
     files = gh.rest_lines(f"repos/{gh.repo}/pulls/{number}/files?per_page=100", ".[]")
     diff = frozenset(f["filename"] for f in files)
     if report.failures:
-        return finish(
-            combine([assess(f, number, target, groups, diff, cfg.evidence_max_groups) for f in report.failures])
+        failed = {r["name"] for r in target_runs if r.get("conclusion") != "success"}
+        green = bool(report.ejected_head) and passed_own_ci(gh, report.ejected_head, failed)
+        verdict = combine(
+            [
+                assess(f, number, target, groups, diff, cfg.evidence_max_groups, head_green=green)
+                for f in report.failures
+            ]
         )
+        if report.ejected_head and report.ejected_head != report.head:
+            verdict.evidence.append(
+                f"the group tested #{number} at {report.ejected_head[:10]}; the PR head is now {report.head[:10]}"
+            )
+        return finish(verdict)
     note = "checks timed out" if reason == "checks_timed_out" else "no failed step"
     return finish(Verdict(UNKNOWN, "low", evidence=[f"{note} in runs {', '.join(map(str, report.runs))}"]))
 
 
 def conflict_verdict(
-    gh: GitHub, number: int, own_head: str, reason: str, positions: dict[int, int], cfg: Config, repo: Path
+    gh: GitHub,
+    number: int,
+    own_head: str,
+    reason: str,
+    entries: dict[int, tuple[int, datetime]],
+    removed_at: datetime,
+    cfg: Config,
+    repo: Path,
 ) -> Verdict:
     base = gh.rest(f"repos/{gh.repo}/commits/{cfg.base_branch}")["sha"]
-    ahead = [n for n, _ in sorted(positions.items(), key=lambda kv: kv[1]) if n != number]
+    ahead = [n for n, _ in sorted(entries.items(), key=lambda kv: kv[1][0]) if n != number]
     heads = {
         n: gh.graphql(_PR_QUERY, owner=gh.owner, name=gh.name, number=n)["repository"]["pullRequest"]["headRefOid"]
         for n in ahead
@@ -1047,15 +1177,29 @@ def conflict_verdict(
     git(repo, "fetch", "--no-tags", "--quiet", "--no-write-fetch-head", "origin", base, own_head, *heads.values())
     result = check_conflict(repo, base, [(n, heads[n]) for n in ahead], own_head)
     queue = ", ".join(f"#{n}" for n in ahead) or "nothing"
-    checked = f"checked {cfg.base_branch}@{base[:10]} + queue {queue} in queue order"
+    checked = f"checked {cfg.base_branch}@{base[:10]} + queue {queue} in queue order, as it is now"
+    enqueued = {n: at for n, (_, at) in entries.items()}
+    return classify_conflict(result, reason, enqueued, removed_at, checked, cfg.base_branch)
+
+
+def classify_conflict(
+    result: Conflict, reason: str, enqueued: dict[int, datetime], removed_at: datetime, checked: str, base: str
+) -> Verdict:
     if result.conflicts:
-        partner = f"#{result.with_pr}" if result.with_pr else cfg.base_branch
-        evidence = [f"conflicts with {partner} in {', '.join(result.files)}", checked]
+        partner = f"#{result.with_pr}" if result.with_pr else base
+        evidence = [f"conflicts now with {partner} in {', '.join(result.files)}", checked]
+        culprit = result.with_pr
+        if result.with_pr is not None and enqueued.get(result.with_pr, removed_at) > removed_at:
+            culprit = None
+            evidence.append(
+                f"#{result.with_pr} entered the queue at {enqueued[result.with_pr].isoformat()}, after the removal: "
+                "it did not cause the removal, it blocks a re-enqueue"
+            )
         if result.skipped:
             evidence.append(
                 f"skipped {', '.join(f'#{n}' for n in result.skipped)}: they conflict with the base already"
             )
-        return Verdict(QUEUE_CONFLICT, "high", result.with_pr, evidence, conflicts=True)
+        return Verdict(QUEUE_CONFLICT, "high", culprit, evidence, conflicts=True, blocker=result.with_pr)
     if reason in CONFLICT_REASONS:
         return Verdict(QUEUE_CONFLICT, "low", evidence=[f"removed for {reason}, but merges cleanly now", checked])
     return Verdict(UNKNOWN, "low", evidence=[f"removal reason {reason}: no merge-group run and no conflict", checked])
