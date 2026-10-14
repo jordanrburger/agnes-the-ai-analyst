@@ -197,10 +197,10 @@ def _digest_plan(
 ) -> Tuple[bool, FileSet]:
     if not previous_output:
         return False, FileSet(inputs)
+    if enforced and (previous.unknown or previous.files - inputs):
+        return False, FileSet(inputs)
     input_ids = {file_id for file_id, _sha256 in inputs}
     carried = frozenset((file_id, sha256) for file_id, sha256 in previous.files if file_id not in input_ids)
-    if enforced and (previous.unknown or carried):
-        return False, FileSet(inputs)
     return True, FileSet(inputs | carried, previous.unknown)
 
 

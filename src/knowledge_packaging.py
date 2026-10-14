@@ -134,9 +134,9 @@ def _package_chunk_batches(corpus_id: str, batch_size: int, exclude_sharepoint: 
     if not exclude_sharepoint:
         yield from _iter_chunk_batches(corpus_id, batch_size)
         return
-    sharepoint_ids = {f["id"] for f in _list_files(corpus_id) if f.get("sp_origin") == SHAREPOINT_ORIGIN}
+    other_ids = {f["id"] for f in _list_files(corpus_id) if f.get("sp_origin") != SHAREPOINT_ORIGIN}
     for batch in _iter_chunk_batches(corpus_id, batch_size):
-        kept = [ch for ch in batch if ch.get("file_id") not in sharepoint_ids]
+        kept = [ch for ch in batch if ch.get("file_id") in other_ids]
         if kept:
             yield kept
 
@@ -158,9 +158,10 @@ def _unlink_artifacts(corpus_id: str) -> None:
 
 
 def servable(entry: Dict[str, Any]) -> bool:
-    if not sharepoint_excluded_now():
-        return True
-    return bool(entry.get(SHAREPOINT_EXCLUDED_KEY)) and int(entry.get("chunks") or 0) > 0
+    excluded = sharepoint_excluded_now()
+    if bool(entry.get(SHAREPOINT_EXCLUDED_KEY)) != excluded:
+        return False
+    return not excluded or int(entry.get("chunks") or 0) > 0
 
 
 def _list_files(corpus_id: str) -> List[Dict[str, Any]]:
@@ -179,6 +180,10 @@ def _count_chunks(corpus_id: str) -> int:
     from src.repositories import corpus_chunks_repo
 
     return corpus_chunks_repo().count_for_corpus(corpus_id)
+
+
+def _sharepoint_free_chunk_count(corpus_id: str, batch_size: int) -> int:
+    return sum(len(batch) for batch in _package_chunk_batches(corpus_id, batch_size, True))
 
 
 def max_chunks() -> int:
@@ -435,6 +440,8 @@ def run_packaging_pass(
         live_ids.add(cid)
         try:
             chunk_count = _count_chunks(cid)
+            if chunk_count > cap and exclude:
+                chunk_count = _sharepoint_free_chunk_count(cid, batch_size)
             if chunk_count > cap:
                 _withdraw_oversized(cid, state, chunks=chunk_count, chunk_cap=cap)
                 summary["skipped_too_large"].append(cid)

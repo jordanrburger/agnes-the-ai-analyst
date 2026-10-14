@@ -229,11 +229,23 @@ def test_document_mode_packages_leave_sharepoint_chunks_out_and_older_builds_uns
     assert not servable(collection_build)
     assert run_packaging_pass()["built"] == ["col_sp"]
     assert servable(load_state()["col_sp"])
+    _document_mode(monkeypatch, False)
+    assert not servable(load_state()["col_sp"])
+    _document_mode(monkeypatch)
     con = _open_duckdb(str(artifact_path("col_sp", True)), read_only=True)
     try:
         assert con.execute("SELECT file_id FROM chunks").fetchall() == [("f_up",)]
     finally:
         con.close()
+
+
+def test_a_changed_sharepoint_file_stops_a_document_mode_digest_feeding_forward():
+    from src.knowledge_digests import _digest_plan
+
+    previous = FileSet(frozenset({("f_sp", "old")}))
+    changed = frozenset({("f_sp", "new")})
+    assert _digest_plan("text", previous, changed, True) == (False, FileSet(changed))
+    assert _digest_plan("text", previous, changed, False) == (True, FileSet(changed))
 
 
 def test_a_crawled_spreadsheet_is_stored_as_markdown_and_never_becomes_a_table(pg_env, tmp_path, monkeypatch):
