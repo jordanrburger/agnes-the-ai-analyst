@@ -99,7 +99,7 @@ import threading
 import time
 from collections import deque
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Deque, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional, Tuple, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
@@ -482,15 +482,41 @@ class ExtractionRunOut(BaseModel):
     started_at: Any = None
     finished_at: Any = None
     checkpoint_at: Any = None
+    duration_s: Optional[Union[int, float]] = None
+    elapsed_s: Optional[Union[int, float]] = None
     files_done: int = 0
     files_seen: int = 0
     enumeration_done: bool = False
+    new: Optional[Union[int, float]] = None
+    changed: Optional[Union[int, float]] = None
+    unchanged: Optional[Union[int, float]] = None
+    renamed: Optional[Union[int, float]] = None
+    deleted: Optional[Union[int, float]] = None
+    bytes_downloaded: Optional[Union[int, float]] = None
+    bytes_downloaded_human: Optional[str] = None
+    http_429: Optional[Union[int, float]] = None
+    throttle_wait_s: Optional[Union[int, float]] = None
+    errors: Optional[Union[int, float]] = None
+    skipped_unsupported: Optional[Union[int, float]] = None
+    skipped_doomed: Optional[Union[int, float]] = None
+    filtered_by_age: Optional[Union[int, float]] = None
+    age_unknown: Optional[Union[int, float]] = None
+    skips_total: Optional[Union[int, float]] = None
+    skips_listed: Optional[Union[int, float]] = None
+    oversize_files: Optional[Union[int, float]] = None
     error: Optional[str] = None
+    interrupted_reason: Optional[str] = None
     resumable: Optional[bool] = None
     usage: Dict[str, Any] = {}
+    activity: Optional[Dict[str, Any]] = None
+    facts_progress: Optional[Dict[str, Any]] = None
+    scan_ocr: Optional[Dict[str, Any]] = None
+    planning_progress: Optional[Dict[str, Any]] = None
     mode: str
     shards_total: Optional[int] = None
     shards_done: Optional[int] = None
+    expected_documents: Optional[Union[int, float]] = None
+    seen_documents: Optional[Union[int, float]] = None
     shards: Optional[List[Dict[str, Any]]] = None
 
 

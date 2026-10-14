@@ -27094,8 +27094,115 @@
       "ExtractionRunDetailOut": {
         "additionalProperties": true,
         "properties": {
+          "activity": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activity"
+          },
+          "age_unknown": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Unknown"
+          },
+          "bytes_downloaded": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Downloaded"
+          },
+          "bytes_downloaded_human": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Downloaded Human"
+          },
+          "changed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed"
+          },
           "checkpoint_at": {
             "title": "Checkpoint At"
+          },
+          "deleted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted"
+          },
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration S"
+          },
+          "elapsed_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elapsed S"
           },
           "enumeration_done": {
             "default": false,
@@ -27113,6 +27220,46 @@
             ],
             "title": "Error"
           },
+          "errors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errors"
+          },
+          "expected_documents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Documents"
+          },
+          "facts_progress": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facts Progress"
+          },
           "files_done": {
             "default": 0,
             "title": "Files Done",
@@ -27123,11 +27270,50 @@
             "title": "Files Seen",
             "type": "integer"
           },
+          "filtered_by_age": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filtered By Age"
+          },
           "finished_at": {
             "title": "Finished At"
           },
+          "http_429": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http 429"
+          },
           "id": {
             "title": "Id"
+          },
+          "interrupted_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interrupted Reason"
           },
           "job_id": {
             "title": "Job Id"
@@ -27147,6 +27333,20 @@
             "title": "Mode",
             "type": "string"
           },
+          "new": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New"
+          },
           "outcome": {
             "anyOf": [
               {
@@ -27157,6 +27357,20 @@
               }
             ],
             "title": "Outcome"
+          },
+          "oversize_files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oversize Files"
           },
           "phase": {
             "anyOf": [
@@ -27169,11 +27383,37 @@
             ],
             "title": "Phase"
           },
+          "planning_progress": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planning Progress"
+          },
           "progress": {
             "additionalProperties": true,
             "default": {},
             "title": "Progress",
             "type": "object"
+          },
+          "renamed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renamed"
           },
           "report": {
             "additionalProperties": true,
@@ -27191,6 +27431,32 @@
               }
             ],
             "title": "Resumable"
+          },
+          "scan_ocr": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Ocr"
+          },
+          "seen_documents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen Documents"
           },
           "shards": {
             "anyOf": [
@@ -27229,11 +27495,67 @@
             ],
             "title": "Shards Total"
           },
+          "skipped_doomed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Doomed"
+          },
+          "skipped_unsupported": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Unsupported"
+          },
           "skips": {
             "additionalProperties": true,
             "default": {},
             "title": "Skips",
             "type": "object"
+          },
+          "skips_listed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skips Listed"
+          },
+          "skips_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skips Total"
           },
           "stale_s": {
             "anyOf": [
@@ -27259,6 +27581,34 @@
               }
             ],
             "title": "Stored Status"
+          },
+          "throttle_wait_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Throttle Wait S"
+          },
+          "unchanged": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unchanged"
           },
           "usage": {
             "additionalProperties": true,
@@ -27386,8 +27736,115 @@
       "ExtractionRunOut": {
         "additionalProperties": true,
         "properties": {
+          "activity": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activity"
+          },
+          "age_unknown": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Unknown"
+          },
+          "bytes_downloaded": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Downloaded"
+          },
+          "bytes_downloaded_human": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Downloaded Human"
+          },
+          "changed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed"
+          },
           "checkpoint_at": {
             "title": "Checkpoint At"
+          },
+          "deleted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted"
+          },
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration S"
+          },
+          "elapsed_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elapsed S"
           },
           "enumeration_done": {
             "default": false,
@@ -27405,6 +27862,46 @@
             ],
             "title": "Error"
           },
+          "errors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errors"
+          },
+          "expected_documents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Documents"
+          },
+          "facts_progress": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facts Progress"
+          },
           "files_done": {
             "default": 0,
             "title": "Files Done",
@@ -27415,11 +27912,50 @@
             "title": "Files Seen",
             "type": "integer"
           },
+          "filtered_by_age": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filtered By Age"
+          },
           "finished_at": {
             "title": "Finished At"
           },
+          "http_429": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http 429"
+          },
           "id": {
             "title": "Id"
+          },
+          "interrupted_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interrupted Reason"
           },
           "job_id": {
             "title": "Job Id"
@@ -27439,6 +27975,20 @@
             "title": "Mode",
             "type": "string"
           },
+          "new": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New"
+          },
           "outcome": {
             "anyOf": [
               {
@@ -27449,6 +27999,20 @@
               }
             ],
             "title": "Outcome"
+          },
+          "oversize_files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oversize Files"
           },
           "phase": {
             "anyOf": [
@@ -27461,6 +28025,32 @@
             ],
             "title": "Phase"
           },
+          "planning_progress": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planning Progress"
+          },
+          "renamed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renamed"
+          },
           "resumable": {
             "anyOf": [
               {
@@ -27471,6 +28061,32 @@
               }
             ],
             "title": "Resumable"
+          },
+          "scan_ocr": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Ocr"
+          },
+          "seen_documents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen Documents"
           },
           "shards": {
             "anyOf": [
@@ -27509,6 +28125,62 @@
             ],
             "title": "Shards Total"
           },
+          "skipped_doomed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Doomed"
+          },
+          "skipped_unsupported": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Unsupported"
+          },
+          "skips_listed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skips Listed"
+          },
+          "skips_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skips Total"
+          },
           "stale_s": {
             "anyOf": [
               {
@@ -27533,6 +28205,34 @@
               }
             ],
             "title": "Stored Status"
+          },
+          "throttle_wait_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Throttle Wait S"
+          },
+          "unchanged": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unchanged"
           },
           "usage": {
             "additionalProperties": true,

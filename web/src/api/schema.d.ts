@@ -38999,8 +38999,26 @@ export interface components {
         };
         /** ExtractionRunDetailOut */
         ExtractionRunDetailOut: {
+            /** Activity */
+            activity?: {
+                [key: string]: unknown;
+            } | null;
+            /** Age Unknown */
+            age_unknown?: number | null;
+            /** Bytes Downloaded */
+            bytes_downloaded?: number | null;
+            /** Bytes Downloaded Human */
+            bytes_downloaded_human?: string | null;
+            /** Changed */
+            changed?: number | null;
             /** Checkpoint At */
             checkpoint_at?: unknown;
+            /** Deleted */
+            deleted?: number | null;
+            /** Duration S */
+            duration_s?: number | null;
+            /** Elapsed S */
+            elapsed_s?: number | null;
             /**
              * Enumeration Done
              * @default false
@@ -39008,6 +39026,14 @@ export interface components {
             enumeration_done: boolean;
             /** Error */
             error?: string | null;
+            /** Errors */
+            errors?: number | null;
+            /** Expected Documents */
+            expected_documents?: number | null;
+            /** Facts Progress */
+            facts_progress?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Files Done
              * @default 0
@@ -39018,20 +39044,34 @@ export interface components {
              * @default 0
              */
             files_seen: number;
+            /** Filtered By Age */
+            filtered_by_age?: number | null;
             /** Finished At */
             finished_at?: unknown;
+            /** Http 429 */
+            http_429?: number | null;
             /** Id */
             id?: unknown;
+            /** Interrupted Reason */
+            interrupted_reason?: string | null;
             /** Job Id */
             job_id?: unknown;
             /** Liveness Note */
             liveness_note?: string | null;
             /** Mode */
             mode: string;
+            /** New */
+            new?: number | null;
             /** Outcome */
             outcome?: string | null;
+            /** Oversize Files */
+            oversize_files?: number | null;
             /** Phase */
             phase?: string | null;
+            /** Planning Progress */
+            planning_progress?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Progress
              * @default {}
@@ -39039,6 +39079,8 @@ export interface components {
             progress: {
                 [key: string]: unknown;
             };
+            /** Renamed */
+            renamed?: number | null;
             /**
              * Report
              * @default {}
@@ -39048,6 +39090,12 @@ export interface components {
             };
             /** Resumable */
             resumable?: boolean | null;
+            /** Scan Ocr */
+            scan_ocr?: {
+                [key: string]: unknown;
+            } | null;
+            /** Seen Documents */
+            seen_documents?: number | null;
             /** Shards */
             shards?: {
                 [key: string]: unknown;
@@ -39056,6 +39104,10 @@ export interface components {
             shards_done?: number | null;
             /** Shards Total */
             shards_total?: number | null;
+            /** Skipped Doomed */
+            skipped_doomed?: number | null;
+            /** Skipped Unsupported */
+            skipped_unsupported?: number | null;
             /**
              * Skips
              * @default {}
@@ -39063,12 +39115,20 @@ export interface components {
             skips: {
                 [key: string]: unknown;
             };
+            /** Skips Listed */
+            skips_listed?: number | null;
+            /** Skips Total */
+            skips_total?: number | null;
             /** Stale S */
             stale_s?: number | null;
             /** Started At */
             started_at?: unknown;
             /** Stored Status */
             stored_status?: string | null;
+            /** Throttle Wait S */
+            throttle_wait_s?: number | null;
+            /** Unchanged */
+            unchanged?: number | null;
             /**
              * Usage
              * @default {}
@@ -39149,8 +39209,26 @@ export interface components {
         };
         /** ExtractionRunOut */
         ExtractionRunOut: {
+            /** Activity */
+            activity?: {
+                [key: string]: unknown;
+            } | null;
+            /** Age Unknown */
+            age_unknown?: number | null;
+            /** Bytes Downloaded */
+            bytes_downloaded?: number | null;
+            /** Bytes Downloaded Human */
+            bytes_downloaded_human?: string | null;
+            /** Changed */
+            changed?: number | null;
             /** Checkpoint At */
             checkpoint_at?: unknown;
+            /** Deleted */
+            deleted?: number | null;
+            /** Duration S */
+            duration_s?: number | null;
+            /** Elapsed S */
+            elapsed_s?: number | null;
             /**
              * Enumeration Done
              * @default false
@@ -39158,6 +39236,14 @@ export interface components {
             enumeration_done: boolean;
             /** Error */
             error?: string | null;
+            /** Errors */
+            errors?: number | null;
+            /** Expected Documents */
+            expected_documents?: number | null;
+            /** Facts Progress */
+            facts_progress?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Files Done
              * @default 0
@@ -39168,22 +39254,44 @@ export interface components {
              * @default 0
              */
             files_seen: number;
+            /** Filtered By Age */
+            filtered_by_age?: number | null;
             /** Finished At */
             finished_at?: unknown;
+            /** Http 429 */
+            http_429?: number | null;
             /** Id */
             id?: unknown;
+            /** Interrupted Reason */
+            interrupted_reason?: string | null;
             /** Job Id */
             job_id?: unknown;
             /** Liveness Note */
             liveness_note?: string | null;
             /** Mode */
             mode: string;
+            /** New */
+            new?: number | null;
             /** Outcome */
             outcome?: string | null;
+            /** Oversize Files */
+            oversize_files?: number | null;
             /** Phase */
             phase?: string | null;
+            /** Planning Progress */
+            planning_progress?: {
+                [key: string]: unknown;
+            } | null;
+            /** Renamed */
+            renamed?: number | null;
             /** Resumable */
             resumable?: boolean | null;
+            /** Scan Ocr */
+            scan_ocr?: {
+                [key: string]: unknown;
+            } | null;
+            /** Seen Documents */
+            seen_documents?: number | null;
             /** Shards */
             shards?: {
                 [key: string]: unknown;
@@ -39192,12 +39300,24 @@ export interface components {
             shards_done?: number | null;
             /** Shards Total */
             shards_total?: number | null;
+            /** Skipped Doomed */
+            skipped_doomed?: number | null;
+            /** Skipped Unsupported */
+            skipped_unsupported?: number | null;
+            /** Skips Listed */
+            skips_listed?: number | null;
+            /** Skips Total */
+            skips_total?: number | null;
             /** Stale S */
             stale_s?: number | null;
             /** Started At */
             started_at?: unknown;
             /** Stored Status */
             stored_status?: string | null;
+            /** Throttle Wait S */
+            throttle_wait_s?: number | null;
+            /** Unchanged */
+            unchanged?: number | null;
             /**
              * Usage
              * @default {}
