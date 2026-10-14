@@ -6,7 +6,9 @@ import { errorText } from '../../features/decisions/actions'
 import { decisionsApi } from '../../features/decisions/api'
 import {
   domainOptions,
+  domainRequired,
   emptyDecisionForm,
+  NO_DOMAIN_CHOSEN,
   readDecisionForm,
   toDecisionInput,
 } from '../../features/decisions/form'
@@ -46,7 +48,8 @@ function recordedText(row: Decision): string {
 }
 
 function NewDecisionRoute() {
-  const { api } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
+  const isAdmin = bootstrap.user.is_admin
   const client = useMemo(() => decisionsApi(api), [api])
   const memory = useMemo(() => improvementApi(api), [api])
   const queryClient = useQueryClient()
@@ -67,7 +70,13 @@ function NewDecisionRoute() {
   })
 
   const submit = async (values: FormValues) => {
-    const input = toDecisionInput(readDecisionForm(values), superseding)
+    const form = readDecisionForm(values)
+    if (domainRequired(superseding, isAdmin) && form.domain_id === NO_DOMAIN_CHOSEN) {
+      throw new ApiError('Choose a domain.', 422, [
+        { field: 'domain_id', message: 'Choose a domain.' },
+      ])
+    }
+    const input = toDecisionInput(form, superseding)
     let created: Decision
     try {
       created = supersedes ? await client.supersede(supersedes, input) : await client.record(input)
@@ -108,7 +117,8 @@ function NewDecisionRoute() {
         kind: 'select',
         name: 'domain_id',
         label: 'Domain',
-        options: domainOptions(data.domains, superseding),
+        required: domainRequired(superseding, isAdmin),
+        options: domainOptions(data.domains, superseding, isAdmin),
       },
       {
         kind: 'text',
@@ -126,7 +136,7 @@ function NewDecisionRoute() {
         help: 'When to check the decision still holds. Leave empty for no review date.',
       },
     ],
-    values: emptyDecisionForm(superseding),
+    values: emptyDecisionForm(superseding, isAdmin),
     submitLabel: superseding ? 'Supersede decision' : 'Record decision',
     submitDisabled: data.predecessor !== null && data.predecessor.status !== 'active',
     submitConfirm: (values) =>

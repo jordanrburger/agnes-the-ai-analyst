@@ -2,6 +2,7 @@ import type { FormValues, SelectOption } from '../../patterns/FormPage'
 import type { DecisionInput } from './types'
 
 export const SAME_DOMAIN = ''
+export const NO_DOMAIN_CHOSEN = ''
 export const ORGANIZATION_WIDE = ':organization'
 
 export interface DecisionDomain {
@@ -18,12 +19,12 @@ export type DecisionFormValues = {
   review_by: string
 }
 
-export function emptyDecisionForm(superseding: boolean): DecisionFormValues {
+export function emptyDecisionForm(superseding: boolean, isAdmin: boolean): DecisionFormValues {
   return {
     title: '',
     statement: '',
     rationale: '',
-    domain_id: superseding ? SAME_DOMAIN : ORGANIZATION_WIDE,
+    domain_id: superseding ? SAME_DOMAIN : isAdmin ? ORGANIZATION_WIDE : NO_DOMAIN_CHOSEN,
     decided_by_user_id: '',
     review_by: '',
   }
@@ -61,10 +62,21 @@ export function toDecisionInput(v: DecisionFormValues, superseding: boolean): De
   return { ...input, domain_id: domainId }
 }
 
-export function domainOptions(domains: DecisionDomain[], superseding: boolean): SelectOption[] {
+export function domainRequired(superseding: boolean, isAdmin: boolean): boolean {
+  return !superseding && !isAdmin
+}
+
+export function domainOptions(
+  domains: DecisionDomain[],
+  superseding: boolean,
+  isAdmin: boolean,
+): SelectOption[] {
   return [
     ...(superseding ? [{ value: SAME_DOMAIN, label: 'Same as the decision it replaces' }] : []),
-    { value: ORGANIZATION_WIDE, label: 'Organization-wide (admins only)' },
+    ...(domainRequired(superseding, isAdmin)
+      ? [{ value: NO_DOMAIN_CHOSEN, label: 'Choose a domain' }]
+      : []),
+    ...(isAdmin ? [{ value: ORGANIZATION_WIDE, label: 'Organization-wide (admins only)' }] : []),
     ...domains.map((domain) => ({ value: domain.id, label: domain.name })),
   ]
 }

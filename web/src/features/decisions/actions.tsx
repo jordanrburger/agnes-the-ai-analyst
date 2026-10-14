@@ -21,7 +21,8 @@ export interface DecisionAction {
 const ERROR_TEXT: Record<string, string> = {
   not_the_decider: 'Only the person this decision is recorded for can confirm it.',
   not_a_party: 'Only the decider or the person who recorded this decision can do that.',
-  decision_rights_required: 'You do not hold decision rights for this decision’s domain.',
+  decision_rights_required:
+    'You do not hold decision rights for the chosen domain (organization-wide decisions need an admin).',
   not_pending: 'This decision is no longer waiting for confirmation.',
   not_active: 'This decision is no longer binding.',
   predecessor_not_active:
