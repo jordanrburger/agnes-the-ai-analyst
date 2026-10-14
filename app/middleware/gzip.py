@@ -22,13 +22,26 @@ _COMPRESSIBLE_MEDIA_TYPES = frozenset(
 _NEVER_COMPRESSED_MEDIA_TYPES = frozenset({"text/event-stream"})
 
 
+def _media_type(content_type: str) -> str:
+    return content_type.split(";", 1)[0].strip().lower()
+
+
 def is_compressible_content_type(content_type: str) -> bool:
-    media_type = content_type.split(";", 1)[0].strip().lower()
+    media_type = _media_type(content_type)
     if not media_type or media_type in _NEVER_COMPRESSED_MEDIA_TYPES:
         return False
     if media_type.startswith("text/"):
         return True
     return media_type in _COMPRESSIBLE_MEDIA_TYPES or media_type.endswith(("+json", "+xml"))
+
+
+def _streams_events(headers: Headers) -> bool:
+    return _media_type(headers.get("content-type", "")) in _NEVER_COMPRESSED_MEDIA_TYPES
+
+
+async def _send_start_now(responder: IdentityResponder) -> None:
+    responder.started = True
+    await responder.send(responder.initial_message)
 
 
 class _ContentTypeGZipResponder(GZipResponder):
@@ -42,6 +55,15 @@ class _ContentTypeGZipResponder(GZipResponder):
                 or partial_content
                 or not is_compressible_content_type(headers.get("content-type", ""))
             )
+            if _streams_events(headers):
+                await _send_start_now(self)
+
+
+class _EventStreamIdentityResponder(IdentityResponder):
+    async def send_with_compression(self, message: Message) -> None:
+        await super().send_with_compression(message)
+        if message["type"] == "http.response.start" and _streams_events(Headers(raw=message["headers"])):
+            await _send_start_now(self)
 
 
 class ContentTypeGZipMiddleware:
@@ -58,5 +80,5 @@ class ContentTypeGZipMiddleware:
         if "gzip" in Headers(scope=scope).get("Accept-Encoding", ""):
             responder = _ContentTypeGZipResponder(self.app, self.minimum_size, compresslevel=self.compresslevel)
         else:
-            responder = IdentityResponder(self.app, self.minimum_size)
+            responder = _EventStreamIdentityResponder(self.app, self.minimum_size)
         await responder(scope, receive, send)
