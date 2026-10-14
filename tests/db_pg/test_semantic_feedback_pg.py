@@ -20,8 +20,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _SUBMIT = "/api/semantic-feedback"
@@ -36,17 +34,10 @@ def _auth(token: str) -> dict:
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.semantic_feedback_pg import SemanticFeedbackPgRepository
 
-    return SemanticFeedbackPgRepository(pg_engine)
+    return SemanticFeedbackPgRepository(pg_engine_at_head)
 
 
 class TestTheRepository:

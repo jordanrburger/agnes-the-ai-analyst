@@ -1,4 +1,4 @@
-import { FactList, Note, type Fact } from '../../patterns'
+import { FactList, Note, Timestamp, type Fact } from '../../patterns'
 import { StateBadge } from './columns'
 import {
   ageLabel,
@@ -6,7 +6,6 @@ import {
   asContractFields,
   contractAggregate,
   contractTable,
-  fmtTime,
 } from './state'
 import type { ApprovalBlock } from './types'
 
@@ -33,7 +32,7 @@ export function SavedApproval({ approval }: { approval: ApprovalBlock }) {
       { label: 'Grains', value: list(contract.grains) },
       { label: 'Maximum age of a number', value: ageLabel(approval.max_age_s) },
       { label: 'Approved by', value: approverLabel(approval) },
-      { label: 'Approved at', value: fmtTime(approval.approved_at) },
+      { label: 'Approved at', value: <Timestamp value={approval.approved_at} /> },
     )
   }
   return (

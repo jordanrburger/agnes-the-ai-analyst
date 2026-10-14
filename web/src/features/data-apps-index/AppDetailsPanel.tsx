@@ -14,13 +14,13 @@ import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
-import { OverflowMenu, SidePanel, type OverflowMenuItem } from '../../patterns'
+import { OverflowMenu, SidePanel, Timestamp, type OverflowMenuItem } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { STATUS_INK } from '../../theme/status-ink'
 import { dataAppDetailApi } from '../data-app-detail/api'
 import type { DataAppDeployment, DataAppDetail } from '../data-app-detail/types'
 import { AppThumb } from './appArt'
-import { STATE_TONE, ago, stateLabel } from './columns'
+import { STATE_TONE, stateLabel } from './columns'
 import type { DataAppRow } from './types'
 
 const ICON = 16
@@ -54,12 +54,12 @@ interface ActivityItem {
   id: string
   icon: ReactNode
   text: string
-  when: string | null
+  when: ReactNode
 }
 
 function activityOf(d: DataAppDeployment): ActivityItem {
   const sha = d.sha ? d.sha.slice(0, 7) : null
-  const when = ago(d.started_at)
+  const when = d.started_at ? <Timestamp value={d.started_at} /> : null
   if (d.state === 'failed') {
     return {
       id: d.id,
@@ -241,7 +241,9 @@ export function AppDetailsPanel({
             {hosted && (
               <Property label="Data and files">{dataAndFiles(row, files.data?.count)}</Property>
             )}
-            <Property label="Edited">{ago(row.updated_at) ?? '—'}</Property>
+            <Property label="Edited">
+              <Timestamp value={row.updated_at} />
+            </Property>
           </div>
 
           {hosted && (

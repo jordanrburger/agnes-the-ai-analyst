@@ -130,7 +130,7 @@ def _reset_schema(database_url: str) -> None:
         cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
         cfg.attributes["sqlalchemy.url"] = database_url
         cfg.attributes["configure_logger"] = False
-        command.upgrade(cfg, "head")
+        command.upgrade(cfg, "heads")
         with engine.begin() as conn:
             conn.execute(sa.text(f"CREATE TABLE {MARKER_TABLE} (created_at timestamptz NOT NULL DEFAULT now())"))
             conn.execute(sa.text(f"INSERT INTO {MARKER_TABLE} DEFAULT VALUES"))

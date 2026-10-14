@@ -503,11 +503,8 @@ auth:
 #   max_concurrent: 8      # in-flight LLM calls — chat corpus only; the
 #                          # analyst corpus is walked one session at a time
 #   clustering:               # leaf topics over facet embeddings (increment 2)
-#     enabled: false          # REQUIRES the agnes[embeddings] extra (the -rich
-#                             # image): bge-small + scikit-learn. On an image
-#                             # without it the feature reports exactly that and
-#                             # the page shows an empty state.
-#     target_topic_size: 200  # k = clamp(round(n / this), 2, max_topics)
+#     enabled: true
+#     target_topic_size: 20
 #     min_topic_size: 5       # smaller clusters collapse into a Miscellaneous bucket
 #     min_conversations: 100  # below this, no fit runs at all
 #     max_topics: 500
@@ -1560,6 +1557,7 @@ sharepoint:
   # access:
   #   rate_limit_ru_per_minute: 1000  # Graph resource units per minute per app registration (60-100000)
   #   refresh_interval_hours: 2       # hours between permission refreshes (1-24), below max_age_hours
+  #   reconcile_interval_hours: 3     # hours between full permission reconciliations (1-24)
   #   max_age_hours: 24               # hours after which stored permissions count as stale (1-72)
 
 

@@ -9,12 +9,9 @@ export function EntryTag({
   breaking: boolean
   removed: boolean
 }) {
-  return (
-    <>
-      <Badge color={removed ? 'amber-inverse' : 'gray-inverse'}>{section}</Badge>
-      {breaking && <Badge color="red">Breaking</Badge>}
-    </>
-  )
+  if (breaking) return <Badge color="red">Breaking</Badge>
+  if (removed) return <Badge color="amber-inverse">{section}</Badge>
+  return null
 }
 
 export function CurrentVersionTag() {

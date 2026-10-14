@@ -51,6 +51,7 @@ from mcp.server.mcpserver import MCPServer
 from cli import issue_status_filter
 from cli.client import api_get
 from cli.config import get_server_url, get_token
+from cli.lib.client_session import search_session_params
 from cli.lib.query_scope import (
     LocalTableMiss,
     classify_local_failure,
@@ -424,7 +425,9 @@ def knowledge_search(query: str, k: int = 10) -> dict:
     lower ``k``; ``truncated_note`` says exactly what was cut.
     """
     try:
-        return compact_search_results(api_get_json("/api/knowledge/search", q=query, k=k), "knowledge_search")
+        return compact_search_results(
+            api_get_json("/api/knowledge/search", q=query, k=k, **search_session_params()), "knowledge_search"
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error("knowledge_search", exc)) from exc
     except httpx.TransportError as exc:

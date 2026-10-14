@@ -17,22 +17,15 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def repo(pg_engine, monkeypatch):
-    from alembic.config import Config
+def repo(pg_engine_at_head, monkeypatch):
     from cryptography.fernet import Fernet
 
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         for agent_id in ("ag_1", "ag_2"):
             conn.execute(
                 sa.text("INSERT INTO agents (id, owner_user_id, name, slug) VALUES (:id, 'u_owner', :id, :id)"),
@@ -41,7 +34,7 @@ def repo(pg_engine, monkeypatch):
 
     from src.repositories.agent_credentials_pg import AgentCredentialsPgRepository
 
-    return AgentCredentialsPgRepository(pg_engine)
+    return AgentCredentialsPgRepository(pg_engine_at_head)
 
 
 class TestRoundTrip:
@@ -80,7 +73,7 @@ class TestRoundTrip:
 
 
 class TestRotation:
-    def test_a_second_upsert_replaces_the_value_in_place(self, repo, pg_engine):
+    def test_a_second_upsert_replaces_the_value_in_place(self, repo, pg_engine_at_head):
         repo.upsert("ag_1", "mcp_source", "src_x", "old", config=None, actor_id="u_owner")
         first_id = repo.get("ag_1", "mcp_source", "src_x")["id"]
         repo.upsert("ag_1", "mcp_source", "src_x", "new", config=None, actor_id="u_admin")
@@ -89,14 +82,14 @@ class TestRotation:
         assert meta["created_by"] == "u_owner"
         assert meta["updated_by"] == "u_admin"
         assert repo.get_secret("ag_1", "mcp_source", "src_x") == "new"
-        with pg_engine.connect() as conn:
+        with pg_engine_at_head.connect() as conn:
             n = conn.execute(sa.text("SELECT COUNT(*) FROM agent_credentials")).scalar()
         assert n == 1
 
 
 class TestRowBinding:
-    def _copy_ciphertext(self, pg_engine, *, src: tuple, dst: tuple) -> None:
-        with pg_engine.begin() as conn:
+    def _copy_ciphertext(self, pg_engine_at_head, *, src: tuple, dst: tuple) -> None:
+        with pg_engine_at_head.begin() as conn:
             conn.execute(
                 sa.text(
                     "UPDATE agent_credentials SET secret_value_enc = ("
@@ -107,10 +100,12 @@ class TestRowBinding:
                 {"sa": src[0], "sk": src[1], "sr": src[2], "da": dst[0], "dk": dst[1], "dr": dst[2]},
             )
 
-    def test_ciphertext_copied_to_another_agent_reads_as_missing(self, repo, pg_engine, caplog):
+    def test_ciphertext_copied_to_another_agent_reads_as_missing(self, repo, pg_engine_at_head, caplog):
         repo.upsert("ag_1", "mcp_source", "src_x", "agent-one-token", config=None, actor_id="u_owner")
         repo.upsert("ag_2", "mcp_source", "src_x", "agent-two-token", config=None, actor_id="u_owner")
-        self._copy_ciphertext(pg_engine, src=("ag_1", "mcp_source", "src_x"), dst=("ag_2", "mcp_source", "src_x"))
+        self._copy_ciphertext(
+            pg_engine_at_head, src=("ag_1", "mcp_source", "src_x"), dst=("ag_2", "mcp_source", "src_x")
+        )
         with caplog.at_level("ERROR"):
             assert repo.get_secret("ag_2", "mcp_source", "src_x") is None
         assert any(r.levelname == "ERROR" for r in caplog.records)
@@ -118,17 +113,19 @@ class TestRowBinding:
         # The original row is untouched.
         assert repo.get_secret("ag_1", "mcp_source", "src_x") == "agent-one-token"
 
-    def test_ciphertext_copied_to_another_target_reads_as_missing(self, repo, pg_engine):
+    def test_ciphertext_copied_to_another_target_reads_as_missing(self, repo, pg_engine_at_head):
         repo.upsert("ag_1", "mcp_source", "src_x", "for-x", config=None, actor_id="u_owner")
         repo.upsert("ag_1", "mcp_source", "src_y", "for-y", config=None, actor_id="u_owner")
-        self._copy_ciphertext(pg_engine, src=("ag_1", "mcp_source", "src_x"), dst=("ag_1", "mcp_source", "src_y"))
+        self._copy_ciphertext(
+            pg_engine_at_head, src=("ag_1", "mcp_source", "src_x"), dst=("ag_1", "mcp_source", "src_y")
+        )
         assert repo.get_secret("ag_1", "mcp_source", "src_y") is None
 
-    def test_a_bare_non_envelope_ciphertext_reads_as_missing(self, repo, pg_engine):
+    def test_a_bare_non_envelope_ciphertext_reads_as_missing(self, repo, pg_engine_at_head):
         from app.secrets_vault import encrypt_secret
 
         repo.upsert("ag_1", "mcp_source", "src_x", "real", config=None, actor_id="u_owner")
-        with pg_engine.begin() as conn:
+        with pg_engine_at_head.begin() as conn:
             conn.execute(
                 sa.text("UPDATE agent_credentials SET secret_value_enc = :v"),
                 {"v": encrypt_secret("plain-not-an-envelope")},
@@ -151,9 +148,9 @@ class TestDeletion:
         assert repo.list_for_agent("ag_1") == []
         assert len(repo.list_for_agent("ag_2")) == 1
 
-    def test_hard_deleting_the_agent_cascades(self, repo, pg_engine):
+    def test_hard_deleting_the_agent_cascades(self, repo, pg_engine_at_head):
         repo.upsert("ag_1", "mcp_source", "src_x", "v", config=None, actor_id="u_owner")
-        with pg_engine.begin() as conn:
+        with pg_engine_at_head.begin() as conn:
             conn.execute(sa.text("DELETE FROM agents WHERE id = 'ag_1'"))
         assert repo.list_for_agent("ag_1") == []
 

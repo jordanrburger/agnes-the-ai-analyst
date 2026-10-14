@@ -492,7 +492,7 @@
     "tests/test_semantic_projection.py": 1,
     "tests/test_semantic_validation.py": 2,
     "tests/test_server_config_page_effect_ui.py": 2,
-    "tests/test_session_analysis_topics.py": 2,
+    "tests/test_session_analysis_topics.py": 1,
     "tests/test_session_facets_worker.py": 1,
     "tests/test_session_pipeline.py": 4,
     "tests/test_session_processor_usage.py": 8,

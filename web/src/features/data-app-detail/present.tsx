@@ -1,5 +1,9 @@
-import type { ReactNode } from 'react'
-import type { PageHeaderFact, PageHeaderStatus } from '../../patterns'
+import {
+  Timestamp,
+  parseTimestamp,
+  type PageHeaderFact,
+  type PageHeaderStatus,
+} from '../../patterns'
 import type { DataAppDetail } from './types'
 
 const VISIBILITY_LABEL: Record<DataAppDetail['visibility'], string> = {
@@ -20,33 +24,6 @@ export function appStatus(app: DataAppDetail): PageHeaderStatus {
   return { label: app.state_label || app.state }
 }
 
-export function relativeDay(iso: string, now: number = Date.now()): string {
-  const t = new Date(iso).getTime()
-  if (Number.isNaN(t)) return ''
-  const days = Math.floor((now - t) / 86_400_000)
-  if (days < 1) return 'Today'
-  if (days === 1) return 'Yesterday'
-  if (days < 30) return `${days} days ago`
-  return new Date(t).toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  })
-}
-
-export function formatWhen(iso: string | null | undefined): ReactNode {
-  if (!iso) return '—'
-  const t = Date.parse(iso)
-  if (Number.isNaN(t)) return iso
-  const text = new Date(t).toLocaleString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-  return <span title={new Date(t).toLocaleString('en-US')}>{text}</span>
-}
-
 export function appFacts(app: DataAppDetail): PageHeaderFact[] {
   const facts: PageHeaderFact[] = [
     {
@@ -61,15 +38,11 @@ export function appFacts(app: DataAppDetail): PageHeaderFact[] {
       hint: app.data_package_ids.join(', '),
     })
   }
-  if (app.kind === 'hosted' && app.last_deploy_at) {
-    const label = relativeDay(app.last_deploy_at)
-    if (label) {
-      facts.push({
-        label: 'Deployed',
-        value: label,
-        hint: new Date(app.last_deploy_at).toLocaleString('en-US'),
-      })
-    }
+  if (app.kind === 'hosted' && parseTimestamp(app.last_deploy_at)) {
+    facts.push({
+      label: 'Deployed',
+      value: <Timestamp value={app.last_deploy_at} />,
+    })
   }
   facts.push({ label: 'Slug', value: <code>{app.slug}</code> })
   if (app.kind !== 'linked') {

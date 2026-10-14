@@ -4,7 +4,8 @@ import type { ApiClient } from '../../../api/client'
 import { ApiError, unwrap } from '../../../api/errors'
 import type { ConnectionKey, ConnectionTone } from '../../../patterns/ConnectionCard'
 import { AppLink, settingAnchor } from '../../../patterns/settingsParts'
-import { Loading, timeAgo, TrackedConnectionCard, type ConnectionModule } from './shared'
+import { Timestamp, parseTimestamp } from '../../../patterns'
+import { Loading, TrackedConnectionCard, type ConnectionModule } from './shared'
 
 const STORE_KEY = ['server-config', 'storage', 'store-credentials'] as const
 const STORE_HEALTH_KEY = ['server-config', 'storage', 'store-health'] as const
@@ -36,7 +37,7 @@ function headersAware(err: unknown): Error {
 }
 
 const when = (iso: string | null | undefined) =>
-  iso && !Number.isNaN(new Date(iso).getTime()) ? timeAgo(iso) : undefined
+  parseTimestamp(iso) ? <Timestamp value={iso} /> : undefined
 
 const lines = (notes: (ReactNode | false | null | undefined)[]) => {
   const shown = notes.filter(Boolean) as ReactNode[]
@@ -191,7 +192,7 @@ function StoreConnection({ api }: { api: ApiClient }) {
       ? { label: 'Address', value: store.endpoint || 'Amazon S3 (standard address)' }
       : null,
     checked ? { label: 'Last health check', value: checked } : null,
-  ].filter(Boolean) as { label: string; value: string }[]
+  ].filter(Boolean) as { label: string; value: ReactNode }[]
 
   return (
     <TrackedConnectionCard
@@ -406,7 +407,7 @@ function UsageConnection({ api }: { api: ApiClient }) {
     { label: 'Waiting to be sent', value: String(s.backlog) },
     oldest ? { label: 'Oldest waiting', value: oldest } : null,
     { label: 'Last delivered', value: when(s.last_success_at) ?? 'Never' },
-  ].filter(Boolean) as { label: string; value: string }[]
+  ].filter(Boolean) as { label: string; value: ReactNode }[]
 
   return (
     <TrackedConnectionCard

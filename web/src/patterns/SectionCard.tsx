@@ -32,6 +32,11 @@ export function SectionCard({
   children,
 }: SectionCardProps) {
   const [ownOpen, setOwnOpen] = useState(collapsible === 'open')
+  const [initial, setInitial] = useState(collapsible)
+  if (collapsible !== initial) {
+    setInitial(collapsible)
+    setOwnOpen(collapsible === 'open')
+  }
   const open = controlledOpen ?? ownOpen
   const setOpen = (next: boolean) => {
     setOwnOpen(next)

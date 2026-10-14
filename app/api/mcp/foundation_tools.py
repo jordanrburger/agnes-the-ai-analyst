@@ -1365,9 +1365,15 @@ def _graph_caller(headers_fn: Callable[[], dict[str, str]]) -> Any:
 
 
 def _graph_scope(headers_fn: Callable[[], dict[str, str]]) -> Any:
+    from app.auth.access import caller_agent_id, refuse_graph_for_agent
+    from app.auth.jwt import verify_token
     from src.sharepoint_access.scope import read_scope_for_request
 
-    return read_scope_for_request(_graph_caller(headers_fn))
+    caller = _graph_caller(headers_fn)
+    auth_header = headers_fn().get("Authorization", "")
+    token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
+    refuse_graph_for_agent(caller_agent_id(caller, verify_token(token)))
+    return read_scope_for_request(caller)
 
 
 #: The fact-graph query tools — every one of them 404s (``facts_disabled``)
@@ -3775,7 +3781,12 @@ def register_foundation_tools(
         the queued job; do not poll it, the user gets a notification in
         Notifications when it finishes or fails. A 404
         ``folder_not_reindexable`` means the folder is not part of this
-        Collection that the caller may reindex.
+        Collection that the caller may reindex. When the instance uses the
+        Document read model, the caller must also be able to open the folder in
+        SharePoint (a grant on one file in it is not enough), the counts cover
+        only files the caller may read, the answers name no folder or file, and
+        reindexed files stay hidden until a permission check a few minutes
+        later: do not promise they are searchable at once.
 
         Args:
             collection_id: Collection id from ``collections_list`` (``col_...``).

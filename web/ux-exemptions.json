@@ -20,6 +20,10 @@
       "kind": "debt",
       "reason": "Running chat sessions are not capped at 6 and the table has no search."
     },
+    "routes/admin/extraction.tsx": {
+      "kind": "bounded",
+      "reason": "The reconciliation table is four fixed figures from code: files seen, indexed, accounted for and unexplained."
+    },
     "routes/admin/improvement/health.tsx": {
       "kind": "bounded",
       "reason": "Every table is a fixed set from code: four job kinds, four signal kinds, four corporate-memory cost purposes, judgement rows per signal kind, and the two Kai-note states."

@@ -115,7 +115,7 @@ describe('DataAppDetailPage', () => {
     expect(band).not.toHaveTextContent('Sharing')
     expect(band).toHaveTextContent('Data packages')
     expect(band).toHaveTextContent('1')
-    expect(band).toHaveTextContent('DeployedToday')
+    expect(band).toHaveTextContent(/Deployed\S/)
     expect(band).not.toHaveTextContent('Description')
     expect(screen.getByText('abcdef012345')).toBeInTheDocument()
     expect(screen.getByText('my-app')).toBeInTheDocument()

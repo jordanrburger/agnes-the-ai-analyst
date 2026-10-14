@@ -1343,7 +1343,10 @@ class TestDocumentedServerConfigKeysAreWritable:
                 continue
             section, key = flag.config_keys[0], flag.config_keys[-1]
             renamed = tuple(flag.config_keys) in LEGACY_CONFIG_KEYS
-            spec = (resolved if renamed else _KNOWN_FIELDS).get(section, {}).get(key)
+            fields = (resolved if renamed else _KNOWN_FIELDS).get(section, {})
+            for part in flag.config_keys[1:-1]:
+                fields = (fields.get(part) or {}).get("fields", {})
+            spec = fields.get(key)
             if spec is None:
                 continue
             if renamed and tuple(flag.config_keys) not in switch_keys:

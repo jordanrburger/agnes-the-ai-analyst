@@ -141,7 +141,7 @@ class TestProfileGate:
 
     def test_unconfigured_instance_offers_no_telegram_link(self, web_client, user_cookie, monkeypatch):
         monkeypatch.delenv("TELEGRAM_BOT_USERNAME", raising=False)
-        resp = web_client.get("/me/profile", cookies=user_cookie)
+        resp = web_client.get("/_legacy/me/profile", cookies=user_cookie)
         assert resp.status_code == 200
         body = resp.text
         # The panel stays (the macOS row lives there) and says why it's empty,

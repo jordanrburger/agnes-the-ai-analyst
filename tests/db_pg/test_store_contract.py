@@ -11,14 +11,11 @@ Follows the pattern established in test_audit_contract.py.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from unittest.mock import patch
 
 import duckdb
 import pytest
 import sqlalchemy as sa
-
-from tests.db_pg._schema_replay import migrate_to_head
 
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
@@ -44,16 +41,8 @@ def _make_duckdb_repos(tmp_path):
     }, conn
 
 
-def _make_pg_repos(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repos(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -75,7 +64,7 @@ def _make_pg_repos(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def store_repos(request, tmp_path, pg_engine, monkeypatch):
+def store_repos(request, tmp_path, monkeypatch):
     """Yields ``(repos_dict, raw_conn_or_None, backend)`` for both backends."""
     backend = request.param
     if backend == "duckdb":
@@ -84,7 +73,8 @@ def store_repos(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        repos, _ = _make_pg_repos(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repos, _ = _make_pg_repos(pg_engine_at_head, monkeypatch)
         yield repos, None, backend
 
 

@@ -6,6 +6,7 @@ import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
+import { useScrollToHash } from './scrollToHash'
 
 export interface DetailSection {
   id: string
@@ -56,6 +57,15 @@ const SECTIONS_BUTTON_STYLE = {
   padding: 0,
   color: 'var(--ds-text-muted)',
 } as const
+
+function readAnchor(): string {
+  if (typeof window === 'undefined') return ''
+  try {
+    return decodeURIComponent(window.location.hash.slice(1))
+  } catch {
+    return ''
+  }
+}
 
 function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404
@@ -131,21 +141,17 @@ export function DetailPage<T>({
   children,
 }: DetailPageProps<T>) {
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({})
-  const anchor = typeof window === 'undefined' ? '' : window.location.hash.slice(1)
+  const [anchor, setAnchor] = useState(readAnchor)
   useEffect(() => {
     const onHash = () => {
-      const id = window.location.hash.slice(1)
-      if (!id) return
-      setOpenIds((prev) => ({ ...prev, [id]: true }))
-      window.setTimeout(() => document.getElementById(id)?.scrollIntoView(), 0)
+      const id = readAnchor()
+      setAnchor(id)
+      if (id) setOpenIds((prev) => ({ ...prev, [id]: true }))
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
-  useEffect(() => {
-    if (query.isPending || !anchor) return
-    document.getElementById(anchor)?.scrollIntoView()
-  }, [query.isPending, anchor])
+  useScrollToHash(query.data !== undefined)
   if (query.isPending) return <PageSkeleton kind="detail" label={loading} />
   if (query.isError) {
     if (isNotFound(query.error)) return <>{notFound}</>

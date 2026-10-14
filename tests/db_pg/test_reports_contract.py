@@ -17,8 +17,6 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 ANCHOR = date(2026, 6, 20)
 PREV = ANCHOR - timedelta(days=1)
 
@@ -42,18 +40,8 @@ def _make_duckdb_repo(tmp_path):
     return ReportsRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from pathlib import Path
-
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -63,7 +51,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def reports_repo(request, tmp_path, pg_engine, monkeypatch):
+def reports_repo(request, tmp_path, monkeypatch):
     """Yields ``(repo, backend)`` for both backends with identical seed data."""
     backend = request.param
     if backend == "duckdb":
@@ -72,7 +60,8 @@ def reports_repo(request, tmp_path, pg_engine, monkeypatch):
         yield repo, backend
         conn.close()
     else:
-        repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         _seed(repo, backend)
         yield repo, backend
 
@@ -596,18 +585,8 @@ def _make_duckdb_pair(tmp_path):
     return ReportsRepository(conn), UsageRepository(conn), conn
 
 
-def _make_pg_pair(pg_engine, monkeypatch):
-    from pathlib import Path
-
-    from alembic.config import Config
-
-    REPO_ROOT = Path(__file__).resolve().parents[2]
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_pair(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -745,7 +724,7 @@ def _seed_invocation_events(reports, usage, conn, backend):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def invocation_stats_repo(request, tmp_path, pg_engine, monkeypatch):
+def invocation_stats_repo(request, tmp_path, monkeypatch):
     """Yields ``(reports_repo, backend)`` with rollups seeded through the
     real producer rather than hand-inserted rollup rows."""
     backend = request.param
@@ -755,7 +734,8 @@ def invocation_stats_repo(request, tmp_path, pg_engine, monkeypatch):
         yield reports, backend
         conn.close()
     else:
-        reports, usage, _ = _make_pg_pair(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        reports, usage, _ = _make_pg_pair(pg_engine_at_head, monkeypatch)
         _seed_invocation_events(reports, usage, None, backend)
         yield reports, backend
 
@@ -782,7 +762,7 @@ def test_invocation_stats_flea_entity_rollup(invocation_stats_repo):
     assert helper["trend_pct"] == pytest.approx((4 - 6) / 6 * 100.0)
 
 
-def test_invocation_stats_identical_across_backends(pg_engine, monkeypatch, tmp_path):
+def test_invocation_stats_identical_across_backends(pg_engine_at_head, monkeypatch, tmp_path):
     """Same seed via the same producer -> identical output on both engines."""
     reports_d, usage_d, conn_d = _make_duckdb_pair(tmp_path)
     _seed_invocation_events(reports_d, usage_d, conn_d, "duckdb")
@@ -790,7 +770,7 @@ def test_invocation_stats_identical_across_backends(pg_engine, monkeypatch, tmp_
     duck_flea = reports_d.invocation_stats("flea")
     conn_d.close()
 
-    reports_p, usage_p, _ = _make_pg_pair(pg_engine, monkeypatch)
+    reports_p, usage_p, _ = _make_pg_pair(pg_engine_at_head, monkeypatch)
     _seed_invocation_events(reports_p, usage_p, None, "pg")
     pg_curated = reports_p.invocation_stats("curated")
     pg_flea = reports_p.invocation_stats("flea")
@@ -857,7 +837,7 @@ def test_inner_items_stats_by_parent_curated(invocation_stats_repo):
     )
 
 
-def test_new_detail_helpers_identical_across_backends(pg_engine, monkeypatch, tmp_path):
+def test_new_detail_helpers_identical_across_backends(pg_engine_at_head, monkeypatch, tmp_path):
     """plugin_daily_series / inner_item_stats / inner_items_stats_by_parent —
     same seed via the same producer -> identical output on both engines."""
     reports_d, usage_d, conn_d = _make_duckdb_pair(tmp_path)
@@ -867,7 +847,7 @@ def test_new_detail_helpers_identical_across_backends(pg_engine, monkeypatch, tm
     duck_by_parent = reports_d.inner_items_stats_by_parent("curated", "widget")
     conn_d.close()
 
-    reports_p, usage_p, _ = _make_pg_pair(pg_engine, monkeypatch)
+    reports_p, usage_p, _ = _make_pg_pair(pg_engine_at_head, monkeypatch)
     _seed_invocation_events(reports_p, usage_p, None, "pg")
     pg_series = reports_p.plugin_daily_series("curated", "widget")
     pg_item = reports_p.inner_item_stats("curated", parent_plugin="widget", name="design", item_type="skill")
@@ -884,11 +864,11 @@ def test_new_detail_helpers_identical_across_backends(pg_engine, monkeypatch, tm
 
 
 @pytest.fixture
-def pg_reports_repo_skewed_tz(pg_engine, monkeypatch):
+def pg_reports_repo_skewed_tz(pg_engine_at_head, monkeypatch):
     """PG reports repo whose pooled connections run in a session TimeZone
     whose local date is guaranteed to differ from the UTC date right now —
     mirrors ``test_usage_contract.pg_repo_skewed_tz``."""
-    repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
     # UTC hour >= 12 -> UTC+14 is already tomorrow; else UTC-12 is yesterday.
     # (POSIX Etc/GMT signs are inverted: Etc/GMT-14 == UTC+14.)
     tz = "Etc/GMT-14" if datetime.now(UTC).hour >= 12 else "Etc/GMT+12"

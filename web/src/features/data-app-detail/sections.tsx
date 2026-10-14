@@ -31,6 +31,7 @@ import {
   CodeBlock,
   ConfirmAction,
   FactList,
+  Timestamp,
   IndexBody,
   ResultDialog,
   StateView,
@@ -42,9 +43,8 @@ import { chatHref } from '../../patterns/PromptList'
 import { toast } from '../../patterns/toast'
 import type { FormSections, SelectOption } from '../../patterns/FormPage'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
-import { ago } from '../data-apps-index/columns'
 import { CompactDropZone } from './CompactDropZone'
-import { formatWhen, sharingReadout } from './present'
+import { sharingReadout } from './present'
 import {
   DEPLOYMENT_DETAIL_QUERY_KEY,
   DEPLOYMENTS_QUERY_KEY,
@@ -663,7 +663,7 @@ function EnvironmentSection({ api, app }: { api: ApiClient; app: DataAppDetail }
           <Badge color="gray-inverse">Variable</Badge>
         ),
     },
-    { id: 'updated', header: 'Updated', cell: (r) => (r.updated ? formatWhen(r.updated) : '—') },
+    { id: 'updated', header: 'Updated', cell: (r) => <Timestamp value={r.updated} /> },
     {
       id: 'actions',
       header: '',
@@ -833,7 +833,7 @@ function DeploymentsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
     },
     { id: 'commit', header: 'Commit', cell: (d) => <code>{(d.sha || '—').slice(0, 12)}</code> },
     { id: 'trigger', header: 'Trigger', cell: (d) => d.trigger },
-    { id: 'started', header: 'Started', cell: (d) => formatWhen(d.started_at) },
+    { id: 'started', header: 'Started', cell: (d) => <Timestamp value={d.started_at} /> },
     {
       id: 'actions',
       header: '',
@@ -1000,7 +1000,7 @@ export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail 
     { id: 'path', header: 'File', cell: (f) => <FileThumbnail file={f} /> },
     { id: 'size', header: 'Size', cell: (f) => bytesLabel(f.size_bytes) },
     { id: 'uploader', header: 'Uploaded by', cell: (f) => f.uploaded_by ?? '—' },
-    { id: 'updated', header: 'Updated', cell: (f) => formatWhen(f.updated_at) },
+    { id: 'updated', header: 'Updated', cell: (f) => <Timestamp value={f.updated_at} /> },
     {
       id: 'actions',
       header: '',
@@ -1154,7 +1154,7 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
   }
   facts.push(
     { label: 'Your role', value: role },
-    { label: 'Updated', value: ago(app.updated_at) ?? '—' },
+    { label: 'Updated', value: <Timestamp value={app.updated_at} /> },
     { label: 'Owner', value: app.owner_email },
   )
   return (
