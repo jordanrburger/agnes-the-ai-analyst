@@ -952,6 +952,14 @@ usermod -aG docker agnes-applier
 mkdir -p /data/state /data/postgres
 chown -R agnes-applier:agnes-applier /data/state
 
+if command -v agnes_release_config_files >/dev/null 2>&1; then
+    AGNES_CONFIG_HASH=$(agnes_config_hash "$APP_DIR") \
+        && printf '%s\n' "$AGNES_CONFIG_HASH" > /data/state/config-hash.new \
+        && chmod 0644 /data/state/config-hash.new \
+        && mv -f /data/state/config-hash.new /data/state/config-hash \
+        || echo "WARNING: could not record the config hash in /data/state/config-hash — /api/version reports config_hash=unknown" >&2
+fi
+
 # Tighten instance.yaml to 0600 — but ONLY when the invariant that makes 0600
 # safe actually holds. The file carries the Postgres URL with its password
 # inline plus any operator-set connector credentials, and root's umask would

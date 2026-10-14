@@ -22,8 +22,10 @@ treats `info` as non-promoting.
 import asyncio
 import logging
 import os
+import re
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 import duckdb
 from fastapi import APIRouter, Depends, Query
@@ -456,6 +458,18 @@ def _delivery_channel() -> str:
     return os.environ.get("AGNES_DELIVERY_CHANNEL") or os.environ.get("AGNES_TAG", "unknown")
 
 
+def _config_hash() -> str:
+    """Hash of the release's host config files, as the host scripts recorded it
+    in ``{DATA_DIR}/state/config-hash``. Read per request, so an auto-upgrade
+    refresh shows without a restart; ``unknown`` when absent or malformed
+    (an instance not run by the boot/auto-upgrade scripts)."""
+    try:
+        raw = (Path(os.environ.get("DATA_DIR", "data")) / "state" / "config-hash").read_text(encoding="utf-8").strip()
+    except OSError:
+        return "unknown"
+    return raw if re.fullmatch(r"[0-9a-f]{64}", raw) else "unknown"
+
+
 @router.get("/api/version")
 async def version_info():
     """Lightweight version info — cacheable, no DB touch. Used by UI footer badge."""
@@ -469,5 +483,6 @@ async def version_info():
         "image_tag": os.environ.get("AGNES_TAG", "unknown"),
         "delivery_channel": _delivery_channel(),
         "build_tag": os.environ.get("AGNES_BUILD_TAG", "unknown"),
+        "config_hash": _config_hash(),
         "deployed_at": _DEPLOYED_AT,
     }
