@@ -33,6 +33,7 @@ class PurgeReport:
     annotations: int = 0
     facets: int = 0
     memory_signals: int = 0
+    memory_usage: int = 0
     proposal_evidence: int = 0
     agent_runs: int = 0
     llm_usage: int = 0
@@ -99,6 +100,7 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
         agents_repo,
         improvement_proposals_repo,
         llm_usage_repo,
+        memory_item_usage_repo,
         memory_signals_repo,
         session_facets_repo,
         usage_turns_repo,
@@ -116,6 +118,9 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     report.facets += _attempt(report, "session_facets", lambda: session_facets_repo().delete_threads(thread_keys))
     report.memory_signals += _attempt(
         report, "memory_signals", lambda: memory_signals_repo().delete_threads(thread_keys)
+    )
+    report.memory_usage += _attempt(
+        report, "memory_item_usage", lambda: memory_item_usage_repo().delete_threads(thread_keys)
     )
     report.proposal_evidence += _attempt(
         report,
@@ -179,6 +184,7 @@ def purge_expired_transcripts(retention_days: int, *, now: datetime | None = Non
 def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_content: bool) -> PurgeReport:
     from src.repositories import (
         improvement_proposals_repo,
+        memory_item_usage_repo,
         memory_signals_repo,
         session_annotations_repo,
         session_facets_repo,
@@ -193,6 +199,10 @@ def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_c
     report.facets += _attempt(report, "session_facets", lambda: session_facets_repo().delete_threads(facet_keys))
     report.memory_signals += _attempt(
         report, "memory_signals", lambda: memory_signals_repo().delete_threads(facet_keys)
+    )
+    owners = _owner_user_ids(keys)
+    report.memory_usage += _attempt(
+        report, "memory_item_usage", lambda: memory_item_usage_repo().delete_threads(facet_keys, user_ids=owners)
     )
     report.proposal_evidence += _attempt(
         report,
@@ -352,6 +362,22 @@ def _split_key(session_file: str) -> tuple[str, str] | None:
 
 def _key(path: Path) -> str:
     return f"{path.parent.name}/{path.name}"
+
+
+def _owner_user_ids(keys: list[str]) -> list[str]:
+    from services.session_pipeline.runner import resolve_user_identity
+
+    owners: set[str] = set()
+    for directory in {d for d in (_dir_of(key) for key in keys) if d}:
+        owners.add(directory)
+        try:
+            user_id, _email = resolve_user_identity(directory)
+        except Exception:
+            logger.warning("session purge: could not resolve the owner of %s", directory, exc_info=True)
+            continue
+        if user_id:
+            owners.add(user_id)
+    return sorted(owners)
 
 
 def _dir_of(session_file: str) -> str | None:
