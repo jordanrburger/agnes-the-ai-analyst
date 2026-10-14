@@ -19,7 +19,6 @@ signed_url); mirror-index read failure -> fail-open, no 500.
 
 from __future__ import annotations
 
-import importlib
 
 import pytest
 
@@ -32,7 +31,6 @@ def _reload_db_module(monkeypatch, tmp_path):
     (tmp_path / "state").mkdir(exist_ok=True)
     import src.db as db_module
 
-    importlib.reload(db_module)
     return db_module
 
 

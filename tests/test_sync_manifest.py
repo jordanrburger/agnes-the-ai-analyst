@@ -6,7 +6,6 @@ HTTP layer. The CLI (Task 7) relies on these fields to skip remote-mode
 tables during download.
 """
 
-import importlib
 
 
 def _reload_db_module(monkeypatch, tmp_path):
@@ -15,7 +14,6 @@ def _reload_db_module(monkeypatch, tmp_path):
     (tmp_path / "state").mkdir(exist_ok=True)
     import src.db as db_module
 
-    importlib.reload(db_module)
     return db_module
 
 

@@ -232,12 +232,10 @@ class TestPathContainment:
         with no error anywhere (Devin Review on #1198). A 404 is the only
         acceptable answer for a name that does not denote one table.
         """
-        import importlib
 
         import src.db as db_module
         from fastapi import HTTPException
 
-        importlib.reload(db_module)
         from app.api import catalog
 
         monkeypatch.setattr(catalog, "can_access_table", lambda *a, **kw: True)
@@ -336,11 +334,9 @@ class TestProfileRefreshSurface:
     @pytest.fixture
     def db(self, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        import importlib
 
         import src.db as db_module
 
-        importlib.reload(db_module)
         yield db_module
 
     def _refresh(self, db, monkeypatch, table_name: str):
@@ -421,11 +417,9 @@ class TestScanSurface:
     @pytest.fixture
     def reload_db(self, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        import importlib
 
         import src.db as db_module
 
-        importlib.reload(db_module)
         yield db_module
 
     def _seed(self, conn, table_id: str):
@@ -528,11 +522,9 @@ class TestPreviewSurface:
     @pytest.fixture
     def reload_db(self, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        import importlib
 
         import src.db as db_module
 
-        importlib.reload(db_module)
         yield db_module
 
     def _seed(self, conn, table_id: str):

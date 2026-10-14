@@ -36,7 +36,6 @@ Every site keeps the legacy configured-project + ``bucket`` +
 ``source_table`` behaviour when ``bq_fqn`` is absent (pre-v51 rows).
 """
 
-import importlib
 from unittest.mock import MagicMock
 
 import pytest
@@ -48,7 +47,6 @@ def reload_db(tmp_path, monkeypatch):
     ``tests/test_v2_schema.py``, which these tests sit alongside."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.db as db_module
-    importlib.reload(db_module)
     yield db_module
 
 

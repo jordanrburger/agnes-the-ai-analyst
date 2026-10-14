@@ -1,6 +1,5 @@
 # tests/test_v2_schema.py
 import asyncio
-import importlib
 from unittest.mock import patch, MagicMock
 import pytest
 from fastapi import HTTPException
@@ -10,7 +9,6 @@ from fastapi import HTTPException
 def reload_db(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.db as db_module
-    importlib.reload(db_module)
     yield db_module
 
 

@@ -1,5 +1,4 @@
 # tests/test_v2_scan.py
-import importlib
 from unittest.mock import MagicMock, patch
 import pyarrow as pa
 import pytest
@@ -13,7 +12,6 @@ def reload_db(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     import src.db as db_module
 
-    importlib.reload(db_module)
     yield db_module
 
 
