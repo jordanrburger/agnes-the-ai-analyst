@@ -426,7 +426,15 @@ def test_slack_secret_change_restarts_socket_mode_with_fresh_tokens(monkeypatch,
     )
     monkeypatch.setattr(main_mod, "socket_mode_runtime_preflight", lambda **k: (True, ""))
     monkeypatch.setenv("UVICORN_WORKERS", "1")
-    app = SimpleNamespace(state=SimpleNamespace())
+
+    async def fake_resolve_bot_user_id():
+        from services.slack_bot.secrets import slack_secret
+
+        token = slack_secret("SLACK_BOT_TOKEN")
+        return f"U-{token}" if token else None
+
+    monkeypatch.setattr("services.slack_bot.identity.resolve_bot_user_id", fake_resolve_bot_user_id)
+    app = SimpleNamespace(state=SimpleNamespace(slack_bot_user_id=None))
 
     async def _until(predicate):
         deadline = time.monotonic() + 5
@@ -443,6 +451,7 @@ def test_slack_secret_change_restarts_socket_mode_with_fresh_tokens(monkeypatch,
         slack_vault(SLACK_APP_TOKEN="xapp-first", SLACK_BOT_TOKEN="xoxb-bot")
         announce_slack_secrets_changed()
         await _until(lambda: seen == [("start", "xapp-first")])
+        await _until(lambda: app.state.slack_bot_user_id == "U-xoxb-bot")
 
         slack_vault(SLACK_APP_TOKEN="xapp-second", SLACK_BOT_TOKEN="xoxb-bot")
         announce_slack_secrets_changed()
@@ -451,6 +460,7 @@ def test_slack_secret_change_restarts_socket_mode_with_fresh_tokens(monkeypatch,
         slack_vault()
         announce_slack_secrets_changed()
         await _until(lambda: seen[3:] == [("stop", "xapp-second")])
+        await _until(lambda: app.state.slack_bot_user_id is None)
 
         await main_mod._close_slack_socket_transport(app)
         slack_vault(SLACK_APP_TOKEN="xapp-third", SLACK_BOT_TOKEN="xoxb-bot")

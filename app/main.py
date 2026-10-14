@@ -961,22 +961,30 @@ def _read_slack_socket_tokens() -> tuple[str, str]:
     return read_slack_secret("SLACK_APP_TOKEN") or "", read_slack_secret("SLACK_BOT_TOKEN") or ""
 
 
-async def _settle(task: asyncio.Future) -> None:
+async def _settle(task: asyncio.Future, *, timeout_s: float | None = None) -> bool:
+    loop = asyncio.get_running_loop()
+    deadline = None if timeout_s is None else loop.time() + timeout_s
     caller_cancelled = False
     while not task.done():
+        remaining = None if deadline is None else deadline - loop.time()
+        if remaining is not None and remaining <= 0:
+            break
         try:
-            await asyncio.wait({task})
+            await asyncio.wait({task}, timeout=remaining)
         except asyncio.CancelledError:
             caller_cancelled = True
-    if not task.cancelled():
+    if task.done() and not task.cancelled():
         task.exception()
     if caller_cancelled:
         raise asyncio.CancelledError
+    return task.done()
 
 
-async def _stop_dispatcher(dispatcher) -> None:
+async def _stop_dispatcher(dispatcher, *, timeout_s: float) -> None:
     stopping = asyncio.ensure_future(dispatcher.stop())
-    await _settle(stopping)
+    if not await _settle(stopping, timeout_s=timeout_s):
+        logger.error("Slack Socket Mode dispatcher did not stop within %ss; abandoning it", timeout_s)
+        return
     if not stopping.cancelled() and stopping.exception() is not None:
         logger.error("Slack Socket Mode dispatcher stop failed", exc_info=stopping.exception())
 
@@ -986,17 +994,17 @@ async def _connect_slack_dispatcher(app, app_token: str, bot_token: str, *, time
     try:
         await asyncio.wait_for(dispatcher.start(), timeout_s)
     except BaseException:
-        await _stop_dispatcher(dispatcher)
+        await _stop_dispatcher(dispatcher, timeout_s=timeout_s)
         raise
     app.state.slack_socket_dispatcher = dispatcher
 
 
-async def _disconnect_slack_dispatcher(app) -> None:
+async def _disconnect_slack_dispatcher(app, *, timeout_s: float) -> None:
     dispatcher = getattr(app.state, "slack_socket_dispatcher", None)
     if dispatcher is None:
         return
     try:
-        await _stop_dispatcher(dispatcher)
+        await _stop_dispatcher(dispatcher, timeout_s=timeout_s)
     finally:
         app.state.slack_socket_dispatcher = None
 
@@ -1032,14 +1040,14 @@ async def _supervise_slack_dispatcher(app, *, recheck_s: float) -> None:
                     backend=_chat_coordination_backend(),
                 )
                 if not ok:
-                    await _disconnect_slack_dispatcher(app)
+                    await _disconnect_slack_dispatcher(app, timeout_s=recheck_s)
                     connected_tokens = None
                     if reason != refused_reason:
                         logger.error("Slack Socket Mode off: %s", reason)
                     refused_reason = reason
                 elif tokens != connected_tokens or app.state.slack_socket_dispatcher is None:
                     refused_reason = ""
-                    await _disconnect_slack_dispatcher(app)
+                    await _disconnect_slack_dispatcher(app, timeout_s=recheck_s)
                     connected_tokens = None
                     try:
                         await _connect_slack_dispatcher(app, *tokens, timeout_s=recheck_s)
@@ -1056,7 +1064,7 @@ async def _supervise_slack_dispatcher(app, *, recheck_s: float) -> None:
                 await asyncio.wait_for(wake.wait(), recheck_s)
             wake.clear()
     finally:
-        await _disconnect_slack_dispatcher(app)
+        await _disconnect_slack_dispatcher(app, timeout_s=recheck_s)
 
 
 async def _close_slack_socket_transport(app) -> None:
@@ -1074,6 +1082,12 @@ async def _close_slack_socket_transport(app) -> None:
             unsubscribe()
         except Exception:
             logger.exception("slack-secrets-changed unsubscribe failed (non-fatal)")
+    identity_refresh = getattr(app.state, "slack_identity_refresh", None)
+    app.state.slack_identity_refresh = None
+    if identity_refresh is not None:
+        identity_refresh.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await identity_refresh
     task = getattr(app.state, "slack_socket_lease_task", None)
     app.state.slack_socket_lease_task = None
     if task is not None:
@@ -1088,19 +1102,31 @@ async def _close_slack_socket_transport(app) -> None:
             await supervisor
 
 
+async def _refresh_slack_bot_identity(app) -> None:
+    from services.slack_bot.identity import resolve_bot_user_id
+
+    app.state.slack_bot_user_id = await resolve_bot_user_id()
+
+
 def _follow_slack_secret_changes(app) -> None:
     from app.coordination.factory import coordination
     from services.slack_bot.secrets import SLACK_SECRETS_CHANGED_CHANNEL
 
     loop = asyncio.get_running_loop()
 
-    def _wake_supervisor() -> None:
+    def _apply_slack_secret_change() -> None:
         wake = getattr(app.state, "slack_socket_wake", None)
         if wake is not None:
             wake.set()
+        previous = getattr(app.state, "slack_identity_refresh", None)
+        if previous is not None:
+            previous.cancel()
+        app.state.slack_identity_refresh = loop.create_task(
+            _refresh_slack_bot_identity(app), name="slack-identity-refresh"
+        )
 
     def _on_slack_secrets_changed(_message: str) -> None:
-        loop.call_soon_threadsafe(_wake_supervisor)
+        loop.call_soon_threadsafe(_apply_slack_secret_change)
 
     app.state.slack_secrets_unsubscribe = coordination().subscribe(
         SLACK_SECRETS_CHANGED_CHANNEL, _on_slack_secrets_changed
