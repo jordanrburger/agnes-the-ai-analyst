@@ -1108,18 +1108,26 @@ async def _close_slack_socket_transport(app) -> None:
 
 async def _refresh_slack_bot_identity(app) -> None:
     from services.slack_bot.identity import resolve_bot_user_id
-    from services.slack_bot.secrets import slack_secret
+    from services.slack_bot.secrets import read_slack_secret
 
-    if getattr(app.state, "slack_socket_closed", False):
-        return
-    if not await asyncio.to_thread(slack_secret, "SLACK_BOT_TOKEN"):
-        app.state.slack_bot_user_id = None
-        return
-    resolved = await resolve_bot_user_id()
-    if resolved:
-        app.state.slack_bot_user_id = resolved
-    else:
-        logger.warning("Slack bot user id could not be refreshed; keeping %r", app.state.slack_bot_user_id)
+    if getattr(app.state, "slack_identity_lock", None) is None:
+        app.state.slack_identity_lock = asyncio.Lock()
+    async with app.state.slack_identity_lock:
+        if getattr(app.state, "slack_socket_closed", False):
+            return
+        try:
+            bot_token = await asyncio.to_thread(read_slack_secret, "SLACK_BOT_TOKEN")
+        except Exception:
+            logger.warning("Slack bot user id not refreshed: the vault could not be read")
+            return
+        if not bot_token:
+            app.state.slack_bot_user_id = None
+            return
+        resolved = await resolve_bot_user_id()
+        if resolved:
+            app.state.slack_bot_user_id = resolved
+        else:
+            logger.warning("Slack bot user id could not be refreshed; keeping %r", app.state.slack_bot_user_id)
 
 
 def _follow_slack_secret_changes(app) -> None:

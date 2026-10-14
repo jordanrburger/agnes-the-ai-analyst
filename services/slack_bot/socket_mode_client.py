@@ -104,29 +104,34 @@ def _tracked_socket_mode_client_class():
     class TrackedSocketModeClient(SocketModeClient):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
-            self.listener_runs: set[asyncio.Task] = set()
+            self.stopping = False
+            self.reconnect_runs: set[asyncio.Task] = set()
 
         async def run_message_listeners(self, message, raw_message):
+            if message.get("type") != "disconnect":
+                await super().run_message_listeners(message, raw_message)
+                return
+            if self.stopping:
+                return
             task = asyncio.current_task()
             if task is not None:
-                self.listener_runs.add(task)
+                self.reconnect_runs.add(task)
             try:
                 await super().run_message_listeners(message, raw_message)
             finally:
                 if task is not None:
-                    self.listener_runs.discard(task)
+                    self.reconnect_runs.discard(task)
 
     return TrackedSocketModeClient
 
 
 def _cancel_sdk_background_work(client) -> None:
+    client.stopping = True
     client.auto_reconnect_enabled = False
     client.default_auto_reconnect_enabled = False
     owned = [
-        *getattr(client, "listener_runs", ()),
+        *getattr(client, "reconnect_runs", ()),
         getattr(client, "current_session_monitor", None),
-        getattr(client, "message_receiver", None),
-        getattr(client, "message_processor", None),
     ]
     for task in owned:
         if task is not None and task is not asyncio.current_task():
