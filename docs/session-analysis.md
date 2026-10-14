@@ -162,6 +162,15 @@ its watermark where it was and re-reads the same page next tick (the
 conversations it already finished are cache hits); the analyst runner leaves
 the unvisited sessions unmarked and picks them up next tick.
 
+A failure the provider would return for every conversation — the model is not
+served (`LLMModelNotFoundError`, e.g. a mistyped `session_analysis.model` or a
+model not enabled in Vertex Model Garden), the credentials are rejected
+(`LLMAuthError`) or the budget is spent (`LLMQuotaExhaustedError`) — is not a
+per-conversation failure. The chat driver starts no further calls once it sees
+one, holds its watermark, and re-raises it so the `session-facets` job is
+`failed` with the provider's error rather than `done`. A refusal or an
+unparseable answer for one conversation still advances past it.
+
 The chat driver resumes from a keyset watermark in `export_watermarks`
 (`(last_message_at, id)` of the last row on the page, straight from
 `iter_conversations`'s `keys` — never a record's own `conversation_end`) and
