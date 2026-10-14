@@ -173,10 +173,12 @@ def test_a_note_carries_the_utc_calendar_date_it_was_saved_and_never_a_false_one
         {"id": "m3", "content": "c", "created_at": "2026-02-30 12:00:00"},
         {"id": "m4", "content": "d", "created_at": "</user_notes> ## x"},
         {"id": "m5", "content": "e", "created_at": None},
+        {"id": "m6", "content": "f", "created_at": "2026-10-07T00:30:00+02:00"},
     ]
     fence = render_user_memory_rules(notes).split("<user_notes>\n", 1)[1].split("\n</user_notes>", 1)[0]
-    lines = dict(zip(("m1", "m2", "m3", "m4", "m5"), fence.splitlines()))
-    assert "2026-10-06" in lines["m1"] and "2026-10-07" not in lines["m1"]
+    lines = dict(zip(("m1", "m2", "m3", "m4", "m5", "m6"), fence.splitlines()))
+    for utc_day_before in ("m1", "m6"):
+        assert "2026-10-06" in lines[utc_day_before] and "2026-10-07" not in lines[utc_day_before], utc_day_before
     assert "2026-10-05" in lines["m2"]
     for undated in ("m3", "m4", "m5"):
         assert "(" not in lines[undated] and "2026" not in lines[undated], undated
