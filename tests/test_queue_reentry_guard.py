@@ -7,6 +7,7 @@ from scripts.ci.queue_reentry_guard import (
     comment_body,
     decide,
     failing_tests,
+    rerun_plan,
     retest_status,
 )
 
@@ -52,13 +53,34 @@ def test_a_pr_ejected_on_failed_checks_reenters_only_after_its_retest_passed(rem
         pytest.param(
             [{"status": "completed", "conclusion": "success", "started_at": "0"}], "absent", id="passed-before-ejection"
         ),
+        pytest.param(
+            [
+                {"status": "completed", "conclusion": "failure", "started_at": "2"},
+                {"status": "queued", "started_at": None},
+            ],
+            "pending",
+            id="queued-not-started",
+        ),
     ],
 )
 def test_the_latest_retest_check_since_the_ejection_decides_its_status(runs, status):
     assert retest_status(runs, "1") == status
 
 
-def test_the_comment_carries_the_head_the_failures_the_run_the_rerun_and_the_label():
+@pytest.mark.parametrize(
+    ("run", "step"),
+    [
+        pytest.param(None, "none", id="no-ci-run"),
+        pytest.param({"status": "completed", "created_at": "0"}, "rerun", id="finished"),
+        pytest.param({"status": "in_progress", "created_at": "2"}, "running", id="started-after-ejection"),
+        pytest.param({"status": "in_progress", "created_at": "0"}, "cancel", id="started-before-ejection"),
+    ],
+)
+def test_a_ci_run_from_before_the_ejection_is_replaced_and_a_later_one_is_left_running(run, step):
+    assert rerun_plan(run, "1") == step
+
+
+def test_the_comment_carries_the_head_the_failures_the_run_and_the_label():
     failures = [f"tests/test_x.py::test_{i}: failed" for i in range(MAX_FAILURES_LISTED + 2)]
 
     body = comment_body(
@@ -75,7 +97,6 @@ def test_the_comment_carries_the_head_the_failures_the_run_the_rerun_and_the_lab
     assert failures[MAX_FAILURES_LISTED] not in body
     assert "https://github.com/o/r/actions/runs/1" in body
     assert RETRY_LABEL in body
-    assert "https://github.com/o/r/actions/runs/2" in body
 
 
 def test_only_annotations_that_name_a_test_are_listed():

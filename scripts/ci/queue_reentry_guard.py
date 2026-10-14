@@ -6,12 +6,15 @@ import json
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 
 DESCRIPTION = "Take a PR back out of the merge queue until it re-ran what the queue left failed or unfinished."
 RETRY_LABEL = "queue-retry"
 RETEST_CHECK = "ejection-retest"
 CI_WORKFLOW = "ci.yml"
+CANCEL_WAIT_SECONDS = 120
+CANCEL_POLL_SECONDS = 5
 MAX_FAILURES_LISTED = 5
 TEST_ID = re.compile(r"^(tests|connectors)/\S+\.py::\S")
 
@@ -110,11 +113,16 @@ def _graphql(query: str, **variables: object) -> dict:
     return json.loads(_gh(*args))
 
 
+def _since_ejection(run: dict, since: str) -> bool:
+    started = run.get("started_at")
+    return started >= since if started else run.get("status") != "completed"
+
+
 def retest_status(check_runs: list[dict], since: str) -> str:
-    runs = [run for run in check_runs if (run.get("started_at") or "") >= since and run.get("conclusion") != "skipped"]
+    runs = [run for run in check_runs if _since_ejection(run, since) and run.get("conclusion") != "skipped"]
     if not runs:
         return "absent"
-    latest = max(runs, key=lambda run: run.get("started_at") or "")
+    latest = max(runs, key=lambda run: run.get("started_at") or "~")
     if latest.get("status") != "completed":
         return "pending"
     return "success" if latest.get("conclusion") == "success" else "failure"
@@ -132,19 +140,43 @@ def _retest_status(repo: str, head: str, since: str) -> str:
     return retest_status(runs, since)
 
 
-def _rerun_ci(repo: str, head: str) -> str | None:
+def rerun_plan(run: dict | None, since: str) -> str:
+    if run is None:
+        return "none"
+    if run["status"] == "completed":
+        return "rerun"
+    return "running" if run["created_at"] >= since else "cancel"
+
+
+def _ci_run(repo: str, run_id: int) -> dict:
+    return json.loads(_gh("api", f"repos/{repo}/actions/runs/{run_id}", "--jq", "{id, status, created_at, html_url}"))
+
+
+def _rerun_ci(repo: str, head: str, since: str) -> str | None:
     runs = json.loads(
         _gh(
             "api",
             f"repos/{repo}/actions/workflows/{CI_WORKFLOW}/runs?head_sha={head}&event=pull_request&per_page=1",
             "--jq",
-            "[.workflow_runs[] | {id, status, html_url}]",
+            "[.workflow_runs[] | {id, status, created_at, html_url}]",
         )
     )
-    if not runs or runs[0]["status"] != "completed":
+    run = runs[0] if runs else None
+    step = rerun_plan(run, since)
+    if step == "none":
         return None
-    _gh("api", "-X", "POST", f"repos/{repo}/actions/runs/{runs[0]['id']}/rerun")
-    return runs[0]["html_url"]
+    assert run is not None
+    if step == "running":
+        return run["html_url"]
+    if step == "cancel":
+        _gh("api", "-X", "POST", f"repos/{repo}/actions/runs/{run['id']}/cancel")
+        deadline = time.monotonic() + CANCEL_WAIT_SECONDS
+        while _ci_run(repo, run["id"])["status"] != "completed":
+            if time.monotonic() > deadline:
+                return None
+            time.sleep(CANCEL_POLL_SECONDS)
+    _gh("api", "-X", "POST", f"repos/{repo}/actions/runs/{run['id']}/rerun")
+    return run["html_url"]
 
 
 def _labels(repo: str, number: int) -> set[str]:
@@ -224,7 +256,7 @@ def main() -> int:
     rerun = None
     if retest == "absent":
         try:
-            rerun = _rerun_ci(args.repo, args.head)
+            rerun = _rerun_ci(args.repo, args.head, removal.at)
         except subprocess.CalledProcessError as error:
             print(f"#{args.pr}: could not re-run CI ({error.stderr.strip()[:200]})")
     try:
