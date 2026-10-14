@@ -1447,3 +1447,31 @@ def test_judge_audit_and_decide_turn_a_round_into_a_test_a_verdict(tmp_path):
     assert test_a.gates == {"access_leaks": 0, "gate_pass_rate": 1.0, "token_ratio": 1.0}
     assert (test_a.verdict, test_a.next_test) == ("earns", rounds.NEXT_TEST_A_EARNS)
     assert "Test A: A4 vs A3r -> earns" in rounds.format_decision(decision)
+
+
+def test_agent_preflight_needs_graph_on_for_a4_graph_off_for_a4g_and_the_locked_model():
+    from scripts.eval.preflight import PreflightError, check_agent_arms
+
+    agents = {
+        "a1": {"id": "a1", "slug": "eval", "graph_mode": "all", "model": "claude-haiku-5-5"},
+        "a2": {"id": "a2", "slug": "eval-nograph", "graph_mode": "all", "model": "claude-haiku-5-5"},
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/agents":
+            return httpx.Response(200, json={"data": [{"id": a["id"], "slug": a["slug"]} for a in agents.values()]})
+        return httpx.Response(200, json=agents[request.url.path.rsplit("/", 1)[-1]])
+
+    def check():
+        check_agent_arms(
+            "https://agnes.example.com",
+            "t",
+            {"A4": "eval", "A4g-": "eval-nograph"},
+            "claude-haiku-5-5",
+            transport=httpx.MockTransport(handler),
+        )
+
+    with pytest.raises(PreflightError, match="A4g- agent 'eval-nograph' has graph_mode 'all'"):
+        check()
+    agents["a2"]["graph_mode"] = "none"
+    check()
