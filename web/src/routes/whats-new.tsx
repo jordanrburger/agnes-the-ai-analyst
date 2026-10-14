@@ -1,9 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef } from 'react'
-import { AppLink } from '../patterns/AppLink'
+import { useEffect, useMemo } from 'react'
 import { CollapsibleList } from '../patterns/CollapsibleList'
 import { DetailPage, type DetailSection } from '../patterns'
+import { Pager } from '../patterns/Pager'
 import { ProseHtml, useScrollToHash } from '../patterns/ProseView'
 import { StateView } from '../patterns/StateView'
 import { newsApi } from '../features/news/api'
@@ -40,6 +40,7 @@ function versionBody(version: WhatsNewVersion) {
       items={version.sections.flatMap((section) =>
         section.entries.map((entry, index) => ({
           id: `${section.name}-${index}`,
+          group: section.name,
           summary: (
             <>
               <EntryTag
@@ -75,19 +76,6 @@ function versionSection(
   }
 }
 
-function Pager({ page, total }: { page: number; total: number }) {
-  if (total <= 1) return null
-  return (
-    <nav aria-label="Release pages">
-      {page > 1 && (
-        <AppLink href={page === 2 ? '/whats-new' : `/whats-new?page=${page - 1}`}>← Newer</AppLink>
-      )}{' '}
-      Page {page} of {total}{' '}
-      {page < total && <AppLink href={`/whats-new?page=${page + 1}`}>Older →</AppLink>}
-    </nav>
-  )
-}
-
 function WhatsNewRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const { page = 1 } = Route.useSearch()
@@ -102,13 +90,6 @@ function WhatsNewRoute() {
     enabled: shownNumber === 1,
   })
   useScrollToHash(changelog.data)
-
-  const shownPage = useRef(page)
-  useEffect(() => {
-    if (shownPage.current === page) return
-    shownPage.current = page
-    window.scrollTo(0, 0)
-  }, [page])
 
   useEffect(() => {
     document.title = `What's new — ${bootstrap.instance.name || 'AI Harness'}`
@@ -155,7 +136,15 @@ function WhatsNewRoute() {
       failed={<StateView state="failed" message="Failed to load the release notes." />}
       notFound={<StateView state="empty" message="No release notes are bundled with this build." />}
     >
-      {changelog.data && <Pager page={shownNumber} total={changelog.data.total_pages ?? 1} />}
+      {changelog.data && (
+        <Pager
+          label="Release pages"
+          page={shownNumber}
+          totalPages={changelog.data.total_pages ?? 1}
+          previousLabel="← Newer"
+          nextLabel="Older →"
+        />
+      )}
     </DetailPage>
   )
 }

@@ -1,16 +1,18 @@
 {
   "path": "/admin/users/{user_id}",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Person",
     "chrome": "admin",
     "admin": true,
     "entity": "user"
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/admin/users/{user_id}",
+    "flipped": "2026-10-14",
     "heads": {
       "jinja": [
         "app/web/templates/admin_user_detail.html",

@@ -1,15 +1,17 @@
 {
   "path": "/me/profile",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Profile",
     "chrome": "app",
     "admin": false
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/me/profile",
+    "flipped": "2026-10-14",
     "heads": {
       "jinja": [
         "app/web/templates/profile.html",
