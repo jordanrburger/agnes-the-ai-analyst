@@ -279,7 +279,8 @@ class _Run:
         query = f"{signal.get('subject')}. {signal.get('statement')}"
         ranked, ranked_embedded = self.index.rank_scored(query)
         reopen = None
-        rejected = self._rejected_match(key[0], query, ranked, ranked_embedded)
+        rivals = ranked if key[0] == TARGET_KIND_MEMORY else []
+        rejected = self._rejected_match(key[0], query, rivals, ranked_embedded)
         if rejected is not None:
             candidate, score = rejected
             deliberate = signal.get("confirmed_by_user") is True or bool(signal.get("approved_upstream"))

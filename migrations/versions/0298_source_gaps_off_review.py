@@ -24,7 +24,7 @@ _MOVE = sa.text(
     "status = CASE WHEN p.status IN ('drafted', 'evaluating') THEN 'unverified' ELSE p.status END, "
     "updated_at = now() "
     "WHERE p.target_kind = 'memory' "
-    "AND p.status IN ('drafted', 'evaluating', 'unverified', 'verified') "
+    "AND p.status IN ('drafted', 'evaluating', 'unverified', 'verified', 'rejected') "
     "AND p.created_by = 'improvement-agent' "
     "AND EXISTS (SELECT 1 FROM improvement_proposal_evidence e WHERE e.proposal_id = p.id "
     "AND e.withdrawn_at IS NULL AND e.evidence_kind = 'signal' AND e.signal_kind = 'source_gap') "
