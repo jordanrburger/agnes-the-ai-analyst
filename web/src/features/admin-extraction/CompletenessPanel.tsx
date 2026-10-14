@@ -1,4 +1,6 @@
-import { useQuery } from '@tanstack/react-query'
+import { Button } from '@keboola/design'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { IndexBody, Note, SidePanel, StateView, type Column } from '../../patterns'
 import { extractionApi } from './api'
@@ -44,11 +46,25 @@ interface Props {
 
 export function CompletenessPanel({ api, row, onClose }: Props) {
   const connectionId = row?.connection_id ?? null
+  const queryKey = ['admin-extraction', 'completeness', connectionId]
+  const queryClient = useQueryClient()
+  const [recounting, setRecounting] = useState(false)
   const query = useQuery({
-    queryKey: ['admin-extraction', 'completeness', connectionId],
+    queryKey,
     queryFn: () => extractionApi(api).completeness(connectionId as string, false),
     enabled: connectionId !== null,
   })
+  const recount = async () => {
+    setRecounting(true)
+    await queryClient
+      .fetchQuery({
+        queryKey,
+        queryFn: () => extractionApi(api).completeness(connectionId as string, true),
+        staleTime: 0,
+      })
+      .catch(() => undefined)
+    setRecounting(false)
+  }
   const data = query.data
   const shards = row?.run?.shards ?? []
   return (
@@ -60,6 +76,13 @@ export function CompletenessPanel({ api, row, onClose }: Props) {
       title="Completeness"
       subtitle={row?.connection_name || row?.connection_id}
       size="wide"
+      footer={
+        connectionId !== null ? (
+          <Button variant="secondary" disabled={recounting} onClick={() => void recount()}>
+            {recounting ? 'Recounting…' : 'Recount'}
+          </Button>
+        ) : null
+      }
     >
       {query.isPending ? <StateView state="loading" message="Loading…" /> : null}
       {query.isError ? (
