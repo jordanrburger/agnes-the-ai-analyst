@@ -152,3 +152,18 @@ def test_delegation_folds_the_child_turns_and_an_unknown_child_poisons_the_paren
     turn_marks.open_record("p2")
     asyncio.run(turn_record.fold_child("p2", silent.id))
     assert not turn_marks.turn_record_known("p2")
+
+
+def test_a_delegate_record_that_cannot_be_read_makes_the_parent_unknown(world, monkeypatch):
+    child = _session()
+    _user_turn(child.id, "c3")
+    turn_marks.open_record("c3", [("f_sp", world["sha"])])
+    turn_marks.open_record("p3")
+
+    def broken_rows(*_args, **_kwargs):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(dependencies, "file_rows", broken_rows)
+    asyncio.run(turn_record.fold_child("p3", child.id))
+
+    assert "unknown" in _kinds("p3")
