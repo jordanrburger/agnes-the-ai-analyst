@@ -7,15 +7,15 @@ from pathlib import Path
 from fastapi.routing import APIRoute, APIWebSocketRoute
 from starlette.routing import WebSocketRoute
 
-ISOLATED_UNSET = {"DATABASE_URL", "JWT_SECRET_KEY", "SESSION_SECRET"}
+KEPT_ENVIRONMENT = {"PATH", "HOME", "LANG", "PYTHONPATH", "VIRTUAL_ENV", "TMPDIR", "SYSTEMROOT"}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="List the routes /openapi.json does not show (include_in_schema=False and WebSocket routes) by "
         "building the app of the checkout on PYTHONPATH with DATA_DIR, STATE_DIR and CONFIG_DIR in a throwaway directory "
-        "and the working directory, and no AGNES_*, DATABASE_URL or secret variables, so no operator config or state "
-        "is read or written. Run with "
+        "and the working directory, and an environment reduced to PATH, HOME, locale, PYTHONPATH, VIRTUAL_ENV and "
+        "TMPDIR, so no operator config, flag or state is read or written. Run with "
         "PYTHONPATH=$RUN/src."
     )
     parser.add_argument("--out", required=True, type=Path)
@@ -23,7 +23,7 @@ def main() -> None:
     args.out = args.out.resolve()
     with tempfile.TemporaryDirectory() as scratch:
         for name in list(os.environ):
-            if name.startswith("AGNES_") or name in ISOLATED_UNSET:
+            if name not in KEPT_ENVIRONMENT and not name.startswith("LC_"):
                 del os.environ[name]
         for name in ("DATA_DIR", "STATE_DIR", "CONFIG_DIR"):
             os.environ[name] = str(Path(scratch) / name.lower())
