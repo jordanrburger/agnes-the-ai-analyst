@@ -26,7 +26,7 @@ Credentials and secrets
 - A permission denial is recorded as blocked: permission. Never work around it.
 
 Scope
-- Only host: $AGNES_RC_URL. Baseline (`. $RUN/baseline.env`, personas in $RUN/state.baseline-instance.json) ONLY to reproduce a finding with identical steps and persona; the one exception is W2C's timing samples (GET reads plus at most two chat turns it deletes afterwards), which its add-on requires.
+- Only host: $AGNES_RC_URL. Baseline (`. $RUN/baseline.env`, personas in $RUN/state.baseline-instance.json) ONLY to reproduce a finding with identical steps and persona; the one exception is W2C's timing samples (read-only requests, including SELECT queries on /api/query, plus at most two chat turns it deletes afterwards), which its add-on requires.
 - Everything you create is named rcqa-<run_id>-<N>-... (keep the run id in every name, including collection slugs); users use @example.com and send_invite=false.
 - Do not touch seeded personas, groups, packages or grants. Do not rotate the admin PAT. No restarts.
 - Only the flag charter (C7, and its second pass C7b) may change feature flags, and restores them from $RUN/baseline/server-config.before.json.
