@@ -54,7 +54,8 @@ reason. The list is meant to stay around five entries.
 | A card that opens a record                                             | `IndexCardLink` + `onRowActivate`                                                                    |
 | Actions on a row                                                       | `RowActions` (`actionsColumn` in `IndexBody`)                                                        |
 | Choose rows and act on them together (archive, delete)                 | `IndexBody` `selection` (checkbox column, "Select all shown") + `BulkBar` with the count and actions |
-| A short list behind "Show N more", or rows that expand to their detail | `CollapsibleList`                                                                                    |
+| A short list behind "Show N more", or rows that expand to their detail | `CollapsibleList` (`group` on an item draws a visible sub-heading where a run starts)                |
+| Server-paged results (older/newer pages), chosen by `?page=`           | `Pager` (`page`, `totalPages`, `param`, `previousLabel`, `nextLabel`)                                |
 | A long list inside a section, with its own search                      | `LongList` + `ListSearch`                                                                            |
 | Pick one item from a vertical list beside its detail                   | `ChoiceList`                                                                                         |
 | Rows edited in place and saved together                                | `EditableRows`                                                                                       |
@@ -183,5 +184,5 @@ Patterns above already pick the style; these rules are for a `Button` you place 
 ## Not covered yet
 
 These have no pattern today. Ask before building, and build the pattern, not
-the page: pagination, a list beside a detail pane (inbox style), page-level
+the page: a list beside a detail pane (inbox style), page-level
 promo or onboarding banners, tabs inside a dialog. The tracking issue is #3131.

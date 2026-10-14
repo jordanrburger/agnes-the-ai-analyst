@@ -136,6 +136,7 @@ export {
   type PanelStepsProps,
 } from './PanelSteps'
 export { chatHref, PromptList, type PromptListProps } from './PromptList'
+export { Pager, type PagerProps } from './Pager'
 export { ReadMore, type ReadMoreProps } from './ReadMore'
 export { RelatedList, type RelatedItem, type RelatedListProps } from './RelatedList'
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'
