@@ -181,7 +181,7 @@ def build_pool(
         kept.append(
             Candidate(
                 id=f"C{len(kept) + 1:03d}",
-                session_ref=f"{row['username']}/{row['session_file']}",
+                session_ref=row["session_file"],
                 asker=_asker_ref(row["username"]),
                 asked_at=row["started_at"],
                 text=text,
@@ -834,7 +834,7 @@ Expected: FAIL (`graph_mode` unknown field, or graph tools present)
   2. Add the SQLAlchemy column in `src/db_pg.py`.
   3. Add `"graph_mode": ("graph", "graph")` to `_MODE_FIELD_TO_SCOPE`, so the scope snapshot records it.
   4. Add `graph_enabled_for(agent_row)`. Replace the bare `_facts_rails_enabled()` checks that decide the rails and the graph prompt section for an agent's run with `graph_enabled_for(agent_row)`. Also pass it into the default workspace template's context: where `src/claude_md.py` sets `graph.enabled` for a session spawned for an agent with an empty `system_prompt` (`build_profile` returns `None` there), use `graph_enabled_for(agent_row)` instead of the switch.
-  5. Add `request_agent_id(request, user) -> str | None` that returns the agent bound to the request by either credential: the `AgentPrincipal`'s `agent_id` (an agent session) or `agent_id_from_request(request)` (a durable agent PAT, which resolves to the owner's plain user dict and is never an `AgentPrincipal`). In `app/api/mcp/foundation_tools.py`, where `graph_*` tools are gated on the switch, and in the `app/api/graph.py` router dependency, refuse when that agent has `graph_mode == 'none'`, with a typed `403 {"error": "graph_disabled_for_agent"}`, and omit the tools from that request's tool list. Both credential kinds get a test: the agent-session principal and an agent PAT. Check `_agent_pat_path_allowed` in `app/auth/pat_resolver.py` to see which graph surfaces an agent PAT can reach today, and gate every one of them.
+  5. Add `request_agent_id(request, user) -> str | None` that returns the agent bound to the request by either credential: the `AgentPrincipal`'s `agent_id` (an agent session) or `agent_id_from_request(request)` (a durable agent PAT, which resolves to the owner's plain user dict and is never an `AgentPrincipal`). In `app/api/mcp/foundation_tools.py`, where `graph_*` tools are gated on the switch, and as one shared dependency on both routers in `app/api/graph.py` (`router` and the retired-path `legacy_router` under `/api/facts`, which declares its own dependencies), refuse when that agent has `graph_mode == 'none'`, with a typed `403 {"error": "graph_disabled_for_agent"}`, and omit the tools from that request's tool list. Both credential kinds get a test: the agent-session principal and an agent PAT. Check `_agent_pat_path_allowed` in `app/auth/pat_resolver.py` to see which graph surfaces an agent PAT can reach today, and gate every one of them.
   6. Accept `graph_mode` on agent create and update in the API models. Add `--graph-mode all|none` to `agnes agent create` and `agnes agent update`.
   7. Describe the setting on the agent-profile page under `app/user_docs/`.
   8. Write the changelog fragment:

@@ -230,7 +230,7 @@ The one shipped product change.
     template's `graph.enabled` context value is computed per run from the agent's `graph_mode` and the instance switch,
     never from the switch alone;
   - `FACTS_ACCESS_RAILS` is not appended (today gated on the instance switch alone);
-  - the `graph_*` MCP tools and the graph REST routes are not offered and refuse the call when made for that agent,
+  - the `graph_*` MCP tools and the graph REST routes, including the retired `/api/facts/*` paths, are not offered and refuse the call when made for that agent,
     whether the credential is the agent's session principal or a durable agent PAT (which resolves to the owner's
     user dict, so the gate reads the agent id from the token, not from the principal type).
 
