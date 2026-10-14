@@ -184,7 +184,7 @@ does.
 | `improvement_proposals` | `payload.scope` replaces `payload.audience` (the API accepts `audience` for one release). Gains the action `rescope`, for a scope change within one agent (§9). Proposals are the organisation's review object: a personal or agent note is not a proposal but an item with its own lifecycle (U15). |
 | `improvement_proposal_evidence` | Gains `evidence_kind = capture`: a chat turn (`source`, `thread_id`, `turn_id`) for a `remember` call, the way `signal` links a session-analysis signal. Gains `evidence_kind = promotion` (§9): the user and the statement they submitted, never the personal item's text or id. Gains `agent_id` (M9a), copied from the signal, so a reviewer sees which agent a promoted lesson was learned in (§5.5). |
 | `memory_item_links` | New (M13): `(id, personal_item_id, signal_id, status, target_kind, target_ref, created_at, decided_at)`, readable only by the personal item's owner. Records a promotion from submission to outcome (§9). |
-| `memory_signals` | Gains `owner_user_id`, set on every personal signal (M9), and `agent_id`, set on every signal from a named agent's conversation (M9a, §5.5). The organisation pipeline's reads filter `owner_user_id IS NULL AND agent_id IS NULL` through the reader (§7.1). |
+| `memory_signals` | Gains `owner_user_id`, set on every personal signal (M9), and `agent_id`, set on every signal from a named agent's conversation (M9a, §5.5) and kept as provenance on a promoted one. The organisation pipeline's reads exclude the personal and agent-capture origins through the reader (§7.1). |
 | `memory_item_usage`, `memory_item_dismissals` | Unchanged. Usage rows for personal and agent items are readable only by an owner reader. Dismissal applies only to `all` and `group:*` items. |
 | `agent_memories` | Migrated (§4.2) and dropped. |
 
@@ -527,12 +527,16 @@ in the organisation loop exactly as today.
 
 1. **Capture stamps the agent.** `ConversationRecord` carries `agent_id` (the
    export's own field, kept by `record_from_conversation`; the session-analysis
-   side owns that change). Every signal from an agent's conversation is stored
-   with `memory_signals.agent_id`.
-2. **The organisation pipeline never reads them.** Its reads filter
-   `agent_id IS NULL` beside M9's `owner_user_id IS NULL`, through the reader
-   once M10 lands (§7.1): `signals_for_conversation`, `list_signals`,
-   `counts_by_kind`, `claim_direct`, `volume_since`, and the improvement agent.
+   side owns that change). A signal from an agent's conversation is stored with
+   `memory_signals.agent_id` under its own origin, `agent_capture`, outside the
+   conversation's organisation set, as M9 stores personal signals.
+2. **The organisation pipeline never reads them.** Its reads exclude the
+   agent-capture origins (`agent_capture`, `agent_decline`) beside M9's
+   personal ones, through the reader once M10 lands (§7.1): `list_signals`,
+   `counts_by_kind`, `claim_direct`, `volume_since`, and the improvement agent
+   (`signals_for_conversation` reads only `session_analysis` rows already). The
+   filter is on origin, not on `agent_id`: a promoted lesson (U19) keeps its
+   `agent_id` as provenance and must still reach review.
 3. **An agent router writes them to the agent's notebook.** For each
    organisation-kind signal (`user_taught`, `user_corrected`, `source_gap`), a
    code router like M9's de-duplicates against the agent's own notes (active,
@@ -561,11 +565,15 @@ gives metric owners).
 
 **Promotion through review** (U19). A lesson leaves the agent only when its
 owner submits it with **Suggest for everyone** (`suggest_note`, which exists
-for named agents today). That writes a confirmed explicit-capture signal
-carrying `agent_id` for provenance, the organisation pipeline reviews it like
-any other, and the agent's note stays where it is. Reviewers see "learned in
-agent *name*" from the evidence's `agent_id`. Nothing reaches `all` or
-`group:*` from an agent's runs any other way.
+for named agents' pending notes today). That writes a confirmed
+explicit-capture signal carrying `agent_id` for provenance, and the
+organisation pipeline reviews it like any other. As today, the pending note
+becomes `suggested` and leaves the agent's notebook: the owner chooses between
+keeping a lesson for the agent (approve) and handing it to the organisation
+(suggest). M13's promotion, which keeps the source note and links it, replaces
+that choice later (§9). Reviewers see "learned in agent *name*" from the
+evidence's `agent_id`. Nothing reaches `all` or `group:*` from an agent's runs
+any other way.
 
 **Delivery** is unchanged: `agent:<id>` items reach every run of the agent
 (§8.1). **Consent** is the agent's `memory_write_mode` plus a new instance
@@ -915,8 +923,8 @@ built, after the in-flight M6 migrations (§15).
 |---|---|---|---|
 | **M8** | **Note quality.** `agnes_memory.md` renders dates; `remember`'s description resolves relative dates, names the subject, and allows people the person works with (§10). Measured on B1. | none | — |
 | **M9** | **Personal signals, into today's notebook.** Requires corporate memory (U12). Facet kind `user_stated_self` (prompt version 4), the personal excerpt pass, the re-run for personal-hint drafts, `memory_signals.owner_user_id`, the router writing through `write_memory` into `agent_memories` (pending notes linked to their signal by `capture_id`), the `personal_memory_capture` switch, and the B2 arm. | small | M8 |
-| **M9a** | **Agent lessons, into the agent's notebook** (§5.5). `ConversationRecord.agent_id` (with session analysis), `memory_signals.agent_id` and `improvement_proposal_evidence.agent_id`, the organisation reads' `agent_id IS NULL` filter, the agent router writing pending `agent:<id>` notes through `write_memory`, `suggest_note` carrying `agent_id`, and the `agent_memory_capture` switch. | small | M9 |
-| **M10** | **Scopes on `memory_items`.** `audience` → `scope`, group names → ids, the scope columns, `MemoryReader` on every read, the organisation reader in the pipeline (filtering M9's `owner_user_id` and M9a's `agent_id`), the isolation sweep. No personal rows yet. If #4465's R3 is ruled, `channel` joins the scope kinds (`scope_channel_id`). | yes | M6, M9, M9a |
+| **M9a** | **Agent lessons, into the agent's notebook** (§5.5). `ConversationRecord.agent_id` (with session analysis), `memory_signals.agent_id` and `improvement_proposal_evidence.agent_id`, the organisation reads' exclusion of the agent-capture origins, the agent router writing pending `agent:<id>` notes through `write_memory`, `suggest_note` carrying `agent_id`, and the `agent_memory_capture` switch. | small | M9 |
+| **M10** | **Scopes on `memory_items`.** `audience` → `scope`, group names → ids, the scope columns, `MemoryReader` on every read, the organisation reader in the pipeline (excluding M9's personal and M9a's agent-capture origins), the isolation sweep. No personal rows yet. If #4465's R3 is ruled, `channel` joins the scope kinds (`scope_channel_id`). | yes | M6, M9, M9a |
 | **M11** | **Notebooks move into `memory_items`.** The §4.2 migration, `write_memory` re-pointed, the façade, `user_memory_settings`, personal hard erase, the admin counts and erase, the admin read removed, `agent_memories` and its DuckDB pair deleted. | yes | M9, M10 |
 | **M12** | **One allocator and renderer.** §8.2 and §8.3; personal items in named agents' private sessions and on every provider. | none | M11 |
 | **M13** | **Moving between scopes.** Promotion with its generalising dialog and link, share and unshare as `rescope` (§9), the conflict card (§8.4). | small | M11 |
@@ -1004,9 +1012,9 @@ Settled with Jordan Burger on 2026-10-11/12, while designing this amendment.
 | U14 | What does the personal pass see, and what may it change? | Only the excerpt: no existing notes, and automatic capture never replaces a note. Only the `user_stated_self` kind is personal; an organisation draft with a personal hint is dropped, not re-run (revised in review on 2026-10-12, to keep the person's notes and organisation facts out of reach of an injected instruction). |
 | U15 | How do notes live in the shared store? | Each note is one `memory_items` row with its own id and a notebook lifecycle (`pending`, `active`, `retired`, `suggested`); an edit is a revision, a replacement is a new item that retires the old one (`replaces_item_id`). Notebook scopes do not use `improvement_proposals`. Note ids must stay stable through every transition, because the chat line and stored transcripts reuse them (decided by Jordan Burger, 2026-10-12, while planning M11). |
 | U16 | Which conversations are an agent's for the loop? | A chat session whose `agent_id` is a named agent: web chat, the agent API, schedules, and a delegated child (the delegate's). The default agent's and analyst conversations stay in the organisation loop (§5.5; ruling of 2026-10-14, Jordan Burger). |
-| U17 | Where does a lesson from an agent's conversation go? | To the agent's notebook as a pending `agent:<id>` note, never into the organisation pipeline; signals carry `agent_id` and the organisation reads filter it out. Personal facts stay personal; open questions stay the organisation's (§5.5). |
+| U17 | Where does a lesson from an agent's conversation go? | To the agent's notebook as a pending `agent:<id>` note, never into the organisation pipeline; signals carry `agent_id` under the `agent_capture` origin, which the organisation reads exclude. Personal facts stay personal; open questions stay the organisation's (§5.5). |
 | U18 | What does the agent's owner see of a caller's conversation? | The note's statement and date only, never the caller or the quote unless the owner is the caller (§5.5). |
-| U19 | How does an agent's lesson reach the organisation? | Only through review: the owner's **Suggest for everyone** submits it as a confirmed signal with `agent_id` as provenance (§5.5). |
+| U19 | How does an agent's lesson reach the organisation? | Only through review: the owner's **Suggest for everyone** on the pending note submits it as a confirmed signal with `agent_id` as provenance, and the note becomes `suggested`, as today; M13's linked promotion replaces that later (§5.5, §9). |
 
 Rows superseded in the rebuild's §13: row 13 (personal signals dropped) by
 U2/U5 and §5.4; the §6 schema note "no `is_personal` flag" by §3–§4.

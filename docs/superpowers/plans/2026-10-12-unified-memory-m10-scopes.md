@@ -21,12 +21,17 @@
 
 ## Global Constraints
 
+- **Amendments of 2026-10-14** (this plan was written on 2026-10-12; these supersede anything below that contradicts them):
+  - **After M9a.** Build after M9a (spec §14): the organisation reader excludes signals by origin (`ROUTED_ORIGINS`), not by `owner_user_id IS NULL`, so a lesson an agent's owner promotes, which keeps its `agent_id`, still reaches the pipeline. The `signal_clause` and open-questions steps below carry the change.
+  - **Channel scopes, if ruled.** If Jordan Burger rules #4465's R3 before M10 is built, the grammar gains `channel:<channel_id>` (`KIND_CHANNEL = "channel"`) and `agent:<agent_id>/channel:<channel_id>` (`KIND_AGENT_CHANNEL = "agent_channel"`), and the Task 2 migration adds a nullable `memory_items.scope_channel_id`, so the chat-channels work needs no second migration of the store. No M10 reader admits either kind: their readers (live channel membership) arrive with the channel's own delivery work. If R3 is not ruled by then, leave them out; adding a kind later is one more column.
+  - **Metric owners as reviewers** (#4464). `metric_owner_scope(user)` in `src/corporate_memory/curation.py` decides who may **review** a semantic-model finding; it sits beside `MemoryReader`, not under it. M10 keeps the call and replaces only #4464's "a proposal with no scope is organisation" check in `sees_proposal` with `MemoryReader.organisation().proposal_clause`, so an agent- or channel-scoped finding never reaches a metric owner.
+
 - **Order.** Build after M9 is merged (the signal reads filter on M9's `memory_signals.owner_user_id`), after M6 PR 4 (#4133, which adds reads to the same three repositories) is merged, and only after the **go/no-go** of spec §14. B1 must have been re-run on a pinned model (Opus 5.5) and B2 must have run on the dev tier. If B1 on the pinned model writes notes on its own and B2 adds little, the store move is re-argued before it is built.
 - **The group-id fix may land first.** A separate task fixes group audiences reaching nobody: the review dialog writes `group:<id>` while delivery matches names. If it has landed, Task 2's name-to-id rewrite finds nothing to do; the rewrite is written so it is correct either way.
 - **Scope grammar,** verbatim from spec §3: `all`, `group:<group_id>`, `user:<user_id>`, `agent:<agent_id>`, `agent:<agent_id>/user:<user_id>`. An id is any run of characters other than whitespace, `:` and `/`, at most 128 long (agent ids are dashed UUIDs, group ids 32-hex, user ids vary).
 - **Domains stay a separate axis** (spec §2.2, U9). `domain_ids` and the domain checks in `admits` and `sees_proposal` are unchanged.
 - **Readers in M10:**
-  - `MemoryReader.organisation()` admits `all` and every `group:*`, and signals with `owner_user_id IS NULL`. It is used by the improvement agent, the check and re-check jobs, the reviewer and curator routes, the pipeline and impact views, the admin lists, and the open-questions reader.
+  - `MemoryReader.organisation()` admits `all` and every `group:*`, and signals of no routed origin (`ROUTED_ORIGINS`: M9's personal and M9a's agent-capture origins; spec §5.5 point 2 — a promoted signal keeps its `agent_id` and is still admitted). It is used by the improvement agent, the check and re-check jobs, the reviewer and curator routes, the pipeline and impact views, the admin lists, and the open-questions reader.
   - `MemoryReader.member(group_ids)` admits `all` and the given groups. It is used by delivery, received items, knowledge search, the bundle and the sync manifest.
   - Personal and agent scopes are admitted by no reader until M11; spec §7.1's owner readers arrive with their rows.
 - **No unscoped read.** Every public read method of `MemoryItemsPgRepository`, `ImprovementProposalsPgRepository`, `MemorySignalsPgRepository`, `MemoryChecksPgRepository`, `MemoryItemUsagePgRepository` and `MemoryOpenQuestionsPgRepository` takes `reader: MemoryReader` as a required keyword-only argument (spec §7.1).
@@ -243,9 +248,11 @@ class MemoryReader:
         return self._string_clause(proposals.c.payload["scope"].astext)
 
     def signal_clause(self, signals: sa.Table) -> ColumnElement[bool]:
+        from src.repositories.memory_signals_pg import ROUTED_ORIGINS
+
         if self.personal_signals_of is not None:
             return signals.c.owner_user_id == self.personal_signals_of
-        return signals.c.owner_user_id.is_(None)
+        return signals.c.origin.notin_(ROUTED_ORIGINS)
 ```
 
 Each clause fails closed:
@@ -701,9 +708,9 @@ For each read method, add `*, reader: MemoryReader` (merge with an existing keyw
 - **items:** `reader.item_clause(items)` on current-state reads;
 - **revisions:** `reader.revision_clause(revisions)` on `list_revisions`, which gives per-revision visibility;
 - **proposals:** `reader.proposal_clause(proposals)`;
-- **signals:** `reader.signal_clause(signals)`, which replaces M9's literal `owner_user_id IS NULL` filters;
+- **signals:** `reader.signal_clause(signals)`, which replaces M9's and M9a's literal origin exclusions (`ROUTED_ORIGINS`, imported from `src/repositories/memory_signals_pg.py`);
 - **evidence, checks, usage:** join or subquery their proposal or item and apply that table's clause;
-- **open questions:** add `AND owner_user_id IS NULL` to `_SIGNALS`, by `reader.signal_clause` when you convert the raw SQL to a SQLAlchemy select. Otherwise pass the reader and add the literal clause only for `MemoryReader.organisation()`, refusing any other reader.
+- **open questions:** add `AND origin NOT IN ('personal_capture', 'personal_decline', 'agent_capture', 'agent_decline')` to `_SIGNALS`, by `reader.signal_clause` when you convert the raw SQL to a SQLAlchemy select. Otherwise pass the reader and add the literal clause only for `MemoryReader.organisation()`, refusing any other reader.
 
 Aggregates that take ids (`support_counts`, `conversation_counts`, `recent_use_counts`, `existing_ids`, `domain_ids_for`) still take a reader, and filter the ids they are given through it. M9's personal-signal methods (`personal_signals_for_conversation`, `unconsumed_personal_signals`, `personal_declined`) take `reader` too, and refuse anything but `MemoryReader(..., personal_signals_of=owner)` for that owner. M9's router builds that reader.
 
