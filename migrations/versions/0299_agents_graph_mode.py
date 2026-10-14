@@ -1,7 +1,7 @@
 """agents.graph_mode: per-agent knowledge graph access, all or none
 
-Revision ID: 0298_agents_graph_mode
-Revises: 0297_client_sessions_os_type
+Revision ID: 0299_agents_graph_mode
+Revises: 0298_attachment_fetch_faults
 Create Date: 2026-10-14
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0298_agents_graph_mode"
-down_revision: str | Sequence[str] | None = "0297_client_sessions_os_type"
+revision: str = "0299_agents_graph_mode"
+down_revision: str | Sequence[str] | None = "0298_attachment_fetch_faults"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
