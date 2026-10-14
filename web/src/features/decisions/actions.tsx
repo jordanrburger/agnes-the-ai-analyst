@@ -5,7 +5,7 @@ import { ApiError } from '../../api/errors'
 import { ConfirmAction, type OverflowMenuItem } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { DecisionsClient } from './api'
-import type { Decision } from './types'
+import { newDecisionPath, type Decision } from './types'
 
 export interface DecisionAction {
   label: string
@@ -28,11 +28,15 @@ const ERROR_TEXT: Record<string, string> = {
     'The decision this one replaces is no longer binding, so this one was not confirmed.',
   successor_exists: 'Another decision already replaces this one.',
   decision_not_found: 'This decision does not exist or you cannot see it.',
+  unknown_domain: 'That domain no longer exists. Pick another one.',
+  unknown_decider: 'No active person has that user id.',
+  decider_lacks_decision_rights:
+    'The person you named does not hold decision rights for this decision’s domain.',
 }
 
 const FALLBACK_ERROR = 'Could not complete that action.'
 
-function errorText(error: unknown): string {
+export function errorText(error: unknown): string {
   if (!(error instanceof ApiError)) return FALLBACK_ERROR
   const detail = error.detail
   const code =
@@ -163,13 +167,16 @@ export function useDecisionActions(
   )
   const primary = actions.find((action) => action.placement === 'primary')
   const secondary = actions.find((action) => action.placement === 'secondary')
-  const menu: OverflowMenuItem[] = actions
-    .filter((action) => action.placement === 'menu')
-    .map((action) => ({
-      label: `${action.label}…`,
-      danger: action.tone === 'danger',
-      onSelect: () => open(action),
-    }))
+  const menu: OverflowMenuItem[] = [
+    ...(row.status === 'active' ? [{ label: 'Supersede…', href: newDecisionPath(row.id) }] : []),
+    ...actions
+      .filter((action) => action.placement === 'menu')
+      .map((action) => ({
+        label: `${action.label}…`,
+        danger: action.tone === 'danger',
+        onSelect: () => open(action),
+      })),
+  ]
 
   const input = asking?.input
   const dialog = (

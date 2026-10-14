@@ -16,3 +16,8 @@ export const DECISIONS_PATH = '/decisions'
 export function decisionPath(id: string): string {
   return `${DECISIONS_PATH}/${encodeURIComponent(id)}`
 }
+
+export function newDecisionPath(supersedes?: string): string {
+  const path = `${DECISIONS_PATH}/new`
+  return supersedes ? `${path}?supersedes=${encodeURIComponent(supersedes)}` : path
+}
