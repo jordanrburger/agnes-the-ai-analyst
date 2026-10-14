@@ -164,7 +164,6 @@ const FAILURE_REASONS: Record<NonNullable<Status['last_failure']>['kind'], strin
 }
 
 function failureNote(failure: NonNullable<Status['last_failure']>): ReactNode {
-  const when = failure.at ? new Date(failure.at).toLocaleString() : 'recently'
   return (
     <Note
       tone="warn"
@@ -175,8 +174,8 @@ function failureNote(failure: NonNullable<Status['last_failure']>): ReactNode {
       }}
     >
       The {failure.corpus} run failed: {FAILURE_REASONS[failure.kind]} {failure.model} (
-      {failure.kind.replaceAll('_', ' ')}), last at {when}. No {failure.corpus} conversations are
-      analysed until it is fixed.
+      {failure.kind.replaceAll('_', ' ')}), last <Timestamp value={failure.at} empty="recently" />.
+      No {failure.corpus} conversations are analysed until it is fixed.
     </Note>
   )
 }
