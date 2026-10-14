@@ -35,8 +35,6 @@ from src.session_analysis.record import (
 )
 from src.session_analysis.signals import KnowledgeSignalRef, parse_knowledge_signals
 
-#: Response budget. 800 is comfortable and
-#: caps the cost of a model that decides to be verbose.
 MAX_RESPONSE_TOKENS = 800
 SIGNALS_MAX_RESPONSE_TOKENS = 1200
 
