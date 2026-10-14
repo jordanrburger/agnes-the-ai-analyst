@@ -419,6 +419,42 @@ Deleting a chat or an account, and transcript retention, delete a
 conversation's signals and capture state together with its facets. Nothing
 here is delivered to agents yet; this is the capture stage only.
 
+## Memory usage attribution
+
+`memory_item_usage` records which corporate-memory item revisions a
+conversation was given (`delivered`) or found in a knowledge search
+(`retrieved`), keyed `(source, thread_id)` exactly like `session_facets`, so
+`MemoryItemUsagePgRepository.usage_for_item` joins usage to the facet verdict.
+Writers go through `src/corporate_memory/usage.py`, which takes the source
+explicitly.
+
+- **`chat`**: delivery is recorded when the sandbox's `km_*.md` set is
+  rendered (`app/chat/memory_rules.py`); retrieval when a chat-bound session
+  calls `GET /api/knowledge/search`.
+- **`analyst`**: `agnes pull` keeps a bounded history of the bundles it wrote
+  in `<workspace>/.claude/agnes/memory-manifest.json`. `agnes push` sends,
+  with each Claude Code upload, the bundle in effect at the transcript's first
+  timestamp as the `memory_manifest` form field. The server derives the
+  `thread_id` from the stored transcript with
+  `services.session_pipeline.lib.thread_id_of`, the same helper the facets
+  processor uses, keeps only items the caller can still receive
+  (`select_items(audience_for(user))`), and records `delivered`. `agnes
+  search` and the laptop MCP `knowledge_search` send `CLAUDE_CODE_SESSION_ID`
+  as `client_session_id`, recorded as `retrieved` under that id; Claude Code
+  names the transcript after the same id and writes it as every turn's
+  `sessionId`. A session on the workspace's private list sends no id.
+- Codex sessions record no analyst usage: Codex reads no `.claude/rules`, so
+  `agnes push` sends no manifest for them, and the CLI sends only the Claude
+  Code session id with a search.
+- **Telemetry-only sessions get no `delivered` rows.** A Claude Code session
+  ingested through live telemetry, with no `agnes push` upload, has facets
+  under `('analyst', <session id>)` and receives `retrieved` rows from CLI
+  searches (same id), but the manifest only travels with an upload, so its
+  delivery is not attributed and Impact undercounts delivery for those users.
+- Retracting a session or purging a chat deletes its usage rows with its
+  facets and signals (`src/session_purge.py`). A search made before a session
+  was marked private stays recorded until that session's upload is retracted.
+
 ## Triggering a run manually
 
 Beyond the scheduled rows above, a run can be started by hand — useful for a

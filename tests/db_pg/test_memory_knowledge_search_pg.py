@@ -47,6 +47,19 @@ def test_a_chat_sandbox_search_records_what_it_retrieved(world):
     assert [(r["kind"], r["item_id"], r["revision"], r["user_id"]) for r in rows] == [("retrieved", item_id, 1, "fin1")]
 
 
+def test_an_analyst_cli_search_records_retrieval_against_its_claude_code_session(world):
+    from src.repositories import memory_item_usage_repo
+
+    item_id = world.approve(STATEMENT, domains=["md_finance"])
+    params = {"q": "bench", "client_session_id": "sess-cli-1"}
+    response = world.client.get("/api/knowledge/search", params=params, headers=world.headers("fin1"))
+    assert [h["id"] for h in _knowledge(response)] == [item_id]
+    rows = memory_item_usage_repo().list_for_thread("analyst", "sess-cli-1")
+    assert [(r["kind"], r["item_id"], r["user_id"]) for r in rows] == [("retrieved", item_id, "fin1")]
+    bad_params = {"q": "bench", "client_session_id": "../x"}
+    assert world.client.get("/api/knowledge/search", params=bad_params, headers=world.headers("fin1")).status_code == 422
+
+
 def test_a_browser_or_pat_search_records_nothing(world):
     import sqlalchemy as sa
 

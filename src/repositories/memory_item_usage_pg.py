@@ -13,6 +13,7 @@ from src.models.session_facets import SessionFacet
 DELIVERED = "delivered"
 RETRIEVED = "retrieved"
 USAGE_KINDS = (DELIVERED, RETRIEVED)
+_CHUNK = 500
 
 
 class MemoryItemUsagePgRepository:
@@ -61,6 +62,17 @@ class MemoryItemUsagePgRepository:
                 pg_insert(self._usage).values(rows).on_conflict_do_nothing().returning(self._usage.c.item_id)
             )
             return len(inserted.fetchall())
+
+    def delete_threads(self, keys: Sequence[tuple[str, str]]) -> int:
+        wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
+        usage = self._usage
+        deleted = 0
+        with self._engine.begin() as conn:
+            for start in range(0, len(wanted), _CHUNK):
+                chunk = wanted[start : start + _CHUNK]
+                result = conn.execute(sa.delete(usage).where(sa.tuple_(usage.c.source, usage.c.thread_id).in_(chunk)))
+                deleted += result.rowcount or 0
+        return deleted
 
     def recent_use_counts(
         self,

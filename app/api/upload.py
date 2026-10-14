@@ -10,7 +10,7 @@ import uuid
 import zlib
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
@@ -30,6 +30,7 @@ from src.session_purge import purge_session_files
 logger = logging.getLogger(__name__)
 
 _FILENAME_RE = re.compile(r"^[A-Za-z0-9._\-]{1,200}$")
+_MEMORY_MANIFEST_MAX_CHARS = 262_144
 _BOOKKEEPING_TYPES = frozenset(
     {
         "agent-name",
@@ -167,6 +168,7 @@ async def _stream_to_temp_gunzip(file: UploadFile) -> tuple[tempfile.NamedTempor
 async def upload_session(
     background: BackgroundTasks,
     file: UploadFile = File(...),
+    memory_manifest: str | None = Form(None, max_length=_MEMORY_MANIFEST_MAX_CHARS),
     user: dict = Depends(get_current_user),
 ):
     """Upload a Claude session transcript (JSONL).
@@ -175,6 +177,13 @@ async def upload_session(
     task), so its tokens show up in usage data seconds after the push instead
     of on the next ten-minute sweep. The sweep stays as the catch-up path for
     collector-ingested files and for one-shots that fail here.
+
+    ``memory_manifest`` is optional: a JSON list of ``{"id", "revision"}``, the
+    corporate-memory items the workspace's bundle carried when the session
+    started. Items the caller can still receive are recorded as delivered to
+    the session's conversation, and the response reports how many as
+    ``memory_delivered``. A malformed manifest records nothing and never fails
+    the upload.
     """
     user_id = user["id"]
 
@@ -236,7 +245,22 @@ async def upload_session(
     # share the `session_processor_state` hash ledger.
     background.add_task(process_single_session, user_id, filename)
 
-    return {"status": "ok", "filename": filename, "size": size}
+    response: dict = {"status": "ok", "filename": filename, "size": size}
+    if memory_manifest is not None:
+        response["memory_delivered"] = await run_in_threadpool(_record_memory_manifest, user, target, memory_manifest)
+    return response
+
+
+def _record_memory_manifest(user: dict, transcript: Path, memory_manifest: str) -> int:
+    from services.session_pipeline.lib import parse_jsonl, thread_id_of
+    from src.corporate_memory.usage import record_analyst_delivered
+
+    try:
+        manifest = json.loads(memory_manifest)
+        thread_id = thread_id_of(parse_jsonl(transcript))
+    except (ValueError, OSError):
+        return 0
+    return record_analyst_delivered(user, thread_id, manifest) if thread_id else 0
 
 
 class SessionRetractResponse(BaseModel):
