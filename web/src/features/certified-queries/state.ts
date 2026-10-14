@@ -23,12 +23,6 @@ export function staleReason(reason: string | null | undefined): string {
   return ''
 }
 
-export function fmtTime(value: string | null | undefined): string {
-  if (!value) return ''
-  const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString()
-}
-
 export function declarationsOf(raw: readonly Record<string, unknown>[]): ParamDeclaration[] {
   return raw.flatMap((item) =>
     typeof item.name === 'string' && typeof item.type === 'string'

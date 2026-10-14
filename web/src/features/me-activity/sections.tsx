@@ -15,9 +15,11 @@ import {
   type DetailSection,
   type KpiTile,
   TimeRange,
+  Timestamp,
+  formatTimestamp,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
-import { formatDateTime, formatRelative, plural } from '../admin-users/format'
+import { plural } from '../admin-users/format'
 import {
   meActivityApi,
   SESSIONS_PAGE,
@@ -541,7 +543,7 @@ function sessionTools(row: SelfSessionRow): number {
 }
 
 const sessionColumns: Column<SelfSessionRow>[] = [
-  { id: 'started', header: 'Started', cell: (row) => formatDateTime(row.started_at) },
+  { id: 'started', header: 'Started', cell: (row) => <Timestamp value={row.started_at} /> },
   { id: 'model', header: 'Model', cell: (row) => row.primary_model || '—' },
   { id: 'prompts', header: 'Prompts', cell: (row) => number.format(row.user_messages ?? 0) },
   { id: 'tools', header: 'Tools', cell: (row) => number.format(sessionTools(row)) },
@@ -644,7 +646,7 @@ const modelColumns: Column<ModelRow>[] = [
 ]
 
 const topColumns: Column<TopSession>[] = [
-  { id: 'started', header: 'Started', cell: (row) => formatDateTime(row.started_at) },
+  { id: 'started', header: 'Started', cell: (row) => <Timestamp value={row.started_at} /> },
   { id: 'model', header: 'Model', cell: (row) => row.primary_model || '—' },
   { id: 'total', header: 'Total', cell: (row) => <strong>{number.format(row.total)}</strong> },
   {
@@ -725,7 +727,7 @@ function useEventPages<T extends { rows: AuditEventRow[]; next_cursor?: AuditCur
 type EventRow = AuditEventRow & { key: string }
 
 const queryColumns: Column<EventRow>[] = [
-  { id: 'when', header: 'When', cell: (row) => formatDateTime(row.timestamp) },
+  { id: 'when', header: 'When', cell: (row) => <Timestamp value={row.timestamp} /> },
   { id: 'what', header: 'What', cell: (row) => <code>{row.action}</code> },
   { id: 'data', header: 'Data', cell: (row) => row.resource ?? '' },
   { id: 'result', header: 'Result', cell: (row) => row.result ?? '' },
@@ -737,7 +739,7 @@ const queryColumns: Column<EventRow>[] = [
 ]
 
 const syncColumns: Column<EventRow>[] = [
-  { id: 'when', header: 'When', cell: (row) => formatDateTime(row.timestamp) },
+  { id: 'when', header: 'When', cell: (row) => <Timestamp value={row.timestamp} /> },
   { id: 'what', header: 'What', cell: (row) => <code>{row.action}</code> },
   { id: 'client', header: 'Client', cell: (row) => row.client_kind ?? '' },
   { id: 'result', header: 'Result', cell: (row) => row.result ?? '' },
@@ -808,14 +810,16 @@ function QueriesRecord({ api, days }: { api: ApiClient; days: number }) {
 }
 
 function SyncRecord({ api, days }: { api: ApiClient; days: number }) {
-  const [now] = useState(() => Date.now())
+  const [now] = useState(() => new Date())
   const sync = useQuery({
     queryKey: ['me-activity', 'sync-head', days],
     queryFn: () => meActivityApi(api).sync(days, null),
     placeholderData: keepPreviousData,
   })
   const pages = useEventPages('sync', days, (cursor) => meActivityApi(api).sync(days, cursor))
-  const lastPull = sync.data?.last_pull_at ? formatRelative(sync.data.last_pull_at, now) : 'never'
+  const lastPull = sync.data?.last_pull_at
+    ? formatTimestamp(sync.data.last_pull_at, { now })
+    : 'never'
   return (
     <>
       <Lead>

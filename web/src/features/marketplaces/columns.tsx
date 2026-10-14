@@ -1,8 +1,8 @@
 import { Badge, Truncated } from '@keboola/design'
 import { GitForkIcon, PackageIcon } from '@keboola/design/icons'
-import { RowActions, type Column, type RowAction } from '../../patterns'
+import { RowActions, Timestamp, formatTimestamp, type Column, type RowAction } from '../../patterns'
 import { STATUS_INK } from '../../theme/status-ink'
-import { fmtDate, fmtDay, safeHttpUrl, shortRef, shortSha, urlParts } from './format'
+import { safeHttpUrl, shortRef, shortSha, urlParts } from './format'
 import type { Marketplace } from './types'
 
 export function searchText(m: Marketplace): string[] {
@@ -18,12 +18,16 @@ function LastSync({ m }: { m: Marketplace }) {
   if (m.last_error) {
     return (
       <Badge variant="pill" color="red" title={m.last_error}>
-        failed {fmtDate(m.last_synced_at)}
+        failed <Timestamp value={m.last_synced_at} />
       </Badge>
     )
   }
   if (m.last_synced_at) {
-    return <span className="tw:whitespace-nowrap">{fmtDate(m.last_synced_at)}</span>
+    return (
+      <span className="tw:whitespace-nowrap">
+        <Timestamp value={m.last_synced_at} />
+      </span>
+    )
   }
   return <span>never</span>
 }
@@ -119,12 +123,14 @@ function UrlCell({ m }: { m: Marketplace }) {
 
 export function tokenExpiryLabel(m: Marketplace): string | null {
   if (!m.has_token) return null
-  if (m.token_expiry_status === 'expired') return `expired ${fmtDay(m.token_expires_at)}`
+  if (m.token_expiry_status === 'expired')
+    return `expired ${formatTimestamp(m.token_expires_at, { dateOnly: true }) || '—'}`
   if (m.token_expiry_status === 'expiring') {
     const days = m.token_expires_in_days ?? 0
     return days <= 0 ? 'expires today' : `expires in ${days} day${days === 1 ? '' : 's'}`
   }
-  if (m.token_expiry_status === 'ok') return `expires ${fmtDay(m.token_expires_at)}`
+  if (m.token_expiry_status === 'ok')
+    return `expires ${formatTimestamp(m.token_expires_at, { dateOnly: true }) || '—'}`
   return 'expiry not recorded'
 }
 
@@ -132,7 +138,7 @@ function TokenCell({ m }: { m: Marketplace }) {
   const expiry = tokenExpiryLabel(m)
   const title = m.has_token
     ? `Authenticated via ${m.token_env || 'PAT'}${m.token_set_by ? ` — set by ${m.token_set_by}` : ''}${
-        m.token_set_at ? ` on ${fmtDate(m.token_set_at)}` : ''
+        m.token_set_at ? ` on ${formatTimestamp(m.token_set_at)}` : ''
       }${expiry ? ` — ${expiry}` : ''}`
     : 'Public / no token'
   const alert = m.token_expiry_status === 'expired' || m.token_expiry_status === 'expiring'
@@ -146,7 +152,7 @@ function TokenCell({ m }: { m: Marketplace }) {
       </span>
       {m.has_token && m.token_set_by && (
         <small>
-          {m.token_set_by.split('@')[0]} · {fmtDate(m.token_set_at)}
+          {m.token_set_by.split('@')[0]} · <Timestamp value={m.token_set_at} />
         </small>
       )}
       {alert && expiry && (

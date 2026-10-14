@@ -6,6 +6,7 @@ import {
   type ConnectionCardProps,
   type ConnectionKey,
 } from '../../../patterns/ConnectionCard'
+import { formatTimestamp } from '../../../patterns'
 import {
   CONNECTION_TESTS_QUERY_KEY,
   type ConnectionTests,
@@ -39,26 +40,6 @@ export function Loading({ failed, what }: { failed: boolean; what: string }) {
   ) : (
     <StateView state="loading" message={`Loading ${what}…`} />
   )
-}
-
-const MINUTE = 60_000
-
-export function timeAgo(iso: string, now = Date.now()): string {
-  const ms = now - new Date(iso).getTime()
-  if (!Number.isFinite(ms) || ms < MINUTE) return 'just now'
-  const units: [number, string][] = [
-    [365 * 24 * 60, 'year'],
-    [30 * 24 * 60, 'month'],
-    [24 * 60, 'day'],
-    [60, 'hour'],
-    [1, 'minute'],
-  ]
-  const minutes = Math.floor(ms / MINUTE)
-  for (const [size, unit] of units) {
-    const n = Math.floor(minutes / size)
-    if (n >= 1) return `${n} ${unit}${n === 1 ? '' : 's'} ago`
-  }
-  return 'just now'
 }
 
 interface Tests {
@@ -129,7 +110,7 @@ export function TrackedConnectionCard({
   const last = current && calm ? recorded : undefined
   const staleFailure = !last && recorded && calm && !recorded.ok ? recorded : undefined
   const checked = (r: { at: string; by?: string | null }) =>
-    `checked ${timeAgo(r.at)}${r.by ? ` by ${r.by}` : ''}`
+    `checked ${formatTimestamp(r.at)}${r.by ? ` by ${r.by}` : ''}`
   return (
     <ConnectionCard
       {...props}

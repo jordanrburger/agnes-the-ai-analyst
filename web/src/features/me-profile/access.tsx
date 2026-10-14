@@ -5,10 +5,11 @@ import {
   FactList,
   IndexSection,
   StateView,
+  formatTimestamp,
   type Column,
   type Fact,
 } from '../../patterns'
-import { formatDate, plural } from '../admin-users/format'
+import { plural } from '../admin-users/format'
 import type { AccessItem, EffectiveAccess, Membership } from './api'
 import { policyReadout, policyVerdict } from './tablePolicy'
 
@@ -22,7 +23,9 @@ const SOURCE_LABELS: Record<string, string> = {
 export function sourceLabel(membership: Membership): string {
   const source = membership.source ?? ''
   const label = SOURCE_LABELS[source] ?? `Added via ${source || 'unknown'}`
-  return membership.added_at ? `${label} · ${formatDate(membership.added_at)}` : label
+  return membership.added_at
+    ? `${label} · ${formatTimestamp(membership.added_at, { dateOnly: true })}`
+    : label
 }
 
 export function GroupsBody({ memberships }: { memberships: Membership[] }) {
