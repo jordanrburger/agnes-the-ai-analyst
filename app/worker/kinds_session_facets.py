@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields
 from datetime import UTC, datetime, timedelta
@@ -364,6 +365,9 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
     tool_calls = conv.get("tool_calls_json") or []
     tool_names = tuple(str(t.get("tool_name") or "unknown") for t in tool_calls if isinstance(t, dict))
     tool_errors = sum(1 for t in tool_calls if isinstance(t, dict) and t.get("is_error"))
+    errors_by_name = Counter(
+        str(t.get("tool_name") or "unknown") for t in tool_calls if isinstance(t, dict) and t.get("is_error")
+    )
 
     prompt_tokens = conv.get("total_prompt_tokens") or 0
     completion_tokens = conv.get("total_completion_tokens") or 0
@@ -430,6 +434,7 @@ def record_from_conversation(conv: dict) -> ConversationRecord:
         tool_call_count=int(conv.get("tool_call_count") or len(tool_names)),
         tool_names=tool_names,
         tool_error_count=tool_errors,
+        tool_error_count_by_name=dict(errors_by_name),
         last_run_status=last_run_status,
         error_types=error_types,
         explicit_feedback_rating=_feedback_rating(conv.get("feedback_json")),

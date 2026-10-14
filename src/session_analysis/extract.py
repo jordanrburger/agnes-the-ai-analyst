@@ -140,6 +140,7 @@ class Facets:
             "tools_used": list(det.tools_used),
             "tool_count_by_name": dict(det.tool_count_by_name),
             "tool_error_count": det.tool_error_count,
+            "tool_error_count_by_name": dict(det.tool_error_count_by_name),
             "last_message_role": det.last_message_role,
             "assistant_responded_after_last_tool": det.assistant_responded_after_last_tool,
             "final_assistant_message_complete": det.final_assistant_message_complete,

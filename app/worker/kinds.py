@@ -2098,6 +2098,12 @@ def _run_session_topics_fit(payload: dict) -> dict:
     return run_fit(payload)
 
 
+def _run_session_failure_issues(payload: dict) -> dict:
+    from app.worker.kinds_session_failure_issues import run
+
+    return run()
+
+
 #: Kinds whose payload gets this claimed job's own ``id`` merged in before
 #: the handler runs — see :func:`_payload_for_handler`. A plain set, not a
 #: per-kind flag on ``JobKind``: ``corpus-extraction`` and
@@ -3094,6 +3100,15 @@ def register_all_kinds() -> None:
             # previous active run stays intact meanwhile, for an operator to
             # look at the failure.
             retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="session-failure-issues",
+            handler=_run_session_failure_issues,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=3600,
         )
     )
     from app.chat.manager import get_current_chat_manager

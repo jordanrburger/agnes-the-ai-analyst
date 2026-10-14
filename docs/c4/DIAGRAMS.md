@@ -1948,6 +1948,7 @@ flowchart LR
   e_wkDeliveries -->|"In-app notifications for mentions, expiry and agent results [in-process]"| e_apiNotify
   e_wkLlmClient -->|"One trace per call [in-process]"| e_apiLlmObservability
   e_wkSessionAnalysis -->|"Conversation export records, client-session projection and usage events…"| e_apiSessionTelemetry
+  e_wkSessionAnalysis -->|"Mirrors the issue reports it files for recurring tool failures [in-process]"| e_apiNotify
   e_wkArtifactsJobs -->|"Notifies the author of a review verdict [in-process]"| e_apiNotify
   e_cliAuth -->|"Loopback login: /cli/auth/start and /cli/auth/exchange; /api/me [HTTPS]"| e_apiOnboarding
   e_cliKnowledge -->|"Documentation and the connector manifest [HTTPS]"| e_apiOnboarding
@@ -2526,7 +2527,7 @@ flowchart LR
   e_wkRuntime -->|"Per-job leases such as artifacts-refresh [Redis]"| e_coordination
   e_wkRuntime -->|"agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]"| e_wkProductJobs
   e_wkRuntime -->|"Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs…"| e_wkDeliveries
-  e_wkRuntime -->|"session-facets, session-topics, conversation-export and client-session…"| e_wkSessionAnalysis
+  e_wkRuntime -->|"session-facets, session-topics, session-failure-issues, conversation-export…"| e_wkSessionAnalysis
   e_wkRuntime -->|"analytics-rebuild materializes the BigQuery extract [in-process]"| e_apiInstanceAdmin
   e_wkRuntime -->|"collections-purge runs the derived-table purge [in-process]"| e_apiCollectionsApi
   e_wkRuntime -->|"collections-purge re-ingests the file [in-process]"| e_apiCollectionsIngest
@@ -2894,7 +2895,7 @@ flowchart LR
   e_wkRuntime -->|"session-collector [in-process]"| e_wkSessionCollector
   e_wkRuntime -->|"knowledge-packaging [in-process]"| e_wkKnowledgePackaging
   e_wkRuntime -->|"artifacts blob delete, reconcile, summarize, code-review and usage jobs…"| e_wkArtifactsJobs
-  e_wkRuntime -->|"session-facets, session-topics, conversation-export and client-session…"| e_wkSessionAnalysis
+  e_wkRuntime -->|"session-facets, session-topics, session-failure-issues, conversation-export…"| e_wkSessionAnalysis
   e_wkMemoryCapture -->|"Signal extraction and improvement proposals [in-process]"| e_wkLlmClient
   e_wkMemoryCapture -->|"Conversation records and knowledge-signal references [in-process]"| e_wkSessionAnalysis
   e_wkMemoryCapture -->|"Redacts contact details before storing [in-process]"| e_wkAnonymize
@@ -2909,6 +2910,7 @@ flowchart LR
   e_wkSessionAnalysis -->|"Chat sessions and messages, facets, topics and export watermarks [SQL]"| e_appState
   e_wkSessionAnalysis -->|"Conversation export records, client-session projection and usage events…"| e_apiSessionTelemetry
   e_wkSessionAnalysis -->|"session-facets captures memory signals [in-process]"| e_wkMemoryCapture
+  e_wkSessionAnalysis -->|"Mirrors the issue reports it files for recurring tool failures [in-process]"| e_apiNotify
   e_wkSessionCollector -->|"Copies home-directory transcripts into /data/user_sessions [File]"| e_stateDisk
   e_wkKnowledgePackaging -->|"Digest regeneration [in-process]"| e_wkLlmClient
   e_wkKnowledgePackaging -->|"Packaged knowledge files under DATA_DIR/knowledge [File]"| e_stateDisk

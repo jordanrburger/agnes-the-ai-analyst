@@ -543,6 +543,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_failure_issues",
+        config_keys=("session_analysis", "failure_issues", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Files recurring tool failures and capability gaps found by session analysis as "
+            "issue reports (/admin/issues), mirrored to the support tracker when one is "
+            "configured. One issue per tool or gap, with later failing conversations added as "
+            "comments. Needs `session_analysis` on. Postgres-only. Makes no LLM calls. Off by default."
+        ),
+    ),
+    Switch(
         name="corporate_memory_v2",
         config_keys=("corporate_memory_v2", "enabled"),
         env_var="",

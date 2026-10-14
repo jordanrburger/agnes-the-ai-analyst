@@ -487,6 +487,18 @@ bounds one assign tick's embedding work. See
 [`session-analysis.md`](session-analysis.md#clustering-leaf-topics) for the
 full reference.
 
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Recurring-failure issue reports (`None` = off) | `session_analysis.failure_issues.enabled` | `false` | `get_session_analysis_failure_issues_config()` |
+
+Also needs `session_analysis.enabled` and Postgres. `min_conversations`
+(default `3`, clamped `1`-`10000`) and `min_users` (default `2`, clamped
+`1`-`1000`) are the filing threshold within `window_days` (default `14`,
+clamped `1`-`365`); `max_sessions_per_update` (default `25`, clamped
+`1`-`200`) caps the conversation links one report or comment lists. Read on
+every run. See
+[`session-analysis.md`](session-analysis.md#recurring-failures-become-issues).
+
 ### Corporate memory
 
 | Knob | `instance.yaml` path | Default | Resolver |

@@ -193,6 +193,7 @@ class TestRegistration:
             "support-sync",
             "session-topics-assign",
             "session-topics-fit",
+            "session-failure-issues",
             "chat-upload-pdf-convert",
         }
 

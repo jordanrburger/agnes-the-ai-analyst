@@ -898,6 +898,31 @@ class SessionFacetsPgRepository:
             for r in conn.execute(stmt):
                 yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3]}
 
+    def failing_conversations(self, failure_types: Sequence[str], since: datetime) -> list[dict[str, Any]]:
+        ended = sa.func.coalesce(
+            SessionFacet.conversation_end, SessionFacet.conversation_start, SessionFacet.extracted_at
+        ).label("ended_at")
+        stmt = (
+            sa.select(
+                SessionFacet.source,
+                SessionFacet.thread_id,
+                SessionFacet.user_id,
+                ended,
+                SessionFacet.failure_type,
+                SessionFacet.failure_detail,
+                SessionFacet.task_category,
+                SessionFacet.tools_used,
+                SessionFacet.tool_error_count,
+                SessionFacet.tool_error_count_by_name,
+            )
+            .where(SessionFacet.failure_type.in_(list(failure_types)))
+            .where(SessionFacet.task_succeeded.is_(False))
+            .where(ended >= since)
+            .order_by(ended, SessionFacet.source, SessionFacet.thread_id)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt).mappings()]
+
     def get(self, source: str, thread_id: str) -> dict[str, Any] | None:
         """One conversation's full facet row, or ``None``.
 
@@ -934,7 +959,7 @@ class SessionFacetsPgRepository:
 
 
 def any_flag_sql() -> str:
-    """"This conversation deserves a second look", as PostgreSQL text.
+    """ "This conversation deserves a second look", as PostgreSQL text.
 
     The sessions browser's review queue lives in another repository over
     another table (`usage_session_summary`), and that query is built as SQL

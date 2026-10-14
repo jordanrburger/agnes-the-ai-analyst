@@ -780,6 +780,19 @@ def _session_topics_schedule() -> "str | None":
     return _seconds_to_schedule(_read_positive_int("SCHEDULER_SESSION_TOPICS_INTERVAL"))
 
 
+def _session_failure_issues_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_session_analysis_failure_issues_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_session_analysis_failure_issues_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: failed to read session_analysis.failure_issues config")
+        return None
+    return "daily 06:30"
+
+
 #: Daily, off-peak. See :func:`_subscription_renewal_schedule` for why this
 #: sweep has a default cadence where the extraction sweep above has none.
 _SUBSCRIPTION_RENEWAL_SCHEDULE_DEFAULT = "daily 04:30"
@@ -983,6 +996,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "session-topics-assign": {
         "kind": "session-topics-assign",
         "idempotency_key": "session-topics-assign",
+    },
+    "session-failure-issues": {
+        "kind": "session-failure-issues",
+        "idempotency_key": "session-failure-issues",
     },
     # Artifact expiry reminders (spec 2026-09-26 §1). Postgres only — the
     # notice outbox is a Postgres-only table; the handler also no-ops while
@@ -1521,6 +1538,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["session-topics-assign"],
+            )
+        )
+
+    failure_issues_sched = _session_failure_issues_schedule()
+    if failure_issues_sched is not None:
+        jobs.append(
+            (
+                "session-failure-issues",
+                failure_issues_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["session-failure-issues"],
             )
         )
 
