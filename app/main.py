@@ -1079,6 +1079,10 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
                         fresh_generation = pending[1]
                         next_read_at = loop.time() + recheck_s
                 except Exception:
+                    if current and app.state.slack_socket_dispatcher is None:
+                        logger.error("Slack Socket Mode: the vault could not be read; releasing the lease")
+                        _hand_off()
+                        return
                     logger.warning("Slack Socket Mode: the vault could not be read; keeping the current connection")
                     if current:
                         next_read_at = loop.time() + recheck_s
@@ -2592,7 +2596,7 @@ async def lifespan(app):
         await _start_slack_socket_transport(app)
     except Exception:
         logger.exception("Slack Socket Mode wiring failed (non-fatal)")
-    if role_enabled(Role.GATEWAY):
+    if role_enabled(Role.GATEWAY) or role_enabled(Role.API):
         try:
             _follow_slack_secret_changes(app)
         except Exception:
