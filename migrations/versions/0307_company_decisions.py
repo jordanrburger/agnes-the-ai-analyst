@@ -1,7 +1,7 @@
 """company decisions: the decision log of binding organizational decisions
 
-Revision ID: 0306_company_decisions
-Revises: 0305_sp_binding_corpus_id
+Revision ID: 0307_company_decisions
+Revises: 0306_artifact_follows_and_events
 Create Date: 2026-10-14
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0306_company_decisions"
-down_revision: str | Sequence[str] | None = "0305_sp_binding_corpus_id"
+revision: str = "0307_company_decisions"
+down_revision: str | Sequence[str] | None = "0306_artifact_follows_and_events"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -73,6 +73,7 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
         "object_store",
         "limits",
         "reports",
+        "follows",
     }
     assert fields["external_access"]["kind"] == "select"
     assert fields["external_access"]["options"] == ["allow", "deny"]
