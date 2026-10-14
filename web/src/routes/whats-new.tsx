@@ -89,7 +89,7 @@ function WhatsNewRoute() {
     retry: false,
     enabled: shownNumber === 1,
   })
-  useScrollToHash(changelog.data)
+  useScrollToHash(changelog.data !== undefined)
 
   useEffect(() => {
     document.title = `What's new — ${bootstrap.instance.name || 'AI Harness'}`
