@@ -968,6 +968,11 @@ clustering on every instance. It costs about 1 to 1.2 GB of image. The process
 that first embeds loads the model and holds about 600 MB more memory: the
 worker for topic clustering, and the API process for Collections search.
 
+Chunks indexed before an instance had the extra have no vector. The hourly
+`corpus-chunks-embed` job fills them in, for up to four minutes per run, so
+an upgraded instance's older Collection files rank semantically within hours
+without being re-ingested.
+
 One capability stays an optional extra, because it adds layout models on
 top of torch:
 
@@ -998,12 +1003,11 @@ else changes — same code, same schema, same configuration.
 **Check which one is running:**
 
 ```bash
-docker exec <container> python -c "from src.ingest.retrieval import retrieval_mode; \
-from src.ingest.text_extract import docling_capability; \
-print(retrieval_mode(), docling_capability())"
+docker exec <container> python -c "from src.ingest.text_extract import docling_capability; \
+print(docling_capability())"
 ```
 
-`hybrid True` is the rich image and `hybrid False` the standard one. `lexical_only` means a build without the `embeddings` extra. An
+`True` is the rich image, `False` the standard one. An
 office upload is rejected only on a build with neither parser — no
 `extraction` extra and no `docling` — and the rejection reason then names
 both rather than leaving the operator to guess.

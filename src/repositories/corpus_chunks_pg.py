@@ -363,6 +363,33 @@ class CorpusChunksPgRepository:
             ).all()
         return {r[0]: list(r[1]) for r in rows if r[1] is not None}
 
+    def list_missing_embeddings(self, *, after_id: str | None, limit: int) -> list[dict[str, Any]]:
+        with self._engine.begin() as conn:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_STATEMENT_TIMEOUT_MS}"))
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, text FROM corpus_chunks "
+                    "WHERE embedding IS NULL AND text IS NOT NULL AND text <> '' AND id > :after "
+                    "ORDER BY id LIMIT :limit"
+                ),
+                {"after": after_id or "", "limit": limit},
+            ).all()
+        return [{"id": r[0], "text": r[1]} for r in rows]
+
+    def set_missing_embeddings(self, vectors: dict[str, list[float]]) -> int:
+        for embedding in vectors.values():
+            if len(embedding) != _EMBED_DIM:
+                raise ValueError(f"embedding must be {_EMBED_DIM}-dim, got {len(embedding)}")
+        updated = 0
+        with self._engine.begin() as conn:
+            for chunk_id, embedding in vectors.items():
+                result = conn.execute(
+                    sa.text("UPDATE corpus_chunks SET embedding = :embedding WHERE id = :id AND embedding IS NULL"),
+                    {"id": chunk_id, "embedding": list(embedding)},
+                )
+                updated += result.rowcount or 0
+        return updated
+
     def search_candidates(
         self, scope: ReadScope, query: str, *, limit: int, path_prefix: str | None = None
     ) -> list[dict[str, Any]]:

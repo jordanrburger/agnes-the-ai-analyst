@@ -9,7 +9,9 @@
 - **Collections search is hybrid (semantic + lexical) on every instance.**
   On the standard image it used to be lexical-only, so result ranking changes.
   The API process loads the embedding model the first time someone searches a
-  Collection and holds about 600 MB more memory from then on.
+  Collection and holds about 600 MB more memory from then on. Files indexed
+  before the upgrade get their vectors from a new hourly `corpus-chunks-embed`
+  job, with no re-ingest, so their ranking catches up over the first hours.
 
 ### Internal
 - `torch` and `torchvision` come from the PyTorch CPU index on Linux. This

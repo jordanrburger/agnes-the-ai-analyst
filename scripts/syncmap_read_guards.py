@@ -41,6 +41,8 @@ _CORPUS_CHUNKS_UNSCOPED = _Methods(
         "list_for_corpus",
         "list_for_corpus_batch",
         "count_for_corpus",
+        "list_missing_embeddings",
+        "set_missing_embeddings",
     )
 )
 _CORPUS_FILES_COLLECTION_ONLY = _Methods(("list_for_corpora",))
