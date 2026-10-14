@@ -75,6 +75,13 @@ For each metric with an active, person owner, it counts what waits on that owner
 - **Nothing waits:** close the item as handled ("Nothing left", by whoever decided the last one).
 - **Owner changed:** close the old owner's item ("You no longer own this metric"). The new owner gets their own on the same run.
 
+**One helper for every per-person rolling item.** The owner job, and later unified memory's "Agnes remembered N things about you" (M14), call one function, `app/services/rolling_notify.py::announce_count(user_id, payload, count, *, resolution)`:
+
+- With `count == 0`, it closes the item as handled.
+- Otherwise it `upsert_rolling`s it, re-armed only when `count` exceeds the last count stored for `(user_id, event_key)`.
+
+The last count lives in a new Postgres-only table, `rolling_notification_counts (user_id, event_key, last_count, updated_at)`, one Alembic revision in S2. The admin notifier keeps its own per-queue state.
+
 `metric_owner` joins `NEEDS_YOU_KINDS`. The item is per person, so an admin who owns a metric gets the owner item and not an admin-queue item for the same finding (§1).
 
 ## 5. What the owner can do
@@ -118,7 +125,7 @@ The section is a new pattern slot on Padák's metric page; the #4215 comment tel
 ## 8. Build slices
 
 1. **S1: admin queues.** `source_gaps` (rolled up), `semantic_findings`, `semantic_reports`, `certification_requests`; refresh hooks; card texts. No routing to owners yet, so S1 alone already closes "nobody is told" for admins.
-2. **S2: owner route.** `metric_id` on new findings, plus a one-off backfill for open ones; the owner exclusion in the S1 predicates; the `metric-owner-notifications` job; the reviewer `owned_metric_ids`; the Waiting on you section and its two endpoints; the CLI command; glossary, user docs (`app/user_docs/` metric governance and notifications pages), changelog fragment.
+2. **S2: owner route.** `rolling_notify.announce_count` and its table; `metric_id` on new findings, plus a one-off backfill for open ones; the owner exclusion in the S1 predicates; the `metric-owner-notifications` job; the reviewer `owned_metric_ids`; the Waiting on you section and its two endpoints; the CLI command; glossary, user docs (`app/user_docs/` metric governance and notifications pages), changelog fragment.
 3. **S3: data requests.** One `_Queue` row and one card, once `target_kind='data_request'` is on `main`.
 
 ## 9. Tests (CLAUDE.md exceptions)
