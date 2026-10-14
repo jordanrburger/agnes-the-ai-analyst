@@ -32,7 +32,7 @@ def _credential_surface(user) -> str:
     return "all" if value == "all" else "stack"
 
 
-def table_not_in_stack_message(table_id: str) -> str:
+def table_not_in_stack_message(table_id: str, user=None, conn: Optional[duckdb.DuckDBPyConnection] = None) -> str:
     """Standardized 403 detail string for table-access denial.
 
     All CLI surfaces (`agnes query`, `agnes snapshot create`,
@@ -74,11 +74,42 @@ def table_not_in_stack_message(table_id: str) -> str:
             f"It is queryable server-side only (`agnes query`), never synced "
             f"to your laptop."
         )
+    addable = addable_packages_of_table(user, table_id, conn) if user is not None else []
+    if addable:
+        names = ", ".join(f"'{p['name']}'" for p in addable)
+        return (
+            f"Table '{table_id}' is not in your stack, but it is in a Data Package you can add: {names}. "
+            f"Run `agnes stack add data_package {addable[0]['id']}`, then `agnes catalog --refresh`."
+        )
     return (
         f"Table '{table_id}' is not in your stack. Ask an admin to add it "
         f"to a Data Package you have access to (Required or in your stack), "
         f"then run `agnes pull` to refresh."
     )
+
+
+def addable_packages_of_table(user, table_ref: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> list[dict]:
+    if not isinstance(user, dict) or not user.get("id"):
+        return []
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
+    from src.repositories import data_packages_repo, table_registry_repo
+
+    try:
+        repo = table_registry_repo()
+        row = repo.get(table_ref) or next(
+            (r for r in repo.list_all() if str(r.get("name") or "").lower() == table_ref.lower()), None
+        )
+        if not row:
+            return []
+        entries = StackResolver(conn).browse(str(user["id"]), ResourceType.DATA_PACKAGE)
+        addable = {e.id: e for e in entries if not e.in_stack and e.status not in UNDELIVERABLE_STATUSES}
+        if not addable:
+            return []
+        packages = data_packages_repo().list_packages_of_table(str(row["id"]))
+    except Exception:  # noqa: BLE001
+        return []
+    return [{"id": p["id"], "name": addable[p["id"]].name} for p in packages if p["id"] in addable]
 
 
 def require_table_access(
@@ -93,7 +124,7 @@ def require_table_access(
     if not can_access_table(user, table_id, conn):
         raise HTTPException(
             status_code=403,
-            detail=table_not_in_stack_message(table_id),
+            detail=table_not_in_stack_message(table_id, user, conn),
         )
 
 

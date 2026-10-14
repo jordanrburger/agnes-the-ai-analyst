@@ -703,7 +703,7 @@ def _googlesql_cte_names(sql: str) -> set[str]:
     return {m.group(2).lower() for m in _GOOGLESQL_CTE.finditer(masked)}
 
 
-def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references) -> None:
+def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references, user=None) -> None:
     """Non-admin SQL RBAC deny checks shared by ``/api/query`` (``execute_query``)
     and the snapshot ``run_remote_select_to_arrow`` path — previously duplicated
     verbatim in both.
@@ -757,14 +757,14 @@ def _enforce_non_admin_sql_rbac(analytics, sql_lower: str, allowed, references) 
     def view_names() -> None:
         for table in denied_views:
             if references(table.lower()):
-                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
+                raise HTTPException(status_code=403, detail=table_not_in_stack_message(table, user))
 
     _extra_deny("view_names", sql_lower, view_names)
 
     def bigquery_rows() -> None:
         unqualified = _ungranted_bigquery_names_read_unqualified(sql_lower, registry_rows, allowed_ids)
         for table in sorted(set(unqualified) - allowed_view_names):
-            raise HTTPException(status_code=403, detail=table_not_in_stack_message(table))
+            raise HTTPException(status_code=403, detail=table_not_in_stack_message(table, user))
 
     _extra_deny("bigquery_rows", sql_lower, bigquery_rows)
 
@@ -2171,7 +2171,7 @@ def run_catalog_query(
         # internal-extract-table denylist (M1). Shared with the snapshot path
         # via _enforce_non_admin_sql_rbac; no-op for admins (allowed is None).
         references = local_gate.reference_test(sql_lower)
-        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references)
+        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references, user)
         _refuse_materialized_bigquery_reference(sql_lower, user, references)
 
         # Table access policies (§5/§6): substitute every policied table
@@ -3719,11 +3719,14 @@ def _gate_principal(user, sys_conn, allowed):
             return False
         return True
 
+    from src.rbac import table_not_in_stack_message
+
     principal = GatePrincipal(
         is_admin=is_admin,
         readable_views=readable,
         internal_readable=internal_readable,
         source_path_refusal=_source_path_refusal_for(user, sys_conn, allowed),
+        not_in_stack_message=lambda name: table_not_in_stack_message(name, user, sys_conn),
     )
     return principal, registry_rows
 
@@ -5812,7 +5815,7 @@ def run_remote_select_to_arrow(conn, user, sql, bq, quota, *, policy_info: dict 
         # Same non-admin SQL RBAC as /api/query (catalog gate #868 + view-name
         # denylist + internal-extract denylist M1), shared via the helper.
         references = local_gate.reference_test(sql_lower)
-        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references)
+        _enforce_non_admin_sql_rbac(analytics, sql_lower, allowed, references, user)
         _refuse_materialized_bigquery_reference(sql_lower, user, references)
 
         # Table access policies (§5/§6) — same substitution as /api/query's
