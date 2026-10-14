@@ -94,11 +94,7 @@ export const FLEET_COLUMNS: Column<FleetRow>[] = [
   {
     id: 'checkpoint',
     header: 'Checkpoint',
-    cell: (row) => (
-      <Timestamp
-        value={row.checkpoint_age_s == null ? null : Date.now() - row.checkpoint_age_s * 1000}
-      />
-    ),
+    cell: (row) => <Timestamp value={row.run?.checkpoint_at} />,
   },
   {
     id: 'next',
