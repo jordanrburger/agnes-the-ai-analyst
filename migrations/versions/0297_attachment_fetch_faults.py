@@ -1,7 +1,7 @@
 """``fetch_faults`` on ``issue_comment_attachments``: the failures a give-up counts.
 
-Revision ID: 0296_attachment_fetch_faults
-Revises: 0295_sharepoint_freshness
+Revision ID: 0297_attachment_fetch_faults
+Revises: 0296_memory_signal_consumption
 Create Date: 2026-10-14
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0296_attachment_fetch_faults"
-down_revision: str | Sequence[str] | None = "0295_sharepoint_freshness"
+revision: str = "0297_attachment_fetch_faults"
+down_revision: str | Sequence[str] | None = "0296_memory_signal_consumption"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

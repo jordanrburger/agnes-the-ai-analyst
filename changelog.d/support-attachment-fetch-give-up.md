@@ -7,5 +7,5 @@
   (an outage, a wrong secret) or a full disk still only backs off and never
   counts toward giving a file up. From the 10th failed attempt each one is
   logged as a warning, and the give-up as an error, naming the attachment and
-  its counts. Adds the `fetch_faults` column (migration `0296`). See
+  its counts. Adds the `fetch_faults` column (migration `0297`). See
   `docs/issue-reporting.md`, "Files support attaches".
