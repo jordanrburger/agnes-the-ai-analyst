@@ -5,7 +5,7 @@ import { ApiError } from '../../api/errors'
 import { errorText } from '../../features/decisions/actions'
 import { decisionsApi } from '../../features/decisions/api'
 import {
-  decisionDomains,
+  type DecisionDomain,
   domainOptions,
   domainRequired,
   emptyDecisionForm,
@@ -15,7 +15,6 @@ import {
 } from '../../features/decisions/form'
 import { DECISIONS_PATH, decisionPath, type Decision } from '../../features/decisions/types'
 import { improvementApi } from '../../features/improvement/api'
-import type { Domain } from '../../features/improvement/types'
 import { Note, StateView } from '../../patterns'
 import { FormPage, type FormSection, type FormValues } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
@@ -36,7 +35,7 @@ export const Route = createFileRoute('/decisions/new')({
 })
 
 interface FormData {
-  domains: Domain[]
+  domains: DecisionDomain[]
   predecessor: Decision | null
 }
 
@@ -61,12 +60,11 @@ function NewDecisionRoute() {
   const query = useQuery({
     queryKey: ['decisions', 'form', supersedes ?? ''],
     queryFn: async (): Promise<FormData> => {
-      const [domains, domainIds, predecessor] = await Promise.all([
-        memory.domains(),
-        client.decisionDomainIds(),
+      const [domains, predecessor] = await Promise.all([
+        client.decisionDomains().then((owned) => owned ?? memory.domains()),
         supersedes ? client.detail(supersedes) : Promise.resolve(null),
       ])
-      return { domains: decisionDomains(domains, domainIds), predecessor }
+      return { domains, predecessor }
     },
     retry: false,
   })

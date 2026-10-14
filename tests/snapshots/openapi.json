@@ -18794,6 +18794,20 @@
             ],
             "title": "Decision Domain Ids"
           },
+          "decision_domains": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DecisionDomainOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Domains"
+          },
           "has_more": {
             "title": "Has More",
             "type": "boolean"
@@ -18809,7 +18823,8 @@
         "required": [
           "items",
           "has_more",
-          "decision_domain_ids"
+          "decision_domain_ids",
+          "decision_domains"
         ],
         "title": "CompanyDecisionListOut",
         "type": "object"
@@ -24809,6 +24824,24 @@
           "title"
         ],
         "title": "DecisionCreate",
+        "type": "object"
+      },
+      "DecisionDomainOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "DecisionDomainOut",
         "type": "object"
       },
       "DecisionDraft": {
@@ -72755,7 +72788,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {

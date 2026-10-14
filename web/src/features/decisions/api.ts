@@ -1,5 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
+import type { DecisionDomain } from './form'
 import type { Decision, DecisionInput, DecisionList, DecisionStatusFilter } from './types'
 
 export const DECISIONS_PAGE_SIZE = 50
@@ -27,9 +28,9 @@ export function decisionsApi(api: ApiClient) {
           },
         }),
       ),
-    decisionDomainIds: async (): Promise<string[] | null> =>
+    decisionDomains: async (): Promise<DecisionDomain[] | null> =>
       (await unwrap(api.GET('/api/decisions', { params: { query: { limit: 1 } } })))
-        .decision_domain_ids,
+        .decision_domains,
     detail: (id: string): Promise<Decision> =>
       unwrap(api.GET('/api/decisions/{decision_id}', { params: { path: { decision_id: id } } })),
     record: (body: DecisionInput): Promise<Decision> =>

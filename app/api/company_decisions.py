@@ -10,7 +10,8 @@ from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.company_decisions import service
 from src.company_decisions.errors import DecisionError
-from src.company_decisions.rights import domain_live, holds_person_credential, owned_domain_ids, owns
+from src.company_decisions.rights import holds_person_credential, owned_domain_ids, owns
+from src.repositories import memory_domains_repo
 from src.repositories.company_decisions_pg import ACTIVE
 
 
@@ -117,10 +118,24 @@ class CompanyDecisionOut(BaseModel):
     can_manage: bool
 
 
+class DecisionDomainOut(BaseModel):
+    id: str
+    name: str
+
+
 class CompanyDecisionListOut(BaseModel):
     items: list[CompanyDecisionOut]
     has_more: bool
     decision_domain_ids: list[str] | None
+    decision_domains: list[DecisionDomainOut] | None
+
+
+def _decision_domains(owned: set[str] | None) -> list[DecisionDomainOut] | None:
+    if owned is None:
+        return None
+    repo = memory_domains_repo()
+    rows = [repo.get(d) for d in owned]
+    return sorted((DecisionDomainOut(id=r["id"], name=r["name"]) for r in rows if r is not None), key=lambda d: d.name)
 
 
 def _out(row: dict[str, Any], owned: set[str] | None) -> CompanyDecisionOut:
@@ -191,10 +206,12 @@ def list_decisions(
         offset=offset,
     )
     owned = _managed(user, person_credential)
+    domains = _decision_domains(owned)
     return CompanyDecisionListOut(
         items=[_out(r, owned) for r in rows],
         has_more=more,
-        decision_domain_ids=None if owned is None else sorted(d for d in owned if domain_live(d)),
+        decision_domain_ids=None if domains is None else sorted(d.id for d in domains),
+        decision_domains=domains,
     )
 
 

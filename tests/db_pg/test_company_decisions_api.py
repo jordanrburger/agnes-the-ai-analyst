@@ -101,6 +101,7 @@ def test_owner_records_a_binding_decision_that_only_its_audience_sees(env):
         who: client.get(BASE, headers=_h(tokens[who])).json() for who in ("owner", "reader", "admin", "owner_agent")
     }
     assert rights["owner"]["decision_domain_ids"] == [finance]
+    assert rights["owner"]["decision_domains"] == [{"id": finance, "name": "Finance"}]
     assert rights["owner"]["items"][0]["can_manage"] is True
     assert rights["reader"]["decision_domain_ids"] == []
     assert rights["reader"]["items"][0]["can_manage"] is False

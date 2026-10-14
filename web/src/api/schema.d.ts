@@ -36236,6 +36236,8 @@ export interface components {
         CompanyDecisionListOut: {
             /** Decision Domain Ids */
             decision_domain_ids: string[] | null;
+            /** Decision Domains */
+            decision_domains: components["schemas"]["DecisionDomainOut"][] | null;
             /** Has More */
             has_more: boolean;
             /** Items */
@@ -38345,6 +38347,13 @@ export interface components {
              * @description The version this decision belongs to.
              */
             version_number?: number | null;
+        };
+        /** DecisionDomainOut */
+        DecisionDomainOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** DecisionDraft */
         DecisionDraft: {

@@ -66,13 +66,6 @@ export function domainRequired(superseding: boolean, isAdmin: boolean): boolean 
   return !superseding && !isAdmin
 }
 
-export function decisionDomains<T extends DecisionDomain>(
-  domains: T[],
-  domainIds: string[] | null,
-): T[] {
-  return domainIds === null ? domains : domains.filter((domain) => domainIds.includes(domain.id))
-}
-
 export function domainOptions(
   domains: DecisionDomain[],
   superseding: boolean,
