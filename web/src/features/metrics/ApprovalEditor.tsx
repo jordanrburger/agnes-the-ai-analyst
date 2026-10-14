@@ -10,7 +10,7 @@ import {
 } from '@keboola/design'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../api/errors'
-import { ConfirmAction, FactList, Note } from '../../patterns'
+import { ConfirmAction, FactList, Note, Timestamp } from '../../patterns'
 import type { metricsApi } from './api'
 import { StateBadge } from './columns'
 import { contractOf, draftFrom, fieldsOf, sameDraft, type Draft } from './draft'
@@ -25,7 +25,6 @@ import {
   declaredTimeGrains,
   differingFields,
   findingsFor,
-  fmtTime,
   FIELD_LABELS,
   GRAINS,
   previewChanges,
@@ -273,7 +272,7 @@ export function ApprovalEditor({
           <FactList
             facts={[
               { label: 'State', value: <StateBadge state={approval.state} /> },
-              { label: 'Approved at', value: fmtTime(approval.approved_at) },
+              { label: 'Approved at', value: <Timestamp value={approval.approved_at} /> },
               { label: 'Approved by', value: approverLabel(approval) },
               {
                 label: 'Admin override',

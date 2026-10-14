@@ -9,6 +9,7 @@ import {
   ResultDialog,
   RowActions,
   StateView,
+  Timestamp,
   type Column,
   type Fact,
 } from '../../patterns'
@@ -37,10 +38,6 @@ export interface RepositoryTabProps {
 }
 
 type Confirm = { kind: 'delete' } | { kind: 'unbind'; agent: AgentBinding }
-
-function when(value: string | null | undefined): string {
-  return value ? new Date(value).toLocaleString() : 'Never'
-}
 
 function scheduleText(repo: Repository): string {
   if (repo.sync_schedule === '') return 'Disabled'
@@ -165,7 +162,7 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
         { label: 'URL', value: repo.url ?? '' },
         { label: 'Branch', value: repo.branch || 'Default branch' },
         { label: 'Auto-sync', value: scheduleText(repo) },
-        { label: 'Last synced', value: when(repo.last_synced_at) },
+        { label: 'Last synced', value: <Timestamp value={repo.last_synced_at} empty="Never" /> },
         {
           label: 'Last commit',
           value: repo.last_commit_sha ? <code>{repo.last_commit_sha.slice(0, 12)}</code> : 'None',
@@ -378,7 +375,7 @@ export function RepositoryTab({ client, data, toast, changed }: RepositoryTabPro
                 value: synced.commit_sha ? <code>{synced.commit_sha.slice(0, 12)}</code> : 'None',
               },
               { label: 'Files', value: String(synced.file_count) },
-              { label: 'Synced at', value: when(synced.synced_at) },
+              { label: 'Synced at', value: <Timestamp value={synced.synced_at} empty="Never" /> },
               {
                 label: 'Template check',
                 value: synced.render_dry_run.ok ? (
