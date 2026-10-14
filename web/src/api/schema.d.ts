@@ -3509,6 +3509,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/graph/alias-provenance/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Alias Provenance Rebuild
+         * @description Record which document each fact-graph alias came from, for aliases written before
+         *     alias provenance was kept per document. An alias is attributed to a document when it is
+         *     the only alias of the entity that the document's collection established and every alias
+         *     of the entity has a recorded collection; the rest are counted as ``unresolved``. Writes only the per-document provenance table, so it changes
+         *     nothing a reader sees under the Collection model. ``dry_run`` counts without writing.
+         *     Response: ``{"collections": n, "rows_written": n, "unresolved": n, "dry_run": bool}``.
+         */
+        post: operations["alias_provenance_rebuild_api_admin_graph_alias_provenance_rebuild_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/graph/stats/rebuild": {
         parameters: {
             query?: never;
@@ -32308,6 +32333,27 @@ export interface components {
             /** Set */
             set: boolean;
         };
+        /** AliasProvenanceRebuildRequest */
+        AliasProvenanceRebuildRequest: {
+            /** Corpus Ids */
+            corpus_ids?: string[] | null;
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+        };
+        /** AliasProvenanceRebuildResult */
+        AliasProvenanceRebuildResult: {
+            /** Collections */
+            collections: number;
+            /** Dry Run */
+            dry_run: boolean;
+            /** Rows Written */
+            rows_written: number;
+            /** Unresolved */
+            unresolved: number;
+        };
         /** AllowanceBody */
         AllowanceBody: {
             /** Daily Usd */
@@ -60860,6 +60906,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    alias_provenance_rebuild_api_admin_graph_alias_provenance_rebuild_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AliasProvenanceRebuildRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AliasProvenanceRebuildResult"];
+                };
             };
             /** @description Not authenticated */
             401: {
