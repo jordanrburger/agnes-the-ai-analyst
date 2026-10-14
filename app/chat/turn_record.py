@@ -110,19 +110,23 @@ def record_delivery(session: Any) -> None:
     _propagate_to_open_turns([str(session.id)], pushed)
 
 
-def _user_session_ids(user_email: str) -> list[str]:
+def _linked_session_ids(user_email: str) -> list[str]:
     from datetime import UTC, datetime, timedelta
 
+    from app.chat.memory_rules import links_user_rules
     from app.chat.turn_context import TURN_TTL_SECONDS
     from src.repositories import chat_session_repo
 
+    repo = chat_session_repo()
     since = datetime.now(UTC) - timedelta(seconds=TURN_TTL_SECONDS + 3600)
-    ids = []
-    for session in chat_session_repo().list_sessions(user_email, include_archived=True, include_profiled=True):
-        active = getattr(session, "last_message_at", None) or getattr(session, "started_at", None)
-        if active is None or active.tzinfo is None or active >= since:
-            ids.append(str(session.id))
-    return ids
+    linked = []
+    for session_id, agent_id, is_co_session in repo.recently_active_session_ids(user_email, since):
+        if is_co_session:
+            continue
+        if agent_id and not links_user_rules(repo.get_session(session_id)):
+            continue
+        linked.append(str(session_id))
+    return linked
 
 
 def mark_user_delivery_pending(user_email: str) -> None:
@@ -142,7 +146,7 @@ def record_user_delivery_failed(user_email: str) -> None:
     except Exception:
         logger.warning("sharepoint turn record: user delivery %s left without a record", user_email, exc_info=True)
     try:
-        session_ids = _user_session_ids(user_email)
+        session_ids = _linked_session_ids(user_email)
     except Exception:
         logger.warning("sharepoint turn record: sessions of %s unreadable", user_email, exc_info=True)
         return
@@ -170,7 +174,7 @@ def record_user_delivery(user_email: str, *, delivered: bool = True) -> None:
         except Exception:
             logger.warning("sharepoint turn record: user delivery %s left without a record", user_email, exc_info=True)
     try:
-        session_ids = _user_session_ids(user_email)
+        session_ids = _linked_session_ids(user_email)
     except Exception:
         logger.warning("sharepoint turn record: sessions of %s unreadable", user_email, exc_info=True)
         return

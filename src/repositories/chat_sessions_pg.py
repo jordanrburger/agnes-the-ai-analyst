@@ -245,6 +245,17 @@ class ChatSessionPgRepository:
             rows = conn.execute(sa.text(sql), params).mappings().all()
         return [_row_to_session(r) for r in rows]
 
+    def recently_active_session_ids(self, user_email: str, since: datetime) -> list[tuple[str, str | None, bool]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT id, agent_id, is_co_session FROM chat_sessions WHERE user_email = :user_email "
+                    "AND (last_message_at >= :since OR (last_message_at IS NULL AND started_at >= :since))"
+                ),
+                {"user_email": user_email, "since": since},
+            ).all()
+        return [(r[0], r[1], bool(r[2])) for r in rows]
+
     def list_delegated_children(self, parent_id: str, user_email: str, *, limit: int = 20) -> list[ChatSession]:
         with self._engine.connect() as conn:
             rows = (
