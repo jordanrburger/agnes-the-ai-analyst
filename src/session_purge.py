@@ -200,8 +200,9 @@ def _purge_batch(keys: list[str], keep_files_on_failure: bool, thread_ids_from_c
     report.memory_signals += _attempt(
         report, "memory_signals", lambda: memory_signals_repo().delete_threads(facet_keys)
     )
+    owners = sorted({owner for owner in (_dir_of(key) for key in keys) if owner})
     report.memory_usage += _attempt(
-        report, "memory_item_usage", lambda: memory_item_usage_repo().delete_threads(facet_keys)
+        report, "memory_item_usage", lambda: memory_item_usage_repo().delete_threads(facet_keys, user_ids=owners)
     )
     report.proposal_evidence += _attempt(
         report,

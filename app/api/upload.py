@@ -25,7 +25,7 @@ from src.audit_helpers import client_kind_from_user, log_safe
 from src.repositories import (
     audit_repo,
 )
-from src.session_purge import purge_session_files
+from src.session_purge import PurgeReport, purge_session_files
 
 logger = logging.getLogger(__name__)
 
@@ -264,18 +264,19 @@ def _record_memory_manifest(user: dict, transcript: Path, memory_manifest: str) 
         return 0
 
 
-def _purge_own_analyst_usage(user_id: str, filename: str) -> int:
+def _purge_own_analyst_usage(report: PurgeReport, user_id: str, filename: str) -> None:
     from src.corporate_memory.usage import ANALYST_SOURCE
     from src.repositories import RequiresPostgresBackend, memory_item_usage_repo
 
     session_id = filename.removesuffix(".jsonl")
     try:
-        return memory_item_usage_repo().delete_threads([(ANALYST_SOURCE, session_id)], user_id=user_id)
+        report.memory_usage += memory_item_usage_repo().delete_threads([(ANALYST_SOURCE, session_id)], user_id=user_id)
     except RequiresPostgresBackend:
-        return 0
+        return
     except Exception:
         logger.exception("session retract: could not purge memory usage for %s", filename)
-        return 0
+        if "memory_item_usage" not in report.failed:
+            report.failed.append("memory_item_usage")
 
 
 class SessionRetractResponse(BaseModel):
@@ -304,7 +305,7 @@ def retract_session(
         )
     user_id = user["id"]
     report = purge_session_files([f"{user_id}/{filename}"])
-    report.memory_usage += _purge_own_analyst_usage(user_id, filename)
+    _purge_own_analyst_usage(report, user_id, filename)
     removed = {key: value for key, value in report.as_params().items() if isinstance(value, int)}
     log_safe(
         user_id=user_id,

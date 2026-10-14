@@ -168,6 +168,11 @@ def test_retracting_an_analyst_session_erases_its_memory_usage(world):
     world.add_user("both1")
     _push(world, "both1", "sess-a5", [{"id": finance, "revision": 1}])
     assert _analyst_rows("sess-a5")
+    world.add_user("sales1")
+    _push(world, "sales1", "sess-a5", None)
+    forged = world.client.delete("/api/upload/sessions/sess-a5.jsonl", headers=world.headers("sales1"))
+    assert forged.status_code == 200 and forged.json()["removed"]["memory_usage"] == 0
+    assert _analyst_rows("sess-a5")
     response = world.client.delete("/api/upload/sessions/sess-a5.jsonl", headers=world.headers("both1"))
     assert response.status_code == 200, response.text
     assert response.json()["removed"]["memory_usage"] == 1

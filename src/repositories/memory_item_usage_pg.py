@@ -14,6 +14,7 @@ DELIVERED = "delivered"
 RETRIEVED = "retrieved"
 USAGE_KINDS = (DELIVERED, RETRIEVED)
 _CHUNK = 500
+_THREAD_LOCK_NAMESPACE = 4330
 
 
 class MemoryItemUsagePgRepository:
@@ -39,8 +40,13 @@ class MemoryItemUsagePgRepository:
         if not wanted or not source or not thread_id:
             return 0
         with self._engine.begin() as conn:
-            if bind_to_user and self._written_by_someone_else(conn, source, thread_id, user_id):
-                return 0
+            if bind_to_user:
+                conn.execute(
+                    sa.text("SELECT pg_advisory_xact_lock(:ns, hashtext(:thread))"),
+                    {"ns": _THREAD_LOCK_NAMESPACE, "thread": f"{source}:{thread_id}"},
+                )
+                if self._written_by_someone_else(conn, source, thread_id, user_id):
+                    return 0
             known = {
                 row[0]
                 for row in conn.execute(
@@ -75,7 +81,9 @@ class MemoryItemUsagePgRepository:
         )
         return conn.execute(stmt.limit(1)).first() is not None
 
-    def delete_threads(self, keys: Sequence[tuple[str, str]], *, user_id: str | None = None) -> int:
+    def delete_threads(
+        self, keys: Sequence[tuple[str, str]], *, user_id: str | None = None, user_ids: Sequence[str] | None = None
+    ) -> int:
         wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
         usage = self._usage
         deleted = 0
@@ -85,6 +93,8 @@ class MemoryItemUsagePgRepository:
                 stmt = sa.delete(usage).where(sa.tuple_(usage.c.source, usage.c.thread_id).in_(chunk))
                 if user_id is not None:
                     stmt = stmt.where(usage.c.user_id == user_id)
+                if user_ids is not None:
+                    stmt = stmt.where(usage.c.user_id.in_(list(user_ids)))
                 deleted += conn.execute(stmt).rowcount or 0
         return deleted
 
