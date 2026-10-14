@@ -32,7 +32,7 @@ from src.session_analysis.record import (
     ConversationRecord,
     facets_prompt_version,
 )
-from src.session_analysis.signals import KnowledgeSignalRef, parse_knowledge_signals
+from src.session_analysis.signals import PERSONAL_KIND, KnowledgeSignalRef, parse_knowledge_signals
 
 #: Response budget. The schema has 16 short fields; 800 is comfortable and
 #: caps the cost of a model that decides to be verbose.
@@ -131,7 +131,7 @@ class Facets:
             "extracted_at": self.extracted_at,
             "model": self.model,
             "prompt_version": self.prompt_version,
-            "knowledge_signals": [signal.to_dict() for signal in self.knowledge_signals],
+            "knowledge_signals": [s.to_dict() for s in self.knowledge_signals if s.kind != PERSONAL_KIND],
             # deterministic
             "conversation_language": det.conversation_language,
             "contains_code": det.contains_code,

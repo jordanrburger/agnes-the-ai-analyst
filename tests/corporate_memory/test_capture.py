@@ -319,3 +319,18 @@ def test_a_failing_personal_lookup_or_store_never_costs_the_organisation_signals
     status = capture_mod.capture_memory_signals(_facets(extractor), extractor, model="m", repo_factory=lambda: repo)
     assert status is capture_mod.CaptureStatus.STORED
     assert [row["signal_kind"] for row in repo.calls[0]["rows"]] == ["user_corrected"]
+
+
+def test_a_degraded_capture_never_stores_a_personal_subject_in_the_shared_ledger(memory_on, monkeypatch):
+    facets_reply = dict(
+        FACETS_REPLY,
+        knowledge_signals=[
+            {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2]},
+            {"kind": "user_stated_self", "subject": "user's role", "turn_ids": [0]},
+        ],
+    )
+    monkeypatch.setattr(capture_mod, "personal_owner", lambda record, *, arrived_at: "u1")
+    extractor = Sequenced(facets_reply)
+    repo = FakeRepo()
+    capture_mod.capture_memory_signals(_facets(extractor), extractor, model="m", deadline=0.0, repo_factory=lambda: repo)
+    assert [ref["kind"] for ref in repo.incomplete[0]["knowledge_signals"]] == ["user_corrected"]

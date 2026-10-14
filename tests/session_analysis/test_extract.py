@@ -211,9 +211,15 @@ def test_to_row_keys_are_stable():
 
 def test_knowledge_signals_are_parsed_into_facets_and_the_row():
     payload = dict(_GOOD)
-    payload["knowledge_signals"] = [{"kind": "user_taught", "subject": "order count source", "turn_ids": [0]}]
+    payload["knowledge_signals"] = [
+        {"kind": "user_taught", "subject": "order count source", "turn_ids": [0]},
+        {"kind": "user_stated_self", "subject": "user's role", "turn_ids": [0]},
+    ]
     facets = extract_facets(_record(), FakeExtractor(payload), model="m1", knowledge_signals=True)
-    assert facets.knowledge_signals == (KnowledgeSignalRef("user_taught", "order count source", (0,)),)
+    assert facets.knowledge_signals == (
+        KnowledgeSignalRef("user_taught", "order count source", (0,)),
+        KnowledgeSignalRef("user_stated_self", "user's role", (0,)),
+    )
     assert facets.to_row()["knowledge_signals"] == [
         {"kind": "user_taught", "subject": "order count source", "turn_ids": [0]}
     ]
