@@ -27,6 +27,7 @@ Example: an agent working with `revenue/mrr` finds that its description never sa
 | R3 | Who is a "data admin"? | The Admin group. Tables have no owner, and data packages have only free-text `owner_name`/`owner_team`, so there's nobody finer to route to. | Fact on `main` |
 | R4 | Do owner items include metric approval reasons ("your approval needed", "approval lapsed")? | Open: asked on #4215. The design allows it with no rework (§4). | Padák |
 | R5 | Does the owner see a finding's raw evidence excerpts? | **Open, for Jordan.** The excerpts come from *other people's* conversations and can quote table rows or SharePoint documents the owner may not be able to read. Recommended: until the source-access gate that #4344 and the provenance spec are defining exists, an owner sees an **evidence summary** (how many conversations, distinct people, when, which signal kinds) and not the raw excerpts. Admins see everything as today. Once the gate exists, owners see the excerpts it allows. The alternative is raw excerpts now, as R1 first said. | Jordan |
+| R6 | Are memory curators and admins told about pending memory proposals, and is there a weekly digest? (Vašek, #4314 comment point 3) | **Open, for Jordan.** Proposed: (a) admins get one rolled-up item, "Memory review: N items wait on you", as an admin queue in `ROLLED_UP_QUEUES`; (b) each Memory Curator who isn't an admin gets one item through `announce_count`, "Memory review: N proposals in your domains", counting only proposals they may decide. Both come back as new when N grows, which keeps the queue from going unread without a separate digest. A weekly email digest is a separate decision and is not proposed here: the Inbox has no email channel yet. Built by the unified-memory session after S1, with no change to this design. It waits on U5. | Jordan |
 
 Conservative defaults taken without asking (say if any is wrong):
 
@@ -81,6 +82,8 @@ For each metric with an active, person owner, it counts what waits on that owner
 - Otherwise it `upsert_rolling`s it, re-armed only when `count` exceeds the last count stored for `(user_id, event_key)`.
 
 The last count lives in a new Postgres-only table, `rolling_notification_counts (user_id, event_key, last_count, updated_at)`, one Alembic revision in S2. The admin notifier keeps its own per-queue state.
+
+The same helper is the seam for personal memory: unified memory's M14 item, "Agnes remembered N things about you" (Auto) or "wants to remember" (Ask), is `announce_count(uid, {event_key: "memory_remembered:<uid>", url: "/me/memories", ...}, n)`. That design and its undo/approve belong to the unified-memory plans (#4481, M9 #4314), not to this one.
 
 `metric_owner` joins `NEEDS_YOU_KINDS`. The item is per person, so an admin who owns a metric gets the owner item and not an admin-queue item for the same finding (§1).
 
