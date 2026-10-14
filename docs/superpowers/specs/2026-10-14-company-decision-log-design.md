@@ -384,7 +384,10 @@ and the authority model (§16 J10, J11).
      dependency.
 2. **A decided question writes no memory signal or proposal** (agreed), unlike
    "answer", which does. A decision is authority and an item is evidence; there
-   is never a copy of one in the other. The decision is delivered through §9.
+   is never a copy of one in the other. The decision is delivered through §9,
+   with its own usage attribution (`company_decision_usage`, §9.3, the
+   equivalent of `memory_item_usage`). The "never asked twice" measure (§10)
+   counts on it.
 3. **The improvement agent reads active decisions** (technically agreed; the
    memory track's slice; timing is Jordan's, J11).
    - Decisions are read-only retrieval candidates. A signal that agrees with one
