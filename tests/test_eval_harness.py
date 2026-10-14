@@ -1186,3 +1186,113 @@ def test_import_transcript_rejects_api_only_arms(tmp_path):
                 "--transcript-file", str(transcript), "--output-dir", str(tmp_path),
             ]
         )  # fmt: skip
+
+
+def _a4(tool_results, *, errors=None):
+    return RunRecord(
+        round="R1",
+        arm="A4",
+        prompt_id="H01",
+        run_index=1,
+        persona="principal",
+        source="api",
+        transcript=[],
+        started_at="2026-10-19T09:00:00Z",
+        completed_at="2026-10-19T09:01:00Z",
+        tokens=TokenCounts(),
+        turns=1,
+        errors=errors or [],
+        raw={"tool_results": tool_results},
+    )
+
+
+def test_a3r_context_holds_the_pack_and_every_tool_result_in_order():
+    from scripts.eval.a3r import build_context
+
+    ctx = build_context(
+        "PACK", _a4([{"tool": "graph_search", "content": "A"}, {"tool": "collection_search", "content": "B"}])
+    )
+    assert ctx.index("PACK") < ctx.index(">\nA\n") < ctx.index(">\nB\n")
+
+
+def test_a3r_context_for_a_run_that_called_no_tools_is_the_pack_alone():
+    from scripts.eval.a3r import build_context
+
+    assert build_context("PACK", _a4([])) == "<seed_pack>\nPACK\n</seed_pack>"
+
+
+def test_a3r_refuses_an_unobserved_a4_run():
+    from scripts.eval.a3r import build_context
+
+    with pytest.raises(ValueError, match="tool_results"):
+        build_context("PACK", _a4(None))
+
+
+def test_a3r_arm_replays_its_a4_runs_evidence_and_skips_a_failed_one(monkeypatch, tmp_path):
+    from scripts.eval.a3r import A3rArm
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    calls = _patch_anthropic(monkeypatch, usage=_usage(cache_read_input_tokens=0))
+    pack = tmp_path / "seed_pack.md"
+    pack.write_text("PACK", encoding="utf-8")
+    write_record(tmp_path, _a4([{"tool": "graph_search", "content": "A"}]))
+    arm = A3rArm(runs_dir=tmp_path, seed_pack_file=pack, model="claude-opus-5")
+    prompt = SimpleNamespace(id="H01", text="who owns Acme?")
+
+    record = arm.run(prompt, persona="principal", run_index=1, round_id="R1")
+    assert record.arm == "A3r" and record.errors == []
+    assert calls[0]["system"] == [
+        {"type": "text", "text": '<seed_pack>\nPACK\n</seed_pack>\n\n<evidence tool="graph_search">\nA\n</evidence>'}
+    ]
+    assert calls[0]["messages"] == [{"role": "user", "content": "who owns Acme?"}]
+    assert record.raw["from_record"] == "R1/A4/H01_principal_1"
+
+    write_record(tmp_path, _a4(None, errors=["persona token cannot read tool results"]))
+    failed = arm.run(prompt, persona="principal", run_index=1, round_id="R1")
+    assert len(calls) == 1
+    assert "no evidence to replay" in failed.errors[0]
+
+
+def _scored(arm, pid, run, score):
+    return ScoredRow(
+        round="R1",
+        arm=arm,
+        prompt_id=pid,
+        run_index=run,
+        gate="PASS",
+        gate_detail=None,
+        scores={k: score for k in grade.DIMENSIONS},
+    )
+
+
+def test_verdict_clear_lead_earns_and_clear_tie_does_not():
+    from scripts.eval.verdict import decide
+
+    assert decide([20.0] * 30, bar=10, resamples=2000, seed=1, next_test="double n").verdict == "earns"
+    assert (
+        decide([0.0, 1.0, -1.0] * 10, bar=10, resamples=2000, seed=1, next_test="double n").verdict == "does_not_earn"
+    )
+
+
+def test_verdict_noisy_lead_is_inconclusive_and_names_its_next_test():
+    from scripts.eval.verdict import decide
+
+    result = decide([40.0, -30.0] * 15, bar=10, resamples=2000, seed=1, next_test="double n")
+    assert result.verdict == "inconclusive"
+    assert result.next_test == "double n"
+
+
+def test_verdict_drops_and_counts_a_question_missing_for_one_arm():
+    from scripts.eval.verdict import paired_diffs
+
+    rows = [_scored("A4", "H01", 1, 2), _scored("A3r", "H01", 1, 1), _scored("A4", "H02", 1, 2)]
+    diffs, dropped = paired_diffs(rows, "A4", "A3r")
+    assert diffs == [50.0] and dropped == 1
+
+
+def test_audit_agreement_counts_answers_within_the_bar():
+    from scripts.eval.verdict import audit_agreement
+
+    judge = [_scored("A4", "H01", 1, 2), _scored("A4", "H02", 1, 2)]
+    human = [_scored("A4", "H01", 1, 2), _scored("A4", "H02", 1, 0)]
+    assert audit_agreement(judge, human, within=15) == 0.5
