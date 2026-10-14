@@ -15883,6 +15883,33 @@ def _first_provider_refusal(errors_detail: list[dict]) -> str | None:
 _PROVIDER_REFUSAL_AUDIT_CHARS = 1000
 
 
+def record_session_processor_run(user: dict, processor: str, stats: dict, job_error: Exception | None = None) -> dict:
+    audit_params: dict = {
+        "processor": processor,
+        "scanned": stats.get("scanned", 0),
+        "processed": stats.get("processed", 0),
+        "skipped": stats.get("skipped", 0),
+        "capped": stats.get("capped", 0),
+        "errors": stats.get("errors", 0),
+        "items_extracted": stats.get("items_extracted", 0),
+    }
+    if "store" in stats:
+        audit_params["store"] = stats["store"]
+    if job_error is not None:
+        audit_params["unhandled_error"] = f"{type(job_error).__name__}: {job_error}"
+    refused = _first_provider_refusal(stats.get("errors_detail") or [])
+    if refused is not None:
+        audit_params["provider_refused"] = refused
+    log_safe(
+        user_id=user.get("id"),
+        client_kind=client_kind_from_user(user),
+        action=f"run_session_processor:{processor}",
+        resource=f"job:session-processor:{processor}",
+        params=audit_params,
+    )
+    return audit_params
+
+
 @router.post("/run-session-processor")
 def run_session_processor(
     processor: str = Query(..., description="Processor name (e.g. 'verification', 'usage')"),
@@ -16003,30 +16030,7 @@ def run_session_processor(
         # wedge the processor permanently until process restart.
         proc_lock.release()
 
-    audit_params: dict = {
-        "processor": processor,
-        "scanned": stats.get("scanned", 0),
-        "processed": stats.get("processed", 0),
-        "skipped": stats.get("skipped", 0),
-        "capped": stats.get("capped", 0),
-        "errors": stats.get("errors", 0),
-        "items_extracted": stats.get("items_extracted", 0),
-    }
-    if "store" in stats:
-        audit_params["store"] = stats["store"]
-    if job_error is not None:
-        audit_params["unhandled_error"] = f"{type(job_error).__name__}: {job_error}"
-    refused = _first_provider_refusal(stats.get("errors_detail") or [])
-    if refused is not None:
-        audit_params["provider_refused"] = refused
-
-    audit_repo().log(
-        user_id=user.get("id"),
-        client_kind=client_kind_from_user(user),
-        action=f"run_session_processor:{processor}",
-        resource=f"job:session-processor:{processor}",
-        params=audit_params,
-    )
+    audit_params = record_session_processor_run(user, processor, stats, job_error)
 
     if job_error is not None:
         raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])

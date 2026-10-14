@@ -55,8 +55,6 @@ _REFUSAL_PATTERN = re.compile(r"provider_refused:(model_not_found|auth|quota_exh
 
 
 class FacetsProviderRefused(RuntimeError):
-    """The provider refused the configured model for every conversation, not just one."""
-
     def __init__(self, kind: str, model: str, cause: BaseException):
         self.kind = kind
         self.model = model

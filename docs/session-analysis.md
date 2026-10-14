@@ -238,8 +238,9 @@ unparseable answer for one conversation still advances past it.
 `model_not_found`, `auth` or `quota_exhausted`, so the condition is readable
 from storage that already exists. On the chat side that is the failed job's
 `jobs.error`. On the analyst side the processor raises the same exception for
-the session, and `POST /api/admin/run-session-processor` copies the first such
-error into its `run_session_processor:facets` audit row as `provider_refused`.
+the session, and both `POST /api/admin/run-session-processor` and the page's
+Run now copy the first such error into a `run_session_processor:facets` audit
+row as `provider_refused`.
 The analyst runner still attempts every session in the tick, so the tick stops
 early on the chat side only. `GET /api/admin/session-analysis/status` reads
 both as `last_failure` (`corpus`, `kind`, `model`, `detail`, `at`; `null` when

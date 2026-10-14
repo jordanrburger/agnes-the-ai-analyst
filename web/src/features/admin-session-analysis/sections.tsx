@@ -175,8 +175,8 @@ function failureNote(failure: NonNullable<Status['last_failure']>): ReactNode {
       }}
     >
       The {failure.corpus} run failed: {FAILURE_REASONS[failure.kind]} {failure.model} (
-      {failure.kind.replaceAll('_', ' ')}), last at {when}. No conversations are analysed until it
-      is fixed.
+      {failure.kind.replaceAll('_', ' ')}), last at {when}. No {failure.corpus} conversations are
+      analysed until it is fixed.
     </Note>
   )
 }

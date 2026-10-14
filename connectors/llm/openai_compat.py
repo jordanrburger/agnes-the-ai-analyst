@@ -430,7 +430,7 @@ class OpenAICompatExtractor:
         except (openai.APITimeoutError, openai.APIConnectionError) as e:
             raise LLMTimeoutError(f"OpenAI-compat connection error at {self._safe_url} ({type(e).__name__})") from e
         except openai.NotFoundError as e:
-            raise LLMModelNotFoundError(f"model {self._model!r} not available at {self._safe_url}: {e}") from e
+            raise LLMModelNotFoundError(f"model {self._model!r} not available at {self._safe_url} (HTTP 404)") from e
         except openai.BadRequestError as e:
             # json_schema format not supported by this endpoint
             error_msg = str(e).lower()

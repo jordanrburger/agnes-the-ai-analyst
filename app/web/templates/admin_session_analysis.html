@@ -1082,7 +1082,7 @@
     const when = failure.at ? new Date(failure.at).toLocaleString() : 'recently';
     $('sa-failure-text').textContent =
       `The ${failure.corpus} run failed: ${FAILURE_REASONS[failure.kind] || 'the provider refused model'} ` +
-      `${failure.model} (${failure.kind.replaceAll('_', ' ')}), last at ${when}. No conversations are analysed until it is fixed.`;
+      `${failure.model} (${failure.kind.replaceAll('_', ' ')}), last at ${when}. No ${failure.corpus} conversations are analysed until it is fixed.`;
   }
 
   async function loadStatus() {

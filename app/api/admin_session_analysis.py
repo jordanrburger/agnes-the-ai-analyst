@@ -752,7 +752,11 @@ def run_now(
         if "analyst" not in cfg["corpora"]:
             skipped.append({"corpus": "analyst", "reason": "not in session_analysis.corpora"})
         else:
-            from app.api.admin import _get_processor_run_lock, _session_processor_max_per_run
+            from app.api.admin import (
+                _get_processor_run_lock,
+                _session_processor_max_per_run,
+                record_session_processor_run,
+            )
             from services.session_processors.facets import build_facets_processor
             from services.session_processors.facets_store import run_facets_tick
 
@@ -784,6 +788,7 @@ def run_now(
                         if isinstance(c, int) and c > 0
                     ]
                     stats = run_facets_tick(None, proc, max_sessions_per_run=min(caps) if caps else None)
+                    record_session_processor_run(_user, "facets", stats)
                     started.append("analyst")
                     skipped.append(
                         {"corpus": "analyst", "stats": {k: v for k, v in stats.items() if k != "errors_detail"}}
