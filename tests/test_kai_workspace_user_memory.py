@@ -52,6 +52,7 @@ def test_a_default_agents_own_solo_session_is_in_scope(world):
     [
         (None, OWNER),
         (_session(is_co_session=True), OWNER),
+        (_session(surface="slack_thread"), OWNER),
         (_session(agent_id=None), OWNER),
         (_session(profile="agent-builder"), OWNER),
         (_session(agent_id="gone"), OWNER),

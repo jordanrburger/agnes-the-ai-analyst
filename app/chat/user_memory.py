@@ -104,9 +104,12 @@ def _write(**kwargs: Any) -> dict[str, Any]:
 
 
 def session_agent_in_scope(session: Any, agent: dict[str, Any] | None, owner_user_id: Any) -> bool:
+    from app.chat.agent_profile import memory_audience_is_public
+
     return bool(
         session is not None
         and not getattr(session, "is_co_session", False)
+        and not memory_audience_is_public(session)
         and not getattr(session, "profile", None)
         and agent
         and agent.get("deleted_at") is None
