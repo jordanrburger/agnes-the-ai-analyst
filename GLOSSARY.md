@@ -230,7 +230,7 @@ One slice of a Crawl that covers one drive or folder, run in parallel with its s
 _Avoid_: Split, child run, parallel crawl
 
 **Folder Reindex**:
-An update of one folder of a Collection fed by a Scope, asked for by any reader of the Collection and run apart from the Connection's Crawl: new and changed Documents in the folder and its subfolders are indexed, and Documents whose files are gone are removed. Not a re-ingest, which processes one Document again from the content Agnes already stores.
+An update of one folder of a Collection fed by a Scope, asked for by a reader of the Collection (under the Document model, one who can also open the folder in SharePoint) and run apart from the Connection's Crawl: new and changed Documents in the folder and its subfolders are indexed, and Documents whose files are gone are removed. Under the Document model, reindexed Documents wait for a Permission Check before anyone can read them, and its counts cover only Documents the reader may read. Not a re-ingest, which processes one Document again from the content Agnes already stores.
 _Avoid_: Resync, refresh, re-crawl, folder sync
 
 ### SharePoint Access
@@ -250,6 +250,10 @@ _Avoid_: Permission set, access list, ACL (unqualified)
 **ACL Binding**:
 The link from one Document to the ACL Set that applies to it. A Document with no current ACL Binding is hidden from everyone while the Document model is on.
 _Avoid_: Binding (unqualified, it also means a person's linked Entra identity), permission link
+
+**Permission Check**:
+The background step that links a Document written outside the regular sync, such as by a Folder Reindex, to its ACL Set and marks its ACL Binding current. Until it runs, the Document is hidden under the Document model.
+_Avoid_: Approval, content verification
 
 **Permission Walk**:
 One full listing of a SharePoint library that finds every folder and file with its own permissions, reads their ACL Sets and links every held Document to its ACL Set. An admin starts it.

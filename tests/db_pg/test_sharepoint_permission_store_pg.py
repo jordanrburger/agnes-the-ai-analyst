@@ -13,6 +13,7 @@ from src.sharepoint_access.store_types import (
     LeaseLost,
     Principal,
     Stream,
+    UnverifiedBinding,
     WalkResult,
 )
 from tests.db_pg.test_graph_audience import (  # noqa: F401
@@ -269,3 +270,41 @@ def test_request_delta_only_on_managed_drive(repo, pg_env):  # noqa: F811
     epoch = sync.acquire_stream(CONN, DRIVE, Stream.ACL)
     sync.commit_stream_round(CONN, DRIVE, Stream.ACL, epoch, 2, renew_synced=True)
     assert _rows(pg_env, "SELECT completed_gen, acl_read_at IS NOT NULL FROM sp_drives") == [(2, True)]
+
+
+def test_reindexed_file_stays_hidden_until_a_verifier_newer_than_its_write(repo, request):
+    engine = request.getfixturevalue("pg_env")
+    repo.commit_walk(
+        CONN,
+        DRIVE,
+        repo.acquire_walk_lease(CONN, DRIVE),
+        _result(AclSetRead("root", None, frozenset({ALICE})), bindings=(FileBinding("f_root", "i1", "root"),)),
+    )
+    from src.sharepoint_access.predicate import ReadableSets, bound_file_ids_sql
+
+    text, params = bound_file_ids_sql(ReadableSets(tuple(repo.acl_roots(CONN, DRIVE).values()), None))
+
+    def visible() -> list[str]:
+        with engine.connect() as conn:
+            return list(conn.execute(sa.text(f"SELECT id FROM corpus_files WHERE id IN ({text})"), params).scalars())
+
+    assert visible() == ["f_root"]
+    epoch = sharepoint_drive_sync_repo().acquire_stream(CONN, DRIVE, Stream.ACL)
+    earlier_verifier = repo.binding_version(CONN, DRIVE)
+    generation = _rows(engine, "SELECT requested_gen FROM sp_drives")[0][0]
+
+    repo.drop_binding("f_root")
+    assert visible() == []
+    assert repo.verify_unverified(CONN, DRIVE, epoch, {"i1": "root"}, read_version=earlier_verifier) == 0
+
+    assert repo.insert_reindexed_bindings(CONN, DRIVE, [UnverifiedBinding("f_root", "i1")]) == 1
+    assert _rows(engine, "SELECT binding_state, acl_set_id FROM sp_file_bindings") == [("unverified", None)]
+    assert _rows(engine, "SELECT requested_gen, binding_version FROM sp_drives") == [
+        (generation + 1, earlier_verifier + 1)
+    ]
+    assert repo.verify_unverified(CONN, DRIVE, epoch, {"i1": "root"}, read_version=earlier_verifier) == 0
+    assert visible() == []
+    later_verifier = repo.binding_version(CONN, DRIVE)
+    assert repo.verify_unverified(CONN, DRIVE, epoch, {"i1": "root"}, read_version=later_verifier) == 1
+    assert visible() == ["f_root"]
+    assert repo.insert_reindexed_bindings(CONN, "drive-never-walked", [UnverifiedBinding("f_root", "i1")]) == 0

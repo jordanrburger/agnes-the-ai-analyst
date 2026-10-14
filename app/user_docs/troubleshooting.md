@@ -150,6 +150,12 @@ date as of**, and click **Reindex folder**. The steps are in
 If the date stays old for every folder, tell an admin: the background sync
 itself has stopped.
 
+When your instance uses the Document read model, a reindexed file stays hidden
+until its permission check has run, usually a few minutes after the reindex.
+If the reindex answers that the folder does not exist although you can see a
+file in it, you can open that file but not the folder: ask someone who can
+open the folder in SharePoint to reindex it.
+
 ## The CLI says the server is upgrading
 
 {{ brand }} is restarting, usually for an upgrade, and is back within a minute

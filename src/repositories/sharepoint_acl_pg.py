@@ -95,7 +95,7 @@ _VERIFY = sa.text(
     " FROM unnest(CAST(:items AS text[]), CAST(:roots AS text[])) AS m(item_id, root_item_id)"
     " JOIN sp_acl_sets s ON s.connection_id = :cid AND s.drive_id = :did AND s.root_item_id = m.root_item_id"
     " WHERE b.connection_id = :cid AND b.drive_id = :did AND b.item_id = m.item_id"
-    " AND b.binding_state = 'unverified'"
+    " AND b.binding_state = 'unverified' AND b.binding_version <= :read_version"
 )
 
 
@@ -397,7 +397,15 @@ class SharePointAclPgRepository:
             deleted_sets=deleted,
         )
 
-    def verify_unverified(self, connection_id: str, drive_id: str, epoch: int, resolved: Mapping[str, str]) -> int:
+    def verify_unverified(
+        self,
+        connection_id: str,
+        drive_id: str,
+        epoch: int,
+        resolved: Mapping[str, str],
+        *,
+        read_version: int,
+    ) -> int:
         if not resolved:
             return 0
         d = self._drives
@@ -409,6 +417,7 @@ class SharePointAclPgRepository:
                     "cid": connection_id,
                     "did": drive_id,
                     "version": int(drive["binding_version"]),
+                    "read_version": read_version,
                     "items": list(resolved.keys()),
                     "roots": list(resolved.values()),
                 },
@@ -456,6 +465,54 @@ class SharePointAclPgRepository:
             )
             conn.execute(stmt, values)
         return len(values)
+
+    def drop_binding(self, corpus_file_id: str) -> None:
+        b = self._bindings
+        with self._engine.begin() as conn:
+            conn.execute(sa.delete(b).where(b.c.corpus_file_id == corpus_file_id))
+
+    def insert_reindexed_bindings(self, connection_id: str, drive_id: str, rows: Iterable[UnverifiedBinding]) -> int:
+        batch = list(rows)
+        if not batch:
+            return 0
+        d, b = self._drives, self._bindings
+        with self._engine.begin() as conn:
+            drive = (
+                conn.execute(
+                    sa.update(d)
+                    .where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
+                    .values(binding_version=d.c.binding_version + 1, requested_gen=d.c.requested_gen + 1)
+                    .returning(d.c.site_id, d.c.binding_version)
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if drive is None:
+                return 0
+            stmt = pg_insert(b)
+            columns = ("connection_id", "site_id", "drive_id", "item_id", "parent_item_id", "acl_set_id")
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["corpus_file_id"],
+                set_={col: stmt.excluded[col] for col in (*columns, "binding_state", "binding_version")},
+            )
+            conn.execute(
+                stmt,
+                [
+                    {
+                        "corpus_file_id": x.corpus_file_id,
+                        "connection_id": connection_id,
+                        "site_id": drive["site_id"],
+                        "drive_id": drive_id,
+                        "item_id": x.item_id,
+                        "parent_item_id": x.parent_item_id,
+                        "acl_set_id": None,
+                        "binding_state": "unverified",
+                        "binding_version": drive["binding_version"],
+                    }
+                    for x in batch
+                ],
+            )
+        return len(batch)
 
     def sets_due_refresh(self, connection_id: str, drive_id: str, older_than: datetime | None) -> list[dict[str, Any]]:
         s = self._sets
