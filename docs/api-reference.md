@@ -1614,7 +1614,9 @@ exhaustive one. `q` needs two characters. See
 about*.
 
 `source` accepts `chat|cli|upload|telemetry` on `/list`, `/search` and `/kpis`. A row's `source` may also be `telemetry+upload` (one session that arrived as telemetry and as an uploaded file); `source=telemetry` matches it, `source=upload` does not. `/list` and `/search` rows carry `origin`, `source`, `client`,
-`identity` and `subagent_tokens`. `transcript`, `download` and `search` read
+`identity`, `subagent_tokens` and `os_type` (the client's `os.type` resource
+attribute, `darwin`, `linux` or `windows`; `null` unless the session arrived as
+telemetry and the client sent it). `transcript`, `download` and `search` read
 a telemetry session from the session store when no file exists. The
 `client-session-projection` job builds these rows from the received events.
 An unassigned session is listed and counted by the sessions browser but is
@@ -4542,6 +4544,17 @@ filename. Each comment carries the thread's `removed_attachments: [{id, filename
 comment), and each upload `sent` (it may have reached the tracker),
 `removed` and `deletable` (whether the caller may delete it now).
 
+**Files support attached that are not here.** Each comment also carries the
+thread's `unavailable_attachments` and `pending_attachments`, both
+`[{id, filename}]`, for the inbound files a body may link that the attachment
+route cannot serve. `unavailable_attachments` holds a file the instance
+stopped fetching (every copy of it is stamped `fetch_error`);
+`pending_attachments` holds one not fetched yet. A file is in at most one of
+the three lists, and a removed one is only in `removed_attachments`. The
+`fetch_error` text itself is never returned. The thread draws "Not available"
+and "On its way" with the filename, and an open report refreshes every 10
+seconds, so a pending file shows once it lands.
+
 `POST /api/issues/{issue_id}/comments` takes an optional `attachment_count`
 (default `0`) saying how many uploads are coming on follow-up requests. It is
 what stops the outbound mirror sending the comment before its files exist —
@@ -7150,7 +7163,15 @@ metered server-side.
   the DuckDB backend.
   Params: `q` (required, 1–2,000 characters; longer queries answer `422`
   validation error), `k` (1–50,
-  default 10). Triple-surface: `agnes search` + MCP tool `knowledge_search`.
+  default 10), `client_session_id` (optional, `[A-Za-z0-9_-]{1,150}`, else
+  `422`): the Claude Code session the search runs in. `agnes search` and the
+  laptop MCP tool send it from `CLAUDE_CODE_SESSION_ID`; the `knowledge` hits
+  are then recorded as `retrieved` by that analyst conversation
+  (`memory_item_usage`, `source='analyst'`). Honored only on a request
+  authenticated with an `Authorization: Bearer` token, never a browser
+  cookie, and only while the session's rows belong to the caller (the first
+  user to write a session id owns it). A chat sandbox's own session binding
+  wins over it. Triple-surface: `agnes search` + MCP tool `knowledge_search`.
   The CLI's scope is `auto` by default (`--scope auto|server|local`; the
   older `--local` is a frozen alias for `--scope local`): the server
   answers, because only it holds the knowledge base, catalog, metrics,
@@ -7598,6 +7619,7 @@ the page is `/me/profile`.
 - /api/memory/proposals
 - /api/memory/proposals/{proposal_id}
 - /api/memory/proposals/{proposal_id}/evaluations
+- /api/memory/proposals/{proposal_id}/promotion
 - /api/memory/proposals/{proposal_id}/retargeting
 - /api/memory/received
 - /api/memory/received/{item_id}/dismissal
@@ -7771,6 +7793,37 @@ all curate. A retired
 item answers `409 target_not_active` on a second retire, and an unknown one
 `404 item_not_found`. Every one of these routes is
 Postgres-only: the typed `501` on the DuckDB app-state backend.
+
+Source gaps found in conversations are kept apart from it as
+`target_kind=source_gap`: the improvement agent writes every proposal it draws
+from a `source_gap` signal there, never as a memory proposal, so `GET
+/api/memory/proposals` lists them only with `target_kind=source_gap`
+(admin-only; a curator gets `403 not_a_curator`). A source gap is never checked
+and never auto-applied. A PATCH may reject (dismiss) it; an approval answers
+`409 source_gap_needs_promotion`.
+
+`POST /api/memory/proposals/{proposal_id}/promotion` promotes an open source gap
+into a proposal reviewers decide, for an admin only (a curator gets
+`403 not_a_curator`). Body: `{"to": "memory" | "semantic_model", "statement"?,
+"domain_ids"?, "address"?, "op"?, "new_text"?}`. With `to: "memory"` (the
+default) the gap itself becomes a memory proposal: same id, its evidence and its
+rule statement kept (`statement` and `domain_ids` replace them when given),
+status `drafted` so its memory checks run, and `promoted_from_source_gap: true`
+on the summary. Like a proposal retargeted from the semantic layer, it stays
+admin-only, because its evidence may quote conversations about data a domain's
+curators cannot read; a blank `statement` is `422 empty_statement`. With
+`to: "semantic_model"`, `address` and `op`
+(`append_caveat` or `replace_text`) are required (`422
+address_and_op_required`) and `new_text` is the proposed text: a semantic-layer
+proposal opens as `POST /api/admin/semantic-findings` would open it, with the
+gap's live evidence copied onto it, and the gap closes as `rejected` with
+`policy_decision` `promoted`; the semantic finding's own errors apply
+(`409 feature_disabled`, `404 model_not_found`, `422 model_not_source_owned`,
+`422 volatile_count` with `counts`, …). The gap stays locked for the whole
+promotion, so a concurrent dismissal or evidence withdrawal waits for it. Answers `200` with the proposal that now waits for
+review. Errors: `404 proposal_not_found`, `422 not_a_source_gap`, `409
+proposal_not_open`, `422 empty_statement`. Audited as
+`memory.source_gap_promoted`.
 
 The same queue also holds semantic-layer findings (`target_kind=semantic_model`,
 opened by `POST /api/admin/semantic-findings` above). `GET /api/memory/proposals`
@@ -8115,8 +8168,10 @@ the base tables BigQuery reports it reads; one that reads as passthrough is
 `403 passthrough_path_unsupported` (`tables`), and a statement Agnes cannot
 parse or BigQuery cannot dry-run is `passthrough_path_unsupported` too. A
 non-admin's statement on that path names BigQuery objects by catalog name
-only: a backtick, a multi-part table name or a project number is refused
-`403 passthrough_path_unsupported` (`found`) before anything runs; the same
+only: a backtick-quoted path (a quoted name holding a dot, dash or space, or
+followed by a dot), a multi-part table name or a project number is refused
+`403 passthrough_path_unsupported` (`found`) before anything runs, while a
+plain quoted identifier such as a column `` r.`orders` `` is allowed; the same
 applies to the `where` of `POST /api/v2/scan` and `/api/v2/scan/estimate`.
 BigQuery pipe syntax (`|>`) is refused on that path for everyone, admins and
 `/api/query/hybrid` included (`403 passthrough_path_unsupported`). A
@@ -8557,8 +8612,8 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/upload/artifacts
 - /api/upload/audit-events
 - /api/upload/local-md
-- /api/upload/sessions — `POST` a session transcript (JSONL; a `.gz` name means gzip). A transcript that holds no conversation (empty, or only Claude Code bookkeeping lines such as `last-prompt` or `cost-state`) is not stored: `200` with `"skipped": "no_conversation"`.
-- /api/upload/sessions/{filename}
+- /api/upload/sessions — `POST` a session transcript (JSONL; a `.gz` name means gzip). A transcript that holds no conversation (empty, or only Claude Code bookkeeping lines such as `last-prompt` or `cost-state`) is not stored: `200` with `"skipped": "no_conversation"`. Optional form field `memory_manifest` (at most 262,144 characters, else `422`): a JSON list of `{"id", "revision"}`, the corporate-memory items the workspace's `agnes pull` bundle carried when the session started (`agnes push` sends it). The items the caller can still receive are recorded as `delivered` to the session's conversation (`memory_item_usage`, `source='analyst'`, `thread_id` = the transcript's `sessionId`, the same key its facets use), and the response adds `memory_delivered` (rows newly written). A malformed manifest records nothing and never fails the upload; an upload without it behaves as before.
+- /api/upload/sessions/{filename} — `DELETE` one of the caller's own uploaded transcripts and everything derived from it. It also deletes the caller's own analyst `memory_item_usage` rows for the session id the filename names, even when no transcript was ever uploaded, which is how `/agnes-private` erases the searches a never-uploaded session recorded. `removed.memory_usage` counts them.
 
 ### `/api/user` — User setup tokens
 

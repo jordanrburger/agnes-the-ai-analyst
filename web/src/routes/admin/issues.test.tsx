@@ -70,6 +70,8 @@ const COMMENT = {
   created_at: '2026-09-20T11:00:00Z',
   uploads: [],
   removed_attachments: [],
+  unavailable_attachments: [],
+  pending_attachments: [],
 }
 
 const DETAIL = {

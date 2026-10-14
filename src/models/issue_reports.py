@@ -410,13 +410,12 @@ class IssueCommentAttachment(Base):
     #: way a NULL ``external_key`` is the send queue: a transient failure
     #: needs no flag, because the next tick simply tries again.
     stored_path: Mapped[str | None] = mapped_column(Text, nullable=True)
-    #: Non-retryable only — a file past the tracker's response ceiling, or one
-    #: deleted over there. Set on a blip and this file is stranded for ever.
     fetch_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     next_attempt_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    fetch_faults: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

@@ -8,6 +8,7 @@ export type Evidence = Schemas['MemoryEvidenceOut']
 export type DecisionBody = Schemas['MemoryProposalDecisionIn']
 export type Decision = Schemas['MemoryDecisionOut']
 export type RetargetBody = Schemas['MemoryRetargetIn']
+export type PromoteBody = Schemas['MemorySourceGapPromotionIn']
 export type Item = Schemas['MemoryItemOut']
 export type ItemDetail = Schemas['MemoryItemDetailOut']
 export type Revision = Schemas['MemoryRevisionOut']
@@ -31,7 +32,7 @@ export type ProposalAction = NonNullable<ProposalListParams['action']>
 
 export interface ProposalListParams {
   status?: 'drafted' | 'evaluating' | 'unverified' | 'verified' | 'rejected' | 'applied'
-  target_kind?: 'memory' | 'semantic_model'
+  target_kind?: 'memory' | 'semantic_model' | 'source_gap'
   action?: 'create' | 'update' | 'retire' | 'resolve_conflict'
   limit?: number
 }
