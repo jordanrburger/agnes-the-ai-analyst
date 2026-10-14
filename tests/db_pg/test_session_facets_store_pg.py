@@ -97,8 +97,9 @@ def _analyst_rows():
     return session_facets_repo().list_facets(source="analyst", category=None, succeeded=None, limit=50, offset=0)
 
 
-def test_a_telemetry_session_is_analysed_once_and_its_uploaded_file_is_not(store, tmp_path):
+def test_a_telemetry_session_is_analysed_from_the_store_and_its_uploaded_file_is_not(store, tmp_path):
     from services.session_processors.facets_store import run_facets_tick
+    from services.session_processors.telemetry_merge import hand_off_to_store
     from src.repositories import client_sessions_repo
 
     sid = _store_session(store, batches("claude_rich"))
@@ -114,12 +115,20 @@ def test_a_telemetry_session_is_analysed_once_and_its_uploaded_file_is_not(store
     assert first["store"]["processed"] == 1 and len(extractor.prompts) == 1
     assert "PINEAPPLE" in extractor.prompts[0] or "note.txt" in extractor.prompts[0]
 
-    _write_file(tmp_path, f"{client_session_id}.jsonl", transcript_lines("claude_rich"))
+    name = f"{client_session_id}.jsonl"
+    turns = transcript_lines("claude_rich")
+    _write_file(tmp_path, name, turns)
+    assert hand_off_to_store(f"u-anna/{name}", name, "u-anna", turns) > 0
+    _settle(store)
     second = run_facets_tick(None, processor, max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions")
 
-    assert len(extractor.prompts) == 1
-    assert second["store"]["skipped"] == 1 and second["processed"] == 0
+    assert second["store"]["processed"] == 1
+    assert second["processed"] - second["store"]["processed"] == 0
+    assert len(extractor.prompts) == 2
     assert len(_analyst_rows()) == 1
+
+    third = run_facets_tick(None, processor, max_sessions_per_run=10, session_data_dir=tmp_path / "user_sessions")
+    assert third["processed"] == 0 and len(extractor.prompts) == 2
 
 
 def test_an_active_telemetry_session_waits_until_it_goes_quiet(store, tmp_path):

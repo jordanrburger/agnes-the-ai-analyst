@@ -44,22 +44,23 @@ def run_store_sessions(
     processor: FacetsProcessor,
     *,
     max_sessions_per_run: int | None,
-    time_budget_seconds: float | None,
+    deadline: float | None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     stats = _empty_stats()
     store = client_sessions_repo()
     ledger = session_processor_state_repo()
-    candidates = store.analysis_candidates((now or datetime.now(UTC)) - QUIET_PERIOD)
+    candidates = store.analysis_candidates(
+        (now or datetime.now(UTC)) - QUIET_PERIOD, ledger=LEDGER_NAME, version=processor.version
+    )
     stats["scanned"] = len(candidates)
     users = users_repo()
     attempts = 0
-    started = time.monotonic()
     for index, session in enumerate(candidates):
         if max_sessions_per_run is not None and attempts >= max_sessions_per_run:
             stats["capped"] = len(candidates) - index
             break
-        if time_budget_seconds is not None and time.monotonic() - started > time_budget_seconds:
+        if deadline is not None and time.monotonic() > deadline:
             stats["capped"] = len(candidates) - index
             break
         key = session["legacy_key"]
@@ -74,10 +75,9 @@ def run_store_sessions(
             result = ProcessorResult(items_count=0, free=True)
         else:
             attempts += 1
-            deadline = started + time_budget_seconds if time_budget_seconds is not None else None
             token = TICK_DEADLINE.set(deadline)
             try:
-                result = processor.analyse(record_from_store(session, store.events(session["id"])))
+                result = processor.analyse(record_from_store(session, store.events(session["id"])), force=True)
             except Exception as exc:
                 logger.exception("facets: store session %s failed, leaving it for the next tick", session["id"])
                 stats["errors"] += 1
@@ -120,10 +120,9 @@ def run_facets_tick(
     store_stats = _empty_stats()
     if use_pg():
         store_cap, store_budget = _shares(max_sessions_per_run, time_budget_seconds)
+        deadline = None if store_budget is None else started + store_budget
         try:
-            store_stats = run_store_sessions(
-                processor, max_sessions_per_run=store_cap, time_budget_seconds=store_budget
-            )
+            store_stats = run_store_sessions(processor, max_sessions_per_run=store_cap, deadline=deadline)
         except Exception as exc:
             logger.exception("facets: the session-store pass failed; analysing uploaded files only this tick")
             store_stats["errors"] += 1

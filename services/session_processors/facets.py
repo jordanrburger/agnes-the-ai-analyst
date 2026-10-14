@@ -356,14 +356,14 @@ class FacetsProcessor:
         if session_key.rsplit("/", 1)[-1] == f"{_CHAT_SESSION_PREFIX}{thread_id}.jsonl":
             return ProcessorResult(items_count=0, free=True)
 
-        if store_owns_file(session_path.name, turns):
+        if store_owns_file(session_key, session_path.name, turns):
             return ProcessorResult(items_count=0, free=True)
 
         raw_user_id = kwargs.get("user_id")
         record = record_from_turns(turns, thread_id=thread_id, user_id=str(raw_user_id) if raw_user_id else None)
         return self.analyse(record)
 
-    def analyse(self, record: ConversationRecord) -> ProcessorResult:
+    def analyse(self, record: ConversationRecord, *, force: bool = False) -> ProcessorResult:
         thread_id = record.thread_id
         if not record.has_conversation:
             logger.debug("facets: %s holds no conversation, skipping", thread_id)
@@ -377,7 +377,7 @@ class FacetsProcessor:
         # session, so `get_cache_keys` here would re-read every stored
         # analyst key per candidate.
         cached = repo.get_cache_key("analyst", thread_id)
-        if already_extracted(cached, record.conversation_end, self.version):
+        if not force and already_extracted(cached, record.conversation_end, self.version):
             refs = _pending_refs(thread_id, record.conversation_end) if self._knowledge_signals else None
             if refs is not None:
                 _settle_capture(

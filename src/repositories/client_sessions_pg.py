@@ -494,17 +494,20 @@ class ClientSessionsPgRepository:
             )
         return dict(row) if row else None
 
-    def analysis_candidates(self, settled_before: datetime) -> list[dict]:
+    def analysis_candidates(self, settled_before: datetime, *, ledger: str, version: int) -> list[dict]:
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        "select id, client, client_session_id, legacy_key, owner_user_id, revision "
-                        "from client_sessions where has_telemetry and legacy_key is not null "
-                        "and owner_user_id is not null and last_received_at < :settled "
-                        "order by last_received_at desc, id"
+                        "select s.id, s.client, s.client_session_id, s.legacy_key, s.owner_user_id, s.revision "
+                        "from client_sessions s left join session_processor_state p "
+                        "on p.processor_name = :ledger and p.session_file = s.legacy_key "
+                        "where s.has_telemetry and s.legacy_key is not null and s.owner_user_id is not null "
+                        "and s.last_received_at < :settled and p.file_hash is distinct from "
+                        "(:processed_prefix || s.revision || ':' || s.owner_user_id) "
+                        "order by s.last_received_at, s.id"
                     ),
-                    {"settled": settled_before},
+                    {"settled": settled_before, "ledger": ledger, "processed_prefix": f"v{version}:r"},
                 )
                 .mappings()
                 .all()

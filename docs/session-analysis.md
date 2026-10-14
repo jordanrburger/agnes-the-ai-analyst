@@ -78,26 +78,37 @@ before anything else happens:
 
   - **Candidates.** A store session with telemetry, a usage projection
     (`legacy_key`) and an owner, quiet for 30 minutes (`last_received_at`),
-    so an active session is not billed every tick. Unowned sessions wait
-    until an admin assigns their client identity.
+    so an active session is not billed every tick, whose current revision
+    the ledger has not recorded. The query returns only those, oldest
+    first, so a steady stream of new sessions cannot keep an older one
+    waiting forever. Unowned sessions wait until an admin assigns their
+    client identity.
   - **Ledger.** `session_processor_state` under the processor name
     `facets-store`, keyed by `legacy_key`, with the fingerprint
     `r<revision>:<owner>` and the facets `version` inside it. Any write to
     the session bumps `revision` and re-offers it, and a prompt-version bump
-    re-offers every store session once. Purge, file retraction and key
+    re-offers every store session once. A re-offered revision is always
+    extracted again, even when `conversation_end` did not move: a late
+    event or a merged file can add an earlier turn without changing the
+    end, and the conversation cache alone would keep the old facets. Purge, file retraction and key
     adoption clear the row through the store's own `legacy_key` cleanup.
   - **One source per conversation.** When the store holds a session, the
     store wins: the file driver returns a free skip for an uploaded file
     whose own session (`telemetry_merge.own_session`) is in the store with
-    telemetry. After a merge the store holds the union of both producers,
+    telemetry and has that very file merged in (`has_file`, and the
+    session's `legacy_key` is the file's key). A file the merge refused, for
+    example because another person's verified telemetry holds the session
+    id, is analysed by the file driver as before. After a merge the store holds the union of both producers,
     with the file's full text. A file that lands after telemetry replaces the
     telemetry rows' timestamps, so `conversation_end` can move by a few
     seconds and the conversation is re-extracted once, on the merged
     transcript. A file analysed before its telemetry arrived is likewise
     re-extracted once by the store pass. Either way there is one row.
   - **Budget.** Both producers run in the same `facets` tick. The store pass
-    runs first with half the attempt cap (rounded up) and half the time
-    budget; the file pass gets the rest of the cap and of the time. A
+    runs first with half the attempt cap (rounded up) and a deadline at half
+    the time budget, measured from the start of the tick so its candidate
+    query counts too; the file pass gets the rest of the cap and of the
+    time. A
     backlog in either producer cannot take the other's share: with the
     default cap of 50 and 150 s, files keep at least 25 attempts and 75 s,
     and the store at most 25 and 75 s. Free returns (cache hits, empty
