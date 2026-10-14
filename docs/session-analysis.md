@@ -674,11 +674,13 @@ to `true`, but every read and job reports a clean "requires
 `agnes[embeddings]`" reason rather than an error — see
 [Availability](#availability) below.
 
-Clustering is off by default, and is a **separate** gate nested under facet
-extraction: turning it on requires `session_analysis.enabled: true` as well
-as `session_analysis.clustering.enabled: true`, because an instance running
-facets on the default image needs to be able to leave clustering off
-without that reading as a misconfiguration.
+Clustering is **on by default** whenever facet extraction is on: it is a
+separate gate nested under `session_analysis.enabled`, and
+`session_analysis.clustering.enabled` defaults to `true`. The task hierarchy
+needs it (themes are built over its leaf topics) and corporate memory's
+Impact view uses the active run as its baseline. Set it to `false` to keep
+facets without topics. On an image without the extra the default costs
+nothing: every job skips, and the page and `GET /status` say why.
 
 ### Three cache tiers
 
@@ -720,14 +722,14 @@ nested under `session_analysis:`:
 
 | Key | Default | Bounds / notes |
 |---|---|---|
-| `enabled` | `false` | Same truthy-string coercion as `session_analysis.enabled` above. A separate gate — see [above](#clustering-leaf-topics). |
-| `target_topic_size` | `200` | Clamped to `[20, 5000]`. Sizes `k`: see [How k is chosen](#how-k-is-chosen) below. |
+| `enabled` | `true` | Same truthy-string coercion as `session_analysis.enabled` above. A separate gate, on by default — see [above](#clustering-leaf-topics). |
+| `target_topic_size` | `20` | Clamped to `[20, 5000]`. The smallest conversations-per-topic a fit aims for; above it the size grows as the square root of the corpus. See [How k is chosen](#how-k-is-chosen) below. |
 | `min_topic_size` | `5` | Clamped to `[2, 100]`. A cluster smaller than this collapses into the reserved miscellaneous topic (`topic_id = 0`). |
 | `min_conversations` | `100` | Clamped to `[10, 100000]`. Below this the fit refuses and reports "not enough analysed conversations to cluster," rather than emitting a k=2 result that looks like an answer. |
 | `max_topics` | `500` | Clamped to `[2, 2000]`. Upper bound on `k` regardless of corpus size. |
 | `refit_interval_days` | `7` | Clamped to `[1, 365]`. An active run older than this is due for a refit even with no drift. |
 | `refit_drift_threshold` | `0.20` | Clamped to `[0.01, 1.0]`. Fraction of the active run's assignments placed by nearest-centroid (`assigned_by='nearest_centroid'`) rather than by the fit itself; crossing it enqueues a refit. |
-| `random_seed` | `42` | Clamped to `[0, 2147483647]`. Passed to `MiniBatchKMeans`; the same embeddings, seed and `k` reproduce the same topics. |
+| `random_seed` | `42` | Clamped to `[0, 2147483647]`. Passed to `KMeans`; the same embeddings, seed and `k` reproduce the same topics. |
 | `max_embed_per_run` | `2000` | Clamped to `[1, 50000]`. Per-tick cap on how many pending facet rows the assign job embeds. |
 
 `get_session_analysis_clustering_config()` (`app/instance_config.py`) is the
@@ -761,9 +763,33 @@ is already running instead of racing it. `POST
 
 ### How k is chosen
 
-`k = clamp(round(n / target_topic_size), 2, max_topics)`. At 25k
-conversations and the default `target_topic_size = 200`, that is k = 125,
-next to the reference pipeline's ~121 from a similarly-sized corpus.
+`topic_size = max(target_topic_size, round(sqrt(n)))`, then
+`k = clamp(round(n / topic_size), 2, max_topics)`. With the default
+`target_topic_size = 20` that gives k = 5 at the 100-conversation minimum,
+k = 26 at ~670 conversations and k = 158 at 25k, near the reference
+pipeline's ~121 from a similarly-sized corpus.
+
+The defaults come from a sweep over two real instances of ~670 analysed
+conversations each (dev and one customer instance, 2026-10-13). At a
+target size of 20 they gave 32–33 leaves with no slivers and 0.3–0.4% in the
+miscellaneous bucket, and the leaves were still specific tasks. At 50 they
+merged into broad areas, and the earlier default of 200 gave 3 topics. A
+fixed size of 20 would give 1,250 topics at 25k, more than anyone reviews,
+so above 400 conversations the size grows with the square root of the
+corpus instead. `min_topic_size = 5` left at most one sliver per instance at
+these sizes; at a size of 10 there were 9–18 slivers and 4–8% in
+miscellaneous. `min_conversations = 100` stays: a 50-conversation subsample
+fit 3 topics and was unstable across seeds (ARI 0.36–0.47), while at 100 the
+stability already matched the full corpus.
+
+The fit is full `KMeans` with `n_init = 10`, not `MiniBatchKMeans`. On the
+same corpora, the share of leaves keeping at least half their members across
+a refit was 0.51–0.75 for full KMeans against 0.27–0.57 for
+`MiniBatchKMeans(n_init=3)`. Full KMeans costs more on a large corpus. On
+two CPUs it took 0.1 s at 670 conversations, 2 s at 5k, 22 s at 25k and
+about 3 minutes at 100k, against seconds for mini-batch. A fit runs on the
+LIGHT lane under a heartbeat-protected lease, and only after a refit
+trigger, so this is paid once a week or on drift rather than every hour.
 
 **There is no silhouette sweep.** A sweep multiplies runtime by the
 candidate count for a score that is notoriously flat on cosine-normalized
@@ -817,6 +843,13 @@ operator down the wrong fix:
    is refused up front (`"skipped"`, same Postgres-backend reason) and
    `refit_available` reports it too, which is what keeps the page's button
    off rather than offering a control guaranteed to do nothing.
+
+`GET /api/admin/session-analysis/status` carries the same answer as
+`clustering: {available, reason}`, so an operator checking whether the
+feature is on sees why topics are missing without opening the Topics
+section. An instance with clustering switched on but nothing embedded and no
+run (the usual sign of a missing extra) reads `available: false` with the
+reason, never a silent `true`.
 
 States 3 and 4 look identical from `embedding_capability()` alone (it
 returns `False` for both, and it documents that a degraded model IS the

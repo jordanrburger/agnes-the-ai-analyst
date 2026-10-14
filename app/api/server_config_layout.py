@@ -922,7 +922,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "Groups analysed conversations into topics. Off by default. "
+        "help": "Groups analysed conversations into topics. On by default. "
         "It needs the embeddings add-on installed, or the page just "
         "says so.",
     },

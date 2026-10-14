@@ -4282,18 +4282,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Leaf-topic clustering over the facets above — the Topics section of "
                 "/admin/session-analysis. Makes NO LLM calls of its own (the embedding "
                 "model is self-hosted and KMeans is local), but it REQUIRES the "
-                "`agnes[embeddings]` extra — the `-rich` image — for bge-small and "
-                "scikit-learn, and it does nothing until `enabled` above is on too. "
+                "`agnes[embeddings]` extra for bge-small and scikit-learn, and it does "
+                "nothing until `enabled` above is on too. "
                 "The scheduler registers its row within about a minute of turning this on."
             ),
             "fields": {
                 "enabled": {
                     "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "clustering", "enabled"), False),
+                    "default": _flag_default_path(("session_analysis", "clustering", "enabled"), True),
                     "hint": (
-                        "Turn leaf-topic clustering on. Off by default: without the "
+                        "Leaf-topic clustering. On by default: without the "
                         "`agnes[embeddings]` extra the page reports exactly that and no "
-                        "job does any work."
+                        "job does any work. Turn it off to keep facets without topics."
                     ),
                 },
             },
