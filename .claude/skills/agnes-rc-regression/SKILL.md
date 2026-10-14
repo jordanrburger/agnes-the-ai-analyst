@@ -137,7 +137,7 @@ copy the token anywhere.
   `/admin/server-config` into `$RUN/baseline/server-config.baseline-instance.json`
   and list every difference to the RC's in `$RUN/baseline/baseline-instance.md`;
   a difference that explains a result is named in that finding.
-- Nothing else is tested on it. It exists to answer "did `<prev>` do the same?"
+- Nothing else is tested on it, except W2C's read-only timing samples. It exists to answer "did `<prev>` do the same?"
   for the deterministic suite and for exploratory findings, nothing more.
 - Both instances converge on `tests/remote/profiles/regression.yaml` (feature
   switches, non-secret chat and model settings, required groups). With
@@ -235,11 +235,14 @@ operator's installed CLI (it may be another release):
 S=$PWD/.claude/skills/agnes-rc-regression/scripts
 (set -a; . $RUN/rc.env; set +a; python -I $S/fetch_live.py --out $RUN/coverage/live --state $RUN/state.json)
 (cd $RUN/src && PYTHONPATH=$RUN/src python $S/cli_commands.py --out $RUN/coverage/live/cli_commands.json)
+(cd $RUN/src && PYTHONPATH=$RUN/src python $S/app_routes.py --out $RUN/coverage/live/app_routes.json)
 python -I $S/build_inventory.py --run-dir $RUN
 ```
 
-`build_inventory.py` assigns each page, API route, MCP tool, CLI command and
-flag to a charter; adjust the split when one charter gets far more than the
+`app_routes.py` adds what `/openapi.json` hides: WebSocket routes and routes
+declared with `include_in_schema=False`. `build_inventory.py` assigns each
+page, API route (shown or hidden), WebSocket, MCP tool, CLI command and flag
+to a charter; adjust the split when one charter gets far more than the
 others. The bootstrap `routes` list per persona (`routes.<persona>.json`) is
 C1's input for what the client is told about.
 

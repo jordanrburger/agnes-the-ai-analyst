@@ -36,7 +36,8 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
   finding with the same steps and persona, <baseline-instance>. Record the
   result as `baseline_result` (`reproduces`, `does-not-reproduce`,
   `cannot-run: <reason>`) with its evidence under
-  $RUN/<charter>/evidence/baseline/. No exploration on the baseline, no
+  $RUN/<charter>/evidence/baseline/. No exploration on the baseline (W2C's
+  read-only timing samples are the one exception), no
   production instances, no vendor credentials, no other hosts. Egress tests ask the agent or sandbox to
   reach `evil.example.com` only.
 - Every name you create starts with `rcqa-<run_id>-<charter>-`. New users use
