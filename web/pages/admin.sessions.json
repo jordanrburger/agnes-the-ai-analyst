@@ -1,10 +1,40 @@
 {
   "path": "/admin/sessions",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Sessions",
+    "chrome": "admin",
+    "admin": true
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/admin/sessions",
+    "flipped": "2026-10-14",
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_sessions.html",
+        "app/web/static/css/ds_dropdown.css"
+      ],
+      "react": [
+        "web/src/routes/admin/sessions/index.tsx",
+        "web/src/features/admin-sessions/"
+      ]
+    },
+    "shared": []
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [
+      ".page-header__subtitle",
+      ".apg-timerange",
+      ".obs-kpi-label",
+      ".kpi-tile__label",
+      "#obs-kpis",
+      "#obs-table",
+      ".index-page__body"
+    ],
+    "reason": "The twin draws its KPI cards, window dropdown and session table by hand with inline styles; React renders KpiTiles with sparklines, a segmented TimeRange and the IndexPage table with the shared Filter and Display menus. Saved views and quick views are a separate chip row on the twin and ViewTabs in React."
   }
 }
