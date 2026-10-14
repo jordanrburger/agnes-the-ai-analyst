@@ -422,12 +422,25 @@ prerequisite):
   carry-over would hand the improvement agent every conversation again as
   unconsumed. Every lesson rejected earlier would return as a new proposal
   (ruling D5 in #3877), and every signal would be paid for twice.
-- **The rule:** when a capture at the new version is written for a
-  conversation state whose previous-version capture was consumed, each new
-  signal matching a consumed old signal is written consumed. The match is on
-  kind and normalized subject. The new signal inherits the old one's
-  `consumed_by_proposal_id`.
-- Signals the new prompt finds that the old one did not stay unconsumed.
+- **Where it has to happen.** `memory_signals_pg.replace_for_conversation`
+  deletes the older versions' signals for the same conversation state and
+  writes the new ones in one transaction, and `mark_consumed` records
+  consumption per conversation, on the capture. The carry-over therefore runs
+  inside that same transaction, before the delete. Nothing is preserved
+  afterwards to match against.
+- **The rule, in that transaction:**
+  1. Read the superseded signals with their consumption state, and the
+     superseded capture's `consumed_end`.
+  2. Write each new signal that matches a consumed old signal as consumed,
+     with the old one's `consumed_by_proposal_id`. The match is on kind and
+     normalized subject.
+  3. When every new signal matched and the old capture had been consumed up
+     to this `conversation_end`, write the new capture already consumed
+     instead of resetting it.
+- **Signals the new prompt finds that the old one did not stay unconsumed.**
+  The conversation is offered again with only those signals. SA2-6 adds that
+  per-signal filter to the improvement agent's read where it reads every
+  signal of a conversation today.
 - Open Knowledge Questions re-derive from the new version's
   `knowledge_missing` signals. An answered or dismissed question keeps its
   state when its subject matches.
@@ -498,9 +511,12 @@ and CLI `knowledge_search`, and neither records usage.
   (3.6). Procedural evidence goes to `skill`: repeated behavioural failures
   (misunderstanding, incomplete response, quality issue, capability gap)
   around tool or step sequences, and `knowledge_missing` signals about how to
-  do something. Organizational facts and definitions (`user_taught`,
-  `user_corrected`, `source_gap`, `knowledge_missing` about what is true) go
-  to `memory` through the existing improvement agent.
+  do something. Everything else goes to the existing improvement agent
+  unchanged. It keeps its own routing: facts and definitions (`user_taught`,
+  `user_corrected`, `knowledge_missing` about what is true) become memory
+  proposals, and a `source_gap` in a semantic definition becomes a
+  `semantic_model` proposal, with a memory item only as its stopgap or
+  fallback.
 - **Sentiment is not read.** It describes how a person reacted, not what the
   organization knows.
 
@@ -530,11 +546,12 @@ anything by itself.
 
 Rebuild spec §11 (phase 2), brought forward by D7.
 
-- **Trigger.** A low-success finding. The drafter first decides, from the
-  finding's evidence (3.4), whether the failures are procedural: how to do
-  something, not what is true. It records the decision and its reason on the
-  finding, and drafts only when the answer is procedural. Otherwise the
-  finding stays with memory.
+- **Trigger.** A low-success finding on a Topic. A Category-level finding
+  has no single Topic to draft from, so it stays on the Improvement page as
+  context. The drafter first decides, from the finding's evidence (3.4),
+  whether the failures are procedural: how to do something, not what is true.
+  It records the decision and its reason on the finding, and drafts only when
+  the answer is procedural. Otherwise the finding stays with memory.
 
   A `knowledge_missing` signal whose subject is procedural (how to do
   something, not what is true) feeds the same drafter when its Topic has an
