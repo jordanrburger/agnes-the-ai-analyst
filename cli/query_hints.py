@@ -25,6 +25,7 @@ __all__ = [
     "collection_file_not_found_hint",
     "collection_name_conflict_hint",
     "column_not_found_hint",
+    "decision_not_found_hint",
     "graph_not_found_hint",
     "library_not_found_hint",
     "memory_check_not_found_hint",
@@ -208,6 +209,10 @@ def sharepoint_connection_not_found_hint(connection_id: str) -> str:
         f"No SharePoint connection '{connection_id}'. Check the id with "
         "`agnes admin connection list --source-type sharepoint`."
     )
+
+
+def decision_not_found_hint() -> str:
+    return "No such decision, or you cannot see it. List the decisions you can see: agnes decision list"
 
 
 def graph_not_found_hint(subject_id: str, *, surface: str = "cli") -> str:
