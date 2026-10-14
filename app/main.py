@@ -2564,7 +2564,7 @@ async def lifespan(app):
             if refresh_barred:
                 close_system_db()
                 close_analytics_db()
-                close_operational_db()
+        close_operational_db()
         # DuckLake reader/writer singletons (wave-2G Task 5) — mirrors the
         # subprocess-handoff path (src.db.close_singleton_connections(), used
         # before a DB-migrator subprocess spawns) which already closes these;
