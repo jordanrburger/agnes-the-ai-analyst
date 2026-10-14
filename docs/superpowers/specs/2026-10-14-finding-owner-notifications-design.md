@@ -22,7 +22,7 @@ Example: an agent working with `revenue/mrr` finds that its description never sa
 
 | # | Question | Ruling | By |
 |---|---|---|---|
-| R1 | Who decides a semantic finding about a metric that has an owner? | The metric owner, who also sees that finding's evidence. Admins still can. | Jordan, 2026-10-14 |
+| R1 | Who decides a semantic finding about a metric that has an owner? | The metric owner. Admins still can. Which of its evidence the owner sees is R5. | Jordan, 2026-10-14 |
 | R2 | Are source gaps "data requests"? | No. A source gap is "what's written about the data is wrong or silent". A **Data Request** is "the data isn't in Agnes". Its first producer is the "I can't answer" tool's missing-data branch, stored as an Improvement Proposal with `target_kind='data_request'` and behaving like a Certification Request (votes, requester told). | Jordan (recommendation accepted), agreed with the producer's session |
 | R3 | Who is a "data admin"? | The Admin group. Tables have no owner, and data packages have only free-text `owner_name`/`owner_team`, so there's nobody finer to route to. | Fact on `main` |
 | R4 | Do owner items include metric approval reasons ("your approval needed", "approval lapsed")? | Open: asked on #4215. The design allows it with no rework (§4). | Padák |
