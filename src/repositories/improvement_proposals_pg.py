@@ -29,6 +29,7 @@ STATUS_VERIFIED = "verified"
 STATUS_REJECTED = "rejected"
 STATUS_APPLIED = "applied"
 OPEN_STATUSES = (STATUS_DRAFTED, STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED)
+REOPENS_PROPOSAL_KEY = "reopens_proposal_id"
 EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
 CHECKED_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY})
 _CHUNK = 500
@@ -373,6 +374,59 @@ class ImprovementProposalsPgRepository:
         )
         with self._engine.connect() as conn:
             return conn.execute(stmt).scalar()
+
+    def rejected_lessons(self, *, limit: int) -> list[dict]:
+        proposals = self._proposals
+        reopened = sa.select(proposals.c.payload[REOPENS_PROPOSAL_KEY].astext).where(
+            proposals.c.target_kind == TARGET_KIND_MEMORY,
+            proposals.c.payload[REOPENS_PROPOSAL_KEY].astext.is_not(None),
+        )
+        stmt = (
+            sa.select(proposals)
+            .where(
+                proposals.c.target_kind == TARGET_KIND_MEMORY,
+                proposals.c.status == STATUS_REJECTED,
+                proposals.c.id.notin_(reopened),
+            )
+            .order_by(proposals.c.decided_at.desc().nulls_last(), proposals.c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
+    @staticmethod
+    def _new_teachers(proposal: dict, evidence: dict[str, Any]) -> int:
+        decided_at = proposal["decided_at"]
+        rows = proposal["evidence"]
+        earlier = {
+            r["user_id"] for r in rows if r["user_id"] and (r["conversation_end"] or r["created_at"]) <= decided_at
+        }
+        later = {
+            r["user_id"]
+            for r in rows
+            if r["user_id"]
+            and r["conversation_end"] is not None
+            and r["conversation_end"] > decided_at
+            and r["confirmed_by_user"] is not False
+            and r["withdrawn_at"] is None
+            and r["evidence_kind"] not in NOT_SUPPORT_KINDS
+        }
+        user, ended = evidence.get("user_id"), evidence.get("conversation_end")
+        if user and ended is not None and ended > decided_at and evidence.get("confirmed_by_user") is not False:
+            later.add(user)
+        return len(later - earlier)
+
+    def record_reteaching(self, proposal_id: str, evidence: dict[str, Any], *, reopen_at: int) -> int | None:
+        with self._engine.begin() as conn:
+            proposal = self.lock(proposal_id, conn=conn)
+            if proposal is None or proposal["status"] != STATUS_REJECTED or proposal["decided_at"] is None:
+                return None
+            proposal["evidence"] = self._evidence_rows(conn, proposal_id)
+            new_teachers = self._new_teachers(proposal, evidence)
+            if new_teachers < reopen_at:
+                self._insert_evidence(conn, proposal_id, [evidence])
+                self._refresh_support(conn, proposal_id)
+            return new_teachers
 
     def _evidence_rows(self, conn: Connection, proposal_id: str) -> list[dict]:
         rows = conn.execute(
