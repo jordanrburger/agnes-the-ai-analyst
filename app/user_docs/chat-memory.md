@@ -1,6 +1,6 @@
 ---
 title: What the chat remembers about you
-summary: How {{ brand }} can remember a standing preference or what you work on, how you approve or undo a note, and how to start a conversation without memory.
+summary: How {{ brand }} can remember a standing preference, what you work on or the people you work with, how you approve or undo a note, and how to start a conversation without memory.
 section: Help and privacy
 order: 15
 requires: chat_user_memory
