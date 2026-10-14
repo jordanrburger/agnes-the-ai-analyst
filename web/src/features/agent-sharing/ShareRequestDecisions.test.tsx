@@ -1204,7 +1204,7 @@ describe('Review panel', () => {
     mount()
     const panel = await openFinance()
     expect(
-      await within(panel).findByText(/Declined for People Ops on .*“Too broad” and 1 more/),
+      await within(panel).findByText(/Declined for People Ops · .*“Too broad” and 1 more/),
     ).toBeInTheDocument()
   })
 

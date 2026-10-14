@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { formatTimestamp } from '../../patterns'
 import { applyFacets } from '../../patterns/facets'
 import type { ArtifactRowData } from './types'
 import { dateText } from './columns'
@@ -218,12 +219,11 @@ describe('links', () => {
 })
 
 describe('dateText', () => {
-  it('uses one relative style everywhere, with the full date on hover', () => {
+  it('uses the shared timestamp format, with the exact time on hover', () => {
     const now = new Date('2026-10-05T12:00:00Z')
-    expect(dateText('2026-10-05T10:00:00Z', now).label).toBe('2 h ago')
-    expect(dateText('2026-10-02T12:00:00Z', now).label).toBe('3 d ago')
-    expect(dateText('2026-09-05T12:00:00Z', now).label).toBe('1 mo ago')
-    expect(dateText('2025-09-05T12:00:00Z', now).label).toBe('1 y ago')
+    expect(dateText('2026-10-05T10:00:00Z', now).label).toBe(
+      formatTimestamp('2026-10-05T10:00:00Z', { now }),
+    )
     expect(dateText('2026-09-05T12:00:00Z', now).title).toMatch(/2026/)
     expect(dateText(null, now).label).toBe('—')
   })

@@ -1,7 +1,9 @@
+import type { ReactNode } from 'react'
 import { Button } from '@keboola/design'
 import {
   FactList,
   Note,
+  Timestamp,
   TranscriptView,
   type DetailHeader,
   type DetailSection,
@@ -14,12 +16,6 @@ function fmtSeconds(s: number | null | undefined): string | null {
   if (s < 60) return `${Math.round(s)}s`
   if (s < 3600) return `${Math.round(s / 60)}m`
   return `${(s / 3600).toFixed(1)}h`
-}
-
-function fmtWhen(iso: string | null | undefined): string | null {
-  if (!iso) return null
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
 }
 
 function fmtCount(n: number | null | undefined): string | null {
@@ -58,9 +54,9 @@ export function transcriptNotes(d: SessionTranscript) {
 function summaryFacts(d: SessionTranscript): Fact[] {
   const s = d.summary
   const m = d.session_meta
-  const facts: [string, string | null | undefined][] = [
-    ['Started', fmtWhen(s.started_at)],
-    ['Ended', fmtWhen(s.ended_at)],
+  const facts: [string, ReactNode][] = [
+    ['Started', s.started_at && <Timestamp value={s.started_at} />],
+    ['Ended', s.ended_at && <Timestamp value={s.ended_at} />],
     ['Wall time', fmtSeconds(s.wall_seconds)],
     ['Active time', fmtSeconds(s.active_seconds)],
     ['Prompts', fmtCount(s.user_messages)],
@@ -74,9 +70,7 @@ function summaryFacts(d: SessionTranscript): Fact[] {
     ['CLI version', m.cli_version],
     ['Session ID', m.session_id ?? s.session_id],
   ]
-  return facts
-    .filter((f): f is [string, string] => Boolean(f[1]))
-    .map(([label, value]) => ({ label, value }))
+  return facts.filter((f) => Boolean(f[1])).map(([label, value]) => ({ label, value }))
 }
 
 export function transcriptSections(d: SessionTranscript): DetailSection[] {
