@@ -561,7 +561,7 @@ def assert_pg_at_head() -> None:
         logger.warning(
             "%s=1 — skipping the Postgres Alembic revision check. "
             "The DB may be behind the app's expected schema; writes to "
-            "newer columns/tables may 500. Apply `alembic upgrade heads` "
+            "newer columns/tables may 500. Apply `python -m app.db_migrate` "
             "(or the compose `migrate` one-shot) and unset this flag.",
             _SKIP_REVISION_CHECK_ENV,
         )
@@ -627,7 +627,7 @@ def assert_pg_at_head() -> None:
         f"revision {current_label} but this image expects head {head}. "
         "Writes touching columns/tables added after the DB's revision will "
         "fail (issue #636). Apply the pending migrations before serving:\n"
-        "  - one-shot:  alembic upgrade heads\n"
+        "  - one-shot:  python -m app.db_migrate\n"
         "  - compose:   docker compose -f docker-compose.postgres.yml run --rm migrate\n"
         "Set AGNES_SKIP_PG_REVISION_CHECK=1 to boot anyway (emergency only)."
     )
@@ -859,7 +859,7 @@ def ensure_pg_at_head() -> None:
                         f"({exc}); refusing to serve on a half-migrated "
                         "schema (issue #636). Apply the migrations "
                         "manually:\n"
-                        "  - one-shot:  alembic upgrade heads\n"
+                        "  - one-shot:  python -m app.db_migrate\n"
                         "  - compose:   docker compose -f "
                         "docker-compose.postgres.yml run --rm migrate\n"
                         "Set AGNES_SKIP_PG_REVISION_CHECK=1 to boot anyway "
