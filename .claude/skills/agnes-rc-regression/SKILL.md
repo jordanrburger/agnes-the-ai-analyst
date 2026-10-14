@@ -58,12 +58,14 @@ agnes --profile <baseline-profile> auth login --server <baseline-instance> --no-
 umask 077
 for pair in rc:<rc-profile> baseline:<baseline-profile>; do
   jq -er 'select(.access_token != null and .server != null) | "AGNES_RC_URL=\(.server)\nAGNES_RC_TOKEN=\(.access_token)"' \
-    ~/.config/agnes/profiles/${pair#*:}/token.json > "$RUN/${pair%%:*}.env" || echo "no token for ${pair#*:}"
+    ~/.config/agnes/profiles/${pair#*:}/token.json > "$RUN/${pair%%:*}.env" \
+    || { echo "no token for ${pair#*:}" >&2; rm -f "$RUN/${pair%%:*}.env"; }
 done
+[ -s "$RUN/rc.env" ] && [ -s "$RUN/baseline.env" ] && echo "credentials set" || echo "setup incomplete: stop" >&2
 ```
 
-Use two named profiles (never `default`, whose token lives elsewhere) and
-check the result as presence only (`[ -s "$RUN/rc.env" ] && echo set`).
+Use two named profiles (never `default`, whose token lives elsewhere). Do not
+continue past "setup incomplete".
 
 The PAT this mints is the operator's own (an admin on a test instance) and
 CLI-scoped: it reads `/api/v2/catalog` through the stack, so the admin catalog
@@ -212,9 +214,11 @@ S=.claude/skills/agnes-rc-regression/scripts
 
 The reset goes through the admin reset endpoint, which also tries to mail the
 link to the persona's `@example.com` address (reserved, undeliverable) and, on
-an instance in local dev mode only, logs it; the script consumes the token
-within the same second. Never run it against an instance in local dev mode
-whose logs other people read.
+an instance in local dev mode only, logs it. The script confirms the reset in
+the next request, after the reset endpoint has answered; if it stops in
+between, the token stays valid until it expires, so re-run the script (it
+issues a new reset). Never run it against an instance in local dev mode whose
+logs other people read.
 
 Record in `$RUN/baseline/seed.md` which ids exist on each instance (no secrets).
 
