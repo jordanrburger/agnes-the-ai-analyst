@@ -53,19 +53,26 @@ def test_verify_is_clean_when_nothing_changed():
     assert guard.drift(BEFORE, dict(BEFORE)) == []
 
 
-def test_leakcheck_finds_the_token_in_an_agent_output_and_ignores_clean_files(tmp_path):
-    token = "agnes_pat_" + "x" * 32
-    leaked = tmp_path / "agent.output"
-    leaked.write_text(f'curl -H "Authorization: Bearer {token}" https://rc.example.com/api/me\n')
-    clean = tmp_path / "findings.jsonl"
-    clean.write_text('{"id": "X1-1", "steps": "GET /api/me with the admin PAT"}\n')
+def test_leakcheck_finds_either_token_in_nested_evidence_and_skips_credential_stores(tmp_path):
+    rc_token, baseline_token = "agnes_pat_" + "x" * 32, "agnes_pat_" + "y" * 32
+    output = tmp_path / "agent.output"
+    output.write_text(f'curl -H "Authorization: Bearer {rc_token}" https://rc.example.com/api/me\n')
+    nested = tmp_path / "C1" / "evidence" / "response.txt"
+    nested.parent.mkdir(parents=True)
+    nested.write_text(f"token={baseline_token}\n")
+    (tmp_path / "C1" / "analyst.auth").write_text(f"Authorization: Bearer {rc_token}\n")
+    (tmp_path / "C1" / "findings.jsonl").write_text('{"id": "X1-1", "steps": "GET /api/me with the admin PAT"}\n')
 
-    assert guard.leak_counts([leaked, clean, tmp_path / "missing"], token) == {str(leaked): 1}
+    counts = guard.leak_counts([output, tmp_path / "C1"], [rc_token, baseline_token])
+
+    assert counts == {str(output): 1, str(nested): 1}
 
 
-def test_leakcheck_refuses_a_token_too_short_to_search_for():
+def test_leakcheck_refuses_a_missing_path_or_a_token_too_short_to_search_for(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        guard.leak_counts([tmp_path / "missing"], ["agnes_pat_" + "x" * 32])
     with pytest.raises(ValueError):
-        guard.leak_counts([], "short")
+        guard.leak_counts([], ["short"])
 
 
 def test_only_chats_started_inside_the_run_window_are_selected():
@@ -73,6 +80,7 @@ def test_only_chats_started_inside_the_run_window_are_selected():
         {"id": "c1", "started_at": "2026-10-13T18:50:15+00:00"},
         {"id": "c2", "started_at": "2026-09-30T11:30:33+00:00"},
         {"id": "c3", "started_at": None},
+        {"id": "c4", "started_at": "2026-10-13T19:30:00.500000+00:00"},
     ]
 
     picked = guard.chats_in_window(sessions, "2026-10-13T18:40", "2026-10-13T19:30")

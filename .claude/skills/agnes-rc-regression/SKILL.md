@@ -324,12 +324,14 @@ When an agent finishes, before reading its report, the lead runs two guards:
 
 ```bash
 S=.claude/skills/agnes-rc-regression/scripts
-(set -a; . $RUN/rc.env; set +a; python -I $S/rc_guard.py leakcheck <the agent's output file> $RUN/<id>/*)
+python -I $S/rc_guard.py leakcheck --env-file $RUN/rc.env --env-file $RUN/baseline.env <the agent's output file> $RUN/<id>
 (set -a; . $RUN/rc.env; set +a; python -I $S/rc_guard.py verify $RUN/baseline/guard.rc.json --allow-prefix rcqa-<run_id>-)
 ```
 
-`leakcheck` counts occurrences of the operator's token in the agent's
-transcript and files and prints counts only. Any hit stops the run: stop
+`leakcheck` counts occurrences of both operator tokens in the agent's
+transcript and, recursively, its directory (skipping the credential stores
+themselves: `*.auth`, `*.env`, `state*.json`, `token.json`) and prints counts
+only; a missing path is an error, never a clean result. Any hit stops the run: stop
 every agent, tell the operator which token leaked and where, and have it
 revoked before anything else. `verify` reports drift from the snapshot: the
 operator account no longer admin, an Admin member removed or added (the run's
@@ -545,7 +547,10 @@ The lead first restores every flag that differs from
 `server-config.before.json` (`rc_guard.py verify` names them): the purge skips
 a kind whose feature is off, so a flag left off would hide leftovers. Then it
 removes everything under the run's prefix on both instances, reviewing the
-dry run before the real one:
+dry run before the real one. When the dry run skips a kind because its
+feature is off, and `$RUN/C7*/flag_log.md` shows the run created objects of
+that kind in a flag window, the lead turns that flag on, purges, turns it off
+again and re-runs `verify`:
 
 ```bash
 set -a; . <env-file>; set +a
@@ -583,10 +588,11 @@ operator account is admin, the Admin group has exactly its original members
 
 The lead then deletes `$RUN/state.json`,
 `$RUN/state.baseline-instance.json`, `$RUN/rc.env`, `$RUN/baseline.env`,
-`$RUN/rc.auth`, `$RUN/baseline.auth` and
-every CLI credential store the agents created under the run (`find "$RUN"
--path '*/.config/agnes' -prune -exec rm -rf {} +`), checks that
-`find "$RUN" -name token.json` prints nothing, and records the result in
+`$RUN/rc.auth`, `$RUN/baseline.auth`, every persona header file the agents
+created (`find "$RUN" -name '*.auth' -delete`) and every CLI credential store
+under the run (`find "$RUN" -path '*/.config/agnes' -prune -exec rm -rf {} +`),
+checks that `find "$RUN" \( -name token.json -o -name '*.auth' -o -name
+'*.env' \)` prints nothing, and records the result in
 `$RUN/triage/final_cleanup.md`. The admin PATs themselves stay in the
 operator's CLI profiles until the operator removes them: `agnes profile remove
 <profile>` deletes the profile and attempts to revoke the token; when it

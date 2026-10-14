@@ -10,10 +10,12 @@ Reads AGNES_RC_URL and AGNES_RC_TOKEN from the environment and never prints eith
       from the snapshot. During the run, --allow-prefix rcqa-<run_id>- tolerates the
       run's throwaway admin; the final check after cleanup runs without it.
   rc_guard.py chats <since_iso> <until_iso> [--yes]
-      List (and with --yes delete) the lead account's chats started inside the run window.
-  rc_guard.py leakcheck <file>...
-      Count occurrences of the lead token in agent outputs and evidence; prints counts only
-      and exits 1 on any hit.
+      List (and with --yes archive and permanently delete) the lead account's chats started
+      inside the run window. Prints ids and start times only, never titles.
+  rc_guard.py leakcheck [--env-file <file>]... <file or directory>...
+      Count occurrences of the operator tokens (AGNES_RC_TOKEN from each --env-file, or from
+      the environment) in agent outputs and evidence, directories recursively, skipping the
+      credential stores themselves; prints counts only and exits 1 on any hit or missing path.
 """
 
 from __future__ import annotations
@@ -23,10 +25,13 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 ADMIN_GROUP = "Admin"
+CREDENTIAL_STORE_SUFFIXES = (".auth", ".env")
+CREDENTIAL_STORE_NAMES = {"token.json", "state.json", "state.baseline-instance.json"}
 LIST_KEYS = ("items", "sessions", "groups", "members", "users")
 
 
@@ -70,20 +75,61 @@ def drift(before: dict, after: dict, allow_added_prefix: str = "") -> list[str]:
     return out
 
 
+def parse_instant(value: str) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
 def chats_in_window(sessions: list[dict], since: str, until: str) -> list[dict]:
-    return [s for s in sessions if s.get("id") and since <= str(s.get("started_at") or "") <= until]
+    start, end = parse_instant(since), parse_instant(until)
+    if start is None or end is None:
+        raise ValueError("the run window needs ISO timestamps")
+    picked = []
+    for session in sessions:
+        started = parse_instant(str(session.get("started_at") or ""))
+        if session.get("id") and started is not None and start <= started <= end:
+            picked.append(session)
+    return picked
 
 
-def leak_counts(paths: list[Path], secret: str) -> dict[str, int]:
-    if len(secret) < 16:
-        raise ValueError("the token is too short to search for safely")
-    counts: dict[str, int] = {}
+def is_credential_store(path: Path) -> bool:
+    return path.name in CREDENTIAL_STORE_NAMES or path.suffix in CREDENTIAL_STORE_SUFFIXES
+
+
+def scan_files(paths: list[Path]) -> list[Path]:
+    missing = [str(p) for p in paths if not p.exists()]
+    if missing:
+        raise FileNotFoundError(f"not found: {', '.join(missing)}")
+    files: list[Path] = []
     for path in paths:
-        if path.is_file():
-            hits = path.read_bytes().count(secret.encode())
-            if hits:
-                counts[str(path)] = hits
+        candidates = sorted(path.rglob("*")) if path.is_dir() else [path]
+        files += [f for f in candidates if f.is_file() and not is_credential_store(f)]
+    return files
+
+
+def leak_counts(paths: list[Path], secrets: list[str]) -> dict[str, int]:
+    if not secrets or any(len(secret) < 16 for secret in secrets):
+        raise ValueError("a token is missing or too short to search for safely")
+    counts: dict[str, int] = {}
+    for path in scan_files(paths):
+        data = path.read_bytes()
+        hits = sum(data.count(secret.encode()) for secret in secrets)
+        if hits:
+            counts[str(path)] = hits
     return counts
+
+
+def tokens_from(env_files: list[Path]) -> list[str]:
+    if not env_files:
+        return [os.environ.get("AGNES_RC_TOKEN", "")]
+    tokens = []
+    for env_file in env_files:
+        values = dict(line.split("=", 1) for line in env_file.read_text().splitlines() if "=" in line)
+        tokens.append(values.get("AGNES_RC_TOKEN", "").strip())
+    return tokens
 
 
 class Client:
@@ -112,7 +158,10 @@ class Client:
 
 def take_snapshot(client: Client) -> dict:
     me = client.get("/api/me")
-    snap: dict[str, Any] = {"lead_user_id": me.get("id"), "lead_is_admin": bool(me.get("is_admin"))}
+    account_id = me.get("account_id")
+    if not account_id:
+        raise SystemExit("/api/me returned no account_id; cannot tell which account the credential belongs to")
+    snap: dict[str, Any] = {"lead_user_id": account_id, "lead_is_admin": bool(me.get("is_admin"))}
     if not snap["lead_is_admin"]:
         return snap
     groups = extract_list(client.get("/api/admin/groups"))
@@ -134,7 +183,16 @@ def main(argv: list[str]) -> int:
         allow_prefix = args[at + 1]
         args = args[:at] + args[at + 2 :]
     if cmd == "leakcheck":
-        counts = leak_counts([Path(a) for a in args], os.environ.get("AGNES_RC_TOKEN", ""))
+        env_files = []
+        while "--env-file" in args:
+            at = args.index("--env-file")
+            env_files.append(Path(args[at + 1]))
+            args = args[:at] + args[at + 2 :]
+        try:
+            counts = leak_counts([Path(a) for a in args], tokens_from(env_files))
+        except (FileNotFoundError, ValueError) as err:
+            print(f"leakcheck could not run: {err}")
+            return 1
         for path, hits in counts.items():
             print(f"TOKEN FOUND {hits}x in {path}")
         print("no token found" if not counts else f"token found in {len(counts)} file(s): stop and rotate it")
@@ -157,11 +215,12 @@ def main(argv: list[str]) -> int:
     if cmd == "chats":
         hits = chats_in_window(extract_list(client.get("/api/chat/sessions?limit=200")), args[0], args[1])
         for s in hits:
-            print(f"chat {s['id']} {str(s.get('started_at'))[:16]} {str(s.get('title') or '')[:60]}")
+            print(f"chat {s['id']} {str(s.get('started_at'))[:19]}")
         if "--yes" in argv:
             for s in hits:
-                status, _ = client.call("DELETE", f"/api/chat/sessions/{s['id']}")
-                print(f"{status} DELETE chat {s['id']}")
+                archived, _ = client.call("DELETE", f"/api/chat/sessions/{s['id']}")
+                deleted, _ = client.call("DELETE", f"/api/chat/sessions/{s['id']}/permanent")
+                print(f"chat {s['id']}: archive {archived}, permanent delete {deleted}")
         print(f"{len(hits)} chat(s) in the window")
         return 0
     print(__doc__)
