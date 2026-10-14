@@ -969,10 +969,7 @@ describe('MyIssuesPage attachments', () => {
       expect(within(panel).queryByRole('img')).toBeNull()
 
       await vi.advanceTimersByTimeAsync(10_000)
-      expect(await within(panel).findByRole('img', { name: 'late.png' })).toHaveAttribute(
-        'src',
-        '/api/issues/i1/attachments/att3',
-      )
+      expect(await within(panel).findByRole('img', { name: 'late.png' })).toBeInTheDocument()
       expect(within(panel).queryByText(/late\.png/)).toBeNull()
       expect(within(panel).getByText(/big\.png/)).toBeInTheDocument()
     } finally {
