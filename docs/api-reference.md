@@ -6419,16 +6419,18 @@ sync. Body `{path}` — the folder's drive-relative path as the collection shows
 it in file paths — or `{link}`, a SharePoint URL to the folder (address bar or
 "Copy link"); exactly one, plus `confirm_large` (default `false`). A `link` must be `https` on the host of a drive that
 feeds the collection, is resolved with Graph `/shares/{token}/driveItem`, and
-works for a folder the collection does not show yet. Any reader of the collection may call it; the caller must
+works for a folder the collection does not show yet. Any reader of the collection may call it (under the Document
+read model, only one who can also open the folder; see below); the caller must
 also be able to read every collection the folder's files are routed to. It
-answers `202 {job_id, state, path, files_in_folder, size_level}` — `size_level` is
+answers `202 {job_id, state, path, files_in_folder, size_level}` (no `path` under the Document read model) — `size_level` is
 `null`, `notice` (over 5,000 indexed files) or `warning` (over 50,000), and
 `files_in_folder` is capped at 50,001. A folder over 5,000 indexed files with
 `confirm_large` false queues nothing and answers `409 {"error":
-"folder_is_large", path, files_in_folder, size_level}`; the caller asks the
+"folder_is_large", path, files_in_folder, size_level}` (no `path` under the Document read model); the caller asks the
 person and repeats the request with `confirm_large: true`. Every refusal (a path the collection
 does not show, an anonymised or ambiguous source, an excluded subtree, a
-folder routed to another collection, a destination the caller cannot read)
+folder routed to another collection, a destination the caller cannot read,
+under the Document read model a folder the caller cannot open)
 is the same `404 {"error": "folder_not_reindexable"}`, so the endpoint cannot
 be used to probe for folders; the reason goes to the server log. An agent
 principal is authorized through its own effective scope for every destination
@@ -6457,6 +6459,8 @@ of the latest clean reindex of the folder or a folder above it.
 - /api/collections/{collection_id}/files/{file_id}/reingest
 - /api/collections/{collection_id}/folder-reindex
 - /api/collections/{collection_id}/folder-reindex/{job_id}
+
+Under the Document read model the caller must also be able to open the folder in SharePoint (the ACL Set of the folder's nearest ACL root is readable for them; a grant on one file does not count), and the worker checks it again when the job runs. In that model the 202, 409 and status answers carry no `path`, the status counts only files the caller may read (from the job's recorded file ids, so two callers of one job see their own counts; removed files count 0), and a finished job answers `permission_check: "waiting"`: reindexed files stay hidden until `sp-delta` verifies their ACL Bindings. Under the Collection read model the answers are unchanged.
 
 ### `/api/graph` — Node graph over Collections
 

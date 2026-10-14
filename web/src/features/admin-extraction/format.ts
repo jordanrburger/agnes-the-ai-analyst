@@ -1,18 +1,7 @@
 import type { FactsInfo, RunInfo } from './types'
 
-export function fmtAgo(seconds: number | null | undefined): string {
-  if (seconds == null) return '—'
-  if (seconds < 60) return `${Math.round(seconds)}s ago`
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`
-  return `${Math.floor(seconds / 3600)}h ago`
-}
-
 export function fmtRate(rate: number | null | undefined): string {
   return rate == null ? '—' : rate.toFixed(1)
-}
-
-export function fmtNextRun(iso: string | null | undefined): string {
-  return iso ? new Date(iso).toLocaleString() : 'not scheduled'
 }
 
 export function fmtCost(usd: number | null | undefined, status?: string | null): string {
@@ -99,11 +88,4 @@ export function phaseText(run: RunInfo): string {
     return `planning ${done}/${total} folder${total === 1 ? '' : 's'}`
   }
   return phase
-}
-
-export function shardAgeSeconds(checkpointAt: string | null | undefined): number | null {
-  if (!checkpointAt) return null
-  const then = new Date(checkpointAt).getTime()
-  if (Number.isNaN(then)) return null
-  return Math.max(0, (Date.now() - then) / 1000)
 }

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
+import { formatAbsolute } from '../../patterns'
 import { PageHeader } from '../../patterns/PageHeader'
 import { SectionCard } from '../../patterns/SectionCard'
 import { StateView } from '../../patterns/StateView'
@@ -34,11 +35,7 @@ export function claimReaderRedirect(
 }
 
 export function requestedOn(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  })
+  return formatAbsolute(iso, { dateOnly: true })
 }
 
 export function submitMessage(error: unknown): string {

@@ -1,15 +1,20 @@
 import { Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
-import { ConfirmAction, CopyValue, FactList, SidePanel, type Column } from '../../patterns'
+import {
+  ConfirmAction,
+  CopyValue,
+  FactList,
+  SidePanel,
+  Timestamp,
+  type Column,
+} from '../../patterns'
 import type { ApiClient } from '../../api/client'
 import {
   certificationApi,
   type CertificationRequestRow,
   type ResolutionKind,
 } from './certificationApi'
-import { fmtTime } from './state'
-
 const KINDS: { value: ResolutionKind; label: string; ref?: string }[] = [
   { value: 'approved_metric', label: 'A metric was approved', ref: 'Metric id' },
   {
@@ -54,7 +59,7 @@ const COLUMNS: Column<CertificationRequestRow>[] = [
     },
   },
   { id: 'requester', header: 'Requested by', cell: (row) => row.requester_email ?? '' },
-  { id: 'filed', header: 'Filed', cell: (row) => fmtTime(row.created_at) },
+  { id: 'filed', header: 'Filed', cell: (row) => <Timestamp value={row.created_at} /> },
 ]
 
 export interface CertificationQueue {
@@ -202,7 +207,7 @@ export function useCertificationQueue(
               { label: 'Expected value', value: inspected.example_expected_value ?? '' },
               { label: 'Votes', value: String(inspected.votes) },
               { label: 'Requested by', value: inspected.requester_email ?? '' },
-              { label: 'Filed', value: fmtTime(inspected.created_at) },
+              { label: 'Filed', value: <Timestamp value={inspected.created_at} /> },
             ]}
           />
           <h3 className="tw:text-sm tw:font-semibold">Reported in</h3>

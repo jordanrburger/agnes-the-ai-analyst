@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
@@ -15,9 +15,11 @@ from src.sharepoint_access.predicate import (
     ReadableSets,
     bound_file_exists_sql,
     bound_file_ids_sql,
+    collection_has_bound_file_sql,
 )
 
 MAX_FILE_ID_ARRAY = 100_000
+FOLDER_COUNT_KEYS = ("files_seen", "files_indexed", "files_unchanged", "files_failed", "files_removed")
 SEARCH_WORK_MEM = "16MB"
 _RAISE_WORK_MEM = sa.text(
     "SELECT set_config('work_mem', :rs_work_mem, true) "
@@ -138,14 +140,19 @@ class ReadScope:
         source = (
             "SELECT id FROM file_corpora" if candidates is None else "SELECT unnest(CAST(:rs_candidates AS text[]))"
         )
-        sp = self._bound_file("f.id")
-        query = sa.text(
-            f"SELECT c.id FROM ({source}) AS c(id) "
-            "WHERE NOT EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = c.id) "
-            "OR EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = c.id AND f.sp_origin <> 'sharepoint') "
-            f"OR EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = c.id AND {sp.text})"
-        )
-        params = {**sp.params, "rs_candidates": sorted(candidates or ())}
+        params: dict[str, Any] = {"rs_candidates": sorted(candidates or ())}
+        readable = [
+            "(SELECT TRUE FROM corpus_files f WHERE f.corpus_id = c.id ORDER BY f.corpus_id, f.path LIMIT 1) IS NULL",
+            (
+                "(SELECT TRUE FROM corpus_files f WHERE f.corpus_id = c.id AND f.sp_origin <> 'sharepoint'"
+                " ORDER BY f.corpus_id LIMIT 1)"
+            ),
+        ]
+        if self.readable_sets.set_ids:
+            text, sets_params = collection_has_bound_file_sql("c.id", self.readable_sets)
+            readable.append(text)
+            params.update(sets_params)
+        query = sa.text(f"SELECT c.id FROM ({source}) AS c(id) WHERE {' OR '.join(readable)}")
         return frozenset(row[0] for row in self._execute(query, params))
 
     @cached_property
@@ -226,8 +233,41 @@ class ReadScope:
         readable = self.accessible_collection_ids
         return readable is None or corpus_id in readable
 
-    def can_open_folder(self, corpus_id: str, *_args: Any, **_kwargs: Any) -> bool:
-        return self.can_read_corpus(corpus_id)
+    async def can_open_folder(self, nearest_acl_set: Callable[[], Awaitable[int | None]]) -> bool:
+        if not self.sp_active:
+            return True
+        set_id = await nearest_acl_set()
+        return set_id is not None and set_id in self.readable_sets.set_ids
+
+    def folder_path(self, rel_path: str) -> dict[str, str]:
+        return {} if self.sp_active else {"path": rel_path}
+
+    def folder_result_projection(self, payload: dict[str, Any], result: dict[str, Any] | None) -> dict[str, Any]:
+        if not self.sp_active:
+            counts = None if result is None else {key: int(result.get(key) or 0) for key in FOLDER_COUNT_KEYS}
+            return {**self.folder_path(str(payload.get("rel_path") or "")), "counts": counts}
+        if result is None:
+            return {"counts": None}
+        return {"counts": self._readable_folder_counts(result), "permission_check": "waiting"}
+
+    def _readable_folder_counts(self, result: dict[str, Any]) -> dict[str, int]:
+        outcomes = result.get("file_outcomes")
+        if not isinstance(outcomes, dict):
+            return dict.fromkeys(FOLDER_COUNT_KEYS, 0)
+        ids = {key: [str(x) for x in outcomes.get(key) or []] for key in FOLDER_COUNT_KEYS}
+        files = self.readable_files("f")
+        filters = ", ".join(
+            f"count(*) FILTER (WHERE f.id = ANY(CAST(:rs_{key} AS text[])))" for key in FOLDER_COUNT_KEYS
+        )
+        row = self._execute(
+            sa.text(f"SELECT {filters} FROM {files.text} WHERE f.id = ANY(CAST(:rs_job_files AS text[]))"),
+            {
+                **files.params,
+                **{f"rs_{key}": value for key, value in ids.items()},
+                "rs_job_files": sorted({x for value in ids.values() for x in value}),
+            },
+        )[0]
+        return {key: int(value) for key, value in zip(FOLDER_COUNT_KEYS, row, strict=True)}
 
     def _collection_clause(self, column: str) -> Sql:
         readable = self.accessible_collection_ids

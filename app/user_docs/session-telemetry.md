@@ -66,6 +66,14 @@ turned it on, **Download** on a session in the Activity center saves it as a
 JSONL file, the same format an uploaded session has; nobody else can download
 your sessions there.
 
+## What it is used for
+
+When your administrator has turned on session analysis, a session that has
+been quiet for 30 minutes is analysed like an uploaded one: what the task was,
+whether it succeeded and, with corporate memory on, the moments where you
+taught or corrected the agent. A session that is both sent and uploaded is
+analysed once. See [Privacy and your data](/documentation/privacy-and-your-data).
+
 ## Stop
 
 ```bash
