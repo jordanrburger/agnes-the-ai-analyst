@@ -25,7 +25,7 @@ _HEADER = (
 _RECIPE_OPENING = (
     "When the user's message states a standing preference (\"from now on\", \"always\", \"never\", in any "
     "language), tells you what they work on, tells you a standing fact about a person they work with, or "
-    "corrects or confirms one of these (\"no, I meant net revenue\"), your first tool call in that turn "
+    "corrects such a fact (\"no, I moved to pricing, not sales\"), your first tool call in that turn "
     "is `remember` — before "
     "any other tool and before the answer. The tool may be listed with a prefix, such as "
     "`mcp__host__remember`. "
@@ -55,7 +55,9 @@ _RECIPE_SCOPE = (
     '- `origin="stated"` when the user said it outright.\n'
     '- `origin="observed"` when they asked for the same thing repeatedly in this conversation. '
     "Then `reason` is required: one line saying what you saw.\n"
-    "- When the note changes one listed above, pass that note's id as `replaces`.\n"
+    "- When the note changes one listed above, pass that note's id as `replaces`. A note listed above that "
+    "the user only confirms needs no call. A correction of the current question (\"no, I meant net "
+    "revenue\") is not a note.\n"
 )
 
 _RECIPE_OUTCOME = (
