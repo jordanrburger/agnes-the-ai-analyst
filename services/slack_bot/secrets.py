@@ -28,7 +28,11 @@ def read_slack_secret(name: str) -> Optional[str]:
         raise ValueError(f"{name!r} is not a Slack secret name")
     from src.repositories import system_secrets_repo
 
-    return system_secrets_repo().get(name)
+    repo = system_secrets_repo()
+    value = repo.get(name)
+    if value is None and repo.has(name):
+        raise RuntimeError(f"vault row {name} exists but cannot be decrypted")
+    return value
 
 
 def slack_secret(name: str) -> Optional[str]:

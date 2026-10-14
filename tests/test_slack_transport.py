@@ -427,10 +427,7 @@ def test_slack_secret_change_restarts_socket_mode_with_fresh_tokens(monkeypatch,
     monkeypatch.setattr(main_mod, "socket_mode_runtime_preflight", lambda **k: (True, ""))
     monkeypatch.setenv("UVICORN_WORKERS", "1")
 
-    async def fake_resolve_bot_user_id():
-        from services.slack_bot.secrets import slack_secret
-
-        token = slack_secret("SLACK_BOT_TOKEN")
+    async def fake_resolve_bot_user_id(token=None):
         return f"U-{token}" if token else None
 
     monkeypatch.setattr("services.slack_bot.identity.resolve_bot_user_id", fake_resolve_bot_user_id)
