@@ -177,6 +177,26 @@ export const CategorySearch: Story = {
   },
 }
 
+export const ServerCounts: Story = {
+  args: {
+    rows: DATASETS.slice(0, 2),
+    facets: [
+      {
+        ...DATASET_FACETS[0]!,
+        counts: { Sales: 120, Finance: 48, Marketing: 7, Operations: 0 },
+      },
+      ...DATASET_FACETS.slice(1),
+    ],
+  },
+  play: async () => {
+    const body = within(document.body)
+    await userEvent.click(body.getByRole('button', { name: /Filter/ }))
+    await userEvent.click(await body.findByRole('button', { name: /Domain/ }))
+    await expect(body.getByRole('checkbox', { name: /Marketing/ })).toBeVisible()
+    await expect(body.getByText('120')).toBeVisible()
+  },
+}
+
 export const WithChips: Story = {
   render: (args) => (
     <FilterWithChips
