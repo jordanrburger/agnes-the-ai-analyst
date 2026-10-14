@@ -1704,7 +1704,13 @@ missing, or a DuckDB app-state backend). `GET topics/{topic_id}` lists one
 topic's member conversations, nearest-centroid first. `POST topics/refit`
 enqueues a whole-corpus refit under the same idempotency key the automatic
 assign job uses, so clicking it during an in-flight fit joins that run
-rather than racing a second one. `GET status` carries the same read-side
+rather than racing a second one. A refit is warm (it starts from the active
+run's topics and keeps their ids) unless a cold one is due; `?cold=true`
+asks for a cold refit from scratch and answers `{"status": "busy"}` when a
+fit that is not cold is already queued or running. The run in `GET topics`
+carries `fit_mode` (`warm` or `cold`). `GET summary` counts
+probe and test conversations separately as `probes` and leaves them out of
+every other total. `GET status` carries the same read-side
 answer as `clustering: {available, reason}`, so a switched-on instance with
 no topics says why.
 

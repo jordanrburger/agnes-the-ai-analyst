@@ -248,7 +248,7 @@
   </section>
 
   <section class="obs-kpis" aria-label="Session analysis metrics">
-    <div class="obs-kpi"><span class="obs-kpi-label">Analyzed</span><span class="obs-kpi-value" id="k-total">—</span><span class="obs-kpi-sub">conversations</span></div>
+    <div class="obs-kpi"><span class="obs-kpi-label">Analyzed</span><span class="obs-kpi-value" id="k-total">—</span><span class="obs-kpi-sub" id="k-total-sub">conversations</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Success rate</span><span class="obs-kpi-value" id="k-rate">—</span><span class="obs-kpi-sub" id="k-rate-sub">—</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Failures</span><span class="obs-kpi-value" id="k-failed">—</span><span class="obs-kpi-sub" id="k-failed-sub">—</span></div>
     <div class="obs-kpi"><span class="obs-kpi-label">Technical</span><span class="obs-kpi-value" id="k-tech">—</span><span class="obs-kpi-sub">our plumbing broke</span></div>
@@ -440,6 +440,7 @@
     const behav = d.behavioral_failures ?? 0;
 
     $('k-total').textContent    = fmtN(d.total);
+    $('k-total-sub').textContent = d.probes ? `conversations · ${fmtN(d.probes)} probe & test not counted` : 'conversations';
     $('k-rate').textContent     = d.total ? pct(d.succeeded, d.total) + '%' : '—';
     $('k-rate-sub').textContent = `${fmtN(d.succeeded)} of ${fmtN(d.total)}`;
     $('k-failed').textContent   = fmtN(failed);
@@ -1199,6 +1200,7 @@
   <div class="sa-manage" aria-label="Topic run management">
     <div class="sa-manage-facts">
       <div class="sa-fact"><span class="sa-fact-label">Fitted</span><span class="sa-fact-value" id="tp-fitted">—</span></div>
+      <div class="sa-fact"><span class="sa-fact-label">Fit</span><span class="sa-fact-value" id="tp-mode">—</span></div>
       <div class="sa-fact"><span class="sa-fact-label">Topics (k)</span><span class="sa-fact-value" id="tp-k">—</span></div>
       <div class="sa-fact"><span class="sa-fact-label">Conversations</span><span class="sa-fact-value" id="tp-n">—</span></div>
       <div class="sa-fact"><span class="sa-fact-label">Drift since fit</span><span class="sa-fact-value" id="tp-drift">—</span></div>
@@ -1302,6 +1304,7 @@
 
   function renderBanner(run, drift, pendingEmbeddings) {
     $('tp-fitted').textContent = run ? fmtWhen(run.completed_at) : 'never';
+    $('tp-mode').textContent = !run ? '—' : (run.fit_mode === 'warm' ? 'Warm, from the previous topics' : 'Cold, from scratch');
     $('tp-k').textContent = (run && run.k != null) ? fmtN(run.k) : '—';
     $('tp-n').textContent = (run && run.n_conversations != null) ? fmtN(run.n_conversations) : '—';
     const total = drift ? drift.total : 0;

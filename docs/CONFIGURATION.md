@@ -480,7 +480,10 @@ into the reserved miscellaneous topic; `min_conversations` (default `100`,
 clamped `10`-`100000`) is the floor below which a fit refuses rather than
 emitting a degenerate result; `refit_interval_days` (default `7`, clamped
 `1`-`365`) and `refit_drift_threshold` (default `0.20`, clamped
-`0.01`-`1.0`) each independently trigger a refit; `random_seed` (default
+`0.01`-`1.0`) each independently trigger a refit, which starts from the
+current topics; `cold_refit_interval_days` (default `30`, clamped
+`1`-`3650`, editable in `/admin/server-config`) is how often a refit starts
+from scratch instead; `random_seed` (default
 `42`, clamped `0`-`2147483647`) is passed to `KMeans` for
 reproducibility; `max_embed_per_run` (default `2000`, clamped `1`-`50000`)
 bounds one assign tick's embedding work. See

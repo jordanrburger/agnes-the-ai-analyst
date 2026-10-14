@@ -3999,6 +3999,7 @@ SESSION_ANALYSIS_CLUSTERING_BOUNDS: dict[str, tuple[int, int, int]] = {
     "min_conversations": (100, 10, 100_000),
     "max_topics": (500, 2, 2000),
     "refit_interval_days": (7, 1, 365),
+    "cold_refit_interval_days": (30, 1, 3650),
     "random_seed": (42, 0, 2**31 - 1),
     "max_embed_per_run": (2000, 1, 50_000),
 }

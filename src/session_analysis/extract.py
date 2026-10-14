@@ -20,7 +20,7 @@ from typing import Any
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMError
 from src.observability.llm_context import llm_context
-from src.session_analysis.deterministic import DeterministicFacets, compute_deterministic
+from src.session_analysis.deterministic import DeterministicFacets, compute_deterministic, is_probe
 from src.session_analysis.prompt import build_prompt, facet_schema, system_prompt
 from src.session_analysis.reconcile import LlmFacets, Reconciled, reconcile
 from src.session_analysis.record import (
@@ -114,6 +114,7 @@ class Facets:
     extracted_at: datetime
     prompt_version: int = PROMPT_VERSION
     knowledge_signals: tuple[KnowledgeSignalRef, ...] = ()
+    is_probe: bool = False
 
     def to_row(self) -> dict[str, Any]:
         """The flat storage shape. The single definition of the columns.
@@ -144,10 +145,11 @@ class Facets:
             "is_very_short_conversation": det.is_very_short_conversation,
             "is_very_long_conversation": det.is_very_long_conversation,
             "abandonment_risk_score": det.abandonment_risk_score,
+            "is_probe": self.is_probe,
             # llm
             "task_summary": llm.task_summary,
             "task_label": llm.task_label,
-            "task_category": llm.task_category,
+            "task_category": None if self.is_probe else llm.task_category,
             "outcome_type": llm.outcome_type,
             "improvement_suggestion": llm.improvement_suggestion,
             "conversation_completed": llm.conversation_completed,
@@ -200,6 +202,8 @@ def extract_facets(
     decision about the budget itself, only relays what the driver computed.
     """
     deterministic = compute_deterministic(record)
+    if is_probe(record):
+        return _probe_facets(record, deterministic, knowledge_signals=knowledge_signals)
     prompt = build_prompt(record, deterministic, knowledge_signals=knowledge_signals)
 
     # Tag the ledger row this call will produce. `llm_context` is a
@@ -243,4 +247,48 @@ def extract_facets(
             if knowledge_signals
             else ()
         ),
+    )
+
+
+PROBE_MODEL = "deterministic"
+
+_PROBE_LLM = LlmFacets(
+    task_summary="",
+    task_label="",
+    task_category="",
+    outcome_type="other",
+    task_succeeded=None,
+    failure_type="",
+    failure_detail="",
+    improvement_suggestion="",
+    conversation_completed=False,
+    user_acknowledgment=False,
+    follow_up_question=False,
+    task_completed=False,
+    estimated_satisfaction=3,
+    user_sentiment="neutral",
+    task_success_confidence=0.0,
+    explicit_feedback="",
+)
+
+_PROBE_RECONCILED = Reconciled(
+    task_succeeded=False,
+    failure_category=None,
+    is_technical_failure=False,
+    failure_type="",
+    failure_detail="",
+    success_signal_source="probe",
+)
+
+
+def _probe_facets(record: ConversationRecord, deterministic: DeterministicFacets, *, knowledge_signals: bool) -> Facets:
+    return Facets(
+        record=record,
+        deterministic=deterministic,
+        llm=_PROBE_LLM,
+        reconciled=_PROBE_RECONCILED,
+        model=PROBE_MODEL,
+        extracted_at=datetime.now(UTC),
+        prompt_version=facets_prompt_version(knowledge_signals=knowledge_signals),
+        is_probe=True,
     )

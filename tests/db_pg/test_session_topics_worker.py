@@ -94,6 +94,7 @@ def clustering_on(monkeypatch):
             "min_conversations": 2,
             "max_topics": 500,
             "refit_interval_days": 7,
+            "cold_refit_interval_days": 30,
             "refit_drift_threshold": 0.20,
             "random_seed": 42,
             "max_embed_per_run": 2000,
@@ -142,7 +143,7 @@ def fake_kmeans(monkeypatch):
     """
     from src.session_analysis.fit import KMeansResult
 
-    def _fit(vectors, k, *, seed, n_init=3):
+    def _fit(vectors, k, *, seed, n_init=3, init=None):
         if not vectors:
             raise ValueError("kmeans_fit needs at least one vector")
         if k > len(vectors):

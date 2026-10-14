@@ -179,6 +179,7 @@ def test_to_row_keys_are_stable():
         "is_very_short_conversation",
         "is_very_long_conversation",
         "abandonment_risk_score",
+        "is_probe",
         "task_summary",
         "task_label",
         "task_category",
@@ -261,3 +262,20 @@ def test_extractor_model_reads_the_resolved_model():
 
     assert extractor_model(PublicAttr()) == "public-wins"
     assert extractor_model(object()) == ""
+
+
+def test_a_probe_is_stored_without_an_llm_call():
+    extractor = FakeExtractor()
+    probe = _record(
+        messages=(Message("user", "Reply with exactly: OK"), Message("assistant", "OK")),
+        turn_count=1,
+        tool_call_count=0,
+        tool_names=(),
+    )
+    row = extract_facets(probe, extractor, model="m1", knowledge_signals=True).to_row()
+    assert extractor.calls == []
+    assert row["is_probe"] is True
+    assert row["task_category"] is None
+    assert row["task_label"] == ""
+    assert row["success_signal_source"] == "probe"
+    assert row["prompt_version"] == SIGNALS_PROMPT_VERSION

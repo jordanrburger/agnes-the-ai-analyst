@@ -55,10 +55,15 @@ function topicColumns(total: number): Column<Topic>[] {
   ]
 }
 
+function fitModeLabel(mode: string | null | undefined): string {
+  return mode === 'warm' ? 'Warm, from the previous topics' : 'Cold, from scratch'
+}
+
 function runFacts(data: TopicsOverview) {
   const { run, drift } = data
   return [
     { label: 'Fitted', value: run ? fmtWhen(run.completed_at) || '—' : 'never' },
+    { label: 'Fit', value: run ? fitModeLabel(run.fit_mode) : '—' },
     { label: 'Topics (k)', value: run?.k != null ? fmtN(run.k) : '—' },
     {
       label: 'Conversations',

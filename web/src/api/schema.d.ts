@@ -8140,6 +8140,11 @@ export interface paths {
          * Refit Topics
          * @description Enqueue a fit under the SAME fixed key the assign job uses.
          *
+         *     A fit normally starts from the active run's topics (a warm refit), so they
+         *     stay stable. ``cold=true`` asks for a cold refit instead, from scratch. A
+         *     cold request that lands while another fit is already queued or running
+         *     answers ``busy`` rather than joining it, since that fit may be warm.
+         *
          *     Sharing the key means clicking this during an automatic fit joins that
          *     run rather than racing a second KMeans over the same corpus — the jobs
          *     table's partial unique index covers status IN ('queued', 'running'). No
@@ -39047,6 +39052,11 @@ export interface components {
             /** Improvement Suggestion */
             improvement_suggestion?: string | null;
             /**
+             * Is Probe
+             * @default false
+             */
+            is_probe: boolean;
+            /**
              * Is Technical Failure
              * @default false
              */
@@ -46269,7 +46279,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "enqueued" | "skipped";
+            status: "enqueued" | "skipped" | "busy";
         };
         /**
          * RefreshGroupsResponse
@@ -48235,6 +48245,8 @@ export interface components {
             days: number;
             /** Enabled */
             enabled: boolean;
+            /** Probes */
+            probes: number;
             /** Succeeded */
             succeeded: number;
             /** Technical Failures */
@@ -50775,6 +50787,8 @@ export interface components {
             embedding_version?: number | null;
             /** Error */
             error?: string | null;
+            /** Fit Mode */
+            fit_mode?: ("warm" | "cold") | null;
             /** Id */
             id: string;
             /** K */
@@ -69973,7 +69987,9 @@ export interface operations {
     };
     refit_topics_api_admin_session_analysis_topics_refit_post: {
         parameters: {
-            query?: never;
+            query?: {
+                cold?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };

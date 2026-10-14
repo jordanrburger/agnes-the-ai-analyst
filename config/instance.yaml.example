@@ -511,6 +511,8 @@ auth:
 #     refit_interval_days: 7
 #     refit_drift_threshold: 0.20   # refit once this fraction of the corpus was
 #                                   # placed by nearest-centroid rather than fitted
+#     cold_refit_interval_days: 30  # refits start from the current topics; every
+#                                   # this many days one starts from scratch
 #     random_seed: 42         # same embeddings + seed + k => same topics
 #     max_embed_per_run: 2000 # per assign tick
 #

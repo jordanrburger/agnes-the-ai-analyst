@@ -364,6 +364,8 @@ class SessionFacetsPgRepository:
                 stmt = stmt.where(table.c.source == source)
             return stmt
 
+        not_probe = table.c.is_probe.is_(False)
+        probes_sum = sa.func.sum(sa.case((table.c.is_probe.is_(True), 1), else_=0))
         succeeded_sum = sa.func.sum(sa.case((table.c.task_succeeded.is_(True), 1), else_=0))
 
         # Count the technical/behavioral split from the STORED column, not
@@ -377,6 +379,7 @@ class SessionFacetsPgRepository:
             sa.case(
                 (
                     sa.and_(
+                        not_probe,
                         table.c.task_succeeded.is_(False),
                         table.c.is_technical_failure.is_(False),
                     ),
@@ -387,10 +390,11 @@ class SessionFacetsPgRepository:
         )
         totals_stmt = _filtered(
             sa.select(
-                sa.func.count().label("total"),
+                sa.func.count().filter(not_probe).label("total"),
                 succeeded_sum.label("succeeded"),
                 technical_sum.label("technical"),
                 behavioral_sum.label("behavioral"),
+                probes_sum.label("probes"),
             )
         )
 
@@ -422,6 +426,7 @@ class SessionFacetsPgRepository:
                     sa.func.coalesce(sa.func.sum(table.c.tool_error_count), 0).label("tool_errors"),
                 )
             )
+            .where(not_probe)
             .group_by(category_key)
             .order_by(sa.desc(sa.func.count()))
         )
@@ -429,23 +434,30 @@ class SessionFacetsPgRepository:
         by_failure_stmt = (
             _filtered(sa.select(table.c.failure_type, sa.func.count().label("total")))
             .where(table.c.task_succeeded.is_(False))
+            .where(not_probe)
             .where(table.c.failure_type.isnot(None))
             .where(table.c.failure_type != "")
             .group_by(table.c.failure_type)
             .order_by(sa.desc(sa.func.count()))
         )
 
-        by_sentiment_stmt = _filtered(sa.select(table.c.user_sentiment, sa.func.count().label("total"))).group_by(
-            table.c.user_sentiment
+        by_sentiment_stmt = (
+            _filtered(sa.select(table.c.user_sentiment, sa.func.count().label("total")))
+            .where(not_probe)
+            .group_by(table.c.user_sentiment)
         )
 
-        by_source_stmt = _filtered(
-            sa.select(
-                table.c.source,
-                sa.func.count().label("total"),
-                succeeded_sum.label("succeeded"),
+        by_source_stmt = (
+            _filtered(
+                sa.select(
+                    table.c.source,
+                    sa.func.count().label("total"),
+                    succeeded_sum.label("succeeded"),
+                )
             )
-        ).group_by(table.c.source)
+            .where(not_probe)
+            .group_by(table.c.source)
+        )
 
         with self._engine.connect() as conn:
             totals = conn.execute(totals_stmt).one()
@@ -454,6 +466,7 @@ class SessionFacetsPgRepository:
                 "succeeded": int(totals.succeeded or 0),
                 "technical_failures": int(totals.technical or 0),
                 "behavioral_failures": int(totals.behavioral or 0),
+                "probes": int(totals.probes or 0),
                 "by_category": [
                     {
                         "task_category": r.task_category,
@@ -503,6 +516,7 @@ class SessionFacetsPgRepository:
             )
             .where(table.c.conversation_start.isnot(None))
             .where(table.c.conversation_start >= since)
+            .where(table.c.is_probe.is_(False))
         )
         if source:
             stmt = stmt.where(table.c.source == source)
@@ -558,7 +572,7 @@ class SessionFacetsPgRepository:
             sa.func.trim(table.c.task_category) == "",
             table.c.task_category == "other",
         )
-        return {
+        conditions = {
             "low_confidence": sa.and_(
                 table.c.task_success_confidence.isnot(None),
                 table.c.task_success_confidence < cls.LOW_CONFIDENCE_BELOW,
@@ -606,6 +620,7 @@ class SessionFacetsPgRepository:
                 sa.func.trim(table.c.task_summary) == "",
             ),
         }
+        return {name: sa.and_(table.c.is_probe.is_(False), condition) for name, condition in conditions.items()}
 
     def audit(self, since: datetime | None, source: str | None) -> dict[str, Any]:
         """Stage-1 quality checks over the stored facets.
@@ -640,12 +655,12 @@ class SessionFacetsPgRepository:
 
         stmt = _filtered(
             sa.select(
-                sa.func.count().label("total"),
+                sa.func.count().filter(table.c.is_probe.is_(False)).label("total"),
                 _count(cond["low_confidence"]).label("low_confidence"),
                 _count(cond["contradiction"]).label("contradictions"),
                 _count(cond["uncategorised"]).label("uncategorised"),
                 _count(cond["unlabelled"]).label("unlabelled"),
-                _count(verdict_only).label("verdict_only"),
+                _count(sa.and_(table.c.is_probe.is_(False), verdict_only)).label("verdict_only"),
                 # The union, so the page can say how many ROWS sit behind the
                 # cards without summing counts that overlap.
                 _count(any_flag).label("flagged"),
@@ -886,10 +901,11 @@ class SessionFacetsPgRepository:
             SessionFacet.thread_id,
             SessionFacet.task_label,
             SessionFacet.task_summary,
+            SessionFacet.is_probe,
         ).order_by(SessionFacet.source, SessionFacet.thread_id)
         with self._engine.connect() as conn:
             for r in conn.execute(stmt):
-                yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3]}
+                yield {"source": r[0], "thread_id": r[1], "task_label": r[2], "task_summary": r[3], "is_probe": r[4]}
 
     def get(self, source: str, thread_id: str) -> dict[str, Any] | None:
         """One conversation's full facet row, or ``None``.

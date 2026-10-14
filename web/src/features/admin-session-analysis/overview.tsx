@@ -27,7 +27,13 @@ import { fmtDay, fmtMoney, fmtN, fmtTokens, humanize, pct } from './format'
 export function headlineTiles(summary: Summary): KpiTile[] {
   const failed = summary.total - summary.succeeded
   return [
-    { label: 'Analyzed', value: fmtN(summary.total), footnote: 'conversations' },
+    {
+      label: 'Analyzed',
+      value: fmtN(summary.total),
+      footnote: summary.probes
+        ? `conversations · ${fmtN(summary.probes)} probe & test not counted`
+        : 'conversations',
+    },
     {
       label: 'Success rate',
       value: summary.total ? `${pct(summary.succeeded, summary.total)}%` : '—',
