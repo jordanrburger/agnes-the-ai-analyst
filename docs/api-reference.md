@@ -6941,9 +6941,12 @@ on this instance is neither listed nor served (404). Any authenticated user.
   `score` + `snippet`; `?limit=` (1–100, default 50).
 - /api/documentation/{slug} — one page: `markdown`, `headings`, `url`, plus
   the list fields.
+- /api/documentation/api-reference — this API reference itself as one
+  Markdown page (`markdown`, `headings`, `url`); unlisted, not in the list
+  or the search. 404 when the file is missing from the deployment.
 
 CLI: `agnes docs list [TERM…] [--limit N] [--json]` and `agnes docs show
-<slug> [--raw] [--json]`. MCP: `documentation_search` and `documentation_get`.
+<slug> [--raw] [--json]`; `agnes docs api [--scope auto|local|server]` prints the API reference — the server's copy, or the one bundled with the CLI when the server is unreachable or older (`--scope local` forces it). MCP: `documentation_search`, `documentation_get` and `documentation_api`.
 
 ### `/api/glossary` — Keboola-imported business-term glossary (user-facing)
 
