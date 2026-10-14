@@ -177,9 +177,10 @@ so that analysis runs there. Some things are never copied:
 - Tables your admin keeps on the server only.
 - Anything you don't have access to.
 
-If you lose access to a table, your local copy is removed the next time you
-run `agnes pull`, not the moment access changes. Snapshots and exports you
-made yourself stay until you delete them.
+If you lose access to a table, or an admin changes it so it is no longer
+copied (it becomes a remote or server-only table), your local copy is removed
+the next time you run `agnes pull`, not the moment access changes. Snapshots
+and exports you made yourself stay until you delete them.
 
 Your laptop copy is company data. Keep it on a managed device, and delete
 snapshots you no longer need (`agnes snapshot drop <name>`). To see how much
