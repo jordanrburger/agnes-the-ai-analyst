@@ -5,6 +5,7 @@ import {
   BuilderShell,
   CodeBlock,
   Note,
+  StateView,
   UrlTabs,
   useBuilderConversation,
   type BuilderTurnRequest,
@@ -92,8 +93,19 @@ function SemanticModelBuilderRoute() {
 
   const verb = isAdmin ? 'Publish' : 'Submit for review'
   const blocked = overview.isSuccess && !canAuthor
+  const ready = overview.isSuccess && canAuthor
 
-  const config = blocked ? (
+  const config = overview.isPending ? (
+    <StateView state="loading" message="Checking whether you can author models here" />
+  ) : overview.isError ? (
+    <Note
+      tone="warn"
+      heading="Could not check whether you can author models here"
+      action={{ label: 'Try again', onClick: () => void overview.refetch() }}
+    >
+      Nothing can be saved until this check loads.
+    </Note>
+  ) : blocked ? (
     <Note
       tone="warn"
       heading="Authoring is turned off here"
@@ -140,7 +152,7 @@ function SemanticModelBuilderRoute() {
       header={{
         title: 'New semantic model',
         back: { href: '/semantic-layer', label: 'Semantic layer' },
-        primaryAction: blocked ? undefined : (
+        primaryAction: !ready ? undefined : (
           <SaveButton verb={verb} saving={saving} disabled={!isSubmittable(draft)} onSave={save} />
         ),
       }}

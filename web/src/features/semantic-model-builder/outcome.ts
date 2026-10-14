@@ -44,7 +44,7 @@ function errorList(errors: unknown): string[] {
 
 export function saveErrorMessage(error: unknown): SaveMessage {
   if (!(error instanceof ApiError))
-    return { tone: 'warn', text: 'Could not reach the server. Nothing was written.' }
+    return { tone: 'warn', text: 'Could not confirm whether the server saved this model. Check the semantic layer or review queue before retrying.' }
   const { code, message, errors } = detailFields(error.detail)
   if (error.status === 422)
     return { tone: 'warn', text: 'The document does not validate.', errors: errorList(errors) }
