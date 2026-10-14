@@ -19,20 +19,17 @@ signed_url); mirror-index read failure -> fail-open, no 500.
 
 from __future__ import annotations
 
-import importlib
 
 import pytest
 
 from tests.object_store_fakes import FakeObjectStore
 
 
-def _reload_db_module(monkeypatch, tmp_path):
-    """Point DATA_DIR at tmp_path and reload db module so paths take effect."""
+def _db_at_tmp(monkeypatch, tmp_path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     (tmp_path / "state").mkdir(exist_ok=True)
     import src.db as db_module
 
-    importlib.reload(db_module)
     return db_module
 
 
@@ -88,7 +85,7 @@ def _configure_store(monkeypatch, store, *, mode="auto"):
 
 
 def test_signed_url_present_when_store_configured_and_md5_matches(tmp_path, monkeypatch):
-    db_module = _reload_db_module(monkeypatch, tmp_path)
+    db_module = _db_at_tmp(monkeypatch, tmp_path)
     from app.api.sync import _build_manifest_for_user
     from src.distribution import write_mirror_index
 
@@ -115,7 +112,7 @@ def test_signed_url_present_when_store_configured_and_md5_matches(tmp_path, monk
 def test_signed_url_absent_when_table_not_in_mirror_index(tmp_path, monkeypatch):
     """Unmirrored table (nothing uploaded yet) -> no signed_url, client falls
     back to /api/data/{id}/download."""
-    db_module = _reload_db_module(monkeypatch, tmp_path)
+    db_module = _db_at_tmp(monkeypatch, tmp_path)
     from app.api.sync import _build_manifest_for_user
     from src.distribution import write_mirror_index
 
@@ -140,7 +137,7 @@ def test_signed_url_absent_when_table_not_in_mirror_index(tmp_path, monkeypatch)
 def test_signed_url_absent_when_mirror_md5_is_stale(tmp_path, monkeypatch):
     """Index carries the table but with a stale md5 (mirror hasn't caught up
     with the latest sync) -> no signed_url."""
-    db_module = _reload_db_module(monkeypatch, tmp_path)
+    db_module = _db_at_tmp(monkeypatch, tmp_path)
     from app.api.sync import _build_manifest_for_user
     from src.distribution import write_mirror_index
 
@@ -162,7 +159,7 @@ def test_signed_url_absent_when_mirror_md5_is_stale(tmp_path, monkeypatch):
 
 
 def test_signed_url_never_for_remote_tables(tmp_path, monkeypatch):
-    db_module = _reload_db_module(monkeypatch, tmp_path)
+    db_module = _db_at_tmp(monkeypatch, tmp_path)
     from app.api.sync import _build_manifest_for_user
     from src.distribution import write_mirror_index
 
@@ -184,7 +181,7 @@ def test_signed_url_never_for_remote_tables(tmp_path, monkeypatch):
 
 
 def test_signed_url_never_for_server_only_tables(tmp_path, monkeypatch):
-    db_module = _reload_db_module(monkeypatch, tmp_path)
+    db_module = _db_at_tmp(monkeypatch, tmp_path)
     from app.api.sync import _build_manifest_for_user
     from src.distribution import write_mirror_index
 
@@ -206,7 +203,7 @@ def test_signed_url_never_for_server_only_tables(tmp_path, monkeypatch):
 
 
 def test_signed_url_absent_when_mode_off_even_with_store(tmp_path, monkeypatch):
-    db_module = _reload_db_module(monkeypatch, tmp_path)
+    db_module = _db_at_tmp(monkeypatch, tmp_path)
     from app.api.sync import _build_manifest_for_user
     from src.distribution import write_mirror_index
 
@@ -232,7 +229,7 @@ def test_manifest_unchanged_when_object_store_is_none(tmp_path, monkeypatch):
     """No store configured -> manifest identical to today; no new keys at
     all (backward compat for old CLIs and byte-for-byte parity elsewhere in
     the test suite)."""
-    db_module = _reload_db_module(monkeypatch, tmp_path)
+    db_module = _db_at_tmp(monkeypatch, tmp_path)
     from app.api.sync import _build_manifest_for_user
 
     conn = db_module.get_system_db()
@@ -270,7 +267,7 @@ def test_rbac_inaccessible_table_never_gets_signed_url(tmp_path, monkeypatch):
     """A table the caller cannot access is absent from the manifest entirely
     (existing RBAC filter, upstream of this feature) -- so it can never
     carry a signed_url. Signed URLs never widen access."""
-    db_module = _reload_db_module(monkeypatch, tmp_path)
+    db_module = _db_at_tmp(monkeypatch, tmp_path)
     from app.api.sync import _build_manifest_for_user
     from src.distribution import write_mirror_index
     from src.repositories.data_packages import DataPackagesRepository
@@ -333,7 +330,7 @@ def test_signed_url_never_for_internal_rbac_tables(tmp_path, monkeypatch):
     so this guard, not the table gate, is what keeps the signed URL away
     (and it stays load-bearing now that internal tables are packageable and
     can legitimately reach a manifest)."""
-    db_module = _reload_db_module(monkeypatch, tmp_path)
+    db_module = _db_at_tmp(monkeypatch, tmp_path)
     from app.api.sync import _build_manifest_for_user
     from src.distribution import write_mirror_index
 
@@ -358,7 +355,7 @@ def test_signed_url_never_for_internal_rbac_tables(tmp_path, monkeypatch):
 def test_mirror_index_read_failure_fails_open_no_signed_urls(tmp_path, monkeypatch):
     """A store outage while reading the marker index must degrade to "no
     signed_urls this cycle" -- never a manifest-build failure."""
-    db_module = _reload_db_module(monkeypatch, tmp_path)
+    db_module = _db_at_tmp(monkeypatch, tmp_path)
     from app.api.sync import _build_manifest_for_user
 
     conn = db_module.get_system_db()
