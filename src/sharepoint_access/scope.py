@@ -15,6 +15,7 @@ from src.sharepoint_access.predicate import (
     ReadableSets,
     bound_file_exists_sql,
     bound_file_ids_sql,
+    collection_has_bound_file_sql,
 )
 
 MAX_FILE_ID_ARRAY = 100_000
@@ -139,14 +140,19 @@ class ReadScope:
         source = (
             "SELECT id FROM file_corpora" if candidates is None else "SELECT unnest(CAST(:rs_candidates AS text[]))"
         )
-        sp = self._bound_file("f.id")
-        query = sa.text(
-            f"SELECT c.id FROM ({source}) AS c(id) "
-            "WHERE NOT EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = c.id) "
-            "OR EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = c.id AND f.sp_origin <> 'sharepoint') "
-            f"OR EXISTS (SELECT 1 FROM corpus_files f WHERE f.corpus_id = c.id AND {sp.text})"
-        )
-        params = {**sp.params, "rs_candidates": sorted(candidates or ())}
+        params: dict[str, Any] = {"rs_candidates": sorted(candidates or ())}
+        readable = [
+            "(SELECT TRUE FROM corpus_files f WHERE f.corpus_id = c.id ORDER BY f.corpus_id, f.path LIMIT 1) IS NULL",
+            (
+                "(SELECT TRUE FROM corpus_files f WHERE f.corpus_id = c.id AND f.sp_origin <> 'sharepoint'"
+                " ORDER BY f.corpus_id LIMIT 1)"
+            ),
+        ]
+        if self.readable_sets.set_ids:
+            text, sets_params = collection_has_bound_file_sql("c.id", self.readable_sets)
+            readable.append(text)
+            params.update(sets_params)
+        query = sa.text(f"SELECT c.id FROM ({source}) AS c(id) WHERE {' OR '.join(readable)}")
         return frozenset(row[0] for row in self._execute(query, params))
 
     @cached_property

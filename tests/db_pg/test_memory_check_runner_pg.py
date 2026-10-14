@@ -961,11 +961,12 @@ def test_resolve_conflict_losers_are_never_regression_checks(world):
     assert _latest(proposal["id"])["regression_check_ids"] == [kept["id"]]
 
 
-@pytest.mark.parametrize("payload", [{"audience": "group:g_finance"}, {"domain_ids": ["md_finance"]}])
+@pytest.mark.parametrize("payload", [{"audience": "group:g_finance"}, {"domain_ids": ["md_deleted"]}])
 def test_a_proposal_the_runner_cannot_receive_ends_unverified_without_spending(world, payload):
-    from src.repositories import memory_checks_repo
+    from src.repositories import memory_checks_repo, memory_domains_repo
 
-    world.add_domain("md_finance", "md_finance", "md_finance")
+    world.add_domain("md_deleted", "md_deleted", "md_deleted")
+    memory_domains_repo().delete("md_deleted")
     proposal, _ = _update_proposal(world, **payload)
     executor = _executor()
     extractor = DraftingExtractor()

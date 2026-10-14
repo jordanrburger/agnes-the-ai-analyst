@@ -6961,6 +6961,7 @@ def _sync_cycle_minutes_for_display(default_seconds: int = 15 * 60) -> int:
     return max(1, seconds // 60)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/extraction", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/extraction", response_class=HTMLResponse)
 async def admin_extraction_fleet_page(
     request: Request,
@@ -8671,6 +8672,7 @@ async def admin_usage_redirect(_user: dict = Depends(require_admin)):
     return RedirectResponse(url="/admin/telemetry", status_code=308)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/telemetry", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/telemetry", response_class=HTMLResponse)
 async def admin_telemetry_page(
     request: Request,
@@ -8698,6 +8700,7 @@ async def admin_sessions_page(
     return templates.TemplateResponse(request, "admin_sessions.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/session-analysis", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/session-analysis", response_class=HTMLResponse)
 async def admin_session_analysis_page(
     request: Request,

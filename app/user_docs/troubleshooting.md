@@ -220,9 +220,13 @@ stays put. Each file can be up to 50 MB. A file over 3.5 MB reaches support as a
 download link instead of an attachment: the link works for 30 days and needs
 no sign-in, so anyone who has it can download the file in that time. An
 instance with no public https address set takes files up to 3.5 MB only.
-Files support attaches to a reply appear in the thread with it. One that
-could not be brought over, such as one larger than 50 MB, shows by its name
-only.
+Files support attaches to a reply appear in the thread with it. A file that
+has not arrived yet shows its name with "On its way" and turns into the file
+once it lands. One that could not be brought over, such as one larger than
+50 MB, shows its name with "Not available". {{ brand }} keeps trying a file
+that fails to arrive, and stops trying one that has kept failing for about
+two days, which then shows "Not available" too. If you need that file, ask
+support to attach it to a new reply.
 When support replies, you also get a notification in your [Inbox](/inbox) that
 opens the report.
 If your instance sends reports to a support team, you also get one when that

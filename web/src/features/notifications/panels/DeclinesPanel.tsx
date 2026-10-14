@@ -3,9 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError, unwrap } from '../../../api/errors'
-import { StateView } from '../../../patterns'
+import { StateView, Timestamp } from '../../../patterns'
 import type { NotificationItem } from '../api'
-import { relativeTime } from '../format'
 import { PageLink } from '../PageLink'
 import { Quote } from './Quote'
 import { changeSharingHref } from './SharingDecisionPanel'
@@ -104,7 +103,12 @@ export function DeclinesPanel({
               )}
               <p className="tw:m-0 tw:text-xs tw:text-muted-foreground">
                 {d.decided_by_name || 'An admin'}
-                {d.decided_at ? ` · ${relativeTime(d.decided_at, now)}` : ''}
+                {d.decided_at ? (
+                  <>
+                    {' · '}
+                    <Timestamp value={d.decided_at} now={now} />
+                  </>
+                ) : null}
               </p>
               {d.note?.trim() ? (
                 <Quote>{d.note.trim()}</Quote>

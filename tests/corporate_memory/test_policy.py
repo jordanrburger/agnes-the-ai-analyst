@@ -3,6 +3,7 @@ import pytest
 from src.corporate_memory.policy import policy_decision
 
 AUTO = {"enabled": True, "approval_policy": "auto", "min_distinct_users": 2}
+TRUSTING_AUTO = {**AUTO, "trust_upstream_approval": True}
 
 
 def _proposal(**overrides):
@@ -36,6 +37,12 @@ def test_a_verified_well_supported_single_domain_create_is_auto():
 )
 def test_anything_short_of_every_condition_waits_for_a_person(overrides):
     assert policy_decision(_proposal(**overrides), AUTO) == "review"
+
+
+@pytest.mark.parametrize("config", [AUTO, TRUSTING_AUTO])
+def test_an_admin_only_proposal_always_waits_for_a_person(config):
+    payload = {"domain_ids": ["md_finance"], "conflict_item_ids": [], "admin_only": True, "approved_upstream": True}
+    assert policy_decision(_proposal(payload=payload), config) == "review"
 
 
 @pytest.mark.parametrize("config", [None, {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}])

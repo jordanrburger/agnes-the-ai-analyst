@@ -10,9 +10,10 @@ import {
   type DetailSection,
   type KpiTile,
   TimeRange,
+  formatAbsolute,
 } from '../../patterns'
 import type { AdoptionWindow } from '../admin-adoption/api'
-import { WINDOW_OPTIONS, dayLabel, formatCount, formatUsd } from '../admin-adoption/sections'
+import { WINDOW_OPTIONS, formatCount, formatUsd } from '../admin-adoption/sections'
 import {
   adoptionUserApi,
   type AdoptionUserDay,
@@ -72,7 +73,7 @@ const TRENDS: { metric: TrendMetric; label: string; format: (value: number) => s
 ]
 
 function trendTiles(days: AdoptionUserDay[]): KpiTile[] {
-  const data = days.map((day) => ({ ...day, label: dayLabel.format(new Date(day.day)) }))
+  const data = days.map((day) => ({ ...day, label: formatAbsolute(day.day, { dateOnly: true }) }))
   const today = days.at(-1)
   return TRENDS.map(({ metric, label, format }) => ({
     label,

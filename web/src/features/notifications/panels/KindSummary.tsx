@@ -1,6 +1,7 @@
 import { Badge } from '@keboola/design'
+import { Timestamp } from '../../../patterns'
 import type { NotificationItem } from '../api'
-import { activityAt, relativeTime } from '../format'
+import { activityAt } from '../format'
 import { PageLink } from '../PageLink'
 import { isHandled } from '../state'
 import { summaryFor } from './summaryFor'
@@ -27,9 +28,7 @@ export function KindSummary({ item, now, onOpenPage, onMarkRead }: KindSummaryPr
         </h2>
         <p className="tw:text-sm tw:text-muted-foreground">
           {view.detail && `${view.detail} · `}
-          <time dateTime={at} title={new Date(at).toLocaleString()}>
-            {relativeTime(at, now)}
-          </time>
+          <Timestamp value={at} now={now} />
         </p>
       </div>
       {handled && (

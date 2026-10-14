@@ -1,4 +1,4 @@
-import { RowActions, type RowAction } from '../../patterns'
+import { RowActions, Timestamp, type RowAction } from '../../patterns'
 import { StatusBadge, runStatusTone } from './StatusBadge'
 import type { AgentRun } from './types'
 
@@ -6,10 +6,6 @@ export interface RunListProps {
   runs: AgentRun[]
   isAdmin: boolean
   onRetry?: () => void
-}
-
-function formatTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
 
 function duration(ms: number | null | undefined): string {
@@ -98,9 +94,7 @@ export function RunList({ runs, isAdmin, onRetry }: RunListProps) {
           <li key={run.id} className="tw:flex tw:flex-col tw:gap-1" data-run-id={run.id}>
             <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
               <StatusBadge tone={runStatusTone(run.status)}>{run.status}</StatusBadge>
-              {run.started_at ? (
-                <time dateTime={run.started_at}>{formatTime(run.started_at)}</time>
-              ) : null}
+              {run.started_at ? <Timestamp value={run.started_at} /> : null}
               {metrics.map((m) => (
                 <span key={m} className="tw:text-muted-foreground">
                   {m}

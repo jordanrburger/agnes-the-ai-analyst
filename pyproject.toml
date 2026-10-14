@@ -431,6 +431,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["app", "src", "connectors", "cli", "services", "config"]
+exclude = ["src/_builtin_marketplace"]
 
 # `agnes docs api` runs from the installed wheel, which carries no `docs/`
 # directory. Mapped under `cli/` rather than a top-level `docs/` so it cannot

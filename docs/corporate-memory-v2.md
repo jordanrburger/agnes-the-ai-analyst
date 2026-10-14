@@ -189,7 +189,38 @@ held cases the conversation is still consumed and the signal rows stay.
 
 For each signal the agent finds the nearest active items and open proposals.
 With the `embeddings` extra installed the search is semantic; without it, it
-uses word overlap. The model then picks one of six actions:
+uses word overlap. Before the model is asked, the signal is also compared with
+rejected proposals (ruling D5 in #3877: a rejected lesson does not return). The
+1,000 most recently decided rejected memory proposals are candidates, with no
+age limit; a lesson rejected longer ago than that can return. A rejected
+proposal matches when it is the same lesson: a cosine of at least 0.80 with
+embeddings (`SAME_LESSON_EMBEDDING`), or a word-overlap score of at least 0.30
+without them (`SAME_LESSON_LEXICAL`). Both floors were set on bge-small, where
+reworded lessons scored 0.83–0.91 and different lessons about the same table
+0.67–0.75; word overlap catches light rewording only (paraphrases scored
+0.22–0.36, different lessons 0.06–0.18). An active item or open proposal that
+is closer to the signal than the rejected proposal wins, so an ordinary update
+to an item is never blocked. A matching signal is not proposed: it is recorded
+as evidence on the rejected proposal, its conversation is consumed and linked
+to that proposal, the run counts it in `matched_rejected`, and the log names it
+`matches_rejected:<proposal id>`. Source gaps are treated the same way.
+
+A rejected lesson is reopened when at least two people (`REOPEN_MIN_NEW_USERS`)
+who are not in its evidence from before the rejection teach it in
+conversations that ended after it, and whose evidence is not withdrawn; a
+conversation with no recorded end never counts. The signal that reaches that
+count is not recorded on the rejected proposal: it goes to the model like any
+other, so a decision that fails is retried on the next run, and a
+proposal it creates carries `reopens_proposal_id` and a reason that names the
+rejected proposal, its rejection date and the reviewer's note. A re-extraction
+of conversations held before the rejection never reopens it. The rejected
+proposal then stops being a candidate; if the new proposal is rejected too, it
+takes its place. A deliberate suggestion, a capture the user confirmed
+(**Suggest for everyone**) or a Kai note approved upstream, reopens a matching
+rejected lesson at once, with the same reason, because the person suggesting it
+was promised a reviewer would see it.
+
+The model then picks one of six actions:
 
 - `create` — a new item;
 - `update` — a changed statement for an existing item that was right when
@@ -716,12 +747,20 @@ keeps the decision a person made.
 Only proposals addressed to everyone are checked. The runner cannot hold a
 group's data access, so a proposal addressed to a group ends `unverified`
 with `audience_not_checkable`, without drafting a check or spending anything,
-and waits for a person. The same holds for a proposal that names memory
-domains none of which is granted to everyone: the runner would never receive
-the item, so both arms would see the same bundle and the change could only
-show no lift. A check session sees only the memory domains the runner
-reaches, granted to the `Everyone` group or with the everyone scope, the same
-in both arms.
+and waits for a person. A proposal in any memory domain is checked, including
+a domain shared only with a staff group: a check session sees the memory
+domains the runner reaches (granted to the `Everyone` group or with the
+everyone scope) plus the proposal's own domains, the same in both arms. That is
+what the item's real readers receive. The extra domains belong to that one
+check session, never to the runner: its grants and group memberships do not
+change, and its own sandbox, knowledge search and bundle outside a check
+session still see only what everyone sees. A proposal that names several
+domains is checked against all of them at once, a library larger than any one
+reader's. That errs toward `no_lift`, which leaves the proposal to a person,
+never toward a false `verified`. It also runs the regression checks of every
+domain the item would join. A proposal whose every named domain
+has been deleted, and is not shared with everyone, ends
+`audience_not_checkable`: no reader would receive it.
 
 ### Settings
 
@@ -998,10 +1037,14 @@ an unchanged statement would only fail again. The reviewer edits and
 approves it, or rejects it and retires the item from its page. `recheck`
 evidence is never support for a revision.
 
-An item addressed to a group, or whose domains the check runner cannot see
-(no domain shared with Everyone), is never re-checked: the runner cannot act
-as the group. It gets one `unverified` / `audience_not_checkable` evaluation
-per revision and is never proposed for update on that basis.
+An item in a staff-only domain is re-checked like any other, with its domains
+added to the re-check session.
+
+An item addressed to a group, or whose every domain has been deleted and is not
+shared with everyone, is never re-checked: the runner cannot act as the group,
+and no reader receives the item. Such an item gets one `unverified` /
+`audience_not_checkable` evaluation per revision and is never proposed for
+update on that basis.
 
 **Staleness.** Each tick also proposes retiring active items that nobody
 received or retrieved, and no re-check verified, for `stale_after_days`
@@ -1077,7 +1120,7 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 1. **Nothing to restart.** The settings are live: every request and every job reads them on each call, and the scheduler re-derives its job list every minute (`RECONCILE_INTERVAL_SECONDS`), so a row whose feature you just turned on is added within a minute. That covers `session-facets` (session analysis), `corporate-memory-improve` (hourly), `corporate-memory-check` (every 10 minutes) and `corporate-memory-recheck` (hourly).
 
    **Verify they started:** open `/admin/improvement/health` → *Runs*, or run `agnes admin memory pipeline --json`. Within an hour `session-facets` has a recent run, and within 10 minutes `corporate-memory-check` does. "Run now" on `/admin/session-analysis` starts a session-analysis pass straight away.
-2. **Create memory domains** in `/admin/corporate-memory`. At least one is shared with **Everyone**, because a memory check runs only on everyone-addressed proposals and sees everyone's domains (spec rows 21 and 32). Share the group domains with their groups.
+2. **Create memory domains** in `/admin/corporate-memory`. A memory check runs only on everyone-addressed proposals and sees everyone's domains plus the proposal's own (spec rows 21 and 32), so a domain shared only with a staff group is checked too. Share the group domains with their groups.
 3. **Name curators** in `/admin/access`: grant `memory_domain_curation` on a domain to the people who review it.
 4. **Kai notes** (instances with a Keboola connection only). In `/admin/semantic-layer`, make sure a Keboola Metastore semantic source with a `connection_id` is enabled. Its sweep imports approved Kai notes (M5b). Without one, the source is absent, not failing.
 5. **Tell the pilot users where to look:** `/memory/items` for what they receive, and **Suggest for everyone** in chat.
