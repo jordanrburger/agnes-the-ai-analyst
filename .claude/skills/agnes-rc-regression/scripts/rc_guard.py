@@ -256,7 +256,7 @@ def main(argv: list[str]) -> int:
                 print(f"chat {s['id']}: archive {archived}, permanent delete {deleted}")
                 if archived not in (204, 404) or deleted not in (204, 404):
                     failed += 1
-        print(f"{len(hits)} chat(s) in the window" + (f", {failed} not deleted" if failed else ""))
+        print(f"{len(hits)} chat(s) in the window" + (f", {failed} with cleanup errors (check them)" if failed else ""))
         return 1 if failed else 0
     print(__doc__)
     return 2
