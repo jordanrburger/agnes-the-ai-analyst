@@ -70,14 +70,15 @@ search, Filter and Display grouped on the left. Actions live in the page
 header, never the toolbar. Never build a feature-specific filter bar or use a
 `Select` as a list filter:
 
-| Need                                                               | Use                                                                                                                                              |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Pick which set of records (All / Open / Failing, stat-card counts) | `ViewTabs` in `IndexPage` `views`, each tab a named preset, with a count when the list already knows it                                          |
-| Search the list                                                    | `IndexPage` `search`                                                                                                                             |
-| Any number of optional filters                                     | `IndexPage` `facets` (renders `FacetFilter`): one Filter menu, the applied `FacetChips` with "Clear all" and an "N of M" count under the toolbar |
-| Sort, table or cards, grouping, fields shown                       | `DisplayMenu` in `IndexPage` `display` (ordering, layout, grouping, fields); no sort `Select`, no clickable column headers                       |
-| Several kinds of record on one page                                | `IndexPage` `sharedToolbar` with an `IndexSection` per kind: one list grouped by kind, one toolbar                                               |
-| Legacy, frozen (do not add)                                        | the `IndexPage` `filter` slot and `ExclusiveFacetFilter`; `list-toolbar-guard.test.ts` lets their current users only shrink                      |
+| Need                                                                       | Use                                                                                                                                                                                                          |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Pick which set of records (All / Open / Failing, stat-card counts)         | `ViewTabs` in `IndexPage` `views`, each tab a named preset, with a count when the list already knows it                                                                                                      |
+| Search the list                                                            | `IndexPage` `search`                                                                                                                                                                                         |
+| Any number of optional filters                                             | `IndexPage` `facets` (renders `FacetFilter`): one Filter menu, the applied `FacetChips` with "Clear all" and an "N of M" count under the toolbar                                                             |
+| Sort, table or cards, grouping, fields shown                               | `DisplayMenu` in `IndexPage` `display` (ordering, layout, grouping, fields); no sort `Select`, no clickable column headers                                                                                   |
+| Several kinds of record on one page                                        | `IndexPage` `sharedToolbar` with an `IndexSection` per kind: one list grouped by kind, one toolbar                                                                                                           |
+| Filter a server-paged list (counts over every record, not the loaded page) | each `Facet` takes `counts` from the API and the menu shows those totals (no counts otherwise); values the server knows appear even when the page holds none, a zero is hidden unless picked or in `options` |
+| Legacy, frozen (do not add)                                                | the `IndexPage` `filter` slot and `ExclusiveFacetFilter`; `list-toolbar-guard.test.ts` lets their current users only shrink                                                                                  |
 
 The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`.
 
