@@ -124,13 +124,13 @@ function UrlCell({ m }: { m: Marketplace }) {
 export function tokenExpiryLabel(m: Marketplace): string | null {
   if (!m.has_token) return null
   if (m.token_expiry_status === 'expired')
-    return `expired ${formatTimestamp(m.token_expires_at, { dateOnly: true }) || '—'}`
+    return `expired ${formatTimestamp(m.token_expires_at?.slice(0, 10), { dateOnly: true }) || '—'}`
   if (m.token_expiry_status === 'expiring') {
     const days = m.token_expires_in_days ?? 0
     return days <= 0 ? 'expires today' : `expires in ${days} day${days === 1 ? '' : 's'}`
   }
   if (m.token_expiry_status === 'ok')
-    return `expires ${formatTimestamp(m.token_expires_at, { dateOnly: true }) || '—'}`
+    return `expires ${formatTimestamp(m.token_expires_at?.slice(0, 10), { dateOnly: true }) || '—'}`
   return 'expiry not recorded'
 }
 

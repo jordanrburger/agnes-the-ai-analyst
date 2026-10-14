@@ -21,7 +21,7 @@ export function nextNightlySync(): string {
     Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 3, 0, 0),
   )
   if (next <= now) next.setUTCDate(next.getUTCDate() + 1)
-  return formatTimestamp(next)
+  return formatTimestamp(next, { mode: 'absolute' })
 }
 
 export interface SyncScheduleFacts {
