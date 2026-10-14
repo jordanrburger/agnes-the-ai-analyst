@@ -464,7 +464,7 @@ def resolve_agent_authority(
     conn: Optional[duckdb.DuckDBPyConnection] = None,
     *,
     agent_row: Optional[dict] = None,
-    scope_rows: Optional[list[dict]] = None,
+    scope_by_agent: Optional[dict[str, list[dict]]] = None,
     reach: Optional[Callable[[str, str], frozenset[str]]] = None,
 ) -> AgentAuthority:
     """An agent's own resolved authority, per ``ResourceType`` — C2.2's
@@ -485,6 +485,8 @@ def resolve_agent_authority(
 
     if agent_row is None:
         agent_row = agents_repo().get_by_id(agent_id)
+    elif agent_row.get("id") != agent_id:
+        return {}
     if not agent_row or agent_row.get("deleted_at") is not None:
         return {}
     owner_user_id = agent_row.get("owner_user_id")
@@ -505,8 +507,8 @@ def resolve_agent_authority(
         resolved: set[str] = set()
         declared = (
             _agent_scope_rows(agent_id, item_type, conn)
-            if scope_rows is None
-            else [r for r in scope_rows if r.get("item_type") == item_type]
+            if scope_by_agent is None
+            else [r for r in scope_by_agent.get(agent_id, []) if r.get("item_type") == item_type]
         )
         for row in declared:
             item_id = row.get("item_id")
