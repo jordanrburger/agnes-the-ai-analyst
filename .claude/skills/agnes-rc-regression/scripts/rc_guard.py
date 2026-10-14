@@ -24,6 +24,7 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
@@ -107,6 +108,8 @@ def scan_files(paths: list[Path]) -> list[Path]:
     for path in paths:
         candidates = sorted(path.rglob("*")) if path.is_dir() else [path]
         files += [f for f in candidates if f.is_file() and not is_credential_store(f)]
+    if not files:
+        raise FileNotFoundError("nothing to scan: no file outside the credential stores")
     return files
 
 
@@ -154,6 +157,19 @@ class Client:
         if status != 200:
             raise SystemExit(f"GET {path} answered {status}")
         return payload
+
+
+def all_sessions(client: Client) -> list[dict]:
+    sessions: list[dict] = []
+    cursor = ""
+    while True:
+        page = client.get(
+            "/api/chat/sessions?all=true&limit=200" + (f"&cursor={urllib.parse.quote(cursor)}" if cursor else "")
+        )
+        sessions += extract_list(page)
+        cursor = page.get("next_cursor") if isinstance(page, dict) else None
+        if not cursor:
+            return sessions
 
 
 def take_snapshot(client: Client) -> dict:
@@ -213,16 +229,19 @@ def main(argv: list[str]) -> int:
         print("\n".join(diffs) if diffs else "no drift: lead admin, Admin members and flags match the snapshot")
         return 1 if diffs else 0
     if cmd == "chats":
-        hits = chats_in_window(extract_list(client.get("/api/chat/sessions?limit=200")), args[0], args[1])
+        hits = chats_in_window(all_sessions(client), args[0], args[1])
         for s in hits:
             print(f"chat {s['id']} {str(s.get('started_at'))[:19]}")
+        failed = 0
         if "--yes" in argv:
             for s in hits:
                 archived, _ = client.call("DELETE", f"/api/chat/sessions/{s['id']}")
                 deleted, _ = client.call("DELETE", f"/api/chat/sessions/{s['id']}/permanent")
                 print(f"chat {s['id']}: archive {archived}, permanent delete {deleted}")
-        print(f"{len(hits)} chat(s) in the window")
-        return 0
+                if archived not in (204, 404, 409) or deleted not in (204, 404):
+                    failed += 1
+        print(f"{len(hits)} chat(s) in the window" + (f", {failed} not deleted" if failed else ""))
+        return 1 if failed else 0
     print(__doc__)
     return 2
 

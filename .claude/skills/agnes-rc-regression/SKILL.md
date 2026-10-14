@@ -330,7 +330,8 @@ python -I $S/rc_guard.py leakcheck --env-file $RUN/rc.env --env-file $RUN/baseli
 
 `leakcheck` counts occurrences of both operator tokens in the agent's
 transcript and, recursively, its directory (skipping the credential stores
-themselves: `*.auth`, `*.env`, `state*.json`, `token.json`) and prints counts
+themselves: `*.auth`, `*.env`, `state.json`, `state.baseline-instance.json`,
+`token.json`) and prints counts
 only; a missing path is an error, never a clean result. Any hit stops the run: stop
 every agent, tell the operator which token leaked and where, and have it
 revoked before anything else. `verify` reports drift from the snapshot: the
@@ -547,10 +548,11 @@ The lead first restores every flag that differs from
 `server-config.before.json` (`rc_guard.py verify` names them): the purge skips
 a kind whose feature is off, so a flag left off would hide leftovers. Then it
 removes everything under the run's prefix on both instances, reviewing the
-dry run before the real one. When the dry run skips a kind because its
-feature is off, and `$RUN/C7*/flag_log.md` shows the run created objects of
-that kind in a flag window, the lead turns that flag on, purges, turns it off
-again and re-runs `verify`:
+dry run before the real one. The purge sees nothing of a kind whose feature
+is off, and its dry run does not say so. So C7 and C7b delete what they
+create in a flag window before turning the flag off again, and for every flag
+`$RUN/C7*/flag_log.md` lists, the lead turns it on, runs the purge, turns it
+off and re-runs `verify`:
 
 ```bash
 set -a; . <env-file>; set +a
