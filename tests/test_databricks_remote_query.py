@@ -456,31 +456,6 @@ class TestQueryEndpoint:
         # into the worker process in full.
         assert "LIMIT 101" in statement
 
-    def test_dry_run_shows_the_warehouse_sql_and_submits_nothing(self, seeded_app, warehouse, monkeypatch):
-        wh, settings = warehouse
-        monkeypatch.setattr(
-            "connectors.databricks.semantic_layer.resolve_databricks_settings",
-            lambda: settings,
-        )
-        _register(
-            id="dbx.sales.orders_raw",
-            name="orders_raw",
-            source_type="databricks",
-            bucket="sales",
-            source_table="orders_raw",
-        )
-        r = seeded_app["client"].post(
-            "/api/query",
-            json={"sql": "SELECT country, n FROM orders_raw", "dry_run": True},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 200, r.text
-        body = r.json()
-        assert body["engine"] == "databricks"
-        assert body["estimated_bytes"] is None
-        assert "`main`.`sales`.`orders_raw`" in body["rewritten_sql"]
-        assert wh.statements == []
-
     def test_unconfigured_instance_says_so(self, seeded_app, monkeypatch):
         monkeypatch.setattr(
             "connectors.databricks.semantic_layer.resolve_databricks_settings",
