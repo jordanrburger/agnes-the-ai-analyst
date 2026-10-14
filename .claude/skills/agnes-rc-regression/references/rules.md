@@ -42,6 +42,16 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
 - Every name you create starts with `rcqa-<run_id>-<charter>-`. New users use
   `@example.com` addresses and `send_invite: false`. No email to real addresses.
 - Delete what you created at the end; list what you could not delete.
+- No blind write sweeps: never send POST/PUT/PATCH/DELETE to a list of routes
+  by script. A write goes only to your own object, after reading its handler
+  in $RUN/src. Never call reprocess, rebuild, purge, reset, reindex, publish,
+  sync-trigger or restart endpoints (a blind sweep once wiped an instance's
+  usage rollups).
+- Probe sizes: request bodies at most 1 MiB, id lists at most 100 items,
+  results at most 20 MB. An availability problem is shown at the smallest size
+  that proves it, measured as /api/health latency, never by taking the instance
+  down (a 20000-id request once blocked one for four minutes).
+- Every timestamp you write is UTC and says so.
 - Do not modify or delete the seeded personas, groups, collections, data
   packages or grants. Do not rotate or revoke the admin PAT.
 - Feature flags: only the charters named here may toggle flags (<list>), never
@@ -61,6 +71,8 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
 
 ## Output (mandatory)
 Write to $RUN/<charter>/:
+0. coverage_status.csv: header `id,status,note`, one row per inventory row
+   you own (status pass | finding:<id> | blocked:<reason> | n/a:<reason>).
 1. checklist.md: every must-check item with a status (pass / fail /
    blocked: <reason> / n/a: <reason>) and one line of evidence. Never mark an
    item you did not execute as pass.

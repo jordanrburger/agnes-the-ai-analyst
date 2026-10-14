@@ -1,0 +1,2 @@
+### Internal
+- The release-candidate regression skill (`agnes-rc-regression`) now runs as one operator in a full mode (the whole application, for a minor release) or a patch mode (the diff only), with scripts that mint persona credentials, fetch the live surface, build the coverage inventory and merge coverage across agents, ready-made agent prompts including a second pass, and guardrails against write sweeps and oversized probes.

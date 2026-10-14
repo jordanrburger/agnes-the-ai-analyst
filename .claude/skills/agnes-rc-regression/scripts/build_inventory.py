@@ -1,0 +1,159 @@
+import argparse
+import csv
+import json
+import re
+from collections import Counter
+from pathlib import Path
+
+FIELDS = ["id", "surface", "item", "owner", "source", "note"]
+
+API_OWNERS = [
+    (r"^/(auth|api/auth|login|logout|api/mcp-connect|api/me/tokens|api/oauth|oauth|\.well-known)", "C3"),
+    (r"^/api/admin/(server-config|switches|features|flags)", "C7"),
+    (
+        (
+            r"^/api/(query|catalog|data|tables|snapshot|snapshots|sync|manifest|packages|data-packages|data_packages"
+            r"|collections|cli|schema|describe|stack|upload|ingest)"
+        ),
+        "C6",
+    ),
+    (r"^/cli", "C6"),
+    (r"^/api/(jobs|admin/jobs|worker|leases|queue)", "C5"),
+    (r"^/api/(chat|v1/agents|agents|sessions|voice|broker|approvals|drafts|schedules|triggers|agent)", "C4"),
+    (r"^/api/admin/(agents|chat|sessions|session-analysis|broker)", "C4"),
+    (r"^/api/admin/", "C2"),
+    (r"^/api/(users|groups|grants|access|resource)", "C2"),
+]
+MCP_OWNERS = [
+    (r"query|catalog|table|schema|snapshot|metric|describe|sql|data_package|sample", "C6"),
+    (r"agent|chat|delegate|schedule|session", "C4"),
+    (r"fact_|admin|grant|group|user|access", "C2"),
+]
+CLI_OWNERS = {"auth": "C3", "agent": "C4", "chat": "C4"}
+
+
+def owner_of(rules: list[tuple[str, str]], text: str, fallback: str) -> str:
+    return next((owner for pattern, owner in rules if re.search(pattern, text)), fallback)
+
+
+def pages(src: Path):
+    for path in sorted((src / "web" / "pages").glob("*.json")):
+        record = json.loads(path.read_text())
+        if record.get("path"):
+            flags = ",".join(k for k in ("spa", "legacy", "guard", "admin", "staged", "mirror") if record.get(k))
+            yield {
+                "id": f"PAGE-{path.stem}",
+                "surface": "page",
+                "item": record["path"],
+                "owner": "C1",
+                "source": "web/pages",
+                "note": flags,
+            }
+
+
+def api_routes(live: Path):
+    spec = json.loads((live / "openapi.json").read_text())
+    for path, operations in sorted(spec.get("paths", {}).items()):
+        for method in sorted(operations):
+            if method.upper() not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+                continue
+            owner = owner_of(API_OWNERS, path, "C8")
+            if owner == "C8" and method == "post" and not path.rstrip("/").endswith("}"):
+                owner = "C5"
+            yield {
+                "id": f"API-{method.upper()}-{path}",
+                "surface": "api",
+                "item": f"{method.upper()} {path}",
+                "owner": owner,
+                "source": "openapi",
+                "note": "",
+            }
+
+
+def mcp_tools(live: Path):
+    for tool in json.loads((live / "mcp_tools.json").read_text()):
+        yield {
+            "id": f"MCP-{tool['name']}",
+            "surface": "mcp",
+            "item": tool["name"],
+            "owner": owner_of(MCP_OWNERS, tool["name"], "C8"),
+            "source": "tools/list",
+            "note": "",
+        }
+
+
+def cli_commands(live: Path):
+    for name in json.loads((live / "cli_commands.json").read_text()):
+        first = name.split(" ")[0]
+        owner = CLI_OWNERS.get(
+            first,
+            "C6"
+            if first
+            in {
+                "admin",
+                "query",
+                "catalog",
+                "snapshot",
+                "pull",
+                "push",
+                "schema",
+                "describe",
+                "stack",
+                "sync",
+                "metrics",
+            }
+            else "C8",
+        )
+        yield {
+            "id": f"CLI-{name.replace(' ', '.')}",
+            "surface": "cli",
+            "item": f"agnes {name}",
+            "owner": owner,
+            "source": "cli",
+            "note": "",
+        }
+
+
+def flags(config: Path):
+    for flag in json.loads(config.read_text())["feature_flags"]:
+        yield {
+            "id": f"FLAG-{flag['name']}",
+            "surface": "flag",
+            "item": f"{flag['name']}={flag['effective']}",
+            "owner": "C7",
+            "source": "server-config",
+            "note": flag.get("source", ""),
+        }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Build $RUN/coverage/coverage.csv: every page, API route, MCP tool, CLI command and feature flag "
+        "of the RC, each with an owning charter."
+    )
+    parser.add_argument("--run-dir", required=True, type=Path)
+    args = parser.parse_args()
+    run = args.run_dir
+    live = run / "coverage" / "live"
+    rows = [
+        *pages(run / "src"),
+        *api_routes(live),
+        *mcp_tools(live),
+        *cli_commands(live),
+        *flags(run / "baseline" / "server-config.before.json"),
+    ]
+    out = run / "coverage" / "coverage.csv"
+    with out.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=FIELDS)
+        writer.writeheader()
+        writer.writerows(rows)
+    print(
+        len(rows),
+        "rows",
+        dict(sorted(Counter(r["owner"] for r in rows).items())),
+        dict(Counter(r["surface"] for r in rows)),
+    )
+
+
+if __name__ == "__main__":
+    main()
