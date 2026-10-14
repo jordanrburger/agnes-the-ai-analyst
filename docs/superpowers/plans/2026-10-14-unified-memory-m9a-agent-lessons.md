@@ -16,6 +16,14 @@
   - **Retention, as M9's.** A dropped lesson's signal (duplicate, declined, refused) is deleted, unconsumed ones older than 14 days are deleted at each routing, and deleting an agent's note deletes the signal behind it. `src/session_purge.py::purge_user` also deletes `memory_signals` with `origin = 'agent_capture' AND user_id = :user` (the caller's words). Task 3's test asserts the `agent_capture` rows left after the duplicate, the stale and the deleted cases, as M9's `test_a_personal_subject_never_lingers_after_routing_expiry_or_deletion` does.
   - **No lesson is lost to a failed write** (Devin review). The agent lessons are stored in the same transaction as the conversation's organisation set: `replace_for_conversation` gains a keyword `agent_rows: list[dict] = ()` and inserts them under `origin='agent_capture'` (idempotent, as `record_agent_signals`) before it commits, so either both are stored or neither is and the capture stays pending for its retry. Only routing runs outside that transaction, and a routing failure leaves the signals unconsumed: `route_pending_agents()` (in `agent_capture.py`, routing every agent with unconsumed signals inside the window) runs at the end of every improvement run, so a lesson whose routing failed is routed within one run. Task 4's test gains one case: when `route_agent` raises, the capture is still `STORED` with its lessons in `agent_rows`; `route_pending_agents()` (Task 3) routes them at the end of the next improvement run.
   - **The organisation reads keep `owner_user_id IS NULL`** beside the routed-origin exclusion.
+  - **Vašek Nosek's review of 2026-10-14** (#4481; supersedes the tasks below where they differ):
+    - **Only an org-wide lesson with no personal data goes to the agent** (his point 2). A lesson is kept with the agent only when its draft's `audience_hint` is `org-wide` and its `pii_findings` is empty. A `team` or `personal` audience, or any finding, leaves the draft in the conversation's organisation set, where review handles audiences and contact details as today. An approved agent note reaches every caller, so it must hold nothing narrower than everyone. Task 4's split adds both conditions (`_stays_with_agent`), and its test adds one `team` lesson that stays in `organisation`. Facts drawn from a source only that caller can read stay an open question for Jordan Burger's ruling on the agent loop (below).
+    - **Clean-up runs every improvement run, whatever the switch** (his point 6). `route_pending_agents()` calls `delete_stale_agent_signals(before=_lookback_start())` first, before it checks `agent_capture_on()`, so a lesson whose switch was turned off, or whose agent was deleted, is still deleted after 14 days. `route_agent` keeps its own call.
+    - **Erasing a person erases what was built from their words** (his point 6). `purge_user` first deletes every pending agent note whose id is the `capture_id` of one of the person's `agent_capture` signals (through `agent_memories_repo()`), then the signals. An active note stays: the owner approved it, and it names no caller.
+    - **An agent set to `off`, or a conversation started without memory, keeps today's behaviour** (his point 7, a ruling). `off` refuses the agent's notebook, as for the agent's own writes; it does not take the conversation out of the organisation's loop, which never read the agent's setting. So `capturing_agent` returns `None` and the conversation's lessons go to organisation review exactly as a default-agent conversation's do. Spec §5.5 point 4 now says so. Cost if wrong: an owner who turned memory off expects the agent's conversations to teach nothing at all; the alternative is to drop the lessons, one line in `capture_signals`.
+    - **Under the U5 hold, an agent set to `auto` still waits** (his point 8). The guide's section (Task 5) says so, and spec §14's M9b row covers agent lessons.
+    - **Deferral at the pending cap is not silent** (his point 3, part). A lesson deferred because the owner's notebook holds `agent_memory_max_pending` notes logs `memory.agent_capture` with `status="deferred"` once per routing, so a full queue shows in the audit log. Whether an unread queue falls back to organisation review is for Jordan Burger (below).
+  - **Open for Jordan Burger's ruling** (his points 2, 3 and 5, pushing back on U17/U19 and on shipping M9a now): send organisation-kind lessons from an agent's conversation to organisation review as well ("learned in agent X"), or fall back to review after N days unread; give agent owners an Inbox item; and whether M9a ships before the switch's default is decided. Build nothing of M9a before that ruling.
   - **Readers.** Once M10 lands, the router's reads take `MemoryReader.agent_router(agent_id)` (M10 adds it).
 
 - **Order.** Build after M9 (#4314) merges: this plan reuses M9's router module layout, `content_hash`, the lookback constant and M9's migration pattern. Until then, build on M9's branch.
@@ -972,8 +980,8 @@ In `capture_signals`, after the incomplete branch, split the organisation drafts
     organisation = [draft for draft in drafts if draft.owner_user_id is None]
     lessons: list[MemorySignalDraft] = []
     if agent is not None:
-        lessons = [replace(d, agent_id=agent["id"]) for d in organisation if d.signal_kind in EXCERPTABLE_KINDS]
-        organisation = [d for d in organisation if d.signal_kind not in EXCERPTABLE_KINDS]
+        lessons = [replace(d, agent_id=agent["id"]) for d in organisation if _stays_with_agent(d)]
+        organisation = [d for d in organisation if not _stays_with_agent(d)]
 ```
 
 The `replace_for_conversation` call stores `organisation` as `rows` and the lessons as `agent_rows`, in one transaction, so a lesson is never lost while its conversation is marked stored:
@@ -1013,6 +1021,13 @@ Only routing runs after it, guarded, beside M9's personal block and under the sa
 
 The import is inside the function because `agent_capture` imports `app.api.agent_memory`, which imports the improvement modules.
 
+with, beside `_capturing_agent_or_none`:
+
+```python
+def _stays_with_agent(draft: MemorySignalDraft) -> bool:
+    return draft.signal_kind in EXCERPTABLE_KINDS and draft.audience_hint == "org-wide" and not draft.pii_findings
+```
+
 `EXCERPTABLE_KINDS` is `user_taught`, `user_corrected`, `source_gap`: exactly U17's organisation-kind lessons. `knowledge_missing` drafts stay in `organisation`.
 
 - [ ] **Step 4: Run the capture and driver tests**
@@ -1038,7 +1053,7 @@ git commit -m "feat(memory): capture keeps a named agent's lessons with the agen
 ```markdown
 ## Lessons your agents learn
 
-When your organization has turned it on, {{ brand }} learns from conversations with the agents you own and keeps what it learns with that agent: a correction someone made, a definition someone taught it. Each lesson waits in the agent's notes for you to approve, with the date of the conversation it came from; once approved, every run of the agent uses it. You see the lesson itself, never who said it. To share a lesson with the whole organization, choose **Suggest for everyone**: it goes to your organization's review, and the agent stops keeping it as its own note. Conversations with your own default chat are not affected.
+When your organization has turned it on, {{ brand }} learns from conversations with the agents you own and keeps what it learns with that agent: a correction someone made, a definition someone taught it. Each lesson waits in the agent's notes for you to approve, with the date of the conversation it came from; once approved, every run of the agent uses it. Each lesson waits for you even when the agent saves on its own (Automatic), while your organization holds every automatically found note for review. You see the lesson itself, never who said it. To share a lesson with the whole organization, choose **Suggest for everyone**: it goes to your organization's review, and the agent stops keeping it as its own note. Conversations with your own default chat are not affected.
 ```
 
 Use the label the agent builder gives an agent's notes (`grep -rni "memor" web/src/routes/agents* | head`).

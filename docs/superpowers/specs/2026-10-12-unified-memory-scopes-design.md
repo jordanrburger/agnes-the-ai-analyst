@@ -586,7 +586,13 @@ in the organisation loop exactly as today.
 4. **The agent's owner decides.** One click approves or dismisses, on the
    agent's notes (`/api/v1/agents/{id}/memories`, `agnes agent memory …`).
    Under U5's hold it always waits, whatever the agent's `memory_write_mode`;
-   `off` refuses, as for the agent's own writes.
+   `off` refuses the agent's notebook, as for the agent's own writes. It does
+   not take the conversation out of the organisation's loop: the lessons of an
+   agent set to `off`, or of a conversation started without memory, go to
+   organisation review as a default-agent conversation's do (ruling of
+   2026-10-14 on Vašek Nosek's review). Only a lesson whose audience is
+   everyone and that carries no personal data stays with the agent; anything
+   narrower stays in organisation review.
 5. **Personal signals stay personal.** A `user_stated_self` signal from a named
    agent's private conversation is the caller's personal fact and routes to
    the caller's personal scope (§5.4), never to the agent.
@@ -916,7 +922,10 @@ an MCP classification, per the `CONTRIBUTING.md` sync-map.
 
 **B2 against B1.** From M9, the memory benchmark's B2 arm runs as designed
 (benchmarks design §3.3, §4.1), but through the chat corpus (§18 Q5, revised
-2026-10-14): each session relayed through the chat surface, as B1 does, then
+2026-10-14): each session relayed through the chat surface one owner line per turn (a
+single relayed transcript is one paragraph over the 600-character typed-text
+limit, so the personal pass would drop it), with the partner's preceding line
+quoted as context (a `>` line, which the personal pass also drops), then
 chat-corpus session analysis run under the bench user's `auto` setting (notes that
 pass §5.4.1's gates land active; the harness approves the ones that wait, so B2
 measures what is captured, and reports how many waited), then the same
@@ -973,7 +982,7 @@ built, after the in-flight M6 migrations (§15).
 |---|---|---|---|
 | **M8** | **Note quality.** `agnes_memory.md` renders dates; `remember`'s description resolves relative dates, names the subject, and allows people the person works with (§10). Measured on B1. | none | — |
 | **M9** | **Personal signals, into today's notebook.** Requires corporate memory (U12). Facet kind `user_stated_self` (defined at the signals prompt version after v5; v5 ships its structure only, 2026-10-14), the personal excerpt pass, the re-run for personal-hint drafts, `memory_signals.owner_user_id`, the router writing through `write_memory` into `agent_memories` (pending notes linked to their signal by `capture_id`), the `personal_memory_capture` switch, and the B2 arm. | small | M8 |
-| **M9b** | **Auto-apply and its safeguards** (§5.4.1, U5). Gates 2–4: the first-person and instruction checks, `agent_memories.captured_signal_id` and `auto_applied_at`, the next-chat notice with undo and the "added automatically" mark. Planned only after the U5 re-review; until then every captured note waits. | small | M9 |
+| **M9b** | **Auto-apply and its safeguards** (§5.4.1, U5). Gates 2–4: the first-person and instruction checks, `agent_memories.captured_signal_id` and `auto_applied_at`, the next-chat notice with undo and the "added automatically" mark. Planned only after the U5 re-review; until then every captured note waits, and so does every agent lesson, whatever the agent's `memory_write_mode` (M9a). The ruling says whether agent lessons get the same gates. | small | M9 |
 | **M9a** | **Agent lessons, into the agent's notebook** (§5.5). `ConversationRecord.agent_id` (with session analysis), `memory_signals.agent_id` and `improvement_proposal_evidence.agent_id`, the organisation reads' exclusion of the agent-capture origins, the agent router writing pending `agent:<id>` notes through `write_memory`, `suggest_note` carrying `agent_id`, and the `agent_memory_capture` switch. | small | M9 |
 | **M10** | **Scopes on `memory_items`.** `audience` → `scope`, group names → ids, the scope columns, `MemoryReader` on every read, the organisation reader in the pipeline (excluding M9's personal and M9a's agent-capture origins), the isolation sweep. No personal rows yet. If #4465's R3 is ruled, `channel` joins the scope kinds (`scope_channel_id`). | yes | M6, M9, M9a |
 | **M11** | **Notebooks move into `memory_items`.** The §4.2 migration, `write_memory` re-pointed, the façade, `user_memory_settings`, personal hard erase, the admin counts and erase, the admin read removed, `agent_memories` and its DuckDB pair deleted. | yes | M9, M10 |
@@ -1099,7 +1108,13 @@ Each has the design's default, which stands unless the review changes it.
    the facet model cannot tell them from what the person typed (the kind fired
    in 64 of 80 even with a tightened definition). Schedules, API-key sessions,
    webhooks and shared threads are never read. B2 relays through chat instead
-   of uploads (§12).
+   of uploads (§12). **What lets uploaded sessions back in:** a typed-text
+   marker on each uploaded user turn, set by the uploader from what Claude
+   Code records as a prompt the person typed, as opposed to a pasted brief, a
+   skill's text, a hook's output or a scheduled prompt. Its owner is the
+   analyst CLI's session upload (`agnes push`). It is not scheduled; once the
+   marker exists, the same v6 eval re-run on uploaded transcripts decides, and
+   `TYPED_ORIGINS` gains the analyst origin only if that eval passes.
 6. **Personal items in `agnes pull`.** Default: yes from M12, but never into a
    file a repository commits. The analyst workspace is usually a git
    repository, and `agnes init` writes no `.gitignore` for `.claude/rules/`, so
