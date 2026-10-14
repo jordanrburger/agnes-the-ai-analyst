@@ -1570,7 +1570,20 @@ The spawn seam (`:4188-4214`) becomes:
 
 - [ ] **Step 7: Delete what is gone, port what still guards something**
 
-- `app/chat/agent_profile.py` loses the render path listed under Files, and its module docstring's paragraph 3. It keeps `memory_audience_is_public` (#4484), which Task 5 calls. `tests/db_pg/test_agent_memory_caller_scope_pg.py::test_a_shared_caller_gets_only_their_own_notes_until_the_owner_shares` is not deleted or ported: it drives a Slack-thread session through the API and must pass unchanged, now through Task 5's selection. `git grep -n "materialize_memories\|render_memories\|select_in_budget\|record_session_memory_delivery" -- app src scripts` must find nothing.
+- `app/chat/agent_profile.py` loses the render path listed under Files, and its module docstring's paragraph 3. It keeps `memory_audience_is_public` (#4484), which Task 5 calls.
+- `tests/db_pg/test_agent_memory_caller_scope_pg.py` reads the delivered file through its `_notebook(session)` helper, which calls `kai._agent_workspace_members` and loses the memory part of it in this task. Re-point the helper only, to this task's seam:
+
+  ```python
+  def _notebook(session) -> str:
+      from app.api.kai import _session_memory_members
+      from src.memory_rules import AGENT_NOTES_PATH
+      from src.repositories import users_repo
+
+      owner = users_repo().get_by_email(session.user_email)
+      return _session_memory_members(session, owner).get(AGENT_NOTES_PATH, b"").decode("utf-8")
+  ```
+
+  `test_a_shared_caller_gets_only_their_own_notes_until_the_owner_shares`, #4484's Slack-thread guard, keeps every assertion: a caller's private note never reaches another caller's session or the channel thread, and the owner's note reaches both only once shared. It is not deleted or merged into Task 4's test. `git grep -n "materialize_memories\|render_memories\|select_in_budget\|record_session_memory_delivery" -- app src scripts` must find nothing.
 - `tests/test_agent_memory_materialize.py` pins the deleted helpers. Port its three containment tests to `write_session_memory_files`, keeping their assertions:
   - `never_writes_through_the_shared_claude_link`;
   - `copies_the_workspace_not_a_repointed_link`;
