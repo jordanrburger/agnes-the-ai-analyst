@@ -92,7 +92,7 @@ Two duplicates are resolved on the way: the Agnes HTTP client (`scripts/eval/arm
 - **Source.** User questions from the pilot instance's chat sessions dated after the **ontology freeze date** `D`,
   which the lock records. A question asked before `D` is excluded, whatever its content.
 - **Exclusions, applied before sampling:**
-  - anything within a fixed embedding-similarity threshold of the ten workbook prompts, the twelve sandbox questions, or
+  - anything within a fixed word-overlap similarity threshold of the ten workbook prompts, the twelve sandbox questions, or
     any question the ontology or the agent prompts were tuned on, followed by a manual pass over the near misses;
   - questions that need a turn of context the sample cannot carry (a follow-up such as "and for last year?");
   - questions whose answer would require data the pilot instance does not hold.
