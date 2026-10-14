@@ -1159,15 +1159,15 @@ git commit -m "feat(memory): one selection allocates organisation items, persona
 
 - [ ] **Step 1: Extend the date test** (basic coverage of spec §10's "the renderer prints `observed_at`")
 
-In `tests/test_chat_user_memory_rules.py`, extend M8's `test_a_note_carries_the_utc_calendar_date_it_was_saved_and_never_a_false_one`. Add a sixth note whose `observed_at` and `created_at` differ, and one assertion; the rest of the test stays:
+In `tests/test_chat_user_memory_rules.py`, extend M8's `test_a_note_carries_the_utc_calendar_date_it_was_saved_and_never_a_false_one`. Add a seventh note whose `observed_at` and `created_at` differ (M8 left six, `m1`–`m6`), and one assertion; the rest of the test stays:
 
 ```python
-        {"id": "m6", "content": "f", "observed_at": datetime(2026, 10, 1, 9, 0, tzinfo=UTC), "created_at": datetime(2026, 10, 7, 9, 0, tzinfo=UTC)},
+        {"id": "m7", "content": "g", "observed_at": datetime(2026, 10, 1, 9, 0, tzinfo=UTC), "created_at": datetime(2026, 10, 7, 9, 0, tzinfo=UTC)},
 ```
 
 ```python
-    lines = dict(zip(("m1", "m2", "m3", "m4", "m5", "m6"), fence.splitlines()))
-    assert "(2026-10-01)" in lines["m6"] and "2026-10-07" not in lines["m6"]
+    lines = dict(zip(("m1", "m2", "m3", "m4", "m5", "m6", "m7"), fence.splitlines()))
+    assert "(2026-10-01)" in lines["m7"] and "2026-10-07" not in lines["m7"]
 ```
 
 Import `UTC` beside the test's existing `datetime` import.
@@ -1175,7 +1175,7 @@ Import `UTC` beside the test's existing `datetime` import.
 - [ ] **Step 2: Run it to verify it fails**
 
 Run: `.venv/bin/pytest tests/test_chat_user_memory_rules.py -q`
-Expected: FAIL on the `m6` assertion (the line shows `2026-10-07`).
+Expected: FAIL on the `m7` assertion (the line shows `2026-10-07`).
 
 - [ ] **Step 3: Implement**
 
