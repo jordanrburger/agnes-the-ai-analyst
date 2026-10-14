@@ -953,7 +953,9 @@ export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail 
               setDestPath(file?.name ?? '')
             }}
           >
-            <FileUpload.DropZone inputId="dda-file-picker" />
+            <FileUpload.DropZone inputId="dda-file-picker" className="tw:py-4">
+              Drop a file, or click to browse
+            </FileUpload.DropZone>
             {picked && (
               <FileUpload.FileList
                 files={[picked]}
