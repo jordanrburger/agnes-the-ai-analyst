@@ -276,6 +276,35 @@ deadline, a rate limit or a model timeout stops and leaves the current
 conversation unconsumed, so the next run picks it up and skips what was
 already recorded.
 
+Each conversation signal also records its own consumption: when a
+conversation is marked consumed, every one of its signals gets `consumed_at`,
+and `consumed_by_proposal_id` names the proposal the lesson created or
+attached to (empty when the decision was `no_change` or the lesson was
+skipped). Migration `0296_memory_signal_consumption` backfills both for
+conversations consumed before that release, linking the proposal whose
+evidence from the same conversation has the same statement. The agent reads
+only the unconsumed signals of a conversation.
+
+That record is what carries consumption across a signals prompt-version change
+(Session Analysis v2 spec, slice SA2-6). A new version re-extracts every
+conversation, and its capture replaces the older version's signals. A new
+signal whose kind and subject (compared after collapsing whitespace and
+lowercasing) match a consumed signal of an older version of the same
+conversation, at the same conversation end, is written consumed, with the
+older signal's `consumed_by_proposal_id`. A conversation that has grown since
+its older capture carries nothing: a later turn may correct a lesson under the
+same subject, so all of its signals go to the agent, which skips the
+statements already recorded as evidence. A lesson already proposed, or rejected, therefore
+does not return as new, and no model call is spent on it. Signals the new
+prompt finds that the old one did not stay unconsumed, and the conversation is
+offered to the agent for those alone. When every new signal matches, the
+capture is written consumed and the agent never reads it. The match is exact
+on the normalized subject. A reworded subject is not matched and reaches the
+agent like a new lesson.
+Any new signal that matches an older one, consumed or not, also keeps the
+older signal's `created_at`, so an Open Knowledge Question's first-seen date
+survives the re-extraction.
+
 A model error that is the account's, not the request's — rejected credentials,
 an exhausted budget, or a model that does not exist for the configured
 provider — fails the job instead of being papered over: the current
@@ -690,8 +719,9 @@ with `audience_not_checkable`, without drafting a check or spending anything,
 and waits for a person. The same holds for a proposal that names memory
 domains none of which is granted to everyone: the runner would never receive
 the item, so both arms would see the same bundle and the change could only
-show no lift. A check session sees only the memory domains the
-runner's everyone scope reaches, the same in both arms.
+show no lift. A check session sees only the memory domains the runner
+reaches, granted to the `Everyone` group or with the everyone scope, the same
+in both arms.
 
 ### Settings
 
@@ -734,7 +764,10 @@ moving on to the next proposal.
 ### The runner
 
 Checks run as `memory-check-runner@system.local`, a system identity with the
-everyone scope, the access every person has and never Admin. A question that
+access every person has and never Admin: it reaches everyone-scoped grants,
+and every check or re-check tick puts it back in the seeded `Everyone` group,
+so whatever an admin shares with `Everyone` (a memory domain, a data package)
+reaches the checks too. A question that
 needs a restricted table therefore fails in both arms and leaves the proposal
 to a person. The runner's sessions never appear in session analysis, memory
 signals, usage (`memory_item_usage`) or anyone's history, and a check

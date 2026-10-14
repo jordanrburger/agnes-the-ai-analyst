@@ -1704,7 +1704,9 @@ missing, or a DuckDB app-state backend). `GET topics/{topic_id}` lists one
 topic's member conversations, nearest-centroid first. `POST topics/refit`
 enqueues a whole-corpus refit under the same idempotency key the automatic
 assign job uses, so clicking it during an in-flight fit joins that run
-rather than racing a second one.
+rather than racing a second one. `GET status` carries the same read-side
+answer as `clustering: {available, reason}`, so a switched-on instance with
+no topics says why.
 
 - /api/admin/session-analysis/summary
 - /api/admin/session-analysis/facets

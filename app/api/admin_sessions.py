@@ -67,6 +67,91 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin/sessions", tags=["admin-sessions"])
 
 
+class SessionsOutcomesAvailability(BaseModel):
+    available: bool
+    reason: str | None = None
+    extraction_enabled: bool
+
+
+class SessionsAnnotationsAvailability(BaseModel):
+    available: bool
+    reason: str | None = None
+
+
+class SessionsListResponse(BaseModel):
+    rows: list[dict[str, Any]]
+    outcomes: SessionsOutcomesAvailability
+    annotations: SessionsAnnotationsAvailability
+    total: int
+    limit: int
+    offset: int
+    next_offset: int | None = None
+
+
+class SessionsSearchReport(BaseModel):
+    q: str
+    candidates: int
+    considered: int
+    scanned: int
+    scanned_bytes: int
+    unreadable: int
+    unsearched: int
+    matched: int
+    complete: bool
+    stopped: list[str]
+
+
+class SessionsSearchResponse(BaseModel):
+    rows: list[dict[str, Any]]
+    outcomes: SessionsOutcomesAvailability
+    annotations: SessionsAnnotationsAvailability
+    search: SessionsSearchReport
+    limit: int
+
+
+class SessionsKpisTrend(BaseModel):
+    bucket: str
+    points: list[dict[str, Any]]
+
+
+class SessionsKpisResponse(BaseModel):
+    sessions_total: int
+    distinct_users: int
+    error_sessions: int
+    tool_calls_total: int
+    tool_errors_total: int
+    tool_error_rate: float
+    tokens_total: int
+    cost_usd_total: float | None = None
+    session_coverage: str
+    measured_sessions: int
+    unmeasured_sessions: int
+    cost_basis: Any = None
+    default_priced_sessions: int
+    per_model_sessions: int
+    cache_accounting: str
+    duration_seconds: Any = None
+    trend: SessionsKpisTrend
+    failing_tools: list[dict[str, Any]]
+
+
+class SessionsFacetCount(BaseModel):
+    value: str | None = None
+    count: int
+
+
+class SessionsFacetsResponse(BaseModel):
+    users: list[SessionsFacetCount]
+    models: list[SessionsFacetCount]
+    sources: list[SessionsFacetCount]
+    tags: list[dict[str, Any]]
+    tags_read_failed: bool
+
+
+class SessionsViewsResponse(BaseModel):
+    views: list[dict[str, Any]]
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -597,7 +682,7 @@ def _attach_verdicts(store: Any | None, out: list[dict]) -> bool:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/list")
+@router.get("/list", response_model=SessionsListResponse)
 def list_sessions(
     since_minutes: int = Query(default=10080, ge=1, le=525600),  # default 7d
     username: str | None = None,
@@ -770,7 +855,7 @@ def _match_in_verdict(verdict: dict | None, folded: str) -> str | None:
     return None
 
 
-@router.get("/search")
+@router.get("/search", response_model=SessionsSearchResponse)
 def search_sessions(
     q: str = Query(
         min_length=MIN_SEARCH_TERM_LENGTH,
@@ -983,7 +1068,7 @@ def search_sessions(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/kpis")
+@router.get("/kpis", response_model=SessionsKpisResponse)
 def kpis(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
     username: str | None = None,
@@ -1121,7 +1206,7 @@ def kpis(
     }
 
 
-@router.get("/facets")
+@router.get("/facets", response_model=SessionsFacetsResponse)
 def facets(
     since_minutes: int = Query(default=10080, ge=1, le=525600),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
@@ -1554,7 +1639,7 @@ def _view_for_response(row: dict) -> dict:
     }
 
 
-@router.get("/views")
+@router.get("/views", response_model=SessionsViewsResponse)
 def list_views(user: dict = Depends(require_admin)):
     """This caller's saved filter sets, by name.
 
