@@ -156,5 +156,11 @@ export function costTitle(r: SessionRow): string {
 }
 
 export function toolCallsTitle(r: SessionRow): string {
-  return `${fmtN(r.tool_calls ?? 0)} native · ${fmtN(r.mcp_calls ?? 0)} MCP · ${fmtN(r.subagent_dispatches ?? 0)} subagent`
+  const calls = r.tool_calls ?? 0
+  const mcp = r.mcp_calls ?? 0
+  const subagent = r.subagent_dispatches ?? 0
+  const breakdown = `${fmtN(mcp)} MCP · ${fmtN(subagent)} subagent`
+  if (r.tool_calls_total == null) return `${fmtN(calls)} tool calls · ${breakdown}`
+  const native = r.tool_calls_total === calls ? Math.max(calls - mcp - subagent, 0) : calls
+  return `${fmtN(native)} native · ${breakdown}`
 }
