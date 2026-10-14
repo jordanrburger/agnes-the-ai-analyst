@@ -368,8 +368,7 @@ class TestFetchClassification:
         _pg_only(state_backend)
         repo, ref = self._queued(seeded_app_both["client"], seeded_app_both["analyst_token"])
 
-        attempts = repo.record_failed_attachment_fetch(ref["id"], base_seconds=60, max_seconds=3600)
-        assert attempts == 1
+        assert repo.record_failed_attachment_fetch(ref["id"], base_seconds=60, max_seconds=3600) == (1, 0)
         # Still pending, and simply not due yet — the row was never stamped.
         assert ref["id"] not in {p["id"] for p in repo.list_pending_attachments()}
         assert repo.get_attachment(ref["issue_id"], "26793")["fetch_error"] is None
@@ -715,12 +714,15 @@ class TestChunkedFetch:
         assert sender.fetch_attachment(ref) is False
         assert repo.get_attachment(row["id"], "26799")["stored_path"] is None
 
-    def _failed(self, repo, ref, times):
+    def _failed(self, repo, ref, times, *, file_fault=True):
         import app.services.support_sender as sender
 
         for _ in range(times):
             repo.record_failed_attachment_fetch(
-                ref["id"], base_seconds=sender._BACKOFF_BASE_SECONDS, max_seconds=sender._BACKOFF_MAX_SECONDS
+                ref["id"],
+                base_seconds=sender._BACKOFF_BASE_SECONDS,
+                max_seconds=sender._BACKOFF_MAX_SECONDS,
+                file_fault=file_fault,
             )
 
     def test_the_last_allowed_failure_gives_up_and_takes_the_file_out_of_the_queue(
@@ -759,8 +761,16 @@ class TestChunkedFetch:
 
         import app.services.support_sender as sender
 
-        self._failed(repo, ref, sender._FETCH_GIVE_UP_ATTEMPTS + 3)
-        monkeypatch.setattr(sender, "_post", lambda payload, *, op: sender.SendResult())
+        def answers_nothing(payload, *, op):
+            return sender.SendResult()
+
+        bad_piece, _ = _sender_in_pieces(PNG, self.STEP, lambda a: {**a, "data_base64": _b64(PNG)})
+        self._failed(repo, ref, sender._FETCH_GIVE_UP_ATTEMPTS + 3, file_fault=False)
+        for post in (answers_nothing, bad_piece):
+            monkeypatch.setattr(sender, "_post", post)
+            assert sender.fetch_attachment(ref) is False
+        self._failed(repo, ref, sender._FETCH_GIVE_UP_ATTEMPTS - 2)
+        monkeypatch.setattr(sender, "_post", answers_nothing)
         assert sender.fetch_attachment(ref) is False
 
         assert repo.get_attachment(row["id"], "26793")["fetch_error"] is None

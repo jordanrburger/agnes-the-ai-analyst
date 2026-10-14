@@ -264,23 +264,24 @@ as before for a file of up to 3.5 MB. These files count toward the same data
 disk as the uploads above.
 
 **A file that keeps failing is given up on.** Every failed attempt backs
-off, doubling from one minute to the six-hour cap, and counts. Once the count
-reaches 17, the next failure that is the file's own stamps it `fetch_error`
-with `not fetched: 17 attempts failed, so the instance stopped trying`. The
-file's own failures are a bad piece, a fetch cut at the end of its time, and
-a request that fails after the tracker has already answered a piece of this
-attempt. A request that fails before the tracker answers anything (an outage,
+off, doubling from one minute to the six-hour cap (`attempts`). The file's
+own failures are also counted apart (`fetch_faults`): a bad piece, a fetch
+cut at the end of its time, and a request that fails after the tracker has
+already answered a piece of this attempt. The 17th of those stamps the file
+`fetch_error` with `not fetched: 17 attempts failed, so the instance stopped
+trying`. A request that fails before the tracker answers anything (an outage,
 a wrong secret, an address that does not reach the tracker) and a disk write
-error back off and count but never stamp, so a problem with the instance or
-the tracker as a whole never gives up the queue. For a file that fails the
-same way every time, the stamp comes about 50 hours after the first attempt,
-or about 52 at the default 15-minute `support-sync` tick; a file that lands
-first is stored and its count goes back to zero. From the 10th failure on,
-each one is logged as a warning naming the attachment and its attempt count
-(`support attachment <id> failed (attempt <n> of 17); backing off`), and the
-give-up as an error (`support attachment <id> failed <n> times; giving up, it
-is stamped and not fetched again`). No log line carries the file's bytes.
-The stamp is final: nothing fetches the file again, and a
+error back off but are not counted toward the give-up, so a problem with the
+instance or the tracker as a whole never gives up the queue, during it or
+after it. For a file that fails the same way every time, the stamp comes
+about 50 hours after the first attempt, or about 52 at the default 15-minute
+`support-sync` tick; a file that lands first is stored and both counts go
+back to zero. From the 10th failed attempt on, each one is logged as a
+warning naming the attachment and both counts (`support attachment <id>
+failed (attempt <n>, <k> of 17 toward giving up); backing off`), and the
+give-up as an error (`support attachment <id> failed <n> times (<k> of them
+its own); giving up, it is stamped and not fetched again`). No log line
+carries the file's bytes. The stamp is final: nothing fetches the file again, and a
 re-push of the same comment does not reset it, so support has to attach it to
 a new reply. `fetch_error` is not shown in the thread or on the admin page. A
 stamped file looks the same there as one still on its way: a picture that

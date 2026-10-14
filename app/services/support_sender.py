@@ -1648,23 +1648,25 @@ _FETCH_GIVE_UP_ATTEMPTS = 17
 _FETCH_GAVE_UP_ERROR = f"not fetched: {_FETCH_GIVE_UP_ATTEMPTS} attempts failed, so the instance stopped trying"
 
 
-def _back_off_attachment(repo: Any, attachment_id: str, *, may_give_up: bool) -> None:
-    attempts = repo.record_failed_attachment_fetch(
-        attachment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
+def _back_off_attachment(repo: Any, attachment_id: str, *, file_fault: bool) -> None:
+    attempts, faults = repo.record_failed_attachment_fetch(
+        attachment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS, file_fault=file_fault
     )
-    if may_give_up and attempts >= _FETCH_GIVE_UP_ATTEMPTS:
+    if faults >= _FETCH_GIVE_UP_ATTEMPTS:
         repo.mark_attachment_error(attachment_id, error=_FETCH_GAVE_UP_ERROR)
         logger.error(
-            "support attachment %s failed %d times; giving up, it is stamped and not fetched again",
+            "support attachment %s failed %d times (%d of them its own); giving up, it is stamped and not fetched again",
             attachment_id,
             attempts,
+            faults,
         )
         return
     logger.log(
         logging.WARNING if attempts >= _FETCH_WARN_ATTEMPTS else logging.INFO,
-        "support attachment %s failed (attempt %d of %d); backing off",
+        "support attachment %s failed (attempt %d, %d of %d toward giving up); backing off",
         attachment_id,
         attempts,
+        faults,
         _FETCH_GIVE_UP_ATTEMPTS,
     )
 
@@ -1720,11 +1722,11 @@ def _fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> 
         if stopped.stamp is not None:
             repo.mark_attachment_error(attachment_id, error=stopped.stamp)
         elif stopped.backoff:
-            _back_off_attachment(repo, attachment_id, may_give_up=stopped.file_fault)
+            _back_off_attachment(repo, attachment_id, file_fault=stopped.file_fault)
         return False
     except OSError:
         logger.warning("support attachment %s could not be written to disk", attachment_id, exc_info=True)
-        _back_off_attachment(repo, attachment_id, may_give_up=False)
+        _back_off_attachment(repo, attachment_id, file_fault=False)
         return False
 
     if not repo.mark_attachment_stored(attachment_id, stored_path=attachment_rel_path(issue_id, external_id)):

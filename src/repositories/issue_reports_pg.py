@@ -1055,14 +1055,16 @@ class IssueReportsPgRepository:
                 conn.execute(
                     sa.text(
                         "UPDATE issue_comment_attachments "
-                        "SET stored_path = :path, attempts = 0, fetch_error = NULL "
+                        "SET stored_path = :path, attempts = 0, fetch_faults = 0, fetch_error = NULL "
                         "WHERE id = :id AND removed_at IS NULL"
                     ),
                     {"id": attachment_id, "path": stored_path},
                 ).rowcount
             )
 
-    def record_failed_attachment_fetch(self, attachment_id: str, *, base_seconds: int, max_seconds: int) -> int:
+    def record_failed_attachment_fetch(
+        self, attachment_id: str, *, base_seconds: int, max_seconds: int, file_fault: bool = False
+    ) -> tuple[int, int]:
         """A transient fetch failure: back off, and leave the row fetchable.
 
         The same exponential shape as :meth:`record_failed_comment_send`, for
@@ -1072,30 +1074,30 @@ class IssueReportsPgRepository:
         never be attempted.
         """
         with self._engine.begin() as conn:
-            return int(
-                conn.execute(
-                    sa.text(
-                        """
-                        UPDATE issue_comment_attachments
-                           SET attempts = attempts + 1,
-                               next_attempt_at = current_timestamp + make_interval(
-                                   secs => LEAST(
-                                       :max_seconds,
-                                       :base_seconds * (2 ^ LEAST(attempts, 12))
-                                   )
+            row = conn.execute(
+                sa.text(
+                    """
+                    UPDATE issue_comment_attachments
+                       SET attempts = attempts + 1,
+                           fetch_faults = fetch_faults + CASE WHEN :file_fault THEN 1 ELSE 0 END,
+                           next_attempt_at = current_timestamp + make_interval(
+                               secs => LEAST(
+                                   :max_seconds,
+                                   :base_seconds * (2 ^ LEAST(attempts, 12))
                                )
-                         WHERE id = :id
-                        RETURNING attempts
-                        """
-                    ),
-                    {
-                        "id": attachment_id,
-                        "base_seconds": max(1, int(base_seconds)),
-                        "max_seconds": max(1, int(max_seconds)),
-                    },
-                ).scalar()
-                or 0
-            )
+                           )
+                     WHERE id = :id
+                    RETURNING attempts, fetch_faults
+                    """
+                ),
+                {
+                    "id": attachment_id,
+                    "base_seconds": max(1, int(base_seconds)),
+                    "max_seconds": max(1, int(max_seconds)),
+                    "file_fault": bool(file_fault),
+                },
+            ).first()
+        return (int(row[0]), int(row[1])) if row else (0, 0)
 
     def mark_attachment_error(self, attachment_id: str, *, error: str | None) -> None:
         with self._engine.begin() as conn:
