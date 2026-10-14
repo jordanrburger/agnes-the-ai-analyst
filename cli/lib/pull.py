@@ -47,6 +47,7 @@ import httpx
 
 from cli.client import api_get, api_post, stream_download
 from cli.config import get_sync_state, save_sync_state
+from cli.lib.memory_manifest import record_bundle
 from cli.query_hints import policied_auto_snapshot_skip_hint, scan_truncated_error
 from cli.snapshot_meta import SnapshotMeta, list_snapshots, read_meta, snapshot_lock, write_meta
 from cli.v2_client import api_post_arrow_with_headers, api_post_json
@@ -2980,12 +2981,13 @@ def _fetch_and_write_rules(workspace: Path) -> int:
     resp.raise_for_status()
     bundle = resp.json()
 
-    files = render_rule_files(
-        bundle.get("mandatory", []) or [],
-        bundle.get("approved", []) or [],
-        writer=WRITER_PULL,
-    )
-    return write_rule_files(workspace / ".claude" / "rules", files)
+    approved = bundle.get("approved", []) or []
+    files = render_rule_files(bundle.get("mandatory", []) or [], approved, writer=WRITER_PULL)
+    rules_dir = workspace / ".claude" / "rules"
+    written = write_rule_files(rules_dir, files)
+    if written if files else not any(rules_dir.glob("km_*.md")):
+        record_bundle(workspace, approved)
+    return written
 
 
 def _auto_snapshot_policied_table(

@@ -20608,9 +20608,8 @@ export interface paths {
          *
          *     Joins ``usage_session_summary`` (processed=true) with a filesystem
          *     scan of un-processed JSONL so a session appears immediately even
-         *     before the UsageProcessor runs.  Additionally enriches each row
-         *     with verification-pipeline status (from ``session_processor_state``)
-         *     and a ``download_url`` when the uploaded JSONL exists in
+         *     before the UsageProcessor runs; ``processed`` is false until it has.
+         *     Each row carries a ``download_url`` when the uploaded JSONL exists in
          *     ``${DATA_DIR}/user_sessions/<user_id>/``.
          */
         get: operations["list_self_sessions_api_me_stats_sessions_get"];
@@ -24138,6 +24137,13 @@ export interface paths {
          *     task), so its tokens show up in usage data seconds after the push instead
          *     of on the next ten-minute sweep. The sweep stays as the catch-up path for
          *     collector-ingested files and for one-shots that fail here.
+         *
+         *     ``memory_manifest`` is optional: a JSON list of ``{"id", "revision"}``, the
+         *     corporate-memory items the workspace's bundle carried when the session
+         *     started. Items the caller can still receive are recorded as delivered to
+         *     the session's conversation, and the response reports how many as
+         *     ``memory_delivered``. A malformed manifest records nothing and never fails
+         *     the upload.
          */
         post: operations["upload_session_api_upload_sessions_post"];
         delete?: never;
@@ -34728,6 +34734,8 @@ export interface components {
         Body_upload_session_api_upload_sessions_post: {
             /** File */
             file: string;
+            /** Memory Manifest */
+            memory_manifest?: string | null;
         };
         /** Body_view_as_enter_admin_view_as_post */
         Body_view_as_enter_admin_view_as_post: {
@@ -47458,17 +47466,10 @@ export interface components {
             ended_at?: string | null;
             /** Input Tokens */
             input_tokens?: number | null;
-            /** Items Extracted */
-            items_extracted?: number | null;
             /** Mcp Calls */
             mcp_calls?: number | null;
             /** Output Tokens */
             output_tokens?: number | null;
-            /**
-             * Pipeline Status
-             * @enum {string}
-             */
-            pipeline_status: "pending" | "processed" | "extracted";
             /** Primary Model */
             primary_model?: string | null;
             /** Processed */
@@ -89725,6 +89726,8 @@ export interface operations {
                 /** @description Search query, at most 2,000 characters */
                 q: string;
                 k?: number;
+                /** @description The Claude Code session the search runs in, sent by the analyst CLI. Memory items in the results are recorded as retrieved by that session, so they count toward its uploaded conversation's attribution. */
+                client_session_id?: string | null;
             };
             header?: {
                 authorization?: string | null;

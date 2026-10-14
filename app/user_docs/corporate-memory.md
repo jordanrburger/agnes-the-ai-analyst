@@ -61,6 +61,8 @@ Each of these lessons goes to the improvement agent. For every lesson it looks a
 
 A proposal becomes a memory item only after an admin, or a curator of its memory domain, reviews and approves it. Nothing is applied without review unless your organization has chosen to approve some proposals automatically. Reviewers can edit the wording, the domains and who it is shared with before they approve, and they can retire an item that is no longer true. Review happens on [Improvement](/admin/improvement), from the command line or the API.
 
+A rejected lesson stays rejected. When a conversation teaches it again, even in other words, no new proposal is made: the conversation is added to the rejected proposal as evidence, so a reviewer can see that it came back. The lesson is proposed again only once two people who did not support it before teach it in conversations held after the rejection. A fact you suggest yourself with **Suggest for everyone** still reaches a reviewer. In both cases the new proposal says which proposal it reopens and repeats the reviewer's rejection note.
+
 To get a fact into corporate memory, state it in a chat conversation. That is how admins add knowledge too.
 
 If you want a fact shared, you can suggest it yourself while you chat: when the line under an answer reads **Remember for everyone**, press **Suggest for everyone**. The fact goes to your organization's reviewers as a proposal, usually within minutes, and nobody receives it until a reviewer approves it. See [What the chat remembers about you](/documentation/chat-memory).
@@ -95,6 +97,7 @@ If you work with the {{ brand }} CLI (see [The {{ brand }} CLI and Claude Code](
 - `agnes pull` writes your memory domains into your workspace, one file per domain, holding the items that reach you. A domain granted to your group as **Automatic** is always written; for any other domain, choose to keep a local copy on the domain's page. Claude Code loads these files automatically at the start of every session. Run `agnes pull` again to refresh them. While corporate memory is off, the files are written with no items in them.
 - Your workspace's `.claude/CLAUDE.local.md` holds your personal notes. It is uploaded to the server when you run `agnes push`. Don't keep anything there that you wouldn't want an admin to read.
 - `agnes search "<words>"` searches documents, knowledge, metrics, glossary terms and tables in one go.
+- {{ brand }} counts which memory items your Claude Code sessions used, so reviewers can see whether an item helps. `agnes pull` remembers which items it wrote, and `agnes push` sends that list with each session it uploads. A knowledge search inside a Claude Code session, through `agnes search` or the agent's `knowledge_search` tool, also records the items it found for that session. Only item ids are recorded, never your messages, and only items you can still receive count.
 - `agnes memory items list` shows the memory items you receive. `agnes memory items dismiss <id>` and `restore <id>` change what reaches you, and `agnes memory items report <id> --note "<what is wrong>"` reports a problem to a reviewer.
 - Type `/agnes-private` in a Claude Code session to keep that session's transcript from being uploaded. It also removes any copy of that session that was already uploaded.
 
