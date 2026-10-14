@@ -13,10 +13,12 @@ class SubjectKind(StrEnum):
     CHAT_DELIVERY = "chat_delivery"
 
 
-def record(subject_kind: SubjectKind, subject_id: str, files: Sequence[tuple[str, str]]) -> None:
+def record(
+    subject_kind: SubjectKind, subject_id: str, files: Sequence[tuple[str, str]], *, anchor: bool = False
+) -> None:
     from src.repositories import sp_content_dependencies_repo
 
-    sp_content_dependencies_repo().record(str(subject_kind), subject_id, files)
+    sp_content_dependencies_repo().record(str(subject_kind), subject_id, files, anchor=anchor)
 
 
 def add(

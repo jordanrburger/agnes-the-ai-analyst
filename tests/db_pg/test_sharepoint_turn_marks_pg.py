@@ -206,3 +206,22 @@ def test_memory_delivered_mid_turn_reaches_the_open_turn(world):
     )
 
     assert dependencies.file_rows(SubjectKind.CHAT_TURN, ["t-mid"]) == [("f_sp", world["sha"])]
+
+
+def test_a_linked_turn_takes_the_users_workspace_memory_and_stays_known(world):
+    from types import SimpleNamespace
+
+    session = _session()
+    turn_record.record_delivery(session)
+    dependencies.record(
+        SubjectKind.CHAT_DELIVERY,
+        turn_record.user_delivery_id(session.user_email),
+        [("f_sp", world["sha"])],
+        anchor=True,
+    )
+    live = SimpleNamespace(chat_id=session.id, turn_id="t-linked", user_email=session.user_email, sp_links_user=True)
+
+    turn_record.on_open(live)
+
+    assert turn_marks.turn_record_known("t-linked")
+    assert dependencies.file_rows(SubjectKind.CHAT_TURN, ["t-linked"]) == [("f_sp", world["sha"])]

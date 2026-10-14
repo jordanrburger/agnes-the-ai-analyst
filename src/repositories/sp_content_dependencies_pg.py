@@ -47,7 +47,9 @@ class SpContentDependenciesPgRepository:
         self._engine = engine
         self._table = SpContentDependency.__table__
 
-    def record(self, subject_kind: str, subject_id: str, files: Sequence[tuple[str, str]]) -> None:
+    def record(
+        self, subject_kind: str, subject_id: str, files: Sequence[tuple[str, str]], *, anchor: bool = False
+    ) -> None:
         t = self._table
         with self._engine.begin() as conn:
             conn.execute(sa.delete(t).where(t.c.subject_kind == subject_kind, t.c.subject_id == subject_id))
@@ -63,7 +65,17 @@ class SpContentDependenciesPgRepository:
                     for file_id, sha256 in dict.fromkeys(files)
                 ]
             else:
-                rows = [{"subject_kind": subject_kind, "subject_id": subject_id, "record_kind": RECORD_NONE}]
+                rows = []
+            if anchor or not files:
+                rows.append(
+                    {
+                        "subject_kind": subject_kind,
+                        "subject_id": subject_id,
+                        "record_kind": RECORD_NONE,
+                        "corpus_file_id": None,
+                        "sha256": None,
+                    }
+                )
             conn.execute(sa.insert(t), rows)
 
     def add(self, subject_kind: str, subject_id: str, files: Sequence[tuple[str, str]], *, anchored: bool) -> bool:

@@ -116,7 +116,22 @@ def _user_session_ids(user_email: str) -> list[str]:
     return [str(s.id) for s in chat_session_repo().list_sessions(user_email, include_profiled=True, limit=50)]
 
 
-def record_user_delivery(user_email: str) -> None:
+def record_user_delivery_failed(user_email: str) -> None:
+    if not _postgres() or not user_email:
+        return
+    try:
+        turn_marks.fail_subject(SubjectKind.CHAT_DELIVERY, user_delivery_id(user_email))
+    except Exception:
+        logger.warning("sharepoint turn record: user delivery %s left without a record", user_email, exc_info=True)
+    try:
+        session_ids = _user_session_ids(user_email)
+    except Exception:
+        logger.warning("sharepoint turn record: sessions of %s unreadable", user_email, exc_info=True)
+        return
+    _propagate_to_open_turns(session_ids, UNKNOWN_PUSH)
+
+
+def record_user_delivery(user_email: str, *, delivered: bool = True) -> None:
     if not _postgres() or not user_email:
         return
     subject_id = user_delivery_id(user_email)
@@ -124,9 +139,10 @@ def record_user_delivery(user_email: str) -> None:
     try:
         from app.chat.memory_rules import user_memory_refs
 
-        subjects = [f"{item_id}:{revision}" for item_id, revision in user_memory_refs(user_email)]
+        refs = user_memory_refs(user_email) if delivered else []
+        subjects = [f"{item_id}:{revision}" for item_id, revision in refs]
         files = dependencies.file_rows(SubjectKind.MEMORY_REVISION, subjects)
-        dependencies.record(kind, subject_id, files)
+        dependencies.record(kind, subject_id, files, anchor=True)
         pushed = PushedContent(files=tuple(sorted(files)), known=True)
     except Exception:
         logger.warning("sharepoint turn record: user memory delivery not recorded for %s", user_email, exc_info=True)
