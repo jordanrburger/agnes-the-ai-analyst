@@ -77,6 +77,7 @@ header, never the toolbar. Never build a feature-specific filter bar or use a
 | Any number of optional filters                                     | `IndexPage` `facets` (renders `FacetFilter`): one Filter menu, the applied `FacetChips` with "Clear all" and an "N of M" count under the toolbar |
 | Sort, table or cards, grouping, fields shown                       | `DisplayMenu` in `IndexPage` `display` (ordering, layout, grouping, fields); no sort `Select`, no clickable column headers                       |
 | Several kinds of record on one page                                | `IndexPage` `sharedToolbar` with an `IndexSection` per kind: one list grouped by kind, one toolbar                                               |
+| Filter values that are ids (a user id shown as the person's name)  | a `Facet` `display`: the menu, its search and the chips show the text, the URL keeps the id                                                      |
 | Legacy, frozen (do not add)                                        | the `IndexPage` `filter` slot and `ExclusiveFacetFilter`; `list-toolbar-guard.test.ts` lets their current users only shrink                      |
 
 The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`.
