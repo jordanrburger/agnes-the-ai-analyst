@@ -25,7 +25,12 @@ def _record(
         from src.repositories import memory_item_usage_repo
 
         return memory_item_usage_repo().record(
-            source=source, thread_id=thread_id, kind=kind, refs=refs() if callable(refs) else refs, user_id=user_id
+            source=source,
+            thread_id=thread_id,
+            kind=kind,
+            refs=refs() if callable(refs) else refs,
+            user_id=user_id,
+            bind_to_user=source == ANALYST_SOURCE,
         )
     except Exception:
         logger.exception("memory usage: could not record %s items for %s/%s", kind, source, thread_id)

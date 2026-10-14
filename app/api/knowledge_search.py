@@ -446,7 +446,9 @@ async def knowledge_search(
         knowledge_hits=memory_hits,
         k=k,
     )
-    usage_thread = (CHAT_SOURCE, chat_session_id) if chat_session_id else (ANALYST_SOURCE, client_session_id)
+    bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
+    analyst_thread = client_session_id if bearer else None
+    usage_thread = (CHAT_SOURCE, chat_session_id) if chat_session_id else (ANALYST_SOURCE, analyst_thread)
     if memory_hits and usage_thread[1] and not check_runner:
         from src.audit_helpers import identity_for_audit
         from src.corporate_memory.usage import record_retrieved

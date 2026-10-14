@@ -162,9 +162,10 @@ telemetry already sent it. For more, see
 
 {{ brand }} also records which memory items each uploaded session was given
 or found in a knowledge search: the item ids, never your messages. A
-knowledge search records them when it runs, so searches made before you
-marked a session private stay recorded until that session's upload is
-removed; once a session is marked private, its searches record nothing.
+knowledge search records them when it runs. Marking a session private with
+`/agnes-private` erases what its earlier searches recorded, whether or not
+the session was uploaded, and its later searches record nothing. If the
+server cannot be reached at that moment, those earlier records stay.
 
 ## Data on your laptop
 

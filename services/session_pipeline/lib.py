@@ -56,7 +56,7 @@ def parse_jsonl(path: Path) -> list[dict]:
 
 
 def thread_id_of(turns: list[dict]) -> str | None:
-    return next((str(t["sessionId"]) for t in turns if t.get("sessionId")), None)
+    return next((str(t["sessionId"]) for t in turns if isinstance(t, dict) and t.get("sessionId")), None)
 
 
 def parse_jsonl_text(text: str, *, source: object = "<text>") -> list[dict]:

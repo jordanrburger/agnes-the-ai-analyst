@@ -442,7 +442,10 @@ explicitly.
   search` and the laptop MCP `knowledge_search` send `CLAUDE_CODE_SESSION_ID`
   as `client_session_id`, recorded as `retrieved` under that id; Claude Code
   names the transcript after the same id and writes it as every turn's
-  `sessionId`. A session on the workspace's private list sends no id.
+  `sessionId`. A session on the workspace's private list sends no id. The id
+  is honored only on bearer-token requests (never a cookie, so a cross-site
+  GET cannot write), and an analyst thread belongs to the first user who
+  wrote it: `record(..., bind_to_user=True)` refuses rows from anyone else.
 - Codex sessions record no analyst usage: Codex reads no `.claude/rules`, so
   `agnes push` sends no manifest for them, and the CLI sends only the Claude
   Code session id with a search.
@@ -452,8 +455,11 @@ explicitly.
   searches (same id), but the manifest only travels with an upload, so its
   delivery is not attributed and Impact undercounts delivery for those users.
 - Retracting a session or purging a chat deletes its usage rows with its
-  facets and signals (`src/session_purge.py`). A search made before a session
-  was marked private stays recorded until that session's upload is retracted.
+  facets and signals (`src/session_purge.py`). `DELETE
+  /api/upload/sessions/{filename}` also deletes the caller's own analyst rows
+  for the session id the filename names, and `agnes mark-private` sends it
+  even for a session it never uploaded, so `/agnes-private` erases what
+  earlier searches recorded.
 
 ## Triggering a run manually
 

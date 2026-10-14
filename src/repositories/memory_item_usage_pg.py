@@ -31,6 +31,7 @@ class MemoryItemUsagePgRepository:
         kind: str,
         refs: Sequence[tuple[str, int]],
         user_id: str | None = None,
+        bind_to_user: bool = False,
     ) -> int:
         if kind not in USAGE_KINDS:
             raise ValueError(f"unknown_usage_kind:{kind}")
@@ -38,6 +39,8 @@ class MemoryItemUsagePgRepository:
         if not wanted or not source or not thread_id:
             return 0
         with self._engine.begin() as conn:
+            if bind_to_user and self._written_by_someone_else(conn, source, thread_id, user_id):
+                return 0
             known = {
                 row[0]
                 for row in conn.execute(
@@ -63,15 +66,26 @@ class MemoryItemUsagePgRepository:
             )
             return len(inserted.fetchall())
 
-    def delete_threads(self, keys: Sequence[tuple[str, str]]) -> int:
+    def _written_by_someone_else(self, conn: sa.Connection, source: str, thread_id: str, user_id: str | None) -> bool:
+        usage = self._usage
+        stmt = sa.select(sa.literal(1)).where(
+            usage.c.source == source,
+            usage.c.thread_id == thread_id,
+            usage.c.user_id.is_distinct_from(user_id),
+        )
+        return conn.execute(stmt.limit(1)).first() is not None
+
+    def delete_threads(self, keys: Sequence[tuple[str, str]], *, user_id: str | None = None) -> int:
         wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
         usage = self._usage
         deleted = 0
         with self._engine.begin() as conn:
             for start in range(0, len(wanted), _CHUNK):
                 chunk = wanted[start : start + _CHUNK]
-                result = conn.execute(sa.delete(usage).where(sa.tuple_(usage.c.source, usage.c.thread_id).in_(chunk)))
-                deleted += result.rowcount or 0
+                stmt = sa.delete(usage).where(sa.tuple_(usage.c.source, usage.c.thread_id).in_(chunk))
+                if user_id is not None:
+                    stmt = stmt.where(usage.c.user_id == user_id)
+                deleted += conn.execute(stmt).rowcount or 0
         return deleted
 
     def recent_use_counts(

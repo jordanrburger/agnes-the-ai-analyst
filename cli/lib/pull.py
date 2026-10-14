@@ -2983,8 +2983,9 @@ def _fetch_and_write_rules(workspace: Path) -> int:
 
     approved = bundle.get("approved", []) or []
     files = render_rule_files(bundle.get("mandatory", []) or [], approved, writer=WRITER_PULL)
-    written = write_rule_files(workspace / ".claude" / "rules", files)
-    if written or not files:
+    rules_dir = workspace / ".claude" / "rules"
+    written = write_rule_files(rules_dir, files)
+    if written if files else not any(rules_dir.glob("km_*.md")):
         record_bundle(workspace, approved)
     return written
 

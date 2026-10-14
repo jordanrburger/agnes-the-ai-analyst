@@ -152,6 +152,14 @@ def test_an_upload_without_or_with_a_broken_manifest_stores_the_session_and_reco
         headers=world.headers("both1"),
     )
     assert response.status_code == 200 and response.json()["memory_delivered"] == 0
+    odd = b'[1, 2]\n"text"\n' + _transcript("sess-a6")
+    response = world.client.post(
+        "/api/upload/sessions",
+        files={"file": ("sess-a6.jsonl", odd)},
+        data={"memory_manifest": "[]"},
+        headers=world.headers("both1"),
+    )
+    assert response.status_code == 200 and response.json()["memory_delivered"] == 0
     assert _analyst_rows("sess-a3") == [] and _analyst_rows("sess-a4") == []
 
 
