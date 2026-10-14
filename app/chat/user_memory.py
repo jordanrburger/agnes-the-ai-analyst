@@ -185,7 +185,7 @@ def _local_caller(authorization: str) -> tuple[dict[str, Any] | None, str | None
         "user_id": user_id,
         "session_id": None,
         "session": None,
-        "agent": _default_agent_of(user_id),
+        "agent": default_agent_of(user_id),
         "user": user,
         "local": True,
     }
