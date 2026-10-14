@@ -284,16 +284,20 @@ def _fail_turns(turn_ids: list[str], session_id: str) -> None:
 
 
 def fail_turn(turn_id: str) -> None:
+    fail_subject(SubjectKind.CHAT_TURN, turn_id)
+
+
+def fail_subject(kind: SubjectKind, subject_id: str) -> None:
     try:
-        dependencies.mark_unknown(SubjectKind.CHAT_TURN, turn_id)
+        dependencies.mark_unknown(kind, subject_id)
         return
     except Exception:
-        logger.warning("sharepoint turn marks: unknown marker failed for turn %s", turn_id, exc_info=True)
+        logger.warning("sharepoint turn marks: unknown marker failed for %s %s", kind, subject_id, exc_info=True)
     try:
-        dependencies.delete(SubjectKind.CHAT_TURN, turn_id)
+        dependencies.delete(kind, subject_id)
     except Exception:
-        logger.exception("sharepoint turn marks: turn %s keeps a record that may be incomplete", turn_id)
-        raise TurnMarksUnavailable(turn_id) from None
+        logger.exception("sharepoint turn marks: %s %s keeps a record that may be incomplete", kind, subject_id)
+        raise TurnMarksUnavailable(subject_id) from None
 
 
 def open_record(turn_id: str, pushed: Iterable[tuple[str, str]] = ()) -> None:
@@ -301,6 +305,12 @@ def open_record(turn_id: str, pushed: Iterable[tuple[str, str]] = ()) -> None:
     files = sorted(set(pushed))
     if files:
         dependencies.add(SubjectKind.CHAT_TURN, turn_id, files, anchored=True)
+
+
+def add_subject_files(kind: SubjectKind, subject_id: str, files: Iterable[tuple[str, str]]) -> None:
+    rows = sorted(set(files))
+    if rows:
+        dependencies.add(kind, subject_id, rows, anchored=True)
 
 
 def add_files(turn_id: str, files: Iterable[tuple[str, str]]) -> None:
@@ -315,6 +325,10 @@ def add_files(turn_id: str, files: Iterable[tuple[str, str]]) -> None:
 
 
 def turn_record_known(turn_id: str) -> bool:
-    states = dependencies.states_for(SubjectKind.CHAT_TURN, [turn_id]).get(turn_id, [])
+    return record_known(SubjectKind.CHAT_TURN, turn_id)
+
+
+def record_known(kind: SubjectKind, subject_id: str) -> bool:
+    states = dependencies.states_for(kind, [subject_id]).get(subject_id, [])
     kinds = {state["record_kind"] for state in states}
     return bool(kinds) and "unknown" not in kinds and ("none" in kinds or "legacy" in kinds)

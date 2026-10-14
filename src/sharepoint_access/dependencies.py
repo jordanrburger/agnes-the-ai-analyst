@@ -10,6 +10,7 @@ class SubjectKind(StrEnum):
     MEMORY_REVISION = "memory_revision"
     AGENT_MEMORY = "agent_memory"
     CHAT_TURN = "chat_turn"
+    CHAT_DELIVERY = "chat_delivery"
 
 
 def record(subject_kind: SubjectKind, subject_id: str, files: Sequence[tuple[str, str]]) -> None:

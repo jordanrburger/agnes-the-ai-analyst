@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,20 +15,17 @@ logger = logging.getLogger(__name__)
 class PushedContent:
     files: tuple[tuple[str, str], ...]
     known: bool
-    at: float = 0.0
-    links_user: bool = False
 
 
 UNKNOWN_PUSH = PushedContent(files=(), known=False)
-DELIVERY_TTL_SECONDS = 7 * 24 * 3600
 
 
-def _delivery_key(chat_id: str) -> str:
-    return f"chat:sp-pushed:{chat_id}"
+def session_delivery_id(chat_id: str) -> str:
+    return f"session:{chat_id}"
 
 
-def _user_delivery_key(user_email: str) -> str:
-    return f"chat:sp-pushed-user:{user_email.lower()}"
+def user_delivery_id(user_email: str) -> str:
+    return f"user:{user_email.lower()}"
 
 
 def _postgres() -> bool:
@@ -69,125 +64,99 @@ def pushed_content(session: Any) -> PushedContent:
     if not _postgres() or _push_not_tracked(session):
         return UNKNOWN_PUSH
     try:
-        from app.chat.memory_rules import links_user_rules
-
         files = set(dependencies.file_rows(SubjectKind.MEMORY_REVISION, _corporate_memory_subjects(session)))
         files.update(dependencies.file_rows(SubjectKind.AGENT_MEMORY, _agent_memory_subjects(session)))
-        links_user = links_user_rules(session)
     except Exception:
         logger.warning("sharepoint turn record: pushed content unreadable for session %s", session.id, exc_info=True)
         return UNKNOWN_PUSH
-    return PushedContent(files=tuple(sorted(files)), known=True, at=time.time(), links_user=links_user)
+    return PushedContent(files=tuple(sorted(files)), known=True)
 
 
-def _encode(pushed: PushedContent) -> str:
-    return json.dumps(
-        {
-            "known": pushed.known,
-            "files": [list(f) for f in pushed.files],
-            "at": pushed.at,
-            "links_user": pushed.links_user,
-        }
-    )
-
-
-def _decode(raw: str | None) -> PushedContent | None:
-    data = json.loads(raw) if raw else None
-    if not isinstance(data, dict):
-        return None
-    return PushedContent(
-        files=tuple(tuple(f) for f in data.get("files") or []),
-        known=bool(data.get("known")),
-        at=float(data.get("at") or 0.0),
-        links_user=bool(data.get("links_user")),
-    )
-
-
-def _union(a: PushedContent, b: PushedContent) -> PushedContent:
-    return PushedContent(
-        files=tuple(sorted(set(a.files) | set(b.files))),
-        known=a.known and b.known,
-        at=max(a.at, b.at),
-        links_user=a.links_user or b.links_user,
-    )
-
-
-def _kv_get(key: str) -> PushedContent | None:
+def _accumulate(subject_id: str, pushed: PushedContent) -> None:
+    kind = SubjectKind.CHAT_DELIVERY
     try:
-        from app.coordination.factory import coordination
-
-        return _decode(coordination().kv_get(key))
+        dependencies.add(kind, subject_id, [])
+        if not pushed.known:
+            turn_marks.fail_subject(kind, subject_id)
+            return
+        turn_marks.add_subject_files(kind, subject_id, pushed.files)
     except Exception:
-        logger.warning("sharepoint turn record: delivery %s unreadable", key, exc_info=True)
-        return UNKNOWN_PUSH
+        logger.warning("sharepoint turn record: delivery %s not recorded", subject_id, exc_info=True)
+        try:
+            turn_marks.fail_subject(kind, subject_id)
+        except Exception:
+            logger.warning("sharepoint turn record: delivery %s left without a record", subject_id, exc_info=True)
 
 
-def _kv_set(key: str, pushed: PushedContent) -> None:
-    try:
-        from app.coordination.factory import coordination
-
-        coordination().kv_set(key, _encode(pushed), ttl_s=DELIVERY_TTL_SECONDS)
-    except Exception:
-        logger.warning("sharepoint turn record: delivery %s not published", key, exc_info=True)
-
-
-def record_delivery(session: Any) -> PushedContent:
-    pushed = pushed_content(session)
-    if not pushed.at:
-        pushed = PushedContent(files=pushed.files, known=pushed.known, at=time.time(), links_user=pushed.links_user)
-    key = _delivery_key(str(session.id))
-    earlier = _kv_get(key)
-    if earlier is not None:
-        pushed = _union(earlier, pushed)
-    _kv_set(key, pushed)
-    return pushed
+def record_delivery(session: Any) -> None:
+    if not _postgres():
+        return
+    _accumulate(session_delivery_id(str(session.id)), pushed_content(session))
 
 
 def record_user_delivery(user_email: str) -> None:
     if not _postgres() or not user_email:
         return
+    subject_id = user_delivery_id(user_email)
+    kind = SubjectKind.CHAT_DELIVERY
     try:
         from app.chat.memory_rules import user_memory_refs
 
         subjects = [f"{item_id}:{revision}" for item_id, revision in user_memory_refs(user_email)]
-        pushed = PushedContent(
-            files=tuple(sorted(dependencies.file_rows(SubjectKind.MEMORY_REVISION, subjects))),
-            known=True,
-            at=time.time(),
-        )
+        dependencies.record(kind, subject_id, dependencies.file_rows(SubjectKind.MEMORY_REVISION, subjects))
     except Exception:
-        logger.warning("sharepoint turn record: user memory unreadable for %s", user_email, exc_info=True)
-        pushed = PushedContent(files=(), known=False, at=time.time())
-    _kv_set(_user_delivery_key(user_email), pushed)
+        logger.warning("sharepoint turn record: user memory delivery not recorded for %s", user_email, exc_info=True)
+        try:
+            turn_marks.fail_subject(kind, subject_id)
+        except Exception:
+            logger.warning("sharepoint turn record: user delivery %s left without a record", user_email, exc_info=True)
+
+
+def _links_user(session: Any) -> bool:
+    from app.chat.memory_rules import links_user_rules
+
+    try:
+        return links_user_rules(session)
+    except Exception:
+        logger.warning("sharepoint turn record: workspace link unknown for session %s", session.id, exc_info=True)
+        return True
 
 
 async def on_spawn(live: Any, session: Any, *, materialized: bool) -> None:
-    live.sp_pushed_content = await asyncio.to_thread(record_delivery, session) if materialized else None
+    if not _postgres():
+        return
+    live.sp_links_user = await asyncio.to_thread(_links_user, session)
+    if materialized:
+        await asyncio.to_thread(record_delivery, session)
 
 
-def _delivered(live: Any) -> PushedContent:
-    candidates = [c for c in (_kv_get(_delivery_key(str(live.chat_id))), getattr(live, "sp_pushed_content", None)) if c]
-    if not candidates or any(not c.known and not c.at for c in candidates):
+def _session_files(live: Any) -> PushedContent:
+    kind = SubjectKind.CHAT_DELIVERY
+    session_subject = session_delivery_id(str(live.chat_id))
+    if getattr(live, "sp_links_user", True):
+        user_subject = user_delivery_id(str(getattr(live, "user_email", "") or ""))
+        if turn_marks.record_known(kind, user_subject):
+            _accumulate(
+                session_subject, PushedContent(files=tuple(dependencies.file_rows(kind, [user_subject])), known=True)
+            )
+        else:
+            _accumulate(session_subject, UNKNOWN_PUSH)
+    if not turn_marks.record_known(kind, session_subject):
         return UNKNOWN_PUSH
-    pushed = candidates[0]
-    for other in candidates[1:]:
-        pushed = _union(pushed, other)
-    if pushed.links_user:
-        user = _kv_get(_user_delivery_key(str(getattr(live, "user_email", "") or "")))
-        if user is not None:
-            pushed = _union(pushed, user)
-    return pushed
+    return PushedContent(files=tuple(dependencies.file_rows(kind, [session_subject])), known=True)
 
 
 def on_open(live: Any) -> None:
     turn_id = getattr(live, "turn_id", None)
     if not turn_id or not _postgres():
         return
-    pushed = _delivered(live)
     try:
-        turn_marks.open_record(str(turn_id), pushed.files)
+        turn_marks.open_record(str(turn_id))
+        pushed = _session_files(live)
         if not pushed.known:
             turn_marks.fail_turn(str(turn_id))
+        else:
+            turn_marks.add_files(str(turn_id), pushed.files)
     except Exception:
         logger.warning("sharepoint turn record: open failed for turn %s", turn_id, exc_info=True)
         try:

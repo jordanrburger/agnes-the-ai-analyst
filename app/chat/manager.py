@@ -1168,7 +1168,7 @@ class LiveSession:
     turn_is_first: bool = False
     turn_first_token_observed: bool = False
     turn_model_start_seconds: float | None = None
-    sp_pushed_content: Any = None
+    sp_links_user: bool = True
 
     def __post_init__(self) -> None:
         if self.profile == ARTIFACT_COMPANION_SLUG:

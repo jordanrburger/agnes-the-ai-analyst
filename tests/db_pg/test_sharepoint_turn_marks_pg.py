@@ -173,13 +173,25 @@ def test_a_turn_carries_every_memory_its_session_was_given(world):
     from types import SimpleNamespace
 
     session = _session()
-    turn_record.record_delivery(session)
-    live = SimpleNamespace(
-        chat_id=session.id,
-        turn_id="t-open",
-        sp_pushed_content=turn_record.PushedContent(files=(("f_sp", world["sha"]),), known=True),
+    turn_record._accumulate(
+        turn_record.session_delivery_id(session.id),
+        turn_record.PushedContent(files=(("f_sp", world["sha"]),), known=True),
     )
+    turn_record.record_delivery(session)
+    live = SimpleNamespace(chat_id=session.id, turn_id="t-open", user_email=session.user_email, sp_links_user=False)
 
     turn_record.on_open(live)
 
     assert dependencies.file_rows(SubjectKind.CHAT_TURN, ["t-open"]) == [("f_sp", world["sha"])]
+    assert turn_marks.turn_record_known("t-open")
+
+
+def test_a_session_without_a_delivery_record_opens_unknown_turns(world):
+    from types import SimpleNamespace
+
+    session = _session()
+    live = SimpleNamespace(chat_id=session.id, turn_id="t-resumed", user_email=session.user_email, sp_links_user=False)
+
+    turn_record.on_open(live)
+
+    assert "unknown" in _kinds("t-resumed")
