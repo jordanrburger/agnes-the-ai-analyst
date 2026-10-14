@@ -170,7 +170,7 @@ def test_out_of_order_commit_gets_later_position(env, pg_engine):
     assert positions[slow_id] > positions[fast_id]
 
 
-NAVIGATION = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document"}
+NAVIGATION = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "sec-fetch-user": "?1"}
 
 
 def _follows(pg_engine, user_id):
@@ -276,7 +276,13 @@ def test_public_link_only_reader_does_not_follow(env, pg_engine):
         follow_on_open(headers=NAVIGATION, actor={"id": OWNER}, user=owner, artifact=artifact, read_only=False)
         == "refreshed"
     )
-    for headers in ({}, {**NAVIGATION, "sec-purpose": "prefetch"}, {**NAVIGATION, "origin": "null"}):
+    without_user_activation = {k: v for k, v in NAVIGATION.items() if k != "sec-fetch-user"}
+    for headers in (
+        {},
+        without_user_activation,
+        {**NAVIGATION, "sec-purpose": "prefetch"},
+        {**NAVIGATION, "origin": "null"},
+    ):
         assert (
             follow_on_open(headers=headers, actor={"id": OWNER}, user=owner, artifact=artifact, read_only=False) is None
         )
@@ -367,6 +373,25 @@ def test_backfill_takes_30_days_once_and_survives_retry(env, pg_engine, switch):
         )
     assert backfill_follows(READER, days=30, now=datetime.now(UTC)) == 0
     assert set(_follows(pg_engine, READER)) == {seed["id"], recent["id"]}
+
+
+def test_backfill_records_candidates_over_the_cap_as_skipped(env, pg_engine, switch, monkeypatch):
+    from datetime import UTC, datetime
+
+    from src.artifacts.follows import backfill_follows
+
+    switch["on"] = False
+    commented = [_artifact(env) for _ in range(3)]
+    for artifact in commented:
+        env.create_comment(actor={"id": READER}, artifact_id=artifact["id"], body="A question")
+    switch["on"] = True
+    seed = _artifact(env)
+    _follow([READER], seed["id"], "open")
+    _cap_two(monkeypatch)
+
+    assert backfill_follows(READER, days=30, now=datetime.now(UTC)) == 1
+    states = {aid: row["state"] for aid, row in _follows(pg_engine, READER).items() if aid != seed["id"]}
+    assert sorted(states.values()) == ["active", "skipped_limit", "skipped_limit"]
 
 
 def _cap_two(monkeypatch):
