@@ -21,7 +21,7 @@ Setup
 Credentials and secrets
 - Admin: `curl -s -H @$RUN/rc.auth ...`, or `set -a; . $RUN/rc.env; set +a` inside the same command for Python reading AGNES_RC_TOKEN (gives AGNES_RC_URL, AGNES_RC_TOKEN). Never put a token on a command line, in a URL or in a script argument; no `set -x`, no helper that echoes its command. The admin PAT is a CLI-minted, stack-scoped credential: use it for API calls, never for UI login, and do not read "0 tables in /api/v2/catalog" through it as a product bug.
 - Personas: read a field from $RUN/state.json with jq into a shell variable inside the same command (keys .personas.<key>.{email,user_id,password,session_token,pat,pat_id,is_admin}; uiadmin is a local password admin for browser work).
-- NEVER print, echo, log or save a token, password, cookie or Authorization header, except into the approved mode-0600 credential stores: $RUN/rc.auth, $RUN/baseline.auth, your own persona header files $RUN/<N>/*.auth, and the state files. Select response fields with jq. No curl -v / -i on auth endpoints.
+- NEVER print, echo, log or save a token, password, cookie or Authorization header, except into the approved mode-0600 credential stores: $RUN/rc.env, $RUN/baseline.env, $RUN/rc.auth, $RUN/baseline.auth, $RUN/state.json, $RUN/state.baseline-instance.json, your own persona header files $RUN/<N>/*.auth, and the CLI's own token store under an isolated HOME inside $RUN/<N>/ when you sign the CLI in. Select response fields with jq. No curl -v / -i on auth endpoints.
 - If a secret reaches your output anyway, stop and say so on the first line of your final reply.
 - A permission denial is recorded as blocked: permission. Never work around it.
 

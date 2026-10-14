@@ -29,8 +29,10 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
   `printf` inside the same command (mode 0600, under $RUN/<charter>/).
 - NEVER print, echo, log or save a token, password, cookie, reset/invite/setup
   token or Authorization header, except into the approved mode-0600 credential
-  stores: `$RUN/rc.auth`, `$RUN/baseline.auth`, your persona header files
-  `$RUN/<charter>/*.auth` and the state files. Select response fields explicitly with jq.
+  stores: `$RUN/rc.env`, `$RUN/baseline.env`, `$RUN/rc.auth`,
+  `$RUN/baseline.auth`, `$RUN/state.json`, `$RUN/state.baseline-instance.json`,
+  your persona header files `$RUN/<charter>/*.auth`, and the CLI's own token
+  store under an isolated HOME inside `$RUN/<charter>/` when you sign it in. Select response fields explicitly with jq.
   No `curl -v` or `-i` on auth endpoints; when a header matters, print only its
   name or a redacted value (Location on auth redirects, Set-Cookie).
 - Run `python scripts/rc/scan_secrets.py <file>` on every evidence file before
