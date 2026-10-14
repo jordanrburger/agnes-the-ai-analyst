@@ -180,7 +180,7 @@ def test_the_built_archive_swaps_the_inert_notebook_file_for_the_rule_file(seede
     )
 
     before = _archive_members(session, owner)
-    assert ARCNAME not in before and ".claude/rules/agent_memory.md" in before, "unavailable: exactly as today"
+    assert ARCNAME not in before and ".claude/rules/agent_memory.md" not in before
 
     monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: True)
     with_memory = _archive_members(session, owner)

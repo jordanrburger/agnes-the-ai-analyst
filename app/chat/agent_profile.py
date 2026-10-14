@@ -1192,7 +1192,7 @@ def _rendered_memories_with_count(
     :func:`render_memories` and :func:`materialize_memories`."""
     agent_id = agent_row.get("id")
     try:
-        if not agent_id:
+        if not agent_id or agent_row.get("is_default"):
             return None, 0
 
         memories = active_memories_for_readers(agent_row, reader_ids, shared_only=shared_only)
@@ -1219,12 +1219,11 @@ def _rendered_memories_with_count(
 
 
 def render_memories(agent_row: dict, reader_ids: list[str], *, shared_only: bool = False) -> str | None:
-    """Render this agent's in-budget active memories as the ``agent_memory.md``
-    rule file, or ``None`` when there is nothing to write.
+    """Render this agent's in-budget active memories, or ``None`` when there
+    is nothing to write.
 
     The single renderer behind both delivery shapes: the native session
-    workdir (:func:`materialize_memories` writes it to
-    ``.claude/rules/agent_memory.md``) and the embedded engine's workspace tarball
+    workdir and the embedded engine's workspace tarball
     (``app/api/kai.py`` packs the same bytes at the same arcname), so the two
     sandboxes cannot drift in what an agent remembers.
 
@@ -1243,8 +1242,7 @@ def materialize_memories(agent_row: dict, session_dir: Path, reader_ids: list[st
     would never reach the agent; see the module docstring.
 
     Renders via the shared memory renderer (newest-first, capped to
-    ``_MEMORY_BUDGET_CHARS`` via ``select_in_budget``) and writes the result
-    to ``session_dir / ".claude" / "rules" / "agent_memory.md"``.
+    ``_MEMORY_BUDGET_CHARS`` via ``select_in_budget``).
 
     This is the read side of agent memory; the write side is the remember
     tool (V1c Task 4).

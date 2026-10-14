@@ -1309,9 +1309,8 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
       channel to the remember endpoint (no ``agnes-api`` broker scope, no
       ``$AGNES_SERVER`` env), so the curl recipe the native skill carries
       would only ever fail there.
-    - ``.claude/rules/agent_memory.md`` — the in-budget active memories, rendered
-      by the same helper the native seam writes through
-      (``agent_profile.render_memories``), persona or not.
+    - the in-budget active memories, rendered by the same helper the native
+      seam writes through (``agent_profile.render_memories``), persona or not.
 
     Deterministic for a given agent row + memory set, preserving the
     archive's byte-stability contract: a persona or memory edit is a
@@ -2001,7 +2000,7 @@ def _build_workspace_archive_once(
     (:func:`_agent_workspace_members`): the persona ``CLAUDE.md`` (which then
     wins over the rendered prompt, override mode included — native parity
     with ``_materialize_profile``), the identity skill, and the agent's
-    active memories at ``.claude/rules/agent_memory.md``.
+    active memories.
 
     Every solo session also gets the caller's corporate memory as
     ``.claude/rules/km_*.md`` (:func:`_memory_rule_members`) — the same files
