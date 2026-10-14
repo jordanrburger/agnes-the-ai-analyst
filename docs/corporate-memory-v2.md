@@ -1081,7 +1081,7 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 2. **The app-state backend is Postgres.** On DuckDB every memory route answers `501 requires_postgres_backend` and nothing runs.
 3. **The image is the `-rich` one** (the `agnes[embeddings]` extra) if you want topic comparison on *Impact* and embedding retrieval for the improvement agent. Without it, memory works with the lexical fallback, *Loop health* says so, and *Impact* compares with all chat conversations.
 4. **An LLM is configured** for structured extraction (the instance's `ai` settings), and the chat provider works, because memory checks run as real chat turns.
-5. **Estimate the backfill.** Turning memory on re-extracts the corpus once at signals prompt version 3 (spec §5.1). Open `/admin/session-analysis` and read the backfill estimate (#2541) for the selected version before turning the switch on.
+5. **Estimate the backfill.** Turning memory on re-extracts the corpus once at the current signals prompt version, 4 (spec §5.1). Open `/admin/session-analysis` and read the backfill estimate (#2541) for the selected version before turning the switch on.
 
 ### Settings to turn on
 
