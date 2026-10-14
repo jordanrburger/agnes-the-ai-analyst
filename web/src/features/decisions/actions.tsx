@@ -1,4 +1,4 @@
-import { Button, FormGroup, Label, Textarea } from '@keboola/design'
+import { Button, FormGroup, Label, TextInput, Textarea } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
@@ -7,25 +7,16 @@ import { toast } from '../../patterns/toast'
 import type { DecisionsClient } from './api'
 import type { Decision } from './types'
 
-export type DecisionAction =
-  | {
-      kind: 'run'
-      label: string
-      emphasis: 'primary' | 'secondary'
-      done: string
-      run: () => Promise<Decision>
-    }
-  | {
-      kind: 'ask'
-      label: string
-      title: string
-      body: string
-      prompt: 'Note' | 'Reason'
-      done: string
-      submit: (text: string) => Promise<Decision>
-    }
-
-type AskAction = Extract<DecisionAction, { kind: 'ask' }>
+export interface DecisionAction {
+  label: string
+  title: string
+  body: string
+  tone: 'danger' | 'primary'
+  placement: 'primary' | 'secondary' | 'menu'
+  input?: { kind: 'text'; label: 'Note' | 'Reason' } | { kind: 'date'; label: 'Next review by' }
+  done: string
+  submit: (value: string) => Promise<Decision>
+}
 
 const ERROR_TEXT: Record<string, string> = {
   not_the_decider: 'Only the person this decision is recorded for can confirm it.',
@@ -39,14 +30,21 @@ const ERROR_TEXT: Record<string, string> = {
   decision_not_found: 'This decision does not exist or you cannot see it.',
 }
 
+const FALLBACK_ERROR = 'Could not complete that action.'
+
 function errorText(error: unknown): string {
-  if (error instanceof ApiError) {
-    const detail = error.detail
-    const code =
-      detail && typeof detail === 'object' && 'code' in detail ? String(detail.code) : undefined
-    if (code) return ERROR_TEXT[code] ?? code
-  }
-  return error instanceof Error ? error.message : String(error)
+  if (!(error instanceof ApiError)) return FALLBACK_ERROR
+  const detail = error.detail
+  const code =
+    detail && typeof detail === 'object' && 'code' in detail ? String(detail.code) : undefined
+  return (code && ERROR_TEXT[code]) || FALLBACK_ERROR
+}
+
+function today(): string {
+  const now = new Date()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${now.getFullYear()}-${month}-${day}`
 }
 
 export function decisionActions(
@@ -59,47 +57,55 @@ export function decisionActions(
   const pending = row.status === 'pending'
   if (pending && row.decided_by_user_id === userId) {
     acts.push({
-      kind: 'run',
       label: 'Confirm',
-      emphasis: 'primary',
+      title: 'Confirm this decision?',
+      body: 'Once confirmed, the decision is binding and every agent follows it.',
+      tone: 'primary',
+      placement: 'primary',
       done: 'Decision confirmed. It is binding now.',
-      run: () => client.confirm(row.id),
+      submit: () => client.confirm(row.id),
     })
     acts.push({
-      kind: 'ask',
       label: 'Reject',
       title: 'Reject this decision?',
       body: 'It stays on record as rejected and never binds. The person who recorded it sees your note.',
-      prompt: 'Note',
+      tone: 'danger',
+      placement: 'menu',
+      input: { kind: 'text', label: 'Note' },
       done: 'Decision rejected.',
       submit: (text) => client.reject(row.id, text),
     })
   }
   if (pending && row.recorded_by === userId && row.decided_by_user_id !== userId) {
     acts.push({
-      kind: 'ask',
       label: 'Withdraw',
       title: 'Withdraw this decision?',
       body: 'It stays on record as withdrawn and never binds. The decider sees your note.',
-      prompt: 'Note',
+      tone: 'danger',
+      placement: 'menu',
+      input: { kind: 'text', label: 'Note' },
       done: 'Decision withdrawn.',
       submit: (text) => client.reject(row.id, text),
     })
   }
   if (row.status === 'active') {
     acts.push({
-      kind: 'run',
       label: 'Reaffirm',
-      emphasis: 'secondary',
+      title: 'Reaffirm this decision?',
+      body: 'It stays binding. Pick when it should be reviewed next, or leave the date empty for no review date.',
+      tone: 'primary',
+      placement: 'secondary',
+      input: { kind: 'date', label: 'Next review by' },
       done: 'Decision reaffirmed.',
-      run: () => client.reaffirm(row.id, row.review_by ?? null),
+      submit: (date) => client.reaffirm(row.id, date || null),
     })
     acts.push({
-      kind: 'ask',
       label: 'Retire',
       title: 'Retire this decision?',
       body: 'It stops binding at once and no agent follows it any more. It stays on record as retired.',
-      prompt: 'Reason',
+      tone: 'danger',
+      placement: 'menu',
+      input: { kind: 'text', label: 'Reason' },
       done: 'Decision retired.',
       submit: (text) => client.retire(row.id, text),
     })
@@ -120,16 +126,19 @@ export function useDecisionActions(
   userId: string | null,
 ): DecisionHeaderActions {
   const queryClient = useQueryClient()
-  const [asking, setAsking] = useState<AskAction | null>(null)
-  const [text, setText] = useState('')
+  const [asking, setAsking] = useState<DecisionAction | null>(null)
+  const [value, setValue] = useState('')
+
+  const close = () => {
+    setAsking(null)
+    setValue('')
+  }
 
   const mutation = useMutation({
-    mutationFn: (action: DecisionAction) =>
-      action.kind === 'run' ? action.run() : action.submit(text.trim()),
+    mutationFn: (action: DecisionAction) => action.submit(value.trim()),
     onSuccess: (_, action) => {
       toast.success(action.done)
-      setAsking(null)
-      setText('')
+      close()
     },
     onError: (error: unknown) => toast.error(errorText(error)),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['decisions'] }),
@@ -137,36 +146,32 @@ export function useDecisionActions(
 
   if (!row) return { dialog: null }
 
+  const open = (action: DecisionAction) => {
+    setValue('')
+    setAsking(action)
+  }
   const actions = decisionActions(row, userId, client)
   const button = (action: DecisionAction) => (
     <Button
       type="button"
-      variant={action.kind === 'run' ? action.emphasis : 'secondary'}
+      variant={action.placement === 'primary' ? 'primary' : 'secondary'}
       disabled={mutation.isPending}
-      onClick={() => mutation.mutate(action)}
+      onClick={() => open(action)}
     >
       {action.label}
     </Button>
   )
-  const runs = actions.filter((action) => action.kind === 'run')
-  const primary = runs.find((action) => action.emphasis === 'primary')
-  const secondary = runs.find((action) => action.emphasis === 'secondary')
+  const primary = actions.find((action) => action.placement === 'primary')
+  const secondary = actions.find((action) => action.placement === 'secondary')
   const menu: OverflowMenuItem[] = actions
-    .filter((action): action is AskAction => action.kind === 'ask')
+    .filter((action) => action.placement === 'menu')
     .map((action) => ({
       label: `${action.label}…`,
-      danger: true,
-      onSelect: () => {
-        setText('')
-        setAsking(action)
-      },
+      danger: action.tone === 'danger',
+      onSelect: () => open(action),
     }))
 
-  const close = () => {
-    setAsking(null)
-    setText('')
-  }
-
+  const input = asking?.input
   const dialog = (
     <ConfirmAction
       open={asking !== null}
@@ -175,22 +180,37 @@ export function useDecisionActions(
       confirmLabel={asking?.label ?? ''}
       busyLabel="Saving…"
       busy={mutation.isPending}
-      confirmDisabled={text.trim() === ''}
-      tone="danger"
-      initialFocusId="decision-action-text"
+      confirmDisabled={input?.kind === 'text' && value.trim() === ''}
+      tone={asking?.tone ?? 'primary'}
+      initialFocusId={input ? 'decision-action-input' : undefined}
       onCancel={close}
       onConfirm={() => asking && mutation.mutate(asking)}
     >
-      <FormGroup>
-        <Label htmlFor="decision-action-text">{asking?.prompt ?? 'Note'}</Label>
-        <Textarea
-          id="decision-action-text"
-          value={text}
-          onValueChange={setText}
-          maxLength={1000}
-          disabled={mutation.isPending}
-        />
-      </FormGroup>
+      {input?.kind === 'text' && (
+        <FormGroup>
+          <Label htmlFor="decision-action-input">{input.label}</Label>
+          <Textarea
+            id="decision-action-input"
+            value={value}
+            onValueChange={setValue}
+            maxLength={1000}
+            disabled={mutation.isPending}
+          />
+        </FormGroup>
+      )}
+      {input?.kind === 'date' && (
+        <FormGroup>
+          <Label htmlFor="decision-action-input">{input.label}</Label>
+          <TextInput
+            id="decision-action-input"
+            type="date"
+            min={today()}
+            value={value}
+            onValueChange={setValue}
+            disabled={mutation.isPending}
+          />
+        </FormGroup>
+      )}
     </ConfirmAction>
   )
 

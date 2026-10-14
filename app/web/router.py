@@ -567,7 +567,11 @@ def _issue_reporting_available() -> bool:
 def _company_decisions_available() -> bool:
     from src.repositories import use_pg
 
-    return get_company_decisions_enabled() and use_pg()
+    try:
+        pg = bool(use_pg())
+    except Exception:
+        pg = False
+    return get_company_decisions_enabled() and pg
 
 
 def _artifacts_enabled() -> bool:
