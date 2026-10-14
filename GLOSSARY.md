@@ -865,6 +865,14 @@ _Avoid_: Cancel, kill, abort (those name the engine action, not the person's ask
 The record of what one agent run said and did: its messages in order, each tool call with the result it got, and the purchases it made. Only the person the run ran as, the agent's owner when the run ran as the owner, and admins may read it; credential-like header values in it are hidden.
 _Avoid_: Run log, run history (that is the list of runs), conversation export (that is a whole chat)
 
+**Chat Channel** _(not built yet)_:
+A conversation that belongs to a group of people rather than to one person: its members, the agents added to it and its threads. Every member reads every answer, so an agent in it uses only data every member may read, and never data that differs per person.
+_Avoid_: Channel (on its own: a Slack channel, a delivery channel and a release channel are other things), room, group chat, shared chat, co-session (that is a temporary co-driven fork of one person's chat)
+
+**Channel Scope** _(not built yet)_:
+The data a Chat Channel's agents may use, declared on the channel. A person joins only if they can already read all of it, and an item is added only if every member can.
+_Avoid_: Channel grant, channel access, channel permissions
+
 ## Voice
 
 Spoken conversations with an agent, from the browser or by phone.
