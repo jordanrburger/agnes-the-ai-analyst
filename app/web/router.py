@@ -8671,6 +8671,7 @@ async def admin_usage_redirect(_user: dict = Depends(require_admin)):
     return RedirectResponse(url="/admin/telemetry", status_code=308)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/telemetry", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/telemetry", response_class=HTMLResponse)
 async def admin_telemetry_page(
     request: Request,
