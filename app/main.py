@@ -1052,6 +1052,8 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
     loop = asyncio.get_running_loop()
     probe_s = deadline_s / 3
     next_read_at = loop.time()
+    next_probe_at = loop.time()
+    read_task: asyncio.Future | None = None
     woken = True
 
     def _hand_off() -> None:
@@ -1063,14 +1065,18 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
     try:
         while True:
             recheck_s = _slack_recheck_s()
+            if read_task is None and (woken or loop.time() >= next_read_at):
+                read_task = asyncio.ensure_future(asyncio.to_thread(_read_slack_socket_tokens))
+                woken = False
             fresh: tuple[str, str] | None = None
-            if woken or loop.time() >= next_read_at:
+            if read_task is not None and read_task.done():
                 try:
-                    fresh = await asyncio.wait_for(asyncio.to_thread(_read_slack_socket_tokens), probe_s)
+                    fresh = read_task.result()
                     next_read_at = loop.time() + recheck_s
                 except Exception:
                     logger.warning("Slack Socket Mode: the vault could not be read; keeping the current connection")
                     next_read_at = loop.time() + probe_s
+                read_task = None
             if fresh is not None and fresh != connected_tokens:
                 ok, reason = socket_mode_preflight(
                     workers=_uvicorn_workers(),
@@ -1095,7 +1101,8 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
                         _hand_off()
                         return
             dispatcher = app.state.slack_socket_dispatcher
-            if dispatcher is not None:
+            if dispatcher is not None and loop.time() >= next_probe_at:
+                next_probe_at = loop.time() + probe_s
                 now = loop.time()
                 if await _slack_dispatcher_connected(dispatcher):
                     unhealthy_since = None
@@ -1105,12 +1112,24 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
                     logger.error("Slack Socket Mode has not reconnected; releasing the lease")
                     _hand_off()
                     return
-            timeout_s = max(0.0, min(probe_s, next_read_at - loop.time()))
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(wake.wait(), timeout_s)
-            woken = wake.is_set()
-            wake.clear()
+            deadlines = []
+            if app.state.slack_socket_dispatcher is not None:
+                deadlines.append(next_probe_at)
+            if read_task is None:
+                deadlines.append(next_read_at)
+            timeout_s = max(0.0, min(deadlines) - loop.time()) if deadlines else None
+            wake_waiter = asyncio.ensure_future(wake.wait())
+            waiters = {wake_waiter} if read_task is None else {wake_waiter, read_task}
+            try:
+                await asyncio.wait(waiters, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                wake_waiter.cancel()
+            if wake.is_set():
+                woken = True
+                wake.clear()
     finally:
+        if read_task is not None:
+            read_task.add_done_callback(lambda done: done.cancelled() or done.exception())
         await _disconnect_slack_dispatcher(app, timeout_s=deadline_s)
 
 
