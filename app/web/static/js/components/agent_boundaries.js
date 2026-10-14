@@ -135,14 +135,17 @@
     var items = tables.map(function (t) {
       var p = t.policy || {};
       var slice = p.rows_visible != null
-        ? p.rows_visible + ' row' + (p.rows_visible === 1 ? '' : 's') + ' visible to you'
-        : (p.note || 'filtered by an access policy');
-      return '<li>' + esc(t.name || t.table_id) + ' — ' + esc(slice) + '</li>';
+        ? 'only the ' + p.rows_visible + ' row' + (p.rows_visible === 1 ? '' : 's') + ' you can see'
+        : 'filtered by an access policy';
+      return '<li>' + esc(t.name || t.table_id) + ' (table) — ' + esc(slice) + '</li>';
     }).concat(collections.map(function (c) {
-      return '<li>' + esc(c.name || c.id) + ' — SharePoint, filtered per document</li>';
+      var reach = c.documents === 'all'
+        ? 'all documents in the collection'
+        : 'only the documents you can open in SharePoint';
+      return '<li>' + esc(c.name || c.id) + ' (SharePoint collection) — ' + reach + '</li>';
     }));
-    return '<div class="ag-note ag-note--warn">A schedule, “run now” or an inbound trigger answers with ' +
-      '<strong>your</strong> access to this data:' +
+    return '<div class="ag-note ag-note--warn">A schedule, “run now” or an inbound trigger runs this agent with ' +
+      '<strong>your</strong> access. For this data that means:' +
       '<ul class="ag-policy-tables">' + items.join('') + '</ul></div>';
   }
 

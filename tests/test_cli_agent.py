@@ -73,11 +73,8 @@ class TestShow:
         ):
             result = runner.invoke(app, ["agent", "show", "research"])
         assert result.exit_code == 0
-        assert "1 table" in result.output
-        assert "filtered by an access policy" in result.output
-        assert "owner" in result.output.lower()
-        assert "orders" in result.output
-        assert "2 row(s) visible to the owner" in result.output
+        assert "runs this agent with your access" in result.output
+        assert "orders (table) — only the 2 rows you can see" in result.output
 
 
 class TestToken:

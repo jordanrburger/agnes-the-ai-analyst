@@ -1,13 +1,15 @@
 ### Added
-- The `/agents` Boundaries panel again warns when an agent's data includes a table with an access policy: a
-  schedule, *Run now* or an inbound trigger answers with the owner's access to it. While SharePoint document-level
-  access is on (`sharepoint.read_model: document`), the warning, `agnes agent show`, the agent API
-  (`sharepoint_collections_in_scope`) and the notice a bound Slack channel posts in a new thread also name the
+- The `/agents` Boundaries panel again warns when an agent's data includes a table with an access policy, and now
+  also when it includes SharePoint collections: a schedule, *Run now* or an inbound trigger runs the agent with the
+  owner's access, so it sees only the rows the owner can see, and all documents of a SharePoint collection (only
+  the documents the owner can open in SharePoint while `sharepoint.read_model: document` is on). `agnes agent show`
+  prints the same list and the agent API carries it as `sharepoint_collections_in_scope` (`documents`: `all` or
+  `readable`). While `document` mode is on, the notice a bound Slack channel posts in a new thread also names the
   SharePoint collections in the agent's scope.
 
 ### Changed
-- `agnes agent show` no longer says a bound Slack channel answers with the owner's access: every mention runs as
-  the person who mentioned the bot.
+- `agnes agent show` uses the same warning wording as the Boundaries panel and no longer says a bound Slack channel
+  answers with the owner's access: every mention runs as the person who mentioned the bot.
 
 ### Internal
 - Every chat turn now records which SharePoint documents reached it (the `chat_turn` records of

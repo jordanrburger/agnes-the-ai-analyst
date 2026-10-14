@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -18,7 +19,11 @@ class PushedContent:
 
 
 UNKNOWN_PUSH = PushedContent(files=(), known=False)
-_REFRESHES: set[asyncio.Task] = set()
+DELIVERY_TTL_SECONDS = 7 * 24 * 3600
+
+
+def _delivery_key(chat_id: str) -> str:
+    return f"chat:sp-pushed:{chat_id}"
 
 
 def _postgres() -> bool:
@@ -65,57 +70,51 @@ def pushed_content(session: Any) -> PushedContent:
     return PushedContent(files=tuple(sorted(files)), known=True)
 
 
+def record_delivery(session: Any) -> PushedContent:
+    pushed = pushed_content(session)
+    try:
+        from app.coordination.factory import coordination
+
+        payload = json.dumps({"known": pushed.known, "files": [list(f) for f in pushed.files]})
+        coordination().kv_set(_delivery_key(str(session.id)), payload, ttl_s=DELIVERY_TTL_SECONDS)
+    except Exception:
+        logger.warning("sharepoint turn record: delivery not published for session %s", session.id, exc_info=True)
+    return pushed
+
+
+def _published_delivery(chat_id: str) -> PushedContent | None:
+    try:
+        from app.coordination.factory import coordination
+
+        raw = coordination().kv_get(_delivery_key(chat_id))
+        data = json.loads(raw) if raw else None
+    except Exception:
+        logger.warning("sharepoint turn record: delivery unreadable for session %s", chat_id, exc_info=True)
+        return UNKNOWN_PUSH
+    if not isinstance(data, dict):
+        return None
+    return PushedContent(files=tuple(tuple(f) for f in data.get("files") or []), known=bool(data.get("known")))
+
+
 async def on_spawn(live: Any, session: Any) -> None:
-    live.sp_pushed_content = await asyncio.to_thread(pushed_content, session)
+    live.sp_pushed_content = await asyncio.to_thread(record_delivery, session)
 
 
 def on_open(live: Any) -> None:
     turn_id = getattr(live, "turn_id", None)
     if not turn_id or not _postgres():
         return
-    pushed: PushedContent = getattr(live, "sp_pushed_content", None) or UNKNOWN_PUSH
+    pushed = _published_delivery(str(live.chat_id)) or getattr(live, "sp_pushed_content", None) or UNKNOWN_PUSH
     try:
         turn_marks.open_record(str(turn_id), pushed.files)
         if not pushed.known:
             turn_marks.fail_turn(str(turn_id))
     except Exception:
         logger.warning("sharepoint turn record: open failed for turn %s", turn_id, exc_info=True)
-        _fail_quietly(str(turn_id))
-        return
-    _schedule_refresh(str(turn_id), str(live.chat_id))
-
-
-def _fail_quietly(turn_id: str) -> None:
-    try:
-        turn_marks.fail_turn(turn_id)
-    except Exception:
-        logger.warning("sharepoint turn record: turn %s left without a record", turn_id, exc_info=True)
-
-
-def _refresh_pushed(turn_id: str, chat_id: str) -> None:
-    from src.repositories import chat_session_repo
-
-    try:
-        session = chat_session_repo().get_session(chat_id)
-        pushed = pushed_content(session) if session is not None else UNKNOWN_PUSH
-        if not pushed.known:
-            turn_marks.fail_turn(turn_id)
-            return
-        turn_marks.add_files(turn_id, pushed.files)
-    except Exception:
-        logger.warning("sharepoint turn record: pushed content refresh failed for turn %s", turn_id, exc_info=True)
-        _fail_quietly(turn_id)
-
-
-def _schedule_refresh(turn_id: str, chat_id: str) -> None:
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        _refresh_pushed(turn_id, chat_id)
-        return
-    task = loop.create_task(asyncio.to_thread(_refresh_pushed, turn_id, chat_id))
-    _REFRESHES.add(task)
-    task.add_done_callback(_REFRESHES.discard)
+        try:
+            turn_marks.fail_turn(str(turn_id))
+        except Exception:
+            logger.warning("sharepoint turn record: turn %s left without a record", turn_id, exc_info=True)
 
 
 def _fold(parent_turn_id: str, child_session_id: str) -> None:

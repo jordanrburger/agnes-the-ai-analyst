@@ -167,3 +167,19 @@ def test_a_delegate_record_that_cannot_be_read_makes_the_parent_unknown(world, m
     asyncio.run(turn_record.fold_child("p3", child.id))
 
     assert "unknown" in _kinds("p3")
+
+
+def test_a_turn_records_the_memory_the_sandbox_was_last_given(world):
+    from types import SimpleNamespace
+
+    session = _session()
+    turn_record.record_delivery(session)
+    live = SimpleNamespace(
+        chat_id=session.id,
+        turn_id="t-open",
+        sp_pushed_content=turn_record.PushedContent(files=(("f_sp", world["sha"]),), known=True),
+    )
+
+    turn_record.on_open(live)
+
+    assert _kinds("t-open") == ["none"]
