@@ -185,8 +185,8 @@ def test_cost_returns_the_shared_builders_payload(monkeypatch):
     assert calls == [{"session_id": chat_id, "since": None, "user_email": None, "limit": None}]
 
     assert body["sessions"][0]["session_id"] == chat_id
-    assert body["sessions"][0]["cost_usd"] == 3.0  # 1M input tokens @ $3/Mtok
-    assert body["totals"]["cost_usd"] == 3.0
+    assert body["sessions"][0]["cost_usd"] == 2.0
+    assert body["totals"]["cost_usd"] == 2.0
     assert body["window"] == "all"
 
 

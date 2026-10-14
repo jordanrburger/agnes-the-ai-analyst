@@ -74,9 +74,8 @@ PRICES: dict[str, ModelPrice] = {
     "claude-opus-4-8": ModelPrice(5.0, 25.0),
     "claude-opus-4-7": ModelPrice(5.0, 25.0),
     "claude-opus-4-6": ModelPrice(5.0, 25.0),
-    # $2/$10 was the introductory rate, through 2026-08-31 only; standard
-    # pricing (matching Sonnet 4.6) applies from 2026-09-01.
-    "claude-sonnet-5": ModelPrice(3.0, 15.0),
+    "claude-sonnet-5-5": ModelPrice(2.0, 10.0, cache_read_multiplier=0.05),
+    "claude-sonnet-5": ModelPrice(2.0, 10.0),
     "claude-sonnet-4-6": ModelPrice(3.0, 15.0),
     "claude-haiku-5-5": ModelPrice(0.10, 0.50, long_prompt_tokens=100_000, long_prompt_price=ModelPrice(0.50, 2.50)),
     "claude-haiku-4-5": ModelPrice(1.0, 5.0),
