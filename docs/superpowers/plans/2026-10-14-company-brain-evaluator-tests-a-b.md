@@ -469,7 +469,7 @@ def fetch_tool_results(self, result: dict[str, Any], *, token: str, timeout_s: f
     return out
 ```
 
-Factor the HTTP read that `fetch_tool_calls` already does into `_messages(session_id, *, token, timeout_s) -> list[dict]` and use it from both. Confirm the part keys against a real response before relying on them: `curl -H "Authorization: Bearer $T" $BASE/api/chat/sessions/<id>/messages`.
+Factor the HTTP read that `fetch_tool_calls` already does into `_messages(session_id, *, token, timeout_s) -> list[dict]` and use it from both. `_messages` follows the endpoint's `cursor` (the response's next cursor, passed back as `?cursor=`) until there is none, so a session longer than one page loses no tool result; a failed page raises `ArmExecutionError` and fails the run. Confirm the part keys against a real response before relying on them: `curl -H "Authorization: Bearer $T" $BASE/api/chat/sessions/<id>/messages`.
 
 - [ ] **Step 2: Store them on the A4 record, and add the guards**
   - `AgnesArm.run` sets `raw["session_id"]` and `raw["tool_results"]`.
@@ -727,7 +727,8 @@ def audit_agreement(judge_rows: list[ScoredRow], human_rows: list[ScoredRow], *,
     - the anchor form (`must_contain`, `must_not_contain`, `notes`);
     - the rubric dimensions with their 0/1/2 anchors;
     - the answer text, with no arm, run number or tool trace.
-  - It asks for one JSON object: `{"gate": "PASS"|"FAIL", "gate_detail": str, "scores": {<dimension>: 0|1|2}, "reasons": {<dimension>: str}}`.
+  - It asks for one JSON object: `{"gate": "PASS"|"FAIL", "gate_detail": str, "scores": {<dimension>: 0|1|2}, "reasons": {<dimension>: str}}`, covering every dimension except consistency.
+  - Consistency is judged separately by `judge_consistency(records_for_arm_and_question, anchors, rubric, *, model, budget) -> int | None`: one call that reads that arm's three answers to the question together and returns one 0/1/2 score. `run_eval judge` writes it onto all three runs' `ScoredRow.scores["consistency"]`. A missing consistency score leaves all three runs ungraded.
   - It returns `ScoredRow(..., grader=f"judge:{model}", llm_assisted=True)`.
   - It returns `None` when the call fails or is refused, the reply is not one JSON object, or a dimension is missing.
   - A literal `must_not_contain` hit in the answer sets the gate to `FAIL` whatever the judge said.
@@ -742,7 +743,7 @@ def audit_agreement(judge_rows: list[ScoredRow], human_rows: list[ScoredRow], *,
     - each with mean difference, interval, n, dropped count, verdict and named next test;
     - Test A's gates: `access_leak_count == 0`, `gate_pass_rate == 1.0`, and A4's mean tokens ≤ 2 × A3r's.
     - Any ungraded answer makes the round `incomplete`. An audit agreement below `min_agreement` turns every verdict into `inconclusive_judge`.
-  - Test A's next test is `"A3: claude.ai with the M365 connector"` when it earns, and `"same lock, question count doubled"` when inconclusive. Test B's inconclusive next test is `"graph-shaped questions only, count doubled"`.
+  - Test A's next test is `"A3: claude.ai with the M365 connector"` when it earns, and `"question count doubled from the same frame, new protocol version"` when inconclusive. Test B's inconclusive next test is `"graph-shaped questions only, count doubled, new protocol version"`.
 
 - [ ] **Step 6: Run the tests to verify they pass**
 
@@ -806,13 +807,20 @@ def test_graph_tool_call_under_a_graph_none_agent_is_refused(seeded_app_both, gr
     assert resp.status_code == 403 and resp.json()["error"] == "graph_disabled_for_agent"
 
 
+def test_graph_mode_none_without_a_system_prompt_drops_the_default_template_graph_section(seeded_app_both, graph_switch_on):
+    client, owner = seeded_app_both.client, seeded_app_both.admin
+    agent = client.post("/api/v1/agents", json={"slug": "plain-no-graph", "name": "Plain", "system_prompt": "", "graph_mode": "none"}, headers=owner).json()
+    workspace = client.get(f"/api/v1/agents/{agent['id']}/profile-preview", headers=owner).json()
+    assert "Knowledge graph" not in workspace["prompt"]
+
+
 def test_graph_mode_all_keeps_graph_tools(seeded_app_both, graph_switch_on):
     client, owner = seeded_app_both.client, seeded_app_both.admin
     agent = client.post("/api/v1/agents", json={"slug": "with-graph", "name": "With graph"}, headers=owner).json()
     assert agent["graph_mode"] == "all"
 ```
 
-Before writing these, find the real fixture names and the preview route in the agents test file (`grep -rn "def seeded_app_both\|profile" tests/test_agents*.py`) and adapt the three tests to them. Keep the three behaviours: the tools and prompt section are withheld, a direct call is refused, and the default is `all`.
+Before writing these, find the real fixture names and the preview route in the agents test file (`grep -rn "def seeded_app_both\|profile" tests/test_agents*.py`) and adapt the three tests to them. Keep the four behaviours: the tools and prompt section are withheld, including for an agent with no `system_prompt` that runs on the default workspace template, a direct call is refused, and the default is `all`. If no preview route exists, assert on the rendered workspace prompt the session runner builds for that agent instead.
 
 - [ ] **Step 2: Run them to verify they fail**
 
@@ -823,7 +831,7 @@ Expected: FAIL (`graph_mode` unknown field, or graph tools present)
   1. Write the Alembic revision, adding the column with its default and check constraint. Then run `scripts/dev/renumber_migration.py` after merging `main`.
   2. Add the SQLAlchemy column in `src/db_pg.py`.
   3. Add `"graph_mode": ("graph", "graph")` to `_MODE_FIELD_TO_SCOPE`, so the scope snapshot records it.
-  4. Add `graph_enabled_for(agent_row)`. Replace the bare `_facts_rails_enabled()` checks that decide the rails and the graph prompt section for an agent's run with `graph_enabled_for(agent_row)`.
+  4. Add `graph_enabled_for(agent_row)`. Replace the bare `_facts_rails_enabled()` checks that decide the rails and the graph prompt section for an agent's run with `graph_enabled_for(agent_row)`. Also pass it into the default workspace template's context: where `src/claude_md.py` sets `graph.enabled` for a session spawned for an agent with an empty `system_prompt` (`build_profile` returns `None` there), use `graph_enabled_for(agent_row)` instead of the switch.
   5. In `app/api/mcp/foundation_tools.py`, where `graph_*` tools are gated on the switch, also refuse when the calling `AgentPrincipal`'s agent has `graph_mode == 'none'`, with a typed `403 {"error": "graph_disabled_for_agent"}`. Omit the tools from that principal's tool list.
   6. Accept `graph_mode` on agent create and update in the API models. Add `--graph-mode all|none` to `agnes agent create` and `agnes agent update`.
   7. Describe the setting on the agent-profile page under `app/user_docs/`.

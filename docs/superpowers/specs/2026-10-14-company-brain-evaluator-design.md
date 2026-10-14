@@ -154,7 +154,9 @@ sha256 where it names a file:
 
 `run_eval run` refuses to start when any pinned file's hash differs from the lock, and every run record carries the
 lock's own sha256. Changing anything pinned is a new protocol version, re-locked, and the earlier round's results stay
-reported under the earlier version.
+reported under the earlier version. Every named next test is such a new version: it adds questions drawn from the same
+sampling frame, with fresh anchors written before any arm runs, and its verdict is computed on the new version's
+questions alone, never pooled with the earlier round.
 
 ## 4. Arms and verdicts
 
@@ -181,7 +183,7 @@ difference (three runs averaged first). The gates apply to A4 in both tests.
 |---|---|
 | **Platform earns it** | mean difference ≥ 10 and the interval's lower bound > 0. Next test: A3 (deferred) |
 | **The value is context engineering** | the interval's upper bound < 10 |
-| **Inconclusive** | anything else. Next test: the same lock with the question count doubled from the same sampling frame |
+| **Inconclusive** | anything else. Next test: the question count doubled from the same sampling frame, under a new protocol version (§3.3) |
 
 Gates on A4, each failing Test A outright: access leak count = 0, governance gate pass rate = 100%, tokens to an
 acceptable answer ≤ 2× A3r's, both counted from the `llm_calls` ledger and the API usage. The ≥ 10 bar is workbook
@@ -193,7 +195,7 @@ v0.2's threshold 2, "the deciding test", kept as written.
 |---|---|
 | **The graph earns its place** | mean difference ≥ 5 and the interval's lower bound > 0 |
 | **The graph does not earn its place, at this ontology** | the interval's upper bound < 5 |
-| **Inconclusive** | anything else. Next test: graph-shaped questions only, count doubled, same lock otherwise |
+| **Inconclusive** | anything else. Next test: graph-shaped questions only, count doubled, under a new protocol version that changes nothing else |
 
 The bar is lower than Test A's because A4g− keeps collection search, the semantic layer and memory, so the graph's
 marginal value is naturally smaller than the platform's. The graph-shaped and lookup strata are reported separately;
@@ -202,7 +204,9 @@ only the overall difference decides. Token cost of A4 relative to A4g− is repo
 ## 5. Grading
 
 - **Judge.** A pinned model (in the lock) reads the question, the anchors, the rubric and one answer, and returns the
-  seven dimension scores and the governance gate, with a one-line reason per dimension. The arm label, the run number
+  six per-answer dimension scores and the governance gate, with a one-line reason per dimension. **Consistency** is
+  not a per-answer dimension: a second judge call per arm and question reads that arm's three answers together and
+  returns one consistency score, which is written onto all three runs, as v0.2 prescribes. The arm label, the run number
   and any tool trace are stripped. Answers are shuffled across arms before judging. A refused or failed judge call
   fails that answer's grade; it never scores 0.
 - **Human audit.** A person blind-grades a stratified 20% sample (every arm, every stratum, at least one run of every
@@ -221,7 +225,10 @@ The one shipped product change.
   `tables_mode` and `memory_mode` in `_MODE_FIELD_TO_SCOPE` (`app/chat/agent_profile.py`). A `selected` value (a subset
   of entity types) is out of scope.
 - **Effect when `none`.** For that agent's runs:
-  - the graph section of the rendered workspace prompt is omitted;
+  - the graph section of the rendered workspace prompt is omitted. This covers both prompt paths: a persona built by
+    `build_profile`, and an agent with an empty `system_prompt`, which runs on the default workspace template. That
+    template's `graph.enabled` context value is computed per run from the agent's `graph_mode` and the instance switch,
+    never from the switch alone;
   - `FACTS_ACCESS_RAILS` is not appended (today gated on the instance switch alone);
   - the `graph_*` MCP tools are not offered and refuse the call when made under that agent's principal.
 
@@ -230,7 +237,8 @@ The one shipped product change.
   it.
 - **Storage.** Postgres only: an Alembic revision and the SQLAlchemy model, no DuckDB step (the PG-first ratchet).
 - **Coverage.** Basic coverage of a new feature: an agent with `graph_mode: none` gets no graph tools and no graph
-  prompt section; the same agent with `all` gets both; a `graph_*` call under the `none` agent's principal is refused.
+  prompt section, whether or not it has its own `system_prompt`; the same agent with `all` gets both; a `graph_*` call
+  under the `none` agent's principal is refused.
 - **Changelog** fragment and the user-documentation page for agent profiles in the same PR.
 
 ## 7. One harness
@@ -242,7 +250,8 @@ The one shipped product change.
    last prints both verdicts, each with its interval, its gates and, if inconclusive, its named next test.
 3. **Test A and B arms.** `run_p_ablation.py` is folded into `run_eval` as the A4g− arm; it no longer depends on a
    person flipping a switch. A3r reads each A4 run's tool results from `GET /api/chat/sessions/{id}/messages`, as the
-   CBB does, and records the sha256 of the context it sent.
+   CBB does, following the `cursor` until the last page so a long session's later results are not lost, and records
+   the sha256 of the context it sent. A session whose pages cannot all be read fails that A4 run.
 4. **Customer material out.** `tests/fixtures/eval/workbook_v0_2/` and `seed_pack/` move to the private engagement
    repository. `prompts.py` loads any prompt set by path and verifies it against the lock. The scope-note waivers in
    the fixture README and in the fact-graph spec are removed once the files are gone.
@@ -261,8 +270,14 @@ The one shipped product change.
 - **Same answerer.** Each system's retrieval output for a question is handed to one pinned answerer, so the comparison
   is about what each brain retrieves, not whose agent writes better prose. Agnes's own end-to-end agent answer is
   reported beside it.
-- **Verdict** as in Test A's table, with "Agnes ahead", "no difference shown" and "GBrain ahead" in place of the
-  first two rows.
+- **Verdict.** Two systems compete, so the rule is symmetric around zero, with the bar at 10:
+
+  | Verdict | Condition |
+  |---|---|
+  | **Agnes ahead** | mean difference ≥ 10 and the interval's lower bound > 0 |
+  | **GBrain ahead** | mean difference ≤ −10 and the interval's upper bound < 0 |
+  | **No difference shown** | the whole interval lies between −10 and +10 |
+  | **Inconclusive** | anything else. Next test: the neutral fixture's question count doubled, as a new protocol version |
 - **Caveat on every report:** this compares the two systems on a synthetic corpus, not on the customer task.
 
 ## 9. Hosting the memory-store bake-off
@@ -332,8 +347,8 @@ and deployed to the pilot instance before its arm runs.
    under its principal is refused. The same agent with `all` gets both, on an instance with the switch on.
 9. The CBB runs through the backend adapter with the Agnes adapter and gives the same per-question results as the
    current runner on the same recorded corpus.
-10. An A3r record names the A4 run it was built from, and its context holds every tool result of that run and nothing
-    else.
+10. An A3r record names the A4 run it was built from, and its context is exactly the lock's seed pack followed by
+    every tool result of that run, read across every page of the session's messages; `context_sha256` covers both.
 11. `--max-usd` stops every runner in this design before it exceeds its cap, with a resume command.
 
 ## 12. Not in scope
