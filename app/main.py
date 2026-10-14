@@ -1066,6 +1066,7 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
         while True:
             recheck_s = _slack_recheck_s()
             fresh: tuple[str, str] | None = None
+            fresh_generation = 0
             pending = getattr(app.state, "slack_socket_token_read", None)
             read_task = pending[0] if pending is not None else None
             if read_task is not None and read_task.done():
@@ -1075,6 +1076,7 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
                     result = read_task.result()
                     if current:
                         fresh = result
+                        fresh_generation = pending[1]
                         next_read_at = loop.time() + recheck_s
                 except Exception:
                     logger.warning("Slack Socket Mode: the vault could not be read; keeping the current connection")
@@ -1102,6 +1104,8 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
                     if reason != refused_reason:
                         logger.error("Slack Socket Mode off: %s", reason)
                     refused_reason = reason
+                elif fresh_generation != app.state.slack_socket_token_generation:
+                    woken = True
                 else:
                     refused_reason = ""
                     try:
@@ -1137,7 +1141,6 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
                 wake_waiter.cancel()
             if wake.is_set():
                 woken = True
-                app.state.slack_socket_token_generation += 1
                 wake.clear()
     finally:
         await _disconnect_slack_dispatcher(app, timeout_s=deadline_s)
@@ -1219,6 +1222,7 @@ def _follow_slack_secret_changes(app) -> None:
     def _apply_slack_secret_change() -> None:
         if getattr(app.state, "slack_socket_closed", False):
             return
+        app.state.slack_socket_token_generation = getattr(app.state, "slack_socket_token_generation", 0) + 1
         for name in ("slack_socket_wake", "slack_identity_wake"):
             wake = getattr(app.state, name, None)
             if wake is not None:
