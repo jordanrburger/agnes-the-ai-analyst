@@ -641,6 +641,10 @@ _Avoid_: mandatory telemetry, forced telemetry, telemetry enforcement
 A session that reached the instance both as telemetry and as an uploaded transcript and is listed once. The transcript wins for what it contains; telemetry adds what it lacks.
 _Avoid_: duplicate session, combined session
 
+**Client OS**:
+The operating system a coding-agent client reports with its telemetry (`os.type`: `darwin`, `linux` or `windows`), kept on the session so sessions from one kind of machine can be told apart.
+_Avoid_: platform, device
+
 ## Session Analysis
 
 Agnes reading its own conversations, chat and analyst sessions alike, to describe what each was about and how it went. The results stay on the instance.

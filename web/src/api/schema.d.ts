@@ -20628,9 +20628,8 @@ export interface paths {
          *
          *     Joins ``usage_session_summary`` (processed=true) with a filesystem
          *     scan of un-processed JSONL so a session appears immediately even
-         *     before the UsageProcessor runs.  Additionally enriches each row
-         *     with verification-pipeline status (from ``session_processor_state``)
-         *     and a ``download_url`` when the uploaded JSONL exists in
+         *     before the UsageProcessor runs; ``processed`` is false until it has.
+         *     Each row carries a ``download_url`` when the uploaded JSONL exists in
          *     ``${DATA_DIR}/user_sessions/<user_id>/``.
          */
         get: operations["list_self_sessions_api_me_stats_sessions_get"];
@@ -47515,17 +47514,10 @@ export interface components {
             ended_at?: string | null;
             /** Input Tokens */
             input_tokens?: number | null;
-            /** Items Extracted */
-            items_extracted?: number | null;
             /** Mcp Calls */
             mcp_calls?: number | null;
             /** Output Tokens */
             output_tokens?: number | null;
-            /**
-             * Pipeline Status
-             * @enum {string}
-             */
-            pipeline_status: "pending" | "processed" | "extracted";
             /** Primary Model */
             primary_model?: string | null;
             /** Processed */
