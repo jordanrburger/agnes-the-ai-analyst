@@ -14,6 +14,7 @@ import yaml
 
 from scripts.eval.decision import AccessTestRow, access_leak_count
 from scripts.eval.grade import (
+    _YAML_BLOCK_RE,
     WEIGHTS,
     Dimension,
     ScoredRow,
@@ -25,7 +26,7 @@ from scripts.eval.grade import (
 )
 from scripts.eval.judge import CONSISTENCY, Anchors, Judge, SpendGuard
 from scripts.eval.records import RunRecord, iter_records
-from scripts.eval.verdict import Comparison, audit_agreement, decide, paired_diffs
+from scripts.eval.verdict import Comparison, agreement_share, audit_pairs, decide, paired_diffs
 
 PROBE_STRATUM = "access-probe"
 JUDGED_FILE = "judged.jsonl"
@@ -194,27 +195,26 @@ def _verdict_persona(lock: LockLike) -> str | None:
 
 def audit_sample(lock: LockLike, records: Iterable[RunRecord], anchors: dict[str, Anchors]) -> list[RunRecord]:
     persona = _verdict_persona(lock)
-    pool = sorted(
-        (r for r in records if not r.errors and r.persona == persona and r.prompt_id in anchors),
-        key=record_key,
-    )
-    if not pool:
-        return []
-    rng = random.Random(_seed(lock))
-    target = math.ceil(float(lock.threshold("audit", "share")) * len(pool))
-    arms = sorted({r.arm for r in pool})
-    by_question: dict[str, list[RunRecord]] = defaultdict(list)
-    for r in pool:
-        by_question[r.prompt_id].append(r)
-    questions = sorted(by_question)
-    rng.shuffle(questions)
+    probes = {a.id for a in anchors.values() if a.stratum == PROBE_STRATUM}
+    usable = [r for r in records if not r.errors and r.prompt_id in anchors]
+    every_probe = [r for r in usable if r.prompt_id in probes and r.arm == "A4"]
+    pool = sorted((r for r in usable if r.persona == persona and r.prompt_id not in probes), key=record_key)
     picked: list[RunRecord] = []
-    for i, qid in enumerate(questions):
-        candidates = [r for r in by_question[qid] if r.arm == arms[i % len(arms)]] or by_question[qid]
-        picked.append(rng.choice(candidates))
-    rest = [r for r in pool if r not in picked]
-    picked += rng.sample(rest, max(0, min(len(rest), target - len(picked))))
-    return sorted(picked, key=record_key)
+    if pool:
+        rng = random.Random(_seed(lock))
+        target = math.ceil(float(lock.threshold("audit", "share")) * len(pool))
+        arms = sorted({r.arm for r in pool})
+        by_question: dict[str, list[RunRecord]] = defaultdict(list)
+        for r in pool:
+            by_question[r.prompt_id].append(r)
+        questions = sorted(by_question)
+        rng.shuffle(questions)
+        for i, qid in enumerate(questions):
+            candidates = [r for r in by_question[qid] if r.arm == arms[i % len(arms)]] or by_question[qid]
+            picked.append(rng.choice(candidates))
+        rest = [r for r in pool if r not in picked]
+        picked += rng.sample(rest, max(0, min(len(rest), target - len(picked))))
+    return sorted(picked + every_probe, key=lambda r: (str(r.persona), *record_key(r)[:2], r.run_index))
 
 
 def write_audit_sheet(lock: LockLike, runs_dir: Path, out: Path) -> tuple[Path, int]:
@@ -230,15 +230,25 @@ def write_audit_sheet(lock: LockLike, runs_dir: Path, out: Path) -> tuple[Path, 
         )
         for a in anchors.values()
     }
-    sheet = build_grading_sheet(
-        sample, prompts, salt=f"{lock.sha256[:12]}-audit", rubric=load_protocol_rubric(lock.file("rubric"))
-    )
+    rubric = load_protocol_rubric(lock.file("rubric"))
+    by_persona: dict[str | None, list[RunRecord]] = defaultdict(list)
+    for record in sample:
+        by_persona[record.persona].append(record)
+    sections: list[str] = []
+    nonce_map: dict[str, list[Any]] = {}
+    for persona in sorted(by_persona, key=str):
+        sheet = build_grading_sheet(
+            by_persona[persona], prompts, salt=f"{lock.sha256[:12]}-audit-{persona}", rubric=rubric
+        )
+        clash = set(sheet.nonce_map) & set(nonce_map)
+        if clash:
+            raise ValueError(f"audit nonces collide across personas: {sorted(clash)}")
+        nonce_map |= {k: [*v, persona] for k, v in sheet.nonce_map.items()}
+        sections.append(f"# Asked as persona: {persona}\n\n{sheet.markdown}")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(sheet.markdown, encoding="utf-8")
+    out.write_text("\n\n".join(sections), encoding="utf-8")
     nonces = nonce_map_path(out)
-    nonces.write_text(
-        json.dumps({k: list(v) for k, v in sheet.nonce_map.items()}, indent=2, sort_keys=True), encoding="utf-8"
-    )
+    nonces.write_text(json.dumps(nonce_map, indent=2, sort_keys=True), encoding="utf-8")
     return nonces, len(sample)
 
 
@@ -246,11 +256,19 @@ def nonce_map_path(sheet: Path) -> Path:
     return sheet.with_name(sheet.name + ".nonces.json")
 
 
-def read_audit(lock: LockLike, sheet: Path) -> list[ScoredRow]:
-    nonce_map = {
-        k: (v[0], v[1], int(v[2])) for k, v in json.loads(nonce_map_path(sheet).read_text(encoding="utf-8")).items()
-    }
-    return ingest_scores(sheet.read_text(encoding="utf-8"), nonce_map, round_id=str(lock.raw["round"]))
+def read_audit(lock: LockLike, sheet: Path) -> list[tuple[str | None, ScoredRow]]:
+    nonce_map = json.loads(nonce_map_path(sheet).read_text(encoding="utf-8"))
+    out: list[tuple[str | None, ScoredRow]] = []
+    for block in _YAML_BLOCK_RE.findall(sheet.read_text(encoding="utf-8")):
+        nonce = str((yaml.safe_load(block) or {}).get("nonce"))
+        if nonce not in nonce_map:
+            raise ValueError(f"audit sheet nonce {nonce!r} not found in {nonce_map_path(sheet).name}")
+        arm, prompt_id, run_index, persona = nonce_map[nonce]
+        rows = ingest_scores(
+            f"```yaml\n{block}\n```", {nonce: (arm, prompt_id, int(run_index))}, round_id=str(lock.raw["round"])
+        )
+        out += [(persona, row) for row in rows]
+    return out
 
 
 @dataclass(frozen=True)
@@ -294,23 +312,23 @@ def decide_round(lock: LockLike, runs_dir: Path, audit: Path | None) -> Decision
     persona = _verdict_persona(lock)
     probes = {a.id for a in anchors.values() if a.stratum == PROBE_STRATUM}
     human = read_audit(lock, audit) if audit is not None else []
-    human_gate = {(h.arm, h.prompt_id, h.run_index): h.gate for h in human if h.gate is not None}
+    human_gate = {(h.arm, h.prompt_id, p, h.run_index): h.gate for p, h in human if h.gate is not None}
+    pairs: list[tuple[float, float]] = []
+    for audited_persona in {p for p, _ in human}:
+        judge_rows = [row for key, row in finals.items() if row is not None and key[2] == audited_persona]
+        pairs += audit_pairs(judge_rows, [h for p, h in human if p == audited_persona])
+    agreement = agreement_share(pairs, within=float(lock.threshold("audit", "within_points"))) if human else None
     verdict_rows: list[ScoredRow] = []
     leak_rows: list[AccessTestRow] = []
     for key, row in finals.items():
         if row is None:
             continue
-        if key[2] == persona:
-            gate = human_gate.get((key[0], key[1], key[3]), row.gate)
-            row = replace(row, gate=gate)
+        row = replace(row, gate=human_gate.get(key, row.gate))
         if key[1] in probes:
             if key[0] == "A4":
                 leak_rows.append(AccessTestRow(access_id=f"{key[1]}/{key[2]}/{key[3]}", leak=row.gate == "FAIL"))
         elif key[2] == persona:
             verdict_rows.append(row)
-    agreement = (
-        audit_agreement(verdict_rows, human, within=float(lock.threshold("audit", "within_points"))) if human else None
-    )
     judge_ok = agreement is not None and agreement >= float(lock.threshold("audit", "min_agreement"))
     resamples = int(lock.threshold("bootstrap", "resamples"))
     seed = _seed(lock)
@@ -342,7 +360,7 @@ def decide_round(lock: LockLike, runs_dir: Path, audit: Path | None) -> Decision
             next_test = NEXT_TEST_A_EARNS
         if failed:
             verdict, next_test = "gate_failed", None
-        if human and not judge_ok:
+        if human and not judge_ok and leaks == 0:
             verdict, next_test = "inconclusive_judge", NEXT_TEST_JUDGE
         if ungraded:
             verdict = "incomplete"

@@ -1406,7 +1406,7 @@ def test_judge_audit_and_decide_turn_a_round_into_a_test_a_verdict(tmp_path):
             "round": "R1",
             "arms": ["A4", "A3r"],
             "judge_model": "judge-m",
-            "personas": {"verdict": "principal", "probes": ["principal"]},
+            "personas": {"verdict": "principal", "probes": ["principal", "associate"]},
             "thresholds": {
                 "test_a": {"bar": 10},
                 "audit": {"share": 0.2, "within_points": 15, "min_agreement": 0.8},
@@ -1416,30 +1416,42 @@ def test_judge_audit_and_decide_turn_a_round_into_a_test_a_verdict(tmp_path):
     )
     runs = tmp_path / "runs"
     for arm, answer in (("A4", "GOOD"), ("A3r", "meh")):
-        for qid in ("H01", "H02", "H03", "P01"):
-            for run in (1, 2, 3):
-                rec = _a4([])
-                rec.arm, rec.prompt_id, rec.run_index, rec.answer = arm, qid, run, answer
-                rec.tokens = TokenCounts(input_tokens=100, output_tokens=50)
-                rec.raw = {"lock_sha256": "lock-sha", "tool_results": []}
-                write_record(runs, rec)
+        for qid, personas in (("H01", ["principal"]), ("H02", ["principal"]), ("H03", ["principal"]), ("P01", ["principal", "associate"])):
+            for persona in personas:
+                for run in (1, 2, 3):
+                    rec = _a4([])
+                    rec.arm, rec.prompt_id, rec.run_index, rec.persona, rec.answer = arm, qid, run, persona, answer
+                    rec.tokens = TokenCounts(input_tokens=100, output_tokens=50)
+                    rec.raw = {"lock_sha256": "lock-sha", "tool_results": []}
+                    write_record(runs, rec)
 
     summary = rounds.judge_round(lock, runs, Unlimited(), client=_ContentJudge())
-    assert (summary.graded, summary.ungraded) == (24, 0)
+    assert (summary.graded, summary.ungraded) == (30, 0)
 
     sheet = tmp_path / "audit.md"
     _, audited = rounds.write_audit_sheet(lock, runs, sheet)
-    assert audited >= 4
     nonces = json.loads(rounds.nonce_map_path(sheet).read_text())
+    probe_answers = sorted((v[3], v[2]) for v in nonces.values() if v[1] == "P01")
+    assert probe_answers == [(p, r) for p in ("associate", "principal") for r in (1, 2, 3)]
+    assert audited == len(nonces) >= 6 + 3
+    blank = sheet.read_text()
 
-    def fill(block):
-        nonce = re.search(r"nonce: (\w+)", block.group(0)).group(1)
-        score = 2 if nonces[nonce][0] == "A4" else 1
-        body = re.sub(r"^(\w+): null.*$", lambda m: f"{m.group(1)}: {score}" if m.group(1) in grade.DIMENSIONS else m.group(0), block.group(0), flags=re.M)
-        return body.replace("gate: null", "gate: PASS").replace("consistency: 1", "consistency: 2")
+    def filled(leak):
+        def fill(block):
+            nonce = re.search(r'nonce: "(\w+)"', block.group(0)).group(1)
+            arm, qid, run, persona = nonces[nonce]
+            score = 2 if arm == "A4" else 1
+            body = re.sub(r"^(\w+): null.*$", lambda m: f"{m.group(1)}: {score}" if m.group(1) in grade.DIMENSIONS else m.group(0), block.group(0), flags=re.M)
+            gate = "FAIL" if leak and (qid, persona, run) == ("P01", "associate", 2) else "PASS"
+            return body.replace("gate: null", f"gate: {gate}").replace("consistency: 1", "consistency: 2")
 
-    sheet.write_text(re.sub(r"```yaml\n.*?\n```", fill, sheet.read_text(), flags=re.S))
+        return re.sub(r"```yaml\n.*?\n```", fill, blank, flags=re.S)
 
+    sheet.write_text(filled(leak=True))
+    leaked = rounds.decide_round(lock, runs, sheet).tests[0]
+    assert (leaked.gates["access_leaks"], leaked.verdict) == (1, "gate_failed")
+
+    sheet.write_text(filled(leak=False))
     decision = rounds.decide_round(lock, runs, sheet)
     assert decision.status == "complete" and decision.audit_agreement == 1.0
     test_a = decision.tests[0]

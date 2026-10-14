@@ -56,13 +56,21 @@ def decide(diffs: list[float], *, bar: float, resamples: int, seed: int, next_te
     return Comparison(m, low, high, len(diffs), verdict, next_test if verdict == "inconclusive" else None)
 
 
-def audit_agreement(judge_rows: list[ScoredRow], human_rows: list[ScoredRow], *, within: float) -> float | None:
+def audit_pairs(judge_rows: list[ScoredRow], human_rows: list[ScoredRow]) -> list[tuple[float, float]]:
     judged = {(r.arm, r.prompt_id, r.run_index): r.composite for r in judge_rows}
     pairs: list[tuple[float, float]] = []
     for h in human_rows:
         j = judged.get((h.arm, h.prompt_id, h.run_index))
         if j is not None and h.composite is not None:
             pairs.append((j, h.composite))
+    return pairs
+
+
+def agreement_share(pairs: list[tuple[float, float]], *, within: float) -> float | None:
     if not pairs:
         return None
     return sum(abs(j - h) <= within for j, h in pairs) / len(pairs)
+
+
+def audit_agreement(judge_rows: list[ScoredRow], human_rows: list[ScoredRow], *, within: float) -> float | None:
+    return agreement_share(audit_pairs(judge_rows, human_rows), within=within)
