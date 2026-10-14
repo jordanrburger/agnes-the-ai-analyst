@@ -46,7 +46,7 @@
     A conversation that is later shared (`shared`) or driven by someone else (`foreign_driver`) stops receiving notes at its next spawn. M12 does not take the source-access "private" lock (`claim_private`), so sharing stays possible. If wrong, a transcript shared after the fact can hold answers shaped by notes; the person chose to share it.
   - **Ruling 3: where notes go, case by case.**
     - A session with no agent receives no notes, as today on the engine.
-    - A profiled session (Discuss in Agnes, the builders) receives them read-only, with no recipe. Today both providers already deliver the default agent's notes there, as `agent-memory.md`.
+    - A profiled session (Discuss in Agnes, the builders) receives them read-only, with no recipe. Today both providers already deliver the default agent's notes there, as the agent notes file (`.claude/rules/agent_memory.md` once the path fix of Ruling 8 has landed).
     - An artifact companion and an action-mode session receive none.
 
     If wrong, legacy sessions with no agent row stay without notes.
@@ -59,11 +59,7 @@
     If wrong, an admin cannot exclude a scope through its share. They turn the scope off instead (`memory_write_mode`, personal setting).
   - **Ruling 6: one unit.** A cost is `ceil(len(rendered text) / 4)` tokens, the estimate `token_estimate` already uses (`src/corporate_memory/delivery.py:67`). For a note, the rendered text is its whole line, id and date included, so 6,000 personal tokens hold slightly less than 24,000 characters of note text. If wrong, a person with a notebook at exactly today's limit loses its oldest note from delivery; `in_budget` shows which.
   - **Ruling 7: `in_budget` and the composer's count measure the scope's guaranteed share, without flow.** Whether flow helps depends on the session; the guaranteed share is the honest promise. If wrong, the over-limit notice can appear while a session still delivers the note.
-  - **Ruling 8: the agent notes file moves to `.claude/rules/agent_memory.md`.** Spec §8.2 keeps `.claude/agent-memory.md`, but Claude Code does not load that path:
-    - Claude Code loads project memory from `CLAUDE.md` and `.claude/CLAUDE.md`, and project rules from `.claude/rules/*.md`;
-    - `.claude/agent-memory.md` is neither, and no persona or template imports it.
-
-    Task 7 Step 1 proves the import part before the move. If wrong (an engine reads the old path), named agents on that engine lose their notes; Task 7 keeps a cleanup of the old path and nothing else depends on it.
+  - **Ruling 8: M12 does not move the agent notes file; it renders at the path main already has.** A probe on 2026-10-14 confirmed that a note at `.claude/agent-memory.md` never reaches the model, on either runtime, while one at `.claude/rules/agent_memory.md` does. The move to `.claude/rules/agent_memory.md`, in the native workdir and the kai tarball, ships ahead of M12 in its own fix PR (link added to this plan once it opens). M12 builds after it. Task 6 reuses the path constant that PR defines, if it defines one, and Task 7 Step 1 confirms the move is on `main` before anything else. If wrong (the fix has not landed when M12 starts), M12 waits for it rather than re-doing the move.
   - **Ruling 9: the precedence rule is written once and rendered into both note files, not into `km_approved.md`.** `src/memory_rules.py`'s module docstring records why the organisation file states provenance only: a reading instruction above colleagues' notes cost trust in two adversarial reviews. The conflict the rule settles arises when a note is read. If wrong, the organisation file never states precedence itself.
   - **Ruling 10: a note line stays `- [id] (YYYY-MM-DD) text`.** No revision appears in it, because `remember`'s `replaces` takes the bare id the line shows. If wrong, nothing records which revision of a note a session received; M12 records no note usage (Ruling 12).
   - **Ruling 11: the rendered date is `observed_at`, falling back to `created_at`.** M11's migration sets `observed_at` for every migrated note. M11's `create` takes no `observed_at`, so a new note uses the fallback until its writer passes one (a spec gap, listed in Self-review).
@@ -1335,10 +1331,10 @@ git commit -m "feat(memory): one renderer for organisation, personal and agent m
   - `kai._session_memory_members(session: Any, owner: dict | None) -> dict[str, bytes]`
   - `ChatManager._materialize_session_memory(session: ChatSession, session_dir: Path) -> None`
 
-- [ ] **Step 1: Prove nothing loads the old agent file** (Ruling 8)
+- [ ] **Step 1: Confirm the agent notes path fix is on `main`** (Ruling 8)
 
-Run: `git grep -nE "@\.claude/agent-memory|agent-memory\.md" -- app src services config web | grep -v -e "app/api/kai.py" -e "app/chat/workdir.py" -e "app/chat/agent_profile.py"`
-Expected: no line that imports the file into a prompt; docstrings, the docs and the user guide only. If a persona, template or skill imports `@.claude/agent-memory.md`, stop. Keep `AGENT_NOTES_PATH = LEGACY_AGENT_NOTES_PATH` and say so in the PR.
+Run: `git grep -nE "rules/agent_memory\.md|agent-memory\.md" -- app/api/kai.py app/chat/workdir.py app/chat/agent_profile.py`
+Expected: both providers write the agent notes at `.claude/rules/agent_memory.md`; `.claude/agent-memory.md` appears only in a cleanup of the old path, if at all. If either provider still writes `.claude/agent-memory.md`, stop: the fix PR has not landed, and M12 waits for it. If that PR defines a path constant, set `AGENT_NOTES_PATH` to it (Task 6) rather than spelling the path again.
 
 - [ ] **Step 2: Write the failing test** (exception 2: a person's notes reach only allowed sessions, on both providers)
 
@@ -2316,7 +2312,7 @@ Open the PR with `Refs #3258`, `Refs #3113` and `Refs TEAG-293`, and tag Zdenek 
 - each new test's exception: Task 1, 3; Task 4, 2; Task 5, basic coverage; Task 6, basic coverage (extended); Task 7, 2; Task 8, basic coverage; Task 9, basic coverage; Task 10, 2;
 - the tests deleted or ported in Task 7 Step 7, and M10's sweep change in Task 9 Step 5;
 - the rulings, and the migration the spec's §14 row did not expect;
-- Task 7 Step 1's output (nothing loads `.claude/agent-memory.md`);
+- Task 7 Step 1's output (both providers already write `.claude/rules/agent_memory.md`) and a link to the agent notes path fix it builds on;
 - the provider listings, the `agnes agent personal-memory` output and the `agnes pull` plus `git status` output;
 - the CBB and B1/B2 results, or their deferral.
 
@@ -2359,7 +2355,7 @@ Do not arm auto-merge until Zdenek approves and the benchmark slice is in.
   5. Task 5's test (a note approved after the conversation started).
 - **Spec gaps this plan found** (for the spec, not built here):
   1. §14 gives M12 "Migration: none", but U6's opt-in and the owner's refusal need storage (Ruling 4).
-  2. §8.2 keeps `.claude/agent-memory.md`, which Claude Code does not load (Ruling 8). Named agents' notes may never have reached a model.
+  2. §8.2 kept `.claude/agent-memory.md`, which Claude Code does not load (Ruling 8). Confirmed 2026-10-14: named agents' notes never reached a model on either runtime. Fixed outside M12 by its own PR; the spec now says so.
   3. M11 Task 6 re-points `active_memories_for_readers` to `MemoryReader.agent_run`, which admits no `user:*` note. Native default-agent sessions therefore lose their notes between M11 and M12. M11 should keep a default-agent branch on the native path, or M12 should ship with it.
   4. §10 says the renderer prints `observed_at`, but M11's `memory_notes_repo().create` takes no `observed_at` and its rows did not carry it. M12 adds it to the rows and falls back to `created_at` (Ruling 11). The writers (`write_memory`, M9's router) should pass the turn's or conversation's date.
   5. §8.1's table gives a co-session the organisation scopes by intersection, but both providers deliberately ship co-sessions no organisation files (Ruling 17). The table should say "through `knowledge_search`" or the delivery should change.
