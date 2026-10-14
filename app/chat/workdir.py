@@ -598,6 +598,13 @@ class WorkdirManager:
         status = self._get_template_status()
         return bool(status and status.configured and status.synced and self._fetch_template_zip is not None)
 
+    def render_workspace_prompt_without_graph(self, user_email: str) -> str | None:
+        if self._template_override_active():
+            return None
+        from app.chat.workspace_prompt import render_sandbox_workspace_prompt
+
+        return render_sandbox_workspace_prompt(user_email, server_url=self._server_url, graph_enabled=False)
+
     def needs_reinit(self, user_email: str) -> bool:
         row = self._repo.get_workdir(user_email)
         if row is None:

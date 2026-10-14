@@ -486,6 +486,19 @@ def _delegation_hidden_tool_names(in_artifact_conversation_fn: Optional[Callable
     return set(AGENT_DELEGATION_TOOL_NAMES)
 
 
+def _graph_hidden_tool_names(graph_disabled_fn: Optional[Callable[[], bool]]) -> set[str]:
+    from app.api.mcp.foundation_tools import GRAPH_TOOL_NAMES
+
+    if graph_disabled_fn is None:
+        return set()
+    try:
+        if not graph_disabled_fn():
+            return set()
+    except Exception:
+        logger.exception("graph tools/list filtering failed; hiding the graph tools")
+    return set(GRAPH_TOOL_NAMES)
+
+
 def current_admin_hidden_tool_names() -> set[str]:
     try:
         from app.api.mcp_streamable import _admin_gate_closed, _current_caller_id
@@ -549,6 +562,7 @@ def _foundation_visible(
     caller_may_remember_fn: Optional[Callable[[], bool]],
     admin_closed_fn: Optional[Callable[[], bool]],
     caller_in_artifact_chat_fn: Optional[Callable[[], bool]] = None,
+    caller_graph_disabled_fn: Optional[Callable[[], bool]] = None,
 ) -> list[Any]:
     try:
         caller_user_id = caller_id_fn() if caller_id_fn else None
@@ -567,6 +581,7 @@ def _foundation_visible(
         hidden |= _admin_hidden_tool_names(None)
     hidden |= _chat_session_hidden_tool_names(caller_may_remember_fn)
     hidden |= _delegation_hidden_tool_names(caller_in_artifact_chat_fn)
+    hidden |= _graph_hidden_tool_names(caller_graph_disabled_fn)
     if hidden:
         return [tool for tool in all_tools if tool.name not in hidden]
     return all_tools
@@ -580,6 +595,7 @@ def install_passthrough(
     caller_in_artifact_chat_fn: Optional[Callable[[], bool]] = None,
     admin_closed_fn: Optional[Callable[[], bool]] = None,
     passthrough_caller_fn: Optional[Callable[[], Any]] = None,
+    caller_graph_disabled_fn: Optional[Callable[[], bool]] = None,
 ) -> Callable[[], Any]:
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
@@ -609,7 +625,12 @@ def install_passthrough(
 
     def _list(all_tools: list[Any]) -> list[Any]:
         return _foundation_visible(
-            all_tools, caller_id_fn, caller_may_remember_fn, admin_closed_fn, caller_in_artifact_chat_fn
+            all_tools,
+            caller_id_fn,
+            caller_may_remember_fn,
+            admin_closed_fn,
+            caller_in_artifact_chat_fn,
+            caller_graph_disabled_fn,
         ) + (
             _passthrough_tools()
         )
@@ -659,7 +680,12 @@ def install_passthrough(
 
         def _hide(tools: list[Any]) -> list[Any]:
             return _foundation_visible(
-                tools, caller_id_fn, caller_may_remember_fn, admin_closed_fn, caller_in_artifact_chat_fn
+                tools,
+                caller_id_fn,
+                caller_may_remember_fn,
+                admin_closed_fn,
+                caller_in_artifact_chat_fn,
+                caller_graph_disabled_fn,
             )
 
         if isinstance(result, ListToolsResult):

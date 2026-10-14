@@ -4148,6 +4148,11 @@ class ChatManager:
                         session.agent_id,
                     )
                     dynamic_prof = None
+                if dynamic_prof is None:
+                    dynamic_prof = agent_profile.workspace_profile_without_graph(
+                        agent_row,
+                        lambda: self._workdir_mgr.render_workspace_prompt_without_graph(session.user_email),
+                    )
             prof = dynamic_prof or prof
             # The row still names a profile but resolution just returned
             # None (access revoked mid-conversation): the session dir may
