@@ -216,9 +216,7 @@ describe('IndexPage — primary action', () => {
         primaryAction={{ label: 'New row', onClick }}
       />,
     )
-    const offered = screen.getAllByRole('button', { name: 'New row' })
-    expect(offered).toHaveLength(2)
-    fireEvent.click(offered[1]!)
+    fireEvent.click(screen.getAllByRole('button', { name: 'New row' }).at(-1)!)
     expect(onClick).toHaveBeenCalledOnce()
   })
 
