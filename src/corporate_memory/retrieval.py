@@ -102,25 +102,27 @@ class CandidateIndex:
             self._vectors = None
             self._embed = None
 
-    def rank(self, query: str, k: int = MAX_CANDIDATES) -> list[tuple[Candidate, float]]:
-        if not self._candidates:
-            return []
-        scored: list[tuple[Candidate, float]] | None = None
-        if self._vectors is not None and self._embed is not None:
+    def _scores(self, query: str) -> tuple[list[tuple[Candidate, float]], bool]:
+        if self._candidates and self._vectors is not None and self._embed is not None:
             query_vector = self._embed([query])
             if query_vector:
-                pairs = [(c, _dot(query_vector[0], v)) for c, v in zip(self._candidates, self._vectors, strict=False)]
-                scored = [(c, s) for c, s in pairs if s >= MIN_EMBEDDING_SCORE]
-        if scored is None:
-            scored = [(c, lexical_score(query, c.text)) for c in self._candidates]
-            scored = [(c, s) for c, s in scored if s >= MIN_LEXICAL_SCORE]
-        scored.sort(key=lambda pair: (-pair[1], pair[0].id))
-        return scored[:k]
+                vectors = zip(self._candidates, self._vectors, strict=False)
+                return [(c, _dot(query_vector[0], v)) for c, v in vectors], True
+        return [(c, lexical_score(query, c.text)) for c in self._candidates], False
 
-    def same_lesson(self, query: str) -> tuple[Candidate, float] | None:
-        ranked = self.rank(query, k=1)
-        floor = SAME_LESSON_EMBEDDING if self.uses_embeddings else SAME_LESSON_LEXICAL
-        return ranked[0] if ranked and ranked[0][1] >= floor else None
+    def rank_scored(self, query: str, k: int = MAX_CANDIDATES) -> tuple[list[tuple[Candidate, float]], bool]:
+        pairs, embedded = self._scores(query)
+        floor = MIN_EMBEDDING_SCORE if embedded else MIN_LEXICAL_SCORE
+        scored = sorted(((c, s) for c, s in pairs if s >= floor), key=lambda pair: (-pair[1], pair[0].id))
+        return scored[:k], embedded
+
+    def rank(self, query: str, k: int = MAX_CANDIDATES) -> list[tuple[Candidate, float]]:
+        return self.rank_scored(query, k)[0]
+
+    def same_lesson(self, query: str) -> tuple[Candidate, float, bool] | None:
+        ranked, embedded = self.rank_scored(query, k=1)
+        floor = SAME_LESSON_EMBEDDING if embedded else SAME_LESSON_LEXICAL
+        return (*ranked[0], embedded) if ranked and ranked[0][1] >= floor else None
 
 
 def _proposal_candidate(proposal: dict) -> Candidate:

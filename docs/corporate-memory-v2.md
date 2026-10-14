@@ -207,8 +207,10 @@ to that proposal, the run counts it in `matched_rejected`, and the log names it
 
 A rejected lesson is reopened when at least two people (`REOPEN_MIN_NEW_USERS`)
 who are not in its evidence from before the rejection teach it in
-conversations that ended after it, and whose evidence is not withdrawn. The
-signal that reaches that count goes to the model like any other, and a
+conversations that ended after it, and whose evidence is not withdrawn; a
+conversation with no recorded end never counts. The signal that reaches that
+count is not recorded on the rejected proposal: it goes to the model like any
+other, so a decision that fails is retried on the next run, and a
 proposal it creates carries `reopens_proposal_id` and a reason that names the
 rejected proposal, its rejection date and the reviewer's note. A re-extraction
 of conversations held before the rejection never reopens it. The rejected

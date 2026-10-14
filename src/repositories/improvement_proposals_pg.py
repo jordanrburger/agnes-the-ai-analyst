@@ -394,30 +394,40 @@ class ImprovementProposalsPgRepository:
         with self._engine.connect() as conn:
             return [dict(r._mapping) for r in conn.execute(stmt)]
 
-    def record_reteaching(self, proposal_id: str, evidence: dict[str, Any]) -> int | None:
-        rows = self._evidence
-        taught_at = sa.func.coalesce(rows.c.conversation_end, rows.c.created_at)
-        with self._engine.begin() as conn:
-            proposal = self.lock(proposal_id, conn=conn)
+    def reteaching_users(self, proposal_id: str, evidence: dict[str, Any]) -> int | None:
+        with self._engine.connect() as conn:
+            proposal = self._get(conn, proposal_id)
             if proposal is None or proposal["status"] != STATUS_REJECTED or proposal["decided_at"] is None:
                 return None
+            decided_at = proposal["decided_at"]
+            earlier = {
+                r["user_id"]
+                for r in proposal["evidence"]
+                if r["user_id"] and (r["conversation_end"] or r["created_at"]) <= decided_at
+            }
+            later = {
+                r["user_id"]
+                for r in proposal["evidence"]
+                if r["user_id"]
+                and r["conversation_end"] is not None
+                and r["conversation_end"] > decided_at
+                and r["confirmed_by_user"] is not False
+                and r["withdrawn_at"] is None
+                and r["evidence_kind"] not in NOT_SUPPORT_KINDS
+            }
+        user, ended = evidence.get("user_id"), evidence.get("conversation_end")
+        if user and ended is not None and ended > decided_at and evidence.get("confirmed_by_user") is not False:
+            later.add(user)
+        return len(later - earlier)
+
+    def record_reteaching(self, proposal_id: str, evidence: dict[str, Any]) -> bool:
+        with self._engine.begin() as conn:
+            proposal = self.lock(proposal_id, conn=conn)
+            if proposal is None or proposal["status"] != STATUS_REJECTED:
+                return False
             self._insert_evidence(conn, proposal_id, [evidence])
             self._refresh_support(conn, proposal_id)
-            earlier = sa.select(rows.c.user_id).where(
-                rows.c.proposal_id == proposal_id,
-                rows.c.user_id.is_not(None),
-                taught_at <= proposal["decided_at"],
-            )
-            later = sa.select(sa.func.count(sa.distinct(rows.c.user_id))).where(
-                rows.c.proposal_id == proposal_id,
-                rows.c.user_id.is_not(None),
-                rows.c.user_id.notin_(earlier),
-                rows.c.confirmed_by_user.is_not(False),
-                rows.c.withdrawn_at.is_(None),
-                rows.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
-                taught_at > proposal["decided_at"],
-            )
-            return int(conn.execute(later).scalar() or 0)
+            return True
 
     def _evidence_rows(self, conn: Connection, proposal_id: str) -> list[dict]:
         rows = conn.execute(

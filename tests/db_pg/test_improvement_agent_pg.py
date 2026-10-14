@@ -405,6 +405,7 @@ def test_a_reworded_lesson_whose_proposal_was_rejected_returns_only_when_new_peo
     assert not _unconsumed(signals)
 
     reteach("c4", "u4", after)
+    assert _run(Scripted(LLMRateLimitError("slow down")))["stopped_early"]
     stats = _run(Scripted(_create("Bench is the is_bench flag on an assignment.")))
     assert (stats["matched_rejected"], stats["reopened_rejected"], stats["created"]) == (0, 1, 1)
     [reopened] = [p for p in proposals.list() if p["id"] != rejected["id"]]

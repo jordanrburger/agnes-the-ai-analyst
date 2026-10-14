@@ -216,14 +216,16 @@ class _Run:
         else:
             self._write(decision, signal, reopen)
 
-    def _rejected_match(self, query: str, ranked: list[tuple[Candidate, float]]) -> tuple[Candidate, float] | None:
+    def _rejected_match(
+        self, query: str, ranked: list[tuple[Candidate, float]], ranked_embedded: bool
+    ) -> tuple[Candidate, float] | None:
         match = self.rejected.same_lesson(query)
         if match is None or match[0].id in self.reopened:
             return None
-        same_scale = self.index.uses_embeddings == self.rejected.uses_embeddings
-        if same_scale and ranked and ranked[0][1] > match[1]:
+        candidate, score, embedded = match
+        if embedded == ranked_embedded and ranked and ranked[0][1] > score:
             return None
-        return match
+        return candidate, score
 
     def _reopening(self, proposal_id: str, new_users: int, deliberate: bool) -> dict[str, str]:
         proposal = self.proposals.get(proposal_id) or {}
@@ -256,14 +258,20 @@ class _Run:
             handled.add(norm)
             return self._last_touched
         query = f"{signal.get('subject')}. {signal.get('statement')}"
-        ranked = self.index.rank(query)
+        ranked, ranked_embedded = self.index.rank_scored(query)
         reopen = None
-        rejected = self._rejected_match(query, ranked)
+        rejected = self._rejected_match(query, ranked, ranked_embedded)
         if rejected is not None:
             candidate, score = rejected
-            new_users = self.proposals.record_reteaching(candidate.id, _evidence(signal))
+            evidence = _evidence(signal)
+            new_users = self.proposals.reteaching_users(candidate.id, evidence)
             deliberate = signal.get("confirmed_by_user") is True or bool(signal.get("approved_upstream"))
-            if new_users is not None and new_users < REOPEN_MIN_NEW_USERS and not deliberate:
+            if (
+                new_users is not None
+                and new_users < REOPEN_MIN_NEW_USERS
+                and not deliberate
+                and self.proposals.record_reteaching(candidate.id, evidence)
+            ):
                 logger.info(
                     "memory-improvement: signal %s/%s#%s not proposed: %s:%s (score %.2f)",
                     signal.get("source"),
