@@ -1054,6 +1054,7 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
     next_read_at = loop.time()
     next_probe_at = loop.time()
     woken = True
+    app.state.slack_socket_token_generation = getattr(app.state, "slack_socket_token_generation", 0) + 1
 
     def _hand_off() -> None:
         if not getattr(app.state, "slack_socket_closed", False):
@@ -1065,20 +1066,27 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
         while True:
             recheck_s = _slack_recheck_s()
             fresh: tuple[str, str] | None = None
-            read_task = getattr(app.state, "slack_socket_token_read", None)
+            pending = getattr(app.state, "slack_socket_token_read", None)
+            read_task = pending[0] if pending is not None else None
             if read_task is not None and read_task.done():
                 app.state.slack_socket_token_read = None
+                current = pending[1] == app.state.slack_socket_token_generation
                 try:
-                    fresh = read_task.result()
-                    next_read_at = loop.time() + recheck_s
+                    result = read_task.result()
+                    if current:
+                        fresh = result
+                        next_read_at = loop.time() + recheck_s
                 except Exception:
                     logger.warning("Slack Socket Mode: the vault could not be read; keeping the current connection")
-                    next_read_at = loop.time() + probe_s
+                    if current:
+                        next_read_at = loop.time() + recheck_s
+                if not current:
+                    woken = True
                 read_task = None
             if read_task is None and (woken or loop.time() >= next_read_at):
                 read_task = asyncio.ensure_future(asyncio.to_thread(_read_slack_socket_tokens))
                 read_task.add_done_callback(lambda done: done.cancelled() or done.exception())
-                app.state.slack_socket_token_read = read_task
+                app.state.slack_socket_token_read = (read_task, app.state.slack_socket_token_generation)
                 woken = False
             if fresh is not None and fresh != connected_tokens:
                 ok, reason = socket_mode_preflight(
@@ -1129,6 +1137,7 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
                 wake_waiter.cancel()
             if wake.is_set():
                 woken = True
+                app.state.slack_socket_token_generation += 1
                 wake.clear()
     finally:
         await _disconnect_slack_dispatcher(app, timeout_s=deadline_s)
