@@ -1071,9 +1071,9 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
             read_task = pending[0] if pending is not None else None
             if read_task is not None and read_task.done():
                 app.state.slack_socket_token_read = None
-                current = pending[1] == app.state.slack_socket_token_generation
+                current = pending[1] == app.state.slack_socket_token_generation and not read_task.cancelled()
                 try:
-                    result = read_task.result()
+                    result = None if read_task.cancelled() else read_task.result()
                     if current:
                         fresh = result
                         fresh_generation = pending[1]
@@ -2586,6 +2586,8 @@ async def lifespan(app):
     # raising, etc.) must NEVER crash app startup. The helper self-guards
     # start(); this covers everything before it.
     app.state.slack_socket_closed = False
+    app.state.slack_socket_wake = asyncio.Event()
+    app.state.slack_socket_token_read = None
     try:
         await _start_slack_socket_transport(app)
     except Exception:
