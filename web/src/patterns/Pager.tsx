@@ -5,6 +5,7 @@ export interface PagerRange {
   total: number
   pageSize: number
   noun?: string
+  reachable?: number
 }
 
 export type PagerProps = {
@@ -35,7 +36,9 @@ export function Pager({
 }: PagerProps) {
   const location = useRouterState({ select: (state) => state.location })
   const pageSize = Math.max(1, range?.pageSize ?? 1)
-  const pages = range ? Math.ceil(range.total / pageSize) : totalPages
+  const pages = range
+    ? Math.ceil(Math.min(range.total, range.reachable ?? range.total) / pageSize)
+    : totalPages
   const last = Math.trunc(pages ?? 0) || 0
   if (last <= 1) return null
   const current = Math.min(Math.max(Math.trunc(page) || 1, 1), last)

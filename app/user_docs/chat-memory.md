@@ -46,6 +46,8 @@ Sometimes a new note replaces an older one, for instance when you change a prefe
 
 Saved notes are used from your next conversation. A conversation that is already running keeps the notes it started with, so a note you save or remove now does not change it right away.
 
+Your notes are never used where other people read the answers: not in a conversation you share with others, and not in a Slack channel, even when the channel is bound to your own agent.
+
 If you have set your agent to save notes without asking, the line reads **Remembered** and offers **Remove**, which takes the note out of use.
 
 ## Notes {{ brand }} proposes from your conversations

@@ -3,7 +3,6 @@ import { useMemo, useState } from 'react'
 import {
   IndexSection,
   KindTile,
-  StateView,
   type Column,
   type Facet,
   type FacetSelection,
@@ -171,7 +170,7 @@ export function RequestList({
       facets={{ label: 'Filter requests', list: facets, selection, onChange: setSelection }}
       toolbarExtra={<RequestDisplay prefs={display} onChange={setDisplay} />}
       count={{ noun: 'request' }}
-      nothingFound={<StateView state="nothing_found" message="No requests match these filters." />}
+      nothingFound="No requests match these filters."
       body={{
         columns: columns(now, onOpen),
         rowKey: (i) => i.request.request_id,
