@@ -39,29 +39,55 @@ def _api_reference_path() -> Path:
     return next((p for p in candidates if p.is_file()), candidates[-1])
 
 
-@docs_app.command("api")
-def docs_api() -> None:
-    """Render the API reference guide in the terminal (mirrors ``/documentation/api``)."""
-    from cli.client import AgnesTransportError, api_get, error_detail
+_SCOPES = ("auto", "local", "server")
 
-    try:
-        resp = api_get("/api/documentation/api-reference")
-    except AgnesTransportError:
-        resp = None
-    if resp is not None and resp.status_code == 200:
-        Console().print(Markdown(resp.json().get("markdown", "")))
-        typer.echo("source: server")
-        return
-    if resp is not None and resp.status_code != 404:
-        typer.echo(f"Failed: {error_detail(resp)}", err=True)
-        raise typer.Exit(code=1)
+
+def _bundled_api_reference() -> str:
     md_path = _api_reference_path()
     try:
-        md_text = md_path.read_text(encoding="utf-8")
+        return md_path.read_text(encoding="utf-8")
     except OSError:
         typer.echo(f"docs/api-reference.md missing (looked at {md_path})", err=True)
         raise typer.Exit(code=1)
-    Console().print(Markdown(md_text))
+
+
+@docs_app.command("api")
+def docs_api(
+    scope: str = typer.Option(
+        "auto",
+        "--scope",
+        help=(
+            "auto (default: the server, falling back to the copy bundled with this CLI when the "
+            "server cannot be reached or predates the reference) | server | local (bundled copy)"
+        ),
+    ),
+) -> None:
+    """Render the API reference guide in the terminal (mirrors ``/documentation/api``)."""
+    from cli.client import AgnesMaintenanceError, AgnesTransportError, api_get, error_detail
+
+    if scope not in _SCOPES:
+        typer.echo(f"Invalid --scope {scope!r} — expected one of {_SCOPES}.", err=True)
+        raise typer.Exit(1)
+    if scope != "local":
+        try:
+            resp = api_get("/api/documentation/api-reference")
+        except AgnesMaintenanceError:
+            raise
+        except AgnesTransportError as exc:
+            if scope == "server":
+                raise
+            typer.echo(f"[scope] server unreachable ({exc}); showing the bundled copy", err=True)
+            resp = None
+        if resp is not None and resp.status_code == 200:
+            Console().print(Markdown(resp.json().get("markdown", "")))
+            typer.echo("source: server")
+            return
+        if resp is not None and (resp.status_code != 404 or scope == "server"):
+            typer.echo(f"Failed: {error_detail(resp)}", err=True)
+            raise typer.Exit(code=1)
+        if resp is not None:
+            typer.echo("[scope] the server predates the API reference endpoint; showing the bundled copy", err=True)
+    Console().print(Markdown(_bundled_api_reference()))
     typer.echo("source: local (bundled with this CLI)")
 
 

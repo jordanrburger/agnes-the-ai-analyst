@@ -6873,7 +6873,7 @@ on this instance is neither listed nor served (404). Any authenticated user.
   or the search. 404 when the file is missing from the deployment.
 
 CLI: `agnes docs list [TERM…] [--limit N] [--json]` and `agnes docs show
-<slug> [--raw] [--json]`; `agnes docs api` prints the API reference. MCP: `documentation_search`, `documentation_get` and `documentation_api`.
+<slug> [--raw] [--json]`; `agnes docs api [--scope auto|local|server]` prints the API reference — the server's copy, or the one bundled with the CLI when the server is unreachable or older (`--scope local` forces it). MCP: `documentation_search`, `documentation_get` and `documentation_api`.
 
 ### `/api/glossary` — Keboola-imported business-term glossary (user-facing)
 
