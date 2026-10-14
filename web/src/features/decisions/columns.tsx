@@ -1,6 +1,6 @@
 import { Badge, Link } from '@keboola/design'
 import type { MouseEvent } from 'react'
-import type { Column } from '../../patterns'
+import { Timestamp, type Column } from '../../patterns'
 import { statusBadge } from './status'
 import { decisionPath, type Decision } from './types'
 
@@ -37,6 +37,6 @@ export function decisionColumns(onOpen: (row: Decision) => void): Column<Decisio
     },
     { id: 'status', header: 'Status', cell: (row) => <DecisionStatusBadge row={row} /> },
     { id: 'decided_by', header: 'Decided by', cell: (row) => row.decided_by_name },
-    { id: 'decided_at', header: 'Decided', cell: (row) => row.decided_at.slice(0, 10) },
+    { id: 'decided_at', header: 'Decided', cell: (row) => <Timestamp value={row.decided_at} /> },
   ]
 }

@@ -1,4 +1,4 @@
-import { AppLink, FactList, Note, type Fact } from '../../patterns'
+import { AppLink, FactList, Note, Timestamp, formatAbsolute, type Fact } from '../../patterns'
 import { decisionPath, type Decision } from './types'
 
 const NOT_BINDING: Record<string, string> = {
@@ -6,10 +6,6 @@ const NOT_BINDING: Record<string, string> = {
   superseded: 'superseded by a later decision',
   retired: 'retired',
   rejected: 'rejected',
-}
-
-function day(value: string): string {
-  return value.slice(0, 10)
 }
 
 function settledByRecorder(row: Decision): boolean {
@@ -36,10 +32,19 @@ export function StatementSection({ row }: { row: Decision }) {
 
 function provenanceFacts(row: Decision): Fact[] {
   const facts: Fact[] = [
-    { label: 'Decided by', value: `${row.decided_by_name}, ${day(row.decided_at)}` },
-    { label: 'Recorded', value: day(row.recorded_at) },
+    {
+      label: 'Decided by',
+      value: (
+        <>
+          {row.decided_by_name}, <Timestamp value={row.decided_at} />
+        </>
+      ),
+    },
+    { label: 'Recorded', value: <Timestamp value={row.recorded_at} /> },
   ]
-  if (row.confirmed_at) facts.push({ label: 'Confirmed', value: day(row.confirmed_at) })
+  if (row.confirmed_at) {
+    facts.push({ label: 'Confirmed', value: <Timestamp value={row.confirmed_at} /> })
+  }
   if (row.supersedes_id) {
     facts.push({
       label: 'Replaces',
@@ -47,13 +52,16 @@ function provenanceFacts(row: Decision): Fact[] {
     })
   }
   if (row.review_by) {
+    const reviewBy = formatAbsolute(row.review_by, { dateOnly: true })
     facts.push({
       label: 'Review by',
-      value: row.review_overdue ? `${row.review_by} (overdue)` : row.review_by,
+      value: row.review_overdue ? `${reviewBy} (overdue)` : reviewBy,
       tone: row.review_overdue ? 'warn' : undefined,
     })
   }
-  if (row.reaffirmed_at) facts.push({ label: 'Reaffirmed', value: day(row.reaffirmed_at) })
+  if (row.reaffirmed_at) {
+    facts.push({ label: 'Reaffirmed', value: <Timestamp value={row.reaffirmed_at} /> })
+  }
   if (row.retire_reason) facts.push({ label: 'Retired', value: row.retire_reason })
   if (row.reject_note) {
     facts.push({
