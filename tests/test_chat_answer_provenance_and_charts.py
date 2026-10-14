@@ -737,6 +737,15 @@ def test_a_chart_svg_is_contained_by_the_bubble():
     assert ".msg-body > p > svg" in css, "a one-line SVG comes through wrapped in <p>"
 
 
+@pytest.mark.parametrize("path", [WORKSPACE_CLAUDE_MD, SERVER_DEFAULT_TEMPLATE])
+def test_the_chart_recipe_keeps_an_opaque_background(path):
+    """matplotlib text carries no fill, so a chart pasted without its background
+    patches is black text on the chat's dark page."""
+    chart = _section(_read(path), "## Charts")
+    assert 'facecolor="white"' in chart
+    assert "Never strip" in chart
+
+
 def test_the_thread_title_reserves_room_for_the_header_action():
     """Measured on the rendered page: without this cap a title long enough to
     fill the row keeps its full width and the action is painted over its last
