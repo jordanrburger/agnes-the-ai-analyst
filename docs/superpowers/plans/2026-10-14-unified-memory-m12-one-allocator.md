@@ -46,7 +46,7 @@
     A conversation that is later shared (`shared`) or driven by someone else (`foreign_driver`) stops receiving notes at its next spawn. M12 does not take the source-access "private" lock (`claim_private`), so sharing stays possible. If wrong, a transcript shared after the fact can hold answers shaped by notes; the person chose to share it.
   - **Ruling 3: where notes go, case by case.**
     - A session with no agent receives no notes, as today on the engine.
-    - A profiled session (Discuss in Agnes, the builders) receives them read-only, with no recipe. Today both providers already deliver the default agent's notes there, as the agent notes file (`.claude/rules/agent_memory.md` once the path fix of Ruling 8 has landed).
+    - A profiled session (Discuss in Agnes, the builders) receives them read-only, with no recipe: as personal notes in `agnes_memory.md`, through `personal_user_id` and every gate of Ruling 8a, never in the agent notes file. `context_for_session` leaves `personal_write_mode` unset when the session has a profile, so `render_memory_files` writes the notes without the recipe. Before #4484 both providers wrote the default agent's notes there as the agent notes file, which no model read; #4484 stops writing that file for a default agent (Ruling 8a), so the user-memory channel is the only path.
     - An artifact companion and an action-mode session receive none.
 
     If wrong, legacy sessions with no agent row stay without notes.
