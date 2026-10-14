@@ -333,13 +333,17 @@ class TestDryRun:
         conn.execute("CREATE TABLE nums (n INTEGER)")
         conn.close()
 
-        local_sql = ["WITH c AS (SELECT n FROM nums) SELECT * FROM c", "SELECT n FROM main.nums"]
+        local_sql = [
+            "WITH c AS (SELECT n FROM nums) SELECT * FROM c",
+            "SELECT n FROM main.nums",
+            "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT * FROM r",
+        ]
         remote_sql = ["SELECT order_id FROM ue JOIN nums ON true", "WITH ue AS (SELECT * FROM ue) SELECT * FROM ue"]
         with patch("cli.client.api_post", return_value=_resp(200, self._REPORT)) as mock_post:
             local = [runner.invoke(app, ["query", "--dry-run", "--json", sql]) for sql in local_sql]
             remote = [runner.invoke(app, ["query", "--dry-run", "--json", sql]) for sql in remote_sql]
 
-        assert [json.loads(r.output)["scope"] for r in local] == ["local", "local"]
+        assert [json.loads(r.output)["scope"] for r in local] == ["local", "local", "local"]
         assert [json.loads(r.stdout)["engine"] for r in remote] == ["bigquery", "bigquery"]
         assert all("'ue' not found locally" in r.stderr for r in remote)
         assert mock_post.call_count == 2

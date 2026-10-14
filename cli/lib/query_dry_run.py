@@ -90,9 +90,12 @@ def _collect_relations(node: object, visible_ctes: frozenset[str], names: set[st
             _collect_relations(entry.get("value"), scope, names)
             if entry.get("key"):
                 scope = scope | {str(entry["key"]).lower()}
+    recursive_name = str(node.get("cte_name") or "").lower() if node.get("type") == "RECURSIVE_CTE_NODE" else ""
     for key, value in node.items():
-        if key != "cte_map":
-            _collect_relations(value, scope, names)
+        if key == "cte_map":
+            continue
+        branch_scope = scope | {recursive_name} if recursive_name and key == "right" else scope
+        _collect_relations(value, branch_scope, names)
 
 
 def _local_relations(db_path: Path) -> set[str]:
