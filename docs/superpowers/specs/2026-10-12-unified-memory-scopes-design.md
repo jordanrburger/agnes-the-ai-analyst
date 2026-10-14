@@ -486,6 +486,13 @@ whatever lands visible and reversible. If a later benchmark or incident shows
 a planted note getting through, the fallback is that alternative, switched per
 instance.
 
+**The hold** (2026-10-12, until Zdenek Srotyr's re-review of U5). Automatic
+capture always writes its notes pending, under every setting: the router passes
+`always_pending=True` (M9), and M9a's agent router does the same. The gates
+above are built and tested, but switched off in one place. Lifting the hold
+for personal notes does not by itself let an agent's lessons apply on write:
+that needs its own ruling.
+
 The personal setting's `auto` is reachable only through the API today (§18 Q8).
 For automatic capture to behave like the products it is compared with, the
 page has to offer it; Q8 is re-opened for that.
@@ -558,7 +565,9 @@ in the organisation loop exactly as today.
    to keep local, and only a person can answer it.
 
 **What the owner sees** (U18). The note's statement and the conversation's
-date. Never the caller's identity or the evidence quote, unless the caller is
+date. The router writes the note with the agent's owner as its writer, no
+session id, and only the date in its reason, so nothing in the note names the
+caller and no surface needs to redact it. Never the caller's identity or the evidence quote, unless the caller is
 the owner: the generalised statement is what crosses from a caller's
 conversation to the agent's owner, as a curator sees today (and as #4464's R5
 gives metric owners).
@@ -853,12 +862,12 @@ an MCP classification, per the `CONTRIBUTING.md` sync-map.
 
 | Surface | Change |
 |---|---|
-| Web, person | `/me/memories` becomes **What Agnes remembers** with two sections: *About you* (Waiting for you, Active, Removed; the setting) and *From your organisation* (received items, dismiss, report). `/memory/items` redirects to it (M14). React, as both pages already are. |
-| Web, admin | `/admin/improvement` (M6 PR 2) stays organisation-only. The user's admin page gains the counts and **Erase personal memory**. |
-| REST, person | `/api/me/memory/items*` (list, filterable by `status` so Waiting for you is `status=pending`; get, add, approve, edit-then-approve, edit, archive, restore, suggest, delete: a note is an item, U15), `/api/me/memory/settings` (get, put). `/api/memory/received*` (M6 PR 3) is unchanged. |
+| Web, person | `/me/memories` becomes **What Agnes remembers** with two sections: *About you* (Waiting for you, Active, Removed; the setting) and *From your organisation* (received items, dismiss, report), plus, for a person who owns named agents, a view **Your agents** listing their agents' waiting lessons (statement and date only, §5.5; the agent builder has no notes panel). `/memory/items` redirects to it (M14). The page opens when either personal or corporate memory is on. React, as both pages already are. |
+| Web, admin | `/admin/improvement` (M6 PR 2) stays organisation-only. The user's admin page (React since 2026-10-14) gains the counts and **Erase personal memory**. |
+| REST, person | `/api/me/memory/notes*`, the path that already ships (the CLI, the workspace template and the `remember` description name it): list (filterable by `status`, so Waiting for you is `status=pending`), get, add, approve, edit-then-approve, edit, archive, restore, promote. **Compatibility:** plain `DELETE` keeps archiving, as today; `DELETE …?erase=true` is the hard erase of §6. `/api/me/memory/settings` (get, put). `/api/memory/received*` (M6 PR 3) is unchanged. |
 | REST, agent | `/api/v1/agents/{agent_id}/memories*` keeps its paths and actions as a façade; owner only. |
 | REST, admin | `GET /api/admin/users/{id}/memory/summary` (counts), `DELETE /api/admin/users/{id}/memory` (erase). |
-| CLI | `agnes memory notes list\|add\|edit\|approve\|archive\|restore\|delete\|suggest` (personal); `agnes memory items …` (organisation, exists); `agnes agent memory …` (agent, exists); `agnes admin user memory summary\|erase`. |
+| CLI | `agnes memory notes list\|add\|edit\|approve\|restore\|remove\|delete\|suggest` (personal). **Compatibility:** `remove` keeps archiving and `delete` is the hard erase; `suggest "<fact>"` keeps today's meaning (a new fact for everyone), and `suggest --from <id>` promotes a note (§9); `agnes memory items …` (organisation, exists); `agnes agent memory …` (agent, exists); `agnes admin user memory summary\|erase`. |
 | MCP | `remember` keeps its signature. `knowledge_search` hits carry their origin label. No MCP tool lists, approves, edits or deletes memory, as ruled for M6 (plan ruling 8): an agent never curates its own memory. |
 | Rule files | as §8.2. |
 | User docs | `app/user_docs/` pages on memory are updated in each milestone that changes what a person sees. |
@@ -1003,7 +1012,7 @@ Settled with Jordan Burger on 2026-10-11/12, while designing this amendment.
 | U5 | Does an automatically captured personal item become active on its own? | **Counter-proposal (2026-10-12, Jordan Burger), awaiting Zdenek Srotyr's re-review:** yes under `auto`, when it passes the five safeguards of §5.4.1 (only the person's own typed words, facts about the person in the first person and never instructions, a next-chat notice with undo, delivered as data, capped and logged); otherwise it waits; `off` stores nothing. Rejected alternative: Zdenek Srotyr's review of the same day, every automatic note waits (stricter than comparable products; its friction leaves notes unread). |
 | U6 | Which sessions receive personal items? | Private conversations with the default agent or an agent the person owns; anyone else's agent only by the caller's per-agent opt-in, which its owner may refuse. Never co-sessions, Slack channels, schedules, someone else's one-shot calls or check runs (revised 2026-10-12 after Zdenek Srotyr's review). |
 | U7 | What happens to agent notebooks on DuckDB app-state? | The frozen pair is deleted in M11; the routes answer the typed 501. |
-| U8 | One page or two? | One: **What Agnes remembers** at `/me/memories`, with *About you* and *From your organisation*; `/memory/items` redirects. |
+| U8 | One page or two? | One: **What Agnes remembers** at `/me/memories`, with *About you* and *From your organisation*, and a **Your agents** view for agent owners (§5.5, added 2026-10-14); `/memory/items` redirects. |
 | U9 | Is `team`/`domain` a scope? | No. Scope is who; domains stay what, as today. |
 | U10 | Do memory checks apply to personal items? | No; the owner approves them. |
 | U11 | Is personal → organisation a scope change on the same item? | No (revised in review on 2026-10-12): a promotion submits a generalised statement as a confirmed signal with a private link back, and the person keeps their note. A scope change would replace the person's note and expose its text to reviewers. Sharing within one agent stays a scope change (§9). |
