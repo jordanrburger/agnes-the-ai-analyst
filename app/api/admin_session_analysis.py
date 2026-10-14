@@ -206,8 +206,14 @@ class ToolUsage(BaseModel):
     rows: list[ToolUsageRow]
 
 
+class ClusteringAvailability(BaseModel):
+    available: bool
+    reason: str | None
+
+
 class SessionAnalysisStatus(BaseModel):
     enabled: bool
+    clustering: ClusteringAvailability
     corpora: list[str]
     interval_minutes: int | None
     interval_label: str | None

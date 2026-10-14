@@ -35891,6 +35891,13 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** ClusteringAvailability */
+        ClusteringAvailability: {
+            /** Available */
+            available: boolean;
+            /** Reason */
+            reason: string | null;
+        };
         /** CodeReviewAuthor */
         CodeReviewAuthor: {
             /** Approved */
@@ -48892,6 +48899,7 @@ export interface components {
         SessionAnalysisStatus: {
             /** Analyzed Count */
             analyzed_count: number;
+            clustering: components["schemas"]["ClusteringAvailability"];
             /** Corpora */
             corpora: string[];
             /** Enabled */

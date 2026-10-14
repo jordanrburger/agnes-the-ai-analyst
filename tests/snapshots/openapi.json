@@ -18304,6 +18304,31 @@
         "title": "CloneConnectionBody",
         "type": "object"
       },
+      "ClusteringAvailability": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "title": "ClusteringAvailability",
+        "type": "object"
+      },
       "CodeReviewAuthor": {
         "properties": {
           "approved": {
@@ -55836,6 +55861,9 @@
             "title": "Analyzed Count",
             "type": "integer"
           },
+          "clustering": {
+            "$ref": "#/components/schemas/ClusteringAvailability"
+          },
           "corpora": {
             "items": {
               "type": "string"
@@ -55909,6 +55937,7 @@
         },
         "required": [
           "enabled",
+          "clustering",
           "corpora",
           "interval_minutes",
           "interval_label",
