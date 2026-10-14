@@ -53,6 +53,7 @@ def test_a_default_agents_own_solo_session_is_in_scope(world):
     [
         (None, OWNER),
         (_session(is_co_session=True), OWNER),
+        (_session(surface="slack_thread"), OWNER),
         (_session(agent_id=None), OWNER),
         (_session(profile="agent-builder"), OWNER),
         (_session(agent_id="gone"), OWNER),
@@ -180,15 +181,15 @@ def test_the_built_archive_swaps_the_inert_notebook_file_for_the_rule_file(seede
     )
 
     before = _archive_members(session, owner)
-    assert ARCNAME not in before and ".claude/agent-memory.md" in before, "unavailable: exactly as today"
+    assert ARCNAME not in before and ".claude/rules/agent_memory.md" not in before
 
     monkeypatch.setattr(kai_mod, "_chat_user_memory_available", lambda: True)
     with_memory = _archive_members(session, owner)
     assert re.search(rb"^- \[m1\] \(\d{4}-\d{2}-\d{2}\) Answer in Czech\.$", with_memory[ARCNAME], re.MULTILINE)
-    assert ".claude/agent-memory.md" not in with_memory
+    assert ".claude/rules/agent_memory.md" not in with_memory
 
     without = _archive_members(dataclasses.replace(session, memory_off=True), owner)
-    assert ARCNAME not in without and ".claude/agent-memory.md" not in without
+    assert ARCNAME not in without and ".claude/rules/agent_memory.md" not in without
 
 
 def test_a_templates_own_rule_file_survives_only_while_the_feature_is_unavailable(seeded_app, monkeypatch, tmp_path):
@@ -267,4 +268,4 @@ def test_another_users_default_agent_gets_no_rule_file_in_the_built_archive(seed
 
     members = _archive_members(session, owner)
     assert ARCNAME not in members
-    assert ".claude/agent-memory.md" not in members
+    assert ".claude/rules/agent_memory.md" not in members

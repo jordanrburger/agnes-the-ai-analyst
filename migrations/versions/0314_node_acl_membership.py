@@ -1,7 +1,7 @@
 """node acl membership: fact counts per collection and SharePoint ACL set
 
 Revision ID: 0314_node_acl_membership
-Revises: 0312_sharepoint_graph_aliases
+Revises: 0313_session_last_telemetry
 Create Date: 2026-10-14
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0314_node_acl_membership"
-down_revision: str | Sequence[str] | None = "0312_sharepoint_graph_aliases"
+down_revision: str | Sequence[str] | None = "0313_session_last_telemetry"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
