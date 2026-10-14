@@ -540,4 +540,7 @@ def test_legacy_folder_results_preserve_collection_counters_and_fail_closed_in_d
     collection = collection_scope(None)
     document = ReadScope({"id": "reader"}, None, True, False, known_readable=frozenset({"col1"}))
     assert collection.folder_result_projection(payload, legacy) == {"path": "A", "counts": legacy}
-    assert document.folder_result_projection(payload, legacy) == {"counts": {key: 0 for key in legacy}}
+    assert document.folder_result_projection(payload, legacy) == {
+        "counts": {key: 0 for key in legacy},
+        "permission_check": "waiting",
+    }
