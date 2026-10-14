@@ -12,28 +12,21 @@ import sqlalchemy as sa
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
 from connectors.mcp import client as mcp_client
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def repo(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
+def repo(pg_engine_at_head, monkeypatch):
     from cryptography.fernet import Fernet
 
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-    monkeypatch.setattr("src.repositories._pg_engine", lambda: pg_engine)
+    monkeypatch.setattr("src.repositories._pg_engine", lambda: pg_engine_at_head)
 
     from src.repositories.wallet_access_pg import WalletAccessPgRepository
 
-    return WalletAccessPgRepository(pg_engine)
+    return WalletAccessPgRepository(pg_engine_at_head)
 
 
 def _open_access(repo, key="k1"):
@@ -212,13 +205,13 @@ def test_untyped_factory_failure_is_not_the_duckdb_condition(repo, monkeypatch):
         is_purchased_source("ordinary-src")
 
 
-def test_source_classified_purchased_before_projection_exists(repo, pg_engine, monkeypatch):
+def test_source_classified_purchased_before_projection_exists(repo, pg_engine_at_head, monkeypatch):
     from src.repositories import mcp_sources_repo
     from src.wallet.access_classify import PurchasedSourceRequiresExecutor, purchased_source_ids
 
     source_id = _open_access(repo)
-    assert repo.get_access(_access_id(pg_engine, source_id))["status"] == "provisioning"
-    with pg_engine.begin() as conn:
+    assert repo.get_access(_access_id(pg_engine_at_head, source_id))["status"] == "provisioning"
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text(
                 "INSERT INTO mcp_sources (id, name, transport, url, auth_method)"

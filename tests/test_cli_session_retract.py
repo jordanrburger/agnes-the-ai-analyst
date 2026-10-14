@@ -78,11 +78,12 @@ def test_mark_private_removes_uploaded_codex_copy(tmp_path, monkeypatch, deletes
     assert deletes == ["/api/upload/sessions/codex-0199-aa.jsonl"]
 
 
-def test_mark_private_without_uploaded_copy_calls_nothing(tmp_path, monkeypatch, deletes):
+def test_mark_private_without_uploaded_copy_asks_the_server_to_forget_it_once(tmp_path, monkeypatch, deletes):
     _anchor(monkeypatch, tmp_path)
     result = runner.invoke(mark_private_app, ["--session", "abc-123"])
     assert result.exit_code == 0
-    assert deletes == []
+    assert deletes == ["/api/upload/sessions/abc-123.jsonl"]
+    assert "removed" not in result.output.lower()
 
 
 def test_mark_private_server_error_does_not_fail_marking(tmp_path, monkeypatch, deletes):

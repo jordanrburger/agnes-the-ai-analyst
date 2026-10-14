@@ -195,6 +195,13 @@ class SemanticModelApply(BaseModel):
     expected_content_hash: str | None = None
 
 
+class SemanticModelApplyResult(BaseModel):
+    outcome: Literal["applied", "submitted_for_review"]
+    model: dict[str, Any] | None = None
+    suggestion_id: str | None = None
+    slug: str | None = None
+
+
 class SemanticModelUpdate(BaseModel):
     name: str | None = None
     description: str | None = None
@@ -1781,8 +1788,12 @@ async def semantic_models_bundle(
     }
 
 
-@router.post("/api/semantic-models/apply")
-async def apply_semantic_model_endpoint(
+@router.post(
+    "/api/semantic-models/apply",
+    response_model=SemanticModelApplyResult,
+    response_model_exclude_unset=True,
+)
+def apply_semantic_model_endpoint(
     body: SemanticModelApply,
     user: dict = Depends(get_current_user),
 ):

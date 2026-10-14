@@ -15,14 +15,13 @@ from pathlib import Path
 import pytest
 
 from src.repositories import session_facet_embeddings_repo, session_topics_repo
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 NOW = datetime(2026, 9, 16, 12, 0, tzinfo=UTC)
 
 
-def _make_pg_repos(pg_engine, monkeypatch):
+def _make_pg_repos(pg_engine_at_head, monkeypatch):
     """Upgrade a fresh PG schema to head and point the factory at it.
 
     Returns nothing — callers go through ``session_facet_embeddings_repo()``
@@ -30,14 +29,8 @@ def _make_pg_repos(pg_engine, monkeypatch):
     production code does, so the factory's PG-only registration is exercised
     too, not just the repo classes in isolation.
     """
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -45,7 +38,7 @@ def _make_pg_repos(pg_engine, monkeypatch):
 
 
 @pytest.fixture
-def pg_app(pg_engine, monkeypatch):
+def pg_app(pg_engine_at_head, monkeypatch):
     """Schema-ready Postgres engine wired into the repository factory.
 
     Named ``pg_app`` for parity with the fixture the brief's tests are
@@ -55,8 +48,8 @@ def pg_app(pg_engine, monkeypatch):
     thing the sibling contract test (``test_agent_artifacts_contract.py``)
     builds inline, and returns the underlying engine.
     """
-    _make_pg_repos(pg_engine, monkeypatch)
-    return pg_engine
+    _make_pg_repos(pg_engine_at_head, monkeypatch)
+    return pg_engine_at_head
 
 
 def _facet(pg_app, source, thread_id, label="a label"):

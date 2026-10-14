@@ -8,8 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -23,15 +21,8 @@ def _make_duckdb_repo(tmp_path):
     return AgentsRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -43,13 +34,14 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         r, conn = _make_duckdb_repo(tmp_path)
         yield r
         conn.close()
     else:
-        r, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        r, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield r
 
 
@@ -72,15 +64,8 @@ def _make_duckdb_stack(tmp_path):
     )
 
 
-def _make_pg_stack(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_stack(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -101,7 +86,7 @@ def _make_pg_stack(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def stack(request, tmp_path, pg_engine, monkeypatch):
+def stack(request, tmp_path, monkeypatch):
     """``(agents_repo, user_groups_repo, user_group_members_repo,
     resource_grants_repo)`` sharing one connection/engine — for tests that
     need to seed groups + grants alongside agent rows (C2.3
@@ -111,7 +96,8 @@ def stack(request, tmp_path, pg_engine, monkeypatch):
         yield agents, groups, members, grants
         conn.close()
     else:
-        agents, groups, members, grants, _ = _make_pg_stack(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        agents, groups, members, grants, _ = _make_pg_stack(pg_engine_at_head, monkeypatch)
         yield agents, groups, members, grants
 
 
@@ -541,8 +527,8 @@ def test_list_for_admin_spans_owners_and_hides_scratch_and_deleted(repo):
 # ---------------------------------------------------------------------------
 
 
-def test_granted_by_persists_on_postgres(pg_engine, monkeypatch):
-    repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+def test_granted_by_persists_on_postgres(pg_engine_at_head, monkeypatch):
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
     repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
     repo.set_scope("a1", [("table", "t1"), ("plugin", "p1")], granted_by="admin1")
     assert repo.get_scope("a1") == [
@@ -557,7 +543,7 @@ def test_granted_by_persists_on_postgres(pg_engine, monkeypatch):
     assert repo.get_scope("a1") == [{"item_type": "plugin", "item_id": "p2", "granted_by": "owner1"}]
 
 
-def test_granted_by_is_preserved_across_a_replace_for_unchanged_rows(pg_engine, monkeypatch):
+def test_granted_by_is_preserved_across_a_replace_for_unchanged_rows(pg_engine_at_head, monkeypatch):
     """C2.2 must-handle: a full-replace `set_scope` call that re-declares a
     row UNCHANGED must not re-attribute it to the new writer.
 
@@ -572,7 +558,7 @@ def test_granted_by_is_preserved_across_a_replace_for_unchanged_rows(pg_engine, 
     `docs/superpowers/plans/2026-08-26-one-agent-model.md` C2.2's
     must-handle note.
     """
-    repo, _ = _make_pg_repo(pg_engine, monkeypatch)
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
     repo.create(id="a1", owner_user_id="owner1", name="A", slug="x")
 
     # Admin grants a data_package.

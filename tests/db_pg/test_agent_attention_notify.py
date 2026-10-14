@@ -14,23 +14,14 @@ _T0 = datetime(2026, 9, 10, 2, 0, tzinfo=UTC)
 
 
 @pytest.fixture
-def repos(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    from tests.db_pg._schema_replay import migrate_to_head
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repos(pg_engine_at_head, monkeypatch):
     from src import repositories
     from src.repositories.agent_runs_pg import AgentRunsPgRepository
     from src.repositories.agent_schedules_pg import AgentSchedulesPgRepository
     from src.repositories.agents_pg import AgentsPgRepository
 
-    runs, schedules = AgentRunsPgRepository(pg_engine), AgentSchedulesPgRepository(pg_engine)
-    AgentsPgRepository(pg_engine).create(id="ag_1", owner_user_id="u_owner", name="a", slug="a", status="ready")
+    runs, schedules = AgentRunsPgRepository(pg_engine_at_head), AgentSchedulesPgRepository(pg_engine_at_head)
+    AgentsPgRepository(pg_engine_at_head).create(id="ag_1", owner_user_id="u_owner", name="a", slug="a", status="ready")
     schedules.create(id="sch_1", agent_id="ag_1", name="Hourly freshness", schedule="every 1h", prompt="p")
     monkeypatch.setattr(repositories, "agent_runs_repo", lambda: runs)
     monkeypatch.setattr(repositories, "agent_schedules_repo", lambda: schedules)

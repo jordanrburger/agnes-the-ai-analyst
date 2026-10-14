@@ -15,20 +15,11 @@ import pytest
 import sqlalchemy as sa
 from cryptography.fernet import Fernet
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _make_repos(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_repos(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     from src import db_pg
 
@@ -46,8 +37,8 @@ def _make_repos(pg_engine, monkeypatch):
     )
 
 
-def _add_user(pg_engine, user_id: str, email: str) -> str:
-    with pg_engine.begin() as conn:
+def _add_user(pg_engine_at_head, user_id: str, email: str) -> str:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text("INSERT INTO users (id, email) VALUES (:id, :email)"),
             {"id": user_id, "email": email},
@@ -74,13 +65,13 @@ def _upsert_default_config(repo, **overrides):
 # ---------------------------------------------------------------------------
 
 
-def test_get_config_returns_none_when_unconfigured(pg_engine, monkeypatch):
-    cfg_repo, _ = _make_repos(pg_engine, monkeypatch)
+def test_get_config_returns_none_when_unconfigured(pg_engine_at_head, monkeypatch):
+    cfg_repo, _ = _make_repos(pg_engine_at_head, monkeypatch)
     assert cfg_repo.get_config() is None
 
 
-def test_upsert_then_get_config_round_trips_without_secret_column(pg_engine, monkeypatch):
-    cfg_repo, _ = _make_repos(pg_engine, monkeypatch)
+def test_upsert_then_get_config_round_trips_without_secret_column(pg_engine_at_head, monkeypatch):
+    cfg_repo, _ = _make_repos(pg_engine_at_head, monkeypatch)
     _upsert_default_config(cfg_repo)
     cfg = cfg_repo.get_config()
     assert cfg is not None
@@ -99,8 +90,8 @@ def test_upsert_then_get_config_round_trips_without_secret_column(pg_engine, mon
     assert "client_secret_enc" not in cfg
 
 
-def test_upsert_config_normalizes_domains_at_write(pg_engine, monkeypatch):
-    cfg_repo, _ = _make_repos(pg_engine, monkeypatch)
+def test_upsert_config_normalizes_domains_at_write(pg_engine_at_head, monkeypatch):
+    cfg_repo, _ = _make_repos(pg_engine_at_head, monkeypatch)
     _upsert_default_config(
         cfg_repo,
         allowed_email_domains=["  Fabrikam.COM ", "fabrikam.com", "", "Partners.Fabrikam.com"],
@@ -109,8 +100,8 @@ def test_upsert_config_normalizes_domains_at_write(pg_engine, monkeypatch):
     assert cfg["allowed_email_domains"] == ["fabrikam.com", "partners.fabrikam.com"]
 
 
-def test_upsert_config_updates_in_place(pg_engine, monkeypatch):
-    cfg_repo, _ = _make_repos(pg_engine, monkeypatch)
+def test_upsert_config_updates_in_place(pg_engine_at_head, monkeypatch):
+    cfg_repo, _ = _make_repos(pg_engine_at_head, monkeypatch)
     _upsert_default_config(cfg_repo)
     _upsert_default_config(
         cfg_repo,
@@ -123,14 +114,14 @@ def test_upsert_config_updates_in_place(pg_engine, monkeypatch):
     assert cfg["enabled"] is True
     assert cfg["updated_by"] == "admin-2"
     # Still a single row — the singleton did not fork.
-    with pg_engine.connect() as conn:
+    with pg_engine_at_head.connect() as conn:
         n = conn.execute(sa.text("SELECT COUNT(*) FROM sso_config")).scalar()
     assert n == 1
 
 
-def test_singleton_check_rejects_non_default_id(pg_engine, monkeypatch):
-    _make_repos(pg_engine, monkeypatch)
-    with pytest.raises(sa.exc.IntegrityError), pg_engine.begin() as conn:
+def test_singleton_check_rejects_non_default_id(pg_engine_at_head, monkeypatch):
+    _make_repos(pg_engine_at_head, monkeypatch)
+    with pytest.raises(sa.exc.IntegrityError), pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text(
                 "INSERT INTO sso_config "
@@ -140,9 +131,9 @@ def test_singleton_check_rejects_non_default_id(pg_engine, monkeypatch):
         )
 
 
-def test_provider_type_check_rejects_unknown_value(pg_engine, monkeypatch):
-    _make_repos(pg_engine, monkeypatch)
-    with pytest.raises(sa.exc.IntegrityError), pg_engine.begin() as conn:
+def test_provider_type_check_rejects_unknown_value(pg_engine_at_head, monkeypatch):
+    _make_repos(pg_engine_at_head, monkeypatch)
+    with pytest.raises(sa.exc.IntegrityError), pg_engine_at_head.begin() as conn:
         conn.execute(
             sa.text(
                 "INSERT INTO sso_config "
@@ -152,8 +143,8 @@ def test_provider_type_check_rejects_unknown_value(pg_engine, monkeypatch):
         )
 
 
-def test_upsert_okta_preset_stores_issuer_in_place_of_tenant(pg_engine, monkeypatch):
-    cfg_repo, _ = _make_repos(pg_engine, monkeypatch)
+def test_upsert_okta_preset_stores_issuer_in_place_of_tenant(pg_engine_at_head, monkeypatch):
+    cfg_repo, _ = _make_repos(pg_engine_at_head, monkeypatch)
     _upsert_default_config(cfg_repo)
     cfg_repo.upsert_config(
         preset="okta",
@@ -189,15 +180,15 @@ def test_upsert_okta_preset_stores_issuer_in_place_of_tenant(pg_engine, monkeypa
     )
 
 
-def test_locator_check_ties_the_locator_to_the_provider_type(pg_engine, monkeypatch):
-    _make_repos(pg_engine, monkeypatch)
+def test_locator_check_ties_the_locator_to_the_provider_type(pg_engine_at_head, monkeypatch):
+    _make_repos(pg_engine_at_head, monkeypatch)
     for provider_type, tenant, issuer in (
         ("okta_oidc", None, None),
         ("okta_oidc", "t", "https://example.okta.com"),
         ("entra_oidc", None, "https://example.okta.com"),
         ("entra_oidc", None, None),
     ):
-        with pytest.raises(sa.exc.IntegrityError), pg_engine.begin() as conn:
+        with pytest.raises(sa.exc.IntegrityError), pg_engine_at_head.begin() as conn:
             conn.execute(
                 sa.text(
                     "INSERT INTO sso_config "
@@ -208,28 +199,28 @@ def test_locator_check_ties_the_locator_to_the_provider_type(pg_engine, monkeypa
             )
 
 
-def test_client_secret_round_trip(pg_engine, monkeypatch):
-    cfg_repo, _ = _make_repos(pg_engine, monkeypatch)
+def test_client_secret_round_trip(pg_engine_at_head, monkeypatch):
+    cfg_repo, _ = _make_repos(pg_engine_at_head, monkeypatch)
     _upsert_default_config(cfg_repo)
     assert cfg_repo.get_client_secret() is None
     assert cfg_repo.set_client_secret("s3cret-value") is True
     assert cfg_repo.get_client_secret() == "s3cret-value"
     assert cfg_repo.get_config()["has_client_secret"] is True
     # The stored column is ciphertext, not the plaintext.
-    with pg_engine.connect() as conn:
+    with pg_engine_at_head.connect() as conn:
         raw = conn.execute(sa.text("SELECT client_secret_enc FROM sso_config")).scalar()
     assert raw is not None
     assert "s3cret-value" not in raw
 
 
-def test_set_client_secret_without_config_row_returns_false(pg_engine, monkeypatch):
-    cfg_repo, _ = _make_repos(pg_engine, monkeypatch)
+def test_set_client_secret_without_config_row_returns_false(pg_engine_at_head, monkeypatch):
+    cfg_repo, _ = _make_repos(pg_engine_at_head, monkeypatch)
     assert cfg_repo.set_client_secret("whatever") is False
 
 
-def test_decrypt_failure_reads_as_unset(pg_engine, monkeypatch):
+def test_decrypt_failure_reads_as_unset(pg_engine_at_head, monkeypatch):
     """A rotated/malformed vault key must read as 'no secret' — never raise."""
-    cfg_repo, _ = _make_repos(pg_engine, monkeypatch)
+    cfg_repo, _ = _make_repos(pg_engine_at_head, monkeypatch)
     _upsert_default_config(cfg_repo)
     cfg_repo.set_client_secret("s3cret-value")
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
@@ -238,8 +229,8 @@ def test_decrypt_failure_reads_as_unset(pg_engine, monkeypatch):
     assert cfg_repo.get_config()["has_client_secret"] is True
 
 
-def test_clear_client_secret(pg_engine, monkeypatch):
-    cfg_repo, _ = _make_repos(pg_engine, monkeypatch)
+def test_clear_client_secret(pg_engine_at_head, monkeypatch):
+    cfg_repo, _ = _make_repos(pg_engine_at_head, monkeypatch)
     _upsert_default_config(cfg_repo)
     cfg_repo.set_client_secret("s3cret-value")
     assert cfg_repo.clear_client_secret() is True
@@ -250,8 +241,8 @@ def test_clear_client_secret(pg_engine, monkeypatch):
     assert cfg_repo.clear_client_secret() is False
 
 
-def test_set_enabled(pg_engine, monkeypatch):
-    cfg_repo, _ = _make_repos(pg_engine, monkeypatch)
+def test_set_enabled(pg_engine_at_head, monkeypatch):
+    cfg_repo, _ = _make_repos(pg_engine_at_head, monkeypatch)
     _upsert_default_config(cfg_repo)
     assert cfg_repo.set_enabled(True, updated_by="admin-2") is True
     assert cfg_repo.get_config()["enabled"] is True
@@ -260,13 +251,13 @@ def test_set_enabled(pg_engine, monkeypatch):
     assert cfg_repo.get_config()["enabled"] is False
 
 
-def test_set_enabled_without_config_row_returns_false(pg_engine, monkeypatch):
-    cfg_repo, _ = _make_repos(pg_engine, monkeypatch)
+def test_set_enabled_without_config_row_returns_false(pg_engine_at_head, monkeypatch):
+    cfg_repo, _ = _make_repos(pg_engine_at_head, monkeypatch)
     assert cfg_repo.set_enabled(True, updated_by="admin-1") is False
 
 
-def test_delete_config_removes_row_and_secret_atomically(pg_engine, monkeypatch):
-    cfg_repo, _ = _make_repos(pg_engine, monkeypatch)
+def test_delete_config_removes_row_and_secret_atomically(pg_engine_at_head, monkeypatch):
+    cfg_repo, _ = _make_repos(pg_engine_at_head, monkeypatch)
     _upsert_default_config(cfg_repo)
     cfg_repo.set_client_secret("s3cret-value")
     assert cfg_repo.delete_config() is True
@@ -275,9 +266,9 @@ def test_delete_config_removes_row_and_secret_atomically(pg_engine, monkeypatch)
     assert cfg_repo.delete_config() is False
 
 
-def test_upsert_config_preserves_stored_secret(pg_engine, monkeypatch):
+def test_upsert_config_preserves_stored_secret(pg_engine_at_head, monkeypatch):
     """Re-saving the config form must not clear an already-stored secret."""
-    cfg_repo, _ = _make_repos(pg_engine, monkeypatch)
+    cfg_repo, _ = _make_repos(pg_engine_at_head, monkeypatch)
     _upsert_default_config(cfg_repo)
     cfg_repo.set_client_secret("s3cret-value")
     _upsert_default_config(cfg_repo, display_name="Renamed")
@@ -303,14 +294,14 @@ def _link_kwargs(user_id: str, **overrides):
     return kwargs
 
 
-def test_get_by_user_id_returns_none_when_unlinked(pg_engine, monkeypatch):
-    _, ids_repo = _make_repos(pg_engine, monkeypatch)
+def test_get_by_user_id_returns_none_when_unlinked(pg_engine_at_head, monkeypatch):
+    _, ids_repo = _make_repos(pg_engine_at_head, monkeypatch)
     assert ids_repo.get_by_user_id("u-missing") is None
 
 
-def test_link_then_lookup_round_trips(pg_engine, monkeypatch):
-    _, ids_repo = _make_repos(pg_engine, monkeypatch)
-    _add_user(pg_engine, "u1", "user1@fabrikam.com")
+def test_link_then_lookup_round_trips(pg_engine_at_head, monkeypatch):
+    _, ids_repo = _make_repos(pg_engine_at_head, monkeypatch)
+    _add_user(pg_engine_at_head, "u1", "user1@fabrikam.com")
     ids_repo.link(**_link_kwargs("u1"))
 
     by_user = ids_repo.get_by_user_id("u1")
@@ -327,33 +318,33 @@ def test_link_then_lookup_round_trips(pg_engine, monkeypatch):
     assert by_subject["user_id"] == "u1"
 
 
-def test_link_same_subject_to_second_user_raises_conflict(pg_engine, monkeypatch):
+def test_link_same_subject_to_second_user_raises_conflict(pg_engine_at_head, monkeypatch):
     from src.repositories.user_external_identities_pg import IdentityLinkConflictError
 
-    _, ids_repo = _make_repos(pg_engine, monkeypatch)
-    _add_user(pg_engine, "u1", "user1@fabrikam.com")
-    _add_user(pg_engine, "u2", "user2@fabrikam.com")
+    _, ids_repo = _make_repos(pg_engine_at_head, monkeypatch)
+    _add_user(pg_engine_at_head, "u1", "user1@fabrikam.com")
+    _add_user(pg_engine_at_head, "u2", "user2@fabrikam.com")
     ids_repo.link(**_link_kwargs("u1"))
     with pytest.raises(IdentityLinkConflictError):
         ids_repo.link(**_link_kwargs("u2", email_at_link="user2@fabrikam.com"))
 
 
-def test_link_second_identity_for_user_without_replace_raises_conflict(pg_engine, monkeypatch):
+def test_link_second_identity_for_user_without_replace_raises_conflict(pg_engine_at_head, monkeypatch):
     from src.repositories.user_external_identities_pg import IdentityLinkConflictError
 
-    _, ids_repo = _make_repos(pg_engine, monkeypatch)
-    _add_user(pg_engine, "u1", "user1@fabrikam.com")
+    _, ids_repo = _make_repos(pg_engine_at_head, monkeypatch)
+    _add_user(pg_engine_at_head, "u1", "user1@fabrikam.com")
     ids_repo.link(**_link_kwargs("u1"))
     with pytest.raises(IdentityLinkConflictError):
         ids_repo.link(**_link_kwargs("u1", subject="oid-other"))
 
 
-def test_link_replace_of_swaps_the_binding(pg_engine, monkeypatch):
+def test_link_replace_of_swaps_the_binding(pg_engine_at_head, monkeypatch):
     """Stale-binding replacement after a tenant re-point (design: binding
     algorithm, replacement rule) — a compare-and-swap against the observed
     stale identity."""
-    _, ids_repo = _make_repos(pg_engine, monkeypatch)
-    _add_user(pg_engine, "u1", "user1@fabrikam.com")
+    _, ids_repo = _make_repos(pg_engine_at_head, monkeypatch)
+    _add_user(pg_engine_at_head, "u1", "user1@fabrikam.com")
     ids_repo.link(**_link_kwargs("u1"))
     ids_repo.touch_last_login("u1")
     assert ids_repo.get_by_user_id("u1")["last_login_at"] is not None
@@ -373,14 +364,14 @@ def test_link_replace_of_swaps_the_binding(pg_engine, monkeypatch):
     assert ids_repo.get_by_subject("entra_oidc", TID, "oid-user-1") is None
 
 
-def test_link_replace_of_is_a_compare_and_swap(pg_engine, monkeypatch):
+def test_link_replace_of_is_a_compare_and_swap(pg_engine_at_head, monkeypatch):
     """Two logins racing after a tenant re-point must not both succeed: the
     second swap, keyed on the identity it OBSERVED, misses the row the first
     one already rewrote and must raise instead of clobbering the winner."""
     from src.repositories.user_external_identities_pg import IdentityLinkConflictError
 
-    _, ids_repo = _make_repos(pg_engine, monkeypatch)
-    _add_user(pg_engine, "u1", "user1@fabrikam.com")
+    _, ids_repo = _make_repos(pg_engine_at_head, monkeypatch)
+    _add_user(pg_engine_at_head, "u1", "user1@fabrikam.com")
     ids_repo.link(**_link_kwargs("u1"))  # the stale row both logins observe
 
     stale = ("entra_oidc", TID, "oid-user-1")
@@ -397,14 +388,14 @@ def test_link_replace_of_is_a_compare_and_swap(pg_engine, monkeypatch):
     assert ids_repo.get_by_user_id("u1")["subject"] == "oid-winner"
 
 
-def test_link_replace_of_still_raises_on_foreign_subject(pg_engine, monkeypatch):
+def test_link_replace_of_still_raises_on_foreign_subject(pg_engine_at_head, monkeypatch):
     """The CAS update can also lose to the subject uniqueness key — a swap
     targeting a subject another user already holds must raise, not clobber."""
     from src.repositories.user_external_identities_pg import IdentityLinkConflictError
 
-    _, ids_repo = _make_repos(pg_engine, monkeypatch)
-    _add_user(pg_engine, "u1", "user1@fabrikam.com")
-    _add_user(pg_engine, "u2", "user2@fabrikam.com")
+    _, ids_repo = _make_repos(pg_engine_at_head, monkeypatch)
+    _add_user(pg_engine_at_head, "u1", "user1@fabrikam.com")
+    _add_user(pg_engine_at_head, "u2", "user2@fabrikam.com")
     ids_repo.link(**_link_kwargs("u1"))
     other_tid = "00000000-0000-0000-0000-000000000001"
     ids_repo.link(**_link_kwargs("u2", tenant_id=other_tid, subject="oid-u2", email_at_link="user2@fabrikam.com"))
@@ -416,28 +407,28 @@ def test_link_replace_of_still_raises_on_foreign_subject(pg_engine, monkeypatch)
         )
 
 
-def test_touch_last_login(pg_engine, monkeypatch):
-    _, ids_repo = _make_repos(pg_engine, monkeypatch)
-    _add_user(pg_engine, "u1", "user1@fabrikam.com")
+def test_touch_last_login(pg_engine_at_head, monkeypatch):
+    _, ids_repo = _make_repos(pg_engine_at_head, monkeypatch)
+    _add_user(pg_engine_at_head, "u1", "user1@fabrikam.com")
     ids_repo.link(**_link_kwargs("u1"))
     assert ids_repo.get_by_user_id("u1")["last_login_at"] is None
     ids_repo.touch_last_login("u1")
     assert ids_repo.get_by_user_id("u1")["last_login_at"] is not None
 
 
-def test_unlink(pg_engine, monkeypatch):
-    _, ids_repo = _make_repos(pg_engine, monkeypatch)
-    _add_user(pg_engine, "u1", "user1@fabrikam.com")
+def test_unlink(pg_engine_at_head, monkeypatch):
+    _, ids_repo = _make_repos(pg_engine_at_head, monkeypatch)
+    _add_user(pg_engine_at_head, "u1", "user1@fabrikam.com")
     ids_repo.link(**_link_kwargs("u1"))
     assert ids_repo.unlink("u1") is True
     assert ids_repo.get_by_user_id("u1") is None
     assert ids_repo.unlink("u1") is False
 
 
-def test_list_page_and_count(pg_engine, monkeypatch):
-    _, ids_repo = _make_repos(pg_engine, monkeypatch)
+def test_list_page_and_count(pg_engine_at_head, monkeypatch):
+    _, ids_repo = _make_repos(pg_engine_at_head, monkeypatch)
     for i in range(5):
-        _add_user(pg_engine, f"u{i}", f"user{i}@fabrikam.com")
+        _add_user(pg_engine_at_head, f"u{i}", f"user{i}@fabrikam.com")
         ids_repo.link(**_link_kwargs(f"u{i}", subject=f"oid-{i}", email_at_link=f"user{i}@fabrikam.com"))
 
     assert ids_repo.count() == 5
@@ -457,10 +448,10 @@ def test_list_page_and_count(pg_engine, monkeypatch):
     assert ids_repo.list_page(limit=10, offset=99) == []
 
 
-def test_same_subject_under_different_provider_types_are_distinct_bindings(pg_engine, monkeypatch):
-    _, ids_repo = _make_repos(pg_engine, monkeypatch)
-    _add_user(pg_engine, "u1", "user1@example.com")
-    _add_user(pg_engine, "u2", "user2@example.com")
+def test_same_subject_under_different_provider_types_are_distinct_bindings(pg_engine_at_head, monkeypatch):
+    _, ids_repo = _make_repos(pg_engine_at_head, monkeypatch)
+    _add_user(pg_engine_at_head, "u1", "user1@example.com")
+    _add_user(pg_engine_at_head, "u2", "user2@example.com")
     issuer = "https://example.okta.com"
     ids_repo.link(**_link_kwargs("u1", provider_type="okta_oidc", tenant_id=issuer, subject="00u1"))
     ids_repo.link(
@@ -471,10 +462,10 @@ def test_same_subject_under_different_provider_types_are_distinct_bindings(pg_en
     assert ids_repo.get_by_subject("entra_oidc", issuer, "00u1") is None
 
 
-def test_deleting_user_cascades_identity_row(pg_engine, monkeypatch):
-    _, ids_repo = _make_repos(pg_engine, monkeypatch)
-    _add_user(pg_engine, "u1", "user1@fabrikam.com")
+def test_deleting_user_cascades_identity_row(pg_engine_at_head, monkeypatch):
+    _, ids_repo = _make_repos(pg_engine_at_head, monkeypatch)
+    _add_user(pg_engine_at_head, "u1", "user1@fabrikam.com")
     ids_repo.link(**_link_kwargs("u1"))
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("DELETE FROM users WHERE id = 'u1'"))
     assert ids_repo.get_by_user_id("u1") is None

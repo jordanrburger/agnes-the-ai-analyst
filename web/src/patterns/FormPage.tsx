@@ -10,7 +10,6 @@ import {
   type FileUploadRejection,
   type FileUploadRejectionCode,
 } from '@keboola/design'
-import { useBlocker } from '@tanstack/react-router'
 import type { LANGUAGE_MODE } from '@keboola/design/editors'
 import {
   lazy,
@@ -18,6 +17,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -25,6 +25,7 @@ import {
 import { ApiError } from '../api/errors'
 import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
+import { LeaveGuard } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton, SkeletonBlock } from './PageSkeleton'
@@ -126,6 +127,7 @@ export interface FormSection {
   intro?: ReactNode
   fields: FormField[]
   values: FormValues
+  revision?: string
   submitLabel?: string
   submitDisabled?: boolean
   submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm)
@@ -608,6 +610,24 @@ function useSectionForm(section: FormSection) {
 
 type SectionForm = ReturnType<typeof useSectionForm>
 
+function RevisionSync({
+  form,
+  section,
+  dirty,
+}: {
+  form: SectionForm
+  section: FormSection
+  dirty: boolean
+}) {
+  const synced = useRef(section.revision)
+  useEffect(() => {
+    if (dirty || synced.current === section.revision) return
+    synced.current = section.revision
+    form.reset(initialValues(section))
+  }, [form, section, dirty])
+  return null
+}
+
 function DirtyReporter({
   id,
   dirty,
@@ -731,7 +751,12 @@ function SectionForm({
     <>
       {section.intro && <div className="form-page__intro">{section.intro}</div>}
       <form.Subscribe selector={(state) => !state.isDefaultValue}>
-        {(dirty) => <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />}
+        {(dirty) => (
+          <>
+            <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />
+            <RevisionSync form={form} section={section} dirty={dirty} />
+          </>
+        )}
       </form.Subscribe>
       <form.AppForm>
         <form.FormBody id={formId} aria-label={section.title} onSubmitCapture={askFirst}>
@@ -851,44 +876,6 @@ function DangerZone({
         onConfirm={() => void confirm()}
       />
     </>
-  )
-}
-
-type GuardedLocation = { pathname: string; search: object }
-
-function withoutParam(search: object, param: string): string {
-  return JSON.stringify(
-    Object.entries(search)
-      .filter(([key]) => key !== param)
-      .sort(([a], [b]) => a.localeCompare(b)),
-  )
-}
-
-function onlyTabChanged(current: GuardedLocation, next: GuardedLocation, tabParam?: string) {
-  if (!tabParam) return false
-  return (
-    current.pathname === next.pathname &&
-    withoutParam(current.search, tabParam) === withoutParam(next.search, tabParam)
-  )
-}
-
-function LeaveGuard({ dirty, tabParam }: { dirty: boolean; tabParam?: string }) {
-  const blocker = useBlocker({
-    shouldBlockFn: ({ current, next }) => dirty && !onlyTabChanged(current, next, tabParam),
-    enableBeforeUnload: () => dirty,
-    withResolver: true,
-  })
-  const blocked = blocker.status === 'blocked'
-  return (
-    <ConfirmAction
-      open={blocked}
-      title="Leave with unsaved changes?"
-      body="Changes you have not saved will be lost."
-      confirmLabel="Leave"
-      busy={false}
-      onCancel={() => blocked && blocker.reset()}
-      onConfirm={() => blocked && blocker.proceed()}
-    />
   )
 }
 

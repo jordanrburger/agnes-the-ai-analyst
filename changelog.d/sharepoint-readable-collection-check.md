@@ -4,7 +4,7 @@
   each request; at one million documents it took several seconds per request and now takes milliseconds.
 
 ### Internal
-- Alembic revision `0296_sp_binding_corpus_id` (Postgres only) adds `sp_file_bindings.corpus_id`, kept equal to the
+- Alembic revision `0305_sp_binding_corpus_id` (Postgres only) adds `sp_file_bindings.corpus_id`, kept equal to the
   bound file's collection by a foreign key that follows a file moved to another collection, an index of
   `sp_file_bindings` by collection and permission set, and two indexes on `corpus_files` (`(id, corpus_id)` and the
   collection of non-SharePoint files).

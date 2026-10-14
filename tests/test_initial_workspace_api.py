@@ -1180,13 +1180,12 @@ def test_sync_if_configured_requires_admin(web_client):
 
 
 def test_admin_initial_workspace_page_renders(web_client):
-    """GET /admin/initial-workspace returns 200 for admin and carries the
-    page's distinctive markers."""
+    """GET /admin/initial-workspace sends an admin to the Template repository tab."""
     headers = _make_admin(web_client)
-    r = web_client.get("/admin/initial-workspace", headers=headers)
-    assert r.status_code == 200, r.text
-    assert "iw-prov-tbody" in r.text  # prompt-bindings provenance table
-    assert "Link to Template Repository" in r.text
+    r = web_client.get("/admin/initial-workspace", headers=headers, follow_redirects=False)
+    assert r.status_code == 308, r.text
+    assert r.headers["location"] == "/admin/prompts?tab=repo"
+    assert web_client.get(r.headers["location"], headers=headers).status_code == 200
 
 
 def test_admin_initial_workspace_page_denies_non_admin(web_client):

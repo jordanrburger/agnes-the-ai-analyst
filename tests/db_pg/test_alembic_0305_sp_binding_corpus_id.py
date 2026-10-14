@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0288_drop_empty_analyst_facets"
-_THIS = "0296_sp_binding_corpus_id"
+_PREV = "0298_attachment_fetch_faults"
+_THIS = "0305_sp_binding_corpus_id"
 
 
 def _cfg(db_url: str):

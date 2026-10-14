@@ -9,6 +9,7 @@ no ``src/db.py`` ladder step and no DuckDB repository sibling. See
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
@@ -17,6 +18,11 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+
+
+def issue_ref(report: Mapping[str, Any], *, prefix: str = "#") -> str:
+    return report.get("external_key") or f"{prefix}{report['number']}"
+
 
 ISSUE_KINDS: tuple[str, ...] = ("bug", "wrong_answer", "request", "question", "other")
 #: ``awaiting_customer`` is written by ONE caller, the inbound tracker push
@@ -404,13 +410,12 @@ class IssueCommentAttachment(Base):
     #: way a NULL ``external_key`` is the send queue: a transient failure
     #: needs no flag, because the next tick simply tries again.
     stored_path: Mapped[str | None] = mapped_column(Text, nullable=True)
-    #: Non-retryable only — a file past the tracker's response ceiling, or one
-    #: deleted over there. Set on a blip and this file is stranded for ever.
     fetch_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     next_attempt_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    fetch_faults: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

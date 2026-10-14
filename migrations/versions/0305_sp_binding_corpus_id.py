@@ -1,7 +1,7 @@
 """sharepoint binding corpus id: link each bound file's ACL set to its collection
 
-Revision ID: 0296_sp_binding_corpus_id
-Revises: 0288_drop_empty_analyst_facets
+Revision ID: 0305_sp_binding_corpus_id
+Revises: 0298_attachment_fetch_faults
 Create Date: 2026-10-13
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0296_sp_binding_corpus_id"
-down_revision: str | Sequence[str] | None = "0288_drop_empty_analyst_facets"
+revision: str = "0305_sp_binding_corpus_id"
+down_revision: str | Sequence[str] | None = "0298_attachment_fetch_faults"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

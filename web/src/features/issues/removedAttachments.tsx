@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import type { Components } from './IssueMarkdown'
+import { IssueImage, type Components } from './IssueMarkdown'
 
 export const REMOVED_NOTE = 'Removed by support'
 
@@ -61,10 +61,11 @@ export function useRemovedAttachmentComponents(
           </a>
         )
       },
-      img({ src, alt, node: _node, ...rest }) {
-        const id = removedAttachmentId(typeof src === 'string' ? src : undefined, issueId, names)
+      img(props) {
+        const src = typeof props.src === 'string' ? props.src : undefined
+        const id = removedAttachmentId(src, issueId, names)
         if (id !== null) return <RemovedPlaceholder name={names.get(id) ?? ''} />
-        return <img src={src} alt={alt} {...rest} />
+        return <IssueImage {...props} />
       },
     }
   }, [key, issueId])
