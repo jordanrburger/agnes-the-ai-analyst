@@ -12250,6 +12250,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/required": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Required Telemetry
+         * @description Members of the groups that must send session telemetry, with when each one's last session arrived; `stale` when none arrived within `stale_after_days`.
+         */
+        get: operations["required_telemetry_api_admin_telemetry_required_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/summary": {
         parameters: {
             query?: never;
@@ -47616,6 +47636,43 @@ export interface components {
              */
             mentions?: string[] | null;
         };
+        /** RequiredGroupRow */
+        RequiredGroupRow: {
+            /** Found */
+            found: boolean;
+            /** Members */
+            members: number;
+            /** Name */
+            name: string;
+        };
+        /** RequiredMemberRow */
+        RequiredMemberRow: {
+            /** Email */
+            email: string;
+            /** Groups */
+            groups: string[];
+            /** Last Telemetry At */
+            last_telemetry_at: string | null;
+            /** Name */
+            name: string | null;
+            /** Stale */
+            stale: boolean;
+            /** Telemetry Token */
+            telemetry_token: boolean;
+            /** User Id */
+            user_id: string;
+        };
+        /** RequiredTelemetryResponse */
+        RequiredTelemetryResponse: {
+            /** Groups */
+            groups: components["schemas"]["RequiredGroupRow"][];
+            /** Members */
+            members: components["schemas"]["RequiredMemberRow"][];
+            /** Stale After Days */
+            stale_after_days: number;
+            /** Stale Members */
+            stale_members: number;
+        };
         /** RescopeSurfaceResponse */
         RescopeSurfaceResponse: {
             /** Email */
@@ -77705,6 +77762,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    required_telemetry_api_admin_telemetry_required_get: {
+        parameters: {
+            query?: {
+                stale_after_days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequiredTelemetryResponse"];
                 };
             };
             /** @description Not authenticated */
