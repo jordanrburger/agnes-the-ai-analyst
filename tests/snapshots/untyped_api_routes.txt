@@ -20,7 +20,6 @@ GET /api/admin/metadata/{table_id}
 GET /api/admin/ontology/drafts
 GET /api/admin/ontology/drafts/{draft_id}
 GET /api/admin/recipes
-GET /api/admin/recipes/{recipe_id}
 GET /api/admin/registry/{table_id}/policy/columns
 GET /api/admin/registry/{table_id}/policy/revisions
 GET /api/admin/reports/marketplace-digest
@@ -31,15 +30,6 @@ GET /api/admin/semantic-models
 GET /api/admin/semantic-models/{model_id}
 GET /api/admin/server-config
 GET /api/admin/server-config/overlay
-GET /api/admin/session-analysis/audit
-GET /api/admin/session-analysis/facets
-GET /api/admin/session-analysis/facets/{source}/{thread_id}/extraction
-GET /api/admin/session-analysis/prompt-disclosure
-GET /api/admin/session-analysis/status
-GET /api/admin/session-analysis/summary
-GET /api/admin/session-analysis/tools
-GET /api/admin/session-analysis/topics
-GET /api/admin/session-analysis/topics/{topic_id}
 GET /api/admin/sessions/{username}/{session_file}/download
 GET /api/admin/sharepoint/connections/{connection_id}/acl-snapshot
 GET /api/admin/sharepoint/connections/{connection_id}/certificate
@@ -226,10 +216,6 @@ POST /api/admin/semantic-model/coverage/tags
 POST /api/admin/semantic-models
 POST /api/admin/semantic-models/{model_id}/detach
 POST /api/admin/semantic-models/{model_id}/reattach
-POST /api/admin/session-analysis/backfill/estimate
-POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract
-POST /api/admin/session-analysis/run
-POST /api/admin/session-analysis/topics/refit
 POST /api/admin/sessions/views
 POST /api/admin/sharepoint/anonymization/preview
 POST /api/admin/sharepoint/connections/{connection_id}/acl-sync
@@ -349,7 +335,6 @@ PUT /api/admin/data-packages/{pkg_id}
 PUT /api/admin/mcp-tools/{tool_id}/projection-map
 PUT /api/admin/memory-domains/{domain_id}
 PUT /api/admin/ontology/drafts/{draft_id}
-PUT /api/admin/recipes/{recipe_id}
 PUT /api/admin/registry/{table_id}
 PUT /api/admin/semantic-models/{model_id}
 PUT /api/admin/sessions/{username}/{session_file}/annotation

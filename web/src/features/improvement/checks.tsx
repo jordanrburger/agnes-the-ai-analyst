@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { CollapsibleList, FactList, StateView } from '../../patterns'
+import { CollapsibleList, FactList, StateView, Timestamp, formatTimestamp } from '../../patterns'
 import type { ImprovementApi } from './api'
-import { checkState, checkText, formatDay, percent } from './format'
+import { checkState, checkText, percent } from './format'
 import type { Check, CheckListParams } from './types'
 
 function expectationText(expectations: Record<string, unknown>): string {
@@ -24,7 +24,7 @@ function CheckRuns({ client, check }: { client: ImprovementApi; check: Check }) 
       facts={detail.data.runs.map((run, index) => ({
         key: `${run.evaluation_id}-${run.arm}-${run.role}-${index}`,
         label: `${run.arm} · ${run.role}`,
-        value: `${run.verdict ?? 'open'}, ${run.passes} of ${run.attempts} passed · ${formatDay(run.created_at)}`,
+        value: `${run.verdict ?? 'open'}, ${run.passes} of ${run.attempts} passed · ${formatTimestamp(run.created_at)}`,
       }))}
     />
   )
@@ -81,7 +81,7 @@ export function evaluationFacts(
     { label: 'With it', value: percent(evaluation.candidate_rate) },
     ...(state.detail ? [{ label: 'Why', value: state.detail }] : []),
     ...(evaluation.finished_at
-      ? [{ label: 'Finished', value: formatDay(evaluation.finished_at) }]
+      ? [{ label: 'Finished', value: <Timestamp value={evaluation.finished_at} /> }]
       : []),
   ]
 }

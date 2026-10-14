@@ -4544,6 +4544,17 @@ filename. Each comment carries the thread's `removed_attachments: [{id, filename
 comment), and each upload `sent` (it may have reached the tracker),
 `removed` and `deletable` (whether the caller may delete it now).
 
+**Files support attached that are not here.** Each comment also carries the
+thread's `unavailable_attachments` and `pending_attachments`, both
+`[{id, filename}]`, for the inbound files a body may link that the attachment
+route cannot serve. `unavailable_attachments` holds a file the instance
+stopped fetching (every copy of it is stamped `fetch_error`);
+`pending_attachments` holds one not fetched yet. A file is in at most one of
+the three lists, and a removed one is only in `removed_attachments`. The
+`fetch_error` text itself is never returned. The thread draws "Not available"
+and "On its way" with the filename, and an open report refreshes every 10
+seconds, so a pending file shows once it lands.
+
 `POST /api/issues/{issue_id}/comments` takes an optional `attachment_count`
 (default `0`) saying how many uploads are coming on follow-up requests. It is
 what stops the outbound mirror sending the comment before its files exist —
@@ -7624,6 +7635,7 @@ the page is `/me/profile`.
 - /api/memory/proposals
 - /api/memory/proposals/{proposal_id}
 - /api/memory/proposals/{proposal_id}/evaluations
+- /api/memory/proposals/{proposal_id}/promotion
 - /api/memory/proposals/{proposal_id}/retargeting
 - /api/memory/received
 - /api/memory/received/{item_id}/dismissal
@@ -7797,6 +7809,37 @@ all curate. A retired
 item answers `409 target_not_active` on a second retire, and an unknown one
 `404 item_not_found`. Every one of these routes is
 Postgres-only: the typed `501` on the DuckDB app-state backend.
+
+Source gaps found in conversations are kept apart from it as
+`target_kind=source_gap`: the improvement agent writes every proposal it draws
+from a `source_gap` signal there, never as a memory proposal, so `GET
+/api/memory/proposals` lists them only with `target_kind=source_gap`
+(admin-only; a curator gets `403 not_a_curator`). A source gap is never checked
+and never auto-applied. A PATCH may reject (dismiss) it; an approval answers
+`409 source_gap_needs_promotion`.
+
+`POST /api/memory/proposals/{proposal_id}/promotion` promotes an open source gap
+into a proposal reviewers decide, for an admin only (a curator gets
+`403 not_a_curator`). Body: `{"to": "memory" | "semantic_model", "statement"?,
+"domain_ids"?, "address"?, "op"?, "new_text"?}`. With `to: "memory"` (the
+default) the gap itself becomes a memory proposal: same id, its evidence and its
+rule statement kept (`statement` and `domain_ids` replace them when given),
+status `drafted` so its memory checks run, and `promoted_from_source_gap: true`
+on the summary. Like a proposal retargeted from the semantic layer, it stays
+admin-only, because its evidence may quote conversations about data a domain's
+curators cannot read; a blank `statement` is `422 empty_statement`. With
+`to: "semantic_model"`, `address` and `op`
+(`append_caveat` or `replace_text`) are required (`422
+address_and_op_required`) and `new_text` is the proposed text: a semantic-layer
+proposal opens as `POST /api/admin/semantic-findings` would open it, with the
+gap's live evidence copied onto it, and the gap closes as `rejected` with
+`policy_decision` `promoted`; the semantic finding's own errors apply
+(`409 feature_disabled`, `404 model_not_found`, `422 model_not_source_owned`,
+`422 volatile_count` with `counts`, …). The gap stays locked for the whole
+promotion, so a concurrent dismissal or evidence withdrawal waits for it. Answers `200` with the proposal that now waits for
+review. Errors: `404 proposal_not_found`, `422 not_a_source_gap`, `409
+proposal_not_open`, `422 empty_statement`. Audited as
+`memory.source_gap_promoted`.
 
 The same queue also holds semantic-layer findings (`target_kind=semantic_model`,
 opened by `POST /api/admin/semantic-findings` above). `GET /api/memory/proposals`
@@ -8609,7 +8652,7 @@ scope and token issuance, remain interactive-session-only. CLI:
 `[--tone TEXT] [--greeting TEXT] [--status draft|ready]`
 `[--memory-write-mode off|propose|auto] [--plugins-mode all|selected]`
 `[--connections-mode all|selected] [--tables-mode all|selected]`
-`[--memory-mode all|selected] [--json]`. An empty description clears it;
+`[--memory-mode all|selected] [--graph-mode all|none] [--json]`. An empty description clears it;
 `--clear-model` restores the server default and `--clear-budget` removes the
 budget limit. A git-bound prompt edit returns `409 source_owned`.
 
@@ -8617,8 +8660,20 @@ budget limit. A git-bound prompt edit returns `409 source_owned`.
 returns `400 invalid_status`. Create (`POST /api/v1/agents`) validates the
 normalized status the same way; omitted, null or blank create status defaults
 to `ready`. `agnes agent create` supports an optional `--slug`, plus
-`--description`, `--role`, `--tone`, `--greeting`, `--status` and `--template`
-(`template_entity_id`). Create and update both read a prompt from stdin with
+`--description`, `--role`, `--tone`, `--greeting`, `--status`, `--graph-mode` and `--template`
+(`template_entity_id`).
+
+`graph_mode` (create and update, `all` or `none`, default `all`; any other
+value is `400 invalid_mode`) decides whether the agent's runs get the
+knowledge graph. With `none` they get no `graph_*` MCP tools in `tools/list`,
+no knowledge graph section in the workspace prompt (a persona's rails and the
+default template alike) and a `graph_*` tool or `/api/graph*` call made under
+the agent's credential (its live session principal, its agent PAT, or an owner
+token carrying the session's `chat_session_id`) is
+`403 {"detail": {"error": "graph_disabled_for_agent"}}`. The instance's
+`graph` switch still wins: `all` grants nothing while it is off. Every agent
+row carries `graph_mode`; on the frozen DuckDB app-state backend it reads `all`
+and setting `none` is `501 requires_postgres_backend`. Create and update both read a prompt from stdin with
 `--prompt-file -`. `agnes agent show` displays status, role, tone, greeting,
 the system prompt and any template-repo prompt binding.
 

@@ -1,12 +1,5 @@
 {
   "pages": {
-    "/admin/extraction": [
-      {
-        "id": "scrollable-region-focusable",
-        "target": ".is-cue-right",
-        "reason": "scroll container with no keyboard focus target; the fix belongs in the shared table/list wrapper, not in this page."
-      }
-    ],
     "/admin/knowledge-digests": [
       {
         "id": "link-in-text-block",

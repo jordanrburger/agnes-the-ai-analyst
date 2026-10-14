@@ -59,6 +59,7 @@ reason. The list is meant to stay around five entries.
 | A long list inside a section, with its own search                      | `LongList` + `ListSearch`                                                                            |
 | Pick one item from a vertical list beside its detail                   | `ChoiceList`                                                                                         |
 | Rows edited in place and saved together, rows added and removed        | `EditableRows` (`add`, `removable`; `select` and `toggle` columns)                                   |
+| A form section whose body is another pattern (rows, a list)            | `FormPage` section with `body` (gets `onDirtyChange` for the leave warning)                          |
 | Related records (rows, chips or inline)                                | `RelatedList`                                                                                        |
 | A row's title cell: the link, an optional badge, one line of its text  | `TitleCell`                                                                                          |
 
@@ -86,6 +87,7 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 | ----------------------------------------------- | ------------------------------------------------------------ |
 | Label/value facts of a record                   | `FactList`                                                   |
 | A short row of headline facts under a header    | `FactStrip`                                                  |
+| A point in time (created, updated, last run)    | `Timestamp` (text only: `formatTimestamp` from the barrel)   |
 | "Good fit / Not a fit" guidance                 | `FitGuide`                                                   |
 | A titled block of content on a page             | `SectionCard` (a `DetailPage` section is already one)        |
 | Long text clamped behind "Read more"            | `ReadMore`                                                   |

@@ -20,6 +20,7 @@ export interface RunInfo {
   files_seen?: number | null
   filtered_by_age?: number | null
   error?: string | null
+  checkpoint_at?: string | null
   shards?: ShardInfo[] | null
   shards_done?: number | null
   shards_total?: number | null

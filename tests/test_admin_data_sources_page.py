@@ -376,7 +376,7 @@ class TestAddDataWizard:
     def test_overview_carries_the_add_data_action(self, seeded_app):
         c = seeded_app["client"]
         hub = c.get(
-            "/admin",
+            "/_legacy/admin",
             headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
         ).text
         assert "/admin/data-sources?add=1" in hub
