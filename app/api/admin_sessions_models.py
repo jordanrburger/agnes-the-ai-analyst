@@ -174,7 +174,7 @@ class SessionKpisResponse(BaseModel):
 
 
 class SessionFacetValue(BaseModel):
-    value: str
+    value: str | None = None
     count: int
 
 
