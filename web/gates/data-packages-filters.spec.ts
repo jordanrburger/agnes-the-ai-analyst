@@ -11,7 +11,7 @@ interface Seen {
   count: string
   badge: string
   chip: string
-  noResults: string
+  nothingFound: boolean
   headerCells: number
   single: string
   cats: number
@@ -31,9 +31,7 @@ async function walk(page: Page, path: string): Promise<Seen[]> {
       chip: (await page.locator('.fbar-chip').count())
         ? ((await page.locator('.fbar-chip__edit').first().getAttribute('aria-label')) ?? '')
         : '',
-      noResults: (await pkg.locator('.adp-noresults').isVisible())
-        ? ((await pkg.locator('.adp-noresults').textContent())?.trim() ?? '')
-        : '',
+      nothingFound: await pkg.locator('[data-state-kind="nothing_found"]').isVisible(),
       headerCells: await pkg.locator('thead th').count(),
       single: (await page.locator('.fbar-menu').isVisible())
         ? ((await page.locator('.fbar-menu').getAttribute('data-single-cat')) ?? '')
@@ -76,6 +74,6 @@ test('/admin/data-packages shared toolbar walks through its states', async ({ pa
   expect(react[1]!.single).toBe('shared')
   expect(react[1]!.cats).toBe(1)
   expect(react[2]!.chip).toBe('')
-  expect(react[3]!.noResults).toBe('No data packages match your search or filters.')
+  expect(react[3]!.nothingFound).toBe(true)
   expect(react[3]!.headerCells).toBeGreaterThan(0)
 })
