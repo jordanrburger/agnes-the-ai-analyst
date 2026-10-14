@@ -213,6 +213,14 @@ class ClusteringAvailability(BaseModel):
     reason: str | None
 
 
+class FacetsFailure(BaseModel):
+    corpus: Literal["chat", "analyst"]
+    kind: Literal["model_not_found", "auth", "quota_exhausted"]
+    model: str
+    detail: str
+    at: str | None
+
+
 class SessionAnalysisStatus(BaseModel):
     enabled: bool
     clustering: ClusteringAvailability
@@ -224,6 +232,7 @@ class SessionAnalysisStatus(BaseModel):
     model: str
     analyzed_count: int
     last_analyst_run: str | None
+    last_failure: FacetsFailure | None
 
 
 class RunCorpusDetail(BaseModel):

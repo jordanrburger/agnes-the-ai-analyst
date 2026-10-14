@@ -39702,6 +39702,25 @@ export interface components {
             /** Value */
             value?: string | null;
         };
+        /** FacetsFailure */
+        FacetsFailure: {
+            /** At */
+            at: string | null;
+            /**
+             * Corpus
+             * @enum {string}
+             */
+            corpus: "chat" | "analyst";
+            /** Detail */
+            detail: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "model_not_found" | "auth" | "quota_exhausted";
+            /** Model */
+            model: string;
+        };
         /** FactsConfigPatch */
         FactsConfigPatch: {
             /** Cache User Turn */
@@ -49034,6 +49053,7 @@ export interface components {
             interval_minutes: number | null;
             /** Last Analyst Run */
             last_analyst_run: string | null;
+            last_failure: components["schemas"]["FacetsFailure"] | null;
             /** Max Concurrent */
             max_concurrent: number | null;
             /** Max Conversations Per Run */
