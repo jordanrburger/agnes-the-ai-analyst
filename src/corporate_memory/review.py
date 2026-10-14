@@ -19,6 +19,7 @@ from src.repositories.improvement_proposals_pg import (
     STATUS_APPLIED,
     STATUS_REJECTED,
     TARGET_KIND_MEMORY,
+    TARGET_KIND_SOURCE_GAP,
 )
 from src.repositories.memory_items_pg import (
     ITEM_ACTIVE,
@@ -187,6 +188,8 @@ def decide(
                 policy_decision=policy_decision,
                 curated=curated,
             )
+        elif kind == TARGET_KIND_SOURCE_GAP:
+            _dismiss_source_gap(conn, proposal, decision=decision, actor_id=actor_id, note=note, curated=curated)
         elif kind != TARGET_KIND_MEMORY:
             raise ReviewError("unsupported_target_kind", 422)
         else:
@@ -237,6 +240,31 @@ def decide(
         "item": item,
         "annotation": semantic.annotation if semantic is not None else None,
     }
+
+
+def _dismiss_source_gap(
+    conn: Connection,
+    proposal: dict[str, Any],
+    *,
+    decision: str,
+    actor_id: str | None,
+    note: str | None,
+    curated: set[str] | None,
+) -> None:
+    if curated is not None:
+        raise ReviewError("not_a_curator", 403)
+    if decision != "reject":
+        raise ReviewError("source_gap_needs_promotion", 409)
+    improvement_proposals_repo().mark_decided(
+        proposal["id"],
+        status=STATUS_REJECTED,
+        decided_by=actor_id,
+        note=note,
+        policy_decision="review",
+        payload=proposal.get("payload") or {},
+        directive_findings=list(proposal.get("directive_findings") or []),
+        conn=conn,
+    )
 
 
 def _decide_semantic(

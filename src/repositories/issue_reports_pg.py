@@ -371,11 +371,7 @@ class IssueReportsPgRepository:
         FROM the tracker reaches the reader through the comment's own body —
         the sender rewrites it to a minted URL that ``issue_markdown.js``
         renders — so surfacing those rows as well would draw every synced
-        picture twice. The exception is ``removed_attachments``: the ones
-        support has since REMOVED, as ``{id, filename}``. The body still
-        carries their URL, and the page needs the id to find that picture and
-        the name to say what it was. The same thread-wide list rides on every
-        comment, since any body may link any of them.
+        picture twice.
 
         Each upload carries ``sent`` and ``removed``. A file the uploader
         deleted themselves is left out altogether: the person who wrote the
@@ -412,14 +408,22 @@ class IssueReportsPgRepository:
             # Thread-wide, not per comment: a body may draw a file whose row
             # belongs to ANOTHER comment (an agent quoting their own earlier
             # screenshot), and the page matches on the URL in the body.
-            removed = (
+            files = (
                 conn.execute(
                     sa.text(
                         """
-                        SELECT DISTINCT ON (external_attachment_id) external_attachment_id AS id, filename
+                        SELECT external_attachment_id AS id,
+                               (array_agg(filename ORDER BY created_at))[1] AS filename,
+                               CASE
+                                   WHEN bool_or(removed_at IS NOT NULL) THEN 'removed'
+                                   WHEN bool_or(stored_path IS NOT NULL) THEN NULL
+                                   WHEN bool_and(fetch_error IS NOT NULL) THEN 'unavailable'
+                                   ELSE 'pending'
+                               END AS state
                           FROM issue_comment_attachments
-                         WHERE issue_id = :id AND removed_at IS NOT NULL
-                         ORDER BY external_attachment_id, created_at
+                         WHERE issue_id = :id
+                         GROUP BY external_attachment_id
+                         ORDER BY external_attachment_id
                         """
                     ),
                     {"id": issue_id},
@@ -430,8 +434,20 @@ class IssueReportsPgRepository:
         by_comment: dict[str, list[dict[str, Any]]] = {}
         for upload in uploads:
             by_comment.setdefault(str(upload["comment_id"]), []).append(dict(upload))
-        gone = [dict(ref) for ref in removed]
-        return [{**dict(r), "uploads": by_comment.get(str(r["id"]), []), "removed_attachments": gone} for r in rows]
+        by_state: dict[str, list[dict[str, Any]]] = {"removed": [], "unavailable": [], "pending": []}
+        for file in files:
+            if file["state"]:
+                by_state[file["state"]].append({"id": file["id"], "filename": file["filename"]})
+        return [
+            {
+                **dict(r),
+                "uploads": by_comment.get(str(r["id"]), []),
+                "removed_attachments": by_state["removed"],
+                "unavailable_attachments": by_state["unavailable"],
+                "pending_attachments": by_state["pending"],
+            }
+            for r in rows
+        ]
 
     # -- writes --------------------------------------------------------
     def create(

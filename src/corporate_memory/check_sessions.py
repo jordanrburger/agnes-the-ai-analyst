@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL, is_check_runner
 from src.corporate_memory.delivery import AUDIENCE_ALL, DeliveryAudience, delivery_enabled, memory_items_rows_for
@@ -28,13 +28,24 @@ def runner_domain_ids() -> frozenset[str]:
     return frozenset(_allowed_ids_for_user(runner["id"], ResourceType.MEMORY_DOMAIN.value))
 
 
+def live_domain_ids(domain_ids: Iterable[str]) -> frozenset[str]:
+    from src.repositories import memory_domains_repo
+
+    wanted = frozenset(domain_ids)
+    if not wanted:
+        return wanted
+    domains = memory_domains_repo()
+    return frozenset(d for d in wanted if domains.get(d) is not None)
+
+
 def check_audience(payload: Mapping, *, domain_ids: frozenset[str]) -> DeliveryAudience | None:
     if str(payload.get("audience") or AUDIENCE_ALL) != AUDIENCE_ALL:
         return None
-    named = {str(d) for d in payload.get("domain_ids") or ()}
-    if named and not named & domain_ids:
+    named = frozenset(str(d) for d in payload.get("domain_ids") or ())
+    readers = (named & domain_ids) | live_domain_ids(named - domain_ids)
+    if named and not readers:
         return None
-    return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(domain_ids))
+    return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(domain_ids) | readers)
 
 
 def rules_fingerprint(files: Mapping[str, str]) -> str:
@@ -48,7 +59,7 @@ def rules_fingerprint(files: Mapping[str, str]) -> str:
 
 
 def recheck_audience(item: Mapping, *, domain_ids: frozenset[str]) -> DeliveryAudience | None:
-    if not set(item.get("domain_ids") or ()) & domain_ids:
+    if not item.get("domain_ids"):
         return None
     return check_audience(item, domain_ids=domain_ids)
 

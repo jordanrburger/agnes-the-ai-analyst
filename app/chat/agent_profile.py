@@ -59,6 +59,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -660,6 +661,21 @@ def _facts_rails_enabled() -> bool:
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
+def graph_enabled_for(agent_row: dict | None) -> bool:
+    if not _facts_rails_enabled():
+        return False
+    return (agent_row or {}).get("graph_mode") != "none"
+
+
+def workspace_prompt_without_graph(agent_row: dict, render_workspace_prompt: Callable[[], str | None]) -> str | None:
+    if not _facts_rails_enabled() or graph_enabled_for(agent_row):
+        return None
+    rendered = render_workspace_prompt()
+    if not rendered or not rendered.strip():
+        return None
+    return ensure_provenance_rails(rendered)
+
+
 def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | None) -> str:
     from src.agent_tool_preflight import run_start_toolset, toolset_prompt_section
 
@@ -769,6 +785,7 @@ _MODE_FIELD_TO_SCOPE = {
     "connections_mode": ("connections", "connection"),
     "tables_mode": ("tables", "table"),
     "memory_mode": ("memory_domains", "memory_domain"),
+    "graph_mode": ("graph", "graph"),
 }
 
 
@@ -957,7 +974,7 @@ def build_profile(
     claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
     claude_md += PERIOD_BOUND_RAILS
-    if _facts_rails_enabled():
+    if graph_enabled_for(agent_row):
         claude_md += FACTS_ACCESS_RAILS
     claude_md += DOCUMENT_SEARCH_RAILS
     claude_md += GENERAL_QUESTION_RAILS
@@ -974,15 +991,6 @@ def build_profile(
 
 
 def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
-    """Map an agent's four scope modes + its ``agent_scope`` rows into
-    ``{"plugins": [...] | "all", "connections": [...] | "all",
-    "tables": [...] | "all", "memory_domains": [...] | "all"}``.
-
-    ``mode == 'all'`` -> the literal string ``"all"``. ``mode ==
-    'selected'`` -> the sorted list of ``item_id`` for that item_type drawn
-    from ``scope_items`` (each a ``{"item_type": ..., "item_id": ...}``
-    dict, e.g. from ``agents_repo().get_scope``).
-    """
     by_type: dict[str, list[str]] = {}
     for item in scope_items:
         item_type = item.get("item_type")
@@ -998,6 +1006,8 @@ def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
             effective[scope_key] = sorted(by_type.get(item_type, []))
         elif mode == "all":
             effective[scope_key] = "all"
+        elif mode == "none":
+            effective[scope_key] = []
         else:
             # Fail CLOSED (treat as empty selection), matching live
             # enforcement (src/agent_scope_intersection.py). The audit
@@ -1021,7 +1031,7 @@ def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
 def _is_default_all_scope(agent_row: dict) -> bool:
     if not agent_row.get("is_default"):
         return False
-    return all(agent_row.get(mode_field) == "all" for mode_field in _MODE_FIELD_TO_SCOPE)
+    return all((agent_row.get(mode_field) or "all") == "all" for mode_field in _MODE_FIELD_TO_SCOPE)
 
 
 def _lookup_caller(caller_email: str | None) -> tuple[bool, dict | None]:

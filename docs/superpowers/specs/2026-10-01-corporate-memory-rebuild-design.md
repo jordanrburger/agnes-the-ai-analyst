@@ -461,8 +461,9 @@ group-restricted table fails in both arms and the proposal waits for a person
 (row 21). Because the runner cannot act as a group, only a
 proposal addressed to everyone is checked; a group-addressed proposal ends
 `unverified` with reason `audience_not_checkable` before anything is drafted
-or spent. Both arms receive the memory domains granted to everyone, which is
-what an everyone-addressed item's real readers receive (row 32). The runner's
+or spent. Both arms receive the memory domains granted to everyone plus the
+proposal's own domains, which is what the item's real readers receive; the
+check session holds those domains, the runner identity never does (row 32). The runner's
 sessions never reach session analysis, signals, usage or anyone's history, and
 each attempt closes its sandbox. The runner is also bound by the chat
 per-sender cap `chat.daily_anthropic_spend_usd`; it is not exempt (row 34).
@@ -1209,11 +1210,11 @@ Settled on 2026-10-02, before planning. Each row records the decision; rows 1–
 | 29 | Does editing a statement before approval re-run its checks? | No. The checks are adopted unchanged and the scheduled re-check (M6) catches a mismatch (§5.4). |
 | 30 | What counts as a regression? | Fewer passes with the candidate than without it, on the target item's own checks plus at most two nearest items' checks. An `update` that contradicts its target's checks therefore goes to a person (§5.4). |
 | 31 | Are `retire` and `resolve_conflict` proposals checked? | Yes, for the reviewer, although policy never applies them (§5.4). |
-| 32 | Which memory domains does a check see? | The domains granted to everyone, in both arms: what an everyone-addressed item's readers receive. Not narrowed to the proposal's own domains (§5.4). |
+| 32 | Which memory domains does a check see? | The domains granted to everyone plus the proposal's own domains, in both arms: what the item's readers receive. The check session's delivery audience carries the proposal's domains; the runner gets no grant and joins no group, so nothing outside that session changes. Widened 2026-10-14 from everyone's domains alone, which left every staff-domain proposal `audience_not_checkable` (§5.4). |
 | 33 | "Candidate overlay" and "effective document" both touch the word overlay. | Both terms stand; each glossary entry's _Avoid_ list names the other, and "overlay" alone is not used (§4). |
 | 34 | Is the check runner exempt from `chat.daily_anthropic_spend_usd`? | No. The runner is bound by the per-sender chat cap as well as the check budget; raising the check budget above the chat cap has no effect until the chat cap is raised too (§5.4). Decided 2026-10-10. |
 | 35 | What does `corporate_memory_v2` mean once legacy memory is gone? | It stays as the rebuild's on/off switch. Off means the instance has no corporate memory (§12). |
-| 36 | How is a drafted check graded? | By a judged claim, `must_state`, plus literal `must_not_contain` phrases; drafting no longer writes `must_contain`. The literal-only grader verified nothing on the company-brain benchmark's regression tier (2026-10-12, `auto`: 16 `no_lift`, 3 `regression`, 2 `error`), because drafted phrases such as "February 1st" failed correct answers in both arms. A proposal naming only memory domains the runner does not receive ends `audience_not_checkable` before drafting, since its item can never reach the candidate arm (§5.4). Decided 2026-10-13. |
+| 36 | How is a drafted check graded? | By a judged claim, `must_state`, plus literal `must_not_contain` phrases; drafting no longer writes `must_contain`. The literal-only grader verified nothing on the company-brain benchmark's regression tier (2026-10-12, `auto`: 16 `no_lift`, 3 `regression`, 2 `error`), because drafted phrases such as "February 1st" failed correct answers in both arms. A proposal naming only deleted memory domains not shared with everyone ends `audience_not_checkable` before drafting, since its item would reach no reader (row 32, §5.4). Decided 2026-10-13. |
 | 37 | One store for personal, agent and organisation memory, or two? | **Proposed, 2026-10-12, not yet agreed:** one store with a Memory Scope per revision, reversing the 2026-10-04 "two stores" settlement of §8.3. Merged only once Zdenek Srotyr and Jordan Burger agree. Its own decisions are rows U1–U10 of the [unified memory design](2026-10-12-unified-memory-scopes-design.md) §17. |
 
 ## 14. Unified memory track (M8–M14)

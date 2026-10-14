@@ -3,9 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError } from '../../../api/errors'
-import { FactList, StateView, type Fact } from '../../../patterns'
+import { FactList, StateView, Timestamp, type Fact } from '../../../patterns'
 import type { NotificationItem } from '../api'
-import { relativeTime } from '../format'
 import { artifactPanelApi } from './api'
 import { bodyParts } from './panelFor'
 import { Unavailable } from './Unavailable'
@@ -70,11 +69,7 @@ export function SharePanel({
       ? [
           {
             label: 'Updated',
-            value: (
-              <time dateTime={updated} title={new Date(updated).toLocaleString()}>
-                {relativeTime(updated, now)}
-              </time>
-            ),
+            value: <Timestamp value={updated} now={now} />,
           },
         ]
       : []),
