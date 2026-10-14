@@ -51,6 +51,7 @@ intact for the next push to retry, never fails the command.
 from __future__ import annotations
 
 import gzip
+import itertools
 import json
 import os
 import re
@@ -79,7 +80,7 @@ from cli.lib.session_retract import (
     retract_uploaded,
     server_supports_retract,
 )
-from cli.lib.transcript_compact import compact_to_fit
+from cli.lib.transcript_compact import compactions
 from cli.lib.transcript_redact import redact_bytes, redact_text
 from cli.lib.upload_log import (
     mark_failed_permanent,
@@ -172,11 +173,8 @@ def _upload_one(
     holding a redacted copy in memory is fine. With ``use_gzip`` the redacted
     buffer is additionally gzip-compressed and the part filename gains a
     ``.gz`` suffix (server capability ``session-gzip``); redaction ALWAYS
-    happens first, on the raw bytes. Redacted bytes over the server's session
-    cap are compacted before sending, and a 413 answer triggers one compacted
-    retry; ``compacted`` in the result says whether the copy sent was
-    compacted. The ledger records the on-disk size (see the caller), not this
-    buffer's size.
+    happens first, on the raw bytes. The ledger records the on-disk size
+    (see the caller), not this buffer's size.
     """
     if not transcript.exists():
         return False, {"file": transcript.name, "error": "file not found on disk"}
@@ -184,18 +182,19 @@ def _upload_one(
         payload = redact_bytes(transcript.read_bytes())
         name = name or transcript.name
         data = {"memory_manifest": json.dumps(memory_manifest)} if memory_manifest else None
-        compacted = len(payload) > _SERVER_SESSION_MAX_BYTES
-        if compacted:
-            shrunk = compact_to_fit(payload, _SERVER_SESSION_MAX_BYTES)
-            if shrunk is None:
-                return False, {"file": transcript.name, "status": 413, "compacted": True}
-            payload = shrunk
-        resp = _post_session(payload, name, use_gzip, data)
-        if resp.status_code == 413 and not compacted:
-            shrunk = compact_to_fit(payload, len(payload) - 1)
-            if shrunk is not None:
-                compacted = True
-                resp = _post_session(shrunk, name, use_gzip, data)
+        if len(payload) > _SERVER_SESSION_MAX_BYTES:
+            candidates = compactions(payload, _SERVER_SESSION_MAX_BYTES)
+        else:
+            candidates = itertools.chain((payload,), compactions(payload, len(payload) - 1))
+        resp = None
+        compacted = False
+        for body in candidates:
+            compacted = body is not payload
+            resp = _post_session(body, name, use_gzip, data)
+            if resp.status_code != 413:
+                break
+        if resp is None:
+            return False, {"file": transcript.name, "status": 413, "compacted": True}
     except Exception as exc:
         return False, {"file": transcript.name, "error": str(exc)}
     if resp.status_code == 200:
@@ -455,6 +454,7 @@ def push(
                         "dropped_permanent": 0,
                         "skipped_unchanged": 0,
                         "skipped_failed": 0,
+                        "compacted": 0,
                         "workspace_root": None,
                         "content_export": None,
                     }

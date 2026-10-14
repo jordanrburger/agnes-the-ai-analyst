@@ -17,14 +17,6 @@ unreliable. We anchor on the workspace root recorded in the Agnes config
 (``workspace_root``) rather than reverse-engineering it from the current
 working directory, so the scan is stable regardless of where ``agnes push``
 is invoked from.
-
-Scanned folders: the workspace-root folder, plus the folder of every git
-worktree of the workspace's repository (``git worktree list``). Tools that run
-each session in its own worktree, Claude Code's own
-``<workspace>/.claude/worktrees/<name>`` included, keep their transcripts under
-the worktree's path, never under the workspace's. Sessions started in plain
-nested subfolders of the workspace (not worktrees) are intentionally **not**
-uploaded.
 """
 
 from __future__ import annotations
@@ -33,6 +25,9 @@ import os
 import re
 import subprocess
 from pathlib import Path
+
+from cli.lib.workspace_manifest import read_manifest
+from cli.lib.workspace_resolve import is_workspace_shaped
 
 _GIT_TIMEOUT_SECONDS = 5
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -106,16 +101,21 @@ def _worktree_list_output(workspace: Path) -> str | None:
     return proc.stdout.decode("utf-8", errors="replace")
 
 
-def git_worktree_paths(workspace_root: str | Path) -> list[Path]:
-    """The workspace's counterpart in every other git worktree of its repository.
+def _workspace_id(folder: Path) -> str | None:
+    try:
+        manifest = read_manifest(folder)
+    except ValueError:
+        return None
+    return manifest.workspace_id if manifest else None
 
-    When the workspace is a subfolder of its repository, the counterpart is the
-    same subfolder in each worktree, never the worktree's root, so sessions
-    started elsewhere in the repository are not picked up. Empty when git is
-    missing or slower than the timeout, or when the workspace is not inside a
-    repository. A bare repository is not a worktree and a path git had to
-    quote (control characters) is skipped.
-    """
+
+def _is_same_workspace(counterpart: Path, own_id: str | None) -> bool:
+    if not is_workspace_shaped(counterpart):
+        return True
+    return own_id is not None and _workspace_id(counterpart) == own_id
+
+
+def git_worktree_paths(workspace_root: str | Path) -> list[Path]:
     workspace = Path(workspace_root)
     if not workspace.is_dir():
         return []
@@ -136,6 +136,7 @@ def git_worktree_paths(workspace_root: str | Path) -> list[Path]:
     home = max(containing, key=lambda w: len(w.resolve().parts))
     subfolder = own_real_path.relative_to(home.resolve())
     own_folder = encode_workspace(workspace)
+    own_id = _workspace_id(workspace)
     found: list[Path] = []
     for worktree in worktrees:
         if worktree == home:
@@ -143,28 +144,27 @@ def git_worktree_paths(workspace_root: str | Path) -> list[Path]:
         counterpart = worktree / subfolder
         if encode_workspace(counterpart) == own_folder or counterpart.resolve() == own_real_path:
             continue
+        if not _is_same_workspace(counterpart, own_id):
+            continue
         found.append(counterpart)
     return found
 
 
 def list_session_files(workspace_root: str | Path) -> list[Path]:
-    """Return the ``*.jsonl`` transcripts of the workspace and of its git worktrees.
-
-    The workspace's own folder comes first, then one folder per worktree in
-    ``git worktree list`` order; each folder is sorted by filename for a
-    deterministic upload order. A session id found in more than one folder is
-    returned once, from the first. Returns an empty list when no folder
-    exists. Each file's stem is the Claude Code ``session_id`` (Claude Code
-    names transcripts ``<session-id>.jsonl``).
-    """
     folders = [session_dir(workspace_root), *(session_dir(p) for p in git_worktree_paths(workspace_root))]
-    seen: set[str] = set()
-    files: list[Path] = []
+    chosen: dict[str, Path] = {}
     for folder in folders:
         if not folder.is_dir():
             continue
         for path in sorted(folder.glob("*.jsonl"), key=lambda p: p.name):
-            if path.stem not in seen:
-                seen.add(path.stem)
-                files.append(path)
-    return files
+            current = chosen.get(path.stem)
+            if current is None or _size(path) > _size(current):
+                chosen[path.stem] = path
+    return list(chosen.values())
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return -1

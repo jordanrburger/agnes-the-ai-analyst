@@ -8,6 +8,7 @@ collapse-runs variant produced ``C-`` and pointed at a non-existent folder.
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -115,6 +116,42 @@ def test_list_session_files_of_a_subfolder_workspace_skips_worktree_roots(monkey
     _write_session(session_dir(side), "d.jsonl")
 
     assert list_session_files(workspace) == [own, in_side_workspace]
+
+
+def _manifest(folder, workspace_id):
+    (folder / ".agnes").mkdir(parents=True, exist_ok=True)
+    (folder / ".agnes" / "workspace.json").write_text(
+        json.dumps({"schema_version": 1, "workspace_id": workspace_id, "server": "", "clients": []})
+    )
+
+
+def test_list_session_files_skips_a_worktree_that_is_another_workspace(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    workspace = tmp_path / "ws"
+    same = tmp_path / "ws-same"
+    other = tmp_path / "ws-other"
+    make_repo_with_worktrees(workspace, same, other)
+    _manifest(workspace, "w-1")
+    _manifest(same, "w-1")
+    _manifest(other, "w-2")
+    own = _write_session(session_dir(workspace), "a.jsonl")
+    in_same = _write_session(session_dir(same), "b.jsonl")
+    _write_session(session_dir(other), "c.jsonl")
+
+    assert list_session_files(workspace) == [own, in_same]
+
+
+def test_list_session_files_keeps_the_fuller_copy_of_a_session_found_twice(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cc"))
+    workspace = tmp_path / "ws"
+    side = tmp_path / "ws-side"
+    make_repo_with_worktrees(workspace, side)
+    _write_session(session_dir(workspace), "a.jsonl")
+    fuller = session_dir(side) / "a.jsonl"
+    fuller.parent.mkdir(parents=True, exist_ok=True)
+    fuller.write_text('{"type":"user"}\n{"type":"assistant"}\n')
+
+    assert list_session_files(workspace) == [fuller]
 
 
 def test_list_session_files_ignores_worktrees_when_git_is_unusable(monkeypatch, tmp_path):

@@ -624,13 +624,13 @@ def test_push_uploads_a_compacted_copy_of_an_oversized_session(tmp_path, monkeyp
     assert len(_sent_bodies(calls)) == 2
 
 
-def test_push_retries_a_413_once_with_a_compacted_copy(tmp_path, monkeypatch):
+def test_push_steps_down_after_a_413_until_a_compacted_copy_fits(tmp_path, monkeypatch):
     _stub_config(monkeypatch, tmp_path)
     calls: list[tuple[str, dict]] = []
 
     def _server(endpoint, **kwargs):
         calls.append((endpoint, kwargs))
-        too_large = len(kwargs["files"]["file"][1].getvalue()) > 6_000
+        too_large = len(kwargs["files"]["file"][1].getvalue()) > 2_000
         return _FakeResp(413 if too_large else 200)
 
     monkeypatch.setattr("cli.commands.push.api_post", _server)
@@ -639,8 +639,8 @@ def test_push_retries_a_413_once_with_a_compacted_copy(tmp_path, monkeypatch):
 
     payload = json.loads(runner.invoke(push_app, ["--json"]).output)
 
-    first, second = _sent_bodies(calls)
-    assert len(second) < len(first)
+    sizes = [len(body) for body in _sent_bodies(calls)]
+    assert len(sizes) == 3 and sizes == sorted(sizes, reverse=True) and sizes[-1] <= 2_000
     assert (payload["sessions"], payload["compacted"], payload["errors"]) == (1, 1, [])
     assert not failed_log_path(tmp_path).exists()
 
