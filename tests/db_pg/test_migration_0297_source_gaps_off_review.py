@@ -21,18 +21,18 @@ def _cfg(db_url: str):
 def _proposal(conn, pid: str, *, status: str, created_by: str, kinds: list[str]) -> None:
     conn.execute(
         sa.text(
-            "INSERT INTO improvement_proposals (id, target_kind, action, status, subject, payload, created_by)"
-            " VALUES (:id, 'memory', 'create', :status, 's', '{}'::jsonb, :by)"
+            "INSERT INTO improvement_proposals (id, target_kind, action, status, subject, payload, created_by,"
+            " support_distinct_users) VALUES (:id, 'memory', 'create', :status, 's', '{}'::jsonb, :by, :support)"
         ),
-        {"id": pid, "status": status, "by": created_by},
+        {"id": pid, "status": status, "by": created_by, "support": len(kinds)},
     )
     for n, kind in enumerate(kinds):
         conn.execute(
             sa.text(
                 "INSERT INTO improvement_proposal_evidence (id, proposal_id, evidence_kind, evidence_key, signal_kind,"
-                " statement, evidence_quote) VALUES (:id, :pid, 'signal', :key, :kind, 's', 'q')"
+                " statement, evidence_quote, user_id) VALUES (:id, :pid, 'signal', :key, :kind, 's', 'q', :user)"
             ),
-            {"id": f"{pid}_e{n}", "pid": pid, "key": f"{pid}_{n}", "kind": kind},
+            {"id": f"{pid}_e{n}", "pid": pid, "key": f"{pid}_{n}", "kind": kind, "user": f"u{n}"},
         )
 
 
@@ -54,6 +54,7 @@ def test_upgrade_moves_only_open_gap_only_agent_proposals(pg_engine):
             r.id: (r.target_kind, r.status)
             for r in conn.execute(sa.text("SELECT id, target_kind, status FROM improvement_proposals"))
         }
+        support = dict(conn.execute(sa.text("SELECT id, support_distinct_users FROM improvement_proposals")).all())
     assert rows == {
         "gap": ("source_gap", "unverified"),
         "gap_verified": ("source_gap", "verified"),
@@ -62,3 +63,4 @@ def test_upgrade_moves_only_open_gap_only_agent_proposals(pg_engine):
         "taught": ("memory", "drafted"),
         "by_admin": ("memory", "drafted"),
     }
+    assert (support["mixed"], support["gap"], support["taught"]) == (1, 2, 1)

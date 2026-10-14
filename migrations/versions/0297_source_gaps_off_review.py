@@ -1,4 +1,5 @@
-"""source gaps leave the Review queue: open gap-only memory proposals move to the source_gap kind
+"""source gaps leave the Review queue: open gap-only memory proposals move to the source_gap kind,
+and gap evidence stops counting toward an open memory proposal's support
 
 Revision ID: 0297_source_gaps_off_review
 Revises: 0296_memory_signal_consumption
@@ -31,6 +32,17 @@ _MOVE = sa.text(
     "AND e.withdrawn_at IS NULL AND e.evidence_kind NOT IN ('withdrawal', 'recheck') "
     "AND (e.evidence_kind <> 'signal' OR e.signal_kind IS DISTINCT FROM 'source_gap'))"
 )
+_RESUPPORT = sa.text(
+    "UPDATE improvement_proposals p "
+    "SET support_distinct_users = (SELECT count(DISTINCT e.user_id) FROM improvement_proposal_evidence e "
+    "WHERE e.proposal_id = p.id AND e.user_id IS NOT NULL AND e.confirmed_by_user IS NOT false "
+    "AND e.withdrawn_at IS NULL AND e.evidence_kind NOT IN ('withdrawal', 'recheck') "
+    "AND e.signal_kind IS DISTINCT FROM 'source_gap'), updated_at = now() "
+    "WHERE p.target_kind = 'memory' "
+    "AND p.status IN ('drafted', 'evaluating', 'unverified', 'verified') "
+    "AND EXISTS (SELECT 1 FROM improvement_proposal_evidence e WHERE e.proposal_id = p.id "
+    "AND e.signal_kind = 'source_gap')"
+)
 _RESTORE = sa.text(
     "UPDATE improvement_proposals SET target_kind = 'memory', updated_at = now() WHERE target_kind = 'source_gap'"
 )
@@ -38,6 +50,7 @@ _RESTORE = sa.text(
 
 def upgrade() -> None:
     op.execute(_MOVE)
+    op.execute(_RESUPPORT)
 
 
 def downgrade() -> None:

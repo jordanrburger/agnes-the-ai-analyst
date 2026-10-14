@@ -197,6 +197,18 @@ def test_a_source_gap_lands_on_source_gaps_only_when_it_states_a_rule(store):
     assert _unconsumed(signals) == []
 
 
+def test_a_lesson_taught_after_a_source_gap_with_the_same_statement_still_reaches_review(store):
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0, kind="source_gap")])
+    _run(Scripted(_create()))
+    _capture(signals, "c1", [_signal(0), _signal(1, kind="source_gap")])
+    stats = _run(Scripted(_create()))
+    assert stats["created"] == 1
+    [taught] = proposals.list()
+    assert [e["signal_kind"] for e in proposals.get(taught["id"])["evidence"]] == ["user_taught"]
+    assert len(proposals.list(target_kind="source_gap")) == 1
+
+
 def test_an_update_of_an_existing_item_targets_it(store):
     signals, proposals, items = store
     items.create_item(

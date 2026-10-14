@@ -34,8 +34,9 @@ const conversationGap = proposal({
 function routes() {
   return {
     'GET /api/memory/proposals': (req: Request) => {
-      const kind = new URL(req.url).searchParams.get('target_kind')
-      return json({ proposals: kind === 'source_gap' ? [conversationGap] : [semanticFinding] })
+      const query = new URL(req.url).searchParams
+      if (query.get('target_kind') !== 'source_gap') return json({ proposals: [semanticFinding] })
+      return json({ proposals: query.get('status') === 'unverified' ? [conversationGap] : [] })
     },
     'GET /api/admin/semantic-annotations': () => json({ annotations: [] }),
   }

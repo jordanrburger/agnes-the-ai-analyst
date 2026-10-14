@@ -34,7 +34,15 @@ function SourceGapsRoute() {
   })
   const found = useQuery({
     queryKey: ['improvement', 'proposals', 'source_gap'],
-    queryFn: () => client.proposals({ target_kind: 'source_gap' }),
+    queryFn: async (): Promise<ProposalSummary[]> => {
+      const [unverified, verified] = await Promise.all([
+        client.proposals({ target_kind: 'source_gap', status: 'unverified' }),
+        client.proposals({ target_kind: 'source_gap', status: 'verified' }),
+      ])
+      return [...unverified, ...verified].sort((a, b) =>
+        (b.created_at ?? '').localeCompare(a.created_at ?? ''),
+      )
+    },
   })
   const annotations = useQuery({
     queryKey: ['improvement', 'annotations'],
