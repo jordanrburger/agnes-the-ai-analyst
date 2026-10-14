@@ -50,6 +50,7 @@ from app.auth.dependencies import get_current_user
 from app.chat.persistence import ChatRepository
 from app.chat.types import ChatSession, Surface
 from tests._system_db import migrated_system_db
+from tests._wait import wait_until
 
 
 _TEST_SIGNING_SECRET = "f10-signing-secret-aaa"
@@ -276,11 +277,7 @@ def test_f10_slack_dm_verification_bind_then_bound_reply(slack_app):
     r = client.post("/api/slack/events", data=body, headers=headers)
     assert r.status_code == 200, r.text
 
-    # Ack-then-async: dispatch runs as a background task; poll briefly.
-    for _ in range(20):
-        if captured:
-            break
-        time.sleep(0.05)
+    wait_until(lambda: captured)
 
     # Should have captured exactly one outbound reply with a one-click
     # /slack/bind?code=NNNNNN magic-link (replaces the old "*NNNNNN*" paste flow).
@@ -322,15 +319,7 @@ def test_f10_slack_dm_verification_bind_then_bound_reply(slack_app):
     r = client.post("/api/slack/events", data=body, headers=headers)
     assert r.status_code == 200, r.text
 
-    # Ack-then-async: the endpoint returns 200 immediately; the dispatch
-    # (dispatch_event → _handle_dm) runs as a background asyncio task in
-    # the TestClient's live event-loop thread. _handle_dm contains an
-    # asyncio.sleep(0.1) so the task isn't done the instant we resume here.
-    # Poll briefly to let the background loop drain before asserting.
-    for _ in range(40):
-        if state.sent:
-            break
-        time.sleep(0.05)
+    wait_until(lambda: state.sent)
 
     assert len(state.created) == 1
     assert state.created[0].user_email == _TEST_USER_EMAIL
@@ -343,15 +332,7 @@ def test_f10_slack_dm_verification_bind_then_bound_reply(slack_app):
     # send_thread_reply with the echoed text. The bridge is
     # asynchronous (it pumps via an asyncio.Queue) so the post-handler
     # state may not include the reply yet — drive the loop briefly.
-    for _ in range(20):
-        if any(text == "echo: hello agnes" for _ch, _ts, text in captured):
-            break
-        # Yield to any background tasks scheduled by attach().
-        # We cannot run a fresh event loop here because dispatch_event
-        # already returned, but the bridge's asyncio.Queue lives in
-        # the same loop the TestClient was using. A tiny sleep on the
-        # current thread lets pytest's loop drain.
-        time.sleep(0.05)
+    wait_until(lambda: any(text == "echo: hello agnes" for _ch, _ts, text in captured))
 
     # We're being lenient here — if the bridge hasn't drained yet,
     # accept either the assistant echo or at least the captured-list
