@@ -1540,3 +1540,17 @@ def test_run_against_an_edited_questions_file_exits_2_and_writes_nothing(tmp_pat
     assert rc == 2
     assert "questions" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()
+
+
+def test_run_stops_before_a_call_that_would_pass_max_usd(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    calls = _patch_anthropic(monkeypatch, usage=_usage())
+    lock = _protocol(tmp_path)
+    lock = write_lock(dict(lock.raw) | {"arms": ["A0"]}, lock.path)
+    config = tmp_path / "run.yaml"
+    config.write_text(f"round: R1\narms: [A0]\noutput_dir: {tmp_path / 'runs'}\n")
+    rc = run_eval.main(["run", "--config", str(config), "--lock", str(lock.path), "--max-usd", "0.01"])
+    assert rc == run_eval.EXIT_BUDGET
+    assert calls == []
+    assert "--max-usd 0.01 --resume" in capsys.readouterr().err
+    assert not list((tmp_path / "runs").rglob("*.json"))
