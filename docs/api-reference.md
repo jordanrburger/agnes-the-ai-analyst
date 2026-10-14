@@ -1704,7 +1704,9 @@ missing, or a DuckDB app-state backend). `GET topics/{topic_id}` lists one
 topic's member conversations, nearest-centroid first. `POST topics/refit`
 enqueues a whole-corpus refit under the same idempotency key the automatic
 assign job uses, so clicking it during an in-flight fit joins that run
-rather than racing a second one.
+rather than racing a second one. `GET status` carries the same read-side
+answer as `clustering: {available, reason}`, so a switched-on instance with
+no topics says why.
 
 - /api/admin/session-analysis/summary
 - /api/admin/session-analysis/facets
@@ -2029,6 +2031,7 @@ whole map, so mapping a second site group never clobbers the first).
 - /api/admin/sharepoint/connections/{connection_id}/extract
 - /api/admin/sharepoint/extraction/run-due
 - /api/admin/sharepoint/connections/{connection_id}/webhook
+- /api/admin/sharepoint/connections/{connection_id}/webhook/secret
 - /api/admin/sharepoint/connections/{connection_id}/subscriptions/ensure
 - /api/admin/sharepoint/connections/{connection_id}/subscriptions
 - /api/admin/sharepoint/subscriptions/run-due
@@ -2039,6 +2042,7 @@ whole map, so mapping a second site group never clobbers the first).
 - /api/admin/sharepoint/connections/{connection_id}/access
 - /api/admin/sharepoint/connections/{connection_id}/access/walk
 - /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh
+- /api/admin/sharepoint/connections/{connection_id}/access/acl-refresh
 - /api/admin/sharepoint/connections/{connection_id}/access/consent-check
 - /api/admin/sharepoint/connections/{connection_id}/subtree-sweep
 - /api/admin/sharepoint/connections/{connection_id}/facts-extract
@@ -2439,7 +2443,8 @@ last permission walk (`delta_status`, `delta_synced_at`, `walk_stats`,
 `sharepoint.access.max_age_hours`, which is what makes the drive ready), ACL Sets by
 status, file bindings `verified`/`unverified`; `entries` (ignored permission
 entries by reason and kind, hidden-membership site groups, files with redeemed
-organization links and their distinct redeemers); site-group snapshot statuses;
+organization links and their distinct redeemers); site-group snapshot statuses
+and how many site groups had their last refresh fail (`last_attempt_failed`);
 per-site role-definition flags; membership snapshot counts; `not_walked_scopes`
 (scope drives and sites with no walk yet); and `readiness` (origin
 classification pending, every drive walked and fresh, SharePoint files with no
@@ -2448,13 +2453,25 @@ model because no fresh, verified binding covers them, which includes the files o
 site library that has no drive row yet because it was never walked). `POST …/access/walk` enqueues one `sp-acl-walk` job per drive
 the scopes cover (walks run one at a time) and names sites whose drives the app
 cannot see. `POST …/access/membership-refresh` runs one refresh of the site-group
-and user membership snapshots now. `POST …/access/consent-check` runs live,
+and user membership snapshots now. `POST …/access/acl-refresh` re-reads the
+permissions of every ACL Set of every managed drive now (one `sp-acl-refresh`
+job per drive). `POST …/access/consent-check` runs live,
 read-only probes (Graph content read, Graph `/permissions`, Graph directory read
 of one linked user, SharePoint REST site groups) and stores nothing. CLI: `agnes
-admin sharepoint access status|walk|membership-refresh|consent-check`. PG-only —
+admin sharepoint access status|walk|membership-refresh|acl-refresh|consent-check`. PG-only —
 `501 requires_postgres_backend` on a DuckDB-backed instance. In the `document`
 read model, search and collection reads use this data; `collection` mode does
 not.
+
+`POST …/connections/{id}/webhook` rotates the Graph change-notification secret.
+For a connection with no walked drive it is stored in the connection config and
+returned; for a walked connection it is written to the vault row
+`sharepoint/<connection_id>/webhook_secret` and the answer is `{webhook_url,
+has_secret: true}` without the secret. `GET …/webhook/secret` answers
+`{has_secret, in_vault}` and `DELETE …/webhook/secret` removes the vault row
+and any legacy config copy (`204`); neither returns the value. CLI: `agnes
+admin sharepoint webhook-secret status|rotate|delete`. `GET …/access` lists the
+drive's `subscriptions` with their `security` flag.
 
 `POST …/acl-sync` is the admin "sync now" trigger for the
 `sharepoint-acl-sync` job (spec §5.1) — enqueues
@@ -4460,7 +4477,7 @@ attaches one PNG (magic-byte checked, 3 MiB cap) under
 `GET /api/issues/{issue_id}/attachments/{attachment_id}` (reporter or admin)
 streams a file that came with a comment synced from the external support
 tracker. The push names each file as a ref and this instance fetches the
-bytes once, storing them under
+bytes once, in pieces, for a file of up to 50,000,000 bytes, storing them under
 `{DATA_DIR}/issues/{id}/attachments/{attachment_id}`; the route answers `404`
 for a file that does not exist, one whose bytes have not been fetched yet and
 one that could not be fetched at all, because they are one answer to a reader
@@ -6941,9 +6958,12 @@ on this instance is neither listed nor served (404). Any authenticated user.
   `score` + `snippet`; `?limit=` (1–100, default 50).
 - /api/documentation/{slug} — one page: `markdown`, `headings`, `url`, plus
   the list fields.
+- /api/documentation/api-reference — this API reference itself as one
+  Markdown page (`markdown`, `headings`, `url`); unlisted, not in the list
+  or the search. 404 when the file is missing from the deployment.
 
 CLI: `agnes docs list [TERM…] [--limit N] [--json]` and `agnes docs show
-<slug> [--raw] [--json]`. MCP: `documentation_search` and `documentation_get`.
+<slug> [--raw] [--json]`; `agnes docs api [--scope auto|local|server]` prints the API reference — the server's copy, or the one bundled with the CLI when the server is unreachable or older (`--scope local` forces it). MCP: `documentation_search`, `documentation_get` and `documentation_api`.
 
 ### `/api/glossary` — Keboola-imported business-term glossary (user-facing)
 

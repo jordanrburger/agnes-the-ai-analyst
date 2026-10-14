@@ -23,7 +23,10 @@ import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from src.repositories import (
@@ -76,7 +79,36 @@ def _audit_read(user: dict, endpoint: str, filter_payload: dict) -> None:
     )
 
 
-@router.get("")
+class ActivityNextCursor(BaseModel):
+    ts: str
+    id: str
+    since_ts: str
+
+
+class ActivityTimelineResponse(BaseModel):
+    rows: list[dict[str, Any]]
+    next_cursor: ActivityNextCursor | None = None
+    filter: dict[str, Any]
+
+
+class ActivityHealthField(BaseModel):
+    key: str
+    value: str
+    raw: Any = None
+    color: str
+
+
+class ActivityHealthResponse(BaseModel):
+    status: str
+    fields: list[ActivityHealthField]
+    sentence: str
+
+
+class ActivitySyncResponse(BaseModel):
+    rows: list[dict[str, Any]]
+
+
+@router.get("", response_model=ActivityTimelineResponse)
 def activity_timeline(
     since_minutes: int = Query(default=1440, ge=1, le=43200),
     user_id: str | None = None,
@@ -233,7 +265,7 @@ def activity_timeline(
     }
 
 
-@router.get("/health")
+@router.get("/health", response_model=ActivityHealthResponse)
 def activity_health(
     user: dict = Depends(require_admin),
 ):
@@ -247,7 +279,7 @@ def activity_health(
     return data
 
 
-@router.get("/sync")
+@router.get("/sync", response_model=ActivitySyncResponse)
 def activity_sync(
     since_minutes: int = Query(default=1440, ge=1, le=43200),
     limit: int = Query(default=100, ge=1, le=500),

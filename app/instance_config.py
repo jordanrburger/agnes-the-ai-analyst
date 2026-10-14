@@ -3994,7 +3994,7 @@ def get_memory_config() -> dict | None:
 #: above; the commented block in config/instance.yaml.example documents the
 #: same numbers.
 SESSION_ANALYSIS_CLUSTERING_BOUNDS: dict[str, tuple[int, int, int]] = {
-    "target_topic_size": (200, 20, 5000),
+    "target_topic_size": (20, 20, 5000),
     "min_topic_size": (5, 2, 100),
     "min_conversations": (100, 10, 100_000),
     "max_topics": (500, 2, 2000),
@@ -4033,7 +4033,7 @@ def get_session_analysis_clustering_config() -> dict | None:
         "clustering",
         "enabled",
         env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
-        default=False,
+        default=True,
     ):
         return None
 

@@ -3741,8 +3741,9 @@ async def semantic_layer_list(
 #: is not swallowed by the model-detail route — the same ordering
 #: ``/admin/studio/suggestions`` needs above, and
 #: ``tests/test_web_semantic_model_builder.py`` is what notices a reorder.
+@router.get(f"{LEGACY_MIRROR_PREFIX}/semantic-layer/new", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/semantic-layer/new", response_class=HTMLResponse)
-async def semantic_model_builder_page(
+def semantic_model_builder_page(
     request: Request,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -6407,6 +6408,7 @@ async def documentation_api(
     )
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin", response_class=HTMLResponse)
 async def admin_hub(
     request: Request,

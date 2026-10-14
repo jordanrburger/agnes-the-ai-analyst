@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 #: ``SessionTopicsPgRepository.complete_run`` running at SERIALIZABLE
 #: isolation with a retry, not this key.
 FIT_IDEMPOTENCY_KEY = "session-topics-fit"
+FIT_N_INIT = 10
 
 
 class EmbedderDegraded(RuntimeError):
@@ -476,7 +477,7 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
         run_id,
         created_at=now,
         random_seed=cfg["random_seed"],
-        n_init=3,
+        n_init=FIT_N_INIT,
         embedding_model=embedding_model_name(),
         embedding_version=EMBEDDING_VERSION,
     )
@@ -489,7 +490,7 @@ def run_fit(payload: dict[str, Any]) -> dict[str, Any]:
             target_topic_size=cfg["target_topic_size"],
             max_topics=cfg["max_topics"],
         )
-        result = kmeans_fit(vectors, k, seed=cfg["random_seed"], n_init=3)
+        result = kmeans_fit(vectors, k, seed=cfg["random_seed"], n_init=FIT_N_INIT)
         topic_ids = collapse_small_topics(result.labels, min_topic_size=cfg["min_topic_size"])
         summaries = summarize_topics(topic_ids, result.distances, keys)
 
@@ -567,17 +568,6 @@ def _centroids_for(
     kmeans_centroids: list[list[float]],
 ) -> dict[int, list[float]]:
     """Centroid per POST-COLLAPSE topic id.
-
-    A survivor topic keeps its OWN KMeans centroid (``kmeans_centroids``,
-    indexed by the pre-collapse label every one of its members shares —
-    ``collapse_small_topics`` maps each original label to exactly one new
-    topic id, so any member's original label recovers it). This matters
-    beyond cosmetics: MiniBatchKMeans's cluster centers are NOT simply the
-    member mean, so using the mean here instead would make per-assignment
-    distances (computed in ``fit.py`` against these same model centers) and
-    later incremental distances (``nearest_centroid`` measured against
-    whatever is stored here) incommensurable — and the admin page's drift
-    ratio compares exactly those two populations.
 
     The miscellaneous bucket has no KMeans centroid of its own — it is the
     union of several slivers that started under DIFFERENT original labels —

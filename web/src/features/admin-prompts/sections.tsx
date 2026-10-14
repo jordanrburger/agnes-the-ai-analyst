@@ -316,6 +316,7 @@ export function promptSection(
       git_path: initialPath(kind, prompt, data),
       git_path_manual: '',
     },
+    revision: prompt.source_mode === 'git' ? 'git' : 'editor',
     submitConfirm: (values) => {
       if (modeOf(values) === 'git') return bindConfirm(chosenPath(values))
       return prompt.source_mode === 'git' ? UNBIND_CONFIRM : SAVE_CONFIRM
