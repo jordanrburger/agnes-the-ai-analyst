@@ -10,11 +10,12 @@ import {
   Note,
   SidePanel,
   StateView,
+  formatTimestamp,
   type Fact,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { FacetRow, SessionAnalysisApi } from './api'
-import { fmtWhen, humanize } from './format'
+import { humanize } from './format'
 
 type Value = string | number | boolean | null | undefined | string[] | Record<string, number>
 
@@ -210,9 +211,9 @@ export function ConversationPanel({
           <FactSection
             title="Timing"
             pairs={[
-              ['Started', fmtWhen(row.conversation_start)],
-              ['Ended', fmtWhen(row.conversation_end)],
-              ['Extracted', fmtWhen(row.extracted_at)],
+              ['Started', formatTimestamp(row.conversation_start)],
+              ['Ended', formatTimestamp(row.conversation_end)],
+              ['Extracted', formatTimestamp(row.extracted_at)],
             ]}
           />
           <Section title="Identity">

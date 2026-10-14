@@ -9,6 +9,7 @@ import {
   type DetailHeader,
   type DetailSection,
   type TimeRangeOption,
+  formatTimestamp,
 } from '../../patterns'
 import {
   CORPORA,
@@ -30,7 +31,7 @@ import {
   type ConversationFilters,
   type useConversations,
 } from './conversations'
-import { fmtAgo, fmtN, plural } from './format'
+import { fmtN, plural } from './format'
 import {
   CategoriesTable,
   categoryActions,
@@ -127,7 +128,10 @@ export function sessionAnalysisHeader(ctx: PageContext): DetailHeader {
               ? `${status.max_conversations_per_run} max`
               : '—',
           },
-          { label: 'Last analyst run', value: fmtAgo(status.last_analyst_run) },
+          {
+            label: 'Last analyst run',
+            value: status.last_analyst_run ? formatTimestamp(status.last_analyst_run) : 'never',
+          },
         ]
       : undefined,
     secondaryAction: (

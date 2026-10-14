@@ -30,7 +30,7 @@ export const CONVERSATION_GAP_COLUMNS: Column<ProposalSummary>[] = [
   },
   { id: 'statement', header: 'Rule it implies', cell: (row) => row.statement || '–' },
   { id: 'support', header: 'People', cell: (row) => row.support_distinct_users },
-  { id: 'created', header: 'Found', cell: (row) => formatDay(row.created_at) },
+  { id: 'created', header: 'Found', cell: (row) => <Timestamp value={row.created_at} /> },
 ]
 
 export const ANNOTATION_COLUMNS: Column<Annotation>[] = [
