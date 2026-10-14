@@ -155,7 +155,7 @@ function SemanticModelBuilderRoute() {
       )}
       {isAdmin && publishedSlug && (
         <BuilderLink
-          key={publishedSlug}
+          subject={publishedSlug}
           label="Link to a Data Package"
           choiceLabel="Data Package"
           empty="No Data Packages exist yet."
