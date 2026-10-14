@@ -2029,6 +2029,7 @@ whole map, so mapping a second site group never clobbers the first).
 - /api/admin/sharepoint/connections/{connection_id}/extract
 - /api/admin/sharepoint/extraction/run-due
 - /api/admin/sharepoint/connections/{connection_id}/webhook
+- /api/admin/sharepoint/connections/{connection_id}/webhook/secret
 - /api/admin/sharepoint/connections/{connection_id}/subscriptions/ensure
 - /api/admin/sharepoint/connections/{connection_id}/subscriptions
 - /api/admin/sharepoint/subscriptions/run-due
@@ -2039,6 +2040,7 @@ whole map, so mapping a second site group never clobbers the first).
 - /api/admin/sharepoint/connections/{connection_id}/access
 - /api/admin/sharepoint/connections/{connection_id}/access/walk
 - /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh
+- /api/admin/sharepoint/connections/{connection_id}/access/acl-refresh
 - /api/admin/sharepoint/connections/{connection_id}/access/consent-check
 - /api/admin/sharepoint/connections/{connection_id}/subtree-sweep
 - /api/admin/sharepoint/connections/{connection_id}/facts-extract
@@ -2439,7 +2441,8 @@ last permission walk (`delta_status`, `delta_synced_at`, `walk_stats`,
 `sharepoint.access.max_age_hours`, which is what makes the drive ready), ACL Sets by
 status, file bindings `verified`/`unverified`; `entries` (ignored permission
 entries by reason and kind, hidden-membership site groups, files with redeemed
-organization links and their distinct redeemers); site-group snapshot statuses;
+organization links and their distinct redeemers); site-group snapshot statuses
+and how many site groups had their last refresh fail (`last_attempt_failed`);
 per-site role-definition flags; membership snapshot counts; `not_walked_scopes`
 (scope drives and sites with no walk yet); and `readiness` (origin
 classification pending, every drive walked and fresh, SharePoint files with no
@@ -2448,13 +2451,25 @@ model because no fresh, verified binding covers them, which includes the files o
 site library that has no drive row yet because it was never walked). `POST …/access/walk` enqueues one `sp-acl-walk` job per drive
 the scopes cover (walks run one at a time) and names sites whose drives the app
 cannot see. `POST …/access/membership-refresh` runs one refresh of the site-group
-and user membership snapshots now. `POST …/access/consent-check` runs live,
+and user membership snapshots now. `POST …/access/acl-refresh` re-reads the
+permissions of every ACL Set of every managed drive now (one `sp-acl-refresh`
+job per drive). `POST …/access/consent-check` runs live,
 read-only probes (Graph content read, Graph `/permissions`, Graph directory read
 of one linked user, SharePoint REST site groups) and stores nothing. CLI: `agnes
-admin sharepoint access status|walk|membership-refresh|consent-check`. PG-only —
+admin sharepoint access status|walk|membership-refresh|acl-refresh|consent-check`. PG-only —
 `501 requires_postgres_backend` on a DuckDB-backed instance. In the `document`
 read model, search and collection reads use this data; `collection` mode does
 not.
+
+`POST …/connections/{id}/webhook` rotates the Graph change-notification secret.
+For a connection with no walked drive it is stored in the connection config and
+returned; for a walked connection it is written to the vault row
+`sharepoint/<connection_id>/webhook_secret` and the answer is `{webhook_url,
+has_secret: true}` without the secret. `GET …/webhook/secret` answers
+`{has_secret, in_vault}` and `DELETE …/webhook/secret` removes the vault row
+and any legacy config copy (`204`); neither returns the value. CLI: `agnes
+admin sharepoint webhook-secret status|rotate|delete`. `GET …/access` lists the
+drive's `subscriptions` with their `security` flag.
 
 `POST …/acl-sync` is the admin "sync now" trigger for the
 `sharepoint-acl-sync` job (spec §5.1) — enqueues
