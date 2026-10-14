@@ -30,6 +30,13 @@ export interface SectionDeps {
   imported: (report: string) => Promise<void>
   edited: () => Promise<void>
   ranDryRun: (result: DryRun) => void
+  rows: SectionRows
+}
+
+export interface SectionRows {
+  entities: TypeRow[]
+  relationships: TypeRow[]
+  sample: SampleRow[]
 }
 
 const COST_PER_DOCUMENT = 0.05
@@ -39,12 +46,12 @@ export const YAML_FILE_ACCEPT = {
   'text/yaml': ['.yaml', '.yml'],
 }
 
-interface TypeRow {
+export interface TypeRow {
   key: string
   def: Record<string, unknown>
 }
 
-interface SampleRow extends SampleEntry {
+export interface SampleRow extends SampleEntry {
   key: string
 }
 
@@ -87,8 +94,12 @@ function uniqueKey(prefix: string, taken: Set<string>): string {
   return `${prefix}_${index}`
 }
 
-function typeRows(defs: TypeDefs): TypeRow[] {
+export function typeRows(defs: TypeDefs): TypeRow[] {
   return Object.entries(defs).map(([key, def]) => ({ key, def: def ?? {} }))
+}
+
+export function sampleRows(sample: readonly SampleEntry[]): SampleRow[] {
+  return sample.map((entry) => ({ ...entry, key: `${entry.collection_id}/${entry.file_id}` }))
 }
 
 function requiredUniqueName(value: string, _values: RowValues, all: readonly RowValues[]) {
@@ -170,7 +181,7 @@ function sourceSection(deps: SectionDeps): FormPageSection {
 
 function entitySection(deps: SectionDeps): FormPageSection {
   const { client, draft } = deps
-  const rows = typeRows(nodeTypes(draft))
+  const rows = deps.rows.entities
   return {
     id: 'entity-types',
     title: 'Entity types',
@@ -182,7 +193,6 @@ function entitySection(deps: SectionDeps): FormPageSection {
     ),
     body: (onDirtyChange) => (
       <EditableRows<TypeRow>
-        key={draft.updated_at ?? draft.id}
         label="Entity types"
         rows={rows}
         rowKey={(row) => row.key}
@@ -234,7 +244,7 @@ function entitySection(deps: SectionDeps): FormPageSection {
 
 function relationshipSection(deps: SectionDeps): FormPageSection {
   const { client, draft } = deps
-  const rows = typeRows(edgeTypes(draft))
+  const rows = deps.rows.relationships
   return {
     id: 'relationship-types',
     title: 'Relationship types',
@@ -248,7 +258,6 @@ function relationshipSection(deps: SectionDeps): FormPageSection {
     ),
     body: (onDirtyChange) => (
       <EditableRows<TypeRow>
-        key={draft.updated_at ?? draft.id}
         label="Relationship types"
         rows={rows}
         rowKey={(row) => row.key}
@@ -339,10 +348,7 @@ function filePlaceholder(deps: SectionDeps, collectionId: string): string {
 function sampleSection(deps: SectionDeps): FormPageSection {
   const { client, draft, collections } = deps
   const sample = documentSample(draft)
-  const rows: SampleRow[] = sample.map((entry) => ({
-    ...entry,
-    key: `${entry.collection_id}/${entry.file_id}`,
-  }))
+  const rows = deps.rows.sample
   const collectionName = (id: string) =>
     collections?.find((collection) => collection.id === id)?.name ?? id
   const fileName = (collectionId: string, fileId: string) =>
@@ -356,7 +362,6 @@ function sampleSection(deps: SectionDeps): FormPageSection {
     intro: collections === null ? <Note tone="warn">Could not load collections</Note> : undefined,
     body: (onDirtyChange) => (
       <EditableRows<SampleRow>
-        key={draft.updated_at ?? draft.id}
         label="Document sample"
         rows={rows}
         rowKey={(row) => row.key}

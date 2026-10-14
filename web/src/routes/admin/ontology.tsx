@@ -3,6 +3,8 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import {
   documentSample,
+  edgeTypes,
+  nodeTypes,
   ontologyApi,
   type CollectionFiles,
   type DryRun,
@@ -13,9 +15,12 @@ import {
   errorDetail,
   failureMessage,
   ontologySections,
+  sampleRows,
   SaveToSemanticLayerButton,
+  typeRows,
   type PendingState,
   type SectionDeps,
+  type SectionRows,
 } from '../../features/admin-ontology/sections'
 import { CodeBlock, FactStrip, Note, StateView } from '../../patterns'
 import { FormPage } from '../../patterns/FormPage'
@@ -43,6 +48,27 @@ function AdminOntologyRoute() {
   const [report, setReport] = useState<string | null>(null)
   const [dryRun, setDryRun] = useState<DryRun | null>(null)
   const [pending, setPending] = useState<PendingState>(null)
+
+  const draft = ontology.data?.draft
+  const entitySignature = JSON.stringify(draft ? nodeTypes(draft) : {})
+  const relationshipSignature = JSON.stringify(draft ? edgeTypes(draft) : {})
+  const sampleSignature = JSON.stringify(draft ? documentSample(draft) : [])
+  const entities = useMemo(
+    () => typeRows(JSON.parse(entitySignature) as ReturnType<typeof nodeTypes>),
+    [entitySignature],
+  )
+  const relationships = useMemo(
+    () => typeRows(JSON.parse(relationshipSignature) as ReturnType<typeof edgeTypes>),
+    [relationshipSignature],
+  )
+  const sample = useMemo(
+    () => sampleRows(JSON.parse(sampleSignature) as ReturnType<typeof documentSample>),
+    [sampleSignature],
+  )
+  const rows: SectionRows = useMemo(
+    () => ({ entities, relationships, sample }),
+    [entities, relationships, sample],
+  )
 
   const sampleCollections = useMemo(() => {
     const ids = new Set<string>()
@@ -113,7 +139,8 @@ function AdminOntologyRoute() {
             content: (
               <>
                 <Note tone="neutral">
-                  What Save will translate, validate, and create — not yet applied.
+                  The draft Save will translate, validate, and create — not yet applied. Save folds
+                  each relationship's evidence rule into its description.
                 </Note>
                 <CodeBlock code={preview(data)} label="Ontology preview" />
               </>
@@ -131,16 +158,19 @@ function AdminOntologyRoute() {
           dryRun,
           imported: async (next) => {
             setReport(next)
+            setDryRun(null)
             setPending('imported')
             await refresh()
             toast('Imported into the draft — press Save to publish', 'success')
           },
           edited: async () => {
+            setDryRun(null)
             setPending('edited')
             await refresh()
             toast('Draft saved', 'success')
           },
           ranDryRun: setDryRun,
+          rows,
         }
         return ontologySections(deps)
       }}
