@@ -33,6 +33,7 @@ from app.chat import (
     inbound,
     routing,
     runner,
+    turn_record,
 )
 from app.chat.action_mode import (
     ACTION_MODE_CLAUDE_MD,
@@ -113,6 +114,7 @@ from src.repositories import (
 from src.repositories.agent_job_protocol_pg import TURN_ERROR, TURN_FINAL, TURN_INTERRUPTED
 from src.repositories.agent_runs_pg import BIND_CANCELLED, RunDispatchRefused
 from src.repositories.chat_turns_pg import FINALIZE_ALREADY, FINALIZE_APPLIED, FINALIZE_FAILED, FINALIZE_FENCED
+from src.sharepoint_access.turn_marks import TurnMarksUnavailable
 from src.source_access import session_audience
 from src.source_access.refusals import SourceAccessRefusal
 from src.source_access.session_origin import inherited_origin
@@ -1166,6 +1168,7 @@ class LiveSession:
     turn_is_first: bool = False
     turn_first_token_observed: bool = False
     turn_model_start_seconds: float | None = None
+    sp_links_user: bool = True
 
     def __post_init__(self) -> None:
         if self.profile == ARTIFACT_COMPANION_SLUG:
@@ -1931,6 +1934,7 @@ class ChatManager:
             )
         except Exception:
             logger.debug("turn open failed for %s (non-fatal)", live.chat_id, exc_info=True)
+        turn_record.on_open(live)
         # Who the RUN is attributed to is a different question from the one
         # the span answers. The span and ``usage_turns`` attribute a turn's
         # COST to the session owner (who pays for it, and an assistant
@@ -4254,6 +4258,7 @@ class ChatManager:
             # conversation isn't misread by session_counts_toward_cap as
             # "never turned" — see _last_turn_marker's docstring.
             live.turn_id = self._last_turn_marker(chat_id)
+            await turn_record.on_spawn(live, session, materialized=True)
             await self._durable.adopt(live)
             self._live[chat_id] = live
             await self._claim_routing_lease(chat_id)
@@ -4988,6 +4993,7 @@ class ChatManager:
         )
         # TEAG-214 Devin finding: see _spawn_live's identical line.
         live.turn_id = self._last_turn_marker(session.id)
+        await turn_record.on_spawn(live, session, materialized=False)
         await self._durable.adopt(live)
         self._live[session.id] = live
         await self._claim_routing_lease(session.id)
@@ -5226,6 +5232,7 @@ class ChatManager:
         # takeover is by construction a session another gateway already had
         # live, so it is never genuinely "never turned".
         live.turn_id = self._last_turn_marker(chat_id)
+        await turn_record.on_spawn(live, session, materialized=False)
         await self._durable.adopt(live)
         self._live[chat_id] = live
         await self._claim_routing_lease(chat_id)
@@ -8536,6 +8543,17 @@ class ChatManager:
             owner_user_id=caller_user_id,
         )
 
+        try:
+            await turn_record.fold_child(_executing_turn_id(live), child.id)
+        except TurnMarksUnavailable:
+            return {
+                "status": "degraded",
+                "reason": "sp_marks_unavailable",
+                "agent_slug": target_slug,
+                "answer": None,
+                "child_session_id": child.id,
+                "message": f"Agent '{target_slug}' answered, but its sources could not be recorded; continuing without it.",
+            }
         answer = sink.answer
         if answer and not await asyncio.to_thread(session_audience.delegated_answer_may_return, chat_id, child.id):
             write_audit(

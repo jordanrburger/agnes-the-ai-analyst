@@ -562,6 +562,18 @@ class ReadScope:
             return conn.execute(query, params).first() is not None
         return bool(self._execute(query, params))
 
+    def sharepoint_claim_files(self, node_ids: list[str], edge_ids: list[str]) -> list[tuple[str, str]]:
+        if not node_ids and not edge_ids:
+            return []
+        claims = self.readable_claims("c")
+        query = sa.text(
+            f"SELECT DISTINCT f.id, f.sha256 FROM {claims.text} JOIN corpus_files f ON f.id = c.corpus_file_id "
+            "WHERE f.sp_origin = 'sharepoint' AND f.sha256 IS NOT NULL "
+            "AND (c.fact_id = ANY(:rs_node_ids) OR c.edge_id = ANY(:rs_edge_ids))"
+        )
+        params = {**claims.params, "rs_node_ids": sorted(set(node_ids)), "rs_edge_ids": sorted(set(edge_ids))}
+        return [(row[0], row[1]) for row in self._execute(query, params)]
+
 
 def sp_enforced_now() -> bool:
     from src.repositories import use_pg

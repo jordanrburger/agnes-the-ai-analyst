@@ -1,7 +1,7 @@
 """node acl membership: fact counts per collection and SharePoint ACL set
 
-Revision ID: 0315_node_acl_membership
-Revises: 0314_company_decisions
+Revision ID: 0317_node_acl_membership
+Revises: 0311_sharepoint_chat_marks
 Create Date: 2026-10-14
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0315_node_acl_membership"
-down_revision: str | Sequence[str] | None = "0314_company_decisions"
+revision: str = "0317_node_acl_membership"
+down_revision: str | Sequence[str] | None = "0311_sharepoint_chat_marks"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
