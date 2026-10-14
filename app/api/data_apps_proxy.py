@@ -679,7 +679,24 @@ def _error_response(row: dict) -> Response:
     )
 
 
-async def _proxy(request: Request, slug: str, path: str, viewer_headers: Optional[dict[str, str]] = None) -> Response:
+_NOT_LISTENING_DETAIL = "container not listening"
+
+
+async def _serve_if_listening_again(
+    request: Request, slug: str, path: str, row: dict, user: dict, via_preview: bool
+) -> Response | None:
+    viewer_headers = await run_in_threadpool(
+        build_viewer_headers, row, user, viewer_via(user, via_preview), request_chat_session_id(request, user)
+    )
+    try:
+        response = await _proxy(request, slug, path, viewer_headers)
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        return None
+    await run_in_threadpool(data_apps_repo().set_state, row["id"], "running")
+    return response
+
+
+async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[str, str] | None = None) -> Response:
     """Stream-proxy one request to ``agnes-dataapp-<slug>``'s runtime
     container. ``viewer_headers`` (``build_viewer_headers``) are added after
     the caller's own `x-agnes-viewer*` headers have been stripped.
@@ -895,7 +912,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
                 # Already booting when we got here — only the remainder is left.
                 return _waking_response(request, slug, accepts_json, grace_seconds=_remaining_start_grace(row))
             if container is not None:
-                detail = "container not listening" if container == "running" else f"container {container}"
+                detail = _NOT_LISTENING_DETAIL if container == "running" else f"container {container}"
                 data_apps_repo().set_state(row["id"], "error", detail)
             raise HTTPException(status_code=502, detail="container_unreachable")
 
@@ -913,6 +930,10 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
         return _not_running_response(slug, state, accepts_json)
 
     if state == "error":
+        if row.get("state_detail") == _NOT_LISTENING_DETAIL:
+            recovered = await _serve_if_listening_again(request, slug, path, row, user, via_preview)
+            if recovered is not None:
+                return recovered
         return _error_response(row)
 
     # Defensive fallback for any future/unknown state value — fail closed

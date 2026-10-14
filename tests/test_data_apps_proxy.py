@@ -1209,6 +1209,45 @@ def test_a_live_but_silent_container_latches_once_the_grace_window_passes(
     _ = (datetime, timedelta, timezone)
 
 
+def test_a_not_listening_latch_clears_once_the_container_answers_again(client_granted, fake_runner, monkeypatch):
+    import app.api.data_apps_proxy as proxy_api
+    from src.repositories import data_apps_repo
+
+    app_id = _create_app_row(slug="latched", state="running")
+    data_apps_repo().set_state(app_id, "error", "container not listening")
+
+    _refuse_connections(monkeypatch)
+    r = client_granted.get("/apps/latched/hello")
+    assert r.status_code == 409
+    assert data_apps_repo().get_by_slug("latched")["state"] == "error"
+
+    def _listening_client():
+        def handler(request):
+            return httpx.Response(200, headers={"content-type": "text/plain"}, stream=_AsyncByteStream([b"back"]))
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(proxy_api, "_upstream_client", _listening_client)
+    r = client_granted.get("/apps/latched/hello")
+    assert r.status_code == 200
+    assert r.text == "back"
+    row = data_apps_repo().get_by_slug("latched")
+    assert row["state"] == "running"
+    assert not row["state_detail"]
+
+
+def test_a_failed_deploy_error_is_not_retried(client_granted, fake_runner, respx_upstream):
+    from src.repositories import data_apps_repo
+
+    app_id = _create_app_row(slug="deployfail", state="running")
+    data_apps_repo().set_state(app_id, "error", "deploy failed")
+
+    r = client_granted.get("/apps/deployfail/hello")
+    assert r.status_code == 409
+    assert not respx_upstream.calls
+    assert data_apps_repo().get_by_slug("deployfail")["state"] == "error"
+
+
 def test_a_paused_container_wakes_instead_of_latching(client_granted, fake_runner, monkeypatch, running_app):
     """`paused` is the pause-mode sleep state, not a fault — recording an
     error there would make the caller redeploy to clear something that only
