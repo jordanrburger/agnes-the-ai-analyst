@@ -118,7 +118,7 @@ class TestAdminSetNameCommand:
 
 class TestAdminUserDetailPage:
     def _page(self, seeded_app, user_id: str) -> str:
-        r = seeded_app["client"].get(f"/admin/users/{user_id}", headers=_auth(seeded_app["admin_token"]))
+        r = seeded_app["client"].get(f"/_legacy/admin/users/{user_id}", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200, r.status_code
         return r.text
 

@@ -279,7 +279,7 @@ def test_how_it_works_contents_bar_is_one_row_on_a_phone(open_page, seeded_app):
 
 
 def test_whats_new_long_api_paths_wrap_on_a_phone(open_page, seeded_app):
-    page = open_page("/whats-new", PHONE, seeded_app["analyst_token"])
+    page = open_page("/_legacy/whats-new", PHONE, seeded_app["analyst_token"])
     page.wait_for_selector(".wn-headline")
     page.wait_for_load_state("networkidle")
 
@@ -291,7 +291,7 @@ def test_whats_new_long_api_paths_wrap_on_a_phone(open_page, seeded_app):
 
 
 def test_legacy_header_rule_no_longer_centres_page_headers_on_a_phone(open_page, seeded_app):
-    page = open_page("/admin/users/analyst1", PHONE, seeded_app["admin_token"])
+    page = open_page("/_legacy/admin/users/analyst1", PHONE, seeded_app["admin_token"])
     page.wait_for_selector(".ud-head")
     page.wait_for_load_state("networkidle")
 

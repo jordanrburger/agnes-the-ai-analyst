@@ -8645,7 +8645,7 @@ scope and token issuance, remain interactive-session-only. CLI:
 `[--tone TEXT] [--greeting TEXT] [--status draft|ready]`
 `[--memory-write-mode off|propose|auto] [--plugins-mode all|selected]`
 `[--connections-mode all|selected] [--tables-mode all|selected]`
-`[--memory-mode all|selected] [--json]`. An empty description clears it;
+`[--memory-mode all|selected] [--graph-mode all|none] [--json]`. An empty description clears it;
 `--clear-model` restores the server default and `--clear-budget` removes the
 budget limit. A git-bound prompt edit returns `409 source_owned`.
 
@@ -8653,8 +8653,20 @@ budget limit. A git-bound prompt edit returns `409 source_owned`.
 returns `400 invalid_status`. Create (`POST /api/v1/agents`) validates the
 normalized status the same way; omitted, null or blank create status defaults
 to `ready`. `agnes agent create` supports an optional `--slug`, plus
-`--description`, `--role`, `--tone`, `--greeting`, `--status` and `--template`
-(`template_entity_id`). Create and update both read a prompt from stdin with
+`--description`, `--role`, `--tone`, `--greeting`, `--status`, `--graph-mode` and `--template`
+(`template_entity_id`).
+
+`graph_mode` (create and update, `all` or `none`, default `all`; any other
+value is `400 invalid_mode`) decides whether the agent's runs get the
+knowledge graph. With `none` they get no `graph_*` MCP tools in `tools/list`,
+no knowledge graph section in the workspace prompt (a persona's rails and the
+default template alike) and a `graph_*` tool or `/api/graph*` call made under
+the agent's credential (its live session principal, its agent PAT, or an owner
+token carrying the session's `chat_session_id`) is
+`403 {"detail": {"error": "graph_disabled_for_agent"}}`. The instance's
+`graph` switch still wins: `all` grants nothing while it is off. Every agent
+row carries `graph_mode`; on the frozen DuckDB app-state backend it reads `all`
+and setting `none` is `501 requires_postgres_backend`. Create and update both read a prompt from stdin with
 `--prompt-file -`. `agnes agent show` displays status, role, tone, greeting,
 the system prompt and any template-repo prompt binding.
 

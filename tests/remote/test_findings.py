@@ -223,13 +223,13 @@ def test_package_editor_access_summary_follows_grants(admin, seeded_tables):
 
 
 def test_whats_new_links_resolve(analyst_a):
-    response = analyst_a.get("/whats-new")
+    response = analyst_a.get("/_legacy/whats-new")
     assert response.status_code == 200, f"W2B-18 setup: /whats-new; {brief(response)}"
-    base = analyst_a.base_url + "/whats-new"
+    base = analyst_a.base_url + "/_legacy/whats-new"
     paths = set()
     for href, _ in anchors(response.text):
         target = urlsplit(urljoin(base, href))
-        if target.netloc != urlsplit(base).netloc or not target.path or target.path == "/whats-new":
+        if target.netloc != urlsplit(base).netloc or not target.path or target.path in ("/whats-new", "/_legacy/whats-new"):
             continue
         if any(marker in target.path for marker in SKIPPED_LINK_MARKERS):
             continue

@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0300_agents_graph_mode"
+  ],
+  "stamp": "0303_personal_agent_wake_starts"
+}
