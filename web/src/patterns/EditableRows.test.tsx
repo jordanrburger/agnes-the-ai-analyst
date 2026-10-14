@@ -166,7 +166,7 @@ describe('EditableRows', () => {
     ])
   })
 
-  it('keeps a typed value when two cells enable each other', async () => {
+  it('settles two cells that enable each other into one consistent state', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     render(
       <EditableRows<Proposal>
@@ -185,9 +185,39 @@ describe('EditableRows', () => {
     )
     const user = userEvent.setup()
     await user.type(screen.getByRole('textbox', { name: 'A for list_orders' }), 'a')
+    expect(screen.getByRole('textbox', { name: 'A for list_orders' })).toBeDisabled()
     expect(screen.getByRole('textbox', { name: 'B for list_orders' })).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Save' }))
-    expect(onSubmit).toHaveBeenCalledWith([expect.objectContaining({ values: { a: 'a', b: '' } })])
+    expect(onSubmit).toHaveBeenCalledWith([expect.objectContaining({ values: { a: '', b: '' } })])
+  })
+
+  it('disables an earlier cell whose later select lost its value', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    render(
+      <EditableRows<Proposal>
+        label="Targets"
+        rows={PROPOSALS.slice(0, 1)}
+        rowKey={(p) => p.name}
+        rowLabel={(p) => p.name}
+        columns={[
+          { id: 'note', header: 'Note', kind: 'text', enabledWhen: (values) => !!values.target },
+          {
+            id: 'target',
+            header: 'Target',
+            kind: 'select',
+            options: [{ value: 'new', label: 'New' }],
+          },
+        ]}
+        initial={() => ({ note: 'keep me', target: 'old' })}
+        submitLabel="Save"
+        onSubmit={onSubmit}
+      />,
+    )
+    expect(screen.getByRole('textbox', { name: 'Note for list_orders' })).toBeDisabled()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Save' }))
+    expect(onSubmit).toHaveBeenCalledWith([
+      expect.objectContaining({ values: { note: '', target: '' } }),
+    ])
   })
 
   it('submits every column and keeps values outside the columns', async () => {

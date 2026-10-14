@@ -84,17 +84,47 @@ function cellValue(column: EditableColumn, values: RowValues, typed: RowValues):
 
 interface NormalisedRow {
   values: RowValues
-  seen: Readonly<Record<string, RowValues>>
+  off: ReadonlySet<string>
+}
+
+function settled(columns: EditableColumn[], start: RowValues, typed: RowValues): RowValues {
+  let values = start
+  for (const column of columns)
+    values = { ...values, [column.id]: cellValue(column, values, typed) }
+  return values
+}
+
+function sameCells(columns: EditableColumn[], a: RowValues, b: RowValues): boolean {
+  return columns.every((column) => (a[column.id] ?? '') === (b[column.id] ?? ''))
 }
 
 function normalised(columns: EditableColumn[], typed: RowValues): NormalisedRow {
+  const visited = new Set<string>()
   let values = typed
-  const seen: Record<string, RowValues> = {}
-  for (const column of columns) {
-    seen[column.id] = values
-    values = { ...values, [column.id]: cellValue(column, values, typed) }
+  for (;;) {
+    const next = settled(columns, values, typed)
+    if (sameCells(columns, next, values)) return { values: next, off: new Set() }
+    const key = JSON.stringify(columns.map((column) => next[column.id] ?? ''))
+    values = next
+    if (visited.has(key)) break
+    visited.add(key)
   }
-  return { values, seen }
+  const off = new Set<string>()
+  for (let changed = true; changed;) {
+    changed = false
+    for (const column of columns) {
+      if (off.has(column.id) || cellValue(column, values, typed) === (values[column.id] ?? ''))
+        continue
+      values = { ...values, [column.id]: '' }
+      off.add(column.id)
+      changed = true
+    }
+  }
+  return { values, off }
+}
+
+function cellEnabled(column: EditableColumn, row: NormalisedRow): boolean {
+  return !row.off.has(column.id) && isEnabled(column, row.values)
 }
 
 function errorsOf<R>(
@@ -105,10 +135,11 @@ function errorsOf<R>(
   const rows = entries.map(({ row, values }) => ({ row, ...normalised(columns, values) }))
   const all = rows.map((entry) => entry.values)
   const errors: CellErrors = {}
-  for (const { row, values, seen } of rows) {
+  for (const entry of rows) {
+    const { row, values } = entry
     for (const column of columns) {
       if (column.kind === 'choice' || column.kind === 'toggle') continue
-      if (!column.validate || !isEnabled(column, seen[column.id] ?? values)) continue
+      if (!column.validate || !cellEnabled(column, entry)) continue
       const error = column.validate(values[column.id] ?? '', values, all)
       if (error) errors[rowKey(row)] = { ...errors[rowKey(row)], [column.id]: error }
     }
@@ -266,8 +297,7 @@ export function EditableRows<R>({
                   <Table.Row key={key}>
                     {describe && <Table.Cell>{describe.cell(row)}</Table.Cell>}
                     {columns.map((column) => {
-                      const context = cells.seen[column.id] ?? cells.values
-                      const enabled = isEnabled(column, context)
+                      const enabled = cellEnabled(column, cells)
                       const value = cells.values[column.id] ?? ''
                       const cellLabel = `${column.header} for ${name}`
                       const cellDisabled = !enabled || locked
@@ -318,7 +348,7 @@ export function EditableRows<R>({
                         </span>
                       )
                       if (column.kind === 'select') {
-                        const options = optionsOf(column, context)
+                        const options = optionsOf(column, cells.values)
                         return (
                           <Table.Cell key={column.id}>
                             <Combobox<EditableChoice>
