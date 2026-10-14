@@ -382,7 +382,7 @@ git commit -m "feat(memory): agent signals and declines in memory_signals, hidde
 
 **Files:**
 - Create: `src/corporate_memory/agent_capture.py`
-- Modify: `app/switches.py` (`agent_memory_capture`, after `personal_memory_capture`), `app/api/admin.py` (the `features` field), `docs/feature-flags.md` (one row)
+- Modify: `app/switches.py` (`agent_memory_capture`, after `personal_memory_capture`), `app/api/admin.py` (the `features` field), `app/api/server_config_layout.py` (its layout entry), `docs/feature-flags.md` (one row)
 - Modify: `app/api/agents_admin.py::_record_personal_decline` (also records an agent decline when a named agent's note is deleted)
 - Modify: `src/audit_events.py` (`memory.agent_capture`)
 - Test: `tests/db_pg/test_agent_capture_pg.py` (new; one test)
@@ -569,6 +569,19 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'src.corporate_memory.
                 "Requires corporate memory and agent profiles."
             ),
         },
+```
+
+`app/api/server_config_layout.py`, an entry after `features.personal_memory_capture` (`tests/test_server_config_layout.py` fails without it):
+
+```python
+    "features.agent_memory_capture": {
+        "label": "Keep each agent's lessons with the agent",
+        "area": "chat",
+        "group": "Chat",
+        "tier": "advanced",
+        "help": "Lessons from a named agent's conversations wait in that agent's notes for its owner instead of entering the organisation's review. Needs corporate memory and agent profiles.",
+        "control": "toggle",
+    },
 ```
 
 `docs/feature-flags.md`, a row after `personal_memory_capture`:
@@ -762,13 +775,13 @@ The broad `except` also closes another deferred M9 review finding: a decline wri
 
 - [ ] **Step 6: Run the router tests and the switch guards**
 
-Run: `.venv/bin/pytest tests/db_pg/test_agent_capture_pg.py tests/db_pg/test_personal_capture_pg.py tests/test_switches.py tests/test_feature_flags.py tests/test_admin_configure_api.py tests/test_agent_memory_admin_api.py tests/test_audit_catalog.py -q`
+Run: `.venv/bin/pytest tests/db_pg/test_agent_capture_pg.py tests/db_pg/test_personal_capture_pg.py tests/test_server_config_layout.py tests/test_switches.py tests/test_feature_flags.py tests/test_admin_configure_api.py tests/test_agent_memory_admin_api.py tests/test_audit_catalog.py -q`
 Expected: PASS.
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add src/corporate_memory/agent_capture.py app/switches.py app/api/admin.py docs/feature-flags.md app/api/agents_admin.py src/audit_events.py tests/db_pg/test_agent_capture_pg.py
+git add src/corporate_memory/agent_capture.py app/switches.py app/api/admin.py app/api/server_config_layout.py docs/feature-flags.md app/api/agents_admin.py src/audit_events.py tests/db_pg/test_agent_capture_pg.py
 git commit -m "feat(memory): route a named agent's lessons to its notebook behind agent_memory_capture"
 ```
 
