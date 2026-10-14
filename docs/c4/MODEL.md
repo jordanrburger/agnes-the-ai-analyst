@@ -270,7 +270,7 @@ create_app() and the lifespan build the one FastAPI application every role runs.
   - → `wkOrchestrator` SyncOrchestrator — Rebuilds master views before serving when AGNES_REBUILD_ON_BOOT is set and the process holds the worker role [in-process]
   - → `apiAppStateSchema` App-state schema models — Upgrades the Postgres schema to head and takes the seed lease at boot [in-process]
   - → `apiTelemetry` Metrics, logging and debug panels — Sets up JSON logging, HTTP metrics, the /metrics route and dev debug panels [in-process]
-  - → `coordination` Coordination backend — slack-socket-mode leader lease [Redis]
+  - → `coordination` Coordination backend — slack-socket-mode leader lease; restarts Socket Mode on slack-secrets-changed [Redis]
 - Used by:
   - ← `apiBroker` Secret broker — Replays agnes API and MCP calls in-process under a minted session token [ASGI]
   - ← `apiMcp` MCP server — Foundation tools call the REST API over loopback with the caller's bearer [HTTP]
@@ -1397,6 +1397,7 @@ Write-only PUT and DELETE plus presence-only GET for datasource credentials, the
 - Uses:
   - → `apiConfig` Runtime configuration, switches and secrets — Fernet-encrypted system_secrets [in-process]
   - → `appState` App state — Vault rows and audit [SQL]
+  - → `coordination` Coordination backend — Publishes slack-secrets-changed [Redis]
 - Used by:
   - ← `cliAdminData` Admin commands for data, access and the instance — Write-only secrets [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Datasource credentials [HTTPS]
@@ -2686,7 +2687,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `gateway` role: gateway — Routing leases, replay streams, notification pub/sub [Redis]
   - ← `worker` role: worker — Singleton leases for some job kinds; publishes notify:{user} [Redis]
   - ← `telegramBot` Telegram bot — telegram-poll leader lease; publishes notify:{user} [Redis]
-  - ← `apiAppFactory` App factory and process roles — slack-socket-mode leader lease [Redis]
+  - ← `apiAppFactory` App factory and process roles — slack-socket-mode leader lease; restarts Socket Mode on slack-secrets-changed [Redis]
   - ← `apiConfig` Runtime configuration, switches and secrets — Announces a rotated secret so other replicas re-read it [Redis]
   - ← `apiTelemetry` Metrics, logging and debug panels — Coordination health collector [Redis]
   - ← `apiAuthProviders` Sign-in providers — Auth rate-limit buckets [Redis]
@@ -2699,6 +2700,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `apiArtifactsLiveData` Artifacts live data — Viewer-mode per-reader cache [Redis]
   - ← `apiStore` Store guardrails — Review-in-flight marker [Redis]
   - ← `apiDataApps` Hosted data apps — Wake lease and last-request touch [Redis]
+  - ← `apiVaultSecrets` Vault secret endpoints — Publishes slack-secrets-changed [Redis]
   - ← `apiOnboarding` Onboarding and self-service API — CLI login state [Redis]
   - ← `apiUsage` Usage and sessions admin API — One-shot chat tail tickets [Redis]
   - ← `apiNotify` Notifications and operator mirrors — Publishes notify:{user} [Redis]
