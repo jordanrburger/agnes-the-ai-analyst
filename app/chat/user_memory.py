@@ -315,9 +315,9 @@ def _default_agent_of(user_id: str) -> dict[str, Any] | None:
 def _notes_a_new_conversation_would_load(agent_id: str, user_id: str) -> int:
     from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
     from src.repositories import agent_memories_repo
-    from src.sharepoint_access.manifest import readable_agent_memories
+    from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 
-    notes = readable_agent_memories([user_id], agent_memories_repo().list_active(agent_id))
+    notes = readable_agent_memories(reader_scopes([user_id]), agent_memories_repo().list_active(agent_id))
     in_budget, _shadowed = select_in_budget(notes, _MEMORY_BUDGET_CHARS)
     return len(in_budget)
 

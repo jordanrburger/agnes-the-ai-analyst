@@ -508,7 +508,7 @@ async def download_knowledge_artifact(
     collection grants or ownership via ``require_collection_access``. ETag mirrors
     ``/api/data/{table_id}/download``.
     """
-    from src.knowledge_packaging import artifacts_dir
+    from src.knowledge_packaging import artifact_path, load_state, servable, sharepoint_excluded_now
     from src.repositories import file_corpora_repo
 
     # Grants are not revoked when a collection is soft-deleted (a Library
@@ -519,9 +519,18 @@ async def download_knowledge_artifact(
     if file_corpora_repo().get(corpus_id) is None:
         raise HTTPException(status_code=404, detail="collection_not_found")
 
-    path = artifacts_dir() / f"{corpus_id}.duckdb"
-    if not path.exists():
+    excluded = sharepoint_excluded_now()
+    path = artifact_path(corpus_id, excluded)
+    if not excluded and not path.exists():
         raise HTTPException(status_code=404, detail="Artifact not built yet")
+    if excluded and not (path.exists() and servable(load_state().get(corpus_id) or {})):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error": "sharepoint_package_withdrawn",
+                "message": "This package was built with SharePoint content and is withdrawn; run agnes pull again later.",
+            },
+        )
 
     stat = path.stat()
     etag = f'"{stat.st_mtime_ns}"'

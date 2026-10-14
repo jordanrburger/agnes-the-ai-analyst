@@ -149,6 +149,7 @@ async def _verify_unverified(
     folders: dict[str, str | None],
     stats: dict[str, Any],
 ) -> int:
+    read_version = repo.binding_version(connection_id, drive_id)
     items = repo.unverified_items(connection_id, drive_id)
     if not items:
         return 0
@@ -160,7 +161,8 @@ async def _verify_unverified(
         root = await resolver.nearest_acl_root(item_id, roots)
         if root is not None:
             resolved[item_id] = root
-    repo.verify_unverified(connection_id, drive_id, epoch, resolved)
-    stats["verified"] += len(resolved)
-    stats["unverified"] = len(items) - len(resolved)
-    return len(items) - len(resolved)
+    verified = repo.verify_unverified(connection_id, drive_id, epoch, resolved, read_version=read_version)
+    remaining = len(repo.unverified_items(connection_id, drive_id))
+    stats["verified"] += verified
+    stats["unverified"] = remaining
+    return remaining

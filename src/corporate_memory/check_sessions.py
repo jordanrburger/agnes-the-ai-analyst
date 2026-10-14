@@ -45,17 +45,7 @@ def check_audience(payload: Mapping, *, domain_ids: frozenset[str]) -> DeliveryA
     readers = (named & domain_ids) | live_domain_ids(named - domain_ids)
     if named and not readers:
         return None
-    return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(domain_ids) | readers, scope=_runner_scope())
-
-
-def _runner_scope():
-    from src.repositories import users_repo
-    from src.sharepoint_access.scope import read_scope_for_user, sp_enforced_now
-
-    if not sp_enforced_now():
-        return None
-    runner = users_repo().get_by_email(MEMORY_CHECK_RUNNER_USER_EMAIL)
-    return read_scope_for_user(runner or {})
+    return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(domain_ids) | readers)
 
 
 def rules_fingerprint(files: Mapping[str, str]) -> str:

@@ -16672,6 +16672,8 @@ export interface paths {
          *     background sync: new and changed files are indexed and files deleted from the folder are removed.
          *     Every refusal answers the same 404, so the endpoint cannot be used to probe for folders. A folder of
          *     more than 5,000 files answers 409 folder_is_large and queues nothing until confirm_large is true.
+         *     Under the Document read model the caller must also be able to open the folder in SharePoint, the
+         *     answers carry no path, and reindexed files stay hidden until a permission check.
          */
         post: operations["request_folder_reindex_api_collections__collection_id__folder_reindex_post"];
         delete?: never;
@@ -20021,6 +20023,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/artifact-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Events
+         * @description Events on artifacts you follow (and mentions and shares addressed to you) after a cursor, minus your own actions.
+         */
+        get: operations["list_events_api_me_artifact_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/artifact-follows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Follows
+         * @description The artifacts you follow, why, and what was not followed at the limit.
+         */
+        get: operations["list_follows_api_me_artifact_follows_get"];
+        put?: never;
+        /**
+         * Add Follow
+         * @description Follow an artifact by hand. This also clears an earlier unfollow.
+         */
+        post: operations["add_follow_api_me_artifact_follows_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/artifact-follows/{artifact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Follow
+         * @description Unfollow an artifact. Events not yet delivered for it are cancelled and automatic following stays off for it.
+         */
+        delete: operations["remove_follow_api_me_artifact_follows__artifact_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/artifact-watch-channels": {
         parameters: {
             query?: never;
@@ -20372,6 +20438,30 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/me/personal-agent/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Settings
+         * @description Your personal artifact agent settings.
+         */
+        get: operations["get_settings_api_me_personal_agent_settings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Settings
+         * @description Change automatic following, the digest time or the time zone.
+         */
+        patch: operations["update_settings_api_me_personal_agent_settings_patch"];
         trace?: never;
     };
     "/api/me/phone-calls": {
@@ -39786,6 +39876,47 @@ export interface components {
             /** Transcript */
             transcript: string;
         };
+        /** FeedEvent */
+        FeedEvent: {
+            /** Actor Agent Id */
+            actor_agent_id?: string | null;
+            /** Actor User Id */
+            actor_user_id?: string | null;
+            /** Artifact Id */
+            artifact_id: string;
+            /** Artifact Title */
+            artifact_title?: string | null;
+            /** Artifact Url */
+            artifact_url?: string | null;
+            /** Audience */
+            audience: string;
+            /** Comment Id */
+            comment_id?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Detail */
+            detail?: {
+                [key: string]: unknown;
+            };
+            /** Event Id */
+            event_id: string;
+            /** Kind */
+            kind: string;
+            /** Position */
+            position: number;
+            /** Thread Id */
+            thread_id?: string | null;
+        };
+        /** FeedResponse */
+        FeedResponse: {
+            /** Events */
+            events: components["schemas"]["FeedEvent"][];
+            /** Next After */
+            next_after: number;
+        };
         /** FeedbackBody */
         FeedbackBody: {
             /** Comment */
@@ -40208,7 +40339,7 @@ export interface components {
             /** Job Id */
             job_id: string;
             /** Path */
-            path: string;
+            path?: string | null;
             /** Size Level */
             size_level: ("notice" | "warning") | null;
             /**
@@ -40239,7 +40370,9 @@ export interface components {
             /** Job Id */
             job_id: string;
             /** Path */
-            path: string;
+            path?: string | null;
+            /** Permission Check */
+            permission_check?: "waiting" | null;
             /** Started At */
             started_at: string | null;
             /**
@@ -40249,6 +40382,40 @@ export interface components {
             state: "queued" | "running" | "done" | "failed";
             /** Up To Date As Of */
             up_to_date_as_of: string | null;
+        };
+        /** FollowCreate */
+        FollowCreate: {
+            /**
+             * Artifact
+             * @description The artifact's id or share id.
+             */
+            artifact: string;
+        };
+        /** FollowItem */
+        FollowItem: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Source */
+            source: string;
+            /** State */
+            state: string;
+            /** Title */
+            title?: string | null;
+            /** Url */
+            url?: string | null;
+        };
+        /** FollowsResponse */
+        FollowsResponse: {
+            /** Count */
+            count: number;
+            /** Follows */
+            follows: components["schemas"]["FollowItem"][];
+            /** Limit */
+            limit: number;
+            /** Skipped */
+            skipped: components["schemas"]["FollowItem"][];
         };
         /** ForkRequest */
         ForkRequest: {
@@ -45645,6 +45812,34 @@ export interface components {
             id: string;
             /** Name */
             name: string | null;
+        };
+        /** PersonalAgentSettings */
+        PersonalAgentSettings: {
+            /** Auto Follow */
+            auto_follow: boolean;
+            /** Backfill Done At */
+            backfill_done_at?: string | null;
+            /** Backfill State */
+            backfill_state: string;
+            /** Digest Local Time */
+            digest_local_time: string;
+            /** Timezone */
+            timezone?: string | null;
+        };
+        /** PersonalAgentSettingsUpdate */
+        PersonalAgentSettingsUpdate: {
+            /** Auto Follow */
+            auto_follow?: boolean | null;
+            /**
+             * Digest Local Time
+             * @description Local time of the daily digest, HH:MM.
+             */
+            digest_local_time?: string | null;
+            /**
+             * Timezone
+             * @description IANA time zone name, e.g. Europe/Prague.
+             */
+            timezone?: string | null;
         };
         /**
          * PhoneCall
@@ -92444,6 +92639,194 @@ export interface operations {
             };
         };
     };
+    list_events_api_me_artifact_events_get: {
+        parameters: {
+            query?: {
+                /** @description Return events positioned after this cursor. */
+                after?: number;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_follows_api_me_artifact_follows_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_follow_api_me_artifact_follows_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FollowItem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_follow_api_me_artifact_follows__artifact_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_watch_channels_api_me_artifact_watch_channels_get: {
         parameters: {
             query?: never;
@@ -93218,6 +93601,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OnboardingStatusResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_settings_api_me_personal_agent_settings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalAgentSettings"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_settings_api_me_personal_agent_settings_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonalAgentSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalAgentSettings"];
                 };
             };
             /** @description Not authenticated */
