@@ -43,17 +43,19 @@ def main() -> None:
     )
     parser.add_argument("--run-dir", required=True, type=Path)
     parser.add_argument(
-        "--patch",
-        action="store_true",
-        help="patch mode: a row no agent recorded and not owned by C1 becomes 'n/a:patch mode, outside the diff'",
+        "--patch-scope",
+        type=Path,
+        help="patch mode: a file of the inventory ids the diff touches (one per line); a row no agent recorded that "
+        "is neither in it nor owned by C1 becomes 'n/a:patch mode, outside the diff', an in-scope one stays missing",
     )
     args = parser.parse_args()
     run = args.run_dir
     inventory = {r["id"]: r for r in csv.DictReader((run / "coverage" / "coverage.csv").open())}
     final = merge(run)
-    if args.patch:
+    if args.patch_scope:
+        in_scope = {line.strip() for line in args.patch_scope.read_text().splitlines() if line.strip()}
         for row_id, row in inventory.items():
-            if row_id not in final and row["owner"] != "C1":
+            if row_id not in final and row_id not in in_scope and row["owner"] != "C1":
                 final[row_id] = ("n/a:patch mode, outside the diff", "lead")
     out = run / "triage" / "coverage_final.csv"
     out.parent.mkdir(exist_ok=True)

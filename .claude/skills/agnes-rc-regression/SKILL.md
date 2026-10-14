@@ -284,9 +284,11 @@ is still blocked.
 python -I .claude/skills/agnes-rc-regression/scripts/coverage_final.py --run-dir $RUN
 ```
 
-In patch mode, `--patch` records every row outside C1's slice that no agent
-touched as `n/a:patch mode, outside the diff`; a row an agent recorded keeps
-its status.
+In patch mode, write `$RUN/scope/patch_rows.txt` first: the inventory ids the
+must-check lines name (one per line). `--patch-scope $RUN/scope/patch_rows.txt`
+then records every row that no agent touched, is not in that file and is not
+C1's as `n/a:patch mode, outside the diff`; an in-scope row nobody recorded
+stays `missing`, and a row an agent recorded keeps its status.
 
 Rows left `blocked` because a check only ran `--help` or never executed get a
 second-pass agent (`C6b` for CLI rows); checks blocked because a flag was OFF
