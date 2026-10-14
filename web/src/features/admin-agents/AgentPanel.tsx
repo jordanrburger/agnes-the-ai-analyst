@@ -1,8 +1,7 @@
 import { Badge, ButtonInline } from '@keboola/design'
 import type { UseQueryResult } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { FactList, SidePanel, StateView } from '../../patterns'
-import { formatDateTime, formatDay } from './format'
+import { FactList, SidePanel, StateView, Timestamp } from '../../patterns'
 import { PendingBlock, firstName, ownerLabel } from './PendingBlock'
 import type { AdminAgentRow, AdminAgentShare, AgentShareEvent, AgentShareHistory } from './types'
 
@@ -60,18 +59,21 @@ export function grantedHow(share: AdminAgentShare): string {
 }
 
 export function ShareLine({ share }: { share: AdminAgentShare }) {
-  const day = formatDay(share.granted_at)
-  const meta = [
-    share.granted_by ? `Granted by ${share.granted_by}` : 'Granted',
-    grantedHow(share),
-    day,
-  ]
+  const meta = [share.granted_by ? `Granted by ${share.granted_by}` : 'Granted', grantedHow(share)]
     .filter(Boolean)
     .join(' · ')
   return (
     <li className="tw:flex tw:flex-col">
       <span className="tw:font-medium">{share.group || 'A group'}</span>
-      <small className="tw:text-muted-foreground">{meta}</small>
+      <small className="tw:text-muted-foreground">
+        {meta}
+        {share.granted_at && (
+          <>
+            {' · '}
+            <Timestamp value={share.granted_at} />
+          </>
+        )}
+      </small>
     </li>
   )
 }
@@ -104,7 +106,7 @@ function eventSentence(e: AgentShareEvent, ownerName: string): string {
 }
 
 function HistoryItem({ event, ownerName }: { event: AgentShareEvent; ownerName: string }) {
-  const meta = [viaText(event.via), formatDateTime(event.at)].filter(Boolean).join(' · ')
+  const via = viaText(event.via)
   // Only a reason somebody typed is a quote; a system note for an Access-page
   // change is metadata.
   const quote = event.note && event.via !== 'access_page' && event.via !== 'group_deleted'
@@ -126,7 +128,13 @@ function HistoryItem({ event, ownerName }: { event: AgentShareEvent; ownerName: 
           “{event.note}”
         </blockquote>
       )}
-      {meta && <small className="tw:text-muted-foreground">{meta}</small>}
+      {(via || event.at) && (
+        <small className="tw:text-muted-foreground">
+          {via}
+          {via && event.at && ' · '}
+          {event.at && <Timestamp value={event.at} />}
+        </small>
+      )}
     </li>
   )
 }

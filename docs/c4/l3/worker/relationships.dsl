@@ -187,3 +187,6 @@ wkArtifactsJobs -> apiNotify "Notifies the author of a review verdict" "in-proce
 wkArtifactsJobs -> otlpCollector "Artifact usage as OTLP logs" "HTTPS"
 wkArtifactsJobs -> coordination "artifacts-reconcile lease" "Redis"
 wkArtifactsJobs -> appState "Blob-deletion outbox, reserved versions, counters and usage records" "SQL"
+wkCrawler -> apiSharepointAccess "Authorizes folder ACL roots and filters per-caller reindex outcomes" "in-process"
+wkCrawler -> coordination "Folder reindex Graph calls share the resource-unit budget once a permission walk has started" "Redis"
+wkCrawler -> wkSpPermissions "Folder reindex hides a rewritten file's ACL Binding and writes it back unverified, requesting an sp-delta run" "in-process"

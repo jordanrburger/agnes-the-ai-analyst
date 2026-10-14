@@ -1,17 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 import sqlalchemy as sa
 
 from src.sharepoint_access import dependencies
-from src.sharepoint_access.dependencies import SubjectKind
+from src.sharepoint_access.dependencies import FileSet, SubjectKind
 from src.sharepoint_access.scope import ReadScope, read_scope_for_request, read_scope_for_user
-
-RECORD_LEGACY = "legacy"
-RECORD_NONE = "none"
-RECORD_FILE = "file"
 
 
 def _readable_file_hashes(scope: ReadScope, file_ids: set[str]) -> dict[str, str]:
@@ -30,33 +26,38 @@ def _readable_file_hashes(scope: ReadScope, file_ids: set[str]) -> dict[str, str
     return {row[0]: row[1] for row in rows}
 
 
-def _states_readable(states: list[dict[str, Any]], hashes: dict[str, str]) -> bool:
-    if not states:
-        return False
-    for state in states:
-        kind = state["record_kind"]
-        if kind in (RECORD_LEGACY, RECORD_NONE):
-            continue
-        if hashes.get(state["corpus_file_id"]) != state["sha256"]:
-            return False
-    return True
+def _readable(file_set: FileSet, hashes: Mapping[str, str]) -> bool:
+    return not file_set.unknown and all(hashes.get(file_id) == sha256 for file_id, sha256 in file_set.files)
+
+
+def readable_file_sets(scope: ReadScope, file_sets: Mapping[str, FileSet]) -> set[str]:
+    if not scope.sp_active:
+        return set(file_sets)
+    file_ids = {file_id for file_set in file_sets.values() for file_id in file_set.file_ids}
+    hashes = _readable_file_hashes(scope, file_ids)
+    return {key for key, file_set in file_sets.items() if _readable(file_set, hashes)}
 
 
 def manifest_readable(scope: ReadScope, subject_kind: SubjectKind, ids: Iterable[str]) -> set[str]:
     wanted = list(dict.fromkeys(ids))
     if not scope.sp_active:
         return set(wanted)
-    if not wanted:
-        return set()
-    states = dependencies.states_for(subject_kind, wanted)
-    file_ids = {
-        state["corpus_file_id"]
-        for rows in states.values()
-        for state in rows
-        if state["record_kind"] == RECORD_FILE and state["corpus_file_id"]
-    }
-    hashes = _readable_file_hashes(scope, file_ids)
-    return {subject_id for subject_id in wanted if _states_readable(states.get(subject_id, []), hashes)}
+    return readable_file_sets(scope, dependencies.file_sets(subject_kind, wanted))
+
+
+def filter_readable(
+    scopes: Sequence[ReadScope],
+    subject_kind: SubjectKind,
+    rows: Sequence[dict[str, Any]],
+    subject_id: Callable[[Mapping[str, Any]], str | None],
+) -> list[dict[str, Any]]:
+    active = [scope for scope in scopes if scope.sp_active]
+    if not active:
+        return list(rows)
+    ids = {key for key in (subject_id(row) for row in rows) if key is not None}
+    for scope in active:
+        ids &= manifest_readable(scope, subject_kind, sorted(ids))
+    return [row for row in rows if (key := subject_id(row)) is None or key in ids]
 
 
 def digest_subject_id(digest: Mapping[str, Any]) -> str:
@@ -67,32 +68,28 @@ def memory_revision_subject_id(item: Mapping[str, Any]) -> str:
     return f"{item['id']}:{item['revision']}"
 
 
+def _persisted_revision(item: Mapping[str, Any]) -> str | None:
+    return memory_revision_subject_id(item) if item.get("revision") is not None else None
+
+
+def _agent_memory_id(memory: Mapping[str, Any]) -> str:
+    return str(memory["id"])
+
+
 def readable_digests(principal: Any, digests: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    scope = read_scope_for_request(principal)
-    if not scope.sp_active:
-        return list(digests)
-    readable = manifest_readable(scope, SubjectKind.DIGEST_VERSION, (digest_subject_id(d) for d in digests))
-    return [d for d in digests if digest_subject_id(d) in readable]
+    return filter_readable([read_scope_for_request(principal)], SubjectKind.DIGEST_VERSION, digests, digest_subject_id)
 
 
 def readable_memory_items(scope: ReadScope | None, items: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    if scope is None or not scope.sp_active:
-        return list(items)
-
-    def persisted(item: Mapping[str, Any]) -> bool:
-        return item.get("revision") is not None
-
-    readable = manifest_readable(
-        scope, SubjectKind.MEMORY_REVISION, (memory_revision_subject_id(i) for i in items if persisted(i))
-    )
-    return [i for i in items if not persisted(i) or memory_revision_subject_id(i) in readable]
+    scopes = [] if scope is None else [scope]
+    return filter_readable(scopes, SubjectKind.MEMORY_REVISION, items, _persisted_revision)
 
 
-def readable_agent_memories(reader_ids: Sequence[str], memories: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+def reader_scopes(reader_ids: Sequence[str]) -> list[ReadScope]:
+    return [read_scope_for_user({"id": reader_id}) for reader_id in reader_ids]
+
+
+def readable_agent_memories(scopes: Sequence[ReadScope], memories: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     if not memories:
         return []
-    allowed = {str(m["id"]) for m in memories}
-    for reader_id in reader_ids:
-        scope = read_scope_for_user({"id": reader_id})
-        allowed &= manifest_readable(scope, SubjectKind.AGENT_MEMORY, sorted(allowed))
-    return [m for m in memories if str(m["id"]) in allowed]
+    return filter_readable(scopes, SubjectKind.AGENT_MEMORY, memories, _agent_memory_id)

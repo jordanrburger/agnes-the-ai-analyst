@@ -4,12 +4,13 @@ import {
   IndexBody,
   Note,
   RowActions,
+  Timestamp,
   type Column,
   type DetailSection,
   type StripFact,
 } from '../../patterns'
 import type { ViewState } from '../../patterns/StateView'
-import { formatDate, formatDateTime, formatRelative, plural } from '../admin-users/format'
+import { plural } from '../admin-users/format'
 import type { AdminGroup, AdminUser } from '../admin-users/types'
 import { LOG_PAGE_SIZE } from './api'
 import type {
@@ -55,15 +56,22 @@ export function headerFacts(user: AdminUser, now: number): StripFact[] {
   const facts: StripFact[] = [
     {
       label: 'Member since',
-      value: user.created_at ? formatDate(user.created_at) : 'Join date unknown',
+      value: user.created_at ? <Timestamp value={user.created_at} /> : 'Join date unknown',
     },
     {
       label: 'Last pulled data',
-      value: user.last_pull_at ? formatRelative(user.last_pull_at, now) : 'Never pulled data',
+      value: user.last_pull_at ? (
+        <Timestamp value={user.last_pull_at} now={new Date(now)} />
+      ) : (
+        'Never pulled data'
+      ),
     },
   ]
   if (!user.active && user.deactivated_at)
-    facts.push({ label: 'Deactivated', value: formatRelative(user.deactivated_at, now) })
+    facts.push({
+      label: 'Deactivated',
+      value: <Timestamp value={user.deactivated_at} now={new Date(now)} />,
+    })
   return facts
 }
 
@@ -110,7 +118,12 @@ const membershipColumns: Column<Membership>[] = [
     cell: (m) => (
       <>
         <em>{SOURCE_LABELS[m.source] ?? `Added via ${m.source}`}</em>
-        {m.added_at ? ` · ${formatDate(m.added_at)}` : ''}
+        {m.added_at && (
+          <>
+            {' · '}
+            <Timestamp value={m.added_at} />
+          </>
+        )}
       </>
     ),
   },
@@ -477,16 +490,16 @@ function TokensBody({ tokens, now, busy, onRevoke }: TokensProps) {
         </>
       ),
     },
-    { id: 'created', header: 'Created', cell: (t) => formatDate(t.created_at) },
+    { id: 'created', header: 'Created', cell: (t) => <Timestamp value={t.created_at} /> },
     {
       id: 'used',
       header: 'Last used',
-      cell: (t) => (t.last_used_at ? formatRelative(t.last_used_at, now) : 'Never'),
+      cell: (t) => <Timestamp value={t.last_used_at} now={new Date(now)} empty="Never" />,
     },
     {
       id: 'expires',
       header: 'Expires',
-      cell: (t) => (t.expires_at ? formatDate(t.expires_at) : 'Never'),
+      cell: (t) => <Timestamp value={t.expires_at} empty="Never" />,
     },
     {
       id: 'status',
@@ -596,7 +609,7 @@ function SessionsBody({
   onOffset,
 }: PagedProps<UserSessions> & { userId: string; brand: string }) {
   const columns: Column<UserSessionRow>[] = [
-    { id: 'started', header: 'Started', cell: (s) => formatDateTime(s.started_at) || '—' },
+    { id: 'started', header: 'Started', cell: (s) => <Timestamp value={s.started_at} /> },
     { id: 'active', header: 'Active duration', cell: (s) => duration(s.active_seconds) },
     { id: 'tools', header: 'Tool calls', cell: (s) => s.tool_calls ?? '—' },
     { id: 'errors', header: 'Errors', cell: (s) => s.tool_errors ?? '—' },
@@ -643,7 +656,7 @@ function SessionsBody({
 
 function ActivityBody({ page, offset, onOffset }: PagedProps<UserActivity>) {
   const columns: Column<UserActivityRow>[] = [
-    { id: 'time', header: 'Time', cell: (a) => formatDateTime(a.timestamp) || '—' },
+    { id: 'time', header: 'Time', cell: (a) => <Timestamp value={a.timestamp} /> },
     { id: 'action', header: 'Action', cell: (a) => <code>{a.action}</code> },
     { id: 'resource', header: 'Resource', cell: (a) => a.resource ?? '—' },
     { id: 'result', header: 'Result', cell: (a) => a.result ?? '—' },
