@@ -532,15 +532,16 @@ class FolderReindexIngestor(crawler._Ingestor):
 def read_scope_for_job(payload: dict[str, Any]) -> ReadScope | None:
     from src.agent_scope_intersection import resolve_caller_authority
     from src.repositories import users_repo
-    from src.sharepoint_access.scope import read_scope_for_user
+    from src.sharepoint_access.scope import read_scope_for_request, read_scope_for_user
 
     user = users_repo().get_by_id(str(payload.get("requested_by_caller") or payload["requested_by"]))
     if user is None:
         return None
-    scope = read_scope_for_user(user)
     agent_id = payload.get("requested_by_agent")
     if not agent_id:
-        return scope
+        surface = payload.get("credential_surface")
+        return read_scope_for_request({**user, "credential_surface": surface} if surface else dict(user))
+    scope = read_scope_for_user(user)
     authority = resolve_caller_authority(str(agent_id), payload.get("requested_by_caller"))
     return scope.narrowed(authority.get("collection", frozenset()))
 

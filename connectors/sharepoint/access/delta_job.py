@@ -162,7 +162,7 @@ async def _verify_unverified(
         if root is not None:
             resolved[item_id] = root
     verified = repo.verify_unverified(connection_id, drive_id, epoch, resolved, read_version=read_version)
-    remaining = len(items) - verified
+    remaining = len(repo.unverified_items(connection_id, drive_id))
     stats["verified"] += verified
     stats["unverified"] = remaining
     return remaining
