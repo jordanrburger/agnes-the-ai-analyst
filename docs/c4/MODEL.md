@@ -2528,10 +2528,10 @@ No database of its own: calls /api/admin/run-\* and other REST endpoints on offs
 
 *Container · Alembic*
 
-One-shot container of the Postgres overlay that runs alembic upgrade head before the app and scheduler start.
+One-shot container of the Postgres overlay that runs python -m app.db_migrate (alembic upgrade to every head) before the app and scheduler start.
 
 - Uses:
-  - → `appState` App state — alembic upgrade head [SQL]
+  - → `appState` App state — alembic upgrade heads [SQL]
 
 ### DB backend state applier — `stateApplier`
 
@@ -2727,7 +2727,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `scheduler` Scheduler — Reads the support-mirror vault secrets to decide whether to schedule support-sync [SQL]
   - ← `stateApplier` DB backend state applier — Starts or stops the Postgres side-car [Docker socket]
   - ← `stateApplier` DB backend state applier — The migrator copies app state between DuckDB and Postgres [SQL]
-  - ← `migrate` Schema migrator — alembic upgrade head [SQL]
+  - ← `migrate` Schema migrator — alembic upgrade heads [SQL]
   - ← `dataMigrate` DuckDB-to-Postgres copy — Reads the frozen system.duckdb app state [DuckDB]
   - ← `dataMigrate` DuckDB-to-Postgres copy — Copies its rows into Postgres [SQL]
   - ← `oneShotExtract` One-shot extract — Registered keboola rows, the vault storage token when the environment has none, sync_state [SQL]
