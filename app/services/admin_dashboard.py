@@ -24,6 +24,7 @@ aggregate query, not an inconsistency anyone can observe.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import threading
@@ -243,8 +244,35 @@ def setup_rail_without_waiting() -> dict | None:
     value, at = _setup_rail_value, _setup_rail_at
     stale = at == 0.0 or time.monotonic() - at >= _SETUP_RAIL_TTL_SECONDS
     if stale and _setup_rail_refreshing.acquire(blocking=False):
-        threading.Thread(target=_refresh_setup_rail, name="setup-rail-refresh", daemon=True).start()
+        try:
+            threading.Thread(target=_refresh_setup_rail, name="setup-rail-refresh", daemon=True).start()
+        except BaseException:
+            _setup_rail_refreshing.release()
+            raise
     return value
+
+
+@contextlib.contextmanager
+def setup_rail_refresh_barred(timeout_s: float):
+    """Wait for a background refresh in flight, and start none, while the
+    caller closes the database connections that refresh reads.
+
+    The refresh holds `_setup_rail_refreshing` for its whole run, so holding
+    it here both waits the running one out and bars the next. Bounded, then
+    proceeds anyway, like `src.db`'s own close handshake: shutdown must never
+    wedge behind a slow read. Yields whether the bar is held.
+    """
+    held = _setup_rail_refreshing.acquire(blocking=False)
+    if not held:
+        logger.info("setup rail: waiting up to %.1fs for the background refresh before closing the database", timeout_s)
+        held = _setup_rail_refreshing.acquire(timeout=timeout_s)
+        if not held:
+            logger.warning("setup rail: the background refresh is still running after %.1fs; closing anyway", timeout_s)
+    try:
+        yield held
+    finally:
+        if held:
+            _setup_rail_refreshing.release()
 
 
 def invalidate_cache() -> None:

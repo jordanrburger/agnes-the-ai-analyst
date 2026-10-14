@@ -830,6 +830,12 @@ def close_tmp_handles(basetemp: str) -> None:
       same way. Key elements are matched by basetemp prefix only (a
       Postgres DSN is not a filesystem path). ``close_ducklake_sessions()``
       resets its own keys.
+
+    All closes run while a background admin setup-rail refresh is barred
+    (``setup_rail_refresh_barred``): a render may have left one reading these
+    singletons, and closing one under its statement crashes the worker. The
+    bar is taken on every teardown, as ``get_system_db()`` also closes on a
+    DATA_DIR change.
     """
     prefix = basetemp.rstrip(os.sep) + os.sep
 
@@ -841,23 +847,31 @@ def close_tmp_handles(basetemp: str) -> None:
             with _contextlib.suppress(Exception):
                 handler.close()
 
-    _db = sys.modules.get("src.db")
-    if _db is not None and any(
-        handle_outlives_tmp(p, basetemp)
-        for p in (_db._system_db_path, _db._operational_db_path, _db._analytics_db_path)
-    ):
-        _db.close_singleton_connections()
-        _db._system_db_path = None
-        _db._operational_db_path = None
-        _db._analytics_db_path = None
+    _dash = sys.modules.get("app.services.admin_dashboard")
+    if _dash is not None:
+        from app.api.health_probes import drain_budget_s
 
-    _dl = sys.modules.get("src.ducklake_session")
-    if _dl is not None and any(
-        element and str(element).startswith(prefix)
-        for key in (_dl._read_key, _dl._write_key, _dl._shared_file_key)
-        for element in (key or ())
-    ):
-        _dl.close_ducklake_sessions()
+        refresh_barred = _dash.setup_rail_refresh_barred(drain_budget_s())
+    else:
+        refresh_barred = _contextlib.nullcontext()
+    with refresh_barred:
+        _db = sys.modules.get("src.db")
+        if _db is not None and any(
+            handle_outlives_tmp(p, basetemp)
+            for p in (_db._system_db_path, _db._operational_db_path, _db._analytics_db_path)
+        ):
+            _db.close_singleton_connections()
+            _db._system_db_path = None
+            _db._operational_db_path = None
+            _db._analytics_db_path = None
+
+        _dl = sys.modules.get("src.ducklake_session")
+        if _dl is not None and any(
+            element and str(element).startswith(prefix)
+            for key in (_dl._read_key, _dl._write_key, _dl._shared_file_key)
+            for element in (key or ())
+        ):
+            _dl.close_ducklake_sessions()
 
 
 @pytest.fixture(autouse=True)

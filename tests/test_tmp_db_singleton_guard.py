@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+import threading
 
 import duckdb
 import pytest
@@ -177,3 +178,81 @@ class TestEndToEnd:
             for handler in (leaked, kept):
                 root.removeHandler(handler)
                 handler.close()
+
+
+class TestBackgroundRefresh:
+    def test_close_waits_for_the_setup_rail_refresh_in_flight(self, tmp_path, monkeypatch):
+        """CI crash replay (#4334 follow-up): the setup rail refreshes on a
+        background thread that reads the DuckDB singletons, and the teardown
+        closed them under its statement — ``Fatal Python error: Segmentation
+        fault`` in a random web test. The refresh is held inside its DB read,
+        teardown starts beside it, and the close must not land until the read
+        is done. The hold is a pass-through on the refresh's first repo ask:
+        the real factory still runs. Teardown reports progress by finishing or
+        by logging that it waits, and only its own thread's records count, so
+        the refresh's area logs on this empty instance cannot pass for it.
+        """
+        import src.db as db
+        import src.repositories as repositories
+        from app.services import admin_dashboard
+
+        (tmp_path / "state").mkdir()
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.delenv("STATE_DIR", raising=False)
+        db.get_system_db().close()
+
+        in_read, release = threading.Event(), threading.Event()
+        order: list[str] = []
+        real_factory = repositories.data_packages_repo
+
+        def held_factory():
+            if not in_read.is_set():
+                in_read.set()
+                release.wait(timeout=30)
+            repo = real_factory()
+            repo.list()
+            order.append("refresh read")
+            return repo
+
+        monkeypatch.setattr(repositories, "data_packages_repo", held_factory)
+
+        progress, closed = threading.Event(), threading.Event()
+
+        class _TeardownWaits(logging.Handler):
+            def emit(self, record):
+                if record.threadName == "test-teardown":
+                    progress.set()
+
+        dash_logger = logging.getLogger(admin_dashboard.__name__)
+        handler = _TeardownWaits()
+        dash_logger.addHandler(handler)
+        previous_level = dash_logger.level
+        dash_logger.setLevel(logging.INFO)
+
+        def teardown():
+            close_tmp_handles(str(tmp_path))
+            order.append("closed")
+            closed.set()
+            progress.set()
+
+        admin_dashboard.invalidate_cache()
+        teardown_thread = threading.Thread(target=teardown, name="test-teardown")
+        try:
+            admin_dashboard.setup_rail_without_waiting()
+            assert in_read.wait(timeout=30), "the background refresh never reached its DB read"
+            teardown_thread.start()
+            assert progress.wait(timeout=30), "teardown neither closed nor waited"
+            assert not closed.is_set(), "teardown closed the DuckDB singletons under the in-flight refresh"
+        finally:
+            release.set()
+            if teardown_thread.ident is not None:
+                teardown_thread.join(timeout=30)
+            for t in threading.enumerate():
+                if t.name == "setup-rail-refresh":
+                    t.join(timeout=30)
+            dash_logger.removeHandler(handler)
+            dash_logger.setLevel(previous_level)
+            admin_dashboard.invalidate_cache()
+
+        assert order[0] == "refresh read" and order[-1] == "closed" and order.count("closed") == 1
+        assert db._system_db_conn is None
