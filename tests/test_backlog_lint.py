@@ -144,8 +144,8 @@ TYPES = {"pattern-parent": "Bug", "sub-issue": "Feature", "initiative": "Feature
 
 PREFIX_FREE_ALLOWLIST = Allowlist(ALLOWLIST.labels, ())
 FEATURES = (
-    Feature("memory-rebuild", "@owner-login", "active", 3258),
-    Feature("old-thing", "someone", "done", 1000),
+    Feature("memory-rebuild", "active", 3258),
+    Feature("old-thing", "done", 1000),
 )
 
 
@@ -314,8 +314,8 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
     ("I1-registry", "initiative", {"features": FEATURES}, "pass"),
     ("I1-registry", "initiative", {"features": FEATURES, "labels": ("area:infra",)}, "fail"),
     ("I1-registry", "initiative", {}, "n/a"),
-    ("I2-owner", "initiative", {"features": FEATURES}, "pass"),
-    ("I2-owner", "initiative", {"features": FEATURES, "assignees": ("someone-else",)}, "fail"),
+    ("I2-assignee", "initiative", {"features": FEATURES}, "pass"),
+    ("I2-assignee", "initiative", {"features": FEATURES, "assignees": ()}, "fail"),
     ("I3-children", "initiative", {"features": FEATURES}, "pass"),
     ("I3-children", "initiative", {"features": FEATURES, "sub_issue_count": 0}, "fail"),
 ]
@@ -405,13 +405,14 @@ def test_features_file_format_of_the_registry(tmp_path: Path) -> None:
             tmp_path,
             "features.yml",
             "features:\n  - slug: memory-rebuild\n    title: Rebuild memory\n    area: memory\n    epic: 3258\n"
-            + "    owner: null\n    status: active\n    goal: Memory items are delivered.\n"
-            + "  - slug: x402\n    title: Wallet\n    area: agents\n    epic: null\n    owner: someone\n"
-            + "    status: active\n    goal: A paid purchase works.\n",
+            + "    status: active\n    goal: Memory items are delivered.\n"
+            + "  - slug: x402\n    title: Wallet\n    area: agents\n    epic: null\n"
+            + "    status: null\n    goal: A paid purchase works.\n",
         )
     )
-    assert features == (Feature("memory-rebuild", None, "active", 3258), Feature("x402", "someone", "active", None))
-    assert _verdict("I1-registry", "initiative", features=features) == "fail"
+    assert features == (Feature("memory-rebuild", "active", 3258), Feature("x402", None, None))
+    assert _verdict("I1-registry", "initiative", features=features) == "pass"
+    assert _verdict("I1-registry", "initiative", features=features, number=None, labels=("feature:x402",)) == "fail"
 
 
 def test_unknown_kind_runs_common_rules_only() -> None:
