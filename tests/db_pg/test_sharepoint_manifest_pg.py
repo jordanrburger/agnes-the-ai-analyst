@@ -5,7 +5,7 @@ import sqlalchemy as sa
 
 from src.sharepoint_access import dependencies, read_model
 from src.sharepoint_access.dependencies import SubjectKind
-from src.sharepoint_access.manifest import manifest_readable, readable_agent_memories
+from src.sharepoint_access.manifest import manifest_readable, readable_agent_memories, reader_scopes
 from src.sharepoint_access.scope import read_scope_for_user
 from tests.db_pg.test_graph_audience import (  # noqa: F401
     _admin_user,
@@ -71,7 +71,7 @@ def test_document_mode_readable_by_record(world, monkeypatch):
 def test_document_mode_hides_agent_memory_without_record(world, monkeypatch):
     monkeypatch.setattr(read_model, "current", lambda: "document")
     memories = [{"id": "am_legacy"}, {"id": "am_new"}]
-    assert readable_agent_memories([world["id"]], memories) == [{"id": "am_legacy"}]
+    assert readable_agent_memories(reader_scopes([world["id"]]), memories) == [{"id": "am_legacy"}]
 
 
 def test_collection_mode_reads_everything_without_touching_dependencies(world, monkeypatch):
@@ -85,4 +85,4 @@ def test_collection_mode_reads_everything_without_touching_dependencies(world, m
 
     assert manifest_readable(scope, SubjectKind.DIGEST_VERSION, ALL_DIGESTS) == set(ALL_DIGESTS)
     memories = [{"id": "am_new"}]
-    assert readable_agent_memories([world["id"]], memories) == memories
+    assert readable_agent_memories(reader_scopes([world["id"]]), memories) == memories

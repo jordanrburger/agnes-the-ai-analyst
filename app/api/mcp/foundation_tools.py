@@ -271,6 +271,7 @@ async def _session_files_for_ask(base_url: str, headers: dict, session_id: str) 
 
 _MCP_RAW_ANSWER_MAX_CHARS = 20_000
 _MCP_ERROR_MESSAGE_MAX_CHARS = 2_000
+_QUERY_TOOL_GRACE_S = 30.0
 
 
 async def _ask_failure_result(base_url: str, headers: dict, r: httpx.Response) -> dict | None:
@@ -3761,7 +3762,12 @@ def register_foundation_tools(
         the queued job; do not poll it, the user gets a notification in
         Notifications when it finishes or fails. A 404
         ``folder_not_reindexable`` means the folder is not part of this
-        Collection that the caller may reindex.
+        Collection that the caller may reindex. When the instance uses the
+        Document read model, the caller must also be able to open the folder in
+        SharePoint (a grant on one file in it is not enough), the counts cover
+        only files the caller may read, the answers name no folder or file, and
+        reindexed files stay hidden until a permission check a few minutes
+        later: do not promise they are searchable at once.
 
         Args:
             collection_id: Collection id from ``collections_list`` (``col_...``).
@@ -4305,12 +4311,14 @@ def register_foundation_tools(
         is still 200. Its ``warnings`` list is the human-readable form; say
         the qualification out loud rather than reporting the number alone.
         """
+        from app.api.query import query_timeout_s
+
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/query",
                 json={"sql": sql, "limit": limit},
                 headers=headers_fn(),
-                timeout=60,
+                timeout=query_timeout_s() + _QUERY_TOOL_GRACE_S,
             )
             _raise_for_status_with_detail(r)
             return ensure_query_output_size(r.json())

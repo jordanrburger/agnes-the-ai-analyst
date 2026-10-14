@@ -168,7 +168,7 @@ agnes() {
     echo "port $AGNES_PORT is already in use; stop whatever holds it first" >&2
     return 1
   fi
-  (cd "$REPO" && set -a && . "$STATE/agnes.env" && set +a && .venv/bin/alembic upgrade head >"$STATE/alembic.log" 2>&1)
+  (cd "$REPO" && set -a && . "$STATE/agnes.env" && set +a && .venv/bin/alembic upgrade heads >"$STATE/alembic.log" 2>&1)
   pushd "$REPO" >/dev/null
   nohup .venv/bin/uvicorn app.main:app --env-file "$STATE/agnes.env" --host 127.0.0.1 \
     --port "$AGNES_PORT" >"$STATE/agnes.log" 2>&1 &

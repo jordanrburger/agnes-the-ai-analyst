@@ -399,7 +399,7 @@ What you should now have running:
 | `postgres` | `postgres:16-alpine`, app-state |
 | `scheduler` | periodic HTTP calls into the app — data-sync triggers, health polls, due-script runs, and the nightly marketplace sync. The marketplace job is the one this posture depends on; the others are harmless no-ops with no data source and no scripts registered. |
 
-Plus two one-shots that run and exit: `migrate` (`alembic upgrade head`) and
+Plus two one-shots that run and exit: `migrate` (`python -m app.db_migrate`) and
 `data-migrate` (DuckDB→Postgres, a no-op on a fresh install).
 
 **DuckDB is not a container.** It is a library inside the `app` process —

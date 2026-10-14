@@ -46,14 +46,14 @@ def sharepoint_feed(monkeypatch):
 def resolver(monkeypatch, sharepoint_feed):
     outcome: dict = {}
 
-    async def _resolve(collection_id, path, *, can_access):
+    async def _resolve(collection_id, path, *, can_access, read_scope):
         outcome["path"] = path
         outcome["can_access"] = can_access
         return outcome.get("result") or _resolved(collection_id)
 
     monkeypatch.setattr(route_module, "resolve_folder", _resolve)
 
-    async def _resolve_link(collection_id, link, *, can_access):
+    async def _resolve_link(collection_id, link, *, can_access, read_scope):
         outcome["link"] = link
         outcome["can_access"] = can_access
         return outcome.get("result") or _resolved(collection_id)
@@ -305,7 +305,7 @@ def test_an_agent_is_authorized_through_its_own_scope_and_named_in_the_audit(see
 def test_a_crawl_level_graph_failure_answers_502_not_500(seeded_app, resolver, monkeypatch):
     from connectors.sharepoint import crawler
 
-    async def _broken(collection_id, path, *, can_access):
+    async def _broken(collection_id, path, *, can_access, read_scope):
         raise crawler.CrawlError("could not resolve the drive-relative root")
 
     monkeypatch.setattr(route_module, "resolve_folder", _broken)
