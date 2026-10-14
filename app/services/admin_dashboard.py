@@ -29,6 +29,7 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -253,21 +254,16 @@ def setup_rail_without_waiting() -> dict | None:
 
 
 @contextlib.contextmanager
-def setup_rail_refresh_barred(timeout_s: float):
-    """Wait for a background refresh in flight, and start none, while the
-    caller closes the database connections that refresh reads.
-
-    The refresh holds `_setup_rail_refreshing` for its whole run, so holding
-    it here both waits the running one out and bars the next. Bounded, then
-    proceeds anyway, like `src.db`'s own close handshake: shutdown must never
-    wedge behind a slow read. Yields whether the bar is held.
-    """
+def setup_rail_refresh_barred(timeout_s: float) -> Iterator[bool]:
     held = _setup_rail_refreshing.acquire(blocking=False)
     if not held:
         logger.info("setup rail: waiting up to %.1fs for the background refresh before closing the database", timeout_s)
-        held = _setup_rail_refreshing.acquire(timeout=timeout_s)
+        held = _setup_rail_refreshing.acquire(timeout=max(timeout_s, 0.0))
         if not held:
-            logger.warning("setup rail: the background refresh is still running after %.1fs; closing anyway", timeout_s)
+            logger.warning(
+                "setup rail: the background refresh is still running after %.1fs; the database stays open",
+                timeout_s,
+            )
     try:
         yield held
     finally:

@@ -830,12 +830,6 @@ def close_tmp_handles(basetemp: str) -> None:
       same way. Key elements are matched by basetemp prefix only (a
       Postgres DSN is not a filesystem path). ``close_ducklake_sessions()``
       resets its own keys.
-
-    All closes run while a background admin setup-rail refresh is barred
-    (``setup_rail_refresh_barred``): a render may have left one reading these
-    singletons, and closing one under its statement crashes the worker. The
-    bar is taken on every teardown, as ``get_system_db()`` also closes on a
-    DATA_DIR change.
     """
     prefix = basetemp.rstrip(os.sep) + os.sep
 
@@ -851,10 +845,15 @@ def close_tmp_handles(basetemp: str) -> None:
     if _dash is not None:
         from app.api.health_probes import drain_budget_s
 
-        refresh_barred = _dash.setup_rail_refresh_barred(drain_budget_s())
+        refresh_bar = _dash.setup_rail_refresh_barred(drain_budget_s())
     else:
-        refresh_barred = _contextlib.nullcontext()
-    with refresh_barred:
+        refresh_bar = _contextlib.nullcontext(True)
+    with refresh_bar as refresh_barred:
+        if not refresh_barred:
+            raise RuntimeError(
+                "a background setup-rail refresh is still reading the DuckDB singletons; "
+                "refusing to close them under it"
+            )
         _db = sys.modules.get("src.db")
         if _db is not None and any(
             handle_outlives_tmp(p, basetemp)

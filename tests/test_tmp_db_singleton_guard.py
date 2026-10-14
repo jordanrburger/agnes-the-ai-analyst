@@ -182,16 +182,6 @@ class TestEndToEnd:
 
 class TestBackgroundRefresh:
     def test_close_waits_for_the_setup_rail_refresh_in_flight(self, tmp_path, monkeypatch):
-        """CI crash replay (#4334 follow-up): the setup rail refreshes on a
-        background thread that reads the DuckDB singletons, and the teardown
-        closed them under its statement — ``Fatal Python error: Segmentation
-        fault`` in a random web test. The refresh is held inside its DB read,
-        teardown starts beside it, and the close must not land until the read
-        is done. The hold is a pass-through on the refresh's first repo ask:
-        the real factory still runs. Teardown reports progress by finishing or
-        by logging that it waits, and only its own thread's records count, so
-        the refresh's area logs on this empty instance cannot pass for it.
-        """
         import src.db as db
         import src.repositories as repositories
         from app.services import admin_dashboard
