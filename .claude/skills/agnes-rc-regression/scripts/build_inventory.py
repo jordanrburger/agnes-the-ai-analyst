@@ -70,14 +70,14 @@ def api_routes(live: Path):
             }
 
 
-def hidden_routes(live: Path):
+def hidden_routes(live: Path, known_ids: set[str]):
     source = live / "app_routes.json"
     if not source.is_file():
         raise SystemExit(f"{source} missing: run app_routes.py first")
     seen = set()
     for route in json.loads(source.read_text()):
         method, path = route["method"], route["path"]
-        if (method, path) in seen:
+        if (method, path) in seen or f"API-{method}-{path}" in known_ids:
             continue
         seen.add((method, path))
         owner = owner_of(API_OWNERS, path, "C8") if path.startswith(("/api", "/auth", "/cli")) else "C1"
@@ -156,10 +156,11 @@ def main() -> None:
     args = parser.parse_args()
     run = args.run_dir
     live = run / "coverage" / "live"
+    shown = list(api_routes(live))
     rows = [
         *pages(run / "src"),
-        *api_routes(live),
-        *hidden_routes(live),
+        *shown,
+        *hidden_routes(live, {r["id"] for r in shown}),
         *mcp_tools(live),
         *cli_commands(live),
         *flags(run / "baseline" / "server-config.before.json"),

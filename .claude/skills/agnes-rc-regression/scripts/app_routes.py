@@ -7,16 +7,25 @@ from pathlib import Path
 from fastapi.routing import APIRoute, APIWebSocketRoute
 from starlette.routing import WebSocketRoute
 
+ISOLATED_UNSET = {"DATABASE_URL", "JWT_SECRET_KEY", "SESSION_SECRET"}
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="List the routes /openapi.json does not show (include_in_schema=False and WebSocket routes) by "
-        "building the app of the checkout on PYTHONPATH against a throwaway DATA_DIR. Run with PYTHONPATH=$RUN/src."
+        "building the app of the checkout on PYTHONPATH with DATA_DIR, STATE_DIR and CONFIG_DIR in a throwaway directory "
+        "and no AGNES_*, DATABASE_URL or secret variables, so no operator state is read or written. Run with "
+        "PYTHONPATH=$RUN/src."
     )
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory() as data_dir:
-        os.environ["DATA_DIR"] = data_dir
+    with tempfile.TemporaryDirectory() as scratch:
+        for name in list(os.environ):
+            if name.startswith("AGNES_") or name in ISOLATED_UNSET:
+                del os.environ[name]
+        for name in ("DATA_DIR", "STATE_DIR", "CONFIG_DIR"):
+            os.environ[name] = str(Path(scratch) / name.lower())
+            Path(os.environ[name]).mkdir()
         from app.main import create_app
 
         app = create_app()

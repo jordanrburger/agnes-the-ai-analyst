@@ -137,7 +137,7 @@ copy the token anywhere.
   `/admin/server-config` into `$RUN/baseline/server-config.baseline-instance.json`
   and list every difference to the RC's in `$RUN/baseline/baseline-instance.md`;
   a difference that explains a result is named in that finding.
-- Nothing else is tested on it, except W2C's read-only timing samples. It exists to answer "did `<prev>` do the same?"
+- Nothing else is tested on it, except W2C's timing samples (GET reads plus at most two chat turns it deletes afterwards). It exists to answer "did `<prev>` do the same?"
   for the deterministic suite and for exploratory findings, nothing more.
 - Both instances converge on `tests/remote/profiles/regression.yaml` (feature
   switches, non-secret chat and model settings, required groups). With
