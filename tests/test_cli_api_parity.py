@@ -2191,7 +2191,8 @@ class TestMarketplaceSetTokenParity:
             [self.MKT, "Parity token", "https://example.test/t.git", datetime.now(UTC), "C", "c@example.com"],
         )
         conn.close()
-        monkeypatch.delenv("AGNES_MARKETPLACE_PARITY_TOKEN_MKT_TOKEN", raising=False)
+        monkeypatch.setenv("AGNES_MARKETPLACE_PARITY_TOKEN_MKT_TOKEN", "")
+        monkeypatch.delenv("AGNES_MARKETPLACE_PARITY_TOKEN_MKT_TOKEN")
 
     def _snapshot(self, conn):
         row = _snapshot_table(conn, "SELECT token_env FROM marketplace_registry WHERE id = ?", [self.MKT])

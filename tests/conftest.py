@@ -577,7 +577,7 @@ def _guard_real_shell_config():
 # Harmless while the saved token was sent wherever AGNES_SERVER pointed; since
 # `get_token()` withholds a token saved for another server, a leaked
 # AGNES_SERVER signs every later CLI test out.
-_CLI_PROCESS_ENV = ("AGNES_SERVER", "AGNES_TOKEN", "AGNES_REAL_SERVER")
+_CLI_PROCESS_ENV = ("AGNES_SERVER", "AGNES_TOKEN", "AGNES_REAL_SERVER", "AGNES_NO_UPDATE_CHECK")
 
 
 @pytest.fixture(autouse=True)

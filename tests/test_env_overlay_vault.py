@@ -44,6 +44,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.delenv("AGNES_VAULT_KEY", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.delenv("AGNES_DB_URL", raising=False)
+    for name in ("AGNES_TEST_TOKEN", "AGNES_TEST_TOKEN2", "AGNES_TEST_TOKEN_A", "AGNES_TEST_TOKEN_B"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
 
     import src.db as db
 
