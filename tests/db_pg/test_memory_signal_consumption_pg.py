@@ -150,3 +150,44 @@ def test_the_limit_is_respected(repo):
     for i in range(3):
         _capture(repo, thread=f"c{i}")
     assert len(repo.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=2)) == 2
+
+
+def test_a_prompt_version_bump_keeps_consumed_lessons_consumed_and_offers_only_new_ones(repo):
+    old, new = SIGNALS_PROMPT_VERSION, SIGNALS_PROMPT_VERSION + 1
+    taught = _row(0)
+    gap = {**_row(1, "Nobody knows where churn is defined."), "signal_kind": "knowledge_missing", "subject": "churn"}
+    _capture(repo, rows=[taught, gap])
+    [conversation] = _pending(repo)
+    first, second = repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=old)
+    assert repo.mark_consumed(
+        source="chat",
+        thread_id="c1",
+        prompt_version=old,
+        updated_at=conversation["updated_at"],
+        proposal_ids={first["id"]: "prop_bench", second["id"]: None},
+    )
+
+    reworded = {**_row(0, "Bench is the is_bench flag."), "subject": "  Definition   of BENCH "}
+    fresh = {**_row(1, "Fiscal year starts in July."), "subject": "fiscal year"}
+    repo.replace_for_conversation(
+        source="chat", thread_id="c1", conversation_end=T0, prompt_version=new, rows=[reworded, fresh]
+    )
+    rows = {r["subject"]: r for r in repo.list_signals(prompt_version=new, limit=10)}
+    assert rows["  Definition   of BENCH "]["consumed_by_proposal_id"] == "prop_bench"
+    assert rows["  Definition   of BENCH "]["consumed_at"] is not None
+    assert rows["fiscal year"]["consumed_at"] is None
+    [offered] = repo.unconsumed_conversations(prompt_version=new, limit=10)
+    remaining = repo.signals_for_conversation(source="chat", thread_id="c1", prompt_version=new)
+    assert [s["subject"] for s in remaining] == ["fiscal year"]
+    assert repo.list_signals(prompt_version=old, limit=10) == []
+
+    repo.replace_for_conversation(
+        source="chat", thread_id="c2", conversation_end=T0, prompt_version=old, rows=[_row(0)]
+    )
+    [other] = [p for p in _pending(repo) if p["thread_id"] == "c2"]
+    _consume(repo, other)
+    repo.replace_for_conversation(
+        source="chat", thread_id="c2", conversation_end=T0, prompt_version=new, rows=[_row(0)]
+    )
+    assert [p["thread_id"] for p in repo.unconsumed_conversations(prompt_version=new, limit=10)] == ["c1"]
+    assert offered["thread_id"] == "c1"
