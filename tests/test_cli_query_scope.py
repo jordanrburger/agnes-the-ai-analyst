@@ -324,6 +324,23 @@ class TestDryRun:
         assert report["check_note"]
         mock_post.assert_not_called()
 
+    def test_an_auto_dry_run_of_a_table_that_is_not_local_asks_the_server(self, tmp_config, server_accepts_dry_run):
+        import duckdb
+
+        db_dir = tmp_config / "local" / "user" / "duckdb"
+        db_dir.mkdir(parents=True)
+        conn = duckdb.connect(str(db_dir / "analytics.duckdb"))
+        conn.execute("CREATE TABLE nums (n INTEGER)")
+        conn.close()
+
+        with patch("cli.client.api_post", return_value=_resp(200, self._REPORT)) as mock_post:
+            local = runner.invoke(app, ["query", "--dry-run", "--json", "WITH c AS (SELECT n FROM nums) SELECT * FROM c"])
+            remote = runner.invoke(app, ["query", "--dry-run", "--json", "SELECT order_id FROM ue JOIN nums ON true"])
+
+        assert json.loads(local.output)["scope"] == "local"
+        assert json.loads(remote.output)["engine"] == "bigquery"
+        assert mock_post.call_count == 1
+
     def test_a_cached_capability_never_lets_a_dry_run_reach_a_server_that_lacks_it(self):
         older_server = MagicMock()
         older_server.headers = {"X-Agnes-Accepts": "session-gzip"}

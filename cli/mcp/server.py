@@ -52,6 +52,7 @@ from cli.lib.client_session import search_session_params
 from cli.lib.query_dry_run import (
     UNSUPPORTED_SERVER_MESSAGE,
     local_report,
+    runs_locally,
     server_supports_query_dry_run,
 )
 from cli.lib.query_scope import (
@@ -138,9 +139,11 @@ def _dry_run_query(sql: str, scope: str) -> dict:
             raise FileNotFoundError(f"Local DuckDB not found under {workspace}. Run pull() first to sync data.")
         return local_report(sql)
     if scope == "auto":
-        chosen, note = decide_scope(sql, resolve_data_workspace())
-        if chosen == "local":
+        workspace = resolve_data_workspace()
+        chosen, note = decide_scope(sql, workspace)
+        if chosen == "local" and runs_locally(sql, workspace):
             return local_report(sql)
+        chosen = "server"
     result = _post_query(sql, limit=1, dry_run=True)
     result["scope"] = chosen
     if note:
