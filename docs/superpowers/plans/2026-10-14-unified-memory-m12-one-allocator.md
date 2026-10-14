@@ -20,12 +20,14 @@
 
 - **Cross-plan review of 2026-10-14** (supersedes anything below that contradicts it):
   - **`OWNER_READS` already exists** (M11 creates it with the owner's notebook-route read); M12 extends it with the owner's own `knowledge_search` and bundle reads, and does not create it.
-  - **`observed_at` is M11's.** M11's `create` takes `observed_at` and defaults it to the creation time, so Ruling 11's fallback and Task 5 Step 3 (adding `observed_at` again) are dropped; Task 5's not-null assertion holds through M11's default. The renderer prints `observed_at`.
+  - **`observed_at` is M11's.** M11's `create` takes `observed_at` and defaults it to the creation time, so Ruling 11's fallback and the step that added `observed_at` again are gone from Task 5; Task 5's not-null assertion holds through M11's default. The renderer prints `observed_at`.
   - **Stale notes:** Ruling 4's "spec §14 says none" is out of date (§14 now says small, for this migration); self-review gap 3 (default-agent notes between M11 and M12) is handled by M11's amendment.
   - **Devin review of 2026-10-14:** `agent_bundle` selects from the already-ranked list with `within_budget` (allocation without a second sort), so support and recent use still decide what fits; `core_set` keeps its interface for callers that pass their own counts. `build_personal_bundle` keeps the request context's `organisation_subject`: a narrowed session (an agent PAT, a scoped agent) gets organisation items through its own scope, never the user's wider grants; only `agent_id` is cleared, because the bundle is the person's laptop copy.
   - **M14 depends on this plan** for the personal budget (`within_share`); keep `within_share` and `quota` public.
+  - **Vašek Nosek's review of 2026-10-14** (#4481, his point 13): `readable_agent_memories` takes `Sequence[ReadScope]`, so every call passes `reader_scopes(reader_ids)`, as main's three callers do; a list of user ids would fail closed and withhold every note. Task 5's test adds one case (exception 2), modelled on `tests/db_pg/test_sharepoint_derived_content_pg.py::test_an_agent_note_carries_its_session_files_and_the_owner_view_follows_them`: a note whose recorded SharePoint files (`dependencies.record(SubjectKind.AGENT_MEMORY, <note id>, [<file>])`) the reader cannot open is not admitted, and one they can open is. That existing test keeps passing through Task 5's selection.
+  - **Sequencing is open** (his closing point): he suggests merging the spec amendment and the M9–M11 amendments now, keeping M12–M14 as outlines, and re-planning each once the milestone before it lands, with the cross-plan bullets folded into the task text. Jordan Burger decides; until then these blocks stay at the top and win over the task text.
 
-- **Order.** Build after M11 is merged; M8, M9, M9a and M10 are under it. This plan uses the names M11's Produces blocks define, unchanged: `MemoryReader.notebook_of_user`, `.notebook_of_agent`, `.agent_run`, `.agent_shared`, `memory_notes_repo()` and its `list_active(*, reader)` and `create(...)`, `notebook_reader`, `notebook_scope` (`src/corporate_memory/notebook.py`), `personal_mode` (`app/chat/user_memory.py`), `user_memory_settings_repo()` with `get_mode` and `set_mode`, and M11's `active_memories_for_readers(agent_row, reader_ids)`. Before you start, `git grep` each one on `main`. If a name differs, use `main`'s and list the difference in the PR.
+- **Order.** Build after M11 is merged; M8, M9, M9a and M10 are under it. This plan uses the names M11's Produces blocks define, unchanged: `MemoryReader.notebook_of_user`, `.notebook_of_agent`, `.agent_run`, `.agent_shared`, `memory_notes_repo()` and its `list_active(*, reader)` and `create(...)`, `notebook_reader`, `notebook_scope` (`src/corporate_memory/notebook.py`), `personal_mode` (`app/chat/user_memory.py`), `user_memory_settings_repo()` with `get_mode` and `set_mode`, and M11's `active_memories_for_readers(agent_row, reader_ids, *, shared_only=False)` (Task 5 passes `shared_only`). Before you start, `git grep` each one on `main`. If a name differs, use `main`'s and list the difference in the PR.
 - **Ownership.** This milestone rewrites code Zdenek Srotyr owns: `app/chat/user_memory_rules.py`, the engine's user-memory members in `app/api/kai.py`, and `app/chat/user_memory.py`. Ask him for review.
 - **From the spec, verbatim** (these bind every task):
   - §8.1: "Personal scopes reach only private sessions, and only on these agents (U6, revised 2026-10-12): the person's default agent, and agents the person owns; anyone else's agent only when the person turned personal memory on for that agent, and the agent's owner did not refuse it for the agent (a profile flag, "callers' personal memory", on by default)."
@@ -71,7 +73,7 @@
     **The native window.** Between #4484 and this plan's Task 7, a default agent's notes reach the model only on the embedded engine (`chat.provider: kai-agent`), because the native runner (`docker`) has no `agnes_memory.md` channel until Task 7. Checked 2026-10-14 in the infra definitions: dev, production and the customer pilot pin `chat_provider = "kai-agent"`, the fleet module sets `kai-agent` or leaves it at its `kai-agent` default, and the one VM on `docker` is an internal sandbox-inspector instance. So the window is left to this plan. If an instance moves web chat to `docker` before M12 ships, pull Task 7's native `agnes_memory.md` channel forward as a standalone fix with every gate above. If wrong (a later change routes a default agent through the agent channel), the agent file would carry the person's notes past those gates; the test fails first.
   - **Ruling 9: the precedence rule is written once and rendered into both note files, not into `km_approved.md`.** `src/memory_rules.py`'s module docstring records why the organisation file states provenance only: a reading instruction above colleagues' notes cost trust in two adversarial reviews. The conflict the rule settles arises when a note is read. If wrong, the organisation file never states precedence itself.
   - **Ruling 10: a note line stays `- [id] (YYYY-MM-DD) text`.** No revision appears in it, because `remember`'s `replaces` takes the bare id the line shows. If wrong, nothing records which revision of a note a session received; M12 records no note usage (Ruling 12).
-  - **Ruling 11: the rendered date is `observed_at`, falling back to `created_at`.** M11's migration sets `observed_at` for every migrated note. M11's `create` takes no `observed_at`, so a new note uses the fallback until its writer passes one (a spec gap, listed in Self-review).
+  - **Ruling 11: the rendered date is `observed_at`.** M11 sets it on every note: its migration for migrated notes, and `create`, which defaults it to the creation time, for new ones; every M11 read returns it. M12 adds no fallback and no `observed_at` read of its own.
   - **Ruling 12: only organisation items are recorded as delivered or retrieved.** No surface reads note usage before M14. If wrong, personal usage history starts at M14.
   - **Ruling 13: retrieval sees the notebook as it is now.** Search applies no activation cutoff. Search hits keep `type: "knowledge"` and gain `origin` (`organisation`, `personal`, `agent`) and `origin_label` (`organisation`, `your note`, `agent note`).
   - **Ruling 14: the native provider writes a session's memory into that session's own `.claude`** whenever the session:
@@ -922,7 +924,6 @@ git commit -m "feat(memory): a person's notes reach their private conversations 
 
 **Files:**
 - Modify: `app/chat/session_memory.py` (`SessionMemory`, `admitted`, `select_session_memory`, `note_tokens`, `within_share`)
-- Modify: M11's `src/repositories/memory_notes_pg.py` (every returned row gains `observed_at`, the current revision's)
 - Modify: `app/api/agents_admin.py::_in_budget_ids` (`:1799`), `app/chat/user_memory.py::_notes_a_new_conversation_would_load` (`:315`), `scripts/bench_memory/agnes.py::read_notebook` (`:160`)
 - Modify: `app/chat/agent_profile.py` (delete `_MEMORY_BUDGET_CHARS` `:76` and `select_in_budget` `:1087` once nothing imports them)
 - Test: `tests/db_pg/test_session_memory_pg.py` (one new test)
@@ -983,11 +984,7 @@ The tight budget is 30 tokens. A personal line (`- [p2] (YYYY-MM-DD) Personal no
 Run: `.venv/bin/pytest tests/db_pg/test_session_memory_pg.py -q -m pg_only -k approved_after`
 Expected: FAIL with `ImportError: cannot import name 'select_session_memory'`.
 
-- [ ] **Step 3: `observed_at` on note rows**
-
-In M11's `memory_notes_pg.py`, the read that builds a row selects the current revision's `observed_at` and returns it as `"observed_at"`. Every other key stays as M11 defined it.
-
-- [ ] **Step 4: Implement the selection**
+- [ ] **Step 3: Implement the selection** (M11 already returns `observed_at` on every row, Ruling 11)
 
 Append to `app/chat/session_memory.py`:
 
@@ -1029,10 +1026,10 @@ def _until(rows: list[dict], as_of: datetime | None) -> list[dict]:
 def _personal_notes(context: SessionMemoryContext) -> list[dict]:
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_notes_repo
-    from src.sharepoint_access.manifest import readable_agent_memories
+    from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
 
     reader = MemoryReader.notebook_of_user(context.personal_user_id)
-    rows = readable_agent_memories(list(context.reader_ids), memory_notes_repo().list_active(reader=reader))
+    rows = readable_agent_memories(reader_scopes(context.reader_ids), memory_notes_repo().list_active(reader=reader))
     return _until(rows, context.as_of)
 
 
@@ -1090,7 +1087,7 @@ def within_share(notes: Sequence[dict], scope: str, *, budget: RulesBudget | Non
 
 `note_line` is Task 6's. Until Task 6 lands, add a minimal `note_line` to `src/memory_rules.py` that returns `f"- [{note['id']}] {note.get('content') or ''}"`; Task 6 replaces it.
 
-- [ ] **Step 5: Re-point the in-budget readers** (Ruling 7)
+- [ ] **Step 4: Re-point the in-budget readers** (Ruling 7)
 
 - **`_in_budget_ids`** (`app/api/agents_admin.py`). M11 lists the notebook's active notes with its reader; keep that read. Replace the `select_in_budget(rows, _MEMORY_BUDGET_CHARS)` line with:
 
@@ -1125,12 +1122,12 @@ def within_share(notes: Sequence[dict], scope: str, *, budget: RulesBudget | Non
 
 - **The old helpers.** `git grep -n "select_in_budget\|_MEMORY_BUDGET_CHARS" -- app src scripts` must then find only `app/chat/agent_profile.py`'s own render path, which Task 7 deletes.
 
-- [ ] **Step 6: Run it and the façade suites**
+- [ ] **Step 5: Run it and the façade suites**
 
 Run: `.venv/bin/pytest tests/db_pg/test_session_memory_pg.py tests/test_agent_memory_admin_api.py tests/db_pg/test_chat_user_memory_pg.py tests/test_chat_user_memory.py -q`
 Expected: PASS. A test that asserted an `in_budget` split at exactly 24,000 characters of content pinned the old unit (Ruling 6). Change its fixture size, not the assertion that the over-budget note is flagged.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
 git add app/chat/session_memory.py app/chat/user_memory.py app/api/agents_admin.py app/chat/agent_profile.py src/repositories/memory_notes_pg.py src/memory_rules.py scripts/bench_memory/agnes.py tests/
@@ -2027,7 +2024,7 @@ Expected: PASS. A search test that compared a whole hit dict pinned its shape; a
 `tests/db_pg/test_memory_isolation_sweep_pg.py` asserts that no route returns a personal row to anyone, the owner included. M12 deliberately lets the owner retrieve their own note through `GET /api/knowledge/search` and `GET /api/memory/bundle?include=personal`.
 - In the fixture, seed a third person (`outsider1`) who owns nothing, and add their header.
 - The outsider and the admin must never receive `SECRET` on any route.
-- The owner may receive it only on the routes in a new `OWNER_READS = {"GET /api/knowledge/search": "the owner's own note, labelled", "GET /api/memory/bundle": "the owner's own notes, on include=personal"}`. Everywhere else the owner must not receive it either.
+- The owner may receive it only on the routes M12 adds to M11's `OWNER_READS` (it exists; extend it, do not create it): `{"GET /api/knowledge/search": "the owner's own note, labelled", "GET /api/memory/bundle": "the owner's own notes, on include=personal"}`. Everywhere else the owner must not receive it either.
 - The PR names this change.
 
 Run: `.venv/bin/pytest tests/db_pg/test_memory_isolation_sweep_pg.py -q -m pg`

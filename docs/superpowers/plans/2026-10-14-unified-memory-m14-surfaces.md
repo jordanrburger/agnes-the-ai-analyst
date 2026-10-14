@@ -35,7 +35,27 @@
     - **"Your agents" never fetches a caller's note.** The façade's list route gains `shared: bool | None = None`; with `shared=true` the owner's read uses `MemoryReader.agent_shared(agent_id)` (M11), which admits `agent:<id>` and no `agent:<id>/user:*` note, so a caller's private notes never leave the server. `agentLessons` passes `shared: true`. Task 2's route test adds one case: an owner's `shared=true` list of an agent with one caller-private and one shared pending note returns only the shared one (exception 2).
     - **The view loads with agent capture, not personal memory.** `GET /api/me/memory/settings` returns `agent_lessons_available` (corporate memory, agent profiles and `agent_memory_capture` on), and the owned-agents and lessons queries are enabled by it, so an owner on an instance with personal memory off still sees and decides their agents' lessons.
     - **The setting's copy names only typed chats** (spec §18 Q5, reversed 2026-10-14).
-  - **Each note outside the budget says so** (Vašek Nosek's gap list, #4475). Today `/me/memories` shows one warning ("Some notes are over the limit and are not loaded") but not which notes. Every active row whose `in_budget` is `false` (M12's `within_share` for its scope) carries the status cell "Not loaded: over the limit", on About you and under Your agents, through `noteColumns`. A save is never refused for the budget: the budget is an admin setting that can shrink, and refusing would keep the oldest notes over the newest.
+  - **Vašek Nosek's review of 2026-10-14** (#4481; supersedes the tasks below where they differ):
+    - **Turning consent up needs the person at the page, never a token** (his point 4). Claude Code on the person's laptop holds their personal access token and runs `agnes memory notes`, so a token that can raise consent lets an agent approve or rewrite its own notes. `PUT /api/me/memory/settings`, `POST /api/me/memory/notes/{memory_id}/promotion-draft`, and the PATCH actions `approve`, `edit`, `restore` and `promote` answer `403 session_required` to any non-interactive credential, with the message "Open What Agnes remembers to do this". The rest (`GET`, `archive`, `DELETE` with or without `erase`) keep taking the token: they only lower what Agnes keeps. In `app/api/me_memory.py`:
+
+      ```python
+      _SESSION_ONLY_ACTIONS = frozenset({"approve", "edit", "restore", "promote"})
+
+
+      def _require_interactive(request: Request) -> None:
+          if non_interactive_credential_kind(request) is not None:
+              raise HTTPException(
+                  status_code=403,
+                  detail={"code": "session_required", "message": "Open What Agnes remembers to do this"},
+              )
+      ```
+
+      importing `non_interactive_credential_kind` from `app.auth.dependencies`. `put_settings` and `draft_note_promotion` call it first; `act_on_note` calls it when `body.action in _SESSION_ONLY_ACTIONS`. Each of the three routes takes `request: Request`. Task 2's test adds one case (exception 2): the person's PAT gets `403 session_required` on `approve` and `PUT /settings`, and `200` on `archive`. Task 5's CLI drops `approve`, `edit`, `restore`, `promote` and `settings set`; it keeps `list`, `show`, `remove` and `erase`, and `agnes memory settings` shows the setting and names the page. The API reference (Task 4) and the CLI reference say which actions need the page. This replaces the "every route takes the person's session or a personal access token" sentence everywhere it appears.
+    - **Build after Jordan Burger's U5 ruling** (his point 9). The setting's three values (`off`/`propose`/`auto`), the "Waiting for you" view and the notice wording all follow U5-1. If it rules one Ask/Auto setting defaulting to Auto with "Remembered: X [Undo] [Edit]", re-plan Tasks 3, 5, 7 and 9 on that model before building any of them.
+    - **The budget comes from M12's `within_share`, not `_in_budget_ids`** (his point 15). `_note_rows` computes `in_budget = {note["id"] for note in within_share(memory_notes_repo().list_active(reader=reader), PERSONAL)}`, importing `within_share` from `app.chat.session_memory` and `PERSONAL` from `src.corporate_memory.allocation`; the import of `_in_budget_ids` from `app.api.agents_admin` goes, and the Consumes entry "`_in_budget_ids`, listing with a reader (M11 Task 5)" becomes M12's `within_share`.
+    - **A person can withdraw a promotion** (his point 11). `NoteActionRequest.action` gains `withdraw`, which calls M13's withdrawal (its review block), so a note no longer reads "Under review" for ever. `withdraw` lowers what is shared, so a token may send it.
+    - **"Your agents" is half a surface** (his point 10). Pending lessons with Save and Dismiss only, while active notes, callers' notes, sharing and promotion stay CLI-only. Whether agent memory belongs on the agent's own page (the builder has no notes panel) instead of the person's page is for Jordan Burger; until then Task 7 builds nothing more of it.
+  - **Each note outside the budget says so** (Vašek Nosek's gap list, #4475; Task 7 builds it, in `noteColumns`). Today `/me/memories` shows one warning ("Some notes are over the limit and are not loaded") but not which notes. Every active row whose `in_budget` is `false` (M12's `within_share` for its scope) carries the status cell "Not loaded: over the limit", on About you and under Your agents, through `noteColumns`. A save is never refused for the budget: the budget is an admin setting that can shrink, and refusing would keep the oldest notes over the newest.
   - **Inbox notices, if U5-3 is ruled** (Vašek Nosek's U5 review on #4314; recommendation: one notification path). Build on #4464's seams, never a second mechanism:
     - **Personal:** "Agnes remembered N things about you" is `app/services/rolling_notify.py::announce_count(user_id, payload, count, *, resolution)` (#4464 S2). `payload` is the normal inbox envelope with `event_key = "memory_remembered:<user_id>"`, `target_type`/`target_id` on the person, and the URL `/me/memories`. `count == 0` closes the item as handled, and a higher count re-arms it. It is an Update, not added to `NEEDS_YOU_KINDS`, unless notes are waiting for the person (Ask), in which case it is "Agnes wants to remember N things" and is work. Call it after the router writes and after each decision on the page.
     - **Organisation:** "Memory review: N items wait on you" is one rolled-up admin queue (#4464 S1): a `_Queue` row in `src/repositories/admin_queue_items_pg.py`, a `SignalSpec` in `app/web/admin_signals.py` (zone `needs_you`, severity `action`), a card builder in `_CARDS`, the `_QUEUE_NOUNS` pair and the `_OUTCOMES` texts in `app/services/admin_queue_notify.py`, with the key in `ROLLED_UP_QUEUES`, and `@refreshes_admin_queue` on the review decide paths. A small PR of its own after #4464 S1 lands, not part of this milestone.
@@ -67,7 +87,7 @@
 
 **For this milestone:**
 
-- **Order.** Build after M11, M12 and M13 are merged, so after M9, M9a and M10 too. M14 uses M12's budget (cross-plan review below). This milestone moves surfaces Zdenek Srotyr owns (`/me/memories`, `/api/me/memory/notes`, `agnes memory notes`). Ask him for review, and do not arm auto-merge until he approves.
+- **Order.** Build after M11, M12 and M13 are merged, so after M9, M9a and M10 too, and after Jordan Burger's U5 ruling (see the review block above). M14 uses M12's budget (cross-plan review below). This milestone moves surfaces Zdenek Srotyr owns (`/me/memories`, `/api/me/memory/notes`, `agnes memory notes`). Ask him for review, and do not arm auto-merge until he approves.
 - **The hold stands.** This PR does not lift it. It makes the hold one constant (Task 1) that the page reads, so lifting it later is a one-line PR that changes the page's wording without touching the page.
 - **Names from M11's Produces blocks, used exactly:**
   - `MemoryReader.notebook_of_user(user_id)` (`src/corporate_memory/scope.py`);
@@ -995,7 +1015,8 @@ directive_findings}`: a statement for everyone drafted from a note in use; nothi
 memory_not_active`, `501 organization_scope_unavailable`.
 
 `GET /api/me/memory/settings` — `200 {mode, personal_available, organisation_available,
-automatic_capture, budget_chars}`. `mode` is `off`, `propose` or `auto`, null where personal memory
+agent_lessons_available, automatic_capture, budget_chars}`. `agent_lessons_available` says whether
+your agents' lessons can wait for you (corporate memory, agent profiles and agent lesson capture on). `mode` is `off`, `propose` or `auto`, null where personal memory
 is not available to the caller. `automatic_capture` is `off` (no automatic capture on this
 instance), `held` (everything it finds waits for the person, whatever `mode`) or `gated` (under
 `auto`, a note about the person in their own words is saved at once). `PUT` with `{mode}` → the same

@@ -17,7 +17,8 @@
 
 ## Global Constraints
 
-- **Cross-plan review of 2026-10-14** (supersedes anything below that contradicts it): the organisation signal filter is M10's (Task 4 Step 4 is now a check, not an edit); ruling R3 keeps only its first half (who may promote an agent's note); the person's routes live at `/api/me/memory/notes*` (M14); the promotion's audit row carries no `link_id` or `signal_id`.
+- **Cross-plan review of 2026-10-14** (supersedes anything below that contradicts it): the organisation signal filter is M10's (Task 4 Step 4 is now a check, not an edit); ruling R3 keeps only its first half (who may promote an agent's note); the person's routes live at `/api/me/memory/notes*` (M14), so Task 6's person-side suggest route is not built here: M14's PATCH action `promote` on `/api/me/memory/notes/{id}` is the person's path, and M13 builds only the façade's; the promotion's audit row carries no `link_id` or `signal_id`.
+- **Vašek Nosek's review of 2026-10-14** (#4481, his point 11): **a promotion can be withdrawn.** Without it a note whose proposal stays open, or whose signal no improvement run picks up (organisation capture turned off after the submission), reads "Under review" for ever. The façade's PATCH gains the action `withdraw` on a note whose latest link is `submitted`, for the note's curator only: in one transaction it sets the promotion signal's `withdrawn_at` and the `withdrawn_at` of every `improvement_proposal_evidence` row for its thread (`promotion:<link id>`), so Task 2's trigger sets the link `withdrawn`, and an open proposal loses that support at its next refresh. A link already `applied` or `not_applied` answers `409 promotion_settled`. Task 6's route test adds one case (basic coverage): withdraw a submitted promotion, the list shows no promotion state, and a second withdraw answers `409 promotion_not_submitted`. M14's person route gets the same action. Audited as `agent.memory.promotion_withdraw` (catalogued with the other two).
 
 - **Order.** Build after M11 (notes in `memory_items`, `memory_notes_repo()`, the notebook readers) and M9a (`memory_signals.agent_id`, `improvement_proposal_evidence.agent_id`) are merged. M14 builds on this milestone; its `PATCH /api/me/memory/notes/{id}` takes this plan's `promote` action over the same `promote_note` service. Ruling: the promotion's audit row carries no `link_id` or `signal_id`: the signal's thread is `promotion:<link id>`, so an audit reader could otherwise join an organisation signal back to a person's private note (cost if wrong: an admin tracing a promotion uses the link table, which only the note's owner reads).
 - **From the spec, verbatim** (§9 and U11, U19; these are the acceptance rules):
@@ -679,7 +680,6 @@ git commit -m "feat(memory): submit a note's generalised statement as a confirme
 **Files:**
 - Modify: `src/repositories/improvement_proposals_pg.py` (`EVIDENCE_KIND_PROMOTION`, `EVIDENCE_KINDS` at `:24-25`)
 - Modify: `src/corporate_memory/improvement_agent.py` (`_evidence` at `:68-80`; `run_improvement` at `:472-474`)
-- Modify: `src/corporate_memory/scope.py` (`MemoryReader.signal_clause`)
 - Modify: `src/repositories/memory_item_links_pg.py` (`reconcile`)
 - Modify: `src/corporate_memory/promotion.py` (`settle_promotions`)
 - Modify: `src/corporate_memory/review.py` (`decide`, after its transaction at `:219-222`)
@@ -693,7 +693,7 @@ git commit -m "feat(memory): submit a note's generalised statement as a confirme
   - `ReconcileKey(created_at: datetime, id: str)` and `ReconcilePage(changed: int, scanned: int, last: ReconcileKey | None)` in `memory_item_links_pg.py`.
   - `MemoryItemLinksPgRepository.reconcile(*, max_attempts: int, moved_decisions: Sequence[str], proposal_id: str | None = None, after: ReconcileKey | None = None, limit: int = 500) -> ReconcilePage` (a write; scans the next `limit` submitted links after `after` in `(created_at, id)` order and returns how many reached a terminal status, how many it scanned, and the last key scanned).
   - `settle_promotions(*, proposal_id: str | None = None) -> int` in `promotion.py`; never raises.
-  - `MemoryReader.organisation().signal_clause` admits a confirmed explicit capture whatever its `agent_id`.
+  - No change to `MemoryReader.signal_clause`: M10's organisation reader already admits a promotion (Step 4).
 
 - [ ] **Step 1: Write the failing tests** (test 1: exception 2, what crosses to the organisation; test 2: exception 3, outcome derivation that running the product does not exercise)
 
@@ -868,7 +868,7 @@ If M10 renamed `improvement_proposals_repo().get`'s reader argument, or M11 name
 - [ ] **Step 2: Run them to verify they fail**
 
 Run: `.venv/bin/pytest tests/db_pg/test_memory_promotion_pg.py -q -m pg`
-Expected: FAIL. The first test fails at `stats["direct_signals"] == 1` (M9a's `agent_id IS NULL` filter keeps the agent's signal from `claim_direct`) or with `ValueError: unknown_evidence_kind:promotion`; the second with `ImportError: cannot import name 'settle_promotions'`.
+Expected: FAIL. The first test fails with `ValueError: unknown_evidence_kind:promotion`; the second with `ImportError: cannot import name 'settle_promotions'`.
 
 - [ ] **Step 3: The evidence kind**
 
@@ -2044,11 +2044,10 @@ Open the PR with "Refs #3258", "Refs #3113" and "Refs TEAG-293", tag Zdenek Srot
   - §8.4 the conflict card from the person's own view, nothing blocked (Task 7).
   - §7 readers: every new read takes a `MemoryReader` and is swept (Task 3); the link is readable only by the note's curator (Tasks 3 and 6).
   - §11 surfaces: REST (Task 6), CLI (Task 6), no MCP tool (Task 6), web (Task 8), user docs (Task 10).
-- **Rulings made here** (each also inline): R1 `rescope` is a note revision, not a proposal row; R2 `promote` is a new action on active notes, `suggest` unchanged; R3 an agent note is promoted by its curator, and the organisation signal clause admits confirmed explicit captures whatever their `agent_id`; R4 outcomes are written by `reconcile` after decisions and runs, never on a read; R5 withdrawal by trigger, no foreign key on `signal_id`; R6 a `target_action` column; R7 a given-up signal is `not_applied`; R8 holder precedence open > applied > rejected, skipping retargeted and promoted rejections; R9 the draft uses the signal pass's own policy and falls back to an empty field; R10 600-character statements and the shared hourly cap; R11 the card is read-time, lexical, at the same-lesson threshold, pending personal notes only; R12 the promotion signal's identity; R13 an account erase deletes the person's promotion signals; R14 promotion state only for the curator; R15 new row fields omitted when empty, `can_suggest` on the list; R16 promotion evidence is support but not in the per-kind judgement metric; R17 no CBB slice; R18 any active note, `observed` or a replacement, may be promoted; R19 unsharing a note with no writer returns it to the owner's caller scope.
+- **Rulings made here** (each also inline): R1 `rescope` is a note revision, not a proposal row; R2 `promote` is a new action on active notes, `suggest` unchanged; R3 an agent note is promoted by its curator (the organisation signal clause is M10's and unchanged); R4 outcomes are written by `reconcile` after decisions and runs, never on a read; R5 withdrawal by trigger, no foreign key on `signal_id`; R6 a `target_action` column; R7 a given-up signal is `not_applied`; R8 holder precedence open > applied > rejected, skipping retargeted and promoted rejections; R9 the draft uses the signal pass's own policy and falls back to an empty field; R10 600-character statements and the shared hourly cap; R11 the card is read-time, lexical, at the same-lesson threshold, pending personal notes only; R12 the promotion signal's identity; R13 an account erase deletes the person's promotion signals; R14 promotion state only for the curator; R15 new row fields omitted when empty, `can_suggest` on the list; R16 promotion evidence is support but not in the per-kind judgement metric; R17 no CBB slice; R18 any active note, `observed` or a replacement, may be promoted; R19 unsharing a note with no writer returns it to the owner's caller scope.
 - **Spec amendments this plan needs** (make them in the spec PR beside it):
   - §4.1 `improvement_proposals` row: drop "Gains the action `rescope`"; §9: "`rescope`, a revision of the same item applied by the agent's owner" (R1).
   - §4.1 `memory_item_links`: add `target_action` (R6).
-  - §5.5 item 2: the organisation reads filter `agent_id IS NULL` except for confirmed explicit captures, which U19 sends into review (R3).
   - U19: "submits it with **Suggest for everyone** (`suggest_note`…)" becomes "(a promotion, §9)", since `suggest_note` moves a pending note out of the notebook and U19 keeps the note.
   - §9: name the outcome of a signal the improvement agent gives up on (R7), say outcomes are settled after decisions and runs (R4), and replace the rebuild §5.8 reference for the account case with the rule of R13.
   - §8.4: "the router finds" becomes "the owner's list finds, when it is read" (R11).
