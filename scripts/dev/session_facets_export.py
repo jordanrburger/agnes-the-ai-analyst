@@ -68,10 +68,8 @@ SCRUBBERS = (
     (re.compile(r"\b\d{1,3}(\.\d{1,3}){3}\b"), "<ip>"),
     (re.compile(r"\b(?:[a-z0-9-]+\.){2,}[a-z]{2,}\b", re.IGNORECASE), "<host>"),
     (re.compile(r"\b[0-9a-f]{12,}\b", re.IGNORECASE), "<id>"),
-    (
-        re.compile(r"\+?\(?\d[\d ().-]{7,}\d"),
-        lambda m: "<phone>" if sum(c.isdigit() for c in m.group()) >= 9 else m.group(),
-    ),
+    (re.compile(r"\+\d{1,3}[ .-]?\(?\d{1,4}\)?(?:[ .-]?\d{2,4}){2,4}\b"), "<phone>"),
+    (re.compile(r"\(\d{3}\)\s?\d{3}[ .-]\d{4}\b"), "<phone>"),
     (re.compile(r"\b\d{7,}\b"), "<num>"),
     (re.compile(r"\b(?:sk|pat|ghp|xox[bp])[-_][A-Za-z0-9_-]{8,}"), "<token>"),
 )
@@ -219,17 +217,27 @@ def export_api(profile: str, *, limit: int | None, scrub_text: bool, salt: str) 
     page = 500
     offset = 0
     total = 0
+    first_page: set[tuple[str, str]] | None = None
     while True:
         batch = get("/facets", limit=page, offset=offset)
         page_rows = batch.get("rows") or []
         total = batch.get("total") or 0
+        if first_page is None:
+            first_page = {(row["source"], row["thread_id"]) for row in page_rows}
+            first_total = total
         for row in page_rows:
             rows.setdefault((row["source"], row["thread_id"]), row)
         offset += len(page_rows)
         if not page_rows or offset >= total or (limit and len(rows) >= limit):
             break
-    if not limit and len(rows) != total:
-        out["paging_warning"] = f"{len(rows)} distinct facets exported, server reported {total}; re-run when idle"
+    recheck = get("/facets", limit=page, offset=0)
+    recheck_keys = {(row["source"], row["thread_id"]) for row in recheck.get("rows") or []}
+    changed = recheck_keys != first_page or recheck.get("total") != first_total or total != first_total
+    if changed or (not limit and len(rows) != total):
+        out["paging_warning"] = (
+            f"facets changed during the export ({len(rows)} exported, server total {first_total} -> "
+            f"{recheck.get('total')}); rows may be missing, re-run when no analysis pass is running"
+        )
         print(out["paging_warning"], file=sys.stderr)
     rows = list(rows.values())[:limit] if limit else list(rows.values())
     out["facets"] = [shape_facet(row, hashed, scrub_text) for row in rows]
@@ -337,11 +345,11 @@ def export(dsn: str, *, limit: int | None, scrub_text: bool, salt: str) -> dict:
                 run_id = active[0]
                 out["active_run_id"] = run_id
                 cur.execute(
-                    "SELECT t.topic_id, t.size AS fit_size, count(a.thread_id) AS live_size, t.mean_distance, "
+                    "SELECT t.topic_id, count(a.thread_id) AS size, t.size AS fit_size, t.mean_distance, "
                     "t.provisional_name, t.is_misc FROM session_topics t "
                     "LEFT JOIN session_topic_assignments a ON a.run_id = t.run_id AND a.topic_id = t.topic_id "
                     "WHERE t.run_id = %s GROUP BY t.topic_id, t.size, t.mean_distance, t.provisional_name, t.is_misc "
-                    "ORDER BY live_size DESC",
+                    "ORDER BY size DESC",
                     (run_id,),
                 )
                 out["active_topics"] = [
