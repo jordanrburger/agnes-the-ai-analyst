@@ -2557,15 +2557,14 @@ async def lifespan(app):
             shutdown_otel()
         except Exception:
             logger.exception("otel shutdown failed (non-fatal)")
+        from app.api.health_probes import drain_budget_s
+        from app.services.admin_dashboard import setup_rail_refresh_barred
         from src.db import close_analytics_db, close_operational_db, close_system_db
 
-        close_system_db()
-        close_analytics_db()
-        # operational.duckdb (CLI-auth / Slack-binding codes) is a separate
-        # long-lived DuckDB singleton — CHECKPOINT + close it too so its WAL is
-        # folded on graceful shutdown (on Postgres it is the only written DuckDB
-        # file; the checkpoint loop folds it periodically, and this closes it
-        # cleanly on the way out).
+        with setup_rail_refresh_barred(drain_budget_s()) as refresh_barred:
+            if refresh_barred:
+                close_system_db()
+                close_analytics_db()
         close_operational_db()
         # DuckLake reader/writer singletons (wave-2G Task 5) — mirrors the
         # subprocess-handoff path (src.db.close_singleton_connections(), used

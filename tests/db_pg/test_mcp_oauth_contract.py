@@ -15,8 +15,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -25,15 +23,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # ---------------------------------------------------------------------------
 
 
-def _upgrade_pg_to_head(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _upgrade_pg_to_head(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -51,8 +42,8 @@ def _make_duckdb_oauth_clients(tmp_path):
     return MCPSourceOAuthClientRepository(conn), conn
 
 
-def _make_pg_oauth_clients(pg_engine, monkeypatch):
-    engine = _upgrade_pg_to_head(pg_engine, monkeypatch)
+def _make_pg_oauth_clients(pg_engine_at_head, monkeypatch):
+    engine = _upgrade_pg_to_head(pg_engine_at_head, monkeypatch)
     from src.repositories.mcp_source_oauth_clients_pg import MCPSourceOAuthClientPgRepository
 
     return MCPSourceOAuthClientPgRepository(engine), None
@@ -68,8 +59,8 @@ def _make_duckdb_user_tokens(tmp_path):
     return MCPUserOAuthTokenRepository(conn), conn
 
 
-def _make_pg_user_tokens(pg_engine, monkeypatch):
-    engine = _upgrade_pg_to_head(pg_engine, monkeypatch)
+def _make_pg_user_tokens(pg_engine_at_head, monkeypatch):
+    engine = _upgrade_pg_to_head(pg_engine_at_head, monkeypatch)
     from src.repositories.mcp_user_oauth_tokens_pg import MCPUserOAuthTokenPgRepository
 
     return MCPUserOAuthTokenPgRepository(engine), None
@@ -85,43 +76,46 @@ def _make_duckdb_flows(tmp_path):
     return MCPOAuthFlowRepository(conn), conn
 
 
-def _make_pg_flows(pg_engine, monkeypatch):
-    engine = _upgrade_pg_to_head(pg_engine, monkeypatch)
+def _make_pg_flows(pg_engine_at_head, monkeypatch):
+    engine = _upgrade_pg_to_head(pg_engine_at_head, monkeypatch)
     from src.repositories.mcp_oauth_flows_pg import MCPOAuthFlowPgRepository
 
     return MCPOAuthFlowPgRepository(engine), None
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def oauth_clients_repo(request, tmp_path, pg_engine, monkeypatch):
+def oauth_clients_repo(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         repo, conn = _make_duckdb_oauth_clients(tmp_path)
         yield repo
         conn.close()
     else:
-        repo, _ = _make_pg_oauth_clients(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_oauth_clients(pg_engine_at_head, monkeypatch)
         yield repo
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def user_tokens_repo(request, tmp_path, pg_engine, monkeypatch):
+def user_tokens_repo(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         repo, conn = _make_duckdb_user_tokens(tmp_path)
         yield repo
         conn.close()
     else:
-        repo, _ = _make_pg_user_tokens(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_user_tokens(pg_engine_at_head, monkeypatch)
         yield repo
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def flows_repo(request, tmp_path, pg_engine, monkeypatch):
+def flows_repo(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         repo, conn = _make_duckdb_flows(tmp_path)
         yield repo
         conn.close()
     else:
-        repo, _ = _make_pg_flows(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        repo, _ = _make_pg_flows(pg_engine_at_head, monkeypatch)
         yield repo
 
 

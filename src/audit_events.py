@@ -1358,6 +1358,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin asked for a one-off refresh of a SharePoint connection's membership snapshots.",
     ),
+    "sharepoint.acl_refresh_requested": AuditEvent(
+        "sharepoint.acl_refresh_requested",
+        "mutation",
+        "An admin asked for a re-read of every permission set of a SharePoint connection's managed drives.",
+    ),
     "sharepoint.consent_checked": AuditEvent(
         "sharepoint.consent_checked",
         "read",
@@ -2330,6 +2335,16 @@ CATALOG: dict[str, AuditEvent] = {
         "sharepoint_connection.webhook_secret_rotate",
         "mutation",
         "An admin (re)generated a SharePoint connection's Graph change-notification webhook secret.",
+    ),
+    "sharepoint_connection.webhook_secret_status_read": AuditEvent(
+        "sharepoint_connection.webhook_secret_status_read",
+        "read",
+        "An admin checked whether a SharePoint connection has a Graph change-notification webhook secret.",
+    ),
+    "sharepoint_connection.webhook_secret_delete": AuditEvent(
+        "sharepoint_connection.webhook_secret_delete",
+        "mutation",
+        "An admin deleted a SharePoint connection's Graph change-notification webhook secret.",
     ),
     "webhook.sharepoint_received": AuditEvent(
         "webhook.sharepoint_received",

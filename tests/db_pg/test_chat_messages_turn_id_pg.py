@@ -17,23 +17,15 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
 from src.db import _ensure_schema
 from src.duckdb_conn import _open_duckdb
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def pg_repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def pg_repo(pg_engine_at_head):
     from src.repositories.chat_messages_pg import ChatMessagePgRepository
 
-    return ChatMessagePgRepository(pg_engine)
+    return ChatMessagePgRepository(pg_engine_at_head)
 
 
 def test_pg_append_message_stores_turn_id_and_list_messages_returns_it(pg_repo):

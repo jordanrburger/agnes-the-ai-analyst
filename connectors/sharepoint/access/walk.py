@@ -3,9 +3,11 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
+from connectors.sharepoint.access.ancestry import ancestor_folders
 from connectors.sharepoint.access.bind_plan import plan_bindings
 from connectors.sharepoint.access.enumerate import (
     ACL_PREFER,
@@ -22,11 +24,13 @@ from connectors.sharepoint.drive_paths import connection_collection_ids, scope_d
 from connectors.sharepoint.graph_batch import BatchStats, batch_get
 from connectors.sharepoint.graph_client import GRAPH_BASE, SharePointGraphError
 from connectors.sharepoint.settings import SharePointSettings, resolve_sharepoint_settings
+from src.sharepoint_access.settings import access_settings
 from src.sharepoint_access.store_types import (
     AclSetRead,
     ChangedSet,
     CommitReport,
     Exclusion,
+    FolderParent,
     LeaseLost,
     Principal,
     WalkResult,
@@ -86,7 +90,7 @@ async def drives_for_connection(http: AccessHttp, config: dict[str, Any]) -> tup
     return list(dict.fromkeys(drives)), empty_sites
 
 
-def _log_exclusions(connection_id: str, site_id: str, drive_id: str, changed: tuple[ChangedSet, ...]) -> None:
+def log_exclusions(connection_id: str, site_id: str, drive_id: str, changed: tuple[ChangedSet, ...]) -> None:
     for change in changed:
         for ex in change.exclusions:
             if ex.reason == "redeemed_link":
@@ -116,7 +120,7 @@ def _log_exclusions(connection_id: str, site_id: str, drive_id: str, changed: tu
                 )
 
 
-def _log_hidden_membership_entries(
+def log_hidden_membership_entries(
     connection_id: str, site_id: str, drive_id: str, entries: list[tuple[str, str, str]]
 ) -> None:
     from src.repositories import sharepoint_memberships_repo
@@ -225,6 +229,38 @@ async def _read_chunk(
     return rows, stats
 
 
+async def read_acl_sets(
+    http: AccessHttp, drive_id: str, candidates: list[str], root_id: str, tenant_id: str, site_id: str
+) -> tuple[dict[str, AclSetRead], BatchStats, list[tuple[str, str, str]]]:
+    rows, stats = await _read_chunk(http, drive_id, candidates, root_id, tenant_id, site_id)
+    reads = {row["item_id"]: _read_from_row(row) for row in rows if row["status"] != "not_root"}
+    entries = [
+        (row["item_id"], permission_id, group_id)
+        for row in rows
+        for permission_id, group_id in row.get("site_group_entries") or []
+    ]
+    return reads, stats, entries
+
+
+def _prepare_reads(repo: Any, connection_id: str, drive_id: str, epoch: int, checkpoint: dict[str, Any]) -> None:
+    staged = repo.staged_walk_items(connection_id, drive_id, epoch)
+    kinds = {item: (parent, kind) for item, parent, kind, _ in staged}
+    inventory = inventory_from_staged(drive_id, staged)
+    ancestors = sorted(
+        {a for item in inventory.files_seen for a in ancestor_folders(item, inventory.parents)} - inventory.shared
+    )
+    enumeration = float(checkpoint["counters"].get("enumeration_seconds") or 0)
+    cost = len(ancestors) * PERMISSIONS_UNITS * 60 / access_settings().rate_limit_ru_per_minute
+    if ancestors and cost > max(enumeration, 1.0):
+        checkpoint["ancestors_left_to_refresh"] = len(ancestors)
+        ancestors = []
+    checkpoint["ancestors"] = ancestors
+    checkpoint["reads_at"] = datetime.now(UTC).isoformat()
+    checkpoint["reads_binding_version"] = repo.binding_version(connection_id, drive_id)
+    rows = [(a, kinds.get(a, (None, "folder"))[0], kinds.get(a, (None, "folder"))[1], True) for a in ancestors]
+    repo.stage_walk_items(connection_id, drive_id, epoch, rows, checkpoint)
+
+
 def _add(counters: dict[str, Any], **values: float) -> None:
     for key, value in values.items():
         counters[key] = round(counters.get(key, 0) + value, 1)
@@ -233,7 +269,7 @@ def _add(counters: dict[str, Any], **values: float) -> None:
 async def _start(http: AccessHttp, repo: Any, connection_id: str, drive_id: str) -> tuple[int, dict[str, Any]]:
     site = await drive_site(http, drive_id)
     repo.ensure_drive(connection_id, drive_id, site.site_id, site.site_url)
-    epoch = repo.acquire_drive_lease(connection_id, drive_id)
+    epoch = repo.acquire_walk_lease(connection_id, drive_id)
     checkpoint = {
         "phase": "enumerate",
         "epoch": epoch,
@@ -310,6 +346,8 @@ async def _read(
     deadline: float,
 ) -> None:
     counters = checkpoint["counters"]
+    if "reads_at" not in checkpoint:
+        _prepare_reads(repo, connection_id, drive_id, epoch, checkpoint)
     while True:
         pending = repo.unread_walk_candidates(connection_id, drive_id, epoch)
         if not pending:
@@ -339,6 +377,9 @@ def _commit(
     inventory = inventory_from_staged(drive_id, repo.staged_walk_items(connection_id, drive_id, epoch))
     read_rows = repo.staged_walk_reads(connection_id, drive_id, epoch)
     reads = {row["item_id"]: _read_from_row(row) for row in read_rows if row["status"] != "not_root"}
+    ancestors = set(checkpoint.get("ancestors") or [])
+    unread_ancestors = sorted(item for item, read in reads.items() if read.failed and item in ancestors)
+    reads = {item: read for item, read in reads.items() if item not in unread_ancestors}
     site_group_entries = [
         (row["item_id"], permission_id, group_id)
         for row in read_rows
@@ -363,6 +404,9 @@ def _commit(
         "enumeration_seconds": counters.get("enumeration_seconds", 0),
         "enumeration_restarts": int(counters.get("enumeration_restarts", 0)),
         "candidates": len(inventory.shared),
+        "ancestor_folders": len(ancestors),
+        "unread_ancestor_folders": len(unread_ancestors),
+        "ancestors_left_to_refresh": int(checkpoint.get("ancestors_left_to_refresh") or 0),
         "roots": len(sets),
         "failed_reads": sum(1 for s in sets if s.failed),
         "permission_reads": int(counters.get("permission_reads", 0)),
@@ -387,10 +431,21 @@ def _commit(
         content_cursor=checkpoint.get("content_cursor"),
         acl_cursor=checkpoint.get("acl_cursor"),
         stats=stats,
+        folders=tuple(
+            FolderParent(item_id, parent)
+            for item_id, parent in sorted(inventory.parents.items())
+            if item_id not in inventory.files_seen
+        ),
+        reads_at=datetime.fromisoformat(checkpoint["reads_at"]) if checkpoint.get("reads_at") else None,
+        reads_binding_version=checkpoint.get("reads_binding_version"),
     )
     write_started = time.monotonic()
     report = repo.commit_walk(connection_id, drive_id, epoch, result)
     stats["commit_write_seconds"] = round(time.monotonic() - write_started, 1)
+    if unread_ancestors:
+        from connectors.sharepoint.access.acl_refresh import schedule_ancestor_retry
+
+        schedule_ancestor_retry(connection_id, drive_id)
     logger.info(
         "sharepoint walk committed: connection=%s drive=%s slices=%d seconds=%s plan_seconds=%s write_seconds=%s",
         connection_id,
@@ -446,6 +501,6 @@ async def run_walk_slice(connection_id: str, drive_id: str, *, budget_s: float |
             if not repo.fail_walk(connection_id, drive_id, epoch, f"{type(exc).__name__}: {exc}"):
                 logger.warning("sharepoint walk of drive %s lost its lease before failing", drive_id)
             raise
-    _log_hidden_membership_entries(connection_id, checkpoint["site_id"], drive_id, site_group_entries)
-    _log_exclusions(connection_id, checkpoint["site_id"], drive_id, report.changed)
+    log_hidden_membership_entries(connection_id, checkpoint["site_id"], drive_id, site_group_entries)
+    log_exclusions(connection_id, checkpoint["site_id"], drive_id, report.changed)
     return SliceOutcome(True, {**stats, "changed_sets": len(report.changed), "unverified": report.unverified})

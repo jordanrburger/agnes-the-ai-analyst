@@ -336,8 +336,6 @@ POST /api/scripts/run
 POST /api/scripts/run-due
 POST /api/scripts/{script_id}/run
 POST /api/semantic-feedback
-POST /api/semantic-models/apply
-POST /api/semantic-models/builder/turn
 POST /api/semantic-models/validate-query
 POST /api/slack/commands
 POST /api/slack/events

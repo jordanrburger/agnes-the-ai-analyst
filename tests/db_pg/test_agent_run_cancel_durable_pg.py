@@ -24,16 +24,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
-def env(pg_engine, monkeypatch, tmp_path):
-    from alembic.config import Config
-
-    from tests.db_pg._schema_replay import migrate_to_head
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    monkeypatch.setenv("DATABASE_URL", str(pg_engine.url))
+def env(pg_engine_at_head, monkeypatch, tmp_path):
+    monkeypatch.setenv("DATABASE_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -76,12 +68,12 @@ def env(pg_engine, monkeypatch, tmp_path):
     )
     register_agent_job_outcome_processor(agent_jobs.process_envelope)
     yield SimpleNamespace(
-        engine=pg_engine,
+        engine=pg_engine_at_head,
         mgr=mgr,
         provider=provider,
-        protocol=AgentJobProtocolPgRepository(pg_engine),
-        jobs=JobsPgRepository(pg_engine),
-        runs=AgentRunsPgRepository(pg_engine),
+        protocol=AgentJobProtocolPgRepository(pg_engine_at_head),
+        jobs=JobsPgRepository(pg_engine_at_head),
+        runs=AgentRunsPgRepository(pg_engine_at_head),
     )
     register_agent_job_outcome_processor(None)
     set_current_chat_manager(None)

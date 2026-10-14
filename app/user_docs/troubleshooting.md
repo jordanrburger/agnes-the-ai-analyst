@@ -206,6 +206,9 @@ stays put. Each file can be up to 50 MB. A file over 3.5 MB reaches support as a
 download link instead of an attachment: the link works for 30 days and needs
 no sign-in, so anyone who has it can download the file in that time. An
 instance with no public https address set takes files up to 3.5 MB only.
+Files support attaches to a reply appear in the thread with it. One that
+could not be brought over, such as one larger than 50 MB, shows by its name
+only.
 When support replies, you also get a notification in your [Inbox](/inbox) that
 opens the report.
 Once support closes a report for good, the report is marked **Replies

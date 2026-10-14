@@ -60,6 +60,12 @@ MAX_MESSAGE_CHARS = 20000
 MAX_HISTORY_TOTAL_CHARS = 80000
 
 
+class BuilderSlotOut(BaseModel):
+    key: str
+    label: str
+    known: bool
+
+
 class BuilderMessage(BaseModel):
     """One turn of the transcript, as the page replays it.
 
