@@ -295,7 +295,8 @@ jobs:
           # themselves: pytest re-collects the package once per file argument.
           maxfail=()
           if [ "$EVENT" = merge_group ]; then
-            maxfail=(--maxfail=1)
+            maxfail=(--maxfail=1 --reruns 1 -p scripts.ci.rerun_report --rerun-report "$RUNNER_TEMP/reruns.txt")
+            export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
           trace=()
           if [ -n "$AGNES_FEATURE_TRACE" ]; then
@@ -323,6 +324,12 @@ jobs:
       - name: Report the failing tests
         if: failure() && steps.tests.outcome == 'failure'
         run: python3 scripts/ci/annotate_test_failures.py "$RUNNER_TEMP/junit.xml" --shard "$SHARD"
+        env:
+          SHARD: ${{ github.job }} (${{ matrix.group }})
+
+      - name: Report the tests that passed only on their rerun
+        if: ${{ !cancelled() && github.event_name == 'merge_group' }}
+        run: python3 scripts/ci/annotate_test_failures.py --reruns "$RUNNER_TEMP/reruns.txt" --shard "$SHARD"
         env:
           SHARD: ${{ github.job }} (${{ matrix.group }})
 
@@ -383,7 +390,8 @@ jobs:
           echo "shard ${{ matrix.group }} ($SCOPE): $(wc -l < "$shard_list") test files"
           maxfail=()
           if [ "$EVENT" = merge_group ]; then
-            maxfail=(--maxfail=1)
+            maxfail=(--maxfail=1 --reruns 1 -p scripts.ci.rerun_report --rerun-report "$RUNNER_TEMP/reruns.txt")
+            export PYTHONPATH="$GITHUB_WORKSPACE${PYTHONPATH:+:$PYTHONPATH}"
           fi
           trace=()
           if [ -n "$AGNES_FEATURE_TRACE" ]; then
@@ -411,6 +419,12 @@ jobs:
       - name: Report the failing tests
         if: failure() && steps.tests.outcome == 'failure'
         run: python3 scripts/ci/annotate_test_failures.py "$RUNNER_TEMP/junit.xml" --shard "$SHARD"
+        env:
+          SHARD: ${{ github.job }} (${{ matrix.group }})
+
+      - name: Report the tests that passed only on their rerun
+        if: ${{ !cancelled() && github.event_name == 'merge_group' }}
+        run: python3 scripts/ci/annotate_test_failures.py --reruns "$RUNNER_TEMP/reruns.txt" --shard "$SHARD"
         env:
           SHARD: ${{ github.job }} (${{ matrix.group }})
 

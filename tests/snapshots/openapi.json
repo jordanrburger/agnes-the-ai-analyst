@@ -5579,6 +5579,60 @@
         "title": "AiKeyStatus",
         "type": "object"
       },
+      "AliasProvenanceRebuildRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "corpus_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corpus Ids"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          }
+        },
+        "title": "AliasProvenanceRebuildRequest",
+        "type": "object"
+      },
+      "AliasProvenanceRebuildResult": {
+        "properties": {
+          "collections": {
+            "title": "Collections",
+            "type": "integer"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "rows_written": {
+            "title": "Rows Written",
+            "type": "integer"
+          },
+          "unresolved": {
+            "title": "Unresolved",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collections",
+          "rows_written",
+          "unresolved",
+          "dry_run"
+        ],
+        "title": "AliasProvenanceRebuildResult",
+        "type": "object"
+      },
       "AllowanceBody": {
         "properties": {
           "daily_usd": {
@@ -49450,8 +49504,127 @@
         "title": "PurchaseTechnicalView",
         "type": "object"
       },
+      "QueryDryRunResponse": {
+        "description": "What ``POST /api/query`` answers when ``dry_run`` is true.\n\nThe statement went through every check a real run applies and nothing was\nexecuted. ``engine`` is where a real run would execute it.\n``estimated_bytes`` is BigQuery's dry-run estimate and is ``null``\nelsewhere, with ``estimated_bytes_note`` saying why.\n``would_exceed_scan_cap`` is the verdict of the same scan cap a real run\nenforces, reported here instead of refused so the estimate stays readable.\n``rewritten_sql`` is the statement as it would be sent to the engine,\nwithout the row-limit wrapper; it is omitted, with\n``rewritten_sql_withheld`` naming the reason, whenever a table the\nstatement touches carries an access policy.",
+        "properties": {
+          "dry_run": {
+            "const": true,
+            "default": true,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "engine": {
+            "enum": [
+              "duckdb",
+              "bigquery",
+              "databricks"
+            ],
+            "title": "Engine",
+            "type": "string"
+          },
+          "estimated_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Bytes"
+          },
+          "estimated_bytes_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Bytes Note"
+          },
+          "rewritten_sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rewritten Sql"
+          },
+          "rewritten_sql_withheld": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rewritten Sql Withheld"
+          },
+          "row_scope": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Scope"
+          },
+          "scan_cap_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Cap Bytes"
+          },
+          "scan_cap_suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Cap Suggestion"
+          },
+          "would_exceed_scan_cap": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Would Exceed Scan Cap"
+          }
+        },
+        "required": [
+          "engine"
+        ],
+        "title": "QueryDryRunResponse",
+        "type": "object"
+      },
       "QueryRequest": {
         "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
           "limit": {
             "default": 1000,
             "title": "Limit",
@@ -56618,6 +56791,116 @@
         "title": "SessionAnalysisSummary",
         "type": "object"
       },
+      "SessionAnnotation": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rating"
+          },
+          "review_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review State"
+          },
+          "session_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session File"
+          },
+          "tags": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          },
+          "updated_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By Email"
+          }
+        },
+        "title": "SessionAnnotation",
+        "type": "object"
+      },
       "SessionArchivedResponse": {
         "description": "``PUT /api/chat/sessions/{chat_id}/archived``: the session's new\nlifecycle state \u2014 the Chats page's Archive/Restore action.",
         "properties": {
@@ -56637,6 +56920,80 @@
         "title": "SessionArchivedResponse",
         "type": "object"
       },
+      "SessionAvailability": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "SessionAvailability",
+        "type": "object"
+      },
+      "SessionCostModel": {
+        "properties": {
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "priced_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priced As"
+          },
+          "total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Tokens"
+          }
+        },
+        "title": "SessionCostModel",
+        "type": "object"
+      },
       "SessionCounts": {
         "properties": {
           "last_24h": {
@@ -56653,6 +57010,131 @@
           "last_24h"
         ],
         "title": "SessionCounts",
+        "type": "object"
+      },
+      "SessionDurationPercentiles": {
+        "properties": {
+          "p50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50"
+          },
+          "p95": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95"
+          }
+        },
+        "title": "SessionDurationPercentiles",
+        "type": "object"
+      },
+      "SessionFacetValue": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "SessionFacetValue",
+        "type": "object"
+      },
+      "SessionFacetsResponse": {
+        "properties": {
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/SessionFacetValue"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SessionFacetValue"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "$ref": "#/components/schemas/SessionTagCount"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "tags_read_failed": {
+            "title": "Tags Read Failed",
+            "type": "boolean"
+          },
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/SessionFacetValue"
+            },
+            "title": "Users",
+            "type": "array"
+          }
+        },
+        "required": [
+          "users",
+          "models",
+          "sources",
+          "tags",
+          "tags_read_failed"
+        ],
+        "title": "SessionFacetsResponse",
+        "type": "object"
+      },
+      "SessionFailingTool": {
+        "properties": {
+          "errors": {
+            "title": "Errors",
+            "type": "integer"
+          },
+          "invocations": {
+            "title": "Invocations",
+            "type": "integer"
+          },
+          "rate": {
+            "title": "Rate",
+            "type": "number"
+          },
+          "tool_name": {
+            "title": "Tool Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_name",
+          "invocations",
+          "errors",
+          "rate"
+        ],
+        "title": "SessionFailingTool",
         "type": "object"
       },
       "SessionFileEntry": {
@@ -56886,6 +57368,308 @@
         "title": "SessionFilesResponse",
         "type": "object"
       },
+      "SessionKpisResponse": {
+        "properties": {
+          "cache_accounting": {
+            "title": "Cache Accounting",
+            "type": "string"
+          },
+          "cost_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Basis"
+          },
+          "cost_usd_total": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd Total"
+          },
+          "default_priced_sessions": {
+            "title": "Default Priced Sessions",
+            "type": "integer"
+          },
+          "distinct_users": {
+            "title": "Distinct Users",
+            "type": "integer"
+          },
+          "duration_seconds": {
+            "$ref": "#/components/schemas/SessionDurationPercentiles"
+          },
+          "error_sessions": {
+            "title": "Error Sessions",
+            "type": "integer"
+          },
+          "failing_tools": {
+            "items": {
+              "$ref": "#/components/schemas/SessionFailingTool"
+            },
+            "title": "Failing Tools",
+            "type": "array"
+          },
+          "measured_sessions": {
+            "title": "Measured Sessions",
+            "type": "integer"
+          },
+          "per_model_sessions": {
+            "title": "Per Model Sessions",
+            "type": "integer"
+          },
+          "session_coverage": {
+            "title": "Session Coverage",
+            "type": "string"
+          },
+          "sessions_total": {
+            "title": "Sessions Total",
+            "type": "integer"
+          },
+          "tokens_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Total"
+          },
+          "tool_calls_total": {
+            "title": "Tool Calls Total",
+            "type": "integer"
+          },
+          "tool_error_rate": {
+            "title": "Tool Error Rate",
+            "type": "number"
+          },
+          "tool_errors_total": {
+            "title": "Tool Errors Total",
+            "type": "integer"
+          },
+          "trend": {
+            "$ref": "#/components/schemas/SessionTrend"
+          },
+          "unmeasured_sessions": {
+            "title": "Unmeasured Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sessions_total",
+          "distinct_users",
+          "error_sessions",
+          "tool_calls_total",
+          "tool_errors_total",
+          "tool_error_rate",
+          "session_coverage",
+          "measured_sessions",
+          "unmeasured_sessions",
+          "default_priced_sessions",
+          "per_model_sessions",
+          "cache_accounting",
+          "duration_seconds",
+          "trend",
+          "failing_tools"
+        ],
+        "title": "SessionKpisResponse",
+        "type": "object"
+      },
+      "SessionListResponse": {
+        "properties": {
+          "annotations": {
+            "$ref": "#/components/schemas/SessionAvailability"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "outcomes": {
+            "$ref": "#/components/schemas/SessionOutcomeAvailability"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/SessionRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "outcomes",
+          "annotations",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "SessionListResponse",
+        "type": "object"
+      },
+      "SessionOutcome": {
+        "additionalProperties": true,
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "failure_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Type"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "outcome_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Type"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "succeeded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Succeeded"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "title": "SessionOutcome",
+        "type": "object"
+      },
+      "SessionOutcomeAvailability": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "extraction_enabled": {
+            "title": "Extraction Enabled",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "extraction_enabled"
+        ],
+        "title": "SessionOutcomeAvailability",
+        "type": "object"
+      },
       "SessionPinnedResponse": {
         "description": "``PUT /api/chat/sessions/{chat_id}/pin``: the session's new pin state.",
         "properties": {
@@ -56958,110 +57742,10 @@
         "title": "SessionRetractResponse",
         "type": "object"
       },
-      "SessionsAnnotationsAvailability": {
+      "SessionRow": {
+        "additionalProperties": true,
         "properties": {
-          "available": {
-            "title": "Available",
-            "type": "boolean"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          }
-        },
-        "required": [
-          "available"
-        ],
-        "title": "SessionsAnnotationsAvailability",
-        "type": "object"
-      },
-      "SessionsFacetCount": {
-        "properties": {
-          "count": {
-            "title": "Count",
-            "type": "integer"
-          },
-          "value": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Value"
-          }
-        },
-        "required": [
-          "count"
-        ],
-        "title": "SessionsFacetCount",
-        "type": "object"
-      },
-      "SessionsFacetsResponse": {
-        "properties": {
-          "models": {
-            "items": {
-              "$ref": "#/components/schemas/SessionsFacetCount"
-            },
-            "title": "Models",
-            "type": "array"
-          },
-          "sources": {
-            "items": {
-              "$ref": "#/components/schemas/SessionsFacetCount"
-            },
-            "title": "Sources",
-            "type": "array"
-          },
-          "tags": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Tags",
-            "type": "array"
-          },
-          "tags_read_failed": {
-            "title": "Tags Read Failed",
-            "type": "boolean"
-          },
-          "users": {
-            "items": {
-              "$ref": "#/components/schemas/SessionsFacetCount"
-            },
-            "title": "Users",
-            "type": "array"
-          }
-        },
-        "required": [
-          "users",
-          "models",
-          "sources",
-          "tags",
-          "tags_read_failed"
-        ],
-        "title": "SessionsFacetsResponse",
-        "type": "object"
-      },
-      "SessionsKpisResponse": {
-        "properties": {
-          "cache_accounting": {
-            "title": "Cache Accounting",
-            "type": "string"
-          },
-          "cost_basis": {
-            "title": "Cost Basis"
-          },
-          "cost_usd_total": {
+          "active_seconds": {
             "anyOf": [
               {
                 "type": "number"
@@ -57070,123 +57754,19 @@
                 "type": "null"
               }
             ],
-            "title": "Cost Usd Total"
+            "title": "Active Seconds"
           },
-          "default_priced_sessions": {
-            "title": "Default Priced Sessions",
-            "type": "integer"
+          "annotation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionAnnotation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
-          "distinct_users": {
-            "title": "Distinct Users",
-            "type": "integer"
-          },
-          "duration_seconds": {
-            "title": "Duration Seconds"
-          },
-          "error_sessions": {
-            "title": "Error Sessions",
-            "type": "integer"
-          },
-          "failing_tools": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Failing Tools",
-            "type": "array"
-          },
-          "measured_sessions": {
-            "title": "Measured Sessions",
-            "type": "integer"
-          },
-          "per_model_sessions": {
-            "title": "Per Model Sessions",
-            "type": "integer"
-          },
-          "session_coverage": {
-            "title": "Session Coverage",
-            "type": "string"
-          },
-          "sessions_total": {
-            "title": "Sessions Total",
-            "type": "integer"
-          },
-          "tokens_total": {
-            "title": "Tokens Total",
-            "type": "integer"
-          },
-          "tool_calls_total": {
-            "title": "Tool Calls Total",
-            "type": "integer"
-          },
-          "tool_error_rate": {
-            "title": "Tool Error Rate",
-            "type": "number"
-          },
-          "tool_errors_total": {
-            "title": "Tool Errors Total",
-            "type": "integer"
-          },
-          "trend": {
-            "$ref": "#/components/schemas/SessionsKpisTrend"
-          },
-          "unmeasured_sessions": {
-            "title": "Unmeasured Sessions",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "sessions_total",
-          "distinct_users",
-          "error_sessions",
-          "tool_calls_total",
-          "tool_errors_total",
-          "tool_error_rate",
-          "tokens_total",
-          "session_coverage",
-          "measured_sessions",
-          "unmeasured_sessions",
-          "default_priced_sessions",
-          "per_model_sessions",
-          "cache_accounting",
-          "trend",
-          "failing_tools"
-        ],
-        "title": "SessionsKpisResponse",
-        "type": "object"
-      },
-      "SessionsKpisTrend": {
-        "properties": {
-          "bucket": {
-            "title": "Bucket",
-            "type": "string"
-          },
-          "points": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Points",
-            "type": "array"
-          }
-        },
-        "required": [
-          "bucket",
-          "points"
-        ],
-        "title": "SessionsKpisTrend",
-        "type": "object"
-      },
-      "SessionsListResponse": {
-        "properties": {
-          "annotations": {
-            "$ref": "#/components/schemas/SessionsAnnotationsAvailability"
-          },
-          "limit": {
-            "title": "Limit",
-            "type": "integer"
-          },
-          "next_offset": {
+          "assistant_messages": {
             "anyOf": [
               {
                 "type": "integer"
@@ -57195,50 +57775,9 @@
                 "type": "null"
               }
             ],
-            "title": "Next Offset"
+            "title": "Assistant Messages"
           },
-          "offset": {
-            "title": "Offset",
-            "type": "integer"
-          },
-          "outcomes": {
-            "$ref": "#/components/schemas/SessionsOutcomesAvailability"
-          },
-          "rows": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Rows",
-            "type": "array"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "rows",
-          "outcomes",
-          "annotations",
-          "total",
-          "limit",
-          "offset"
-        ],
-        "title": "SessionsListResponse",
-        "type": "object"
-      },
-      "SessionsOutcomesAvailability": {
-        "properties": {
-          "available": {
-            "title": "Available",
-            "type": "boolean"
-          },
-          "extraction_enabled": {
-            "title": "Extraction Enabled",
-            "type": "boolean"
-          },
-          "reason": {
+          "cache_accounting": {
             "anyOf": [
               {
                 "type": "string"
@@ -57247,17 +57786,500 @@
                 "type": "null"
               }
             ],
-            "title": "Reason"
+            "title": "Cache Accounting"
+          },
+          "cache_creation_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Creation Tokens"
+          },
+          "cache_read_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Read Tokens"
+          },
+          "client": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client"
+          },
+          "cost_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Basis"
+          },
+          "cost_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SessionCostModel"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Models"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "distinct_skills": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distinct Skills"
+          },
+          "distinct_tools": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distinct Tools"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity"
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
+          },
+          "match": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match"
+          },
+          "match_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Match Role"
+          },
+          "mcp_calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Calls"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "priced_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priced As"
+          },
+          "primary_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Model"
+          },
+          "session_dir": {
+            "default": "",
+            "title": "Session Dir",
+            "type": "string"
+          },
+          "session_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session File"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "skill_invocations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Invocations"
+          },
+          "slash_commands": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slash Commands"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snippet"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "subagent_dispatches": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subagent Dispatches"
+          },
+          "subagent_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subagent Tokens"
+          },
+          "tool_calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Calls"
+          },
+          "tool_calls_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Calls Total"
+          },
+          "tool_errors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Errors"
+          },
+          "total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Tokens"
+          },
+          "uploaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded At"
+          },
+          "user_messages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Messages"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          },
+          "wall_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wall Seconds"
+          }
+        },
+        "title": "SessionRow",
+        "type": "object"
+      },
+      "SessionSavedView": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "query": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Query",
+            "type": "object"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "title": "SessionSavedView",
+        "type": "object"
+      },
+      "SessionSavedViewsResponse": {
+        "properties": {
+          "views": {
+            "items": {
+              "$ref": "#/components/schemas/SessionSavedView"
+            },
+            "title": "Views",
+            "type": "array"
           }
         },
         "required": [
-          "available",
-          "extraction_enabled"
+          "views"
         ],
-        "title": "SessionsOutcomesAvailability",
+        "title": "SessionSavedViewsResponse",
         "type": "object"
       },
-      "SessionsSearchReport": {
+      "SessionSearchReport": {
         "properties": {
           "candidates": {
             "title": "Candidates",
@@ -57315,31 +58337,30 @@
           "complete",
           "stopped"
         ],
-        "title": "SessionsSearchReport",
+        "title": "SessionSearchReport",
         "type": "object"
       },
-      "SessionsSearchResponse": {
+      "SessionSearchResponse": {
         "properties": {
           "annotations": {
-            "$ref": "#/components/schemas/SessionsAnnotationsAvailability"
+            "$ref": "#/components/schemas/SessionAvailability"
           },
           "limit": {
             "title": "Limit",
             "type": "integer"
           },
           "outcomes": {
-            "$ref": "#/components/schemas/SessionsOutcomesAvailability"
+            "$ref": "#/components/schemas/SessionOutcomeAvailability"
           },
           "rows": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SessionRow"
             },
             "title": "Rows",
             "type": "array"
           },
           "search": {
-            "$ref": "#/components/schemas/SessionsSearchReport"
+            "$ref": "#/components/schemas/SessionSearchReport"
           }
         },
         "required": [
@@ -57349,24 +58370,103 @@
           "search",
           "limit"
         ],
-        "title": "SessionsSearchResponse",
+        "title": "SessionSearchResponse",
         "type": "object"
       },
-      "SessionsViewsResponse": {
+      "SessionTagCount": {
         "properties": {
-          "views": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "tag": {
+            "title": "Tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag",
+          "count"
+        ],
+        "title": "SessionTagCount",
+        "type": "object"
+      },
+      "SessionTrend": {
+        "properties": {
+          "bucket": {
+            "title": "Bucket",
+            "type": "string"
+          },
+          "points": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SessionTrendPoint"
             },
-            "title": "Views",
+            "title": "Points",
             "type": "array"
           }
         },
         "required": [
-          "views"
+          "bucket",
+          "points"
         ],
-        "title": "SessionsViewsResponse",
+        "title": "SessionTrend",
+        "type": "object"
+      },
+      "SessionTrendPoint": {
+        "properties": {
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 0.0,
+            "title": "Cost Usd"
+          },
+          "measured_sessions": {
+            "default": 0,
+            "title": "Measured Sessions",
+            "type": "integer"
+          },
+          "sessions": {
+            "default": 0,
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "t": {
+            "title": "T",
+            "type": "string"
+          },
+          "tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 0,
+            "title": "Tokens"
+          },
+          "tool_calls": {
+            "default": 0,
+            "title": "Tool Calls",
+            "type": "integer"
+          },
+          "tool_errors": {
+            "default": 0,
+            "title": "Tool Errors",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "t"
+        ],
+        "title": "SessionTrendPoint",
         "type": "object"
       },
       "SetCredentialBody": {
@@ -72544,7 +73644,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -81998,6 +83098,79 @@
         "summary": "Update Grant Requirement",
         "tags": [
           "access"
+        ]
+      }
+    },
+    "/api/admin/graph/alias-provenance/rebuild": {
+      "post": {
+        "description": "Record which document each fact-graph alias came from, for aliases written before\nalias provenance was kept per document. An alias is attributed to a document when it is\nthe only alias of the entity that the document's collection established and every alias\nof the entity has a recorded collection; the rest are counted as ``unresolved``. Writes only the per-document provenance table, so it changes\nnothing a reader sees under the Collection model. ``dry_run`` counts without writing.\nResponse: ``{\"collections\": n, \"rows_written\": n, \"unresolved\": n, \"dry_run\": bool}``.",
+        "operationId": "alias_provenance_rebuild_api_admin_graph_alias_provenance_rebuild_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AliasProvenanceRebuildRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AliasProvenanceRebuildResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Alias Provenance Rebuild",
+        "tags": [
+          "admin"
         ]
       }
     },
@@ -97051,7 +98224,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SessionsFacetsResponse"
+                  "$ref": "#/components/schemas/SessionFacetsResponse"
                 }
               }
             },
@@ -97297,7 +98470,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SessionsKpisResponse"
+                  "$ref": "#/components/schemas/SessionKpisResponse"
                 }
               }
             },
@@ -97579,7 +98752,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SessionsListResponse"
+                  "$ref": "#/components/schemas/SessionListResponse"
                 }
               }
             },
@@ -97845,7 +99018,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SessionsSearchResponse"
+                  "$ref": "#/components/schemas/SessionSearchResponse"
                 }
               }
             },
@@ -97901,7 +99074,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SessionsViewsResponse"
+                  "$ref": "#/components/schemas/SessionSavedViewsResponse"
                 }
               }
             },
@@ -97965,7 +99138,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SessionSavedView"
+                }
               }
             },
             "description": "Successful Response"
@@ -98189,7 +99364,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAnnotation"
+                }
               }
             },
             "description": "Successful Response"
@@ -135409,7 +136586,7 @@
     },
     "/api/query": {
       "post": {
-        "description": "Execute SQL against the server analytics DuckDB.\n\nPlain ``def`` (not ``async def``) so FastAPI auto-offloads the call\nto the anyio thread pool. The body invokes ``analytics.execute(sql)``\nsynchronously, which blocks for the full BQ jobs.query wait when a\nreferenced view resolves through the BQ extension. Under ``async def``\nthat block holds the single uvicorn event loop, freezing every other\nrequest (UI, /api/health, auth) until the query returns. Plain ``def``\nruns each invocation on its own thread, so heavy queries no longer\nstarve unrelated endpoints. See PR #188's CHANGELOG entry for the\nTier 1 event-loop unblocking rollout.\n\nThe body lives in :func:`run_catalog_query`, which the artifacts\nlive-data runner calls too.",
+        "description": "Execute SQL against the server analytics DuckDB.\n\nPlain ``def`` (not ``async def``) so FastAPI auto-offloads the call\nto the anyio thread pool. The body invokes ``analytics.execute(sql)``\nsynchronously, which blocks for the full BQ jobs.query wait when a\nreferenced view resolves through the BQ extension. Under ``async def``\nthat block holds the single uvicorn event loop, freezing every other\nrequest (UI, /api/health, auth) until the query returns. Plain ``def``\nruns each invocation on its own thread, so heavy queries no longer\nstarve unrelated endpoints. See PR #188's CHANGELOG entry for the\nTier 1 event-loop unblocking rollout.\n\nThe body lives in :func:`run_catalog_query`, which the artifacts\nlive-data runner calls too.\n\n``dry_run: true`` answers what a real run would do instead of doing it:\nthe same checks run, nothing executes, and the response\n(``QueryDryRunResponse``) names the engine, the BigQuery scan estimate,\nwhether the scan cap would refuse the statement, and the statement as it\nwould be sent. A statement a real run refuses is refused the same way.\n``rewritten_sql`` is withheld when a table the statement touches carries\nan access policy.",
         "operationId": "execute_query_api_query_post",
         "parameters": [
           {
@@ -135444,7 +136621,15 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QueryResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/QueryResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/QueryDryRunResponse"
+                    }
+                  ],
+                  "title": "Response Execute Query Api Query Post"
                 }
               }
             },
