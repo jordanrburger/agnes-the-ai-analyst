@@ -40,7 +40,7 @@ How to test
 - API/MCP: curl or python scripts in $RUN/<N>/scripts/. MCP endpoint: POST /api/mcp/http (JSON-RPC: initialize, then tools/list or tools/call; Accept: application/json, text/event-stream; keep the mcp-session-id header).
 - UI: headless Playwright (python), session cookie access_token=<session_token> from state.json, screenshots to $RUN/<N>/shots/. Locators and expect(); no fixed sleeps.
 - 1) Every must-check item. 2) Every inventory row of your slice (in patch mode: see the slice rule above); batch rows by script (one GET sweep per persona), but a row is pass only when its check actually ran.
-- 3) Exploratory session (mandatory): 60 minutes of unscripted exploration of your area, using tours:
+- 3) Exploratory session (mandatory): 60 minutes of unscripted exploration of your area in full mode; in patch mode 20 minutes, limited to the changed features your must-check list names. Use tours:
   feature tour (every reachable action, also rare ones); data tour (unicode, emoji, RTL, 10k chars,
   empty, SQL/HTML/script payloads, huge numbers, odd dates); interruption tour (reload mid-action,
   back button, two tabs on one object, double submit, expired session, network abort);
@@ -70,7 +70,7 @@ Finish
 
 **C1 Route and page sweep**
 ```
-Charter focus C1: open every page (all web/pages/*.json routes and their /_legacy twins) as uiadmin AND as each non-admin persona and anon.
+Charter focus C1: open every page (all web/pages/*.json routes, plus the `mirror.legacy_route` twin of each record that declares one; a page without a mirror has no twin) as uiadmin AND as each non-admin persona and anon.
 For each: HTTP status, console errors, failed network calls, broken layout at 1280 px and 375 px, empty states, links that 404. When a page's status, final URL or refusal looks wrong, compare it with the baseline for the same persona (GET only).
 With each feature flag that is OFF: guarded pages must redirect or 404 consistently and must not render data; nav items for disabled features must be absent.
 Check the bootstrap data embedded in pages (<script id="agnes-bootstrap">, its routes list) and report which disabled or admin-only paths it exposes to non-admins.
@@ -127,7 +127,7 @@ Charter focus C7 (the only charter allowed to toggle flags; restore every change
 
 **C8 Breadth and new features**
 ```
-Charter focus C8: everything new since <prev> per $RUN/scope/mapping.md: new and flipped React pages compared with their /_legacy twin (same data, same actions), new features end to end once on your own objects, sanitized HTML surfaces (try script/iframe/onerror payloads), model list and pricing (read-only), notifications, store and marketplaces, semantic layer and glossary.
+Charter focus C8: everything new since <prev> per $RUN/scope/mapping.md: flipped React pages compared with their `mirror.legacy_route` twin (same data, same actions; new pages without a mirror have none), new features end to end once on your own objects, sanitized HTML surfaces (try script/iframe/onerror payloads), model list and pricing (read-only), notifications, store and marketplaces, semantic layer and glossary.
 Sweep GET rows by script per persona first (status, shape, no 5xx, no data for the wrong persona), then one create-update-delete lifecycle per feature area. Items marked [in C7 window] run only while C7 has that flag on; otherwise blocked: flag OFF, awaiting C7 window.
 ```
 
