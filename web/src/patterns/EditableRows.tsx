@@ -73,9 +73,9 @@ function optionsOf(
   return typeof column.options === 'function' ? column.options(values) : column.options
 }
 
-function cellValue(column: EditableColumn, values: RowValues): string {
+function cellValue(column: EditableColumn, values: RowValues, typed: RowValues): string {
   if (!isEnabled(column, values)) return ''
-  const value = values[column.id] ?? ''
+  const value = typed[column.id] ?? ''
   if (column.kind === 'toggle') return value === TOGGLE_ON ? TOGGLE_ON : TOGGLE_OFF
   if (column.kind === 'select')
     return optionsOf(column, values).some((option) => option.value === value) ? value : ''
@@ -101,14 +101,23 @@ function errorsOf<R>(
   return errors
 }
 
+function normalised(columns: EditableColumn[], values: RowValues): RowValues {
+  let current = values
+  for (let pass = 0; pass <= columns.length; pass += 1) {
+    const next = {
+      ...current,
+      ...Object.fromEntries(
+        columns.map((column) => [column.id, cellValue(column, current, values)]),
+      ),
+    }
+    if (columns.every((column) => next[column.id] === current[column.id])) return next
+    current = next
+  }
+  return current
+}
+
 function submitted<R>(columns: EditableColumn[], entries: EditableRowEntry<R>[]) {
-  return entries.map(({ row, values }) => ({
-    row,
-    values: {
-      ...values,
-      ...Object.fromEntries(columns.map((column) => [column.id, cellValue(column, values)])),
-    },
-  }))
+  return entries.map(({ row, values }) => ({ row, values: normalised(columns, values) }))
 }
 
 function useReportDirty(dirty: boolean, onDirtyChange: ((dirty: boolean) => void) | undefined) {
@@ -250,14 +259,15 @@ export function EditableRows<R>({
             </thead>
             <Table.Body>
               {entries.map(({ row, values }) => {
+                const shownValues = normalised(columns, values)
                 const key = rowKey(row)
                 const name = rowLabel(row)
                 return (
                   <Table.Row key={key}>
                     {describe && <Table.Cell>{describe.cell(row)}</Table.Cell>}
                     {columns.map((column) => {
-                      const enabled = isEnabled(column, values)
-                      const value = values[column.id] ?? ''
+                      const enabled = isEnabled(column, shownValues)
+                      const value = shownValues[column.id] ?? ''
                       const cellLabel = `${column.header} for ${name}`
                       const cellDisabled = !enabled || locked
                       if (column.kind === 'choice')
@@ -307,7 +317,7 @@ export function EditableRows<R>({
                         </span>
                       )
                       if (column.kind === 'select') {
-                        const options = optionsOf(column, values)
+                        const options = optionsOf(column, shownValues)
                         return (
                           <Table.Cell key={column.id}>
                             <Combobox<EditableChoice>

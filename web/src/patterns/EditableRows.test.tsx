@@ -140,6 +140,32 @@ describe('EditableRows', () => {
     ])
   })
 
+  it('enables a cell that depends on a cell its row no longer uses', async () => {
+    const note: EditableColumn = {
+      id: 'note',
+      header: 'Note',
+      kind: 'text',
+      enabledWhen: (values) => !values.exposed,
+      validate: (value) => (value.trim() ? undefined : 'Say why it is skipped.'),
+    }
+    const { user, onSubmit } = renderRows({ columns: [...COLUMNS, note] })
+    const mode = screen.getByRole('radiogroup', { name: 'Mode for search_docs' })
+    await user.click(within(mode).getByRole('radio', { name: 'Skip' }))
+    const field = screen.getByRole('textbox', { name: 'Note for search_docs' })
+    expect(field).toBeEnabled()
+    await user.type(field, 'unused')
+    await user.type(screen.getByRole('textbox', { name: 'Schedule for list_orders' }), '@daily')
+    await user.click(screen.getByRole('button', { name: 'Save selected tools' }))
+    expect(onSubmit).toHaveBeenCalledWith([
+      expect.objectContaining({
+        values: { mode: 'materialize', exposed: 'list_orders', schedule: '@daily', note: '' },
+      }),
+      expect.objectContaining({
+        values: { mode: 'skip', exposed: '', schedule: '', note: 'unused' },
+      }),
+    ])
+  })
+
   it('submits every column and keeps values outside the columns', async () => {
     const { user, onSubmit } = renderRows({
       columns: [...COLUMNS.slice(0, 1), { id: 'alias', header: 'Alias', kind: 'text' }],
