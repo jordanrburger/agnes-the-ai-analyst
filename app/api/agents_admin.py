@@ -1845,11 +1845,15 @@ def _record_personal_decline(agent_id: str, note: dict) -> None:
     if not agent or not agent.get("is_default"):
         return
     try:
-        memory_signals_repo().record_personal_decline(
+        signals = memory_signals_repo()
+        signals.record_personal_decline(
             owner_user_id=str(agent["owner_user_id"]), content_hash=content_hash(str(note.get("content") or ""))
         )
+        signals.delete_personal_for_note(str(note.get("id") or ""))
     except RequiresPostgresBackend:
         return
+    except Exception:
+        logger.exception("agent memory: personal decline not recorded for %s", agent_id)
 
 
 def _load_agent_memory(agent_id: str, memory_id: str) -> dict[str, Any]:

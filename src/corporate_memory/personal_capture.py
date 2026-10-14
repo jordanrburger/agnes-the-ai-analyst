@@ -76,6 +76,7 @@ def route_personal(owner_user_id: str) -> dict[str, int]:
 
     counts = {"written": 0, "duplicate": 0, "declined": 0, "refused": 0, "deferred": 0}
     signals = memory_signals_repo()
+    signals.delete_stale_personal_signals(before=_lookback_start())
     with signals.personal_routing_lock(owner_user_id):
         agent = None
         cfg = current_memory_config()

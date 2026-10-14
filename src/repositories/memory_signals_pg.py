@@ -851,12 +851,32 @@ class MemorySignalsPgRepository:
 
     def mark_personal_routed(self, signal_id: str, *, note_id: str | None) -> None:
         table = self._table
+        mine = sa.and_(table.c.id == signal_id, table.c.origin == ORIGIN_PERSONAL_CAPTURE)
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.update(table)
-                .where(table.c.id == signal_id, table.c.owner_user_id.isnot(None))
-                .values(consumed_at=sa.func.now(), capture_id=note_id)
+            if note_id is None:
+                conn.execute(sa.delete(table).where(mine))
+            else:
+                conn.execute(sa.update(table).where(mine).values(consumed_at=sa.func.now(), capture_id=note_id))
+
+    def delete_stale_personal_signals(self, *, before: datetime) -> int:
+        table = self._table
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.delete(table).where(
+                    table.c.origin == ORIGIN_PERSONAL_CAPTURE,
+                    table.c.consumed_at.is_(None),
+                    table.c.created_at < before,
+                )
             )
+        return int(result.rowcount or 0)
+
+    def delete_personal_for_note(self, note_id: str) -> int:
+        table = self._table
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.delete(table).where(table.c.origin == ORIGIN_PERSONAL_CAPTURE, table.c.capture_id == note_id)
+            )
+        return int(result.rowcount or 0)
 
     def record_personal_decline(self, *, owner_user_id: str, content_hash: str) -> None:
         stmt = pg_insert(self._table).values(

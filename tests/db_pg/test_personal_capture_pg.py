@@ -115,3 +115,42 @@ def test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_
     _store("t4", "The user prefers figures in thousands of euros.")
     assert route_personal("u1")["refused"] == 1
     assert route_personal("u1") == {"written": 0, "duplicate": 0, "declined": 0, "refused": 0, "deferred": 0}
+
+
+def test_a_personal_subject_never_lingers_after_routing_expiry_or_deletion(world, pg_engine):
+    import sqlalchemy as sa
+
+    from app.api.agents_admin import _record_personal_decline
+    from src.corporate_memory.personal_capture import route_personal
+    from src.repositories import agent_memories_repo
+
+    def stored():
+        with pg_engine.connect() as conn:
+            return [
+                r.statement
+                for r in conn.execute(
+                    sa.text("SELECT statement FROM memory_signals WHERE origin = 'personal_capture' ORDER BY statement")
+                )
+            ]
+
+    _store("r1", "The user leads the Monday stand-up.")
+    assert route_personal("u1")["written"] == 1
+    _store("r2", "The user leads the Monday stand-up.")
+    assert route_personal("u1")["duplicate"] == 1
+    assert stored() == ["The user leads the Monday stand-up."]
+
+    _store("r3", "The user is moving to Prague in November.")
+    with pg_engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE memory_signals SET created_at = now() - interval '20 days' "
+                "WHERE origin = 'personal_capture' AND thread_id = 'r3'"
+            )
+        )
+    route_personal("u1")
+    assert stored() == ["The user leads the Monday stand-up."]
+
+    note = _pending(world)[0]
+    agent_memories_repo().delete(note["id"])
+    _record_personal_decline(world["id"], note)
+    assert stored() == []
