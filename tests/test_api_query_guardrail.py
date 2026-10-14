@@ -1068,3 +1068,69 @@ class TestRejectedSqlPreviewShowsTheRejectedClause:
         windowed = _sql_log_preview(sql, around=_bq_error_offset(self._MSG, sql))
         body = windowed.replace("[truncated] ...", "").replace("... [truncated]", "")
         assert len(body) <= _SQL_LOG_PREVIEW_CHARS
+
+
+@pytest.fixture
+def executing_bq_is_a_failure(monkeypatch):
+    def _executed(*_args, **_kwargs):
+        raise AssertionError("a dry run must not execute the statement on BigQuery")
+
+    monkeypatch.setattr("app.api.query.run_bq_query_to_arrow", _executed, raising=False)
+
+
+def test_dry_run_reports_engine_estimate_and_rewritten_sql_without_executing(
+    seeded_app, mock_dry_run, executing_bq_is_a_failure
+):
+    _register_bq_remote_row("ue", "finance", "ue")
+    mock_dry_run["bytes"] = 1024 * 1024
+
+    r = seeded_app["client"].post(
+        "/api/query",
+        json={"sql": "SELECT order_id FROM ue WHERE country = 'CZ'", "dry_run": True},
+        headers=_auth(seeded_app["admin_token"]),
+    )
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["dry_run"] is True
+    assert body["engine"] == "bigquery"
+    assert body["estimated_bytes"] == 1024 * 1024
+    assert body["would_exceed_scan_cap"] is False
+    assert "`test-data-prj.finance.ue`" in body["rewritten_sql"]
+    assert "country = 'CZ'" in body["rewritten_sql"]
+    assert body["rewritten_sql_withheld"] is None
+    assert "rows" not in body
+
+
+def test_dry_run_over_the_scan_cap_reports_the_verdict_instead_of_refusing(
+    seeded_app, mock_dry_run, executing_bq_is_a_failure
+):
+    _register_bq_remote_row("ue", "finance", "ue")
+    mock_dry_run["bytes"] = 10 * 1024**3
+    headers = _auth(seeded_app["admin_token"])
+    client = seeded_app["client"]
+
+    real = client.post("/api/query", json={"sql": "SELECT * FROM ue"}, headers=headers)
+    dry = client.post("/api/query", json={"sql": "SELECT * FROM ue", "dry_run": True}, headers=headers)
+
+    assert real.status_code == 400
+    assert real.json()["detail"]["reason"] == "remote_scan_too_large"
+    assert dry.status_code == 200, dry.text
+    assert dry.json()["would_exceed_scan_cap"] is True
+    assert dry.json()["estimated_bytes"] == 10 * 1024**3
+    assert dry.json()["scan_cap_bytes"] == real.json()["detail"]["limit_bytes"]
+
+
+def test_dry_run_of_a_table_outside_the_callers_access_is_refused_like_a_real_run(
+    seeded_app, mock_dry_run, executing_bq_is_a_failure
+):
+    _register_bq_remote_row("ue", "finance", "ue")
+    headers = _auth(seeded_app["analyst_token"])
+    client = seeded_app["client"]
+
+    real = client.post("/api/query", json={"sql": "SELECT * FROM ue"}, headers=headers)
+    dry = client.post("/api/query", json={"sql": "SELECT * FROM ue", "dry_run": True}, headers=headers)
+
+    assert real.status_code in (400, 403), real.text
+    assert dry.status_code == real.status_code
+    assert dry.json() == real.json()

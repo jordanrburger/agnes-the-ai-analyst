@@ -42,7 +42,7 @@ export function facetOptions<T>(
 ): string[] {
   const seen = new Set<string>([
     ...(facet.options ?? []),
-    ...Object.keys(facet.counts ?? {}),
+    ...Object.keys(facet.counts ?? {}).filter((value) => value !== ''),
     ...keep,
   ])
   for (const row of rows) for (const v of facet.values(row)) if (v !== '') seen.add(v)

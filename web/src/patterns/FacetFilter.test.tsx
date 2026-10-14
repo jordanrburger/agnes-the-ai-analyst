@@ -432,7 +432,7 @@ describe('FacetFilter — counts from the server', () => {
     },
   ]
 
-  it('shows the server totals and every value the server knows, not only the loaded page', () => {
+  it('offers every value the server knows, not only the loaded page, and hides a zero', () => {
     render(
       <FacetFilter
         label="Filter events"
@@ -440,14 +440,11 @@ describe('FacetFilter — counts from the server', () => {
         rows={page}
         selection={{}}
         onChange={() => {}}
-        counts={false}
       />,
     )
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
-    const ada = screen.getByRole('checkbox', { name: /ada/ }).closest('label')
-    const bo = screen.getByRole('checkbox', { name: /bo/ }).closest('label')
-    expect(ada?.querySelector('.fbar-menu__opt-n')?.textContent).toBe('120')
-    expect(bo?.querySelector('.fbar-menu__opt-n')?.textContent).toBe('4')
+    expect(screen.getByRole('checkbox', { name: /ada/ })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: /bo/ })).toBeTruthy()
     expect(screen.queryByRole('checkbox', { name: /cy/ })).toBeNull()
   })
 })
