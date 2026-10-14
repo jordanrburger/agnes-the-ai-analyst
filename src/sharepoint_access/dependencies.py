@@ -27,6 +27,12 @@ def add(
     return sp_content_dependencies_repo().add(str(subject_kind), subject_id, files, anchored=anchored)
 
 
+def open_chat_turn(turn_id: str, session_subject: str, user_subject: str | None) -> bool:
+    from src.repositories import sp_content_dependencies_repo
+
+    return sp_content_dependencies_repo().open_chat_turn(turn_id, session_subject, user_subject)
+
+
 def mark_unknown(subject_kind: SubjectKind, subject_id: str) -> None:
     from src.repositories import sp_content_dependencies_repo
 

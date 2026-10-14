@@ -130,33 +130,15 @@ async def on_spawn(live: Any, session: Any, *, materialized: bool) -> None:
         await asyncio.to_thread(record_delivery, session)
 
 
-def _session_files(live: Any) -> PushedContent:
-    kind = SubjectKind.CHAT_DELIVERY
-    session_subject = session_delivery_id(str(live.chat_id))
-    if getattr(live, "sp_links_user", True):
-        user_subject = user_delivery_id(str(getattr(live, "user_email", "") or ""))
-        if turn_marks.record_known(kind, user_subject):
-            _accumulate(
-                session_subject, PushedContent(files=tuple(dependencies.file_rows(kind, [user_subject])), known=True)
-            )
-        else:
-            _accumulate(session_subject, UNKNOWN_PUSH)
-    if not turn_marks.record_known(kind, session_subject):
-        return UNKNOWN_PUSH
-    return PushedContent(files=tuple(dependencies.file_rows(kind, [session_subject])), known=True)
-
-
 def on_open(live: Any) -> None:
     turn_id = getattr(live, "turn_id", None)
     if not turn_id or not _postgres():
         return
+    user_subject = None
+    if getattr(live, "sp_links_user", True):
+        user_subject = user_delivery_id(str(getattr(live, "user_email", "") or ""))
     try:
-        turn_marks.open_record(str(turn_id))
-        pushed = _session_files(live)
-        if not pushed.known:
-            turn_marks.fail_turn(str(turn_id))
-        else:
-            turn_marks.add_files(str(turn_id), pushed.files)
+        dependencies.open_chat_turn(str(turn_id), session_delivery_id(str(live.chat_id)), user_subject)
     except Exception:
         logger.warning("sharepoint turn record: open failed for turn %s", turn_id, exc_info=True)
         try:

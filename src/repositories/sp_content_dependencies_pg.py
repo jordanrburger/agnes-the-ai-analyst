@@ -15,6 +15,33 @@ RECORD_FILE = "file"
 RECORD_UNKNOWN = "unknown"
 
 
+_OPEN_CHAT_TURN = sa.text(
+    "WITH verdict AS ("
+    " SELECT count(*) FILTER (WHERE record_kind IN ('none', 'legacy')) = cardinality(CAST(:subjects AS text[]))"
+    " AND count(*) FILTER (WHERE record_kind NOT IN ('none', 'legacy')) = 0 AS known"
+    " FROM sp_content_dependencies WHERE subject_kind = 'chat_delivery'"
+    " AND subject_id = ANY(CAST(:subjects AS text[])) AND corpus_file_id IS NULL"
+    "), anchor AS ("
+    " INSERT INTO sp_content_dependencies (subject_kind, subject_id, record_kind)"
+    " SELECT 'chat_turn', :turn, CASE WHEN known THEN 'none' ELSE 'unknown' END FROM verdict"
+    " ON CONFLICT (subject_kind, subject_id) WHERE corpus_file_id IS NULL"
+    " DO UPDATE SET record_kind = 'unknown' WHERE EXCLUDED.record_kind = 'unknown'"
+    " RETURNING 1"
+    "), copied AS ("
+    " INSERT INTO sp_content_dependencies (subject_kind, subject_id, record_kind, corpus_file_id, sha256)"
+    " SELECT DISTINCT target.kind, target.subject, 'file', d.corpus_file_id, d.sha256"
+    " FROM sp_content_dependencies d"
+    " CROSS JOIN (VALUES ('chat_turn', CAST(:turn AS text)), ('chat_delivery', CAST(:session AS text)))"
+    " AS target(kind, subject)"
+    " CROSS JOIN verdict"
+    " WHERE verdict.known AND d.subject_kind = 'chat_delivery'"
+    " AND d.subject_id = ANY(CAST(:subjects AS text[])) AND d.record_kind = 'file'"
+    " ON CONFLICT (subject_kind, subject_id, corpus_file_id) WHERE corpus_file_id IS NOT NULL DO NOTHING"
+    " RETURNING 1"
+    ") SELECT known FROM verdict"
+)
+
+
 class SpContentDependenciesPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
@@ -71,6 +98,12 @@ class SpContentDependenciesPgRepository:
                 )
             )
             return True
+
+    def open_chat_turn(self, turn_id: str, session_subject: str, user_subject: str | None) -> bool:
+        subjects = [session_subject] + ([user_subject] if user_subject else [])
+        with self._engine.begin() as conn:
+            known = conn.execute(_OPEN_CHAT_TURN, {"turn": turn_id, "session": session_subject, "subjects": subjects})
+            return bool(known.scalar())
 
     def mark_unknown(self, subject_kind: str, subject_id: str) -> None:
         t = self._table
