@@ -21,7 +21,7 @@ def _auth(token: str) -> dict:
 
 class TestAdminSessionsDropdown:
     def test_dropdown_js_module_is_loaded(self, seeded_app):
-        resp = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"]))
+        resp = seeded_app["client"].get("/_legacy/admin/sessions", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         assert "js/components/ds_dropdown.js" in resp.text
 

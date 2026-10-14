@@ -5,7 +5,7 @@
   },
   "route": {
     "spa": true,
-    "title": "Sessions",
+    "title": "Analyst sessions",
     "chrome": "admin",
     "admin": true
   },
