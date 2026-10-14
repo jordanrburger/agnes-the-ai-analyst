@@ -60,6 +60,13 @@
   - **Ruling 6: one unit.** A cost is `ceil(len(rendered text) / 4)` tokens, the estimate `token_estimate` already uses (`src/corporate_memory/delivery.py:67`). For a note, the rendered text is its whole line, id and date included, so 6,000 personal tokens hold slightly less than 24,000 characters of note text. If wrong, a person with a notebook at exactly today's limit loses its oldest note from delivery; `in_budget` shows which.
   - **Ruling 7: `in_budget` and the composer's count measure the scope's guaranteed share, without flow.** Whether flow helps depends on the session; the guaranteed share is the honest promise. If wrong, the over-limit notice can appear while a session still delivers the note.
   - **Ruling 8: M12 does not move the agent notes file; it renders at the path main already has.** A probe on 2026-10-14 confirmed that a note at `.claude/agent-memory.md` never reaches the model, on either runtime, while one at `.claude/rules/agent_memory.md` does. The move to `.claude/rules/agent_memory.md`, in the native workdir and the kai tarball, ships ahead of M12 in [#4484](https://github.com/keboola/agnes-the-ai-analyst/pull/4484) ("Agents now use their memory notes"). M12 builds after it. #4484 also fences the notes in `<agent_notes>` (Task 6's `render_agent_notes` keeps that fence name) and gives a Slack channel thread only the agent's shared notes (`shared_only` from `agent_profile.memory_audience_is_public(session)`; M11 maps it onto `MemoryReader.agent_shared`), which Task 5 carries as `SessionMemoryContext.agent_shared_only`. #4484's constants live in `app/chat/workdir.py` (`AGENT_MEMORY_FILENAME`) and `app/api/kai.py` (`_AGENT_MEMORY_ARCNAME`); `src/memory_rules.py` must stay importable by the CLI wheel, so Task 6 spells `AGENT_NOTES_PATH` itself and Task 7 deletes the two server-side copies with the code that used them. Task 7 Step 1 confirms the move is on `main` before anything else. If wrong (the fix has not landed when M12 starts), M12 waits for it rather than re-doing the move.
+  - **Ruling 8a: a default agent's notes reach a session only as personal notes.** [#4484](https://github.com/keboola/agnes-the-ai-analyst/pull/4484) (commit `0ce86e4b90`) made "default agent = user-memory channel only" code: its agent-notes path skips `is_default` agents. The one selection keeps that rather than merging the two channels: `context_for_session` sets `agent_id` only for a named agent, so no default agent's note is ever written to `agent_memory.md`, and the default agent's notebook reaches `agnes_memory.md` only through `personal_user_id`, which carries every gate the user-memory channel applies today:
+    - the feature off: `_personal_on` requires `chat_user_memory_available()`;
+    - a chat started without memory: `_notes_allowed` refuses `session.memory_off`;
+    - write mode off: `_personal_on` requires `personal_mode(user_id) != "off"`;
+    - a Slack channel thread, and anything else that is not a Private Conversation: `_private` requires an origin in `PRIVATE_ORIGINS` (`slack_thread` and `slack_routed` are not) and the person as the only reader.
+
+    Task 4's test pins each gate and that a default agent's session gets no `agent_id`. If wrong (a later change routes a default agent through the agent channel), the agent file would carry the person's notes past those gates; the test fails first.
   - **Ruling 9: the precedence rule is written once and rendered into both note files, not into `km_approved.md`.** `src/memory_rules.py`'s module docstring records why the organisation file states provenance only: a reading instruction above colleagues' notes cost trust in two adversarial reviews. The conflict the rule settles arises when a note is read. If wrong, the organisation file never states precedence itself.
   - **Ruling 10: a note line stays `- [id] (YYYY-MM-DD) text`.** No revision appears in it, because `remember`'s `replaces` takes the bare id the line shows. If wrong, nothing records which revision of a note a session received; M12 records no note usage (Ruling 12).
   - **Ruling 11: the rendered date is `observed_at`, falling back to `created_at`.** M11's migration sets `observed_at` for every migrated note. M11's `create` takes no `observed_at`, so a new note uses the fallback until its writer passes one (a spec gap, listed in Self-review).
@@ -682,7 +689,8 @@ def world(migrated, monkeypatch, tmp_path):
     )
 
 
-def test_personal_items_reach_only_private_conversations_on_the_agents_the_person_allows(world):
+def test_personal_items_reach_only_private_conversations_on_the_agents_the_person_allows(world, monkeypatch):
+    from app import switches
     from app.chat.session_memory import context_for_session
     from src.repositories import agents_repo, user_memory_settings_repo
 
@@ -702,8 +710,10 @@ def test_personal_items_reach_only_private_conversations_on_the_agents_the_perso
     agents_repo().update("foreign-agent", callers_personal_memory=True)
 
     plain = world.session(agent=world.default)
+    assert context_for_session(plain, world.person).agent_id is None
     for refused in (
         world.session(agent=world.default, memory_off=True),
+        world.session(agent=world.default, origin="slack_thread"),
         world.session(agent=world.default, origin="schedule"),
         world.session(agent=world.default, origin="slack_routed"),
         world.session(agent=world.default, origin="shared"),
@@ -717,9 +727,16 @@ def test_personal_items_reach_only_private_conversations_on_the_agents_the_perso
     owner_view = context_for_session(world.session(agent=world.foreign, origin="slack_routed"), world.person)
     assert owner_view is None or owner_view.personal_user_id is None
 
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: False if name == "chat_user_memory" else real(name))
+    assert not personal(plain)
+    monkeypatch.setattr(switches, "switch_value", real)
+
     user_memory_settings_repo().set_mode("u1", "off")
     assert not personal(plain)
 ```
+
+`real` here is the fixture's patched `switch_value` (it turns `chat_user_memory` on), so restoring it puts the fixture's state back before the write-mode check.
 
 If `agents_repo().create` or `user_groups_repo().create` return something other than what the fixture expects, read their signatures and adjust the fixture, not the assertions.
 
@@ -2374,7 +2391,7 @@ Do not arm auto-merge until Zdenek approves and the benchmark slice is in.
 - **Spec gaps this plan found** (for the spec, not built here):
   1. §14 gives M12 "Migration: none", but U6's opt-in and the owner's refusal need storage (Ruling 4).
   2. §8.2 kept `.claude/agent-memory.md`, which Claude Code does not load (Ruling 8). Confirmed 2026-10-14: named agents' notes never reached a model on either runtime. Fixed outside M12 by its own PR; the spec now says so.
-  3. M11 Task 6 re-points `active_memories_for_readers` to `MemoryReader.agent_run`, which admits no `user:*` note. Native default-agent sessions therefore lose their notes between M11 and M12. M11 should keep a default-agent branch on the native path, or M12 should ship with it.
+  3. M11 Task 6 re-points `active_memories_for_readers` to `MemoryReader.agent_run`, which admits no `user:*` note. Resolved by #4484: the agent-notes path skips default agents, so a default agent's notes go only through the user-memory channel (Ruling 8a), and native sessions get that channel here, in Task 7.
   4. §10 says the renderer prints `observed_at`, but M11's `memory_notes_repo().create` takes no `observed_at` and its rows did not carry it. M12 adds it to the rows and falls back to `created_at` (Ruling 11). The writers (`write_memory`, M9's router) should pass the turn's or conversation's date.
   5. §8.1's table gives a co-session the organisation scopes by intersection, but both providers deliberately ship co-sessions no organisation files (Ruling 17). The table should say "through `knowledge_search`" or the delivery should change.
   6. §8.4 says one renderer applies the precedence header "to every file". `src/memory_rules.py` records why `km_approved.md` must state provenance only (Ruling 9). The spec should say "every note file".
