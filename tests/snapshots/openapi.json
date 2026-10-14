@@ -49358,17 +49358,6 @@
             ],
             "title": "Input Tokens"
           },
-          "items_extracted": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Items Extracted"
-          },
           "mcp_calls": {
             "anyOf": [
               {
@@ -49390,15 +49379,6 @@
               }
             ],
             "title": "Output Tokens"
-          },
-          "pipeline_status": {
-            "enum": [
-              "pending",
-              "processed",
-              "extracted"
-            ],
-            "title": "Pipeline Status",
-            "type": "string"
           },
           "primary_model": {
             "anyOf": [
@@ -49504,8 +49484,7 @@
         "required": [
           "session_file",
           "tokens_total",
-          "processed",
-          "pipeline_status"
+          "processed"
         ],
         "title": "SelfSessionRow",
         "type": "object"
@@ -125071,7 +125050,7 @@
     },
     "/api/me/stats/sessions": {
       "get": {
-        "description": "Paginated session list for the calling user.\n\nJoins ``usage_session_summary`` (processed=true) with a filesystem\nscan of un-processed JSONL so a session appears immediately even\nbefore the UsageProcessor runs.  Additionally enriches each row\nwith verification-pipeline status (from ``session_processor_state``)\nand a ``download_url`` when the uploaded JSONL exists in\n``${DATA_DIR}/user_sessions/<user_id>/``.",
+        "description": "Paginated session list for the calling user.\n\nJoins ``usage_session_summary`` (processed=true) with a filesystem\nscan of un-processed JSONL so a session appears immediately even\nbefore the UsageProcessor runs; ``processed`` is false until it has.\nEach row carries a ``download_url`` when the uploaded JSONL exists in\n``${DATA_DIR}/user_sessions/<user_id>/``.",
         "operationId": "list_self_sessions_api_me_stats_sessions_get",
         "parameters": [
           {

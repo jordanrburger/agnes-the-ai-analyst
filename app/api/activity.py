@@ -28,7 +28,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.auth.access import require_admin
 from src.repositories import (
     audit_repo,
-    session_processor_state_repo,
     sync_state_repo,
     usage_repo,
     users_repo,
@@ -268,7 +267,6 @@ def _compute_health(now: datetime) -> dict:
                    marketplace.sync_all audit row.
         sync_24h: ok/fail counts from sync_history in last 24h.
         active_users_today: distinct user_id from audit_log since UTC midnight.
-        memory_pipeline: latest verification processor run state.
         diagnose_warnings: count of active diagnose warnings (placeholder 0 in MVP).
     """
     # 1) scheduler freshness
@@ -308,15 +306,6 @@ def _compute_health(now: datetime) -> dict:
     midnight = datetime(now.year, now.month, now.day, tzinfo=UTC)
     active = audit_repo().active_users_since(midnight)
 
-    # 4) memory pipeline
-    mem = session_processor_state_repo().activity_since("verification", now - timedelta(hours=1))
-    if mem["last_processed_at"]:
-        mem_color = "green"
-        mem_value = f"ok ({mem['items_extracted']} items 1h)"
-    else:
-        mem_color = "yellow"
-        mem_value = "idle 1h+"
-
     # 5) session-ingest reconciliation (24h): every uploaded file must have
     # a summary row. Join on the FILE basename, never session_id —
     # resumed/forked sessions carry a different content-derived id.
@@ -339,7 +328,6 @@ def _compute_health(now: datetime) -> dict:
         {"key": "scheduler", "value": scheduler_value, "raw": scheduler_age_s, "color": scheduler_color},
         {"key": "sync_24h", "value": sync_value, "raw": {"ok": ok, "fail": fail}, "color": sync_color},
         {"key": "active_users_today", "value": str(active), "raw": active, "color": "green"},
-        {"key": "memory_pipeline", "value": mem_value, "raw": None, "color": mem_color},
         {"key": "session_ingest", "value": ingest_value, "raw": ingest_gap, "color": ingest_color},
         {"key": "diagnose_warnings", "value": diag_value, "raw": 0, "color": diag_color},
     ]
