@@ -28,7 +28,7 @@ export function KpiTiles({ label, tiles, columns }: KpiTilesProps) {
   if (tiles.length === 0) return null
   const perRow = columns ?? (Math.min(Math.max(tiles.length, 2), 4) as 2 | 3 | 4)
   return (
-    <StatCardGrid role="group" aria-label={label} columns={perRow}>
+    <StatCardGrid className="kpi-tiles" role="group" aria-label={label} columns={perRow}>
       {tiles.map((tile) => (
         <StatCard key={tile.label}>
           <StatCard.Label className="kpi-tile__label">{tile.label}</StatCard.Label>
