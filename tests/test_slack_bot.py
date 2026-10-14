@@ -16,7 +16,7 @@ from services.slack_bot.binding import (
     redeem_verification_code,
 )
 from src.db import _ensure_schema, get_system_db
-from tests._slack_vault import stub_slack_vault
+from tests._slack_vault import slack_vault_fixture  # noqa: F401
 from tests._system_db import migrated_system_db
 
 
@@ -619,12 +619,12 @@ class TestSinkBridgeChatId:
 
 
 class TestResolveBotUserId:
-    def test_returns_user_id_on_ok(self, monkeypatch):
+    def test_returns_user_id_on_ok(self, monkeypatch, slack_vault):
         import asyncio
 
         import services.slack_bot.identity as ident
 
-        stub_slack_vault(monkeypatch, SLACK_BOT_TOKEN="xoxb-test")
+        slack_vault(SLACK_BOT_TOKEN="xoxb-test")
 
         class _Resp:
             def json(self):
@@ -647,12 +647,12 @@ class TestResolveBotUserId:
         monkeypatch.setattr(ident.httpx, "AsyncClient", _FakeClient)
         assert asyncio.run(ident.resolve_bot_user_id()) == "U07BOT"
 
-    def test_returns_none_on_not_ok(self, monkeypatch):
+    def test_returns_none_on_not_ok(self, monkeypatch, slack_vault):
         import asyncio
 
         import services.slack_bot.identity as ident
 
-        stub_slack_vault(monkeypatch, SLACK_BOT_TOKEN="xoxb-test")
+        slack_vault(SLACK_BOT_TOKEN="xoxb-test")
 
         class _Resp:
             def json(self):
@@ -674,22 +674,22 @@ class TestResolveBotUserId:
         monkeypatch.setattr(ident.httpx, "AsyncClient", _FakeClient)
         assert asyncio.run(ident.resolve_bot_user_id()) is None
 
-    def test_returns_none_without_token(self, monkeypatch):
+    def test_returns_none_without_token(self, monkeypatch, slack_vault):
         import asyncio
 
         import services.slack_bot.identity as ident
 
-        stub_slack_vault(monkeypatch)
+        slack_vault()
         assert asyncio.run(ident.resolve_bot_user_id()) is None
 
 
 class TestSendEphemeralToUser:
-    def test_posts_ephemeral_with_user_and_token(self, monkeypatch):
+    def test_posts_ephemeral_with_user_and_token(self, monkeypatch, slack_vault):
         import asyncio
 
         import services.slack_bot.sender as sender_mod
 
-        stub_slack_vault(monkeypatch, SLACK_BOT_TOKEN="xoxb-test")
+        slack_vault(SLACK_BOT_TOKEN="xoxb-test")
         captured = {}
 
         class _FakeResp:
@@ -717,12 +717,12 @@ class TestSendEphemeralToUser:
         assert captured["json"] == {"channel": "C1", "user": "U1", "text": "nope"}
         assert captured["headers"]["Authorization"] == "Bearer xoxb-test"
 
-    def test_no_token_is_noop(self, monkeypatch, caplog):
+    def test_no_token_is_noop(self, monkeypatch, slack_vault, caplog):
         import asyncio
 
         import services.slack_bot.sender as sender_mod
 
-        stub_slack_vault(monkeypatch)
+        slack_vault()
         posted = []
 
         class _FakeClient:

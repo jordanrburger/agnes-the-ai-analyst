@@ -302,11 +302,6 @@ def _vault_backed_secret_keys() -> dict[str, str]:
 
 def _collect_secrets() -> dict:
     # Presence booleans ONLY. Never values, never lengths, never prefixes.
-    # Environment OR a `system_secrets` vault row, but the vault only for the
-    # names whose reader falls back to it (_vault_backed_secret_keys): reading
-    # the environment alone would call a vault-held Slack or support secret
-    # absent on an instance that is using it, and asking the vault about an
-    # env-only name (SMTP_PASSWORD) would call a row nobody reads present.
     # Presence is a row that DECRYPTS (`get`, not `has`): after an
     # AGNES_VAULT_KEY change the row still exists but its reader gets None.
     # An unreadable vault answers "absent".

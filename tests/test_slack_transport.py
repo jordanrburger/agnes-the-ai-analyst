@@ -7,7 +7,8 @@ import logging
 
 import pytest
 
-from tests._slack_vault import stub_slack_vault
+import app.main as main_mod
+from tests._slack_vault import slack_vault_fixture  # noqa: F401
 
 
 def test_run_logged_swallows_and_logs_exception(caplog):
@@ -339,7 +340,7 @@ def test_socket_gate_fails_closed(monkeypatch, workers, app_tok, bot_tok, sdk, n
     assert needle in reason
 
 
-def test_start_slack_socket_transport_happy(monkeypatch):
+def test_start_slack_socket_transport_happy(monkeypatch, slack_vault):
     """The dispatcher only comes up via the slack-socket-mode leader lease
     (app/coordination/leases.py). Under the default memory backend the
     lease is always immediately acquirable, and start() fires shortly after
@@ -347,7 +348,6 @@ def test_start_slack_socket_transport_happy(monkeypatch):
     it returns: lease_acquire now runs off-loop via asyncio.to_thread (#Important-2),
     so this only polls for start() rather than asserting it synchronously."""
     from types import SimpleNamespace
-    import app.main as main_mod
     from app.coordination.factory import reset_coordination_for_tests
 
     reset_coordination_for_tests()
@@ -366,7 +366,7 @@ def test_start_slack_socket_transport_happy(monkeypatch):
     monkeypatch.setattr(main_mod, "get_slack_transport", lambda: "socket")
     monkeypatch.setattr(main_mod, "SocketModeDispatcher", FakeDispatcher)
     monkeypatch.setattr(main_mod, "socket_mode_preflight", lambda **k: (True, ""))
-    stub_slack_vault(monkeypatch, SLACK_APP_TOKEN="xapp-a", SLACK_BOT_TOKEN="xoxb-b")
+    slack_vault(SLACK_APP_TOKEN="xapp-a", SLACK_BOT_TOKEN="xoxb-b")
     monkeypatch.setenv("UVICORN_WORKERS", "1")
 
     app = SimpleNamespace(state=SimpleNamespace())
@@ -398,7 +398,6 @@ def test_start_slack_socket_transport_happy(monkeypatch):
 
 def test_start_slack_socket_transport_http_is_noop(monkeypatch):
     from types import SimpleNamespace
-    import app.main as main_mod
 
     monkeypatch.setattr(main_mod, "get_slack_transport", lambda: "http")
     app = SimpleNamespace(state=SimpleNamespace())
@@ -409,14 +408,13 @@ def test_start_slack_socket_transport_http_is_noop(monkeypatch):
     assert getattr(app.state, "slack_socket_lease_task", None) is None
 
 
-def test_start_slack_socket_transport_failclosed_on_preflight(monkeypatch, caplog):
+def test_start_slack_socket_transport_failclosed_on_preflight(monkeypatch, slack_vault, caplog):
     import logging
     from types import SimpleNamespace
-    import app.main as main_mod
 
     monkeypatch.setattr(main_mod, "get_slack_transport", lambda: "socket")
     monkeypatch.setattr(main_mod, "socket_mode_preflight", lambda **k: (False, "SLACK_APP_TOKEN missing"))
-    stub_slack_vault(monkeypatch, SLACK_APP_TOKEN="", SLACK_BOT_TOKEN="")
+    slack_vault(SLACK_APP_TOKEN="", SLACK_BOT_TOKEN="")
     caplog.set_level(logging.ERROR, logger="app.main")
     app = SimpleNamespace(state=SimpleNamespace())
     import asyncio
@@ -427,13 +425,12 @@ def test_start_slack_socket_transport_failclosed_on_preflight(monkeypatch, caplo
     assert any("Slack Socket Mode disabled" in r.message for r in caplog.records)
 
 
-def test_start_slack_socket_transport_routes_through_run_with_lease(monkeypatch):
+def test_start_slack_socket_transport_routes_through_run_with_lease(monkeypatch, slack_vault):
     """Wiring-level check: when socket mode is enabled and preflight passes,
     setup must go through app.coordination.leases.run_with_lease rather than
     calling SocketModeDispatcher directly — this is what gives Slack socket
     mode N-replica safety under a shared (redis) coordination backend."""
     from types import SimpleNamespace
-    import app.main as main_mod
 
     calls: list[dict] = []
 
@@ -456,7 +453,7 @@ def test_start_slack_socket_transport_routes_through_run_with_lease(monkeypatch)
     monkeypatch.setattr(main_mod, "SocketModeDispatcher", FakeDispatcher)
     monkeypatch.setattr(main_mod, "socket_mode_preflight", lambda **k: (True, ""))
     monkeypatch.setattr("app.coordination.leases.run_with_lease", fake_run_with_lease)
-    stub_slack_vault(monkeypatch, SLACK_APP_TOKEN="xapp-a", SLACK_BOT_TOKEN="xoxb-b")
+    slack_vault(SLACK_APP_TOKEN="xapp-a", SLACK_BOT_TOKEN="xoxb-b")
     monkeypatch.setenv("UVICORN_WORKERS", "1")
 
     app = SimpleNamespace(state=SimpleNamespace())

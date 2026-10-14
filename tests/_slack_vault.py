@@ -1,21 +1,32 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+
 import pytest
+from cryptography.fernet import Fernet
 
-import src.repositories as repositories
+from app.secrets_vault import _reset_ephemeral_key_for_tests
 from services.slack_bot.secrets import SLACK_SECRET_NAMES
+from src.repositories import system_secrets_repo
 
 
-def stub_slack_vault(monkeypatch: pytest.MonkeyPatch, **values: str) -> None:
-    real_factory = repositories.system_secrets_repo
+def _clear_slack_rows() -> None:
+    for name in SLACK_SECRET_NAMES:
+        system_secrets_repo().delete(name)
 
-    class _SlackVault:
-        def get(self, name: str) -> str | None:
-            if name in SLACK_SECRET_NAMES:
-                return values.get(name)
-            return real_factory().get(name)
 
-        def __getattr__(self, attr: str):
-            return getattr(real_factory(), attr)
+@pytest.fixture(name="slack_vault")
+def slack_vault_fixture(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., None]]:
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _reset_ephemeral_key_for_tests()
 
-    monkeypatch.setattr(repositories, "system_secrets_repo", lambda: _SlackVault())
+    def store(**values: str) -> None:
+        _clear_slack_rows()
+        for name, value in values.items():
+            if value:
+                system_secrets_repo().upsert(name, value)
+
+    _clear_slack_rows()
+    yield store
+    _clear_slack_rows()
+    _reset_ephemeral_key_for_tests()

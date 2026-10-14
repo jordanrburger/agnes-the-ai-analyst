@@ -3,7 +3,7 @@ import asyncio
 
 import pytest
 
-from tests._slack_vault import stub_slack_vault
+from tests._slack_vault import slack_vault_fixture  # noqa: F401
 from tests._system_db import migrated_system_db
 
 
@@ -247,11 +247,11 @@ def test_on_new_session_non_owner_denied(monkeypatch):
     assert any("belongs to" in t or "only" in t.lower() for t in eph)
 
 
-def _signed_form_request(monkeypatch, payload_json, *, good_sig=True):
+def _signed_form_request(slack_vault, payload_json, *, good_sig=True):
     """Build a signed urlencoded interactivity (body, ts, sig)."""
     import hashlib, hmac, time
     from urllib.parse import urlencode
-    stub_slack_vault(monkeypatch, SLACK_SIGNING_SECRET="shh")
+    slack_vault(SLACK_SIGNING_SECRET="shh")
     body = urlencode({"payload": payload_json}).encode()
     ts = str(int(time.time()))
     base = b"v0:" + ts.encode() + b":" + body
@@ -261,13 +261,13 @@ def _signed_form_request(monkeypatch, payload_json, *, good_sig=True):
     return body, ts, sig
 
 
-def test_interactivity_endpoint_bad_signature_401(monkeypatch):
+def test_interactivity_endpoint_bad_signature_401(monkeypatch, slack_vault):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from app.api.slack import router
     app = FastAPI()
     app.include_router(router)
-    body, ts, sig = _signed_form_request(monkeypatch, "{}", good_sig=False)
+    body, ts, sig = _signed_form_request(slack_vault, "{}", good_sig=False)
     client = TestClient(app)
     r = client.post("/api/slack/interactivity", content=body,
                     headers={"X-Slack-Request-Timestamp": ts, "X-Slack-Signature": sig,
@@ -275,7 +275,7 @@ def test_interactivity_endpoint_bad_signature_401(monkeypatch):
     assert r.status_code == 401
 
 
-def test_interactivity_endpoint_does_not_block_on_slow_handler(monkeypatch):
+def test_interactivity_endpoint_does_not_block_on_slow_handler(monkeypatch, slack_vault):
     import json, time
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -295,7 +295,7 @@ def test_interactivity_endpoint_does_not_block_on_slow_handler(monkeypatch):
         "response_url": "https://r",
         "actions": [{"action_id": blocks.ACTION_STOP, "value": "{}"}],
     })
-    body, ts, sig = _signed_form_request(monkeypatch, payload, good_sig=True)
+    body, ts, sig = _signed_form_request(slack_vault, payload, good_sig=True)
     t0 = time.monotonic()
     r = TestClient(app).post("/api/slack/interactivity", content=body,
                              headers={"X-Slack-Request-Timestamp": ts, "X-Slack-Signature": sig,
@@ -305,7 +305,7 @@ def test_interactivity_endpoint_does_not_block_on_slow_handler(monkeypatch):
     assert elapsed < 3.0, f"endpoint blocked {elapsed:.2f}s on slow handler"
 
 
-def test_interactivity_endpoint_acks_and_schedules(monkeypatch):
+def test_interactivity_endpoint_acks_and_schedules(monkeypatch, slack_vault):
     import json
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -339,7 +339,7 @@ def test_interactivity_endpoint_acks_and_schedules(monkeypatch):
         "response_url": "https://r",
         "actions": [{"action_id": blocks.ACTION_STOP, "value": blocks.encode_value({"chat_id": "s1"})}],
     })
-    body, ts, sig = _signed_form_request(monkeypatch, payload, good_sig=True)
+    body, ts, sig = _signed_form_request(slack_vault, payload, good_sig=True)
     r = TestClient(app).post("/api/slack/interactivity", content=body,
                              headers={"X-Slack-Request-Timestamp": ts, "X-Slack-Signature": sig,
                                       "Content-Type": "application/x-www-form-urlencoded"})
