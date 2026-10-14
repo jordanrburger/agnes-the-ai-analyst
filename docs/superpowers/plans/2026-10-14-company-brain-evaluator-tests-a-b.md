@@ -29,7 +29,7 @@
 2. **An A4 run whose agent called no tools.** Expected: A3r is still built, with the seed pack alone and `tool_results: []`, never skipped. Pinned in Task 4.
 3. **A judge reply that is not valid JSON, or misses a dimension.** Expected: that answer is ungraded and the round incomplete, never scored 0. Pinned in Task 5.
 4. **A question graded for one arm but missing for the other.** Expected: dropped from the paired difference and counted in the report, never imputed. Pinned in Task 5.
-5. **An agent with `graph_mode: none` calling a `graph_*` tool by name anyway.** Expected: refused under its principal, not just hidden from the prompt. Pinned in Task 7.
+5. **An agent with `graph_mode: none` calling a `graph_*` tool by name anyway, through its session or through a durable agent PAT.** Expected: refused for both credentials, not just hidden from the prompt. Pinned in Task 7.
 
 ## Card map
 
@@ -56,7 +56,7 @@ E1, E2, E5 and E6 can start at once. E3 and E4 start when E2's `Lock` interface 
 **Interfaces:**
 - Produces: `Candidate`, `build_pool`, `draw`, `write_forms`, the `run_eval sample` and `run_eval draw` commands, and on disk `pool.yaml`, `sampling_log.json`, `forms/<id>.yaml`.
 
-The instance is read through two admin endpoints: `GET /api/admin/sessions/list?source=chat&since_minutes=<n>&limit=<k>&offset=<o>`, whose rows carry `username`, `session_file` and `started_at`, and `GET /api/admin/sessions/{username}/{session_file}/transcript`, whose `events` list starts with the user's turn. Read `TranscriptEvent` in `app/api/admin_sessions.py` for the exact text field before writing `first_user_question`.
+The instance is read through two admin endpoints: `GET /api/admin/sessions/list?source=chat&since_minutes=<n>&limit=<k>&offset=<o>`, whose rows carry `username`, `session_file` (directory-qualified, `<dir>/<filename>`), `session_dir` and `started_at`, and `GET /api/admin/sessions/{username}/{basename}/transcript`, whose `events` list starts with the user's turn. The transcript route takes the file's basename, so the sampler passes `row["session_file"].rsplit("/", 1)[-1]` and lets the route resolve the directory; `session_ref` keeps the full directory-qualified value. Read `TranscriptEvent` in `app/api/admin_sessions.py` for the exact text field before writing `first_user_question`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -469,7 +469,9 @@ def fetch_tool_results(self, result: dict[str, Any], *, token: str, timeout_s: f
     return out
 ```
 
-Factor the HTTP read that `fetch_tool_calls` already does into `_messages(session_id, *, token, timeout_s) -> list[dict]` and use it from both. `_messages` follows the endpoint's `cursor` (the response's next cursor, passed back as `?cursor=`) until there is none, so a session longer than one page loses no tool result; a failed page raises `ArmExecutionError` and fails the run. Confirm the part keys against a real response before relying on them: `curl -H "Authorization: Bearer $T" $BASE/api/chat/sessions/<id>/messages`.
+Factor the HTTP read that `fetch_tool_calls` already does into `_messages(session_id, *, token, timeout_s) -> list[dict]` and use it from both. `_messages` always sends `limit` on its first request, because without `limit` or `cursor` the endpoint returns a bounded legacy list with no way to tell whether more exist; with it the response is `{"messages": [...], "next_cursor": ...}`, and `_messages` passes `next_cursor` back as `?cursor=` until it is `null`. A failed page raises `ArmExecutionError` and fails the run.
+
+The persona tokens must be the persona users' own PATs, never agent PATs: an agent PAT is refused on `/api/chat/*`, and the `/api/v1/sessions/{id}` fallback it can read carries no tool-result parts. When the messages read is refused, the run fails with `ArmExecutionError("persona token cannot read tool results; use the persona user's PAT, not an agent PAT")`; it never records `tool_results: []`. Confirm the part keys against a real response before relying on them: `curl -H "Authorization: Bearer $T" $BASE/api/chat/sessions/<id>/messages`.
 
 - [ ] **Step 2: Store them on the A4 record, and add the guards**
   - `AgnesArm.run` sets `raw["session_id"]` and `raw["tool_results"]`.
@@ -767,7 +769,7 @@ git commit -m "eval: rubric judge, audit sheet and paired-bootstrap verdicts for
 Steps, each one command or one click, run by the operator with their own credentials:
 
 - [ ] **Step 1:** Create the eval agent on `<instance>` with `agnes agent create eval-agent` and pin its model to the lock's `answer_model`. Give it the Principal persona's scope.
-- [ ] **Step 2:** Issue PATs for the Principal and Associate personas, and store them in the operator's shell as `AGNES_EVAL_TOKEN_PRINCIPAL` and `AGNES_EVAL_TOKEN_ASSOCIATE`. Never write them into a file in either repository.
+- [ ] **Step 2:** Sign in as each persona user (Principal, Associate) and issue that user's own PAT. Store them in the operator's shell as `AGNES_EVAL_TOKEN_PRINCIPAL` and `AGNES_EVAL_TOKEN_ASSOCIATE`. Never use an agent PAT: it cannot read the chat messages A3r is built from. Never write either token into a file in either repository.
 - [ ] **Step 3:** Record the ontology freeze date from the ontology's own commit history in the private repository.
 - [ ] **Step 4:** Write the run config: A4 against `<instance>`, A3r with `seed_pack_file` from the lock, and `--max-usd` from the approved budget.
 - [ ] **Step 5:** Commit the docs page.
@@ -832,7 +834,7 @@ Expected: FAIL (`graph_mode` unknown field, or graph tools present)
   2. Add the SQLAlchemy column in `src/db_pg.py`.
   3. Add `"graph_mode": ("graph", "graph")` to `_MODE_FIELD_TO_SCOPE`, so the scope snapshot records it.
   4. Add `graph_enabled_for(agent_row)`. Replace the bare `_facts_rails_enabled()` checks that decide the rails and the graph prompt section for an agent's run with `graph_enabled_for(agent_row)`. Also pass it into the default workspace template's context: where `src/claude_md.py` sets `graph.enabled` for a session spawned for an agent with an empty `system_prompt` (`build_profile` returns `None` there), use `graph_enabled_for(agent_row)` instead of the switch.
-  5. In `app/api/mcp/foundation_tools.py`, where `graph_*` tools are gated on the switch, also refuse when the calling `AgentPrincipal`'s agent has `graph_mode == 'none'`, with a typed `403 {"error": "graph_disabled_for_agent"}`. Omit the tools from that principal's tool list.
+  5. Add `request_agent_id(request, user) -> str | None` that returns the agent bound to the request by either credential: the `AgentPrincipal`'s `agent_id` (an agent session) or `agent_id_from_request(request)` (a durable agent PAT, which resolves to the owner's plain user dict and is never an `AgentPrincipal`). In `app/api/mcp/foundation_tools.py`, where `graph_*` tools are gated on the switch, and in the `app/api/graph.py` router dependency, refuse when that agent has `graph_mode == 'none'`, with a typed `403 {"error": "graph_disabled_for_agent"}`, and omit the tools from that request's tool list. Both credential kinds get a test: the agent-session principal and an agent PAT. Check `_agent_pat_path_allowed` in `app/auth/pat_resolver.py` to see which graph surfaces an agent PAT can reach today, and gate every one of them.
   6. Accept `graph_mode` on agent create and update in the API models. Add `--graph-mode all|none` to `agnes agent create` and `agnes agent update`.
   7. Describe the setting on the agent-profile page under `app/user_docs/`.
   8. Write the changelog fragment:
