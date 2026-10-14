@@ -180,11 +180,11 @@ kinds:
       - id: I1-registry
         severity: error
         check: lint
-        rule: "Listed in features.yml with owner and status, and carries its feature:* label."
-      - id: I2-owner
-        severity: error
+        rule: "Listed in features.yml with a status, and carries its feature:* label."
+      - id: I2-assignee
+        severity: warning
         check: lint
-        rule: "Has an assignee who is the feature owner."
+        rule: "Has at least one assignee; whoever is assigned owns the feature."
       - id: I3-children
         severity: warning
         check: lint

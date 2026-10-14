@@ -1,7 +1,7 @@
 """artifact events, follows and personal agent settings
 
-Revision ID: 0296_artifact_follows_and_events
-Revises: 0295_sharepoint_freshness
+Revision ID: 0297_artifact_follows_and_events
+Revises: 0296_memory_signal_consumption
 Create Date: 2026-10-13
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0296_artifact_follows_and_events"
-down_revision: str | Sequence[str] | None = "0295_sharepoint_freshness"
+revision: str = "0297_artifact_follows_and_events"
+down_revision: str | Sequence[str] | None = "0296_memory_signal_consumption"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

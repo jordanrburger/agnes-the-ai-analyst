@@ -32,7 +32,7 @@ const KINDS: Record<string, KindStyle> = {
   corporate_memory_pending: { label: 'Corporate Memory', glyph: 'memory', tone: 'memory' },
   folder_reindex: { label: 'Folder reindex', glyph: 'library', tone: 'library' },
   sharepoint_crawl_overdue: { label: 'SharePoint crawl', glyph: 'library', tone: 'library' },
-  issue_support_reply: { label: 'Support reply', glyph: 'flag', tone: 'neutral' },
+  issue_support_reply: { label: 'Your report', glyph: 'flag', tone: 'neutral' },
   agent_share_decision: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_declined: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_changed: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },

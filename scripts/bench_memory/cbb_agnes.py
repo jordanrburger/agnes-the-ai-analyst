@@ -155,7 +155,12 @@ class Driver:
     def _collection_tables(self, collection_id: str) -> dict[str, str]:
         body = self.call("GET", "/api/admin/registry")
         rows = body.get("tables", []) if isinstance(body, dict) else body
-        return {str(r["name"]): str(r["id"]) for r in rows if r.get("bucket") == collection_id}
+        prefix = f"collection_{collection_id}_"
+        return {
+            str(r["id"])[len(prefix) :].rsplit("_", 1)[0]: str(r["id"])
+            for r in rows
+            if r.get("bucket") == collection_id and str(r["id"]).startswith(prefix)
+        }
 
     def provision_data(
         self, tier: Tier, group_ids: dict[str, str], timeout_s: float = 300.0

@@ -6416,6 +6416,7 @@ async def documentation_api(
     )
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin", response_class=HTMLResponse)
 async def admin_hub(
     request: Request,

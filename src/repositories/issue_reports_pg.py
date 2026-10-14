@@ -664,9 +664,22 @@ class IssueReportsPgRepository:
             # Locked, so no unlink or refile can land between this read and
             # the removals; the report first, the order every writer of these
             # rows takes (`clear_external_link`, `mark_upload_external`).
-            prior_key = conn.execute(
-                sa.text("SELECT external_key FROM issue_reports WHERE id = :id FOR UPDATE"), {"id": issue_id}
-            ).scalar()
+            prior = (
+                conn.execute(
+                    sa.text(
+                        "SELECT external_key, status, external_replies_closed FROM issue_reports "
+                        "WHERE id = :id FOR UPDATE"
+                    ),
+                    {"id": issue_id},
+                )
+                .mappings()
+                .first()
+            )
+            prior_key = prior["external_key"] if prior else None
+            previous = (
+                {"status": prior["status"], "replies_closed": prior["external_replies_closed"]} if prior else None
+            )
+            current = {"status": status, "replies_closed": external_replies_closed, "changed_at": external_updated_at}
             applied = conn.execute(
                 sa.text(
                     """
@@ -734,7 +747,7 @@ class IssueReportsPgRepository:
             ).rowcount
             if not applied:
                 exists = conn.execute(sa.text("SELECT 1 FROM issue_reports WHERE id = :id"), {"id": issue_id}).scalar()
-                outcome = {
+                outcome: dict[str, Any] = {
                     "applied": False,
                     "reason": "stale" if exists else "unknown_issue",
                     "comments_added": 0,
@@ -742,7 +755,11 @@ class IssueReportsPgRepository:
                     "last_new_support_comment_id": None,
                 }
             else:
-                outcome = self._apply_snapshot_comments(conn, issue_id, comments)
+                outcome = {
+                    **self._apply_snapshot_comments(conn, issue_id, comments),
+                    "previous": previous,
+                    "current": current,
+                }
             outcome["attachments_removed"], files = self._apply_removals(
                 conn, issue_id, removed_attachments, external_key, prior_key
             )
