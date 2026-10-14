@@ -1,0 +1,6 @@
+{
+  "apply": [
+    "0300_agents_graph_mode"
+  ],
+  "stamp": "0301_artifact_follows_and_events"
+}

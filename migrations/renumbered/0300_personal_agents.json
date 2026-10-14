@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0299_source_gaps_off_review"
+    "0299_source_gaps_off_review",
+    "0300_agents_graph_mode"
   ],
-  "stamp": "0301_personal_agents"
+  "stamp": "0302_personal_agents"
 }

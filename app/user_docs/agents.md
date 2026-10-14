@@ -419,6 +419,23 @@ There is no page for memories yet: you review them, and see the current mode
 wrote each note and whether it is shared. The mode itself is changed through
 the agent API (`memory_write_mode`).
 
+## Running an agent without the knowledge graph
+
+On an instance that reads documents into a knowledge graph, every agent can
+use it by default. An agent's graph mode turns that off for one agent while
+everyone else keeps it:
+
+| Graph mode | What happens |
+|---|---|
+| `all` (default) | The agent gets the knowledge graph tools and the instructions on when to use them. |
+| `none` | The agent gets neither, and a knowledge graph tool called by name anyway is refused. |
+
+`all` never turns the knowledge graph on where the instance has it off. Set
+the mode with `agnes agent create … --graph-mode none` or
+`agnes agent update <slug> --graph-mode none`, or through the agent API
+(`graph_mode`); `agnes agent show <slug>` prints the current mode. A mode of
+`none` needs a Postgres-backed instance.
+
 ## For technical users: CLI and API
 
 These commands use the {{ brand }} CLI (see
