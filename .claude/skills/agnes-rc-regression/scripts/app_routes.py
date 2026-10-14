@@ -11,19 +11,19 @@ MAX_WRAPPERS = 8
 KEPT_ENVIRONMENT = {"PATH", "HOME", "LANG", "PYTHONPATH", "VIRTUAL_ENV", "TMPDIR", "SYSTEMROOT"}
 
 
-def mounted_routes(mount: Mount) -> list:
+def mounted_app(mount: Mount) -> object:
     app = mount.app
     for _ in range(MAX_WRAPPERS):
-        routes = getattr(app, "routes", None)
-        if routes:
-            return list(routes)
-        app = getattr(app, "app", None)
-        if app is None:
-            break
-    return []
+        if getattr(app, "routes", None):
+            return app
+        inner = getattr(app, "app", None) or getattr(app, "_app", None)
+        if inner is None:
+            return app
+        app = inner
+    return app
 
 
-def walk(routes: list, prefix: str, top_level: bool) -> list[dict]:
+def walk(routes: list, prefix: str, top_level: bool, ancestry: frozenset[int] = frozenset()) -> list[dict]:
     rows: list[dict] = []
     for route in routes:
         path = prefix + route.path if hasattr(route, "path") else prefix
@@ -35,9 +35,12 @@ def walk(routes: list, prefix: str, top_level: bool) -> list[dict]:
         elif isinstance(route, Mount):
             if path.startswith("/static"):
                 continue
-            children = mounted_routes(route)
+            inner = mounted_app(route)
+            children = list(getattr(inner, "routes", None) or [])
+            if id(inner) in ancestry:
+                raise SystemExit(f"mount cycle at {path}")
             if children:
-                rows += walk(children, path, top_level=False)
+                rows += walk(children, path, top_level=False, ancestry=ancestry | {id(inner)})
             else:
                 rows.append({"kind": "mount", "method": "ANY", "path": path})
         elif isinstance(route, Route):
@@ -68,7 +71,7 @@ def main() -> None:
         from app.main import create_app
 
         app = create_app()
-    rows = walk(app.routes, "", top_level=True)
+    rows = walk(app.routes, "", top_level=True, ancestry=frozenset({id(app)}))
     args.out.write_text(json.dumps(rows, indent=1))
     print(len(rows), "routes outside OpenAPI")
 
