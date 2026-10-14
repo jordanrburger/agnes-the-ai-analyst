@@ -1158,6 +1158,10 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
             elif read_task is not None:
                 stalled_at = app.state.slack_socket_token_read[2] + deadline_s
                 if loop.time() >= stalled_at:
+                    abandoned = getattr(app.state, "slack_socket_abandoned_read", None)
+                    if abandoned is None or abandoned.done():
+                        app.state.slack_socket_abandoned_read = read_task
+                        app.state.slack_socket_token_read = None
                     _vault_unreadable("Slack Socket Mode: the vault read is not finishing; releasing the lease")
                     _hand_off(max(deadline_s, recheck_s))
                     return
@@ -2630,6 +2634,7 @@ async def lifespan(app):
     app.state.slack_socket_closed = False
     app.state.slack_socket_wake = asyncio.Event()
     app.state.slack_socket_token_read = None
+    app.state.slack_socket_abandoned_read = None
     app.state.slack_socket_vault_failing = False
     try:
         await _start_slack_socket_transport(app)
