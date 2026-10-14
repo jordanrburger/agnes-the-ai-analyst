@@ -158,7 +158,7 @@ def world(monkeypatch):
 
     monkeypatch.setattr(manager_mod, "log_safe", lambda **kw: state["audits"].append(kw))
     monkeypatch.setattr(
-        agent_profile, "materialize_memories", lambda row, sdir, readers: state["memories"].append(row["id"])
+        agent_profile, "materialize_memories", lambda row, sdir, readers, **kw: state["memories"].append(row["id"])
     )
     monkeypatch.setattr(agent_profile, "record_snapshot", lambda *a, **k: None)
     return state

@@ -1,8 +1,7 @@
 import { Badge, Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { useEffect, useState } from 'react'
-import { RowActions, type Column, type RowAction } from '../../patterns'
+import { RowActions, Timestamp, type Column, type RowAction } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
-import { formatDay } from './format'
 import type { OpenQuestion } from './types'
 
 export type QuestionView = 'open' | 'answered' | 'dismissed'
@@ -39,7 +38,7 @@ export const QUESTION_COLUMNS: Column<OpenQuestion>[] = [
     cell: (row) => row.distinct_users,
   },
   { id: 'conversations', header: 'Conversations', cell: (row) => row.conversations },
-  { id: 'last', header: 'Last asked', cell: (row) => formatDay(row.last_seen_at) },
+  { id: 'last', header: 'Last asked', cell: (row) => <Timestamp value={row.last_seen_at} /> },
 ]
 
 export function questionActions(

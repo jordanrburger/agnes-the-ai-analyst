@@ -49,7 +49,7 @@ The flow offers:
 | BigQuery | Live queries, no copy |
 | Snowflake | Live or materialized, via a SQL warehouse |
 | Databricks | Live queries and materialized results, Unity Catalog |
-| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual |
+| SharePoint | Documents become Library collections, scoped per folder. A change notification from the drive starts a crawl only when the change can touch a scoped folder, and crawls started this way are spaced at least `extraction.webhook_min_interval_s` seconds apart (default 300, `0` for no spacing), set in [Server config](/admin/server-config). A crawl that lists a folder from scratch (the first crawl, a resync) also removes the documents whose files were deleted in SharePoint. Every reader of a collection can also reindex one of its folders from the Library; that runs apart from the background sync and never interferes with it, so a stuck sync still needs an admin. Under the Document read model only a reader who can also open the folder in SharePoint may reindex it, and reindexed files stay hidden until the next permission check. Once a permission walk has been started for the connection, a reindex's Graph calls share the connection's rate budget with the permission walk and refresh. Each folder's access mode is **manual**: you grant the collection to groups. The **mirrored** mode, which copied SharePoint permissions, can no longer be chosen for a folder, because switching to it removed the folder's documents; a folder that is already mirrored keeps working and can be switched to manual |
 | Jira | Real-time updates via webhooks. Site, account, project and refreshed fields in [Server config](/admin/server-config), API token and webhook secret in its Jira secrets card |
 | CSV and other files | No connector; people upload files through the [Library](/library) |
 
@@ -452,15 +452,50 @@ person's right to read a SharePoint document is based on. It has two values.
   data is older than the limit, are hidden from everyone; the connection's
   *Document permissions* panel shows such a library as *not ready*. Search
   snippets of a collection with audience classes follow the same rule as its
-  previews. Knowledge-graph entity names, Library facets, and the digests
-  and memory built from SharePoint documents are still hidden in this
-  release. The exception is an admin signed in through the browser, or using
+  previews. In the knowledge graph an entity exists for a person only when
+  they can read at least one document it comes from; otherwise it answers
+  like an unknown entity, also when an admin has revealed it. Every name
+  shown for an entity (search, entity pages, Library facets and the entity
+  filter) comes from a document the person can read. Names recorded before
+  this release know only their collection: run `agnes admin graph
+  alias-provenance rebuild` once before switching, so they are matched to
+  their documents; a name it cannot match stays hidden in a collection with
+  SharePoint documents until that document is extracted again (the command
+  reports how many). The exception is an admin signed in through the browser, or using
   a credential with full access, who reads everything; an admin's credential
   limited to the data stack is checked like anyone else's. Documents that did
   not come from SharePoint, such as uploads, stay visible to their usual
   readers. In this release permissions are re-read only when an admin starts
   a walk, so the data turns stale after `max_age_hours`; keep `collection`
   until the release that refreshes permissions continuously.
+
+**Content built from SharePoint documents follows the documents.** In
+`document` mode {{ brand }} remembers which SharePoint documents each piece of
+derived content was built from, and shows it only to a person who can read
+every one of them:
+
+- a **digest** answers *not found* to anyone who cannot read all its source
+  documents. When a source document leaves the digest's collections, the next
+  regeneration starts from scratch instead of building on the previous text;
+- a **corporate memory item** learned from conversations is delivered only to
+  people who can read every SharePoint document those conversations used. A
+  proposal still applies automatically under `approval_policy: auto`, but only
+  once {{ brand }} knows which documents its conversations used; until then it
+  waits for a curator. Items made before this release are delivered as before;
+- an **agent memory note** written in a conversation that used SharePoint
+  documents is loaded, listed and counted only for people who can read those
+  documents. Notes from before this release load as before;
+- knowledge learned from a session on an analyst's laptop, and a note written
+  outside a {{ brand }} conversation (for example by Claude Code with `agnes
+  memory notes add`), are delivered as before, like tables. {{ brand }} cannot see which
+  SharePoint documents such a session read, so this content is not checked
+  against document permissions;
+- **`agnes pull`** ships knowledge packages without SharePoint content. A
+  package built before the switch is refused (`sharepoint_package_withdrawn`)
+  until the next packaging run rebuilds it, and `agnes pull` removes the old
+  copy from the laptop.
+
+In `collection` mode all of these behave exactly as before.
 
 **Restricted site access and restricted content discovery are not
 enforced.** SharePoint Advanced Management can limit a whole site to some

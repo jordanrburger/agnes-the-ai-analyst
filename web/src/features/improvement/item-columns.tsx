@@ -1,5 +1,5 @@
-import { TitleCell, type Column, type Facet } from '../../patterns'
-import { formatDay, ITEM_VERIFICATION_LABELS, label, SharedWithCell } from './format'
+import { TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
+import { ITEM_VERIFICATION_LABELS, label, SharedWithCell } from './format'
 import { itemPath } from './paths'
 import type { Domain, Item } from './types'
 
@@ -66,6 +66,6 @@ export function itemColumns(domains: Domain[]): Column<Item>[] {
       header: 'Verification',
       cell: (row) => label(ITEM_VERIFICATION_LABELS, row.verification),
     },
-    { id: 'updated', header: 'Updated', cell: (row) => formatDay(row.updated_at) },
+    { id: 'updated', header: 'Updated', cell: (row) => <Timestamp value={row.updated_at} /> },
   ]
 }

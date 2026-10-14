@@ -109,7 +109,13 @@ is ready, without adding a wider path:
      `sp-content-delta`; it is the one job-side reader of the switch, because a job serves no reader and so has no
      `ReadScope`; slice 8 makes it "walked" alone. After a rollback to `collection` the content stream and the
      subscription return to today's path (#3449 handler, subscription without `includesecuritywebhooks`); a webhook
-     secret already moved to the vault stays there and rotates in the vault.
+     secret already moved to the vault stays there and rotates in the vault;
+  5. a corporate memory proposal whose dependency manifest is unknown goes to review instead of applying
+     automatically (slice 6a, N6). Only in `document` mode, so `collection` mode keeps today's approval rule;
+  6. a digest regeneration drops the previous output when a dependency of the previous version is no longer an
+     input (slice 6a); in `collection` mode it feeds the previous output forward as today and the new version carries
+     the union of both versions' files, so digest prompts on the customer instance do not change. The digest
+     fingerprint also includes the mode, so every digest regenerates once at the switch.
   Slice 8 deletes `sp_enforced`, so the type checker finds every remaining use.
 - **No switch guard.** `collection` mode is today's behaviour, so no state of the instance makes `document` mode
   wider than `collection`: an unclassified SharePoint file in `collection` mode follows today's rule, an old process
@@ -317,7 +323,7 @@ predicate. Nothing changes in `collection` mode.
    `_alias_readable_sql` and their hand-bound parameters; the filter is therefore before any `LIMIT`, count or rank.
    An admin with a `surface=all` credential gets "all" for both parts through `access_policy._is_admin_bypass`, made
    public in this PR so the scope calls the table check and does not copy it; a `surface=stack` credential is
-   filtered (N5). `sp_enforced` and the four residual mode checks of §2 are listed in the PR description.
+   filtered (N5). `sp_enforced` and the residual mode checks listed in §2 are listed in the PR description.
    Also under the scope (found while planning the slice, 2026-10-12): `revealed` corrections pass only the
    collection part, never the SharePoint part; the admin fast paths that read membership and stats tables run only
    when `scope.unrestricted`; and admin routes that return SharePoint content or names (access picker search,
@@ -466,7 +472,7 @@ slice 2's walk, `document` mode:
 3. `node_alias_sources.corpus_file_id` (migration, PK change, consolidation upsert, the DuckDB migration script):
    alias writes record the file; deletes and replaces remove the file's alias rows in the same transaction as its
    claims and delete aliases left without a source (code map §2.4 lists the five delete paths). Legacy rows without
-   a file are hidden for SharePoint collections when `scope.sp_enforced` (one of the four residual mode checks of
+   a file are hidden for SharePoint collections when `scope.sp_enforced` (a residual mode check listed in
    §2) until re-extraction (a backfill job re-runs fact extraction per collection, budgeted).
 4. Library facets and typeahead: labels from aliases with a readable file source; counts from readable claims with
    tiers and `wrong`/`restricted` corrections. The per-collection membership tables cannot express per-file access:
@@ -602,12 +608,15 @@ alias that only one deleted file carried disappears while its entity stays throu
    - agent memory notebooks: from the turn's marks (slice 6b); notes from before the release have a `legacy` record
      and load as today, as N8 does for corporate memory. Built in this final form only: the switch flips after
      slice 7, so no interim rule is needed.
-2. **`agnes pull`**: when `scope.sp_enforced` (one of the four residual mode checks of §2), packages exclude
+2. **`agnes pull`**: when `scope.sp_enforced` (a residual mode check listed in §2), packages exclude
    SharePoint-origin chunks and earlier package URLs answer 403. The design's
    `sharepoint.laptop_distribution` setting is not added: only its `false` behaviour is built, and the key comes with
    the `true` path of D7, which this plan does not build.
 3. **Collection-derived SQL tables**: SharePoint spreadsheets already never become `table_registry` rows (design H6:
    the crawl stores every file as Markdown). Add one test that keeps it so (security property).
+   Verified 2026-10-13 (#4182): true for crawled files. User uploads in a collection that also receives SharePoint
+   scopes keep their tables on today's rule (decided by sp-acl-impl-lead, option (a)); §6 counts them before the
+   switch.
 
 **Check.** S05 (digest 404 for `p-none`, no memory item cites a `B/` file, pull manifest has no SharePoint package);
 S29 (a proposal supported by two personas applies automatically only after its manifest is written, and then reaches
@@ -667,7 +676,7 @@ hidden until the permission check runs), after slices 5 and 7.
   `AGNES_ACL_GUARANTEE_MODE`, `AGNES_SP_SUBSCRIPTION_DAYS` and `AGNES_SP_SUBSCRIPTION_RENEW_WITHIN_HOURS` are removed
   (their replacements are `sharepoint.access` keys);
 - the `read_model` switch, `read_model.current()`, the classification validator, `ReadScope.sp_enforced` (the type
-  checker then finds the four residual mode checks of §2) and the `collection` branch of `ReadScope`;
+  checker then finds the residual mode checks listed in §2) and the `collection` branch of `ReadScope`;
 - on an instance that upgrades while still on `collection` (on-prem, fleet), the release runs the classification and
   the first walk before it drops the mode, or the operator announces D18 for that instance;
 - legacy alias rows without `corpus_file_id`;
@@ -692,6 +701,11 @@ lost; every SharePoint file still bound; the leak matrix unchanged before and af
    content discovery on the connected sites (Agnes cannot read either with read-only consent and treats an unread
    policy as not restricted, design §3.4). Announce (D18), then switch the customer instance to `document`. TEAG-314's reworded negative test (O1(b)) runs
    there with `p-none`-like users, read-only.
+   Before the switch, count read-only on the customer instance the collections that hold both SharePoint-crawled
+   files and user uploads (a SharePoint scope was routed into an existing collection; files with no `graph:` anchor in
+   a scope collection, or in a collection that has `graph:` anchors), and how many upload files `document` mode would
+   hide, since the origin classification marks them SharePoint (fail closed). If there are any, decide with Tomáš
+   before the switch (slice 6a, H6).
    After the first walk on the customer instance, and before the switch, check on the connection panel whether a
    connected site defines a custom permission level without "Open Items". If one does, discuss how the level is used
    with the customer's IT before the switch (§1, decided 2026-10-13).

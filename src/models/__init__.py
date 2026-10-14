@@ -38,7 +38,9 @@ from src.models.artifacts import (
     ArtifactCounter,
     ArtifactDataSnapshot,
     ArtifactDecision,
+    ArtifactEvent,
     ArtifactExpiryNotice,
+    ArtifactFollow,
     ArtifactGrant,
     ArtifactLink,
     ArtifactMetricUsage,
@@ -52,6 +54,7 @@ from src.models.artifacts import (
     ArtifactWatch,
     ArtifactWatchChannel,
     ArtifactWebhook,
+    PersonalAgentSetting,
 )
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
@@ -79,7 +82,7 @@ from src.models.graph_collection_stats import (
     GraphCollectionStats,
     NodeCollectionTypeCounts,
 )
-from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
+from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasFileSource, NodeAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
 from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.source_access import (
@@ -276,6 +279,9 @@ __all__ = [
     "ArtifactWatch",
     "ArtifactWatchChannel",
     "ArtifactWebhook",
+    "ArtifactEvent",
+    "ArtifactFollow",
+    "PersonalAgentSetting",
     "AuditLog",
     "BqMetadataCache",
     "ChatBrokerTicket",
@@ -313,6 +319,7 @@ __all__ = [
     "ExtractionRun",
     "Node",
     "NodeAlias",
+    "NodeAliasFileSource",
     "NodeAliasSource",
     "NodeCollectionMembership",
     "GraphCollectionStats",

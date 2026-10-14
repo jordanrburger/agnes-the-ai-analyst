@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
+import { formatTimestamp } from '../../../patterns'
 import type { Bootstrap } from '../../../bootstrap'
 import { createAppRouter } from '../../../router'
 
@@ -486,7 +487,7 @@ describe('AdminAgentsPage', () => {
         const panel = await openPanel()
         await within(panel).findByText('Admin declined sharing with Everyone')
         expect(within(panel).getByText('“Too broad”')).toBeInTheDocument()
-        expect(within(panel).getByText(/6 Oct 2026, \d\d:\d\d/)).toBeInTheDocument()
+        expect(within(panel).getByText(formatTimestamp('2026-10-06T14:05:00Z'))).toBeInTheDocument()
         expect(within(panel).getByText('Admin approved sharing with Sales')).toBeInTheDocument()
         expect(within(panel).queryByText(/Granted on the Access page/)).toBeNull()
         expect(within(panel).getAllByText(/on the Access page/).length).toBeGreaterThan(0)

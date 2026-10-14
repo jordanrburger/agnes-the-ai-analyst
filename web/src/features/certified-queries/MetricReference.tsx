@@ -1,6 +1,5 @@
 import { Badge, Link } from '@keboola/design'
-import { FactList, Note } from '../../patterns'
-import { fmtTime } from './state'
+import { FactList, Note, Timestamp } from '../../patterns'
 import { certifiedQueryPath } from './url'
 
 export interface MetricReferenceBlock {
@@ -54,7 +53,14 @@ export function MetricReference({ reference }: { reference: MetricReferenceBlock
             label: 'Period',
             value: period?.from && period?.to ? `${period.from} to ${period.to}` : '',
           },
-          { label: 'Last compared', value: fmtTime(reference.last_compared_at) },
+          {
+            label: 'Last compared',
+            value: reference.last_compared_at ? (
+              <Timestamp value={reference.last_compared_at} />
+            ) : (
+              ''
+            ),
+          },
         ].filter((fact) => fact.value !== '')}
       />
       {lapsed && (

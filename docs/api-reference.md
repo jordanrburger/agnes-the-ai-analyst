@@ -4318,6 +4318,17 @@ silently missing the one field F4.3 exists to keep visible.
 
 CLI: `agnes admin semantic health [--json]`. MCP: `semantic_layer_health`.
 
+### `/api/admin/semantic-layer/page-context` — what the admin page offers
+
+- /api/admin/semantic-layer/page-context
+
+`GET /api/admin/semantic-layer/page-context` (admin) returns the vocabulary the
+`/admin/semantic-layer` page builds its pickers from: the coverage `domains`
+with their labels, the `feedback_statuses`, the `tag_types` a resource can be
+tagged as, the connected `sources` and the `mute_sources` a mute can name, and
+a `sync` summary of the last semantic-source refresh. It works on either
+app-state backend.
+
 ### `/api/admin/semantic-layer/mutes` — silencing a check, on the record
 
 - /api/admin/semantic-layer/mutes
@@ -4950,6 +4961,10 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/me/artifact-watch-channels — the caller's reusable delivery channels (≤ `artifacts.limits.max_watch_channels_per_user`, default 20). `POST {name, target_kind: url|agent, url?, agent?, instruction? (≤4000), deliver_to: agnes|telegram|slack, digest_minutes: 0-1440 (default 15)}` → `201`; a `url` channel's `secret` is shown once and is the signing key (verify with `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`); an `agent` channel needs agent profiles on (`409 agent_profiles_disabled`) and an agent the caller may run (own slug/id or a shared agent's id, `404` otherwise), and `deliver_to` must be a surface the caller has linked (`409 surface_unavailable`). `GET` returns `{data, surfaces: {agnes, telegram, slack}, max_channels}`.
 - /api/me/artifact-watch-channels/{channel_id} — `PATCH {name?, instruction?, deliver_to?, digest_minutes?, active?}` (`active: true` also clears the failure streak); `DELETE` removes the channel and every watch using it. `channel_id` may be the channel's name.
 - /api/me/artifact-watch-channels/{channel_id}/test — `POST`: a url channel gets one signed `artifacts.changed` POST with `test: true` now (`{ok, status_code, error, duration_ms}`); an agent channel runs the agent once with a test notice (`{ok, job_id, run_id}`) and relays its answer like a real one. Never counts toward auto-disable.
+- /api/me/artifact-follows — the caller's follow list. `GET` returns `{follows: [{artifact_id, title, url, source, state, expires_at}], count, limit, skipped}`; `skipped` holds automatic follows refused at the cap (`artifacts.follows.max_per_user`, default 500). Artifacts the caller can no longer read are left out. `POST {artifact}` (id or share id; `404 artifact_not_found` when unreadable) follows by hand and clears an earlier unfollow (`409 follow_limit_reached` at the cap). Every `/api/me/artifact-follows`, `/api/me/artifact-events` and `/api/me/personal-agent/settings` route answers `409 personal_artifact_agent_disabled` while the `personal_artifact_agent` switch is off and `403 follow_requires_user_credential` to an agent credential, reads included. Audited `artifact.follow.add`. CLI `agnes artifact follow list|add`, MCP `artifact_follow_list` / `artifact_follow_add`.
+- /api/me/artifact-follows/{artifact_id} — `DELETE` unfollows (`204`): undelivered events for the artifact are cancelled and automatic following stays off for it until a manual follow. Audited `artifact.follow.remove`. CLI `agnes artifact follow remove`, MCP `artifact_follow_remove`.
+- /api/me/artifact-events — `GET ?after=&limit=` (`limit` 1-200, default 50): events on artifacts the caller follows plus mentions and shares addressed to them, after the `after` cursor, as `{events: [{event_id, position, kind, audience, artifact_id, artifact_title, artifact_url, actor_user_id, actor_agent_id, thread_id, comment_id, detail, created_at}], next_after}`. Access is re-checked at read time: the caller's own actions, events on an artifact they can no longer read and comment or mention events on a thread they cannot see are dropped, and `next_after` still advances so a fully filtered page is not read twice. CLI `agnes artifact events`, MCP `artifact_events`.
+- /api/me/personal-agent/settings — `GET` the caller's `{auto_follow, digest_local_time, timezone, backfill_state, backfill_done_at}`; `PATCH {auto_follow?, digest_local_time? (HH:MM), timezone? (IANA name)}` (`400 invalid_digest_time`, `400 invalid_timezone`). Audited `personal_agent.settings.update`. CLI `agnes artifact follow settings`, MCP `personal_agent_settings`.
 - /api/artifacts/{artifact_id}/data-settings
 - /api/artifacts/{artifact_id}/data
 - /api/artifacts/{artifact_id}/data/refresh
@@ -6394,16 +6409,18 @@ sync. Body `{path}` — the folder's drive-relative path as the collection shows
 it in file paths — or `{link}`, a SharePoint URL to the folder (address bar or
 "Copy link"); exactly one, plus `confirm_large` (default `false`). A `link` must be `https` on the host of a drive that
 feeds the collection, is resolved with Graph `/shares/{token}/driveItem`, and
-works for a folder the collection does not show yet. Any reader of the collection may call it; the caller must
+works for a folder the collection does not show yet. Any reader of the collection may call it (under the Document
+read model, only one who can also open the folder; see below); the caller must
 also be able to read every collection the folder's files are routed to. It
-answers `202 {job_id, state, path, files_in_folder, size_level}` — `size_level` is
+answers `202 {job_id, state, path, files_in_folder, size_level}` (no `path` under the Document read model) — `size_level` is
 `null`, `notice` (over 5,000 indexed files) or `warning` (over 50,000), and
 `files_in_folder` is capped at 50,001. A folder over 5,000 indexed files with
 `confirm_large` false queues nothing and answers `409 {"error":
-"folder_is_large", path, files_in_folder, size_level}`; the caller asks the
+"folder_is_large", path, files_in_folder, size_level}` (no `path` under the Document read model); the caller asks the
 person and repeats the request with `confirm_large: true`. Every refusal (a path the collection
 does not show, an anonymised or ambiguous source, an excluded subtree, a
-folder routed to another collection, a destination the caller cannot read)
+folder routed to another collection, a destination the caller cannot read,
+under the Document read model a folder the caller cannot open)
 is the same `404 {"error": "folder_not_reindexable"}`, so the endpoint cannot
 be used to probe for folders; the reason goes to the server log. An agent
 principal is authorized through its own effective scope for every destination
@@ -6432,6 +6449,8 @@ of the latest clean reindex of the folder or a folder above it.
 - /api/collections/{collection_id}/files/{file_id}/reingest
 - /api/collections/{collection_id}/folder-reindex
 - /api/collections/{collection_id}/folder-reindex/{job_id}
+
+Under the Document read model the caller must also be able to open the folder in SharePoint (the ACL Set of the folder's nearest ACL root is readable for them; a grant on one file does not count), and the worker checks it again when the job runs. In that model the 202, 409 and status answers carry no `path`, the status counts only files the caller may read (from the job's recorded file ids, so two callers of one job see their own counts; removed files count 0), and a finished job answers `permission_check: "waiting"`: reindexed files stay hidden until `sp-delta` verifies their ACL Bindings. Under the Collection read model the answers are unchanged.
 
 ### `/api/graph` — Node graph over Collections
 
@@ -6639,6 +6658,24 @@ which creates the tables but does not backfill them). Response:
 recomputes the whole graph, an operator decision no analyst query needs.
 
 - /api/admin/graph/stats/rebuild
+
+`POST /api/admin/graph/alias-provenance/rebuild` (admin) records which
+document each existing alias came from (`node_alias_file_sources`), for
+aliases written before alias provenance was kept per document. A document
+gets an alias when it has a claim on the entity (as subject or as an edge
+endpoint) and exactly one of the entity's aliases was established by the
+document's collection and every alias of the entity has a recorded
+collection; other pairs are counted as `unresolved`. Body
+`{"corpus_ids": [...] | null, "dry_run": false}`; `dry_run` counts without
+writing. Every run, dry or not, writes the audit entry
+`graph.alias_provenance.rebuild` with `dry_run` in its parameters. Response: `{"collections": n, "rows_written": n, "unresolved": n,
+"dry_run": bool}`. It writes only the provenance table, which the
+`collection` read model never reads; under `sharepoint.read_model:
+document` an alias in a collection holding SharePoint documents is shown
+only through a readable document it came from. CLI: `agnes admin graph
+alias-provenance rebuild [--corpus-id ...] [--dry-run]`; not MCP-exposed.
+
+- /api/admin/graph/alias-provenance/rebuild
 
 ### `/api/connectors` — Connector manifest
 
@@ -7132,7 +7169,7 @@ the engine exposes nothing.
   no single one. A session bound to an agent additionally carries the agent
   overlay — the persona `CLAUDE.md` (which replaces the rendered prompt,
   native parity with `WorkdirManager._materialize_profile`), the identity
-  skill, and the active memories at `.claude/agent-memory.md`; its flattened
+  skill, and the active memories at `.claude/rules/agent_memory.md`; its flattened
   marketplace components are intersection-filtered for a scope-limited
   agent. The payload is therefore per-session, but stays
   byte-stable for a given session and configuration, which is what the
@@ -8179,6 +8216,41 @@ materialized table built from tables that now read as passthrough, or with no
 record of what it read, is refused the same way. See
 [`source-permissions.md`](source-permissions.md#service-statements-while-any-table-reads-as-passthrough).
 
+`POST /api/query` accepts `dry_run: true`, which answers what a real run
+would do and executes nothing. The statement goes through every check a real
+run applies (SELECT-only, access and stack, catalog names, access policies,
+cross-engine, the BigQuery guards) and, for a statement the server's DuckDB
+runs, binds it with `EXPLAIN` so an unknown table or column is refused too, so
+a statement a real run refuses is refused the same way with the same status
+and reason (the excerpt of the statement DuckDB quotes in a bind error starts
+with `EXPLAIN`); the only engine calls are the BigQuery dry run the scan cap
+already needs and that bind. A statement on the internal telemetry tables is
+checked for access and joins but not bound. The `200` body is
+`QueryDryRunResponse`, not `QueryResponse`: `dry_run: true`; `engine`
+(`duckdb`, `bigquery` or `databricks`), where a real run would execute it;
+`estimated_bytes` (BigQuery's dry-run scan size; `null` for DuckDB and
+Databricks, which has no dry run, with `estimated_bytes_note` saying why);
+`scan_cap_bytes` and `would_exceed_scan_cap` (the verdict of the
+`data_source.bigquery.bq_max_scan_bytes` cap, reported instead of refused so
+the estimate stays readable, with `scan_cap_suggestion` when it would refuse);
+`rewritten_sql`, the engine-native statement after catalog names are resolved
+to physical tables, without the row-limit wrapper Agnes adds; and `row_scope`
+as on a real run. When any table the statement touches carries an access
+policy, `rewritten_sql` is `null` and `rewritten_sql_withheld` is
+`"access_policy"`, for admins too. A statement that reads BigQuery under the
+caller's own identity (passthrough) makes no BigQuery call: `estimated_bytes`
+is `null`, `would_exceed_scan_cap` is `null`, and `scan_cap_bytes` is the cap
+BigQuery enforces when the statement runs. Neither the daily byte quota nor
+the chat-session budget is charged. Each dry run writes the audit action
+`query.dry_run` (SQL hash, engine, estimate; never the SQL text); refusals
+write it with an error result. A server that predates the field would ignore
+`dry_run` and run the statement, so the server advertises the `query-dry-run`
+token in `X-Agnes-Accepts` and clients check it against the live server
+before every dry run, never from a cached value (the CLI and the stdio MCP
+server do). CLI: `agnes query --dry-run [--scope auto|local|server] [--json]`;
+a statement that would run on the caller's machine is reported with
+`check_note` and not checked. MCP: the `query` tool's `dry_run` argument.
+
 - /api/query
 - /api/query/hybrid
 
@@ -9054,7 +9126,7 @@ The chat sandbox is a separate per-session environment (a container under the do
 
 ### `POST /api/v1/sessions/{id}/memories` — the "remember" tool (V1c Task 4)
 
-In-sandbox write side of the per-agent memory notebook (`app/api/agent_memory.py`); the read side is the pre-spawn materialization into `.claude/agent-memory.md` (`app.chat.agent_profile.materialize_memories`, V1c Task 3). `{content: str (required), scope?: "personal" | "organization"}` → `201 {id, status}`; `scope` omitted or `personal` saves the note for the owner, `organization` records the fact as an unconfirmed signal for a reviewer (`status` is `queued_for_review`) and answers `501 {"code": "organization_scope_unavailable"}` before anything is written while corporate memory or session analysis is off or the backend is DuckDB, `400 {"code": "invalid_organization_note"}` for an `observed` or replacing note, and `429 {"code": "memory_rate_limited"}` past the hourly per-user cap; any other scope value is `400 {"code": "invalid_scope"}`.
+In-sandbox write side of the per-agent memory notebook (`app/api/agent_memory.py`); the read side is the pre-spawn materialization into `.claude/rules/agent_memory.md` (`app.chat.agent_profile.materialize_memories`, V1c Task 3). `{content: str (required), scope?: "personal" | "organization"}` → `201 {id, status}`; `scope` omitted or `personal` saves the note for the owner, `organization` records the fact as an unconfirmed signal for a reviewer (`status` is `queued_for_review`) and answers `501 {"code": "organization_scope_unavailable"}` before anything is written while corporate memory or session analysis is off or the backend is DuckDB, `400 {"code": "invalid_organization_note"}` for an `observed` or replacing note, and `429 {"code": "memory_rate_limited"}` past the hourly per-user cap; any other scope value is `400 {"code": "invalid_scope"}`.
 
 The note records the authenticated caller as `written_by_user_id`. `replaces` names an active note of the same agent that the caller may replace — any note for the agent's owner, only a note they wrote for anyone else — or the write is `404 {"code": "replaced_memory_not_found"}`.
 
