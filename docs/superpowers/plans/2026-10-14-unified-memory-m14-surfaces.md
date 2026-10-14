@@ -6,11 +6,15 @@
 
 **Architecture:**
 - **One set of person routes.**
-  - `app/api/me_memory.py` already serves `/api/me/memory/notes` (list, add, remove) for the laptop CLI. It grows the rest of spec §11's REST row: get, approve, edit-then-approve, edit, archive, restore, erase, suggest for everyone, and the settings.
+  - `app/api/me_memory.py` already serves `/api/me/memory/notes` (list, add, remove) for the laptop CLI. It grows the rest of spec §11's REST row: get, approve, edit-then-approve, edit, archive, restore, erase, the promotion and its draft, and the settings.
   - Every route reads through M11's `MemoryReader.notebook_of_user`, so a route cannot reach a note that is not the caller's.
+  - The promotion routes call M13's own service: `promote_note`, `draft_statement`, `promotion_available`. They define no parallel one.
 - **One page.**
   - `/me/memories` stays one React file route on the `IndexPage` archetype in sections mode.
-  - `ViewTabs` pick the view: *About you* (default), *From your organisation* (`?view=organisation`), and *Your agents* (`?view=agents`, shown only to the owner of an agent with notes waiting; Ruling 5).
+  - `ViewTabs` pick the view:
+    - *About you* (the default);
+    - *From your organisation* (`?view=organisation`);
+    - *Your agents* (`?view=agents`), shown only to the owner of an agent with notes waiting (spec decision of 2026-10-14).
   - The received-items route file is deleted. `/memory/items` becomes a 308 handled in `app/web/router.py`.
 - **One source for the hold.** A code constant in M9's capture module decides whether automatic capture may apply a note. The router and the settings route both read it, so the page cannot describe a behaviour the router does not have.
 - **No new store, no migration.** Everything sits on M11's tables and M13's promotion service.
@@ -19,42 +23,59 @@
 
 **Spec:** [`docs/superpowers/specs/2026-10-12-unified-memory-scopes-design.md`](../specs/2026-10-12-unified-memory-scopes-design.md): §5.4.1 (auto-apply and its safeguards), §5.5 (agent lessons on their own track), §6 (hard erase), §7.3 (admins), §9 (promotion), §11 (surfaces), §14 (M14), §17 decisions U5, U8, U18, and §18 Q8.
 
+**Builds on:** [`2026-10-12-unified-memory-m11-notebooks.md`](2026-10-12-unified-memory-m11-notebooks.md) and [`2026-10-14-unified-memory-m13-moving-between-scopes.md`](2026-10-14-unified-memory-m13-moving-between-scopes.md).
+
 ## Global Constraints
 
 **From the spec, verbatim:**
 
 - §11: "The CLI must not use `--scope` for Memory Scope: CLAUDE.md reserves it for `auto|local|server`. Every new route declares its audit posture, catalogues its actions in `src/audit_events.py` through `log_safe`, and gets a CLI command and an MCP classification, per the `CONTRIBUTING.md` sync-map."
 - §11, *Web, person*: "`/me/memories` becomes **What Agnes remembers** with two sections: *About you* (Waiting for you, Active, Removed; the setting) and *From your organisation* (received items, dismiss, report). `/memory/items` redirects to it (M14). React, as both pages already are."
-- §11, *REST, person*: "`/api/me/memory/items*` (list, filterable by `status` so Waiting for you is `status=pending`; get, add, approve, edit-then-approve, edit, archive, restore, suggest, delete: a note is an item, U15), `/api/me/memory/settings` (get, put). `/api/memory/received*` (M6 PR 3) is unchanged."
-- §11, *CLI*: "`agnes memory notes list|add|edit|approve|archive|restore|delete|suggest` (personal); `agnes memory items …` (organisation, exists); `agnes agent memory …` (agent, exists); `agnes admin user memory summary|erase`."
 - §11, *MCP*: "`remember` keeps its signature. `knowledge_search` hits carry their origin label. No MCP tool lists, approves, edits or deletes memory, as ruled for M6 (plan ruling 8): an agent never curates its own memory."
 - §11, *User docs*: "`app/user_docs/` pages on memory are updated in each milestone that changes what a person sees."
 - U8: "One: **What Agnes remembers** at `/me/memories`, with *About you* and *From your organisation*; `/memory/items` redirects."
 - §18 Q8: "Re-opened by U5's counter-proposal: automatic capture applies on write only under `auto`, which the page does not offer today. Default: the page offers "Save what I tell Agnes automatically" beside on and off, defaulting to on (`propose`) until the safeguards have run on the dev instance."
 - §5.5, point 4: "One click approves or dismisses, on the agent's notes (`/api/v1/agents/{id}/memories`, `agnes agent memory …`). Under U5's hold it always waits, whatever the agent's `memory_write_mode`; `off` refuses, as for the agent's own writes."
-- U18: "The note's statement and date only, never the caller or the quote unless the owner is the caller (§5.5)."
+
+**Spec decisions of 2026-10-14** (Jordan Burger, written into the spec alongside this plan; they replace the matching rows of §11):
+
+- **The person's REST path is `/api/me/memory/notes`, not `/items`.** The compatibility rules:
+  - plain `DELETE /api/me/memory/notes/{id}` takes a note out of use (archive), as it ships;
+  - `?erase=true` is the hard erase of spec §6, refused for a note in use;
+  - `agnes memory notes remove` archives;
+  - `agnes memory notes suggest "<fact>"` keeps today's meaning, a new fact for everyone;
+  - `agnes memory notes suggest --from <id>` promotes one of the person's notes in use.
+- **The U5 hold.** Automatic capture always writes pending until Zdenek Srotyr's U5 re-review. Lifting U5 does not by itself let agent lessons auto-apply.
+- **Agent lessons on the merged page.** *What Agnes remembers* lists an agent owner's waiting agent notes in a view of its own, *Your agents*, shown only to an owner who has some. It reads and acts through the façade.
+- **U18 needs no redaction in the façade.** M9a's router writes the agent's owner as `written_by_user_id`, no session id, and only the conversation's date in `reason`.
+- **The merged page opens when either half is on:** personal memory or corporate memory.
 
 **For this milestone:**
 
 - **Order.** Build after M11 and M13 are merged (spec §14), so after M9, M9a and M10 too. M12 may land before or after; nothing here depends on it. This milestone moves surfaces Zdenek Srotyr owns (`/me/memories`, `/api/me/memory/notes`, `agnes memory notes`). Ask him for review, and do not arm auto-merge until he approves.
-- **The U5 hold stands.**
-  - Automatic capture writes every note pending, whatever the person's setting, until Zdenek's re-review settles U5.
-  - This PR does not lift the hold. It makes the hold one constant (Task 1) that the page reads.
-  - Lifting the hold is a later one-line PR, and it changes the page's wording without touching the page.
+- **The hold stands.** This PR does not lift it. It makes the hold one constant (Task 1) that the page reads, so lifting it later is a one-line PR that changes the page's wording without touching the page.
 - **Names from M11's Produces blocks, used exactly:**
-  - `MemoryReader.notebook_of_user(user_id)` and `MemoryReader.notebook_of_agent(agent_id)` (`src/corporate_memory/scope.py`);
-  - `memory_notes_repo()` with `get`, `list`, `list_active`, `approve`, `archive`, `restore`, `update_content` and `erase`, each taking `reader=`;
-  - `user_memory_settings_repo().get_mode` / `set_mode` and `MODES` (`src/repositories/user_memory_settings_pg.py`);
+  - `MemoryReader.notebook_of_user(user_id)` (`src/corporate_memory/scope.py`);
+  - `memory_notes_repo()` with `get`, `list`, `approve`, `archive`, `restore`, `update_content` and `erase`, each taking `reader=`;
+  - `user_memory_settings_repo().get_mode` / `set_mode` (`src/repositories/user_memory_settings_pg.py`);
   - `personal_mode(user_id)` (`app/chat/user_memory.py`);
-  - the façade routes `/api/v1/agents/{agent_id}/memories*` and their row serializer `_serialize_memory`;
   - `_in_budget_ids`, listing with a reader (M11 Task 5);
+  - the façade routes `/api/v1/agents/{agent_id}/memories*` and `_serialize_memory`;
   - the admin routes `GET /api/admin/users/{user_id}/memory/summary` and `DELETE /api/admin/users/{user_id}/memory`, and `agnes admin user memory summary|erase` (M11 Task 7).
-- **Names from M13**, which has no plan yet (Ruling 11):
-  - `src/corporate_memory/promotion.py`: `draft_statement`, `submit_promotion` and `PromotionRefused`;
-  - the row field `promotion` (`{"status", "mark"}`), added through `_serialize_memory`;
-  - `web/src/features/user-memory/PromoteNoteDialog.tsx`.
-
-  If M13 names them differently, M13's names win and only the call sites below change. No route shape here changes.
+- **Names from M13's Produces blocks, used exactly:**
+  - `src/corporate_memory/promotion.py`:
+    - `promotion_available() -> bool`;
+    - `promote_note(*, agent: dict, note_id: str, user_id: str, statement: str, cfg) -> dict`, which returns the link row with `signal_id`, and refuses with `SuggestRefused(status_code, code)`: `501 organization_scope_unavailable`, `400 empty_statement`, `413 statement_too_long`, `429 memory_rate_limited`, `404 memory_not_found`, `409 memory_not_active` or `409 promotion_pending`;
+    - `Draft(statement, drafted, pii_findings, directive_findings)`, and `draft_statement(note_text: str, *, user_id: str, extractor=None) -> Draft`, which never raises.
+  - In `app/api/agents_admin.py` (M13 Task 6):
+    - `PromotionOut` (the link state: `id, status, target_kind, target_action, target_ref, created_at, decided_at`), `OrganizationStatementOut` and `PromotionDraftOut` (`statement, drafted, pii_findings, directive_findings`);
+    - `MemoryRow.promotion` and `MemoryRow.organization_statement`, and `MemoryListResponse.can_suggest`;
+    - `_serialize_memory(row, in_budget_ids, *, promotion=None, organization_statement=None)` and `_promotion_out(link)`;
+    - `_PROMOTION_REFUSALS`;
+    - the façade's PATCH action `promote` (on an **active** note; `suggest` stays M5a's, on a **pending** one) and `POST /api/v1/agents/{agent_id}/memories/{memory_id}/promotion-draft`.
+  - `memory_item_links_repo().latest_for_items(item_ids, *, reader)` (M13 Task 3) and `organization_statements_for(rows, user)` in `src/corporate_memory/note_context.py` (M13 Task 7).
+  - `web/src/features/user-memory/PromoteNoteDialog.tsx`, with props `note, draft, drafting, busy, onCancel, onSubmit`, and the marks and organisation line in `columns.tsx` (M13 Task 8).
+  - The audit actions `agent.memory.promote` and `agent.memory.promotion_draft` (M13 Task 6).
 - **MCP.** No new tool. Every new path is `_EXEMPT` in the triple-surface ratchet, with a reason.
 - **Postgres only.** No Alembic revision and no `src/db.py` step. On the DuckDB app-state backend:
   - the note and settings writes answer `404 memory_unavailable`, as `/api/me/memory/notes` does today (personal memory needs Postgres);
@@ -62,7 +83,7 @@
   - the page redirects home through its guard.
 - **No comments in code.** Tests only under the named exceptions; each test step names its exception, and the PR body lists them. Copy is never asserted. The web tests find controls by role and name in order to click them, and assert only on the requests sent and on which section a record lands in.
 - **Compatibility.**
-  - Every existing `/api/me/memory/notes` call keeps its meaning (Ruling 2).
+  - Every existing `/api/me/memory/notes` call keeps its meaning.
   - `agnes memory notes add|suggest|remove|list` keep their arguments.
   - The `config/claude_md_template.txt` instructions and the chat line's hint (`agnes memory notes remove <id>`) stay true unchanged.
 - **CHANGELOG:** one `changelog.d/` fragment. **User guide:** `app/user_docs/chat-memory.md`, `corporate-memory.md`, `agents.md` and `cli-and-claude-code.md`, in the same PR. **Web guide skill:** both copies of `agnes-web-guide/references/user-pages.md`.
@@ -73,68 +94,49 @@
 
 Each is a call the spec leaves open. The cost line says what it costs if it is wrong.
 
-1. **The REST path stays `/api/me/memory/notes`, not `/items`.** The path ships today, and these callers already use it:
-   - `agnes memory notes list|add|suggest|remove`;
-   - the `remember` tool's description (`app/api/mcp/foundation_tools.py:6563-6566`);
-   - every analyst workspace's CLAUDE.md (`config/claude_md_template.txt:857-866`).
-
-   A second path for the same notes would be two contracts. *Cost if wrong:* renaming later is one alias route and one deprecation release.
-2. **`DELETE /api/me/memory/notes/{id}` keeps meaning "take it out of use".**
-   - It archives, as shipped, and `?erase=true` is the hard erase of spec §6.
-   - The erase is refused with `409 memory_active` for a note in use: a note is removed before it is erased, on the page and in the CLI alike.
-   - Archive is also `PATCH {action: "archive"}`, which the page uses.
-
-   An older CLI's `remove` therefore never erases anything. *Cost if wrong:* moving the erase to plain `DELETE` later is a one-release breaking change with a changelog line.
-3. **CLI verbs follow the page's words.**
-   - `remove` stays the verb for archive: the page says **Remove**, and the template and the chat line already teach it. `archive` is a hidden alias, so the spec's name works too.
-   - `delete` is the erase, with a confirmation.
-   - `suggest "<fact>"` keeps today's meaning (a new fact for everyone); `suggest --from <note id>` is the promotion of spec §9.
-   - The setting is `agnes memory settings [--mode off|propose|auto]`, mirroring `/api/me/memory/settings`.
-
-   *Cost if wrong:* every change is an alias flip.
-4. **The hold is one constant, read by the router and by the page.**
+1. **The hold is one constant, read by the router and by the page.**
    - `AUTO_APPLY_HELD = True` sits in M9's `src/corporate_memory/personal_capture.py`.
    - `automatic_capture_state()` returns `off` (no capture on this instance), `held` (capture on, everything it finds waits) or `gated` (capture on; under `auto`, a note that passes §5.4.1's gates lands active).
-   - The page always offers the three choices (Q8) and words the `auto` choice from that state. Under `held` it says that notes from finished conversations still wait.
-   - A code constant, not a setting: the hold is a product decision pending one review, not an admin's choice. Spec §5.4.1's per-instance fallback, if ever needed, becomes a `Switch` then.
+   - The page always offers the three choices (Q8) and words the `auto` choice from that state.
+   - A code constant, not a setting: the hold is a product decision pending one review, not an admin's choice.
+   - M9a's agent router is not touched, and does not read the constant (the spec decision above).
 
    *Cost if wrong:* an instance that needs to lift the hold on its own waits for a release.
-5. **§5.5: the merged page lists an agent owner's waiting agent notes, in a third view, *Your agents*.**
-   - The view appears only to a person who owns a named agent whose notebook has notes waiting.
-   - It reads and acts through the façade (`GET` and `PATCH /api/v1/agents/{id}/memories*`), the agent's own notes surface, and never through a second listing path.
-   - It shows the statement and the date only (U18).
+2. **The person's promotion follows M13's façade shape.**
+   - It is the PATCH action `promote` on `/api/me/memory/notes/{id}`, with the statement as `content`, plus `POST /api/me/memory/notes/{id}/promotion-draft`.
+   - It calls `promote_note(agent=personal_notebook(user), …)` and `draft_statement(note["content"], user_id=…)`.
+   - The person's default agent is resolved the way `POST /api/me/memory/notes` already does, created on first use. `promote_note` needs it for its reader and sets no `agent_id` for a default agent.
 
-   Why not leave the notes only on the agent's own surface: that surface has no web head. The `/agents` builder has no memory panel (CLAUDE.md), and the façade's `PATCH` refuses personal access tokens (`require_session_token`, `app/api/agents_admin.py:1902`), so `agnes agent memory approve` needs an interactive sign-in. Without this view, an owner who works on the web never sees M9a's lessons, and §5.5's "one click" exists nowhere. Everyone else still sees the two views U8 names.
+   *Cost if wrong:* a separate sub-resource later is one route.
+3. **The person's promotion audit row carries no link or signal id.**
+   - `agent.memory.promote` from `/api/me/memory/notes` writes `{memory_id, surface, statement_length}`.
+   - The signal's thread is `promotion:<link id>` (§9), so either id in an audit row an admin can read would join the organisation's signal to the person's note.
+   - M13's façade row writes both ids. The PR asks M13's owner to drop them there too (see the spec gap in the PR body).
 
-   *Cost if wrong:* if U8 is held to two views, the view moves to the agents builder's memory panel when `/agents` gets its React head. It is one view over the façade, so the move is front-end only.
-6. **Page layout.**
+   *Cost if wrong:* the two rows differ in parameters until they are aligned.
+4. **Page layout.**
    - `IndexPage` in sections mode, with `ViewTabs` in `views` and the view in `?view=`.
    - *About you* keeps today's three `IndexSection`s.
    - *From your organisation* has two: **Used for you**, with today's search and domain filter, and **Dismissed**.
    - The sections stay in the route file, so its `web/ux-exemptions.json` entry (`routes/me/memories.tsx`, sections without search) still covers them. Row-action builders move to `web/src/features/user-memory/actions.tsx`.
 
    *Cost if wrong:* `UrlTabs` (D26) instead of `ViewTabs` is a change inside the one route file; the `view` parameter stays.
-7. **One guard for both halves, and a redirect that forwards nothing but the search.**
-   - The page opens when either half is available: personal memory (`chat_user_memory_available`) or corporate memory (`delivery_enabled`).
-   - Each view shows only when its half is available to the person.
-   - `/memory/items` answers `308` to `/me/memories?view=organisation`, keeping only `q` and `domain`. `view=dismissed` maps to the organisation view, where Dismissed is a section.
-8. **The admin's person page gets the counts and the erase on its React head** (§11, *Web, admin*).
+5. **`/memory/items` forwards nothing but the search.** It answers `308` to `/me/memories?view=organisation`, keeping only `q` and `domain`. `view=dismissed` maps to the organisation view, where Dismissed is a section.
+6. **The admin's person page gets the counts and the erase on its React head** (§11, *Web, admin*).
    - `/admin/users/{user_id}` flipped to React on 2026-10-14, after M11's plan put the counts and the button in the Jinja template (now the `/_legacy` twin).
    - This PR adds a **Personal memory** section with the counts, and an **Erase personal memory** item in the ⋯ menu.
    - The CLI half, `agnes admin user memory summary|erase`, is M11's. Task 8 checks it accepts an email and `--json`, and fills what is missing.
-9. **On the page, Suggest for everyone is offered on a note in use only** (the promotion of §9), and only while no earlier suggestion from it is under review. A note waiting for you gets **Save**, **Edit and save** and **Dismiss**. The M5a path (the note itself leaves the notebook) stays on the chat line, where the fact is not yet anyone's note (§9, last bullet).
-10. **With "Remember things about me" off, only `approve` is refused** (`403 memory_writes_disabled`, M11's rule for **Save for me**). Edit, remove, restore and delete still work, so a person can always clean up their notes.
-11. **M13's interface is assumed** (see Global Constraints). The routes in Task 3 are M14's; the service behind them is M13's.
+7. **With "Remember things about me" off, only `approve` is refused** (`403 memory_writes_disabled`, M11's rule for **Save for me**). Edit, remove, restore, delete and promote still work, so a person can always clean up their notes.
 
 ## Review Focus
 
 Five kinds of input that the existing tests do not cover. Each is pinned by a test in the task that owns it.
 
 1. **Someone else's note id.** Another person's note, or an agent note, sent to any `/api/me/memory/notes/{id}*` route must answer `404 memory_not_found`, exactly as an id that does not exist. Pinned in Task 2's test.
-2. **A credential that is not the person.** A chat sandbox token, a connector token or an agent PAT on the new `PATCH`, the erase, or `PUT /settings` must be refused with `403 sandbox_credential_not_allowed`. An agent never curates its own memory or turns its consent up. Pinned in Tasks 2 and 3.
+2. **A credential that is not the person.** A chat sandbox token, a connector token or an agent PAT on the new `PATCH`, the erase, the draft or `PUT /settings` must be refused with `403 sandbox_credential_not_allowed`. An agent never curates its own memory or turns its consent up. Pinned in Tasks 2 and 3.
 3. **`auto` while the hold stands.** A captured note that passes every gate of §5.4.1 must still land pending, and the settings route must say `held`. Pinned in Task 1's test.
 4. **An erase aimed at a note in use.** An old CLI's `remove`, or `erase=true` on an active note, must never hard-erase it. Pinned in Task 2's test.
-5. **The audit row of a promotion.** It must not carry the signal id or the link id. The signal's thread is `promotion:<link id>` (§9), so either id in an admin-readable audit row would let the organisation side follow a promotion back to the person's note. Pinned in Task 3's test.
+5. **The audit row of a person's promotion.** It must not carry the signal id or the link id (Ruling 3). Pinned in Task 3's test.
 
 ---
 
@@ -146,8 +148,8 @@ Five kinds of input that the existing tests do not cover. Each is pinned by a te
 
 **Interfaces:**
 - Consumes:
-  - M9's `personal_capture_on() -> bool`, `auto_apply_allowed(statement: str, quote: str) -> bool`, `route_personal(owner_user_id: str) -> dict[str, int]`, and the test helpers `world` and `_store`;
-  - `src.corporate_memory.explicit_capture.organization_capture_available() -> bool`.
+  - M9's `personal_capture_on() -> bool`, `auto_apply_allowed(statement: str, quote: str) -> bool` and `route_personal(owner_user_id: str) -> dict[str, int]`, and the test helpers `world` and `_store`;
+  - `src.corporate_memory.promotion.promotion_available() -> bool` (M13).
 - Produces:
   - `AUTO_APPLY_HELD: Final = True`
   - `CaptureState = Literal["off", "held", "gated"]`
@@ -159,12 +161,12 @@ Append to `tests/db_pg/test_personal_capture_pg.py`, reusing M9's `world` fixtur
 
 ```python
 def test_while_the_hold_stands_a_captured_note_waits_under_auto_and_the_state_says_held(world, monkeypatch):
-    from src.corporate_memory import explicit_capture, personal_capture
+    from src.corporate_memory import personal_capture, promotion
     from src.corporate_memory.scope import MemoryReader
     from src.repositories import memory_notes_repo, user_memory_settings_repo
 
     monkeypatch.setattr(personal_capture, "personal_capture_on", lambda: True)
-    monkeypatch.setattr(explicit_capture, "organization_capture_available", lambda: True)
+    monkeypatch.setattr(promotion, "promotion_available", lambda: True)
     user_memory_settings_repo().set_mode("u1", "auto")
     _store("t-held", "The user's role is data engineer.", quote="I am a data engineer")
 
@@ -197,12 +199,14 @@ CaptureState = Literal["off", "held", "gated"]
 
 
 def automatic_capture_state() -> CaptureState:
-    from src.corporate_memory.explicit_capture import organization_capture_available
+    from src.corporate_memory.promotion import promotion_available
 
-    if not (personal_capture_on() and organization_capture_available()):
+    if not (personal_capture_on() and promotion_available()):
         return "off"
     return "held" if AUTO_APPLY_HELD else "gated"
 ```
+
+`promotion_available()` is M13's name for "corporate memory and session analysis on Postgres", which is the instance condition personal capture also needs (spec §5.4, M9 ruling 1).
 
 In `_route_batch`, the `write_memory` call's argument becomes:
 
@@ -212,11 +216,11 @@ In `_route_batch`, the `write_memory` call's argument becomes:
 
 If M9 merged with its fallback (`always_pending=True` as a literal), replace that literal with the line above. `auto_apply_allowed` exists either way: M9's fallback keeps it. Import `Final` and `Literal` from `typing` if the module does not already.
 
-Leave M9a's agent router alone. It writes agent lessons pending by its own rule (§5.5, point 4), and whether lifting U5 also lifts that rule is a spec question (see the PR body).
+Leave M9a's agent router alone. It writes agent lessons pending by its own rule, and lifting U5 does not change that (the spec decision above).
 
 - [ ] **Step 4: Keep M9's gate test testing the gates**
 
-`test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_honours_dismissal_and_off` expects "The user leads the Monday stand-up." to land `active` under `auto`. Its use case still holds: the gates decide once the hold is lifted. So the expected outcome stays, and the test pins the hold off for that block. Add one line before its `memory_write_mode="auto"` block (or M11's `set_mode("u1", "auto")`):
+`test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_honours_dismissal_and_off` expects "The user leads the Monday stand-up." to land `active` under `auto`. Its use case still holds: the gates decide once the hold is lifted. So the expected outcome stays, and the test pins the hold off for that block. Add one line before its `auto` block (M11's `set_mode("u1", "auto")`):
 
 ```python
     monkeypatch.setattr(personal_capture, "AUTO_APPLY_HELD", False)
@@ -241,23 +245,23 @@ git commit -m "feat(memory): hold automatic capture to waiting in one constant t
 **Files:**
 - Modify: `app/api/me_memory.py`:
   - `personal_notebook` (`:92-103`) splits into `personal_reader`;
-  - `list_notes` (`:196-211`) gains `q` and `limit`;
+  - `list_notes` (`:196-211`, as M13 Tasks 6 and 7 left it) gains `q` and `limit`;
   - `remove_note` (`:233-249`) gains `erase`;
   - new `GET` and `PATCH /notes/{memory_id}`.
 - Test: `tests/db_pg/test_me_memory_notes_pg.py` (one new test; the three existing tests pass unchanged)
 
 **Interfaces:**
 - Consumes:
-  - from M11: `MemoryReader.notebook_of_user`; `memory_notes_repo()` with `get(id, *, reader)`, `list(*, reader, status)`, `approve(id, *, reader, content)`, `update_content(id, content, *, reader) -> bool`, `archive(id, *, reader)`, `restore(id, *, reader) -> bool` and `erase(id, *, reader)`; `user_memory.personal_mode(user_id)`; `_in_budget_ids(reader)`;
-  - from `app/api/agents_admin.py`: `MemoryRow`, `_serialize_memory`, `_refuse_note_text`;
+  - from M11: `MemoryReader.notebook_of_user`; `memory_notes_repo()` with `get`, `list`, `approve`, `update_content -> bool`, `archive`, `restore -> bool` and `erase`, each with `reader=`; `user_memory.personal_mode(user_id)`; `_in_budget_ids(reader)`;
+  - from M13: `MemoryRow`, `MemoryListResponse`, `_serialize_memory(row, in_budget_ids, *, promotion=None, organization_statement=None)`, `_promotion_out`, `_PROMOTION_REFUSALS` and `_refuse_note_text` (`app/api/agents_admin.py`); `memory_item_links_repo().latest_for_items`; `organization_statements_for`; `promotion.promote_note`, `promotion.promotion_available` and `explicit_capture.SuggestRefused`;
   - from M9: `memory_signals_repo().record_personal_decline(owner_user_id=, content_hash=)` and `personal_capture.content_hash`.
 - Produces, in `app/api/me_memory.py`:
   - `personal_reader(user: dict[str, Any]) -> MemoryReader`, which raises `MemoryWriteRefused(404, "memory_unavailable")` or `MemoryWriteRefused(403, "chat_not_granted")`;
-  - `class NoteRow(MemoryRow)` with `agent_id: str | None = None`, and `class NoteListResponse` (`data: list[NoteRow]`, `has_more`, `next_cursor`);
-  - `class NoteActionRequest` (`action: Literal["approve", "edit", "archive", "restore"]`, `content: str | None = None`);
-  - `apply_note_action(*, user_id: str, reader: MemoryReader, note: dict[str, Any], action: str, content: str | None) -> None` and `erase_note(*, user_id: str, reader: MemoryReader, note: dict[str, Any]) -> None`, both raising `MemoryWriteRefused`;
+  - `class NoteRow(MemoryRow)` with `agent_id: str | None = None`, and `class NoteListResponse(MemoryListResponse)` with `data: list[NoteRow]`;
+  - `class NoteActionRequest` (`action: Literal["approve", "edit", "archive", "restore", "promote"]`, `content: str | None = None`);
+  - `apply_note_action(*, user: dict[str, Any], reader: MemoryReader, note: dict[str, Any], action: str, content: str | None) -> None` and `erase_note(*, user_id: str, reader: MemoryReader, note: dict[str, Any]) -> None`, both raising `MemoryWriteRefused`;
   - the routes:
-    - `GET /api/me/memory/notes?q=&status=&limit=` → `NoteListResponse`;
+    - `GET /api/me/memory/notes?q=&status=&limit=` → `NoteListResponse` (with M13's `can_suggest`, `promotion` and `organization_statement`);
     - `GET /api/me/memory/notes/{memory_id}` → `NoteRow`;
     - `PATCH /api/me/memory/notes/{memory_id}` → `NoteRow`;
     - `DELETE /api/me/memory/notes/{memory_id}?erase=` → `204`.
@@ -270,10 +274,11 @@ Refusals, all in today's `{"detail": {"code", "message"}}` shape:
 | `memory_suggested` | 409 | any action on a note already suggested for everyone (the M5a path) |
 | `memory_writes_disabled` | 403 | `approve` while the person's setting is `off` |
 | `memory_not_pending` | 409 | `approve` with `content` on a note that is not waiting |
-| `content_required` / `content_not_allowed` | 400 | `edit` without text / text with `archive` or `restore` |
-| `memory_not_active` | 409 | `edit` on a note not in use |
+| `content_required` / `content_not_allowed` | 400 | `edit` or `promote` without text / text with `archive` or `restore` |
+| `memory_not_active` | 409 | `edit` on a note not in use (and `promote`, from `promote_note`) |
 | `memory_not_archived` / `memory_superseded` | 409 | `restore` on a note not removed / one a newer note replaced |
 | `memory_active` | 409 | `erase=true` on a note in use |
+| `promotion_pending`, `empty_statement`, `statement_too_long`, `memory_rate_limited`, `organization_scope_unavailable` | 409 / 400 / 413 / 429 / 501 | from `promote_note`, with M13's `_PROMOTION_REFUSALS` messages |
 
 - [ ] **Step 1: Write the failing test** (basic coverage of the new routes: main use, refusal and boundary; exception 2 for the other person's note and the sandbox credential)
 
@@ -364,12 +369,29 @@ In `app/api/me_memory.py`, extend the imports:
 ```python
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
-from app.api.agents_admin import MemoryRow, _in_budget_ids, _refuse_note_text, _serialize_memory
+from app.api.agents_admin import (
+    _PROMOTION_REFUSALS,
+    MemoryListResponse,
+    MemoryRow,
+    _in_budget_ids,
+    _promotion_out,
+    _refuse_note_text,
+    _serialize_memory,
+)
+from src.corporate_memory import promotion as promotion_service
+from src.corporate_memory.explicit_capture import SuggestRefused
+from src.corporate_memory.note_context import organization_statements_for
 from src.corporate_memory.scope import MemoryReader
-from src.repositories import agents_repo, client_sessions_repo, memory_notes_repo, memory_signals_repo
+from src.repositories import (
+    agents_repo,
+    client_sessions_repo,
+    memory_item_links_repo,
+    memory_notes_repo,
+    memory_signals_repo,
+)
 ```
 
-Drop `MemoryListResponse` and `agent_memories_repo` from the imports if M11 left them. Add the new hints to `_HINTS`:
+Drop `agent_memories_repo` from the imports if M11 left it. Add the new hints to `_HINTS`:
 
 ```python
     "memory_active": "This note is in use. Remove it first (agnes memory notes remove <id>), then delete it",
@@ -377,8 +399,8 @@ Drop `MemoryListResponse` and `agent_memories_repo` from the imports if M11 left
     "memory_not_active": "Only a note in use can be edited or suggested for everyone",
     "memory_not_archived": "Only a removed note can be restored",
     "memory_superseded": "A newer note replaced this one; edit that note instead",
-    "content_required": "The edit action needs the new text",
-    "content_not_allowed": "Text can only be sent with approve or edit",
+    "content_required": "This action needs the text: the new wording, or the statement for everyone",
+    "content_not_allowed": "Text can only be sent with approve, edit or promote",
     "memory_writes_disabled": "Remember things about me is off; turn it on to save notes",
 ```
 
@@ -389,14 +411,12 @@ class NoteRow(MemoryRow):
     agent_id: str | None = None
 
 
-class NoteListResponse(BaseModel):
+class NoteListResponse(MemoryListResponse):
     data: list[NoteRow]
-    has_more: bool = False
-    next_cursor: str | None = None
 
 
 class NoteActionRequest(BaseModel):
-    action: Literal["approve", "edit", "archive", "restore"]
+    action: Literal["approve", "edit", "archive", "restore", "promote"]
     content: str | None = None
 
 
@@ -417,9 +437,21 @@ def personal_notebook(user: dict[str, Any]) -> dict[str, Any]:
     return agents_repo().get_or_create_default(str(user["id"]))
 
 
-def _note_rows(reader: MemoryReader, rows: list[dict[str, Any]]) -> list[NoteRow]:
+def _note_rows(user: dict[str, Any], reader: MemoryReader, rows: list[dict[str, Any]]) -> list[NoteRow]:
     in_budget = _in_budget_ids(reader)
-    return [NoteRow(**_serialize_memory(row, in_budget)) for row in rows]
+    links = memory_item_links_repo().latest_for_items([row["id"] for row in rows], reader=reader)
+    statements = organization_statements_for(rows, user)
+    return [
+        NoteRow(
+            **_serialize_memory(
+                row,
+                in_budget,
+                promotion=_promotion_out(links.get(row["id"])),
+                organization_statement=statements.get(row["id"]),
+            )
+        )
+        for row in rows
+    ]
 
 
 def _own_note(memory_id: str, reader: MemoryReader) -> dict[str, Any]:
@@ -439,26 +471,45 @@ def _audit_note(user_id: str, action: str, memory_id: str, **params: Any) -> Non
     )
 ```
 
-`personal_notebook` loses its `create=` keyword. Run `git grep -n "personal_notebook(" -- app src`; only `write_personal_note` should still call it, and it relies on the default (create).
+`_note_rows` is the one place a person's rows are serialized. It carries over exactly what M13 Tasks 6 and 7 put into `list_notes`: the link state through `latest_for_items` and `_promotion_out`, and the conflict card through `organization_statements_for`. So `GET` of one note, `PATCH` and the list all answer the same row.
 
-`NoteRow` keeps every `MemoryRow` field, including M9's `added_automatically` and M13's `promotion`. Only `agent_id` becomes optional: personal memory no longer needs a default agent (spec §4.1), and M11's rows resolve it to `None` for a person who has none.
+`personal_notebook` loses its `create=` keyword. Run `git grep -n "personal_notebook(" -- app src`; `write_personal_note` and Task 2's `promote` branch are its callers, and both want the default agent created.
+
+`NoteRow` keeps every `MemoryRow` field: M9's `added_automatically`, and M13's `promotion` and `organization_statement`. Only `agent_id` becomes optional: personal memory no longer needs a default agent (spec §4.1), and M11's rows resolve it to `None` for a person who has none.
 
 - [ ] **Step 4: Implement the actions and the routes**
 
 ```python
 def apply_note_action(
-    *, user_id: str, reader: MemoryReader, note: dict[str, Any], action: str, content: str | None
+    *, user: dict[str, Any], reader: MemoryReader, note: dict[str, Any], action: str, content: str | None
 ) -> None:
+    from app.api.agent_memory import current_memory_config
+
+    user_id = str(user["id"])
     repo = memory_notes_repo()
     status = note["status"]
     if status == "suggested":
         raise MemoryWriteRefused(409, "memory_suggested", _HINTS["memory_suggested"])
-    if content is not None and action not in ("approve", "edit"):
+    if content is not None and action not in ("approve", "edit", "promote"):
         raise MemoryWriteRefused(400, "content_not_allowed", _HINTS["content_not_allowed"])
-    if content is not None:
+    if content is None and action in ("edit", "promote"):
+        raise MemoryWriteRefused(400, "content_required", _HINTS["content_required"])
+    if content is not None and action != "promote":
         _refuse_note_text(content)
     params: dict[str, Any] = {}
-    if action == "approve":
+    if action == "promote":
+        try:
+            promotion_service.promote_note(
+                agent=personal_notebook(user),
+                note_id=note["id"],
+                user_id=user_id,
+                statement=content,
+                cfg=current_memory_config(),
+            )
+        except SuggestRefused as exc:
+            raise MemoryWriteRefused(exc.status_code, exc.code, _PROMOTION_REFUSALS[exc.code]) from exc
+        params = {"statement_length": len(content.strip())}
+    elif action == "approve":
         if user_memory.personal_mode(user_id) == "off":
             raise MemoryWriteRefused(403, "memory_writes_disabled", _HINTS["memory_writes_disabled"])
         if content is not None and status != "pending":
@@ -469,8 +520,6 @@ def apply_note_action(
         if note.get("replaces_id"):
             params["replaces_id"] = note["replaces_id"]
     elif action == "edit":
-        if content is None:
-            raise MemoryWriteRefused(400, "content_required", _HINTS["content_required"])
         if status != "active" or not repo.update_content(note["id"], content, reader=reader):
             raise MemoryWriteRefused(409, "memory_not_active", _HINTS["memory_not_active"])
         params = {"content_length": len(content)}
@@ -500,9 +549,12 @@ def erase_note(*, user_id: str, reader: MemoryReader, note: dict[str, Any]) -> N
 ```
 
 Notes on these two functions:
+- **`promote` is M13's operation, not a second one.** `promote_note` owns every check: availability, statement length, the hourly cap, the note being active, and a pending link. Its refusals reach the person with the façade's messages.
+  - The audit row is the one place this route differs from the façade. It carries `statement_length` and no link or signal id (Ruling 3).
+  - `_refuse_note_text` is not applied to the statement: `promote_note` caps it at `MAX_STATEMENT_CHARS` itself.
 - **Archive and approve keep today's quirks.** An archive of a removed note is a silent no-op, as `remove_note` is today (`:246-247`). An approve with no text on a note that is not waiting is a 200 no-op, as on the façade.
-- **Audit actions.** They stay under the catalogued `agent.memory.` prefix (`src/audit_events.py:3152`). The chat line and the façade write the same actions for the same note ids, so one query shows a note's whole history. The `surface` parameter tells the person's routes apart.
-- **Erasing a waiting note records a decline,** as the façade's `DELETE` does since M9 (`_record_personal_decline`), so automatic capture does not propose it again.
+- **Audit actions.** They stay under the catalogued `agent.memory.` prefix (`src/audit_events.py:3152`, and M13's `agent.memory.promote`). The chat line and the façade write the same actions for the same note ids, and `surface` tells the person's routes apart.
+- **Erasing a waiting note records a decline,** as the façade's `DELETE` does since M9, so automatic capture does not propose it again. M11's `erase` deletes the note's link rows: "erasing the personal item deletes its link rows and nothing else" (§9).
 - **Errors from `_refuse_note_text`.** It raises the façade's `HTTPException` (400 `empty_content`, 413 `memory_too_large`), which passes through unchanged.
 
 The routes:
@@ -515,7 +567,7 @@ def list_notes(
     limit: int = Query(200, ge=1, le=500),
     user: dict = Depends(current_user),
 ) -> dict[str, Any]:
-    """Your own Memory Notes, newest first: the notes your conversations use. `status` keeps one of `pending` (Waiting for you), `active`, `archived` or `suggested`; `q` keeps the notes whose text contains it; `limit` caps the list, and `has_more` says more matched."""
+    """Your own Memory Notes, newest first: the notes your conversations use. `status` keeps one of `pending` (Waiting for you), `active`, `archived` or `suggested`; `q` keeps the notes whose text contains it; `limit` caps the list, and `has_more` says more matched. `can_suggest` says whether a note in use can be suggested for everyone here."""
     try:
         reader = personal_reader(user)
     except MemoryWriteRefused as exc:
@@ -524,7 +576,12 @@ def list_notes(
     if q:
         needle = q.casefold()
         rows = [row for row in rows if needle in str(row.get("content") or "").casefold()]
-    return {"data": _note_rows(reader, rows[:limit]), "has_more": len(rows) > limit, "next_cursor": None}
+    return {
+        "data": _note_rows(user, reader, rows[:limit]),
+        "has_more": len(rows) > limit,
+        "next_cursor": None,
+        "can_suggest": promotion_service.promotion_available(),
+    }
 
 
 @router.get("/notes/{memory_id}", response_model=NoteRow)
@@ -532,19 +589,19 @@ def get_note(memory_id: str, user: dict = Depends(current_user)) -> NoteRow:
     """One of your notes. A note that is not yours answers `404 memory_not_found`, as one that does not exist."""
     try:
         reader = personal_reader(user)
-        return _note_rows(reader, [_own_note(memory_id, reader)])[0]
+        return _note_rows(user, reader, [_own_note(memory_id, reader)])[0]
     except MemoryWriteRefused as exc:
         raise _err(exc) from exc
 
 
 @router.patch("/notes/{memory_id}", response_model=NoteRow)
 def act_on_note(memory_id: str, body: NoteActionRequest, user: dict = Depends(current_user)) -> NoteRow:
-    """Decide on one of your notes: `approve` one waiting for you (send `content` to edit it first), `edit` one in use, `archive` one (take it out of use) or `restore` a removed one. With Remember things about me off, `approve` is refused with `403 memory_writes_disabled`."""
+    """Decide on one of your notes: `approve` one waiting for you (send `content` to edit it first), `edit` one in use, `archive` one (take it out of use), `restore` a removed one, or `promote` one in use (`content` is the statement for everyone; only it goes to reviewers, and the note stays). With Remember things about me off, `approve` is refused with `403 memory_writes_disabled`."""
     try:
         reader = personal_reader(user)
         note = _own_note(memory_id, reader)
-        apply_note_action(user_id=str(user["id"]), reader=reader, note=note, action=body.action, content=body.content)
-        return _note_rows(reader, [_own_note(memory_id, reader)])[0]
+        apply_note_action(user=user, reader=reader, note=note, action=body.action, content=body.content)
+        return _note_rows(user, reader, [_own_note(memory_id, reader)])[0]
     except MemoryWriteRefused as exc:
         raise _err(exc) from exc
 
@@ -555,11 +612,10 @@ def remove_note(memory_id: str, erase: bool = Query(False), user: dict = Depends
     try:
         reader = personal_reader(user)
         note = _own_note(memory_id, reader)
-        user_id = str(user["id"])
         if erase:
-            erase_note(user_id=user_id, reader=reader, note=note)
+            erase_note(user_id=str(user["id"]), reader=reader, note=note)
         else:
-            apply_note_action(user_id=user_id, reader=reader, note=note, action="archive", content=None)
+            apply_note_action(user=user, reader=reader, note=note, action="archive", content=None)
     except MemoryWriteRefused as exc:
         raise _err(exc) from exc
     return Response(status_code=204)
@@ -576,47 +632,52 @@ Expected: PASS, the new test and the three existing ones unchanged.
 
 ```bash
 git add app/api/me_memory.py tests/db_pg/test_me_memory_notes_pg.py
-git commit -m "feat(memory): a person approves, edits, removes, restores and erases their notes through /api/me/memory/notes"
+git commit -m "feat(memory): a person approves, edits, removes, restores, erases and promotes their notes through /api/me/memory/notes"
 ```
 
-### Task 3: Settings and promotion routes
+### Task 3: Settings, the promotion draft, and the promotion
 
 **Files:**
-- Modify: `app/api/me_memory.py` (`/settings`, `/notes/{memory_id}/promotion`)
+- Modify: `app/api/me_memory.py` (`/settings`, `/notes/{memory_id}/promotion-draft`)
 - Test: `tests/db_pg/test_me_memory_notes_pg.py` (one new test)
 
 **Interfaces:**
 - Consumes:
   - Task 1's `automatic_capture_state()`;
   - M11's `user_memory_settings_repo().get_mode(user_id) -> str` and `.set_mode(user_id, mode) -> None`;
-  - `src.corporate_memory.delivery.delivery_enabled()` and `explicit_capture.organization_capture_available()`;
-  - `app.chat.agent_profile._MEMORY_BUDGET_CHARS`;
-  - from M13, in `src/corporate_memory/promotion.py`: `draft_statement(*, user_id: str, note: dict) -> str`, `submit_promotion(*, user_id: str, note: dict, statement: str) -> dict` (`{"link_id", "signal_id", "status"}`), and `PromotionRefused(Exception)` with `status_code` and `code`.
+  - `src.corporate_memory.delivery.delivery_enabled()` and `app.chat.agent_profile._MEMORY_BUDGET_CHARS`;
+  - from M13: `PromotionDraftOut`, `_PROMOTION_REFUSALS`, `promotion.draft_statement` and `promotion.promotion_available`, and the scripted-extractor test pattern of `tests/db_pg/test_memory_promotion_route_pg.py`.
 - Produces:
-  - `class MemorySettingsOut`: `mode: Literal["off", "propose", "auto"] | None`, `personal_available: bool`, `organisation_available: bool`, `suggest_available: bool`, `automatic_capture: Literal["off", "held", "gated"]`, `budget_chars: int`;
-  - `class MemorySettingsIn` (`mode: Literal["off", "propose", "auto"]`), `class PromotionDraftOut` (`draft: str`), `class PromotionIn` (`statement`, 1 to 2,000 characters, stripped), and `class PromotionOut` (`status: str`);
+  - `class MemorySettingsOut`: `mode: Literal["off", "propose", "auto"] | None`, `personal_available: bool`, `organisation_available: bool`, `automatic_capture: Literal["off", "held", "gated"]`, `budget_chars: int`;
+  - `class MemorySettingsIn` (`mode: Literal["off", "propose", "auto"]`);
   - the routes:
     - `GET /api/me/memory/settings` → `MemorySettingsOut`;
     - `PUT /api/me/memory/settings` → `MemorySettingsOut`;
-    - `GET /api/me/memory/notes/{memory_id}/promotion` → `PromotionDraftOut`;
-    - `POST /api/me/memory/notes/{memory_id}/promotion` → `202 PromotionOut`.
+    - `POST /api/me/memory/notes/{memory_id}/promotion-draft` → M13's `PromotionDraftOut`.
   - the audit action `memory.settings_change` (Task 4 registers it).
 
-- [ ] **Step 1: Write the failing test** (basic coverage: main use, refusal and boundary; exception 2 for the audit row of a promotion)
+- [ ] **Step 1: Write the failing test** (basic coverage: main use, refusal and boundary; exception 2 for the audit row of a promotion and the connector credential)
 
 ```python
-def test_the_settings_say_what_each_choice_does_and_a_note_in_use_is_suggested_without_a_trail_back(
+class _Draft:
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        return {"statement": "The Monday stand-up is led by the analytics team."}
+
+
+def test_the_settings_say_what_each_choice_does_and_a_note_in_use_is_promoted_without_a_trail_back(
     laptop, monkeypatch
 ):
     import sqlalchemy as sa
 
     from app.auth.jwt import create_access_token
-    from src.corporate_memory import explicit_capture, personal_capture
+    from src.corporate_memory import personal_capture, promotion
     from src.db_pg import get_engine
 
     client, headers = laptop["client"], laptop["headers"]
     monkeypatch.setattr(personal_capture, "personal_capture_on", lambda: True)
-    monkeypatch.setattr(explicit_capture, "organization_capture_available", lambda: True)
+    monkeypatch.setattr(promotion, "promotion_available", lambda: True)
+    monkeypatch.setattr(promotion, "_enqueue_improvement", lambda: True)
+    monkeypatch.setattr(promotion, "build_memory_extractor", lambda: _Draft())
 
     settings = client.get("/api/me/memory/settings", headers=headers).json()
     assert (settings["mode"], settings["personal_available"], settings["automatic_capture"]) == (
@@ -633,27 +694,34 @@ def test_the_settings_say_what_each_choice_does_and_a_note_in_use_is_suggested_w
     assert (blocked.status_code, blocked.json()["detail"]["code"]) == (403, "sandbox_credential_not_allowed")
 
     note = _note("admin1", "I lead the Monday stand-up.")
-    early = client.post(
-        f"/api/me/memory/notes/{note}/promotion", json={"statement": "The stand-up is on Mondays."}, headers=headers
-    )
+    early = client.post(f"/api/me/memory/notes/{note}/promotion-draft", headers=headers)
     assert (early.status_code, early.json()["detail"]["code"]) == (409, "memory_not_active")
     client.patch(f"/api/me/memory/notes/{note}", json={"action": "approve"}, headers=headers)
-    sent = client.post(
-        f"/api/me/memory/notes/{note}/promotion", json={"statement": "The stand-up is on Mondays."}, headers=headers
+    draft = client.post(f"/api/me/memory/notes/{note}/promotion-draft", headers=headers).json()
+    assert (draft["drafted"], draft["statement"]) == (True, "The Monday stand-up is led by the analytics team.")
+
+    sent = client.patch(
+        f"/api/me/memory/notes/{note}", json={"action": "promote", "content": draft["statement"]}, headers=headers
     )
-    assert (sent.status_code, sent.json()["status"]) == (202, "submitted")
-    assert client.get(f"/api/me/memory/notes/{note}", headers=headers).json()["status"] == "active"
+    assert (sent.status_code, sent.json()["status"], sent.json()["promotion"]["status"]) == (200, "active", "submitted")
+    again = client.patch(
+        f"/api/me/memory/notes/{note}", json={"action": "promote", "content": draft["statement"]}, headers=headers
+    )
+    assert (again.status_code, again.json()["detail"]["code"]) == (409, "promotion_pending")
 
     with get_engine().connect() as conn:
         params = conn.execute(
             sa.text("SELECT params FROM audit_log WHERE action = 'agent.memory.promote'")
         ).scalar_one()
-    assert set(params) == {"memory_id", "surface"}
+    assert set(params) == {"memory_id", "surface", "statement_length"}
 ```
 
-Before you rely on the last query, check two things in `src/db_pg.py`: the audit table's name, and whether its parameters column is `params` (JSON). Use the real names.
+The stubbed collaborators follow M13's own route test:
+- **`build_memory_extractor`** is the LLM client (M13: "Tests use scripted extractors").
+- **`_enqueue_improvement`** keeps the worker queue out.
+- **`promotion_available`** stands in for corporate memory and session analysis, which the `laptop` fixture does not configure.
 
-The draft route is not called here: M13's draft makes a model call, and this test makes none.
+Before you rely on the last query, check two things in `src/db_pg.py`: the audit table's name, and whether its parameters column is `params` (JSON). Use the real names.
 
 - [ ] **Step 2: Run it to verify it fails**
 
@@ -667,25 +735,12 @@ class MemorySettingsOut(BaseModel):
     mode: Literal["off", "propose", "auto"] | None
     personal_available: bool
     organisation_available: bool
-    suggest_available: bool
     automatic_capture: Literal["off", "held", "gated"]
     budget_chars: int
 
 
 class MemorySettingsIn(BaseModel):
     mode: Literal["off", "propose", "auto"]
-
-
-class PromotionDraftOut(BaseModel):
-    draft: str
-
-
-class PromotionIn(BaseModel):
-    statement: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
-
-
-class PromotionOut(BaseModel):
-    status: str
 
 
 def _settings(user: dict[str, Any]) -> MemorySettingsOut:
@@ -702,7 +757,6 @@ def _settings(user: dict[str, Any]) -> MemorySettingsOut:
         mode=mode,
         personal_available=mode is not None,
         organisation_available=delivery_enabled(),
-        suggest_available=explicit_capture.organization_capture_available(),
         automatic_capture=automatic_capture_state() if mode is not None else "off",
         budget_chars=_MEMORY_BUDGET_CHARS,
     )
@@ -734,51 +788,33 @@ def put_settings(body: MemorySettingsIn, user: dict = Depends(current_user)) -> 
     return _settings(user)
 
 
-def _promotable(user: dict[str, Any], memory_id: str) -> dict[str, Any]:
-    reader = personal_reader(user)
-    note = _own_note(memory_id, reader)
+@router.post("/notes/{memory_id}/promotion-draft", response_model=PromotionDraftOut)
+def draft_note_promotion(memory_id: str, user: dict = Depends(current_user)) -> dict[str, Any]:
+    """Draft the statement for everyone that one of your notes in use leads to, for you to edit before you promote it. The draft is not stored."""
+    try:
+        reader = personal_reader(user)
+        note = _own_note(memory_id, reader)
+    except MemoryWriteRefused as exc:
+        raise _err(exc) from exc
     if note["status"] != "active":
-        raise MemoryWriteRefused(409, "memory_not_active", _HINTS["memory_not_active"])
-    if not explicit_capture.organization_capture_available():
-        raise MemoryWriteRefused(501, "organization_scope_unavailable", _HINTS["organization_scope_unavailable"])
-    return note
-
-
-@router.get("/notes/{memory_id}/promotion", response_model=PromotionDraftOut)
-def draft_promotion(memory_id: str, user: dict = Depends(current_user)) -> PromotionDraftOut:
-    """A statement for everyone drafted from one of your notes in use, generalised and with people and personal details left out. Nothing is sent: edit it, then submit it with POST."""
-    from src.corporate_memory.promotion import draft_statement
-
-    try:
-        note = _promotable(user, memory_id)
-    except MemoryWriteRefused as exc:
-        raise _err(exc) from exc
-    return PromotionDraftOut(draft=draft_statement(user_id=str(user["id"]), note=note))
-
-
-@router.post("/notes/{memory_id}/promotion", status_code=202, response_model=PromotionOut)
-def submit_note_promotion(memory_id: str, body: PromotionIn, user: dict = Depends(current_user)) -> PromotionOut:
-    """Suggest for everyone what one of your notes in use taught you. Only `statement` leaves your notes; reviewers decide on it like any suggestion, and your note stays as it is. Refused while an earlier suggestion from the same note is under review."""
-    from src.corporate_memory.promotion import PromotionRefused, submit_promotion
-
-    try:
-        note = _promotable(user, memory_id)
-        result = submit_promotion(user_id=str(user["id"]), note=note, statement=body.statement)
-    except MemoryWriteRefused as exc:
-        raise _err(exc) from exc
-    except PromotionRefused as exc:
-        raise HTTPException(
-            status_code=exc.status_code, detail={"code": exc.code, "message": _HINTS.get(exc.code, exc.code)}
-        ) from exc
-    _audit_note(str(user["id"]), "agent.memory.promote", memory_id)
-    return PromotionOut(status=result["status"])
+        raise _err(MemoryWriteRefused(409, "memory_not_active", _PROMOTION_REFUSALS["memory_not_active"]))
+    if not promotion_service.promotion_available():
+        raise _err(
+            MemoryWriteRefused(501, "organization_scope_unavailable", _PROMOTION_REFUSALS["organization_scope_unavailable"])
+        )
+    draft = promotion_service.draft_statement(note["content"], user_id=str(user["id"]))
+    _audit_note(str(user["id"]), "agent.memory.promotion_draft", memory_id, drafted=draft.drafted)
+    return {
+        "statement": draft.statement,
+        "drafted": draft.drafted,
+        "pii_findings": draft.pii_findings,
+        "directive_findings": draft.directive_findings,
+    }
 ```
 
-Add `Annotated` (from `typing`), `StringConstraints` (from `pydantic`) and `user_memory_settings_repo` (from `src.repositories`) to the imports.
+Import `PromotionDraftOut` from `app.api.agents_admin`, and `user_memory_settings_repo` from `src.repositories`.
 
-What the promotion route deliberately leaves out:
-- **The link and signal ids.** `PromotionOut` and the audit row carry neither (Review Focus 5). The response tells the person that the suggestion is submitted. The link is theirs to see as the note's `promotion` mark, which M13 adds to the row.
-- **A cap of its own.** `submit_promotion` owns the hourly cap and the PII scan (spec §9 makes the promotion the M5a path). If M13 left the hourly cap to the caller, copy `write_personal_note`'s `count_direct_since` check (`:153-156`) into `_promotable`.
+The draft route mirrors M13's façade draft (Task 6, Step 5) check for check: a note in use, `promotion_available()`, then `draft_statement`. It is a plain `def`, so FastAPI runs the model call in its threadpool. The promotion itself is Task 2's `promote` action.
 
 - [ ] **Step 4: Run the file**
 
@@ -789,13 +825,13 @@ Expected: PASS.
 
 ```bash
 git add app/api/me_memory.py tests/db_pg/test_me_memory_notes_pg.py
-git commit -m "feat(memory): the person's memory setting and Suggest for everyone from a note, at /api/me/memory"
+git commit -m "feat(memory): the person's memory setting and the promotion draft at /api/me/memory"
 ```
 
 ### Task 4: The sync-map surfaces for the new routes
 
 **Files:**
-- Modify: `src/audit_events.py` (catalogue `memory.settings_change`, beside `agent.memory.write` at `:260`)
+- Modify: `src/audit_events.py` (catalogue `memory.settings_change`, beside M13's `agent.memory.promote`)
 - Modify: `src/audit_posture.py`:
   - `POSTURE` beside `:372-373`;
   - `READ_POSTURE` beside `:1425`.
@@ -817,12 +853,12 @@ No new test: the guards below are the check.
     ),
 ```
 
-`src/audit_posture.py`, `POSTURE`:
+`src/audit_posture.py`, `POSTURE`. The draft sits in the map where M13 put the façade's draft route:
 
 ```python
     "PATCH /api/me/memory/notes/{memory_id}": "agent.memory.dynamic",
     "PUT /api/me/memory/settings": "memory.settings_change",
-    "POST /api/me/memory/notes/{memory_id}/promotion": "agent.memory.promote",
+    "POST /api/me/memory/notes/{memory_id}/promotion-draft": "agent.memory.promotion_draft",
 ```
 
 `READ_POSTURE`:
@@ -830,7 +866,6 @@ No new test: the guards below are the check.
 ```python
     "GET /api/me/memory/notes/{memory_id}": "agent.memory.list",
     "GET /api/me/memory/settings": "exempt:self",
-    "GET /api/me/memory/notes/{memory_id}/promotion": "exempt:self",
 ```
 
 The existing `"DELETE /api/me/memory/notes/{memory_id}": "agent.memory.archive"` stays: it is the fallback action, and both branches write their own row.
@@ -841,15 +876,15 @@ In `_EXEMPT`, replace the reason for `/api/me/memory/notes/{memory_id}` and add 
 
 ```python
     "/api/me/memory/notes/{memory_id}": (
-        "reading, deciding on, removing and erasing one of your notes is the person's own curation, reached by "
-        "`agnes memory notes show|approve|edit|remove|restore|delete`; no MCP tool lists, edits or removes memory, "
-        "as the memory rebuild ruled (an agent never curates its own memory), which is also why "
-        "`GET /api/me/memory/notes` has only `agnes memory notes list` while `remember` covers the POST"
+        "reading, deciding on, removing, erasing and promoting one of your notes is the person's own curation, "
+        "reached by `agnes memory notes show|approve|edit|remove|restore|delete|suggest --from`; no MCP tool lists, "
+        "edits or removes memory, as the memory rebuild ruled (an agent never curates its own memory), which is also "
+        "why `GET /api/me/memory/notes` has only `agnes memory notes list` while `remember` covers the POST"
     ),
-    "/api/me/memory/notes/{memory_id}/promotion": (
-        "suggesting a note's lesson for everyone is the person's own choice of what leaves their notes, reached by "
-        "`agnes memory notes suggest --from <id>`; an agent never curates its own memory, and a promotion is the "
-        "one path from a personal scope to review, so it stays a person's step"
+    "/api/me/memory/notes/{memory_id}/promotion-draft": (
+        "drafting a note's statement for everyone is the first step of the person's own promotion, reached by "
+        "`agnes memory notes suggest --from <id>`; a promotion is the one path from a personal scope to review, "
+        "so it stays a person's step, as M13 ruled for the agent notebook's draft route"
     ),
     "/api/me/memory/settings": (
         "the person's consent to being remembered, reached by `agnes memory settings`; an agent must never be able "
@@ -867,40 +902,43 @@ Every route takes the person's session or a personal access token, and refuses a
 connector token or an agent token (`403 sandbox_credential_not_allowed`). A note that is not the
 caller's answers `404 memory_not_found`, the same as one that does not exist.
 
-`GET /api/me/memory/notes?q=&status=&limit=` — `200 {data: [<note row>], has_more, next_cursor: null}`,
-newest first. A note row has the shape of `GET /api/v1/agents/{agent_id}/memories` plus `client` and
-`client_session_id`; `agent_id` is null for a person without a default agent. `status` keeps `pending`
-(Waiting for you), `active`, `archived` or `suggested`; `q` keeps notes whose text contains it;
-`limit` is 1-500 (default 200).
+`GET /api/me/memory/notes?q=&status=&limit=` — `200 {data: [<note row>], has_more, next_cursor: null,
+can_suggest}`, newest first. A note row has the shape of `GET /api/v1/agents/{agent_id}/memories`
+(with `promotion` and `organization_statement` when set) plus `client` and `client_session_id`;
+`agent_id` is null for a person without a default agent. `status` keeps `pending` (Waiting for you),
+`active`, `archived` or `suggested`; `q` keeps notes whose text contains it; `limit` is 1-500
+(default 200).
 
 `GET /api/me/memory/notes/{memory_id}` — `200 <note row>`.
 
 `POST /api/me/memory/notes` — (the shipped paragraph, unchanged)
 
-`PATCH /api/me/memory/notes/{memory_id}` — `{action: "approve" | "edit" | "archive" | "restore", content?}`
-→ `200 <note row>`. `approve` saves a note waiting for you, with `content` edited first (`409
-memory_not_pending` with text on a note not waiting; `403 memory_writes_disabled` while the setting
-is `off`); `edit` changes a note in use (`400 content_required`, `409 memory_not_active`); `archive`
-takes a note out of use (a removed one is left as it is); `restore` brings a removed one back (`409
-memory_not_archived`, `409 memory_superseded`). `409 memory_suggested` for a note already suggested
-for everyone.
+`PATCH /api/me/memory/notes/{memory_id}` — `{action: "approve" | "edit" | "archive" | "restore" |
+"promote", content?}` → `200 <note row>`. `approve` saves a note waiting for you, with `content`
+edited first (`409 memory_not_pending` with text on a note not waiting; `403 memory_writes_disabled`
+while the setting is `off`); `edit` changes a note in use (`400 content_required`, `409
+memory_not_active`); `archive` takes a note out of use (a removed one is left as it is); `restore`
+brings a removed one back (`409 memory_not_archived`, `409 memory_superseded`); `promote` suggests
+the statement in `content` for everyone from a note in use, with the refusals of the agent
+notebook's `promote` action (`409 promotion_pending`, `413 statement_too_long`, `429
+memory_rate_limited`, `501 organization_scope_unavailable`): only the statement goes to reviewers,
+and the note stays. `409 memory_suggested` for a note already suggested for everyone.
 
 `DELETE /api/me/memory/notes/{memory_id}` — `204`: the note moves to Removed; Restore brings it back.
-`?erase=true` instead deletes a note that is not in use for good, with every revision, its usage rows
-and the personal signals it came from (`409 memory_active` for a note in use: remove it first);
-erasing a note that was waiting also stops automatic capture proposing it again.
+`?erase=true` instead deletes a note that is not in use for good, with every revision, its usage rows,
+its promotion links and the personal signals it came from (`409 memory_active` for a note in use:
+remove it first); erasing a note that was waiting also stops automatic capture proposing it again.
 
-`GET /api/me/memory/notes/{memory_id}/promotion` — `200 {draft}`: a statement for everyone drafted
-from a note in use. `POST` with `{statement}` → `202 {status: "submitted"}`: only the statement goes
-to reviewers, as a confirmed suggestion; the note stays. Both answer `409 memory_not_active` for a
-note not in use and `501 organization_scope_unavailable` where suggesting for everyone is off.
+`POST /api/me/memory/notes/{memory_id}/promotion-draft` — `200 {statement, drafted, pii_findings,
+directive_findings}`: a statement for everyone drafted from a note in use; nothing is stored. `409
+memory_not_active`, `501 organization_scope_unavailable`.
 
 `GET /api/me/memory/settings` — `200 {mode, personal_available, organisation_available,
-suggest_available, automatic_capture, budget_chars}`. `mode` is `off`, `propose` or `auto`, null
-where personal memory is not available to the caller. `automatic_capture` is `off` (no automatic
-capture on this instance), `held` (everything it finds waits for the person, whatever `mode`) or
-`gated` (under `auto`, a note about the person in their own words is saved at once). `PUT` with
-`{mode}` → the same body; audited as `memory.settings_change`.
+automatic_capture, budget_chars}`. `mode` is `off`, `propose` or `auto`, null where personal memory
+is not available to the caller. `automatic_capture` is `off` (no automatic capture on this
+instance), `held` (everything it finds waits for the person, whatever `mode`) or `gated` (under
+`auto`, a note about the person in their own words is saved at once). `PUT` with `{mode}` → the same
+body; audited as `memory.settings_change`.
 
 CLI: `agnes memory notes list|show|add|edit|approve|remove|restore|delete|suggest` and `agnes memory
 settings`. MCP: the hosted `remember` tool writes notes; no tool lists, edits, removes or promotes
@@ -912,19 +950,19 @@ Update the path list under the section, which today lists only `:9085-9086`:
 ```markdown
 - /api/me/memory/notes
 - /api/me/memory/notes/{memory_id}
-- /api/me/memory/notes/{memory_id}/promotion
+- /api/me/memory/notes/{memory_id}/promotion-draft
 - /api/me/memory/settings
 ```
 
 - [ ] **Step 4: Regenerate the OpenAPI snapshot and the web types together**
 
 Run: `make update-openapi-snapshot`
-Expected: `tests/snapshots/openapi.json` and `web/src/api/schema.d.ts` both change, gaining `NoteRow`, `NoteListResponse`, `NoteActionRequest`, `MemorySettingsOut`, `MemorySettingsIn`, `PromotionIn`, `PromotionOut` and `PromotionDraftOut`.
+Expected: `tests/snapshots/openapi.json` and `web/src/api/schema.d.ts` both change, gaining `NoteRow`, `NoteListResponse`, `NoteActionRequest`, `MemorySettingsOut` and `MemorySettingsIn`. M13's `PromotionDraftOut` is reused.
 
 - [ ] **Step 5: Run the guards**
 
-Run: `.venv/bin/pytest tests/test_audit_catalog.py tests/test_audit_route_posture.py tests/test_audit_read_posture.py tests/test_audit_declared_actions.py tests/test_documentation_api_triple_surface.py tests/test_api_docs_coverage.py tests/test_user_visible_text_has_no_tracker_refs.py -q`
-Expected: PASS. `test_new_endpoints_are_classified` is deselected from the default lanes (memory: *new endpoint gates miss the lanes*), so run it here by path.
+Run: `.venv/bin/pytest tests/test_audit_catalog.py tests/test_audit_route_posture.py tests/test_audit_read_posture.py tests/test_audit_declared_actions.py tests/test_documentation_api_triple_surface.py tests/test_api_docs_coverage.py tests/test_user_visible_text_has_no_tracker_refs.py tests/test_api_design_rules.py tests/test_openapi_snapshot.py -q`
+Expected: PASS. `test_new_endpoints_are_classified` is deselected from the default lanes for a new endpoint, so run it here by path.
 
 - [ ] **Step 6: Commit**
 
@@ -945,7 +983,7 @@ git commit -m "docs(memory): audit posture, coverage classification and referenc
 - Test: `tests/db_pg/test_me_memory_notes_pg.py` (one new test, through the CLI)
 
 **Interfaces:**
-- Consumes: Tasks 2 and 3's routes, and `cli.client.api_patch` (`cli/client.py:611`).
+- Consumes: Tasks 2 and 3's routes, and `cli.client.api_patch` (`cli/client.py:611`). `suggest --from` follows M13's `agnes agent memory promote` (M13 Task 6, Step 7): draft, show, confirm, then the `promote` action.
 - Produces:
   - `agnes memory notes list [TERM] [--status S] [--limit N] [--json]`
   - `agnes memory notes show ID [--json]`
@@ -1000,7 +1038,7 @@ def test_the_cli_saves_finds_removes_and_erases_a_note(laptop, monkeypatch):
     assert json.loads(run(app, ["memory", "settings", "--mode", "auto", "--json"]).stdout)["mode"] == "auto"
 ```
 
-The `source: server` trailer and the hint are the command-UX standard's contract (origin labelled, "not found" points forward), not copy. `TestClient.delete` takes `params`, so the bridge passes `erase` through.
+The `source: server` trailer and the hint are the command-UX standard's contract (origin labelled, "not found" points forward), not copy. `TestClient.delete` takes `params`, so the bridge passes `erase` through. `suggest --from` is covered by Task 3's route test; its CLI is the same draft-then-PATCH sequence M13's `agnes agent memory promote` runs.
 
 - [ ] **Step 2: Run it to verify it fails**
 
@@ -1177,8 +1215,8 @@ def notes_suggest(
         typer.echo("Error: --session and --client do not apply with --from.", err=True)
         raise typer.Exit(2)
     statement = content if content is not None else _drafted(from_note, yes, as_json)
-    resp = api_post(f"{_NOTES_PATH}/{from_note}/promotion", json={"statement": statement})
-    if resp.status_code != 202:
+    resp = api_patch(f"{_NOTES_PATH}/{from_note}", json={"action": "promote", "content": statement})
+    if resp.status_code != 200:
         _fail_note(resp, "suggest it for everyone")
     if as_json:
         typer.echo(_json.dumps(resp.json(), indent=2))
@@ -1190,16 +1228,19 @@ def _drafted(note_id: str, yes: bool, as_json: bool) -> str:
     if as_json and not yes:
         typer.echo("Error: with --json, pass the statement or --yes.", err=True)
         raise typer.Exit(2)
-    resp = api_get(f"{_NOTES_PATH}/{note_id}/promotion")
+    resp = api_post(f"{_NOTES_PATH}/{note_id}/promotion-draft")
     if resp.status_code != 200:
         _fail_note(resp, "draft a statement for everyone")
-    draft = str(resp.json().get("draft") or "")
-    if yes:
-        return draft
-    typer.echo(f"Drafted for everyone: {_plain(draft)}")
-    if not typer.confirm("Submit this for review?", default=False):
+    statement = str(resp.json().get("statement") or "")
+    if not statement:
+        typer.echo("Agnes could not draft a statement for everyone; pass one as the argument.", err=True)
         raise typer.Exit(1)
-    return draft
+    if yes:
+        return statement
+    typer.echo(f"Drafted for everyone: {_plain(statement)}")
+    if not typer.confirm("Suggest this for everyone?", default=False):
+        raise typer.Exit(1)
+    return statement
 ```
 
 `agnes memory settings`:
@@ -1287,7 +1328,7 @@ git commit -m "feat(cli): agnes memory notes show|edit|approve|restore|delete, s
   - the SPA guard and access key `memory_page`, and the docs gate `memory_page`;
   - `GET /memory/items` → `308 /me/memories?view=organisation[&q=…][&domain=…]`.
 
-- [ ] **Step 1: Write the failing test** (basic coverage of the merged page's guard and the redirect; exception 2: an address built from the caller's query forwards nothing but the search and the filter)
+- [ ] **Step 1: Write the failing test** (basic coverage of the merged page's guard, the spec decision that either half opens it, and the redirect; exception 2: an address built from the caller's query forwards nothing but the search and the filter)
 
 `tests/test_memory_page_routes.py`:
 
@@ -1459,24 +1500,25 @@ git commit -m "feat(memory): What Agnes remembers opens with either half; /memor
 ### Task 7: The page
 
 **Files:**
-- Modify: `web/src/features/user-memory/api.ts` (person routes; owned agents and their waiting notes through the façade)
+- Modify: `web/src/features/user-memory/api.ts` (as M13 Task 8 left it: re-pointed to the person routes; owned agents and their waiting notes through the façade)
 - Modify: `web/src/features/user-memory/MemoryControls.tsx` (three choices)
 - Modify: `web/src/features/user-memory/format.ts` (`budgetLine` takes the budget)
-- Modify: `web/src/features/user-memory/columns.tsx` (`lessonColumns`)
 - Create: `web/src/features/user-memory/actions.tsx` (`noteRowActions`, `lessonRowActions`)
 - Create: `web/src/features/user-memory/views.ts` (view ids, labels, search validation)
-- Modify: `web/src/features/user-memory/PromoteNoteDialog.tsx` (M13's; its data calls only)
 - Modify: `web/src/features/received-memory/columns.tsx` (drop `RECEIVED_VIEWS`; keep `ReceivedView` and `inView`)
-- Modify: `web/src/routes/me/memories.tsx`
+- Modify: `web/src/routes/me/memories.tsx` (as M13 Task 8 left it)
 - Test: `web/src/routes/me/memories.test.tsx` (re-pointed; copy-pinning tests deleted; the received-items test moved in; two new tests)
+
+M13's `PromoteNoteDialog.tsx` and `columns.tsx` (its marks and the organisation line) are used unchanged.
 
 **Interfaces:**
 - Consumes:
-  - Tasks 2 and 3's routes through `components['schemas']` (`NoteRow`, `NoteActionRequest`, `MemorySettingsOut`, `MemorySettingsIn`);
-  - `receivedMemoryApi` (`web/src/features/received-memory/api.ts`), `ReportDialog`, `RECEIVED_COLUMNS`, `receivedRowActions`, `itemSearchText` and `inView`;
+  - Tasks 2 and 3's routes through `components['schemas']` (`NoteRow`, `NoteListResponse`, `NoteActionRequest`, `MemorySettingsOut`, `MemorySettingsIn`, and M13's `PromotionDraftOut` and `MemoryRow`);
+  - from M13 Task 8: `PromoteNoteDialog` (`note, draft, drafting, busy, onCancel, onSubmit`), and `noteColumns` with its marks and organisation line;
+  - `receivedMemoryApi`, `ReportDialog`, `RECEIVED_COLUMNS`, `receivedRowActions`, `itemSearchText` and `inView`;
   - the façade routes `GET /api/v1/agents`, `GET /api/v1/agents/{agent_id}/memories?status=pending` and `PATCH /api/v1/agents/{agent_id}/memories/{memory_id}`;
-  - from the patterns barrel: `IndexPage`, `IndexSection`, `ViewTabs`, `RowActions`, `ConfirmAction`, `Note`, `StateView` and `type QueryLike`;
-  - `RadioGroup` from `@keboola/design` (as `web/src/features/wallet/settings/NotificationSettings.tsx:76` uses it).
+  - from the patterns barrel: `IndexPage`, `IndexSection`, `ViewTabs`, `RowActions`, `ConfirmAction`, `Note` and `StateView`;
+  - `RadioGroup` from `@keboola/design`, as `web/src/features/wallet/settings/NotificationSettings.tsx:76` uses it.
 - Produces:
   - `type MemoryView = 'about' | 'organisation' | 'agents'`, `MEMORY_VIEWS`, `SUBTITLES`, `viewHref(view)` and `validateMemorySearch(raw)`;
   - `noteRowActions(row, handlers): RowAction[]` and `lessonRowActions(row, busy, act): RowAction[]`;
@@ -1487,10 +1529,11 @@ git commit -m "feat(memory): What Agnes remembers opens with either half; /memor
 In `web/src/routes/me/memories.test.tsx`:
 - **The fetch stub.** It records `url.search` beside `path`.
 - **`mount`.** It takes `{ rows, mode, capture, agents, lessons, received, initial, overrides }` and registers these handlers:
-  - `GET /api/me/memory/settings`, returning `{ mode, personal_available: true, organisation_available: true, suggest_available: true, automatic_capture: capture ?? 'held', budget_chars: 24000 }`;
+  - `GET /api/me/memory/settings`, returning `{ mode, personal_available: true, organisation_available: true, automatic_capture: capture ?? 'held', budget_chars: 24000 }`;
   - `PUT /api/me/memory/settings`;
-  - `GET /api/me/memory/notes` and `POST /api/me/memory/notes`;
+  - `GET /api/me/memory/notes`, returning `{ data: rows, has_more: false, next_cursor: null, can_suggest: true }`, and `POST /api/me/memory/notes`;
   - `PATCH /api/me/memory/notes/<id>` and `DELETE /api/me/memory/notes/<id>` for each row;
+  - `POST /api/me/memory/notes/<id>/promotion-draft`;
   - `GET /api/memory/received`;
   - `GET /api/v1/agents`;
   - `GET /api/v1/agents/<id>/memories` and `PATCH /api/v1/agents/<id>/memories/<lesson>` for each lesson.
@@ -1554,7 +1597,7 @@ Expected: FAIL. The page still calls `/api/v1/agents/a1/memories`, so the re-poi
 
 - [ ] **Step 3: The feature modules**
 
-`web/src/features/user-memory/api.ts`:
+`web/src/features/user-memory/api.ts` keeps M13's `PromotionDraft` type and the shape of `promotionDraft`, re-pointed:
 
 ```ts
 import type { ApiClient } from '../../api/client'
@@ -1562,7 +1605,9 @@ import type { components } from '../../api/schema'
 import { unwrap } from '../../api/errors'
 
 export type MemoryRow = components['schemas']['NoteRow']
+export type MemoryList = components['schemas']['NoteListResponse']
 export type NoteAction = components['schemas']['NoteActionRequest']['action']
+export type PromotionDraft = components['schemas']['PromotionDraftOut']
 export type MemorySettings = components['schemas']['MemorySettingsOut']
 export type WriteMode = components['schemas']['MemorySettingsIn']['mode']
 export type CaptureState = MemorySettings['automatic_capture']
@@ -1583,7 +1628,7 @@ export function userMemoryApi(api: ApiClient) {
     settings: (): Promise<MemorySettings> => unwrap(api.GET('/api/me/memory/settings')),
     setMode: (mode: WriteMode): Promise<MemorySettings> =>
       unwrap(api.PUT('/api/me/memory/settings', { body: { mode } })),
-    list: async (): Promise<MemoryRow[]> => (await unwrap(api.GET('/api/me/memory/notes'))).data,
+    list: (): Promise<MemoryList> => unwrap(api.GET('/api/me/memory/notes')),
     add: (content: string) => unwrap(api.POST('/api/me/memory/notes', { body: { content } })),
     act: (id: string, action: NoteAction, content?: string): Promise<MemoryRow> =>
       unwrap(
@@ -1598,9 +1643,8 @@ export function userMemoryApi(api: ApiClient) {
           params: { path: { memory_id: id }, query: { erase: true } },
         }),
       ),
-    promotionDraft: (id: string) => unwrap(api.GET('/api/me/memory/notes/{memory_id}/promotion', note(id))),
-    promote: (id: string, statement: string) =>
-      unwrap(api.POST('/api/me/memory/notes/{memory_id}/promotion', { ...note(id), body: { statement } })),
+    promotionDraft: (id: string): Promise<PromotionDraft> =>
+      unwrap(api.POST('/api/me/memory/notes/{memory_id}/promotion-draft', note(id))),
     ownedAgents: async (userId: string): Promise<AgentRow[]> => {
       const body = (await unwrap(api.GET('/api/v1/agents'))) as { data?: AgentRow[] } | AgentRow[] | null
       const rows = Array.isArray(body) ? body : (body?.data ?? [])
@@ -1625,7 +1669,7 @@ export function userMemoryApi(api: ApiClient) {
 }
 ```
 
-`defaultAgent` goes: the page no longer needs the person's default agent.
+`defaultAgent` goes: the page no longer needs the person's default agent. The promotion is `act(id, 'promote', statement)`, as M13's page already calls it.
 
 `web/src/features/user-memory/views.ts`:
 
@@ -1661,7 +1705,7 @@ export function validateMemorySearch(raw: Record<string, unknown>): MemorySearch
 }
 ```
 
-`web/src/features/user-memory/actions.tsx`:
+`web/src/features/user-memory/actions.tsx` moves M13's `actionsFor` out of the route and adds **Edit and save**:
 
 ```tsx
 import type { RowAction } from '../../patterns'
@@ -1669,7 +1713,7 @@ import type { AgentNote, LessonAction, MemoryRow, NoteAction } from './api'
 
 export interface NoteHandlers {
   busy: boolean
-  suggestAvailable: boolean
+  canSuggest: boolean
   act: (row: MemoryRow, action: NoteAction) => void
   edit: (row: MemoryRow, action: 'edit' | 'approve') => void
   erase: (row: MemoryRow) => void
@@ -1687,8 +1731,14 @@ export function noteRowActions(row: MemoryRow, h: NoteHandlers): RowAction[] {
   if (row.status === 'active')
     return [
       { label: 'Edit', disabled: h.busy, onClick: () => h.edit(row, 'edit') },
-      ...(h.suggestAvailable && row.promotion?.status !== 'submitted'
-        ? [{ label: 'Suggest for everyone', disabled: h.busy, onClick: () => h.promote(row) }]
+      ...(h.canSuggest
+        ? [
+            {
+              label: row.promotion?.status === 'submitted' ? 'Under review' : 'Suggest for everyone',
+              disabled: h.busy,
+              onClick: () => h.promote(row),
+            },
+          ]
         : []),
       { label: 'Remove', disabled: h.busy, onClick: run('archive') },
     ]
@@ -1710,25 +1760,9 @@ export function lessonRowActions(
 }
 ```
 
-`row.promotion` is M13's field. If M13 named it differently, use its name.
+The suggest action matches M13 Task 8 Step 4: **Under review** opens the dialog's waiting state.
 
-`web/src/features/user-memory/columns.tsx` gains `lessonColumns()`: the same `NoteCell` (its text, its reason, which carries the conversation's date, and its flags) and a date-only cell. It has no **From a conversation** link: that link names a session, and the owner sees the statement and the date only (U18).
-
-```tsx
-export function lessonColumns(): Column<AgentNote>[] {
-  return [
-    { id: 'note', header: 'Note', cell: (row) => <NoteCell row={row} /> },
-    {
-      id: 'source',
-      header: 'Added',
-      cell: (row) => <span className="tw:text-xs tw:text-muted-foreground">{noteDate(row)}</span>,
-      col: { width: '11rem' },
-    },
-  ]
-}
-```
-
-Widen `NoteCell`'s and `noteDate`'s row type to `MemoryRow | AgentNote` (in `format.ts` too). `budgetLine(active, budgetChars)` replaces the literal `24 000` with `budgetChars.toLocaleString('en')`, so the figure is the server's (`budget_chars`) and follows M12's allocator when it lands.
+*Your agents* renders its notes with `noteColumns` too. U18 is met at the source: M9a writes the owner as `written_by_user_id`, no `source_session_id`, and only the conversation's date in `reason` (spec decision of 2026-10-14). So the row has nothing that names the caller, and the **From a conversation** link never renders. Widen `noteColumns`' and `noteDate`'s row type to `MemoryRow | AgentNote`, and in `format.ts`, `budgetLine(active, budgetChars)` replaces the literal `24 000` with `budgetChars.toLocaleString('en')`, so the figure is the server's (`budget_chars`) and follows M12's allocator when it lands.
 
 `web/src/features/user-memory/MemoryControls.tsx`: the `Switch` becomes a `RadioGroup<WriteMode>`, and the add-a-note field stays as it is (`:59-80`):
 
@@ -1816,13 +1850,11 @@ How the copy stays true under the hold:
 - **`auto` is not a promise about automatic capture.** It means what `write_memory` does today: a `remember` note is active on write (spec §6).
 - **Only `gated` says that captured notes are saved,** and that state exists only once `AUTO_APPLY_HELD` is `False`.
 
-`PromoteNoteDialog.tsx` (M13's): keep its props and markup, and re-point its two data calls to `userMemoryApi(api).promotionDraft(id)` and `.promote(id, statement)`. If M13 passed it the façade's agent id, drop that prop.
-
 `web/src/features/received-memory/columns.tsx`: delete `RECEIVED_VIEWS`. It only fed the deleted route's view tabs, and `pnpm lint` flags it as unused.
 
 - [ ] **Step 4: The route**
 
-`web/src/routes/me/memories.tsx`, whole file:
+`web/src/routes/me/memories.tsx`, whole file. M13's promotion pieces are carried over as they are: the `draft` query, the promote branch of `act`'s `onSuccess`, the draft-error toast, and `PromoteNoteDialog` with its props. They are re-pointed to the person routes.
 
 ```tsx
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -1857,7 +1889,7 @@ import {
   type NoteAction,
   type WriteMode,
 } from '../../features/user-memory/api'
-import { BudgetLine, lessonColumns, noteColumns } from '../../features/user-memory/columns'
+import { BudgetLine, noteColumns } from '../../features/user-memory/columns'
 import { EditNoteDialog } from '../../features/user-memory/EditNoteDialog'
 import { budgetLine, failureText } from '../../features/user-memory/format'
 import { MemoryControls } from '../../features/user-memory/MemoryControls'
@@ -1932,15 +1964,30 @@ function WhatAgnesRemembersRoute() {
   const waiting = (agents.data ?? [])
     .map((agent, index) => ({ agent, lessons: lessonQueries[index] }))
     .filter((entry) => (entry.lessons?.data?.length ?? 0) > 0)
+  const draft = useQuery({
+    queryKey: [...KEY, 'draft', promoting?.id ?? ''],
+    queryFn: () => client.promotionDraft(promoting?.id ?? ''),
+    enabled: promoting !== null && promoting.promotion?.status !== 'submitted',
+    staleTime: Infinity,
+    retry: false,
+  })
 
   const fail = (e: Error) => toast(failureText(e), 'error')
   const refreshNotes = () => queryClient.invalidateQueries({ queryKey: [...KEY, 'notes'] })
 
+  useEffect(() => {
+    if (draft.error) fail(draft.error)
+  }, [draft.error])
+
   const act = useMutation({
     mutationFn: ({ id, action, content }: { id: string; action: NoteAction; content?: string }) =>
       client.act(id, action, content),
-    onSuccess: () => {
+    onSuccess: (_row, vars) => {
       setEditing(null)
+      if (vars.action === 'promote') {
+        setPromoting(null)
+        toast('Suggested for everyone. A reviewer decides whether everyone gets it.', 'success')
+      }
       return refreshNotes()
     },
     onError: fail,
@@ -1957,15 +2004,6 @@ function WhatAgnesRemembersRoute() {
   const setMode = useMutation({
     mutationFn: (mode: WriteMode) => client.setMode(mode),
     onSuccess: (next) => queryClient.setQueryData<MemorySettings>([...KEY, 'settings'], next),
-    onError: fail,
-  })
-  const promote = useMutation({
-    mutationFn: ({ id, statement }: { id: string; statement: string }) => client.promote(id, statement),
-    onSuccess: () => {
-      setPromoting(null)
-      toast('Suggested for everyone. A reviewer decides; your note stays as it is.', 'success')
-      return refreshNotes()
-    },
     onError: fail,
   })
   const lesson = useMutation({
@@ -1999,7 +2037,7 @@ function WhatAgnesRemembersRoute() {
   const shown = MEMORY_VIEWS.filter((v) => available[v.id])
   const view: MemoryView = shown.find((v) => v.id === (search.view ?? 'about'))?.id ?? shown[0]?.id ?? 'about'
 
-  const all = notes.data ?? []
+  const all = notes.data?.data ?? []
   const pending = all.filter((r) => r.status === 'pending')
   const active = all.filter((r) => r.status === 'active')
   const archived = all.filter((r) => r.status === 'archived')
@@ -2013,7 +2051,7 @@ function WhatAgnesRemembersRoute() {
 
   const noteHandlers = {
     busy: act.isPending || erase.isPending,
-    suggestAvailable: settings.data?.suggest_available === true,
+    canSuggest: notes.data?.can_suggest === true,
     act: (row: MemoryRow, action: NoteAction) => act.mutate({ id: row.id, action }),
     edit: (row: MemoryRow, action: 'edit' | 'approve') => setEditing({ row, action }),
     erase: setDeleting,
@@ -2132,7 +2170,7 @@ function WhatAgnesRemembersRoute() {
           meta={String(lessons.data?.length ?? 0)}
           query={{ data: lessons.data, isPending: lessons.isPending, isError: lessons.isError, error: lessons.error }}
           body={{
-            columns: lessonColumns(),
+            columns: noteColumns(lessons.data ?? []),
             rowKey: (row: AgentNote) => row.id,
             rowActions: (row: AgentNote) => (
               <RowActions
@@ -2210,10 +2248,11 @@ function WhatAgnesRemembersRoute() {
       {promoting && (
         <PromoteNoteDialog
           note={promoting}
-          loadDraft={() => client.promotionDraft(promoting.id)}
-          busy={promote.isPending}
+          draft={draft.data}
+          drafting={draft.isFetching}
+          busy={act.isPending}
           onCancel={() => setPromoting(null)}
-          onSubmit={(statement: string) => promote.mutate({ id: promoting.id, statement })}
+          onSubmit={(statement) => act.mutate({ id: promoting.id, action: 'promote', content: statement })}
         />
       )}
       <ReportDialog
@@ -2227,8 +2266,7 @@ function WhatAgnesRemembersRoute() {
 }
 ```
 
-Before you rely on this file, check four things:
-- **`PromoteNoteDialog`'s props.** M13 owns them. Pass what it declares, with the two data calls of Step 3.
+Before you rely on this file, check three things:
 - **`IndexSection` with `count`.** If its `count` needs `facets` to show anything, keep it. Otherwise drop it rather than add a second readout.
 - **`receivedClient.list()`.** It must return dismissed items too (`include_dismissed=true`), as `/memory/items` relied on. Read `web/src/features/received-memory/api.ts:7-27`.
 - **The `useQueries` result.** Each entry is the query for the same index of `agents.data`, as TanStack Query guarantees.
@@ -2245,13 +2283,14 @@ Expected: lint, format, typecheck, vitest and build all pass. Among them:
 
 - [ ] **Step 6: Look at it**
 
-Start the app with the `local-chat-ui` skill's recipe, on Postgres, with `chat_user_memory`, `corporate_memory_v2`, `session_analysis` and `personal_memory_capture` on. Open `/me/memories`, and check four things:
+Start the app with the `local-chat-ui` skill's recipe, on Postgres, with `chat_user_memory`, `corporate_memory_v2`, `session_analysis` and `personal_memory_capture` on. Open `/me/memories`, and check five things:
 1. **About you.** The three choices show the `held` wording, and choosing one survives a reload.
 2. **Removed notes.** A removed note offers **Delete for good**, and the confirm erases it.
-3. **The old address.** `/memory/items?q=x` lands on *From your organisation* with the search filled.
-4. **Your agents.** Create a named agent you own and insert a pending note at `agent:<its id>` with `memory_notes_repo().create(...)`. *Your agents* appears, and **Save** moves the note to active (check with `agnes agent memory list <slug>`).
+3. **Suggest for everyone.** On a note in use, it opens M13's dialog, and submitting turns the action into **Under review**. Without a model key, the dialog shows its could-not-draft state.
+4. **The old address.** `/memory/items?q=x` lands on *From your organisation* with the search filled.
+5. **Your agents.** Create a named agent you own and insert a pending note at `agent:<its id>` with `memory_notes_repo().create(...)`. *Your agents* appears, and **Save** moves the note to active (check with `agnes agent memory list <slug>`).
 
-Paste a screenshot of each view into the PR. Take it at the top of the page: scrolled screenshots in the Browser pane come out blank (memory: *worktree venv and Browser pane quirks*).
+Paste a screenshot of each view into the PR. Take it at the top of the page: scrolled screenshots in the Browser pane come out blank.
 
 - [ ] **Step 7: Commit**
 
@@ -2385,11 +2424,11 @@ git commit -m "feat(web): personal-memory counts and erase on an admin's person 
 
 **Files:**
 - Modify: `app/user_docs/chat-memory.md`:
-  - `## See and manage your notes` (`:53-63`) becomes `## What Agnes remembers` and `## Choose what Agnes may remember`;
-  - `## From Claude Code or Codex` (`:65-73`) lists the new commands;
+  - `## See and manage your notes` becomes `## What Agnes remembers` and `## Choose what Agnes may remember`, keeping M13's `## Suggest a note for everyone` section;
+  - `## From Claude Code or Codex` lists the new commands;
   - M9's paragraph on automatic notes is replaced.
 - Modify: `app/user_docs/corporate-memory.md:27,44,50` (the three links to `/memory/items`)
-- Modify: `app/user_docs/agents.md` (`## Agent memory`, `:335-375`: where an owner decides on waiting notes)
+- Modify: `app/user_docs/agents.md` (`## Agent memory`: where an owner decides on waiting notes)
 - Modify: `app/user_docs/cli-and-claude-code.md:107-108`
 - Modify: `app/initial_workspace_default/.claude/skills/agnes-web-guide/references/user-pages.md:189` and the identical `src/_builtin_marketplace/plugins/agnes-analyst/skills/agnes-web-guide/references/user-pages.md:189`
 - Modify: `GLOSSARY.md` (the **User Memory** entry, through `agnes-domain-language`)
@@ -2397,7 +2436,7 @@ git commit -m "feat(web): personal-memory counts and erase on an admin's person 
 
 - [ ] **Step 1: The user guide**
 
-`chat-memory.md`, replacing `:53-63`:
+`chat-memory.md`, replacing `## See and manage your notes`:
 
 ```markdown
 ## What Agnes remembers
@@ -2427,41 +2466,37 @@ The setting **Remember things about me**, at the top of **About you**, has three
 When your organization has turned it on, {{ brand }} also proposes notes from your finished conversations and the Claude Code sessions you upload. Each one of those waits under **Waiting for you**, whichever choice you made; the description under the third choice says so whenever that is the case on your instance.
 ```
 
-`## Suggest a note for everyone`: if M13 wrote this section, keep its text and move it under `## What Agnes remembers`. Otherwise write it from spec §9:
-- only the statement you submit goes to reviewers;
-- your note stays and keeps applying to you;
-- while reviewers decide, the note shows that it is under review;
-- afterwards it shows that it was shared with your organisation, or that it led to a correction.
+M13's `## Suggest a note for everyone` section stays as M13 wrote it. If it names the page's old title or its address, update those to *What Agnes remembers* and [/me/memories](/me/memories).
 
 Replace M9's paragraph that begins "If you chose to save notes automatically" with nothing: the setting's section above says what is true while the hold stands, and the page words the third choice from the server. Keep M9's other sentences (what capture leaves out, and that conversations shared with others are never used).
 
-`## From Claude Code or Codex`: keep `:67-71`, and replace `:73` with:
+In `## From Claude Code or Codex`, keep the paragraph and the `remove` example, and replace the closing paragraph with:
 
 ```markdown
-A fact for everyone goes through `agnes memory notes suggest "<the fact>"` instead and waits for a reviewer, exactly like **Suggest for everyone** in the chat; `agnes memory notes suggest --from <id>` offers what one of your notes in use taught you. `agnes memory notes list` shows what is saved (add a word to search, or `--status pending` for what waits for you), and `approve`, `edit`, `restore` and `delete` do what the buttons on [What Agnes remembers](/me/memories) do. `agnes memory settings` shows the setting, and `agnes memory settings --mode off|propose|auto` changes it. A note saved from your computer applies from your next conversation on every surface, the web chat included. With **Remember things about me** off, saving is refused and the agent stops asking.
+A fact for everyone goes through `agnes memory notes suggest "<the fact>"` instead and waits for a reviewer, exactly like **Suggest for everyone** in the chat; `agnes memory notes suggest --from <id>` offers what one of your notes in use taught you, from a statement {{ brand }} drafts for you to confirm. `agnes memory notes list` shows what is saved (add a word to search, or `--status pending` for what waits for you), and `approve`, `edit`, `restore` and `delete` do what the buttons on [What Agnes remembers](/me/memories) do. `agnes memory settings` shows the setting, and `agnes memory settings --mode off|propose|auto` changes it. A note saved from your computer applies from your next conversation on every surface, the web chat included. With **Remember things about me** off, saving is refused and the agent stops asking.
 ```
 
 `corporate-memory.md`: each `[Items you receive](/memory/items)` becomes `[From your organisation](/me/memories?view=organisation) on What Agnes remembers`. Reword the sentence around it so it still reads.
 
-`agents.md`, `## Agent memory`: add one paragraph saying that an owner sees the notes their agents are waiting on under **Your agents** on [What Agnes remembers](/me/memories?view=agents), and saves or dismisses them there. `agnes agent memory` still lists and curates every note.
+`agents.md`, `## Agent memory`: add one paragraph saying that an owner sees the notes their agents are waiting on under **Your agents** on [What Agnes remembers](/me/memories?view=agents), and saves or dismisses them there. `agnes agent memory` still lists and curates every note, and `agnes agent memory promote` suggests one for everyone (M13).
 
 `cli-and-claude-code.md:107-108`:
 
 ```markdown
 | `agnes memory notes list [TERM]` | Shows what {{ brand }} remembers about you, or the notes that contain TERM |
-| `agnes memory notes add "<note>"` | Saves a note about you that you confirmed; `remove <id>` takes it back, `approve`, `edit`, `restore` and `delete` do what the notes page does, `suggest` offers a fact to everyone |
+| `agnes memory notes add "<note>"` | Saves a note about you that you confirmed; `remove <id>` takes it back, `approve`, `edit`, `restore` and `delete` do what the notes page does, `suggest` offers a fact to everyone and `suggest --from <id>` offers what a note taught you |
 | `agnes memory settings` | Shows, or with `--mode`, changes what {{ brand }} may remember about you |
 ```
 
 Both `user-pages.md` copies, line 189:
 
 ```markdown
-- `/me/memories` — What Agnes remembers: under About you, see, add, save, edit, remove, restore and delete the notes Agnes keeps about them, suggest one's lesson for everyone, and choose Off, On (ask first) or Save automatically; under From your organisation, the memory items they receive, which they can dismiss or report; and, for an agent's owner, the notes their agents are waiting on. `/memory/items` redirects here.
+- `/me/memories` — What Agnes remembers: under About you, see, add, save, edit, remove, restore and delete the notes Agnes keeps about them, suggest a note's lesson for everyone, and choose Off, On (ask first) or Save automatically; under From your organisation, the memory items they receive, which they can dismiss or report; and, for an agent's owner, the notes their agents are waiting on. `/memory/items` redirects here.
 ```
 
 - [ ] **Step 2: The glossary**
 
-Through `agnes-domain-language`, in **User Memory** as M12 left it, the sentence "a person can turn it off for themselves" becomes "a person chooses for themselves whether it is off, asks before it keeps anything, or keeps what they tell it at once". No new term: *What Agnes remembers* is a page name, and *About you* / *From your organisation* are its views.
+Through `agnes-domain-language`, in **User Memory** as M12 left it, the sentence "a person can turn it off for themselves" becomes "a person chooses for themselves whether it is off, asks before it keeps anything, or keeps what they tell it at once". No new term: *What Agnes remembers* is a page name, and *About you* / *From your organisation* / *Your agents* are its views.
 
 - [ ] **Step 3: The fragment**
 
@@ -2472,8 +2507,8 @@ Through `agnes-domain-language`, in **User Memory** as M12 left it, the sentence
 - **One page for what Agnes remembers.** *What Agnes remembers* (`/me/memories`) shows your own notes under
   **About you** and the organisation's memory items you receive under **From your organisation**; the old
   *Items you receive* address, `/memory/items`, opens it. An agent's owner also finds the notes their agents
-  are waiting on there, under **Your agents**. A note waiting for you can be edited before you save it, a
-  note in use can be suggested for everyone, and a removed note can be deleted for good.
+  are waiting on there, under **Your agents**. A note waiting for you can be edited before you save it, and
+  a removed note can be deleted for good.
 - **Remember things about me has a third choice, Save what I tell Agnes automatically.** It saves what you
   tell Agnes about yourself in a conversation at once. Notes Agnes finds in finished conversations still
   wait for you, whatever you choose.
@@ -2481,9 +2516,9 @@ Through `agnes-domain-language`, in **User Memory** as M12 left it, the sentence
   default agent.
 
 ### Added
-- `GET` and `PATCH /api/me/memory/notes/{id}`, `DELETE /api/me/memory/notes/{id}?erase=true` (delete a
-  note that is not in use for good), `GET` and `PUT /api/me/memory/settings`, and `GET` and
-  `POST /api/me/memory/notes/{id}/promotion`.
+- `GET` and `PATCH /api/me/memory/notes/{id}` (with the `promote` action), `DELETE
+  /api/me/memory/notes/{id}?erase=true` (delete a note that is not in use for good), `POST
+  /api/me/memory/notes/{id}/promotion-draft`, and `GET` and `PUT /api/me/memory/settings`.
 - `agnes memory notes show|edit|approve|restore|delete`, `agnes memory notes suggest --from <id>`,
   `agnes memory notes list [TERM] --limit` and `agnes memory settings`.
 - An admin's person page shows that person's personal-memory counts and can erase their personal memory.
@@ -2495,14 +2530,14 @@ Through `agnes-domain-language`, in **User Memory** as M12 left it, the sentence
 source .venv/bin/activate
 python3 scripts/verify_syncmap.py
 .venv/bin/pytest tests/test_changelog_integrity.py tests/test_document_links.py tests/test_user_docs.py tests/test_web_guide_skill_sync.py -q
-.venv/bin/pytest tests/db_pg/test_me_memory_notes_pg.py tests/db_pg/test_personal_capture_pg.py tests/test_memory_page_routes.py -q
+.venv/bin/pytest tests/db_pg/test_me_memory_notes_pg.py tests/db_pg/test_personal_capture_pg.py tests/db_pg/test_memory_promotion_route_pg.py tests/test_memory_page_routes.py -q
 .venv/bin/pytest tests/test_audit_catalog.py tests/test_audit_route_posture.py tests/test_audit_read_posture.py tests/test_audit_declared_actions.py tests/test_documentation_api_triple_surface.py tests/test_api_docs_coverage.py -q
 .venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q
 .venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q
 pnpm --dir web check
 ```
 
-Expected: all pass. `app/web/router.py` and `app/web/spa.py` are broad files. If the impacted lane refuses to target the diff, run every test file named in Tasks 1-8 by path and stop there.
+Expected: all pass. `tests/db_pg/test_memory_promotion_route_pg.py` is M13's, and it must still pass: the façade is untouched. `app/web/router.py` and `app/web/spa.py` are broad files. If the impacted lane refuses to target the diff, run every test file named in Tasks 1-8 by path and stop there.
 
 - [ ] **Step 5: The company-brain benchmark (gated)**
 
@@ -2524,11 +2559,9 @@ Open the PR with `Refs #3258`, `Refs #3113` and `Refs TEAG-293`, and tag Zdenek 
   - Task 5: basic coverage;
   - Task 6: basic coverage and exception 2;
   - Task 7: re-pointed tests, two basic-coverage tests and the deleted copy tests.
-- **The eleven rulings**, each with its cost-if-wrong line.
-- **The spec questions this plan could not settle:**
-  - whether lifting U5 also lets agent lessons apply under an agent's `auto`;
-  - who redacts the caller from a façade row (U18);
-  - where M13's names differ from this plan's.
+- **The seven rulings**, each with its cost-if-wrong line.
+- **The spec decisions of 2026-10-14** this PR implements.
+- **One request to M13's owner:** drop `link_id` and `signal_id` from the façade's `agent.memory.promote` audit row (Ruling 3).
 - **The screenshots and outputs** of Task 7 Step 6 and Task 8 Step 4.
 - **The CBB result, or its deferral.**
 
@@ -2538,28 +2571,24 @@ Do not arm auto-merge until Zdenek approves.
 
 - **Spec coverage.**
   - §11 *Web, person* and U8: Tasks 6 and 7. The page has *About you* (Waiting for you, Active, Removed, the setting) and *From your organisation* (received, dismiss, report), and `/memory/items` redirects.
-  - §11 *REST, person*: Tasks 2 and 3. List filtered by `status`, get, add (shipped), approve, edit-then-approve (`approve` with `content`), edit, archive, restore, suggest (the promotion) and delete (`erase=true`); settings get and put. `/api/memory/received*` is unchanged. The path is `/notes` (Ruling 1).
-  - §11 *CLI*: Task 5 for the personal commands, Task 8 for `agnes admin user memory`. No `--scope` flag anywhere.
+  - §11 *REST, person*, as decided on 2026-10-14: Tasks 2 and 3. List filtered by `status`, get, add (shipped), approve, edit-then-approve (`approve` with `content`), edit, archive, restore, promote and its draft (M13's service), and delete (`erase=true`); settings get and put. `/api/memory/received*` is unchanged.
+  - §11 *CLI*: Task 5 for the personal commands, with the compatibility rules of 2026-10-14; Task 8 for `agnes admin user memory`. No `--scope` flag anywhere.
   - §11 *MCP*: no tool; Task 4 classifies every new path `_EXEMPT`.
-  - §11 *Web, admin*: Task 8 (Ruling 8).
+  - §11 *Web, admin*: Task 8 (Ruling 6).
   - §11 *User docs*: Task 9.
-  - Q8: Ruling 4 and Tasks 1, 3 and 7. Three choices, default `propose` (M11's server default); the wording follows `automatic_capture`.
-  - U5's hold: Task 1 makes it one constant; nothing here lifts it.
-  - §5.5 and U18: Ruling 5 and Task 7. The *Your agents* view goes through the façade, and `lessonColumns` shows no session link.
+  - Q8: Ruling 1 and Tasks 1, 3 and 7. Three choices, default `propose` (M11's server default); the wording follows `automatic_capture`.
+  - The U5 hold: Task 1 makes it one constant and leaves M9a's agent router alone.
+  - §5.5: *Your agents* (decided 2026-10-14), Task 7, through the façade. U18 holds at M9a's writer, so the page renders the rows as they come.
   - §6 hard erase from the person's side: Task 2 (`erase_note`).
-  - §9 promotion surface: Task 3, with no link or signal id in the audit row or the response.
-- **Placeholders.** Three names are assumptions, each with the check that settles it in the step that uses it:
-  - M13's (Ruling 11);
-  - `_in_budget_ids`'s M11 signature;
-  - the audit table's column name.
-
-  The `MemoryControls` JSX stands for unchanged lines `:59-80`, and the step says to write them out.
+  - §9 promotion from the person's routes: Tasks 2 and 3, over M13's `promote_note` and `draft_statement`, with no link or signal id in the audit row (Ruling 3).
+- **No parallel service.** Every promotion step calls M13: `promote_note`, `draft_statement`, `promotion_available`, `latest_for_items`, `organization_statements_for`, `_promotion_out` and `_PROMOTION_REFUSALS`. The page reuses M13's `PromoteNoteDialog`, its marks and its organisation line.
+- **Placeholders.** Two names are checked in the step that uses them: `_in_budget_ids`'s M11 signature, and the audit table's column name. The `MemoryControls` JSX stands for unchanged lines `:59-80`, and the step says to write them out.
 - **Type consistency.**
-  - `personal_reader`, `_own_note`, `_note_rows`, `apply_note_action` and `erase_note` are defined in Task 2 and used in Task 3.
+  - `personal_reader`, `personal_notebook`, `_own_note`, `_note_rows`, `_audit_note`, `apply_note_action` and `erase_note` are defined in Task 2 and used in Task 3.
   - `automatic_capture_state` is defined in Task 1 and used in Task 3.
   - `MemorySettingsOut.automatic_capture` uses the same three literals as `CaptureState`.
-  - The web `CaptureState` derives from `MemorySettingsOut`, and `WriteMode` from `MemorySettingsIn`.
-  - `NoteRow` extends `MemoryRow`, so M9's `added_automatically` and M13's `promotion` reach the page without a second serializer.
+  - The web `CaptureState` derives from `MemorySettingsOut`, `WriteMode` from `MemorySettingsIn`, and `PromotionDraft` from M13's `PromotionDraftOut`.
+  - `NoteRow` extends M13's `MemoryRow` and `NoteListResponse` extends its `MemoryListResponse`, so `promotion`, `organization_statement`, `can_suggest` and M9's `added_automatically` reach the page without a second serializer.
 - **Not in M14:**
   - one allocator and renderer, personal items in named agents' private sessions, and origin labels on `knowledge_search` hits (M12);
   - the per-agent opt-in for personal memory on someone else's agent (U6, M12);

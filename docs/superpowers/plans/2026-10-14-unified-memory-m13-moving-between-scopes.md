@@ -17,7 +17,7 @@
 
 ## Global Constraints
 
-- **Order.** Build after M11 (notes in `memory_items`, `memory_notes_repo()`, the notebook readers) and M9a (`memory_signals.agent_id`, `improvement_proposal_evidence.agent_id`) are merged. M14 builds on this milestone; its `/api/me/memory/items/{id}/suggest` folds this plan's `promote` action.
+- **Order.** Build after M11 (notes in `memory_items`, `memory_notes_repo()`, the notebook readers) and M9a (`memory_signals.agent_id`, `improvement_proposal_evidence.agent_id`) are merged. M14 builds on this milestone; its `PATCH /api/me/memory/notes/{id}` takes this plan's `promote` action over the same `promote_note` service. Ruling: the promotion's audit row carries no `link_id` or `signal_id`: the signal's thread is `promotion:<link id>`, so an audit reader could otherwise join an organisation signal back to a person's private note (cost if wrong: an admin tracing a promotion uses the link table, which only the note's owner reads).
 - **From the spec, verbatim** (§9 and U11, U19; these are the acceptance rules):
   - "Personal to organisation is a promotion, not a scope change."
   - "Only that statement leaves the person's scope"; the signal carries "evidence kind `promotion` (§4.1): the user and the submitted statement, never the note's text, id or revisions."
@@ -1418,8 +1418,7 @@ In `update_agent_memory`:
             user_id=user["id"],
             action="agent.memory.promote",
             resource=f"agent:{agent_id}",
-            params={"memory_id": memory_id, "link_id": link["id"], "signal_id": link["signal_id"],
-                    "statement_length": len(payload.content.strip())},
+            params={"memory_id": memory_id, "statement_length": len(payload.content.strip())},
             result="success",
         )
         audit_params = None
