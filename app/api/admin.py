@@ -3299,9 +3299,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 15,
             "hint": (
                 "Seconds between the gateway's checks of the Slack tokens in the vault. A saved token "
-                "is picked up at once; this check catches a missed change, retries a failed Socket Mode "
-                "connect and bounds how long a connect or disconnect may take. Positive integer; read on "
-                "every check, so a save applies without a restart."
+                "is picked up at once; this check catches a missed change and retries the bot identity "
+                "lookup. Socket Mode connect, disconnect and recovery deadlines stay at the fixed 15 s "
+                "lease ttl. Positive integer; read on every check, so a save applies without a restart."
             ),
         },
         "durable_turn_retention_days": {

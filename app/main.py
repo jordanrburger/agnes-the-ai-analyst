@@ -929,7 +929,7 @@ async def _start_slack_socket_transport(app) -> None:
 
     async def _start() -> None:
         app.state.slack_socket_supervisor = asyncio.create_task(
-            _supervise_slack_dispatcher(app), name="slack-socket-supervisor"
+            _supervise_slack_dispatcher(app, deadline_s=lease_ttl_s), name="slack-socket-supervisor"
         )
 
     async def _stop() -> None:
@@ -1044,7 +1044,7 @@ async def _slack_dispatcher_connected(dispatcher) -> bool:
         return False
 
 
-async def _supervise_slack_dispatcher(app) -> None:
+async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
     connected_tokens: tuple[str, str] | None = None
     unhealthy_since: float | None = None
     refused_reason = ""
@@ -1065,7 +1065,7 @@ async def _supervise_slack_dispatcher(app) -> None:
                     backend=_chat_coordination_backend(),
                 )
                 if not ok:
-                    await _disconnect_slack_dispatcher(app, timeout_s=recheck_s)
+                    await _disconnect_slack_dispatcher(app, timeout_s=deadline_s)
                     connected_tokens = None
                     if reason != refused_reason:
                         logger.error("Slack Socket Mode off: %s", reason)
@@ -1076,34 +1076,34 @@ async def _supervise_slack_dispatcher(app) -> None:
                         unhealthy_since = None
                     elif unhealthy_since is None:
                         unhealthy_since = now
-                    elif now - unhealthy_since >= recheck_s:
+                    elif now - unhealthy_since >= deadline_s:
                         logger.error("Slack Socket Mode has not reconnected; releasing the lease")
                         if not getattr(app.state, "slack_socket_closed", False):
                             app.state.slack_socket_handoff = asyncio.create_task(
-                                _hand_off_slack_lease(app, backoff_s=recheck_s), name="slack-socket-handoff"
+                                _hand_off_slack_lease(app, backoff_s=deadline_s), name="slack-socket-handoff"
                             )
                         return
                 else:
                     unhealthy_since = None
                     refused_reason = ""
-                    await _disconnect_slack_dispatcher(app, timeout_s=recheck_s)
+                    await _disconnect_slack_dispatcher(app, timeout_s=deadline_s)
                     connected_tokens = None
                     try:
-                        await _connect_slack_dispatcher(app, *tokens, timeout_s=recheck_s)
+                        await _connect_slack_dispatcher(app, *tokens, timeout_s=deadline_s)
                         connected_tokens = tokens
                     except Exception:
-                        logger.exception("Slack Socket Mode connect failed; releasing the lease for %ss", recheck_s)
+                        logger.exception("Slack Socket Mode connect failed; releasing the lease for %ss", deadline_s)
                         if getattr(app.state, "slack_socket_closed", False):
                             return
                         app.state.slack_socket_handoff = asyncio.create_task(
-                            _hand_off_slack_lease(app, backoff_s=recheck_s), name="slack-socket-handoff"
+                            _hand_off_slack_lease(app, backoff_s=deadline_s), name="slack-socket-handoff"
                         )
                         return
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(wake.wait(), recheck_s)
             wake.clear()
     finally:
-        await _disconnect_slack_dispatcher(app, timeout_s=_slack_recheck_s())
+        await _disconnect_slack_dispatcher(app, timeout_s=deadline_s)
 
 
 async def _close_slack_socket_transport(app) -> None:
