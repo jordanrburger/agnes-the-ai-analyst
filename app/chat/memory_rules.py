@@ -201,11 +201,13 @@ def record_session_memory_delivery(session: Any, *, owner: dict | None = None) -
         refs = delivered_memory_refs(session, owner=owner)
         if not refs:
             return 0
-        from src.corporate_memory.usage import record_delivered
+        from src.corporate_memory.usage import CHAT_SOURCE, record_delivered
         from src.repositories import users_repo
 
         person = owner or users_repo().get_by_email(session.user_email)
-        return record_delivered(str(session.id), refs, user_id=dict(person).get("id") if person else None)
+        return record_delivered(
+            str(session.id), refs, user_id=dict(person).get("id") if person else None, source=CHAT_SOURCE
+        )
     except Exception:
         logger.exception("corporate memory delivery could not be recorded for session %s", getattr(session, "id", None))
         return 0

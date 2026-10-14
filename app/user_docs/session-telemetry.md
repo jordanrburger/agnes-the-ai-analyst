@@ -16,6 +16,11 @@ agnes telemetry enable
 agnes telemetry status
 ```
 
+If your administrator requires session telemetry for your group, `agnes
+onboard` turns it on without being asked and `agnes update` turns it back on
+at the next session start when it was switched off; `agnes telemetry status`
+shows `required by server: yes`.
+
 It asks {{ brand }} for a token that only the telemetry endpoint accepts, and
 configures each client it finds:
 
@@ -48,8 +53,8 @@ valid on the old server until someone revokes it there).
 
 ## What is sent
 
-Your prompts, the agent's answers, the tools it called with their content, and
-token counts. Whatever appeared in a session is part of it, so never paste
+Your prompts, the agent's answers, the tools it called with their content,
+token counts, and which operating system the client runs on. Whatever appeared in a session is part of it, so never paste
 passwords or keys into one.
 
 ## Who can read it

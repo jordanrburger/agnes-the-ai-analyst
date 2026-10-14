@@ -8,8 +8,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Mirrors tests/test_agent_delegation.py's OWN_ROWS_POLICY exactly — the
@@ -17,18 +15,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 OWN_ROWS_POLICY = "SELECT * FROM deleg_reports_pg WHERE owner_email = $user_email"
 
 
-def _migrate_pg(pg_engine, monkeypatch) -> None:
+def _migrate_pg(pg_engine_at_head, monkeypatch) -> None:
     """Alembic-upgrade the test Postgres + point the repo factory at it,
     then seed the Admin/Everyone system groups alembic itself doesn't seed
     (mirrors ``tests/db_pg/_parity_sweep_util.py``'s ``build_seeded_client``)."""
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -36,7 +28,7 @@ def _migrate_pg(pg_engine, monkeypatch) -> None:
 
     from tests.db_pg._parity_sweep_util import _seed_pg_system_groups
 
-    _seed_pg_system_groups(pg_engine)
+    _seed_pg_system_groups(pg_engine_at_head)
 
 
 def _make_workdir_mgr(tmp_path: Path, repo):
@@ -90,7 +82,7 @@ async def _drive_one_child_to_answer(mgr, exclude_chat_id: str, answer_text: str
     return child
 
 
-def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine, tmp_path):
+def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine_at_head, tmp_path):
     """PG-flavored twin of ``tests/test_agent_delegation.py``'s
     ``deleg_env`` fixture — same scenario (admin owns B, shares it to a
     grantee's group, a table access policy on the data B's scope reaches),
@@ -106,7 +98,7 @@ def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine, t
     a ``create_app()`` call, not helpers a test calls directly. Called once
     per test from the test function body, taking the same fixtures as
     parameters a fixture would receive."""
-    _migrate_pg(pg_engine, monkeypatch)
+    _migrate_pg(pg_engine_at_head, monkeypatch)
 
     from app.auth.jwt import create_access_token
     from app.chat.config import ChatConfig
@@ -232,7 +224,7 @@ def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine, t
 
 
 def test_caller_sees_only_their_own_row_through_the_delegated_agent_pg(
-    e2e_env, mock_extract_factory, monkeypatch, pg_engine, tmp_path
+    e2e_env, mock_extract_factory, monkeypatch, pg_engine_at_head, tmp_path
 ):
     """Postgres leg of ``TestDelegationLaundering::
     test_caller_sees_only_their_own_row_through_the_delegated_agent``: A
@@ -241,7 +233,7 @@ def test_caller_sees_only_their_own_row_through_the_delegated_agent_pg(
     must filter by grantee1's OWN identity — never admin1's (B's owner),
     never ALL rows — with every piece of app-state actually living in
     Postgres, not DuckDB."""
-    deleg_env_pg = _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine, tmp_path)
+    deleg_env_pg = _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine_at_head, tmp_path)
     mgr = deleg_env_pg["manager"]
     a_live = _register_a_live_session(mgr, "chat_a_deleg_pg", "grantee@test.com")
 

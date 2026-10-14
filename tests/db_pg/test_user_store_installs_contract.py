@@ -19,8 +19,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 OWNER = "owner-1"
@@ -62,15 +60,8 @@ def _make_duckdb(tmp_path):
     )
 
 
-def _make_pg(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -106,7 +97,7 @@ def _make_pg(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repos(request, tmp_path, pg_engine, monkeypatch):
+def repos(request, tmp_path, monkeypatch):
     """Yields ``(installs, entities, submissions)`` bound to one backend."""
     if request.param == "duckdb":
         installs, entities, submissions, conn, _seed = _make_duckdb(tmp_path)
@@ -114,12 +105,13 @@ def repos(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        installs, entities, submissions, _, _seed = _make_pg(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        installs, entities, submissions, _, _seed = _make_pg(pg_engine_at_head, monkeypatch)
         yield installs, entities, submissions
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repos_with_groups(request, tmp_path, pg_engine, monkeypatch):
+def repos_with_groups(request, tmp_path, monkeypatch):
     """``(installs, entities, seed_group)`` — the Required-tier fan-out needs
     ``user_group_members`` rows, which the plain ``repos`` fixture does not seed."""
     if request.param == "duckdb":
@@ -128,7 +120,8 @@ def repos_with_groups(request, tmp_path, pg_engine, monkeypatch):
         if conn is not None:
             conn.close()
     else:
-        installs, entities, _subs, _, seed = _make_pg(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        installs, entities, _subs, _, seed = _make_pg(pg_engine_at_head, monkeypatch)
         yield installs, entities, seed
 
 

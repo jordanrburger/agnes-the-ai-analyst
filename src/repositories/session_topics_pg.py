@@ -78,7 +78,7 @@ class SessionTopicsPgRepository:
                     id=run_id,
                     created_at=created_at,
                     status="running",
-                    algorithm="minibatch-kmeans",
+                    algorithm="kmeans",
                     random_seed=random_seed,
                     n_init=n_init,
                     embedding_model=embedding_model,

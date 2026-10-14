@@ -9,12 +9,12 @@ import {
   Skeleton,
   TooltipProvider,
 } from '@keboola/design'
-import { ConfirmAction, FactList, StateView, type Fact } from '../../patterns'
+import { ConfirmAction, ExpandableImage, FactList, StateView, type Fact } from '../../patterns'
 import { fmtTime, issueRef, statusBadge, type IssueViewer } from './columns'
 import type { IssueComment, IssueCommentUpload, IssueDetail } from './types'
 import type { CommentComposer, PendingFile } from './useCommentComposer'
 import { IssueMarkdown } from './IssueMarkdown'
-import { REMOVED_NOTE, useRemovedAttachmentComponents } from './removedAttachments'
+import { REMOVED_NOTE, useAttachmentPlaceholders } from './attachmentPlaceholders'
 import {
   CHIP,
   CHIP_ERROR,
@@ -162,7 +162,7 @@ function UploadItem({
   if (upload.removed) return <RemovedFile name={upload.filename} />
   const href = uploadUrl(issueId, upload.id)
   const file = isInlineImage(upload.media_type) ? (
-    <img src={href} alt={upload.filename} style={UPLOAD_IMG} />
+    <ExpandableImage src={href} alt={upload.filename} style={UPLOAD_IMG} />
   ) : (
     <Link href={href} download={upload.filename} style={UPLOAD_LINK}>
       {upload.filename}
@@ -194,10 +194,11 @@ function CommentItem({
   onAskDelete: (upload: IssueCommentUpload) => void
 }) {
   const uploads = comment.uploads ?? []
-  const components = useRemovedAttachmentComponents(
-    comment.issue_id,
-    comment.removed_attachments ?? [],
-  )
+  const components = useAttachmentPlaceholders(comment.issue_id, {
+    removed: comment.removed_attachments,
+    unavailable: comment.unavailable_attachments,
+    pending: comment.pending_attachments,
+  })
 
   const facet = commentFacet(comment.author_kind)
 
@@ -247,10 +248,10 @@ function PendingChip({
       style={entry.state === 'error' ? CHIP_ERROR : CHIP}
     >
       {entry.previewUrl && (
-        <img
+        <ExpandableImage
           src={entry.previewUrl}
           alt={entry.file.name}
-          className="tw:self-start tw:rounded"
+          className="tw:rounded"
           style={{ maxHeight: 128, maxWidth: '100%' }}
         />
       )}
@@ -412,10 +413,10 @@ export function IssueDetailSheetBody({
         {detail.screenshot_path && (
           <section className="tw:flex tw:flex-col tw:gap-2">
             <h3 className="tw:text-sm tw:font-semibold">Screenshot</h3>
-            <img
+            <ExpandableImage
               src={'/api/issues/' + encodeURIComponent(detail.id) + '/screenshot'}
               alt={'Screenshot attached to ' + issueRef(detail)}
-              className="tw:self-start tw:max-w-full tw:rounded"
+              className="tw:max-w-full tw:rounded"
             />
           </section>
         )}

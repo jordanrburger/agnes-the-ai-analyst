@@ -1336,9 +1336,15 @@ def _graph_caller(headers_fn: Callable[[], dict[str, str]]) -> Any:
 
 
 def _graph_scope(headers_fn: Callable[[], dict[str, str]]) -> Any:
+    from app.auth.access import caller_agent_id, refuse_graph_for_agent
+    from app.auth.jwt import verify_token
     from src.sharepoint_access.scope import read_scope_for_request
 
-    return read_scope_for_request(_graph_caller(headers_fn))
+    caller = _graph_caller(headers_fn)
+    auth_header = headers_fn().get("Authorization", "")
+    token = auth_header[7:] if auth_header.lower().startswith("bearer ") else ""
+    refuse_graph_for_agent(caller_agent_id(caller, verify_token(token)))
+    return read_scope_for_request(caller)
 
 
 async def _graph_marked(

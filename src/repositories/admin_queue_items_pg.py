@@ -81,7 +81,7 @@ _QUEUES: dict[str, _Queue] = {
         item_id="i.id",
         since="COALESCE(i.created_at, 'epoch'::timestamptz)",
         waiting="i.status <> 'resolved'",
-        display="i.number AS number, i.title AS title, i.kind AS kind, "
+        display="i.number AS number, i.title AS title, i.external_key AS external_key, "
         "COALESCE(NULLIF(iu.name, ''), i.created_by_email, iu.email) AS reporter",
         state=f"i.status AS state, {_actor('i.resolved_by')} AS actor, {_actor_id('i.resolved_by')} AS actor_id",
     ),

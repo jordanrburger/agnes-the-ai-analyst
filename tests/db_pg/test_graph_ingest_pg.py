@@ -29,8 +29,6 @@ import pytest
 from src.sharepoint_access.scope import read_scope_for_user as _scope
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORPUS_A = "col_a"
 
@@ -41,16 +39,9 @@ CORPUS_A = "col_a"
 
 
 @pytest.fixture
-def pg_env(tmp_path, monkeypatch, pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def pg_env(tmp_path, monkeypatch, pg_engine_at_head):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -58,7 +49,7 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
 
     from tests.db_pg._parity_sweep_util import _seed_pg_system_groups
 
-    _seed_pg_system_groups(pg_engine)
+    _seed_pg_system_groups(pg_engine_at_head)
 
     # `_admin()` below is a REAL Admin-group member, not a bare dict shape —
     # `accessible_collection_ids` resolves admin status via an actual DB
@@ -68,10 +59,10 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
     from src.repositories import user_group_members_repo, users_repo
 
     users_repo().create(id="admin1", email="admin@test.com", name="Admin")
-    with pg_engine.connect() as conn:
+    with pg_engine_at_head.connect() as conn:
         admin_gid = conn.execute(sa.text("SELECT id FROM user_groups WHERE name = 'Admin'")).scalar()
     user_group_members_repo().add_member("admin1", admin_gid, source="system_seed")
-    return pg_engine
+    return pg_engine_at_head
 
 
 @pytest.fixture
@@ -1938,7 +1929,7 @@ def test_single_valued_edges_config_override_narrows_the_default_set(pg_env, rep
 # ---------------------------------------------------------------------------
 
 
-def _make_group_with_grant(pg_engine, *, group_name: str, collection_id: str, member_user_id: str) -> None:
+def _make_group_with_grant(pg_engine_at_head, *, group_name: str, collection_id: str, member_user_id: str) -> None:
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
 
     grp = user_groups_repo().create(name=group_name, description="test", created_by="test-fixture")
@@ -2438,28 +2429,28 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _pg_client(tmp_path, monkeypatch, pg_engine):
+def _pg_client(tmp_path, monkeypatch, pg_engine_at_head):
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
-    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
     return client, admin_token
 
 
-def test_http_batch_caps_document_count_is_413(tmp_path, monkeypatch, pg_engine):
+def test_http_batch_caps_document_count_is_413(tmp_path, monkeypatch, pg_engine_at_head):
     from src.repositories.graph_pg import MAX_INGEST_DOCUMENTS
 
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     docs = [{"doc_id": f"d{i}", "corpus_id": "col_x", "path": f"/f{i}.md"} for i in range(MAX_INGEST_DOCUMENTS + 1)]
     r = client.post("/api/graph/ingest", json={"documents": docs}, headers=_auth(admin_token))
     assert r.status_code == 413, r.text
     assert r.json()["detail"]["reason"] == "too_many_documents"
 
 
-def test_http_single_document_exceeding_claim_cap_is_422_never_split(tmp_path, monkeypatch, pg_engine):
+def test_http_single_document_exceeding_claim_cap_is_422_never_split(tmp_path, monkeypatch, pg_engine_at_head):
     from src.repositories.graph_pg import MAX_INGEST_CLAIMS
 
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     evidence = [{"doc_id": "hugedoc", "quote": f"q{i}"} for i in range(MAX_INGEST_CLAIMS + 1)]
     body = {"nodes": [{"id": "engagement:x", "type": "engagement", "attrs": {}, "evidence": evidence}]}
     r = client.post("/api/graph/ingest", json=body, headers=_auth(admin_token))
@@ -2467,8 +2458,8 @@ def test_http_single_document_exceeding_claim_cap_is_422_never_split(tmp_path, m
     assert r.json()["detail"]["reason"] == "document_exceeds_claim_cap"
 
 
-def test_http_unresolved_doc_id_without_documents_is_400_itemized(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_unresolved_doc_id_without_documents_is_400_itemized(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     body = {
         "nodes": [
             {"id": "engagement:x", "type": "engagement", "attrs": {}, "evidence": [{"doc_id": "phantom", "quote": "q"}]}
@@ -2479,8 +2470,8 @@ def test_http_unresolved_doc_id_without_documents_is_400_itemized(tmp_path, monk
     assert r.json()["detail"]["doc_ids"] == ["phantom"]
 
 
-def test_http_corrections_put_then_export_then_delete(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_corrections_put_then_export_then_delete(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     put = client.put(
@@ -2511,8 +2502,8 @@ def test_http_corrections_put_then_export_then_delete(tmp_path, monkeypatch, pg_
 # ---------------------------------------------------------------------------
 
 
-def test_http_happy_path_upload_then_ingest_then_search_finds_the_subject(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_happy_path_upload_then_ingest_then_search_finds_the_subject(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "Facts E2E"}, headers=headers)
@@ -2587,12 +2578,12 @@ def test_http_happy_path_upload_then_ingest_then_search_finds_the_subject(tmp_pa
     assert run["anonymization"] == {}
 
 
-def test_http_anonymization_block_persists_into_the_run_report(tmp_path, monkeypatch, pg_engine):
+def test_http_anonymization_block_persists_into_the_run_report(tmp_path, monkeypatch, pg_engine_at_head):
     """Spec §9.2: an OPTIONAL producer declaration rides into the persisted
     run report (never the direct ingest response) so
     `GET /api/graph/ingest-runs` and the source card can distinguish
     "requested" from "declared"."""
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "Anon E2E"}, headers=headers)
@@ -2646,8 +2637,8 @@ def test_http_anonymization_block_persists_into_the_run_report(tmp_path, monkeyp
 # ---------------------------------------------------------------------------
 
 
-def test_http_llm_usage_persists_into_the_run_report(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_llm_usage_persists_into_the_run_report(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "LLM Usage E2E"}, headers=headers)
@@ -2709,10 +2700,10 @@ def test_http_llm_usage_persists_into_the_run_report(tmp_path, monkeypatch, pg_e
     assert totals["estimated_cost_usd"] is not None
 
 
-def test_http_llm_usage_omitted_defaults_to_null_in_the_run_report(tmp_path, monkeypatch, pg_engine):
+def test_http_llm_usage_omitted_defaults_to_null_in_the_run_report(tmp_path, monkeypatch, pg_engine_at_head):
     """No `llm_usage` block sent — the run report's field stays `None`
     (never a fabricated `{}`), and the rollup does not count this run."""
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "LLM Usage Omitted E2E"}, headers=headers)
@@ -2751,8 +2742,8 @@ def test_http_llm_usage_omitted_defaults_to_null_in_the_run_report(tmp_path, mon
     assert body["llm_usage_totals"]["estimated_cost_usd"] is None
 
 
-def test_http_llm_usage_totals_sum_across_two_ingest_runs(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_llm_usage_totals_sum_across_two_ingest_runs(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "LLM Usage Sum E2E"}, headers=headers)
@@ -2852,8 +2843,8 @@ def _pipeline_upload(client, corpus_id: str, headers: dict, **kwargs):
         return client.post(f"/api/collections/{corpus_id}/files", headers=headers, **kwargs)
 
 
-def test_http_anonymize_marked_corpus_without_declaration_writes_nothing(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_anonymize_marked_corpus_without_declaration_writes_nothing(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "Anon Gate E2E"}, headers=headers)
@@ -2899,8 +2890,8 @@ def test_http_anonymize_marked_corpus_without_declaration_writes_nothing(tmp_pat
     assert runs_resp.json()["runs"] == []
 
 
-def test_http_anonymize_marked_corpus_with_declaration_is_accepted(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_anonymize_marked_corpus_with_declaration_is_accepted(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "Anon Gate Declared E2E"}, headers=headers)
@@ -2935,8 +2926,8 @@ def test_http_anonymize_marked_corpus_with_declaration_is_accepted(tmp_path, mon
     assert r.json()["claims_written"] == 1
 
 
-def test_http_verbatim_gate_rejects_a_fabricated_quote(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+def test_http_verbatim_gate_rejects_a_fabricated_quote(tmp_path, monkeypatch, pg_engine_at_head):
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "Facts Gate"}, headers=headers)
@@ -2968,11 +2959,11 @@ def test_http_verbatim_gate_rejects_a_fabricated_quote(tmp_path, monkeypatch, pg
     assert report["claims_rejected"][0]["reason"] == "verbatim_gate_failed"
 
 
-def test_http_deleting_a_file_via_collections_api_sweeps_orphaned_subjects(tmp_path, monkeypatch, pg_engine):
+def test_http_deleting_a_file_via_collections_api_sweeps_orphaned_subjects(tmp_path, monkeypatch, pg_engine_at_head):
     """The collections-delete sweep hook (app/api/collections.py::delete_file
     -> _sweep_facts_orphans_after_delete): deleting the file cascades its
     claim, and the subject it solely evidenced is swept."""
-    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    client, admin_token = _pg_client(tmp_path, monkeypatch, pg_engine_at_head)
     headers = _auth(admin_token)
 
     created = client.post("/api/collections", json={"name": "Sweep Hook"}, headers=headers)

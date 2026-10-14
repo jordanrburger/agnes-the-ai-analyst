@@ -60,7 +60,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.auth.access import require_admin, require_graph_enabled
+from app.auth.access import require_admin, require_graph_enabled, require_graph_for_agent
 from app.auth.dependencies import get_current_user
 from app.auth.read_scope import get_read_scope
 from src.audit_helpers import identity_for_audit, log_safe
@@ -82,7 +82,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/api/graph",
     tags=["graph"],
-    dependencies=[Depends(require_graph_enabled)],
+    dependencies=[Depends(require_graph_enabled), Depends(require_graph_for_agent)],
 )
 
 
@@ -1008,12 +1008,17 @@ def list_corrections(user=Depends(require_admin), scope: ReadScope = Depends(get
     return {"corrections": filter_corrections(scope, graph_repo().list_wrong_corrections())}
 
 
-@router.get("/ingest-runs")
+class GraphIngestRunsResponse(BaseModel):
+    runs: List[Dict[str, Any]]
+    llm_usage_totals: Dict[str, Any]
+
+
+@router.get("/ingest-runs", response_model=GraphIngestRunsResponse)
 def list_ingest_runs(
     limit: int = Query(default=20, ge=1, le=200),
     user: dict = Depends(require_admin),
     scope: ReadScope = Depends(get_read_scope),
-) -> Dict[str, Any]:
+):
     """Persisted run reports (spec §7.2/§13.2), newest first — what the
     ``/admin/data-sources`` source card reads its pipeline-strip counts and
     per-category error badges from (``app/web/router.py``'s
@@ -1062,7 +1067,7 @@ legacy_router = APIRouter(
     prefix="/api/facts",
     tags=["graph"],
     include_in_schema=False,
-    dependencies=[Depends(require_graph_enabled)],
+    dependencies=[Depends(require_graph_enabled), Depends(require_graph_for_agent)],
 )
 
 for _route in list(router.routes):

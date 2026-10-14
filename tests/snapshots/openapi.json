@@ -133,6 +133,30 @@
       },
       "AccessDriveStatus": {
         "properties": {
+          "acl_gap_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acl Gap Since"
+          },
+          "acl_read_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acl Read At"
+          },
           "acl_sets": {
             "additionalProperties": {
               "type": "integer"
@@ -150,6 +174,52 @@
             },
             "title": "Bindings",
             "type": "object"
+          },
+          "completed_gen": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed Gen"
+          },
+          "content_completed_gen": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Completed Gen"
+          },
+          "content_read_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Read At"
+          },
+          "content_synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Synced At"
           },
           "delta_status": {
             "title": "Delta Status",
@@ -174,6 +244,43 @@
           "fresh": {
             "title": "Fresh",
             "type": "boolean"
+          },
+          "last_full_refresh": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FullPermissionRefresh"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "managed": {
+            "title": "Managed",
+            "type": "boolean"
+          },
+          "reconciled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled At"
+          },
+          "requested_gen": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Gen"
           },
           "site_id": {
             "title": "Site Id",
@@ -214,6 +321,16 @@
             ],
             "title": "Walk Started At"
           },
+          "walk_state": {
+            "enum": [
+              "never",
+              "running",
+              "failed",
+              "ok"
+            ],
+            "title": "Walk State",
+            "type": "string"
+          },
           "walk_stats": {
             "anyOf": [
               {
@@ -237,11 +354,22 @@
           "web_url",
           "delta_status",
           "delta_synced_at",
+          "walk_state",
           "walk_started_at",
           "walk_finished_at",
           "walk_error",
           "walk_stats",
           "binding_version",
+          "requested_gen",
+          "completed_gen",
+          "content_completed_gen",
+          "acl_read_at",
+          "content_synced_at",
+          "content_read_at",
+          "acl_gap_since",
+          "reconciled_at",
+          "managed",
+          "last_full_refresh",
           "fresh",
           "acl_sets",
           "bindings"
@@ -461,6 +589,387 @@
           "id"
         ],
         "title": "AccessNotWalkedScope",
+        "type": "object"
+      },
+      "AccessOverviewAudience": {
+        "properties": {
+          "grant_count": {
+            "title": "Grant Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "member_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Count"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin"
+          },
+          "reaches_all": {
+            "title": "Reaches All",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "reaches_all",
+          "grant_count"
+        ],
+        "title": "AccessOverviewAudience",
+        "type": "object"
+      },
+      "AccessOverviewFamily": {
+        "properties": {
+          "blurb": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blurb"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "display_name"
+        ],
+        "title": "AccessOverviewFamily",
+        "type": "object"
+      },
+      "AccessOverviewGrant": {
+        "properties": {
+          "assigned_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned By"
+          },
+          "assigned_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned By Name"
+          },
+          "audience": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience"
+          },
+          "dangling_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dangling Status"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "managed_by": {
+            "title": "Managed By"
+          },
+          "requirement": {
+            "title": "Requirement",
+            "type": "string"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "resource_type": {
+            "title": "Resource Type",
+            "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "section": {
+            "title": "Section"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "required": [
+          "id",
+          "group_id",
+          "resource_type",
+          "resource_id",
+          "requirement"
+        ],
+        "title": "AccessOverviewGrant",
+        "type": "object"
+      },
+      "AccessOverviewGroup": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "grant_count": {
+            "title": "Grant Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "is_everyone": {
+            "title": "Is Everyone",
+            "type": "boolean"
+          },
+          "is_google_managed": {
+            "title": "Is Google Managed",
+            "type": "boolean"
+          },
+          "is_system": {
+            "title": "Is System",
+            "type": "boolean"
+          },
+          "mapped_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mapped Email"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "is_system",
+          "is_google_managed",
+          "member_count",
+          "grant_count",
+          "is_everyone"
+        ],
+        "title": "AccessOverviewGroup",
+        "type": "object"
+      },
+      "AccessOverviewResource": {
+        "properties": {
+          "blocks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "family": {
+            "title": "Family",
+            "type": "string"
+          },
+          "family_display": {
+            "title": "Family Display",
+            "type": "string"
+          },
+          "type_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type Description"
+          },
+          "type_display": {
+            "title": "Type Display",
+            "type": "string"
+          },
+          "type_key": {
+            "title": "Type Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type_key",
+          "type_display",
+          "family",
+          "family_display",
+          "blocks"
+        ],
+        "title": "AccessOverviewResource",
+        "type": "object"
+      },
+      "AccessOverviewResponse": {
+        "properties": {
+          "account_total": {
+            "title": "Account Total",
+            "type": "integer"
+          },
+          "audiences": {
+            "items": {
+              "$ref": "#/components/schemas/AccessOverviewAudience"
+            },
+            "title": "Audiences",
+            "type": "array"
+          },
+          "families": {
+            "items": {
+              "$ref": "#/components/schemas/AccessOverviewFamily"
+            },
+            "title": "Families",
+            "type": "array"
+          },
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/AccessOverviewGrant"
+            },
+            "title": "Grants",
+            "type": "array"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/AccessOverviewGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "mcp_tool_grants": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Mcp Tool Grants",
+            "type": "object"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/AccessOverviewResource"
+            },
+            "title": "Resources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "groups",
+          "audiences",
+          "grants",
+          "resources",
+          "mcp_tool_grants",
+          "families",
+          "account_total"
+        ],
+        "title": "AccessOverviewResponse",
         "type": "object"
       },
       "AccessReadiness": {
@@ -890,6 +1399,36 @@
           "levels_without_open_items"
         ],
         "title": "AccessSitePolicy",
+        "type": "object"
+      },
+      "AccessSubscription": {
+        "properties": {
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "security": {
+            "title": "Security",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "drive_id",
+          "expires_at",
+          "security"
+        ],
+        "title": "AccessSubscription",
         "type": "object"
       },
       "AccessTestCallBody": {
@@ -1591,6 +2130,58 @@
         "title": "ActivityDay",
         "type": "object"
       },
+      "ActivityHealthField": {
+        "properties": {
+          "color": {
+            "title": "Color",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "raw": {
+            "title": "Raw"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "color"
+        ],
+        "title": "ActivityHealthField",
+        "type": "object"
+      },
+      "ActivityHealthResponse": {
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityHealthField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "sentence": {
+            "title": "Sentence",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "fields",
+          "sentence"
+        ],
+        "title": "ActivityHealthResponse",
+        "type": "object"
+      },
       "ActivityLeaderboard": {
         "properties": {
           "rows": {
@@ -1668,6 +2259,29 @@
           "state"
         ],
         "title": "ActivityMilestone",
+        "type": "object"
+      },
+      "ActivityNextCursor": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "since_ts": {
+            "title": "Since Ts",
+            "type": "string"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ts",
+          "id",
+          "since_ts"
+        ],
+        "title": "ActivityNextCursor",
         "type": "object"
       },
       "ActivityPrompts": {
@@ -1843,6 +2457,56 @@
           "strip"
         ],
         "title": "ActivitySummaryResponse",
+        "type": "object"
+      },
+      "ActivitySyncResponse": {
+        "properties": {
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows"
+        ],
+        "title": "ActivitySyncResponse",
+        "type": "object"
+      },
+      "ActivityTimelineResponse": {
+        "properties": {
+          "filter": {
+            "additionalProperties": true,
+            "title": "Filter",
+            "type": "object"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityNextCursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows",
+          "filter"
+        ],
+        "title": "ActivityTimelineResponse",
         "type": "object"
       },
       "AddGrantRequest": {
@@ -13438,6 +14102,46 @@
         "title": "AuthorizeLoopbackResponse",
         "type": "object"
       },
+      "BackfillEstimate": {
+        "properties": {
+          "analyzed_count": {
+            "title": "Analyzed Count",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "estimated_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Usd"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "per_conversation_usd": {
+            "title": "Per Conversation Usd",
+            "type": "number"
+          }
+        },
+        "required": [
+          "enabled",
+          "model",
+          "per_conversation_usd",
+          "analyzed_count",
+          "estimated_usd"
+        ],
+        "title": "BackfillEstimate",
+        "type": "object"
+      },
       "BalanceCheck": {
         "properties": {
           "block": {
@@ -14324,6 +15028,18 @@
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "type": "string"
+          },
+          "memory_manifest": {
+            "anyOf": [
+              {
+                "maxLength": 262144,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Manifest"
           }
         },
         "required": [
@@ -14434,6 +15150,29 @@
           "role"
         ],
         "title": "BuilderMessage",
+        "type": "object"
+      },
+      "BuilderSlotOut": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "known": {
+            "title": "Known",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "known"
+        ],
+        "title": "BuilderSlotOut",
         "type": "object"
       },
       "BuilderTurnRequest": {
@@ -15140,6 +15879,51 @@
           "icon_key"
         ],
         "title": "CategoryEntry",
+        "type": "object"
+      },
+      "CategoryRow": {
+        "properties": {
+          "cost": {
+            "title": "Cost",
+            "type": "number"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "task_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Category"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "tool_errors": {
+            "title": "Tool Errors",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_category",
+          "total",
+          "succeeded",
+          "tokens",
+          "cost",
+          "tool_errors"
+        ],
+        "title": "CategoryRow",
         "type": "object"
       },
       "CertificationRequest": {
@@ -17532,6 +18316,31 @@
         "title": "CloneConnectionBody",
         "type": "object"
       },
+      "ClusteringAvailability": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "title": "ClusteringAvailability",
+        "type": "object"
+      },
       "CodeReviewAuthor": {
         "properties": {
           "approved": {
@@ -18187,6 +18996,13 @@
             "title": "Sites",
             "type": "array"
           },
+          "subscriptions": {
+            "items": {
+              "$ref": "#/components/schemas/AccessSubscription"
+            },
+            "title": "Subscriptions",
+            "type": "array"
+          },
           "unbound_sharepoint_files": {
             "$ref": "#/components/schemas/AccessUnboundFiles"
           }
@@ -18195,6 +19011,7 @@
           "connection_id",
           "max_age_hours",
           "drives",
+          "subscriptions",
           "entries",
           "site_groups",
           "sites",
@@ -19126,6 +19943,72 @@
         "title": "CoverUpdate",
         "type": "object"
       },
+      "CoverageDomainCell": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "raw": {
+            "additionalProperties": true,
+            "title": "Raw",
+            "type": "object"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "detail"
+        ],
+        "title": "CoverageDomainCell",
+        "type": "object"
+      },
+      "CoverageSourceRow": {
+        "properties": {
+          "domains": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CoverageDomainCell"
+            },
+            "title": "Domains",
+            "type": "object"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "source_type": {
+            "title": "Source Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "source_type",
+          "name",
+          "domains"
+        ],
+        "title": "CoverageSourceRow",
+        "type": "object"
+      },
       "CoverageTagCreate": {
         "properties": {
           "resource_id": {
@@ -19218,6 +20101,17 @@
               }
             ],
             "title": "Description"
+          },
+          "graph_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graph Mode"
           },
           "greeting": {
             "anyOf": [
@@ -21005,6 +21899,22 @@
         "title": "CredentialListResponse",
         "type": "object"
       },
+      "CrossDomainCoverageResponse": {
+        "properties": {
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/CoverageSourceRow"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sources"
+        ],
+        "title": "CrossDomainCoverageResponse",
+        "type": "object"
+      },
       "CuratedPlugin": {
         "properties": {
           "description": {
@@ -21209,6 +22119,36 @@
           "signed_count"
         ],
         "title": "CurrentFigures",
+        "type": "object"
+      },
+      "DailyTrendRow": {
+        "properties": {
+          "day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "total",
+          "succeeded"
+        ],
+        "title": "DailyTrendRow",
         "type": "object"
       },
       "DashboardOverviewResponse": {
@@ -26431,6 +27371,610 @@
         "title": "ExposureView",
         "type": "object"
       },
+      "ExtractionBreakdownResponse": {
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "by_extension": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "By Extension",
+            "type": "array"
+          },
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "failures": {
+            "additionalProperties": true,
+            "title": "Failures",
+            "type": "object"
+          },
+          "reconciliation": {
+            "additionalProperties": true,
+            "title": "Reconciliation",
+            "type": "object"
+          },
+          "runs": {
+            "additionalProperties": true,
+            "title": "Runs",
+            "type": "object"
+          },
+          "scalars": {
+            "additionalProperties": true,
+            "title": "Scalars",
+            "type": "object"
+          },
+          "skips": {
+            "additionalProperties": true,
+            "title": "Skips",
+            "type": "object"
+          },
+          "window": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Window",
+            "type": "object"
+          }
+        },
+        "required": [
+          "connection_id",
+          "window",
+          "runs",
+          "scalars",
+          "failures",
+          "skips",
+          "by_extension",
+          "reconciliation",
+          "as_of"
+        ],
+        "title": "ExtractionBreakdownResponse",
+        "type": "object"
+      },
+      "ExtractionRunDetailOut": {
+        "additionalProperties": true,
+        "properties": {
+          "activity": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activity"
+          },
+          "age_unknown": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Unknown"
+          },
+          "bytes_downloaded": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Downloaded"
+          },
+          "bytes_downloaded_human": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Downloaded Human"
+          },
+          "changed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed"
+          },
+          "checkpoint_at": {
+            "title": "Checkpoint At"
+          },
+          "deleted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted"
+          },
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration S"
+          },
+          "elapsed_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elapsed S"
+          },
+          "enumeration_done": {
+            "default": false,
+            "title": "Enumeration Done",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "errors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errors"
+          },
+          "expected_documents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Documents"
+          },
+          "facts_progress": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facts Progress"
+          },
+          "files_done": {
+            "default": 0,
+            "title": "Files Done",
+            "type": "integer"
+          },
+          "files_seen": {
+            "default": 0,
+            "title": "Files Seen",
+            "type": "integer"
+          },
+          "filtered_by_age": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filtered By Age"
+          },
+          "finished_at": {
+            "title": "Finished At"
+          },
+          "http_429": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http 429"
+          },
+          "id": {
+            "title": "Id"
+          },
+          "interrupted_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interrupted Reason"
+          },
+          "job_id": {
+            "title": "Job Id"
+          },
+          "liveness_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Liveness Note"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "new": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "oversize_files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oversize Files"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "planning_progress": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planning Progress"
+          },
+          "progress": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Progress",
+            "type": "object"
+          },
+          "renamed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renamed"
+          },
+          "report": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Report",
+            "type": "object"
+          },
+          "resumable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resumable"
+          },
+          "scan_ocr": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Ocr"
+          },
+          "seen_documents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen Documents"
+          },
+          "shards": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shards"
+          },
+          "shards_done": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shards Done"
+          },
+          "shards_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shards Total"
+          },
+          "skipped_doomed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Doomed"
+          },
+          "skipped_unsupported": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Unsupported"
+          },
+          "skips": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Skips",
+            "type": "object"
+          },
+          "skips_listed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skips Listed"
+          },
+          "skips_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skips Total"
+          },
+          "stale_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale S"
+          },
+          "started_at": {
+            "title": "Started At"
+          },
+          "stored_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stored Status"
+          },
+          "throttle_wait_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Throttle Wait S"
+          },
+          "unchanged": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unchanged"
+          },
+          "usage": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Usage",
+            "type": "object"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "ExtractionRunDetailOut",
+        "type": "object"
+      },
       "ExtractionRunOptions": {
         "description": "Optional per-run overrides for one manual extraction trigger. Both\nfields default to the CONFIGURED values (`extraction.crawler.concurrency`\n/ `extraction.timeout_s`) when absent \u2014 the body itself is optional, so\nthe pre-options `POST` with no body keeps working unchanged. Bounds\nmirror the crawler's own clamps so a value the run would silently\nre-clamp is refused here instead, where the admin can see why.\n\nOn a site large enough to auto-shard (2026-09-03 auto-parallel-crawl\ndesign \u2014 `extraction.crawler.shard_target_docs`, PG-only), every option\nbelow except `shards` fans out UNCHANGED to every shard child\n(`connectors.sharepoint.crawler.run_shard_crawl`'s own payload\npass-through). The planner PERSISTS its plan and reuses it on the next\ntrigger (2026-09-04 finding #65 item 2 \u2014 a live 388-scope connection's\nplanning window alone took 20+ minutes; a reused plan starts children\nwithin seconds instead) UNLESS the scope set changed since it was\nbuilt, `resync` is set, or `force_replan` is: `resync` drops every\n`crawl:*` state row (the connection-level one AND every shard's own \u2014\nsee `connectors.sharepoint.crawler._apply_resync`) AND the persisted\nplan, forcing the NEXT trigger to re-plan from scratch; `force_replan`\ndoes the SAME to the plan alone, without touching any cursor \u2014 the\ntargeted control for \"re-balance the shards\" with no data re-read.\n`timeout_s` bounds EACH child independently, not the site as a whole,\nso a huge shard getting more time never steals a small one's turn.",
         "properties": {
@@ -26541,6 +28085,1078 @@
         "title": "ExtractionRunOptions",
         "type": "object"
       },
+      "ExtractionRunOut": {
+        "additionalProperties": true,
+        "properties": {
+          "activity": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activity"
+          },
+          "age_unknown": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Unknown"
+          },
+          "bytes_downloaded": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Downloaded"
+          },
+          "bytes_downloaded_human": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Downloaded Human"
+          },
+          "changed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed"
+          },
+          "checkpoint_at": {
+            "title": "Checkpoint At"
+          },
+          "deleted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted"
+          },
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration S"
+          },
+          "elapsed_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Elapsed S"
+          },
+          "enumeration_done": {
+            "default": false,
+            "title": "Enumeration Done",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "errors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errors"
+          },
+          "expected_documents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Documents"
+          },
+          "facts_progress": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Facts Progress"
+          },
+          "files_done": {
+            "default": 0,
+            "title": "Files Done",
+            "type": "integer"
+          },
+          "files_seen": {
+            "default": 0,
+            "title": "Files Seen",
+            "type": "integer"
+          },
+          "filtered_by_age": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filtered By Age"
+          },
+          "finished_at": {
+            "title": "Finished At"
+          },
+          "http_429": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http 429"
+          },
+          "id": {
+            "title": "Id"
+          },
+          "interrupted_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interrupted Reason"
+          },
+          "job_id": {
+            "title": "Job Id"
+          },
+          "liveness_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Liveness Note"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "new": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "oversize_files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oversize Files"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "planning_progress": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planning Progress"
+          },
+          "renamed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renamed"
+          },
+          "resumable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resumable"
+          },
+          "scan_ocr": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Ocr"
+          },
+          "seen_documents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen Documents"
+          },
+          "shards": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shards"
+          },
+          "shards_done": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shards Done"
+          },
+          "shards_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shards Total"
+          },
+          "skipped_doomed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Doomed"
+          },
+          "skipped_unsupported": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Unsupported"
+          },
+          "skips_listed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skips Listed"
+          },
+          "skips_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skips Total"
+          },
+          "stale_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale S"
+          },
+          "started_at": {
+            "title": "Started At"
+          },
+          "stored_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stored Status"
+          },
+          "throttle_wait_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Throttle Wait S"
+          },
+          "unchanged": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unchanged"
+          },
+          "usage": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Usage",
+            "type": "object"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "ExtractionRunOut",
+        "type": "object"
+      },
+      "ExtractionRunsResponse": {
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "connection_id": {
+            "title": "Connection Id",
+            "type": "string"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/ExtractionRunOut"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "connection_id",
+          "runs",
+          "total",
+          "as_of"
+        ],
+        "title": "ExtractionRunsResponse",
+        "type": "object"
+      },
+      "FacetPage": {
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/FacetRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "FacetPage",
+        "type": "object"
+      },
+      "FacetRow": {
+        "properties": {
+          "abandonment_risk_score": {
+            "default": 0.0,
+            "title": "Abandonment Risk Score",
+            "type": "number"
+          },
+          "assistant_responded_after_last_tool": {
+            "default": true,
+            "title": "Assistant Responded After Last Tool",
+            "type": "boolean"
+          },
+          "contains_code": {
+            "default": false,
+            "title": "Contains Code",
+            "type": "boolean"
+          },
+          "conversation_completed": {
+            "default": false,
+            "title": "Conversation Completed",
+            "type": "boolean"
+          },
+          "conversation_end": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation End"
+          },
+          "conversation_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Language"
+          },
+          "conversation_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Start"
+          },
+          "estimated_satisfaction": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Satisfaction"
+          },
+          "explicit_feedback": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explicit Feedback"
+          },
+          "extracted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extracted At"
+          },
+          "failure_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Category"
+          },
+          "failure_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Detail"
+          },
+          "failure_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Type"
+          },
+          "feedback_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedback Seen At"
+          },
+          "final_assistant_message_complete": {
+            "default": true,
+            "title": "Final Assistant Message Complete",
+            "type": "boolean"
+          },
+          "flags": {
+            "default": [],
+            "items": {
+              "enum": [
+                "low_confidence",
+                "contradiction",
+                "uncategorised",
+                "unlabelled"
+              ],
+              "type": "string"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "follow_up_question": {
+            "default": false,
+            "title": "Follow Up Question",
+            "type": "boolean"
+          },
+          "improvement_suggestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Improvement Suggestion"
+          },
+          "is_technical_failure": {
+            "default": false,
+            "title": "Is Technical Failure",
+            "type": "boolean"
+          },
+          "is_very_long_conversation": {
+            "default": false,
+            "title": "Is Very Long Conversation",
+            "type": "boolean"
+          },
+          "is_very_short_conversation": {
+            "default": false,
+            "title": "Is Very Short Conversation",
+            "type": "boolean"
+          },
+          "knowledge_signals": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Signals"
+          },
+          "last_message_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message Role"
+          },
+          "llm_failure_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Failure Detail"
+          },
+          "llm_failure_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm Failure Type"
+          },
+          "message_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Count"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "outcome_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Type"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "success_signal_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Signal Source"
+          },
+          "task_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Category"
+          },
+          "task_completed": {
+            "default": false,
+            "title": "Task Completed",
+            "type": "boolean"
+          },
+          "task_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Label"
+          },
+          "task_succeeded": {
+            "default": false,
+            "title": "Task Succeeded",
+            "type": "boolean"
+          },
+          "task_success_confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Success Confidence"
+          },
+          "task_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Summary"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "tool_call_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Call Count"
+          },
+          "tool_count_by_name": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Count By Name"
+          },
+          "tool_error_count": {
+            "default": 0,
+            "title": "Tool Error Count",
+            "type": "integer"
+          },
+          "tools_used": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Used"
+          },
+          "total_cost": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Cost"
+          },
+          "total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Tokens"
+          },
+          "turn_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Count"
+          },
+          "user_acknowledgment": {
+            "default": false,
+            "title": "User Acknowledgment",
+            "type": "boolean"
+          },
+          "user_sentiment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Sentiment"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id"
+        ],
+        "title": "FacetRow",
+        "type": "object"
+      },
+      "FacetUserCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "count"
+        ],
+        "title": "FacetUserCount",
+        "type": "object"
+      },
+      "FacetValueCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "FacetValueCount",
+        "type": "object"
+      },
       "FactsConfigPatch": {
         "properties": {
           "cache_user_turn": {
@@ -26648,6 +29264,59 @@
           }
         },
         "title": "FactsResetNoClaimsRequest",
+        "type": "object"
+      },
+      "FailureTypeRow": {
+        "properties": {
+          "failure_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Type"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "failure_type",
+          "total"
+        ],
+        "title": "FailureTypeRow",
+        "type": "object"
+      },
+      "FaithfulExtraction": {
+        "properties": {
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "integer"
+          },
+          "row": {
+            "$ref": "#/components/schemas/FacetRow"
+          },
+          "state": {
+            "const": "faithful",
+            "title": "State",
+            "type": "string"
+          },
+          "transcript": {
+            "title": "Transcript",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "row",
+          "transcript",
+          "prompt_version"
+        ],
+        "title": "FaithfulExtraction",
         "type": "object"
       },
       "FeedbackBody": {
@@ -27920,6 +30589,43 @@
         "title": "FinanceSharingBody",
         "type": "object"
       },
+      "FleetExtractionRunsResponse": {
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "conditions": {
+            "title": "Conditions"
+          },
+          "connections": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Connections",
+            "type": "array"
+          },
+          "jobs": {
+            "title": "Jobs"
+          },
+          "llm_usage_totals": {
+            "title": "Llm Usage Totals"
+          },
+          "totals": {
+            "additionalProperties": true,
+            "title": "Totals",
+            "type": "object"
+          }
+        },
+        "required": [
+          "connections",
+          "totals",
+          "as_of"
+        ],
+        "title": "FleetExtractionRunsResponse",
+        "type": "object"
+      },
       "FolderReindexCounts": {
         "properties": {
           "files_failed": {
@@ -28230,6 +30936,40 @@
         "title": "FreezeStatus",
         "type": "object"
       },
+      "FullPermissionRefresh": {
+        "properties": {
+          "ancestor_folders": {
+            "title": "Ancestor Folders",
+            "type": "integer"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "title": "Finished At",
+            "type": "string"
+          },
+          "path_seconds": {
+            "title": "Path Seconds",
+            "type": "number"
+          },
+          "path_sets": {
+            "title": "Path Sets",
+            "type": "integer"
+          },
+          "permission_reads": {
+            "title": "Permission Reads",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "finished_at",
+          "path_sets",
+          "path_seconds",
+          "permission_reads",
+          "ancestor_folders"
+        ],
+        "title": "FullPermissionRefresh",
+        "type": "object"
+      },
       "FundingSwitched": {
         "properties": {
           "mandate_id": {
@@ -28304,6 +31044,24 @@
           "source"
         ],
         "title": "FundingView",
+        "type": "object"
+      },
+      "GoneExtraction": {
+        "properties": {
+          "row": {
+            "$ref": "#/components/schemas/FacetRow"
+          },
+          "state": {
+            "const": "gone",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "row"
+        ],
+        "title": "GoneExtraction",
         "type": "object"
       },
       "GrantResponse": {
@@ -28683,6 +31441,29 @@
           }
         },
         "title": "GraphIngestRequest",
+        "type": "object"
+      },
+      "GraphIngestRunsResponse": {
+        "properties": {
+          "llm_usage_totals": {
+            "additionalProperties": true,
+            "title": "Llm Usage Totals",
+            "type": "object"
+          },
+          "runs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs",
+          "llm_usage_totals"
+        ],
+        "title": "GraphIngestRunsResponse",
         "type": "object"
       },
       "GraphNeighborsRequest": {
@@ -30509,9 +33290,27 @@
         "title": "InvokeResponse",
         "type": "object"
       },
+      "IssueAttachmentRef": {
+        "properties": {
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "filename"
+        ],
+        "title": "IssueAttachmentRef",
+        "type": "object"
+      },
       "IssueComment": {
         "additionalProperties": true,
-        "description": "One comment in a report's thread, with the files uploaded onto it.",
+        "description": "One comment in a report's thread, with the files uploaded onto it.\n\nThe three attachment lists name files support attached that the thread\ncannot show, by the tracker id in their URL. ``removed_attachments``:\nsupport removed the file. ``unavailable_attachments``: the instance\nstopped trying to fetch it. ``pending_attachments``: it has not been\nfetched yet. A file is in at most one list, removed first.",
         "properties": {
           "author_display_name": {
             "anyOf": [
@@ -30567,13 +33366,28 @@
             "title": "Issue Id",
             "type": "string"
           },
+          "pending_attachments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/IssueAttachmentRef"
+            },
+            "title": "Pending Attachments",
+            "type": "array"
+          },
           "removed_attachments": {
             "default": [],
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/IssueAttachmentRef"
             },
             "title": "Removed Attachments",
+            "type": "array"
+          },
+          "unavailable_attachments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/IssueAttachmentRef"
+            },
+            "title": "Unavailable Attachments",
             "type": "array"
           },
           "uploads": {
@@ -33027,6 +35841,47 @@
           "since"
         ],
         "title": "LiveConditionView",
+        "type": "object"
+      },
+      "LlmCostResponse": {
+        "properties": {
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "totals": {
+            "additionalProperties": true,
+            "title": "Totals",
+            "type": "object"
+          },
+          "window": {
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "by",
+          "groups",
+          "totals",
+          "notes"
+        ],
+        "title": "LlmCostResponse",
         "type": "object"
       },
       "LocalMdRequest": {
@@ -37759,6 +40614,11 @@
             ],
             "title": "Policy Decision"
           },
+          "promoted_from_source_gap": {
+            "default": false,
+            "title": "Promoted From Source Gap",
+            "type": "boolean"
+          },
           "retargeted_from": {
             "anyOf": [
               {
@@ -37977,6 +40837,11 @@
               }
             ],
             "title": "Policy Decision"
+          },
+          "promoted_from_source_gap": {
+            "default": false,
+            "title": "Promoted From Source Gap",
+            "type": "boolean"
           },
           "retargeted_from": {
             "anyOf": [
@@ -38596,6 +41461,90 @@
           "counts"
         ],
         "title": "MemorySignalsResponse",
+        "type": "object"
+      },
+      "MemorySourceGapPromotionIn": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "domain_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain Ids"
+          },
+          "new_text": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Text"
+          },
+          "op": {
+            "anyOf": [
+              {
+                "enum": [
+                  "append_caveat",
+                  "replace_text"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Op"
+          },
+          "statement": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement"
+          },
+          "to": {
+            "default": "memory",
+            "enum": [
+              "memory",
+              "semantic_model"
+            ],
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "title": "MemorySourceGapPromotionIn",
         "type": "object"
       },
       "MemoryVerificationOut": {
@@ -41177,6 +44126,141 @@
         "title": "OAuthRegisterRequest",
         "type": "object"
       },
+      "ObservabilityFacetsResponse": {
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/FacetValueCount"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "resource_prefixes": {
+            "items": {
+              "$ref": "#/components/schemas/FacetValueCount"
+            },
+            "title": "Resource Prefixes",
+            "type": "array"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/FacetValueCount"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "result_classes": {
+            "items": {
+              "$ref": "#/components/schemas/FacetValueCount"
+            },
+            "title": "Result Classes",
+            "type": "array"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/FacetValueCount"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/FacetValueCount"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/FacetUserCount"
+            },
+            "title": "Users",
+            "type": "array"
+          },
+          "window_minutes": {
+            "title": "Window Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_minutes",
+          "users",
+          "actions",
+          "results",
+          "result_classes",
+          "resources",
+          "resource_prefixes",
+          "sources"
+        ],
+        "title": "ObservabilityFacetsResponse",
+        "type": "object"
+      },
+      "ObservabilityKpisResponse": {
+        "properties": {
+          "active_users": {
+            "title": "Active Users",
+            "type": "integer"
+          },
+          "duration_coverage": {
+            "title": "Duration Coverage",
+            "type": "number"
+          },
+          "error_rate": {
+            "title": "Error Rate",
+            "type": "number"
+          },
+          "errors": {
+            "title": "Errors",
+            "type": "integer"
+          },
+          "events_total": {
+            "title": "Events Total",
+            "type": "integer"
+          },
+          "p95_duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Duration Ms"
+          },
+          "window_minutes": {
+            "title": "Window Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_minutes",
+          "events_total",
+          "active_users",
+          "errors",
+          "error_rate",
+          "duration_coverage"
+        ],
+        "title": "ObservabilityKpisResponse",
+        "type": "object"
+      },
+      "ObservabilityViewsResponse": {
+        "properties": {
+          "views": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Views",
+            "type": "array"
+          }
+        },
+        "required": [
+          "views"
+        ],
+        "title": "ObservabilityViewsResponse",
+        "type": "object"
+      },
       "OccurrenceBody": {
         "properties": {
           "artifact_id": {
@@ -43168,6 +46252,52 @@
         "title": "PerUserSecretCoverage",
         "type": "object"
       },
+      "PermissionRefreshJob": {
+        "properties": {
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          }
+        },
+        "required": [
+          "drive_id",
+          "job_id",
+          "deduped"
+        ],
+        "title": "PermissionRefreshJob",
+        "type": "object"
+      },
+      "PermissionRefreshStarted": {
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/PermissionRefreshJob"
+            },
+            "title": "Jobs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs"
+        ],
+        "title": "PermissionRefreshStarted",
+        "type": "object"
+      },
       "PermissionWalkJob": {
         "properties": {
           "deduped": {
@@ -45146,6 +48276,56 @@
         "title": "ProjectionMapRequest",
         "type": "object"
       },
+      "PromptDisclosure": {
+        "properties": {
+          "failure_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failure Types",
+            "type": "array"
+          },
+          "outcome_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Outcome Types",
+            "type": "array"
+          },
+          "prompt_version": {
+            "title": "Prompt Version",
+            "type": "integer"
+          },
+          "sentiments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sentiments",
+            "type": "array"
+          },
+          "system_prompt": {
+            "title": "System Prompt",
+            "type": "string"
+          },
+          "task_categories": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Task Categories",
+            "type": "array"
+          }
+        },
+        "required": [
+          "prompt_version",
+          "system_prompt",
+          "task_categories",
+          "outcome_types",
+          "failure_types",
+          "sentiments"
+        ],
+        "title": "PromptDisclosure",
+        "type": "object"
+      },
       "PromptGetResponse": {
         "properties": {
           "base_sha": {
@@ -46361,6 +49541,119 @@
         "title": "RecipeDetail",
         "type": "object"
       },
+      "RecipeOut": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "related_table_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Related Table Ids",
+            "type": "array"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "sql_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sql Template"
+          },
+          "status": {
+            "default": "prod",
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title"
+        ],
+        "title": "RecipeOut",
+        "type": "object"
+      },
       "RecipeRelatedTable": {
         "properties": {
           "id": {
@@ -46917,6 +50210,25 @@
         "title": "ReconciliationState",
         "type": "object"
       },
+      "ReextractResult": {
+        "properties": {
+          "row": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FacetRow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "row"
+        ],
+        "title": "ReextractResult",
+        "type": "object"
+      },
       "ReferenceBody": {
         "properties": {
           "certified_query_id": {
@@ -46936,6 +50248,35 @@
           "reference_request"
         ],
         "title": "ReferenceBody",
+        "type": "object"
+      },
+      "RefitResult": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "enqueued",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reason"
+        ],
+        "title": "RefitResult",
         "type": "object"
       },
       "RefreshGroupsResponse": {
@@ -48008,6 +51349,42 @@
         "title": "RotateSecretRequest",
         "type": "object"
       },
+      "RunCorpusDetail": {
+        "properties": {
+          "corpus": {
+            "title": "Corpus",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "stats": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stats"
+          }
+        },
+        "required": [
+          "corpus"
+        ],
+        "title": "RunCorpusDetail",
+        "type": "object"
+      },
       "RunFixOut": {
         "description": "The next step for a failed or waiting run \u2014 see `src.agent_runs.fix_for`.",
         "properties": {
@@ -48439,6 +51816,30 @@
           "turn_id"
         ],
         "title": "RunOutcomeResponse",
+        "type": "object"
+      },
+      "RunResult": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/RunCorpusDetail"
+            },
+            "title": "Detail",
+            "type": "array"
+          },
+          "started": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Started",
+            "type": "array"
+          }
+        },
+        "required": [
+          "started",
+          "detail"
+        ],
+        "title": "RunResult",
         "type": "object"
       },
       "RunScriptRequest": {
@@ -49358,17 +52759,6 @@
             ],
             "title": "Input Tokens"
           },
-          "items_extracted": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Items Extracted"
-          },
           "mcp_calls": {
             "anyOf": [
               {
@@ -49390,15 +52780,6 @@
               }
             ],
             "title": "Output Tokens"
-          },
-          "pipeline_status": {
-            "enum": [
-              "pending",
-              "processed",
-              "extracted"
-            ],
-            "title": "Pipeline Status",
-            "type": "string"
           },
           "primary_model": {
             "anyOf": [
@@ -49504,8 +52885,7 @@
         "required": [
           "session_file",
           "tokens_total",
-          "processed",
-          "pipeline_status"
+          "processed"
         ],
         "title": "SelfSessionRow",
         "type": "object"
@@ -49986,6 +53366,28 @@
         "title": "SemanticEditOut",
         "type": "object"
       },
+      "SemanticFeedbackListResponse": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "count"
+        ],
+        "title": "SemanticFeedbackListResponse",
+        "type": "object"
+      },
       "SemanticFieldRow": {
         "properties": {
           "datatype": {
@@ -50151,6 +53553,157 @@
           "see_also"
         ],
         "title": "SemanticGlossaryDetail",
+        "type": "object"
+      },
+      "SemanticHealthResponse": {
+        "properties": {
+          "coverage_summary": {
+            "additionalProperties": true,
+            "title": "Coverage Summary",
+            "type": "object"
+          },
+          "duplicate_metric_names": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Duplicate Metric Names",
+            "type": "array"
+          },
+          "invalid_models": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Invalid Models",
+            "type": "array"
+          },
+          "metrics_fail_to_execute": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Metrics Fail To Execute",
+            "type": "array"
+          },
+          "metrics_missing_description": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Metrics Missing Description",
+            "type": "array"
+          },
+          "metrics_missing_relationships": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Metrics Missing Relationships",
+            "type": "array"
+          },
+          "mutes": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Mutes",
+            "type": "array"
+          },
+          "orphaned_models": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Orphaned Models",
+            "type": "array"
+          },
+          "orphaned_table_bindings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Orphaned Table Bindings",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticHealthSyncRow"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sources",
+          "orphaned_models",
+          "orphaned_table_bindings",
+          "invalid_models",
+          "metrics_missing_description",
+          "duplicate_metric_names",
+          "metrics_fail_to_execute",
+          "metrics_missing_relationships",
+          "coverage_summary",
+          "mutes"
+        ],
+        "title": "SemanticHealthResponse",
+        "type": "object"
+      },
+      "SemanticHealthSyncRow": {
+        "properties": {
+          "last_sync_at": {
+            "title": "Last Sync At"
+          },
+          "last_sync_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync Error"
+          },
+          "last_sync_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync Status"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owned_model_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owned Model Count"
+          },
+          "scan_scope": {
+            "title": "Scan Scope"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "name"
+        ],
+        "title": "SemanticHealthSyncRow",
         "type": "object"
       },
       "SemanticLayerFacet": {
@@ -50826,6 +54379,57 @@
         "title": "SemanticModelApply",
         "type": "object"
       },
+      "SemanticModelApplyResult": {
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "outcome": {
+            "enum": [
+              "applied",
+              "submitted_for_review"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "suggestion_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion Id"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "SemanticModelApplyResult",
+        "type": "object"
+      },
       "SemanticModelCreate": {
         "properties": {
           "description": {
@@ -51093,6 +54697,62 @@
         "title": "SemanticModelPackageLink",
         "type": "object"
       },
+      "SemanticModelPatch": {
+        "properties": {
+          "datasets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DatasetDraft"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasets"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MetricDraft"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metrics"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "SemanticModelPatch",
+        "type": "object"
+      },
       "SemanticModelTurnRequest": {
         "properties": {
           "draft": {
@@ -51124,6 +54784,44 @@
         "title": "SemanticModelTurnRequest",
         "type": "object"
       },
+      "SemanticModelTurnResponse": {
+        "properties": {
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "patch": {
+            "$ref": "#/components/schemas/SemanticModelPatch"
+          },
+          "reply": {
+            "title": "Reply",
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/BuilderSlotOut"
+            },
+            "title": "Slots",
+            "type": "array"
+          },
+          "suggestions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reply",
+          "patch",
+          "suggestions",
+          "engine",
+          "slots"
+        ],
+        "title": "SemanticModelTurnResponse",
+        "type": "object"
+      },
       "SemanticModelUpdate": {
         "properties": {
           "description": {
@@ -51150,6 +54848,28 @@
           }
         },
         "title": "SemanticModelUpdate",
+        "type": "object"
+      },
+      "SemanticMutesResponse": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "count"
+        ],
+        "title": "SemanticMutesResponse",
         "type": "object"
       },
       "SemanticObjectDetail": {
@@ -51981,6 +55701,31 @@
         "title": "SendSessionMessageBody",
         "type": "object"
       },
+      "SentimentRow": {
+        "properties": {
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "user_sentiment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Sentiment"
+          }
+        },
+        "required": [
+          "user_sentiment",
+          "total"
+        ],
+        "title": "SentimentRow",
+        "type": "object"
+      },
       "ServerConfigHistoryResponse": {
         "properties": {
           "entries": {
@@ -52292,6 +56037,237 @@
           "supervised"
         ],
         "title": "ServingProcess",
+        "type": "object"
+      },
+      "SessionAnalysisAudit": {
+        "properties": {
+          "contradictions": {
+            "title": "Contradictions",
+            "type": "integer"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "flagged": {
+            "title": "Flagged",
+            "type": "integer"
+          },
+          "low_confidence": {
+            "title": "Low Confidence",
+            "type": "integer"
+          },
+          "low_confidence_below": {
+            "title": "Low Confidence Below",
+            "type": "number"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "uncategorised": {
+            "title": "Uncategorised",
+            "type": "integer"
+          },
+          "unlabelled": {
+            "title": "Unlabelled",
+            "type": "integer"
+          },
+          "verdict_only": {
+            "title": "Verdict Only",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "days",
+          "total",
+          "low_confidence",
+          "contradictions",
+          "uncategorised",
+          "unlabelled",
+          "verdict_only",
+          "flagged",
+          "low_confidence_below"
+        ],
+        "title": "SessionAnalysisAudit",
+        "type": "object"
+      },
+      "SessionAnalysisStatus": {
+        "properties": {
+          "analyzed_count": {
+            "title": "Analyzed Count",
+            "type": "integer"
+          },
+          "clustering": {
+            "$ref": "#/components/schemas/ClusteringAvailability"
+          },
+          "corpora": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Corpora",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Label"
+          },
+          "interval_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Minutes"
+          },
+          "last_analyst_run": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Analyst Run"
+          },
+          "max_concurrent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent"
+          },
+          "max_conversations_per_run": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Conversations Per Run"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "clustering",
+          "corpora",
+          "interval_minutes",
+          "interval_label",
+          "max_conversations_per_run",
+          "max_concurrent",
+          "model",
+          "analyzed_count",
+          "last_analyst_run"
+        ],
+        "title": "SessionAnalysisStatus",
+        "type": "object"
+      },
+      "SessionAnalysisSummary": {
+        "properties": {
+          "behavioral_failures": {
+            "title": "Behavioral Failures",
+            "type": "integer"
+          },
+          "by_category": {
+            "items": {
+              "$ref": "#/components/schemas/CategoryRow"
+            },
+            "title": "By Category",
+            "type": "array"
+          },
+          "by_day": {
+            "items": {
+              "$ref": "#/components/schemas/DailyTrendRow"
+            },
+            "title": "By Day",
+            "type": "array"
+          },
+          "by_failure_type": {
+            "items": {
+              "$ref": "#/components/schemas/FailureTypeRow"
+            },
+            "title": "By Failure Type",
+            "type": "array"
+          },
+          "by_sentiment": {
+            "items": {
+              "$ref": "#/components/schemas/SentimentRow"
+            },
+            "title": "By Sentiment",
+            "type": "array"
+          },
+          "by_source": {
+            "items": {
+              "$ref": "#/components/schemas/SourceRow"
+            },
+            "title": "By Source",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "technical_failures": {
+            "title": "Technical Failures",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "days",
+          "by_day",
+          "total",
+          "succeeded",
+          "technical_failures",
+          "behavioral_failures",
+          "by_category",
+          "by_failure_type",
+          "by_sentiment",
+          "by_source"
+        ],
+        "title": "SessionAnalysisSummary",
         "type": "object"
       },
       "SessionArchivedResponse": {
@@ -52632,6 +56608,417 @@
           "failed"
         ],
         "title": "SessionRetractResponse",
+        "type": "object"
+      },
+      "SessionsAnnotationsAvailability": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "SessionsAnnotationsAvailability",
+        "type": "object"
+      },
+      "SessionsFacetCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "SessionsFacetCount",
+        "type": "object"
+      },
+      "SessionsFacetsResponse": {
+        "properties": {
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/SessionsFacetCount"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SessionsFacetCount"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "tags_read_failed": {
+            "title": "Tags Read Failed",
+            "type": "boolean"
+          },
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/SessionsFacetCount"
+            },
+            "title": "Users",
+            "type": "array"
+          }
+        },
+        "required": [
+          "users",
+          "models",
+          "sources",
+          "tags",
+          "tags_read_failed"
+        ],
+        "title": "SessionsFacetsResponse",
+        "type": "object"
+      },
+      "SessionsKpisResponse": {
+        "properties": {
+          "cache_accounting": {
+            "title": "Cache Accounting",
+            "type": "string"
+          },
+          "cost_basis": {
+            "title": "Cost Basis"
+          },
+          "cost_usd_total": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd Total"
+          },
+          "default_priced_sessions": {
+            "title": "Default Priced Sessions",
+            "type": "integer"
+          },
+          "distinct_users": {
+            "title": "Distinct Users",
+            "type": "integer"
+          },
+          "duration_seconds": {
+            "title": "Duration Seconds"
+          },
+          "error_sessions": {
+            "title": "Error Sessions",
+            "type": "integer"
+          },
+          "failing_tools": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Failing Tools",
+            "type": "array"
+          },
+          "measured_sessions": {
+            "title": "Measured Sessions",
+            "type": "integer"
+          },
+          "per_model_sessions": {
+            "title": "Per Model Sessions",
+            "type": "integer"
+          },
+          "session_coverage": {
+            "title": "Session Coverage",
+            "type": "string"
+          },
+          "sessions_total": {
+            "title": "Sessions Total",
+            "type": "integer"
+          },
+          "tokens_total": {
+            "title": "Tokens Total",
+            "type": "integer"
+          },
+          "tool_calls_total": {
+            "title": "Tool Calls Total",
+            "type": "integer"
+          },
+          "tool_error_rate": {
+            "title": "Tool Error Rate",
+            "type": "number"
+          },
+          "tool_errors_total": {
+            "title": "Tool Errors Total",
+            "type": "integer"
+          },
+          "trend": {
+            "$ref": "#/components/schemas/SessionsKpisTrend"
+          },
+          "unmeasured_sessions": {
+            "title": "Unmeasured Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sessions_total",
+          "distinct_users",
+          "error_sessions",
+          "tool_calls_total",
+          "tool_errors_total",
+          "tool_error_rate",
+          "tokens_total",
+          "session_coverage",
+          "measured_sessions",
+          "unmeasured_sessions",
+          "default_priced_sessions",
+          "per_model_sessions",
+          "cache_accounting",
+          "trend",
+          "failing_tools"
+        ],
+        "title": "SessionsKpisResponse",
+        "type": "object"
+      },
+      "SessionsKpisTrend": {
+        "properties": {
+          "bucket": {
+            "title": "Bucket",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Points",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bucket",
+          "points"
+        ],
+        "title": "SessionsKpisTrend",
+        "type": "object"
+      },
+      "SessionsListResponse": {
+        "properties": {
+          "annotations": {
+            "$ref": "#/components/schemas/SessionsAnnotationsAvailability"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "outcomes": {
+            "$ref": "#/components/schemas/SessionsOutcomesAvailability"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "outcomes",
+          "annotations",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "SessionsListResponse",
+        "type": "object"
+      },
+      "SessionsOutcomesAvailability": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "extraction_enabled": {
+            "title": "Extraction Enabled",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "extraction_enabled"
+        ],
+        "title": "SessionsOutcomesAvailability",
+        "type": "object"
+      },
+      "SessionsSearchReport": {
+        "properties": {
+          "candidates": {
+            "title": "Candidates",
+            "type": "integer"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "considered": {
+            "title": "Considered",
+            "type": "integer"
+          },
+          "matched": {
+            "title": "Matched",
+            "type": "integer"
+          },
+          "q": {
+            "title": "Q",
+            "type": "string"
+          },
+          "scanned": {
+            "title": "Scanned",
+            "type": "integer"
+          },
+          "scanned_bytes": {
+            "title": "Scanned Bytes",
+            "type": "integer"
+          },
+          "stopped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Stopped",
+            "type": "array"
+          },
+          "unreadable": {
+            "title": "Unreadable",
+            "type": "integer"
+          },
+          "unsearched": {
+            "title": "Unsearched",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "q",
+          "candidates",
+          "considered",
+          "scanned",
+          "scanned_bytes",
+          "unreadable",
+          "unsearched",
+          "matched",
+          "complete",
+          "stopped"
+        ],
+        "title": "SessionsSearchReport",
+        "type": "object"
+      },
+      "SessionsSearchResponse": {
+        "properties": {
+          "annotations": {
+            "$ref": "#/components/schemas/SessionsAnnotationsAvailability"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "outcomes": {
+            "$ref": "#/components/schemas/SessionsOutcomesAvailability"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "search": {
+            "$ref": "#/components/schemas/SessionsSearchReport"
+          }
+        },
+        "required": [
+          "rows",
+          "outcomes",
+          "annotations",
+          "search",
+          "limit"
+        ],
+        "title": "SessionsSearchResponse",
+        "type": "object"
+      },
+      "SessionsViewsResponse": {
+        "properties": {
+          "views": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Views",
+            "type": "array"
+          }
+        },
+        "required": [
+          "views"
+        ],
+        "title": "SessionsViewsResponse",
         "type": "object"
       },
       "SetCredentialBody": {
@@ -54531,6 +58918,36 @@
         "title": "SourceResponse",
         "type": "object"
       },
+      "SourceRow": {
+        "properties": {
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "total",
+          "succeeded"
+        ],
+        "title": "SourceRow",
+        "type": "object"
+      },
       "SourceRowOut": {
         "properties": {
           "code": {
@@ -55545,6 +59962,29 @@
           "summary"
         ],
         "title": "StageRunOut",
+        "type": "object"
+      },
+      "StaleExtraction": {
+        "properties": {
+          "current_prompt_version": {
+            "title": "Current Prompt Version",
+            "type": "integer"
+          },
+          "row": {
+            "$ref": "#/components/schemas/FacetRow"
+          },
+          "state": {
+            "const": "stale",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "row",
+          "current_prompt_version"
+        ],
+        "title": "StaleExtraction",
         "type": "object"
       },
       "StatsRebuildRequest": {
@@ -59142,6 +63582,47 @@
         "title": "ToolRowOut",
         "type": "object"
       },
+      "ToolUsage": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ToolUsageRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows"
+        ],
+        "title": "ToolUsage",
+        "type": "object"
+      },
+      "ToolUsageRow": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          }
+        },
+        "required": [
+          "tool",
+          "calls"
+        ],
+        "title": "ToolUsageRow",
+        "type": "object"
+      },
       "ToolsetOut": {
         "properties": {
           "check": {
@@ -59384,6 +63865,233 @@
         "title": "TopSpendRow",
         "type": "object"
       },
+      "Topic": {
+        "properties": {
+          "by_source": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "default": {},
+            "title": "By Source",
+            "type": "object"
+          },
+          "is_misc": {
+            "default": false,
+            "title": "Is Misc",
+            "type": "boolean"
+          },
+          "mean_distance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Distance"
+          },
+          "medoid_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Medoid Source"
+          },
+          "medoid_thread_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Medoid Thread Id"
+          },
+          "provisional_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provisional Name"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "topic_id",
+          "size"
+        ],
+        "title": "Topic",
+        "type": "object"
+      },
+      "TopicConversation": {
+        "properties": {
+          "assigned_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned By"
+          },
+          "conversation_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Start"
+          },
+          "distance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "task_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Category"
+          },
+          "task_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Label"
+          },
+          "task_succeeded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Succeeded"
+          },
+          "task_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Summary"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id"
+        ],
+        "title": "TopicConversation",
+        "type": "object"
+      },
+      "TopicConversations": {
+        "properties": {
+          "conversations": {
+            "items": {
+              "$ref": "#/components/schemas/TopicConversation"
+            },
+            "title": "Conversations",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "topic_id",
+          "conversations",
+          "reason"
+        ],
+        "title": "TopicConversations",
+        "type": "object"
+      },
+      "TopicDrift": {
+        "properties": {
+          "incremental": {
+            "title": "Incremental",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "incremental"
+        ],
+        "title": "TopicDrift",
+        "type": "object"
+      },
       "TopicImpactOut": {
         "properties": {
           "attributed": {
@@ -59420,6 +64128,217 @@
           "unattributed_succeeded"
         ],
         "title": "TopicImpactOut",
+        "type": "object"
+      },
+      "TopicRun": {
+        "properties": {
+          "algorithm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Algorithm"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "embedding_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Model"
+          },
+          "embedding_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Version"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "k": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "K"
+          },
+          "mean_distance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Distance"
+          },
+          "n_conversations": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Conversations"
+          },
+          "n_init": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Init"
+          },
+          "random_seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Random Seed"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "TopicRun",
+        "type": "object"
+      },
+      "TopicsOverview": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "drift": {
+            "$ref": "#/components/schemas/TopicDrift"
+          },
+          "pending_embeddings": {
+            "title": "Pending Embeddings",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "refit_available": {
+            "title": "Refit Available",
+            "type": "boolean"
+          },
+          "refit_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refit Reason"
+          },
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TopicRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/Topic"
+            },
+            "title": "Topics",
+            "type": "array"
+          }
+        },
+        "required": [
+          "available",
+          "reason",
+          "refit_available",
+          "refit_reason",
+          "run",
+          "topics",
+          "drift",
+          "pending_embeddings"
+        ],
+        "title": "TopicsOverview",
         "type": "object"
       },
       "TranscriptCounts": {
@@ -61198,6 +66117,17 @@
             ],
             "title": "Description"
           },
+          "graph_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graph Mode"
+          },
           "greeting": {
             "anyOf": [
               {
@@ -62869,6 +67799,250 @@
           "verdict"
         ],
         "title": "UrlPolicyVerdict",
+        "type": "object"
+      },
+      "UsageFacetCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "UsageFacetCount",
+        "type": "object"
+      },
+      "UsageFacetsResponse": {
+        "properties": {
+          "event_types": {
+            "items": {
+              "$ref": "#/components/schemas/UsageFacetCount"
+            },
+            "title": "Event Types",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/UsageFacetCount"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/UsageFacetCount"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/UsageFacetCount"
+            },
+            "title": "Users",
+            "type": "array"
+          },
+          "window_minutes": {
+            "title": "Window Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_minutes",
+          "users",
+          "tools",
+          "sources",
+          "event_types"
+        ],
+        "title": "UsageFacetsResponse",
+        "type": "object"
+      },
+      "UsageKpisResponse": {
+        "properties": {
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "distinct_tools": {
+            "title": "Distinct Tools",
+            "type": "integer"
+          },
+          "distinct_users": {
+            "title": "Distinct Users",
+            "type": "integer"
+          },
+          "error_rate": {
+            "title": "Error Rate",
+            "type": "number"
+          },
+          "errors": {
+            "title": "Errors",
+            "type": "integer"
+          },
+          "events_total": {
+            "title": "Events Total",
+            "type": "integer"
+          },
+          "window_minutes": {
+            "title": "Window Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "window_minutes",
+          "events_total",
+          "distinct_users",
+          "distinct_tools",
+          "errors",
+          "error_rate"
+        ],
+        "title": "UsageKpisResponse",
+        "type": "object"
+      },
+      "UsageQueryResponse": {
+        "properties": {
+          "group_alias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Alias"
+          },
+          "group_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group By"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rows",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "UsageQueryResponse",
+        "type": "object"
+      },
+      "UsageSummaryResponse": {
+        "properties": {
+          "dau_avg": {
+            "title": "Dau Avg",
+            "type": "number"
+          },
+          "dau_series": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Dau Series",
+            "type": "array"
+          },
+          "error_rate": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Error Rate",
+            "type": "array"
+          },
+          "query_telemetry": {
+            "additionalProperties": true,
+            "title": "Query Telemetry",
+            "type": "object"
+          },
+          "slow_actions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Slow Actions",
+            "type": "array"
+          },
+          "top_tools": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Top Tools",
+            "type": "array"
+          },
+          "top_users": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Top Users",
+            "type": "array"
+          },
+          "window": {
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "top_tools",
+          "top_users",
+          "error_rate",
+          "dau_series",
+          "dau_avg",
+          "slow_actions",
+          "query_telemetry"
+        ],
+        "title": "UsageSummaryResponse",
         "type": "object"
       },
       "UsageWindow": {
@@ -66061,6 +71235,24 @@
         "title": "WebhookCreate",
         "type": "object"
       },
+      "WebhookSecretStatus": {
+        "properties": {
+          "has_secret": {
+            "title": "Has Secret",
+            "type": "boolean"
+          },
+          "in_vault": {
+            "title": "In Vault",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_secret",
+          "in_vault"
+        ],
+        "title": "WebhookSecretStatus",
+        "type": "object"
+      },
       "WebhookTestUrl": {
         "properties": {
           "url": {
@@ -67004,7 +72196,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.1"
+    "version": "1.6.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -69827,9 +75019,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Access Overview Api Admin Access Overview Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AccessOverviewResponse"
                 }
               }
             },
@@ -70208,7 +75398,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityTimelineResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -70261,7 +75453,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityHealthResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -70338,7 +75532,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ActivitySyncResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -83430,7 +88626,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityFacetsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -83636,7 +88834,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityKpisResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -83960,7 +89160,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityViewsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -85590,7 +90792,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RecipeOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -85660,7 +90864,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RecipeOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -87793,7 +92999,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticFeedbackListResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -88047,7 +93255,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticHealthResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -88108,7 +93318,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticMutesResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -88289,7 +93501,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CrossDomainCoverageResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -90405,9 +95619,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Audit Api Admin Session Analysis Audit Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SessionAnalysisAudit"
                 }
               }
             },
@@ -90482,9 +95694,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Backfill Estimate Api Admin Session Analysis Backfill Estimate Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/BackfillEstimate"
                 }
               }
             },
@@ -90705,9 +95915,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Facets Api Admin Session Analysis Facets Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/FacetPage"
                 }
               }
             },
@@ -90781,9 +95989,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Extraction Api Admin Session Analysis Facets  Source   Thread Id  Extraction Get",
-                  "type": "object"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/FaithfulExtraction"
+                    },
+                    {
+                      "$ref": "#/components/schemas/StaleExtraction"
+                    },
+                    {
+                      "$ref": "#/components/schemas/GoneExtraction"
+                    }
+                  ],
+                  "title": "Response Extraction Api Admin Session Analysis Facets  Source   Thread Id  Extraction Get"
                 }
               }
             },
@@ -90857,9 +96074,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Reextract Api Admin Session Analysis Facets  Source   Thread Id  Reextract Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ReextractResult"
                 }
               }
             },
@@ -90915,9 +96130,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Prompt Disclosure Api Admin Session Analysis Prompt Disclosure Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PromptDisclosure"
                 }
               }
             },
@@ -90986,9 +96199,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Run Now Api Admin Session Analysis Run Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/RunResult"
                 }
               }
             },
@@ -91044,9 +96255,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Status Api Admin Session Analysis Status Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SessionAnalysisStatus"
                 }
               }
             },
@@ -91130,9 +96339,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Summary Api Admin Session Analysis Summary Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SessionAnalysisSummary"
                 }
               }
             },
@@ -91228,9 +96435,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Tools Api Admin Session Analysis Tools Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ToolUsage"
                 }
               }
             },
@@ -91286,9 +96491,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Topics Api Admin Session Analysis Topics Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/TopicsOverview"
                 }
               }
             },
@@ -91344,9 +96547,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Refit Topics Api Admin Session Analysis Topics Refit Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/RefitResult"
                 }
               }
             },
@@ -91423,9 +96624,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Topic Conversations Api Admin Session Analysis Topics  Topic Id  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/TopicConversations"
                 }
               }
             },
@@ -91503,7 +96702,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SessionsFacetsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -91747,7 +96948,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SessionsKpisResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -92027,7 +97230,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SessionsListResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -92291,7 +97496,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SessionsSearchResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -92345,7 +97552,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SessionsViewsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -93127,6 +98336,71 @@
           }
         },
         "summary": "Connection Access Status",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/access/acl-refresh": {
+      "post": {
+        "description": "Re-read the permissions of every ACL Set of every managed drive of the connection now (one\n`sp-acl-refresh` job per drive, all sets, not only the ones due). A drive already queued is reported\nas deduped.",
+        "operationId": "refresh_permissions_now_api_admin_sharepoint_connections__connection_id__access_acl_refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionRefreshStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Permissions Now",
         "tags": [
           "admin"
         ]
@@ -94029,7 +99303,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractionBreakdownResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -94465,7 +99741,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractionRunsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -94537,7 +99815,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractionRunDetailOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -96245,7 +101525,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/webhook": {
       "post": {
-        "description": "(Re)generate this connection's Graph change-notification receiver\nsecret and return the receiver URL alongside it. The secret becomes the\n``clientState`` of every Graph drive subscription\n``POST .../subscriptions/ensure`` (below) creates for this connection;\nthe URL is what those subscriptions push to.\n\nAlways mints a FRESH random secret \u2014 there is no \"read the current\none\" verb, matching the outbound-webhook pattern\n(``app/api/agent_webhooks.py``): a caller who wants to see it again\ncalls this again, which also rotates it, invalidating whatever Graph\nsubscription was signed with the old value. A rotation does NOT rewrite\na live subscription's ``clientState`` (Graph treats it as immutable), so\nfollow a rotation with ``POST .../subscriptions/ensure`` \u2014 every\nnotification signed with the old secret is dropped silently by the\nreceiver until you do.\n\nUnlike the outbound-webhook secret, this one is NOT hidden after\ncreation: it lives in this connection's own ``config.webhook_secret``\n(see ``SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS``), the same trust\nboundary ``config.tenant_id``/``client_id`` already sit behind, so any\nadmin who can ``GET`` this connection can also read it back later. That\nis an admin-to-admin visibility question, not a public one \u2014 the\nreceiver route (``app/api/sharepoint_webhooks.py``) never returns it and\nverifies every notification's ``clientState`` against it in constant\ntime.",
+        "description": "(Re)generate this connection's Graph change-notification receiver\nsecret and return the receiver URL alongside it. The secret becomes the\n``clientState`` of every Graph drive subscription\n``POST .../subscriptions/ensure`` (below) creates for this connection;\nthe URL is what those subscriptions push to.\n\nAlways mints a FRESH random secret \u2014 there is no \"read the current\none\" verb, matching the outbound-webhook pattern\n(``app/api/agent_webhooks.py``): a caller who wants to see it again\ncalls this again, which also rotates it, invalidating whatever Graph\nsubscription was signed with the old value. A rotation does NOT rewrite\na live subscription's ``clientState`` (Graph treats it as immutable), so\nfollow a rotation with ``POST .../subscriptions/ensure`` \u2014 every\nnotification signed with the old secret is dropped silently by the\nreceiver until you do.\n\nUntil the connection reads walked libraries in the ``document`` read\nmodel the secret lives in this connection's own ``config.webhook_secret``\nand is returned here; from then on (or once a vault row exists) it is\nwritten to the vault and never returned\n(``{\"webhook_url\", \"has_secret\": true}``). The receiver verifies every\nnotification's ``clientState`` against it in constant time.",
         "operationId": "rotate_webhook_secret_api_admin_sharepoint_connections__connection_id__webhook_post",
         "parameters": [
           {
@@ -96301,6 +101581,127 @@
           }
         },
         "summary": "Rotate Webhook Secret",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/webhook/secret": {
+      "delete": {
+        "description": "Delete the connection's Graph change-notification secret (vault row and any legacy config copy).\nNotifications are dropped until a new secret is rotated in and the subscriptions are ensured again.",
+        "operationId": "remove_webhook_secret_api_admin_sharepoint_connections__connection_id__webhook_secret_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Webhook Secret",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "Whether a Graph change-notification secret is set for the connection and whether it lives in the\nvault. The value is never returned.",
+        "operationId": "webhook_secret_status_api_admin_sharepoint_connections__connection_id__webhook_secret_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookSecretStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Webhook Secret Status",
         "tags": [
           "admin"
         ]
@@ -96410,7 +101811,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/FleetExtractionRunsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -99413,7 +104816,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/UsageFacetsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -99930,7 +105335,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/UsageKpisResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -100174,7 +105581,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/LlmCostResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -100500,7 +105909,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/UsageQueryResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -100623,7 +106034,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/UsageSummaryResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -117182,6 +122595,62 @@
         ]
       }
     },
+    "/api/documentation/api-reference": {
+      "get": {
+        "description": "The REST API reference (``docs/api-reference.md``) as Markdown. Unlisted:\nit is not one of the user-guide pages.",
+        "operationId": "get_api_reference_api_documentation_api_reference_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentationPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Api Reference",
+        "tags": [
+          "documentation"
+        ]
+      }
+    },
     "/api/documentation/{slug}": {
       "get": {
         "description": "One page as Markdown.",
@@ -117927,9 +123396,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Ingest Runs Api Graph Ingest Runs Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/GraphIngestRunsResponse"
                 }
               }
             },
@@ -119851,6 +125318,25 @@
               "minimum": 1,
               "title": "K",
               "type": "integer"
+            }
+          },
+          {
+            "description": "The Claude Code session the search runs in, sent by the analyst CLI. Memory items in the results are recorded as retrieved by that session, so they count toward its uploaded conversation's attribution.",
+            "in": "query",
+            "name": "client_session_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_\\-]{1,150}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The Claude Code session the search runs in, sent by the analyst CLI. Memory items in the results are recorded as retrieved by that session, so they count toward its uploaded conversation's attribution.",
+              "title": "Client Session Id"
             }
           },
           {
@@ -125071,7 +130557,7 @@
     },
     "/api/me/stats/sessions": {
       "get": {
-        "description": "Paginated session list for the calling user.\n\nJoins ``usage_session_summary`` (processed=true) with a filesystem\nscan of un-processed JSONL so a session appears immediately even\nbefore the UsageProcessor runs.  Additionally enriches each row\nwith verification-pipeline status (from ``session_processor_state``)\nand a ``download_url`` when the uploaded JSONL exists in\n``${DATA_DIR}/user_sessions/<user_id>/``.",
+        "description": "Paginated session list for the calling user.\n\nJoins ``usage_session_summary`` (processed=true) with a filesystem\nscan of un-processed JSONL so a session appears immediately even\nbefore the UsageProcessor runs; ``processed`` is false until it has.\nEach row carries a ``download_url`` when the uploaded JSONL exists in\n``${DATA_DIR}/user_sessions/<user_id>/``.",
         "operationId": "list_self_sessions_api_me_stats_sessions_get",
         "parameters": [
           {
@@ -126812,7 +132298,7 @@
     },
     "/api/memory/proposals": {
       "get": {
-        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead; those are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.",
+        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.",
         "operationId": "list_memory_proposals_api_memory_proposals_get",
         "parameters": [
           {
@@ -126859,7 +132345,8 @@
               "default": "memory",
               "enum": [
                 "memory",
-                "semantic_model"
+                "semantic_model",
+                "source_gap"
               ],
               "title": "Target Kind",
               "type": "string"
@@ -127136,6 +132623,81 @@
           }
         },
         "summary": "Request Memory Proposal Evaluation",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}/promotion": {
+      "post": {
+        "description": "Promote an open source gap into a proposal reviewers decide. Admins only.\n\n`to: \"memory\"` (the default) turns the gap into a memory proposal in Review, keeping its id, evidence and rule\nstatement, and queues its memory checks; `statement` and `domain_ids` replace the gap's own when given. Like a\nproposal moved over from the semantic layer, it stays admin-only, because its evidence may quote conversations\nabout data a domain's curators cannot read.\n`to: \"semantic_model\"` opens a semantic-layer proposal at `address` with `op` and `new_text`, copies the gap's\nevidence onto it and closes the gap (`policy_decision` `promoted`). Answers with the proposal that now waits\nfor review.",
+        "operationId": "promote_source_gap_api_memory_proposals__proposal_id__promotion_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemorySourceGapPromotionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Promote Source Gap",
         "tags": [
           "memory"
         ]
@@ -129972,7 +135534,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticModelApplyResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -130036,7 +135600,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticModelTurnResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -135642,7 +141208,7 @@
     },
     "/api/upload/sessions": {
       "post": {
-        "description": "Upload a Claude session transcript (JSONL).\n\nThe stored file is handed to the usage processor immediately (background\ntask), so its tokens show up in usage data seconds after the push instead\nof on the next ten-minute sweep. The sweep stays as the catch-up path for\ncollector-ingested files and for one-shots that fail here.",
+        "description": "Upload a Claude session transcript (JSONL).\n\nThe stored file is handed to the usage processor immediately (background\ntask), so its tokens show up in usage data seconds after the push instead\nof on the next ten-minute sweep. The sweep stays as the catch-up path for\ncollector-ingested files and for one-shots that fail here.\n\n``memory_manifest`` is optional: a JSON list of ``{\"id\", \"revision\"}``, the\ncorporate-memory items the workspace's bundle carried when the session\nstarted. Items the caller can still receive are recorded as delivered to\nthe session's conversation, and the response reports how many as\n``memory_delivered``. A malformed manifest records nothing and never fails\nthe upload.",
         "operationId": "upload_session_api_upload_sessions_post",
         "parameters": [
           {

@@ -71,7 +71,10 @@ enabled client, one row per capability.
 
 `agnes telemetry enable [--client <id>]…` sends live sessions to the server and
 is independent of `agnes global enable`. It writes the same kind of grant,
-removed exactly by `agnes telemetry disable`; `agnes update` converges it.
+removed exactly by `agnes telemetry disable`; `agnes update` converges it, and
+turns it on in the first place when the server requires session telemetry for
+one of the person's groups (`session_telemetry.required_for_groups`; `GET
+/api/me` → `telemetry.required`).
 
 | | Claude Code | Codex |
 |---|---|---|

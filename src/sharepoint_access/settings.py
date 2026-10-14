@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 from app.instance_config import get_value
@@ -9,7 +10,12 @@ _SPECS: dict[str, tuple[int, int, int]] = {
     "rate_limit_ru_per_minute": (1000, 60, 100000),
     "refresh_interval_hours": (2, 1, 24),
     "max_age_hours": (24, 1, 72),
+    "reconcile_interval_hours": (3, 1, 24),
 }
+
+REFRESH_JITTER_FRACTION = 0.2
+FAILED_RETRY_BACKOFF = timedelta(minutes=10)
+DISPATCH_INTERVAL = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -17,6 +23,7 @@ class AccessSettings:
     rate_limit_ru_per_minute: int
     refresh_interval_hours: int
     max_age_hours: int
+    reconcile_interval_hours: int
 
 
 def _as_int(value: Any) -> int | None:
@@ -45,7 +52,12 @@ def access_settings() -> AccessSettings:
         rate_limit_ru_per_minute=_clamped("rate_limit_ru_per_minute"),
         refresh_interval_hours=_clamped("refresh_interval_hours"),
         max_age_hours=_clamped("max_age_hours"),
+        reconcile_interval_hours=_clamped("reconcile_interval_hours"),
     )
+
+
+def _worst_refresh_age(refresh_interval_hours: int) -> timedelta:
+    return timedelta(hours=refresh_interval_hours * (1 + REFRESH_JITTER_FRACTION)) + DISPATCH_INTERVAL
 
 
 def validate_access_patch(prospective: dict) -> list[str]:
@@ -69,6 +81,9 @@ def validate_access_patch(prospective: dict) -> list[str]:
         values[key] = value
     refresh = values.get("refresh_interval_hours")
     max_age = values.get("max_age_hours")
-    if refresh is not None and max_age is not None and refresh >= max_age:
-        errors.append("sharepoint.access.refresh_interval_hours must be less than sharepoint.access.max_age_hours")
+    if refresh is not None and max_age is not None and _worst_refresh_age(refresh) >= timedelta(hours=max_age):
+        errors.append(
+            "sharepoint.access.refresh_interval_hours plus its 20% jitter and the 5-minute dispatch must be less "
+            "than sharepoint.access.max_age_hours"
+        )
     return errors

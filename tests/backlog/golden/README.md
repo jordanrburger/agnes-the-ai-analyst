@@ -9,9 +9,11 @@ consumers:
 - the checker's review layer (phase 4), whose `check: review` verdicts are
   compared with the ones here.
 
-Rules version: **v2 (1bc2c6bcf0)**, the rules and labels contract of #4156
+Rules version: **v3**, the rules and labels contract of #4156
 (`.github/backlog/rules.yml` and `labels.yml`), with `features.yml` from
-#4154. Every file records it in `rules_version`.
+#4154. v3 drops the feature owner from `features.yml`: whoever is assigned to
+an initiative owns the feature (`I2-assignee`). Every file records it in
+`rules_version`.
 
 `tests/test_backlog_golden_set.py` checks the shape of every file. It does not
 read `rules.yml` and does not judge the grades.
