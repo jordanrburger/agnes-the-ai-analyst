@@ -1026,8 +1026,7 @@ async def _hand_off_slack_lease(app, *, backoff_s: float) -> None:
     app.state.slack_socket_lease_task = None
     if task is not None:
         task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        await _settle(task)
     await asyncio.sleep(backoff_s)
     if not getattr(app.state, "slack_socket_closed", False):
         await _start_slack_socket_transport(app)
