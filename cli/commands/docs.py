@@ -86,7 +86,7 @@ def docs_api(
             typer.echo(f"Failed: {error_detail(resp)}", err=True)
             raise typer.Exit(code=1)
         if resp is not None:
-            typer.echo("[scope] the server predates the API reference endpoint; showing the bundled copy", err=True)
+            typer.echo(f"[scope] the server has no API reference ({error_detail(resp)}); showing the bundled copy", err=True)
     Console().print(Markdown(_bundled_api_reference()))
     typer.echo("source: local (bundled with this CLI)")
 
