@@ -81,7 +81,7 @@ For each metric with an active, person owner, it counts what waits on that owner
 
 **Decide a finding about their metric (R1).** The reviewer identity in `app/api/memory_review.py` / `src/corporate_memory/curation.py` gains `owned_metric_ids`, read while `metric_governance` is on. With it:
 
-- `sees_proposal` admits a `semantic_model` proposal whose payload `metric_id` the reviewer owns. What of its evidence they see follows R5: by default an evidence summary, not raw excerpts.
+- `sees_proposal` admits a `semantic_model` proposal whose payload `metric_id` the reviewer owns **and** that is at organisation scope. A finding from a named agent's run stays on that agent's track until promoted (phase 2, M10+), so it never reaches an owner. Proposals carry no scope on `main` today, so the check is a missing scope (= organisation) until phase 2 adds one. The owner notifier counts only the findings this admits. What of its evidence they see follows R5: by default an evidence summary, not raw excerpts.
 - `decide` lets that reviewer approve (with the one editable field, `new_text`) or reject it. Approval still goes through `decide_locked`, which writes the semantic annotation, so every check stays.
 - `memory_reviewer_visible` is also true for a person who owns a metric with an open finding, so the existing proposal page opens for them. Listings show them only their own metrics' findings.
 - Nothing else widens. Memory proposals, source gaps, promotion (#4426) and retargeting stay as they are.
