@@ -279,6 +279,23 @@ class EntityLookup:
     splat_exists: Callable[[str, str, dict[str, Any], Mapping[str, str]], bool] | None = None
     denied: Callable[[str, dict[str, Any]], str | None] | None = None
     exists_for_query: Callable[[str, dict[str, Any], Mapping[str, str]], bool] | None = None
+    exists_params: Callable[[Mapping[str, str], dict[str, Any]], bool] | None = None
+
+
+def _session_transcript_exists(params: Mapping[str, str], user: dict[str, Any]) -> bool:
+    from app.api.admin_sessions import _chat_id_from_session_file, _resolve_session_target
+    from src.session_telemetry.stored import find_stored_session
+
+    username, session_file = params["username"], params["session_file"]
+    try:
+        _resolve_session_target(username, session_file)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            return False
+        if _chat_id_from_session_file(session_file) is not None:
+            return True
+        return find_stored_session(f"{username}/{session_file}") is not None
+    return True
 
 
 def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
@@ -357,6 +374,12 @@ def _store_submission_exists(submission_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import store_submissions_repo
 
     return store_submissions_repo().get(submission_id) is not None
+
+
+def _user_exists(user_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import users_repo
+
+    return users_repo().get_by_id(user_id) is not None
 
 
 def _data_app_exists(slug: str, user: dict[str, Any]) -> bool:
@@ -519,6 +542,7 @@ ENTITIES: dict[str, EntityLookup] = {
     "data_package_by_slug": EntityLookup(exists=_data_package_slug_readable, not_found="data_package_not_found"),
     "store_submission": EntityLookup(exists=_store_submission_exists, not_found="submission_not_found"),
     "wallet_purchase": EntityLookup(exists=_wallet_purchase_exists, not_found="purchase_not_found"),
+    "user": EntityLookup(exists=_user_exists, not_found="User not found"),
     "wallet_person": EntityLookup(exists=_wallet_person_exists, not_found="user_not_found"),
     "wallet_merchant": EntityLookup(exists=_wallet_merchant_exists, not_found="merchant_not_found"),
     "wallet_mandate": EntityLookup(exists=_wallet_mandate_exists, not_found="mandate_not_found"),
@@ -541,6 +565,9 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied
     ),
     "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
+    "session_transcript": EntityLookup(
+        exists=lambda value, user: False, not_found="session_not_found", exists_params=_session_transcript_exists
+    ),
 }
 
 
@@ -645,10 +672,10 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
         if route.public != (route.chrome == "bare"):
             raise ValueError(f"web/pages: {where}: 'public' and the 'bare' chrome go together: {route.path!r}")
         params = _PARAM_RE.findall(route.path)
-        if len(params) > 1:
+        if len(params) > 1 and (route.entity not in ENTITIES or ENTITIES[route.entity].exists_params is None):
             raise ValueError(
-                f"web/pages: {where}: at most one path parameter per SPA route until a "
-                f"page needs two: {route.path!r}"
+                f"web/pages: {where}: a route with several path parameters needs an entity "
+                f"that checks them all ('exists_params'): {route.path!r}"
             )
         if params:
             if route.entity is None or route.entity not in ENTITIES:
@@ -1150,7 +1177,9 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             # existence can only be answered per-request anyway.
             value = request.path_params[param] if param is not None else ""
             lookup = ENTITIES[route.entity]
-            if splat and lookup.splat_exists is not None:
+            if len(params) > 1 and lookup.exists_params is not None:
+                found = await run_in_threadpool(lookup.exists_params, request.path_params, user)
+            elif splat and lookup.splat_exists is not None:
                 found = lookup.splat_exists(value, request.path_params[_SPLAT_PARAM], user, request.query_params)
             elif lookup.exists_for_query is not None:
                 found = lookup.exists_for_query(value, user, request.query_params)

@@ -833,7 +833,7 @@ Collections (upload, ingest, folder reindex), the SharePoint connect wizard and 
 - Uses:
   - → `apiCollectionsIngest` Collections ingestion — Ingests uploads when the process holds the worker role [in-process]
   - → `gwFileIntake` File intake and previews — Upload type allowlists [in-process]
-  - → `wkRuntime` Job runtime — Queues collections-purge, corpus-extraction and facts jobs [job queue]
+  - → `wkRuntime` Job runtime — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs [job queue]
   - → `wkLlmClient` LLM extraction client — Ontology drafting [in-process]
   - → `sharepoint` Microsoft SharePoint — Site and drive listing; change subscriptions [Microsoft Graph]
   - → `analytics` Analytics plane — Purges and rebuilds derived tables when the process holds the worker role [DuckDB]
@@ -893,12 +893,13 @@ Hybrid retrieval over the caller's granted Collection chunks (lexical overlap pl
 
 *Component · Python*
 
-The one place that decides which corpus files, chunks, claims and aliases a caller may read, and the one reader of the sharepoint.read_model switch. A ReadScope built from the authenticated request turns the collection grants, audience tiers and the read model into SQL that every read path applies before any cap, count or rank; in document mode SharePoint-origin content is hidden from all but an admin whose request carries a full-access credential. Also holds the origin classification that marks which corpus files came from SharePoint (a light-lane job, whose completion gates the switch), and the dependency store that records which files a digest, memory revision or agent note was built from, so derived copies are readable only when their sources are.
+The one place that decides which corpus files, chunks, claims and aliases a caller may read, and the one reader of the sharepoint.read_model switch. A ReadScope built from the authenticated request turns the collection grants, audience tiers and the read model into SQL that every read path applies before any cap, count or rank; in document mode a SharePoint-origin file is readable when its verified ACL Binding points at an ACL Set the reader is granted on, through their fresh Membership Snapshot, on a library whose last completed permission walk is within the staleness limit, and a collection with no readable document disappears for that reader; the readable ACL Sets are computed once per reader and cached for at most a minute, cleared through a coordination channel when a walk or a membership refresh commits. An admin whose request carries a full-access credential bypasses the check. Also holds the origin classification that marks which corpus files came from SharePoint (a light-lane job, whose completion gates the switch), and the dependency store that records which files a digest, memory revision or agent note was built from, so derived copies are readable only when their sources are.
 
 - Uses:
   - → `appState` App state — corpus_files origin, content dependencies and the read model's inputs [SQL]
   - → `apiConfig` Runtime configuration, switches and secrets — Reads sharepoint.read_model on every call [in-process]
   - → `apiPatResolver` Caller resolution — Takes the human caller and the admin bypass from the authenticated request [in-process]
+  - → `coordination` Coordination backend — Clears every replica's readable-ACL-Set cache on sp-readability-invalidate [Redis]
 - Used by:
   - ← `apiCollectionsApi` Collections and fact graph API — Scopes file lists, previews and search to what the caller may read [in-process]
   - ← `apiKnowledgeSearch` Knowledge search — Scopes chunk search and digest reads [in-process]
@@ -969,7 +970,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - ← `gwAgentSessions` Agent sessions API — Flushes the broker usage ledger before reporting an agent's monthly usage [in-process]
   - ← `gwChatManager` ChatManager — Checks the token budget; mints kai-agent engine session tokens [in-process]
   - ← `gwProvider` Sandbox providers — Mints the engine session token; consumes the broker's run-budget refusal [in-process]
-  - ← `wkMemoryChecks` Corporate memory checks — Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger [in-process]
+  - ← `wkMemoryChecks` Corporate memory checks — Check turns, drafting and grading are labelled memory_check_run, memory_check_draft and memory_check_grade so their cost lands in the ledger [in-process]
 
 ##### Agent authority and runs — `apiAgentAuthority`
 
@@ -1504,7 +1505,7 @@ One record per model call fanned out to a structured log line, the Postgres llm_
 
 *Component · FastAPI*
 
-Report-a-problem REST with attachments, mirrored to an external tracker, the inbound /api/support/changes receiver and the support secret endpoints. Postgres-only; the receiver checks the push secret before it resolves any repository and answers 200 only once the batch is durably applied.
+Report-a-problem REST with attachments, mirrored to an external tracker, the inbound /api/support/changes receiver and the support secret endpoints. Postgres-only; the receiver checks the push secret before it resolves any repository and answers 200 only once every change it applies is durable, and with per-change results names each change it refused.
 
 - Uses:
   - → `apiNotify` Notifications and operator mirrors — Mirrors reports and comments to the tracker [in-process]
@@ -2024,11 +2025,13 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
   - → `apiJiraConnector` Jira connector — jira-refresh updates \_meta; jira-org-refresh rebuilds organizations [in-process]
   - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications and sharepoint-crawl-watch [in-process]
+  - → `wkSpPermissions` SharePoint permission store — sp-acl-walk, sp-membership-refresh [in-process]
+  - → `wkSpFreshness` SharePoint freshness — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch [in-process]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Starts the worker loop when the worker role is enabled [in-process]
   - ← `apiManifest` Distribution and sync API — Queues data-refresh [job queue]
   - ← `apiJiraConnector` Jira connector — Queues a deduplicated jira-refresh [job queue]
-  - ← `apiCollectionsApi` Collections and fact graph API — Queues collections-purge, corpus-extraction and facts jobs [job queue]
+  - ← `apiCollectionsApi` Collections and fact graph API — Queues collections-purge, corpus-extraction, facts and, for a walked drive, sp-delta and sp-content-delta jobs [job queue]
   - ← `apiArtifactsLiveData` Artifacts live data — Queues artifacts-refresh [job queue]
   - ← `apiInstanceAdmin` Instance admin and operations — Queues analytics-rebuild, knowledge-packaging and other registered kinds [job queue]
   - ← `gwAgentSessions` Agent sessions API — Queues an asynchronous response as an agent_response job [job queue]
@@ -2268,6 +2271,37 @@ The SharePoint document pipeline: per-drive Graph delta crawl with persisted del
 - Used by:
   - ← `apiCollectionsApi` Collections and fact graph API — Graph client, subscriptions, shard preview and the source ACL ingest gate [in-process]
   - ← `wkRuntime` Job runtime — corpus-extraction, folder reindex, ACL sync [in-process]
+  - ← `wkSpFreshness` SharePoint freshness — Corpus ingest and purge of changed content, Graph transport [in-process]
+
+##### SharePoint permission store — `wkSpPermissions`
+
+*Component · Python, Microsoft Graph, SharePoint REST*
+
+Admin-started permission walk per drive: one Graph delta listing with the sharing Prefer values, /permissions of every item with its own permissions through $batch with per-sub-request retry, a mapper from permission entries to principals, and one commit of ACL Sets and ACL Bindings fenced on the drive lease. A self-chaining job keeps Membership Snapshots of signed-in Entra users and SharePoint site groups. Every Graph and SharePoint REST call goes through one transport and a per-tenant resource-unit limiter. In the document read model the SharePoint read scope reads the store; a committed walk or membership refresh publishes an invalidation of its cache.
+
+- Uses:
+  - → `sharepoint` Microsoft SharePoint — Drive listing, item permissions, site groups and role definitions [Microsoft Graph, SharePoint REST]
+  - → `entra` Microsoft Entra ID — App-only tokens; users' transitive groups, owned groups and account state [Microsoft Graph]
+  - → `appState` App state — ACL Sets, ACL Bindings, drive leases and Membership Snapshots [SQL]
+  - → `coordination` Coordination backend — Publishes sp-readability-invalidate after a walk or membership refresh [Redis]
+- Used by:
+  - ← `wkRuntime` Job runtime — sp-acl-walk, sp-membership-refresh [in-process]
+  - ← `wkSpFreshness` SharePoint freshness — Permission reads, mapper and the fenced commit of ACL Sets and ACL Bindings [in-process]
+
+##### SharePoint freshness — `wkSpFreshness`
+
+*Component · Python, Microsoft Graph*
+
+Keeps a drive whose permissions have been read current. A change notification or the 5-minute dispatcher bumps the drive's requested generation; sp-delta reads the drive's Graph delta and applies permission changes through the ACL Set and ACL Binding store, sp-content-delta applies content changes to the corpus (honouring excluded subtrees by item ancestry) and stores the drive's folder tree, sp-acl-refresh re-reads the permissions of known ACL Sets when a delta answers 410 or an admin asks, and sp-reconcile re-checks every drive every few hours. A 410 starts a background permission re-walk while content keeps flowing. Reads are fenced on the drive lease and a completed generation; a connection's webhook secret lives in the vault once its first walk is done.
+
+- Uses:
+  - → `sharepoint` Microsoft SharePoint — Drive delta, item permissions and change subscriptions [Microsoft Graph]
+  - → `wkSpPermissions` SharePoint permission store — Permission reads, mapper and the fenced commit of ACL Sets and ACL Bindings [in-process]
+  - → `wkCrawler` SharePoint crawler — Corpus ingest and purge of changed content, Graph transport [in-process]
+  - → `appState` App state — Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and corpus_files; the webhook secret in the vault [SQL]
+  - → `coordination` Coordination backend — Publishes sp-readability-invalidate after a permission delta, refresh or reconcile [Redis]
+- Used by:
+  - ← `wkRuntime` Job runtime — sp-delta, sp-content-delta, sp-acl-refresh, sp-reconcile, sp-freshness-dispatch [in-process]
 
 ##### Document conversion — `wkConvert`
 
@@ -2381,11 +2415,11 @@ Corporate memory capture and review: the signal pass over analysed conversations
 
 *Component · Python, LLM*
 
-The corporate-memory-check job: drafts one or two questions with must and must-not phrases for each proposal addressed to everyone, runs each as a headless one-shot agent turn several times without the change and several times with it applied as a candidate overlay, and marks the proposal verified or unverified, including budget_exhausted when the day's cap is spent. Runs as the memory-check-runner system identity with the everyone scope, never Admin; its sessions are kept out of session analysis, signals, usage and history. Runs every ten minutes on processes that run chat; request_memory_checks queues a prioritised run for named proposals. An applied proposal's checks become its item's checks. The hourly corporate-memory-recheck job re-runs each item's checks with the item as delivered, under the same identity, lock and budget: a check that stops passing opens an update proposal with the failing run as evidence, an edited approval or a withdrawn Kai note requests one sooner, and items nobody used and nothing re-verified for stale_after_days are proposed for retirement.
+The corporate-memory-check job: drafts one or two questions, each with the claim a correct answer states and the phrases only a wrong answer contains, for each proposal addressed to everyone and in a memory domain the runner receives, runs each as a headless one-shot agent turn several times without the change and several times with it applied as a candidate overlay, has a model judge whether each answer states the claim, and marks the proposal verified or unverified, including budget_exhausted when the day's cap is spent. Runs as the memory-check-runner system identity, a member of the Everyone group with the everyone scope, never Admin; its sessions are kept out of session analysis, signals, usage and history. Runs every ten minutes on processes that run chat; request_memory_checks queues a prioritised run for named proposals. An applied proposal's checks become its item's checks. The hourly corporate-memory-recheck job re-runs each item's checks with the item as delivered, under the same identity, lock and budget: a check that stops passing opens an update proposal with the failing run as evidence, an edited approval or a withdrawn Kai note requests one sooner, and items nobody used and nothing re-verified for stale_after_days are proposed for retirement.
 
 - Uses:
   - → `gwChatManager` ChatManager — Runs each check attempt as a headless one-shot turn on the live ChatManager [in-process]
-  - → `apiBroker` Secret broker — Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger [in-process]
+  - → `apiBroker` Secret broker — Check turns, drafting and grading are labelled memory_check_run, memory_check_draft and memory_check_grade so their cost lands in the ledger [in-process]
   - → `wkMemoryCapture` Corporate memory capture — Reads proposals and items; an applied proposal's checks become its item's checks; a failing or stale item gets an update or retire proposal [in-process]
   - → `appState` App state — memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget [SQL]
 - Used by:
@@ -2663,6 +2697,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `apiNotify` Notifications and operator mirrors — Publishes notify:{user} [Redis]
   - ← `apiWalletPayments` Agent wallet payments — Manifest refetch claims [Redis]
   - ← `apiVoice` Voice calls — Stop requests and call presence [Redis]
+  - ← `apiSharepointAccess` SharePoint read scope — Clears every replica's readable-ACL-Set cache on sp-readability-invalidate [Redis]
   - ← `gwChatApi` Chat API — Join tickets; replay and inbound streams [Redis]
   - ← `gwAgentSessions` Agent sessions API — Per-session turn lease [Redis]
   - ← `gwChatManager` ChatManager — Per-user session status pub/sub [Redis]
@@ -2674,6 +2709,8 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `gwSlackBot` Slack bot — Stores and atomically claims Slack binding codes [Redis]
   - ← `gwVoice` Voice call endpoints — Voice tickets and call leases [Redis]
   - ← `wkRuntime` Job runtime — Per-job leases such as artifacts-refresh [Redis]
+  - ← `wkSpPermissions` SharePoint permission store — Publishes sp-readability-invalidate after a walk or membership refresh [Redis]
+  - ← `wkSpFreshness` SharePoint freshness — Publishes sp-readability-invalidate after a permission delta, refresh or reconcile [Redis]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — artifacts-reconcile lease [Redis]
 
 ### App state — `appState`
@@ -2774,6 +2811,8 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkOrchestrator` SyncOrchestrator — sync_state, view ownership and the rebuild advisory lease [SQL]
   - ← `wkExtractContract` Extract contract and remote-attach gate — source_connections, connection secrets and remote table_registry rows [SQL]
   - ← `wkProfiler` Data profiler — Reads the metric-to-table map [SQL]
+  - ← `wkSpPermissions` SharePoint permission store — ACL Sets, ACL Bindings, drive leases and Membership Snapshots [SQL]
+  - ← `wkSpFreshness` SharePoint freshness — Drive generations, delta cursors, folder tree, ACL Sets, ACL Bindings and corpus_files; the webhook secret in the vault [SQL]
   - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
   - ← `wkAnonymize` Anonymization — Reads or provisions the anonymization/hmac_key vault row [SQL]
   - ← `wkFacts` Fact extraction — Graph facts, the LLM response cache and per-connection facts state [SQL]
@@ -3220,8 +3259,8 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Databricks** — `databricks`: SQL warehouse through the Statement Execution API; Unity Catalog metric views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkDatabricks`, `wkOrchestrator`.
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
 - **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`.
-- **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`.
-- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`.
+- **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`, `wkSpFreshness`, `wkSpPermissions`.
+- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`, `wkSpPermissions`.
 - **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`.
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`.

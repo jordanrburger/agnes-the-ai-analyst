@@ -1039,6 +1039,15 @@ def test_admin_post_sync_schedule_persisted_and_echoed(web_client):
     r = web_client.post(
         "/api/admin/initial-workspace",
         headers=headers,
+        json={"url": "https://github.com/a/b.git"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["sync_schedule"] is None
+    assert r.json()["sync_schedule_default"] == "daily 03:30"
+
+    r = web_client.post(
+        "/api/admin/initial-workspace",
+        headers=headers,
         json={"url": "https://github.com/a/b.git", "sync_schedule": "daily 03:30"},
     )
     assert r.status_code == 200, r.text
@@ -1069,9 +1078,8 @@ def test_admin_post_sync_schedule_empty_clears(web_client):
     """An empty-string sync_schedule clears it (disable auto-sync).
 
     The overlay stores an explicit ``""`` (NOT null) so the scheduler can tell
-    "admin cleared → disable" apart from "never configured → default" — both of
-    which get_value otherwise collapses to its default (#622 Slice 3 PR-B
-    review). The API still echoes ``null`` externally: empty == disabled."""
+    "admin cleared → disable" apart from "never configured → default", and the
+    API echoes ``""`` so a client can tell disabled from the default cadence."""
     import yaml
 
     from app.secrets import _state_dir
@@ -1088,7 +1096,7 @@ def test_admin_post_sync_schedule_empty_clears(web_client):
         json={"url": "https://github.com/a/b.git", "sync_schedule": ""},
     )
     assert r.status_code == 200, r.text
-    assert r.json()["sync_schedule"] is None
+    assert r.json()["sync_schedule"] == ""
     section = yaml.safe_load((_state_dir() / "instance.yaml").read_text())["initial_workspace"]
     # Persisted as an explicit empty string — the distinguishable disable
     # marker — not null/absent.
@@ -1172,13 +1180,12 @@ def test_sync_if_configured_requires_admin(web_client):
 
 
 def test_admin_initial_workspace_page_renders(web_client):
-    """GET /admin/initial-workspace returns 200 for admin and carries the
-    page's distinctive markers."""
+    """GET /admin/initial-workspace sends an admin to the Template repository tab."""
     headers = _make_admin(web_client)
-    r = web_client.get("/admin/initial-workspace", headers=headers)
-    assert r.status_code == 200, r.text
-    assert "iw-prov-tbody" in r.text  # prompt-bindings provenance table
-    assert "Link to Template Repository" in r.text
+    r = web_client.get("/admin/initial-workspace", headers=headers, follow_redirects=False)
+    assert r.status_code == 308, r.text
+    assert r.headers["location"] == "/admin/prompts?tab=repo"
+    assert web_client.get(r.headers["location"], headers=headers).status_code == 200
 
 
 def test_admin_initial_workspace_page_denies_non_admin(web_client):

@@ -10,7 +10,6 @@ import {
   type FileUploadRejection,
   type FileUploadRejectionCode,
 } from '@keboola/design'
-import { useBlocker } from '@tanstack/react-router'
 import type { LANGUAGE_MODE } from '@keboola/design/editors'
 import {
   lazy,
@@ -18,6 +17,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -25,10 +25,12 @@ import {
 import { ApiError } from '../api/errors'
 import type { CodeTool } from './CodeField'
 import { ConfirmAction } from './ConfirmAction'
+import { LeaveGuard } from './leaveGuard'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton, SkeletonBlock } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
+import { UrlTabs, type UrlTab } from './UrlTabs'
 import './patterns.css'
 
 const CodeField = lazy(() => import('./CodeField'))
@@ -125,6 +127,7 @@ export interface FormSection {
   intro?: ReactNode
   fields: FormField[]
   values: FormValues
+  revision?: string
   submitLabel?: string
   submitDisabled?: boolean
   submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm)
@@ -151,12 +154,19 @@ export interface DangerAction {
   onConfirm: () => Promise<unknown>
 }
 
+export interface FormPageTabs<T> {
+  label: string
+  form: { id: string; title: ReactNode }
+  others: (data: T) => UrlTab[]
+}
+
 export interface FormPageProps<T> {
   query: QueryLike<T>
   header: (data: T) => PageHeaderProps
   notes?: (data: T) => ReactNode
   sections: (data: T) => FormSection[]
   danger?: (data: T) => DangerAction[]
+  tabs?: FormPageTabs<T>
   loading: ReactNode
   failed?: ReactNode
   children?: ReactNode
@@ -600,6 +610,24 @@ function useSectionForm(section: FormSection) {
 
 type SectionForm = ReturnType<typeof useSectionForm>
 
+function RevisionSync({
+  form,
+  section,
+  dirty,
+}: {
+  form: SectionForm
+  section: FormSection
+  dirty: boolean
+}) {
+  const synced = useRef(section.revision)
+  useEffect(() => {
+    if (dirty || synced.current === section.revision) return
+    synced.current = section.revision
+    form.reset(initialValues(section))
+  }, [form, section, dirty])
+  return null
+}
+
 function DirtyReporter({
   id,
   dirty,
@@ -723,7 +751,12 @@ function SectionForm({
     <>
       {section.intro && <div className="form-page__intro">{section.intro}</div>}
       <form.Subscribe selector={(state) => !state.isDefaultValue}>
-        {(dirty) => <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />}
+        {(dirty) => (
+          <>
+            <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />
+            <RevisionSync form={form} section={section} dirty={dirty} />
+          </>
+        )}
       </form.Subscribe>
       <form.AppForm>
         <form.FormBody id={formId} aria-label={section.title} onSubmitCapture={askFirst}>
@@ -846,26 +879,6 @@ function DangerZone({
   )
 }
 
-function LeaveGuard({ dirty }: { dirty: boolean }) {
-  const blocker = useBlocker({
-    shouldBlockFn: () => dirty,
-    enableBeforeUnload: () => dirty,
-    withResolver: true,
-  })
-  const blocked = blocker.status === 'blocked'
-  return (
-    <ConfirmAction
-      open={blocked}
-      title="Leave with unsaved changes?"
-      body="Changes you have not saved will be lost."
-      confirmLabel="Leave"
-      busy={false}
-      onCancel={() => blocked && blocker.reset()}
-      onConfirm={() => blocked && blocker.proceed()}
-    />
-  )
-}
-
 function useDirtySections() {
   const [dirtySections, setDirtySections] = useState<ReadonlySet<string>>(() => new Set())
   const onDirtyChange = useCallback((id: string, dirty: boolean) => {
@@ -883,6 +896,7 @@ function useDirtySections() {
 export interface FormSections {
   body: (section: FormSection, recordKey: string) => ReactNode
   guard: ReactNode
+  dirty: boolean
   onDirtyChange: (id: string, dirty: boolean) => void
 }
 
@@ -897,6 +911,7 @@ export function useFormSections(): FormSections {
       />
     ),
     guard: <LeaveGuard dirty={dirty} />,
+    dirty,
     onDirtyChange,
   }
 }
@@ -907,6 +922,7 @@ export function FormPage<T>({
   notes,
   sections,
   danger,
+  tabs,
   loading,
   failed,
   children,
@@ -926,21 +942,35 @@ export function FormPage<T>({
   if (query.isError) return failed !== undefined ? <>{failed}</> : null
   const data = query.data as T
   const dangerActions = danger?.(data) ?? []
+  const form = (
+    <>
+      {sections(data).map((section) => (
+        <Section
+          key={`${section.id}:${generations[section.id] ?? 0}`}
+          section={section}
+          onDirtyChange={onDirtyChange}
+        />
+      ))}
+      {dangerActions.length > 0 && <DangerZone actions={dangerActions} onDone={resetSections} />}
+    </>
+  )
   return (
     <>
       <div className="form-page">
         <PageHeader {...header(data)} />
         {notes?.(data)}
-        {sections(data).map((section) => (
-          <Section
-            key={`${section.id}:${generations[section.id] ?? 0}`}
-            section={section}
-            onDirtyChange={onDirtyChange}
+        {tabs ? (
+          <UrlTabs
+            label={tabs.label}
+            source={{ param: 'tab' }}
+            keepMounted
+            tabs={[{ ...tabs.form, content: form }, ...tabs.others(data)]}
           />
-        ))}
-        {dangerActions.length > 0 && <DangerZone actions={dangerActions} onDone={resetSections} />}
+        ) : (
+          form
+        )}
       </div>
-      <LeaveGuard dirty={dirty} />
+      <LeaveGuard dirty={dirty} tabParam={tabs ? 'tab' : undefined} />
       {children}
     </>
   )

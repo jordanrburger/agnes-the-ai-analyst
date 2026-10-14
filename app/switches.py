@@ -530,15 +530,16 @@ SWITCHES: tuple[Switch, ...] = (
         config_keys=("session_analysis", "clustering", "enabled"),
         env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
             "Leaf-topic clustering over the facets above (the Topics section of "
-            "/admin/session-analysis). Requires the `agnes[embeddings]` extra — the "
-            "`-rich` image — for the embedding model and scikit-learn; it makes no LLM "
-            "calls of its own. Needs `session_analysis` on as well."
+            "/admin/session-analysis). On by default whenever `session_analysis` is on. "
+            "Requires the `agnes[embeddings]` extra for the embedding model and "
+            "scikit-learn; without it every job skips and the page says so. It makes "
+            "no LLM calls of its own."
         ),
     ),
     Switch(
@@ -1283,7 +1284,11 @@ SWITCHES: tuple[Switch, ...] = (
             "collection it was ingested into. document = each document is visible "
             "according to its own SharePoint permissions. Switching to document is "
             "refused until every ingested SharePoint item has been classified by "
-            "origin, and needs the Postgres app-state backend."
+            "origin, and needs the Postgres app-state backend. Restricted site "
+            "access and restricted content discovery are not enforced: confirm with "
+            "the tenant's IT that neither is used before you switch to document. "
+            "A custom permission level without Open Items may be reported as read, "
+            "and its holders may then read the content in Agnes."
         ),
     ),
     Switch(

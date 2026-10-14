@@ -28,15 +28,16 @@ every pattern has a story in the published Storybook
 
 ## Page types
 
-| The page shows                                          | Use                                                                        | Import from          | Reference page                            |
-| ------------------------------------------------------- | -------------------------------------------------------------------------- | -------------------- | ----------------------------------------- |
-| A searchable, filterable list of records                | `IndexPage` (single list)                                                  | `patterns`           | `patterns/ListToolbar.stories.tsx`        |
-| Several lists of different kinds on one page            | `IndexPage` with `sections` of `IndexSection`                              | `patterns`           | `routes/admin/data-packages/index.tsx`    |
-| One record: header, facts, sections, related records    | `DetailPage` (rules in its `Rules` story)                                  | `patterns`           | `routes/catalog/p/$slug.tsx`              |
-| A settings or edit page that is not a modal over a list | `FormPage`                                                                 | `patterns/FormPage`  | `routes/admin/datasource-credentials.tsx` |
-| One Markdown document (guide, policy, changelog)        | `ProseView`                                                                | `patterns/ProseView` | `routes/documentation/$slug.tsx`          |
-| A large settings surface split into areas               | `SettingsOverview` + `SettingsArea` (they render `SideNavPage` themselves) | their own files      | `routes/admin/server-config/`             |
-| Headline numbers and charts of one subject (dashboard)  | `DetailPage` `wide`, sections of `KpiTiles` and `Chart`                    | `patterns`           | `routes/me/activity.tsx`                  |
+| The page shows                                          | Use                                                                                                                                                           | Import from             | Reference page                            |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ----------------------------------------- |
+| A searchable, filterable list of records                | `IndexPage` (single list)                                                                                                                                     | `patterns`              | `patterns/ListToolbar.stories.tsx`        |
+| Several lists of different kinds on one page            | `IndexPage` with `sections` of `IndexSection`                                                                                                                 | `patterns`              | `routes/admin/data-packages/index.tsx`    |
+| One record: header, facts, sections, related records    | `DetailPage` (rules in its `Rules` story)                                                                                                                     | `patterns`              | `routes/catalog/p/$slug.tsx`              |
+| A settings or edit page that is not a modal over a list | `FormPage`                                                                                                                                                    | `patterns/FormPage`     | `routes/admin/datasource-credentials.tsx` |
+| One Markdown document (guide, policy, changelog)        | `ProseView`                                                                                                                                                   | `patterns/ProseView`    | `routes/documentation/$slug.tsx`          |
+| An LLM builder: a conversation that fills a live draft  | `BuilderShell` with `useBuilderConversation` (chat pane + `config` pane; the config is numbered `BuilderSection` cards holding fields and `BuilderItem` rows) | `patterns/BuilderShell` | `patterns/BuilderShell.stories.tsx`       |
+| A large settings surface split into areas               | `SettingsOverview` + `SettingsArea` (they render `SideNavPage` themselves)                                                                                    | their own files         | `routes/admin/server-config/`             |
+| Headline numbers and charts of one subject (dashboard)  | `DetailPage` `wide`, sections of `KpiTiles` and `Chart`                                                                                                       | `patterns`              | `routes/me/activity.tsx`                  |
 
 A page none of these can produce is bespoke: listed in `bespoke.json` with a
 reason. The list is meant to stay around five entries.
@@ -53,7 +54,8 @@ reason. The list is meant to stay around five entries.
 | A card that opens a record                                             | `IndexCardLink` + `onRowActivate`                                                                    |
 | Actions on a row                                                       | `RowActions` (`actionsColumn` in `IndexBody`)                                                        |
 | Choose rows and act on them together (archive, delete)                 | `IndexBody` `selection` (checkbox column, "Select all shown") + `BulkBar` with the count and actions |
-| A short list behind "Show N more", or rows that expand to their detail | `CollapsibleList`                                                                                    |
+| A short list behind "Show N more", or rows that expand to their detail | `CollapsibleList` (`group` on an item draws a visible sub-heading where a run starts)                |
+| Server-paged results (older/newer pages), chosen by `?page=`           | `Pager` (`page`, `totalPages`, `param`, `previousLabel`, `nextLabel`)                                |
 | A long list inside a section, with its own search                      | `LongList` + `ListSearch`                                                                            |
 | Pick one item from a vertical list beside its detail                   | `ChoiceList`                                                                                         |
 | Rows edited in place and saved together                                | `EditableRows`                                                                                       |
@@ -91,9 +93,16 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 | Edit code, a template or a prompt in a form     | `code` field in `FormPage` (`CodeField`)                     |
 | Compare an edited text with its default         | the `code` field's `compareTo`                               |
 | A value people copy (id, URL, key)              | `CopyValue`                                                  |
+| An image people may need at full size           | `ExpandableImage`                                            |
 | Markdown inside another archetype               | `ProseBlock` from `patterns/ProseView`                       |
 | Stored HTML the server already sanitized (news) | `ProseHtml` from `patterns/ProseView`, or `ProseView` `html` |
 | Example prompts that open chat                  | `PromptList`                                                 |
+
+### Conversations
+
+| Need                                                                          | Use                                                                                               |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| A recorded conversation: prompt turns, messages, tool calls and their results | `TranscriptView` (events from a session transcript; chat and agent runs map onto the same events) |
 
 ### Numbers and charts
 
@@ -150,14 +159,15 @@ Patterns above already pick the style; these rules are for a `Button` you place 
 
 ### Navigation and identity
 
-| Need                                            | Use                                                        |
-| ----------------------------------------------- | ---------------------------------------------------------- |
-| Tabs between sibling pages of one section       | `SectionTabs` (`IndexPage` `tabs`; detail pages have none) |
-| Switching views of one list                     | `ExclusiveFacetFilter`, not tabs                           |
-| An in-app link                                  | `AppLink`                                                  |
-| The kind of a resource (table, skill, agent...) | `KindTile` (tile) or `KindGlyph` (icon)                    |
-| A logo with an initials fallback                | `LogoOrMonogram`                                           |
-| A connection to another service                 | `ConnectionCard`                                           |
+| Need                                            | Use                                                         |
+| ----------------------------------------------- | ----------------------------------------------------------- |
+| Tabs between sibling pages of one section       | `SectionTabs` (`IndexPage` `tabs`; detail pages have none)  |
+| Tabs inside one page, chosen by the URL         | `UrlTabs` (`?tab=` or `#hash`); on a `FormPage`, its `tabs` |
+| Switching views of one list                     | `ExclusiveFacetFilter`, not tabs                            |
+| An in-app link                                  | `AppLink`                                                   |
+| The kind of a resource (table, skill, agent...) | `KindTile` (tile) or `KindGlyph` (icon)                     |
+| A logo with an initials fallback                | `LogoOrMonogram`                                            |
+| A connection to another service                 | `ConnectionCard`                                            |
 
 ## Inside other patterns, or not for pages yet
 
@@ -175,5 +185,5 @@ Patterns above already pick the style; these rules are for a `Button` you place 
 ## Not covered yet
 
 These have no pattern today. Ask before building, and build the pattern, not
-the page: pagination, a list beside a detail pane (inbox style), page-level
+the page: a list beside a detail pane (inbox style), page-level
 promo or onboarding banners, tabs inside a dialog. The tracking issue is #3131.

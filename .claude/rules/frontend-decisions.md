@@ -259,3 +259,32 @@ form values. Never a `Textarea` for code and never a second editor.
 **Why:** D14 picked the design system's editor; one field kind keeps every
 prompt, template and YAML editor alike.
 **Source:** `web/src/patterns/CodeField.tsx`, keboola/agnes-the-ai-analyst#3131 (item 4)
+
+### D26: How does one page split into tabs?
+
+**Answer:** With `UrlTabs`: the chosen tab lives in the URL (a `?tab=` query
+parameter, or the `#hash` for a page whose tabs are reading modes), so a link
+or a reload opens the same tab and Back returns to the previous one. On a
+`FormPage` the `tabs` prop does it: the form is the first tab, other tabs come
+from the loaded record, and `keepMounted` keeps every panel mounted so unsaved
+edits survive a tab switch and the leave warning still sees them. Tabs between
+sibling pages stay `SectionTabs`.
+**Why:** a tab held only in component state is lost on reload and cannot be
+linked; one pattern keeps every in-page tab strip alike.
+**Source:** `web/src/patterns/UrlTabs.tsx`, keboola/agnes-the-ai-analyst#3131 (in-page tabs), #3853
+
+### D27: Is a finished page staged first and flipped in a later batch?
+
+**Answer:** No, not by default. A page whose React head is finished lands
+flipped (`spa: true`) in the PR that builds it, with its Jinja twin at
+`/_legacy<path>` as the mirror rule requires. Staging (`spa: false`, flipped
+later) is kept for risky pages only: sign-in and sign-out, chat and the
+builders. Several pages may share one PR. A pull request is not brought up to
+date with `main` unless it conflicts; the merge queue tests it against `main`.
+Templates are still deleted in a later batch. This supersedes D5.
+**Why:** staging made every page pass the merge queue two or three times
+(pattern, staged head, flip), each pass with a fresh Devin review and a
+full-suite run, so a finished page took one to two days to land. The shared
+registry conflict D5 avoided is gone since the per-page `web/pages/*.json`
+files (#3944).
+**Source:** keboola/agnes-the-ai-analyst#3132 (2026-10-13)

@@ -117,16 +117,42 @@ that is not resolved**, which includes one the support tracker has moved to
 `awaiting_customer`: that one badges as **Waiting for you** (**Waiting on
 reporter** in the admin queue) and means support has answered and is waiting
 on you. It is deliberately not a fourth tab, because a filter is the wrong
-place to learn that the ball is yours. When support replies, the reporter
-also gets a [notification](../app/user_docs/notifications.md) (kind
-`issue_support_reply`) that opens the report: "Support replied on AGNES-8
-“…”", or "Support is waiting for your reply on …" when the report is
-`awaiting_customer`. One per ticket per push from the tracker,
-however many replies it carries, keyed on the tracker's id for one of them,
-so a re-push never repeats it. The reporter's own emailed replies and status
-changes alone notify nobody. A reminder from the tracker is a reply like any
-other, so a tracker rule that nudges by posting a public comment reaches the
-reporter this way.
+place to learn that the ball is yours. When the support tracker changes a
+report, the reporter also gets a [notification](../app/user_docs/notifications.md) (kind
+`issue_support_reply`, the item titled with the report's title) that opens
+the report. Its second line is the news and the report's tracker key (or
+`#number`):
+
+- **Support replied**, or **Support is waiting for you** when the report is
+  `awaiting_customer`, for a push that adds a support comment. One per ticket
+  per push, however many replies it carries, keyed on the tracker's id for one
+  of them, so a re-push never repeats it.
+- **Resolved**, **Support is waiting for you** or **Replies closed** when an
+  applied push moves the stored status to `resolved` or `awaiting_customer`,
+  or flips `replies_closed` to true. Only a change from the stored value
+  counts, so a push re-sending the same status says nothing, and the key
+  carries the snapshot's `updated_at`, so a report resolved, reopened and
+  resolved again tells the reporter twice. When both flip in one push,
+  **Replies closed** wins: it is the one that changes what the reporter can
+  do. When one ticket appears twice in a batch, the status before the first
+  change is compared with the status after the last.
+
+A push that carries both a support reply and one of those changes is one
+notification, named after the change: a resolution nearly always comes with
+a closing comment, so naming the reply would hide almost every resolution,
+and the reply is on the report the notification opens. A reopen (back to
+`open`) notifies nobody: nothing is asked of the reporter, and the support
+reply that usually explains a reopen notifies on its own. The reporter's own
+emailed replies notify nobody. A reminder from the tracker is a reply like
+any other, so a tracker rule that nudges by posting a public comment reaches
+the reporter this way. Notifications are sent after the push is answered,
+and one that fails is logged and never fails the push.
+
+Admins are told about each waiting report through the admin-queue
+notifications (`app/services/admin_queue_notify.py`): the report's title,
+then its tracker key or "Report #N", then the reporter. The report's `kind`
+is not shown: the report surfaces never set it, so it is `bug` on nearly
+every report. The column and the API field stay.
 
 Opening a report shows the
 body, the auto-captured context rendered readably (page, version, browser,
@@ -216,6 +242,26 @@ life of the report, like every upload. What bounds the total today is only
 the per-file cap and the five files per comment, so one comment can hold
 250 MB; there is no per-reporter quota and no retention sweep. Size the data
 disk for it, or watch its usage.
+
+**Files support attaches.** A push from the support tracker names each file
+on a support comment, and the instance fetches the bytes afterwards with the
+outbound credentials: right after the push for up to three files and about a
+minute, then on every `support-sync` tick for the rest. A file is fetched in
+pieces, each one response of the tracker's (up to 3.5 MB), written to a
+temporary file and published under `{DATA_DIR}/issues/<id>/attachments/` only
+once the last piece has arrived and the total matches the size the push
+declared. Every piece is checked: its offset, the file's size, that it does
+not run past the end and that the next piece starts where it ended. A bad
+piece or a failed request discards what arrived and the file is fetched again
+from the start after a backoff; a refusal from the tracker stamps it
+`fetch_error`, and the thread names the file instead of showing it. A fetch
+that runs into the end of its time between two pieces is dropped the same
+way and starts again from the beginning after the backoff, so a file that
+keeps running out of time does not hold up the ones queued behind it. The
+instance holds up to 50 MB (50,000,000 bytes) per file and stamps a larger
+one before asking for it. A tracker that does not hand a file over in pieces
+sends it whole, which works as before for a file of up to 3.5 MB. These files
+count toward the same data disk as the uploads above.
 
 **What identifies a row.** Once the outbound send lands, the support
 tracker's own key (`external_key`) is the identifier shown on the list and in

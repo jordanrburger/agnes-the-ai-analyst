@@ -56,8 +56,8 @@ PR rather than letting it land ungated.
 1. **Type the API it needs.** Every route the page calls must have a
    `response_model`. Run `make update-openapi-snapshot`, then
    `pnpm --dir web gen:api`; commit both generated files.
-2. **Add the route record** to the page's `web/pages/<page>.json` with `"spa": false`, the
-   page's `<title>` text, `chrome`, the flag-guard name (a key in
+2. **Add the route record** to the page's `web/pages/<page>.json` with `"spa": false` while
+   you build (step 6 flips it in the same PR, D27), the page's `<title>` text, `chrome`, the flag-guard name (a key in
    `app/web/spa.py`'s `GUARDS`), and no `stylesheets`.
 3. **Leave the page's CSS with the Jinja template.** The React page is styled
    by `@keboola/design` components and `web/src/patterns`, never by the
@@ -118,7 +118,9 @@ PR rather than letting it land ungated.
    diff (`gates:parity`'s "legacy" mode) is advisory only now — a review aid
    attached to the PR, not a gate — because a deliberate visual rewrite is
    expected to diff in pixels; structural parity plus the a11y twin audit are
-   what block the flip.
+   what block the flip. The flip lands in the PR that builds the page (D27);
+   only a risky page (sign-in and sign-out, chat, the builders) is merged
+   `spa: false` and flipped in a later PR.
 
    **A parameterized route** (a path with one `{name}` segment) additionally
    needs: an `"entity"` key on the page's `route` record naming
@@ -138,8 +140,8 @@ PR rather than letting it land ungated.
    and every file the two share with a note saying what the dependency is.
    A page whose React head landed earlier behind `spa: false` already has one
    under `staged`: the flip moves it to `mirrors` and adds `legacy_route` and
-   `flipped`. A PR that builds a React head and leaves the page `spa: false`
-   adds the `staged` entry itself.
+   `flipped`. A risky page whose PR leaves it `spa: false` (D27) adds the
+   `staged` entry itself.
    `heads.jinja` lists the template first, then every page script and
    stylesheet only the Jinja head loads (`filter_toolbar.js`, a page's own
    `admin_x.js` or `admin_x.css`), so editing one of those hands you the notice

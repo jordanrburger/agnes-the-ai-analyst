@@ -158,7 +158,6 @@ def test_document_mode_hides_sharepoint_origin_from_a_collection_reader(world, m
     assert got["chunks"] == {"c_up", "c_b"}
     assert got["claims"] == got["claim_visible"] == got["revealed_visible"] == {"up", "b"}
     assert got["aliases"] == got["aliases_revealed"] == {"b"}
-    assert "corpus_files" in scope.readable_chunks("x").text
     assert not scope.membership_shortcuts_valid
     assert scope.sp_allows_file("f_up")
     assert not scope.sp_allows_file("f_sp")
@@ -179,7 +178,7 @@ def test_document_mode_bypass_only_for_authenticated_admin_request(world, monkey
 
     internal_scope = read_scope_for_user(admin)
     got = _surfaces(internal_scope, world["engine"], world["facts"])
-    assert internal_scope.accessible_collection_ids is None
+    assert internal_scope.accessible_collection_ids == {"col_a", "col_b"}
     assert got["files"] == {"f_up", "f_b"}
     assert got["chunks"] == {"c_up", "c_b"}
     assert got["claims"] == {"up", "b"}

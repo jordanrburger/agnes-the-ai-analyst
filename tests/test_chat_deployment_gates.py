@@ -1,10 +1,3 @@
-"""Deployment-gate tests for the cloud-chat feature.
-
-The multi-worker / coordination-backend gate is covered by
-tests/test_chat_gate_lift.py; this file covers the startup refusals
-(JWT secret, LLM credentials, sandbox rails URL, egress proxy).
-"""
-
 from __future__ import annotations
 
 import pytest

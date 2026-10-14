@@ -92,6 +92,9 @@ def test_record_from_turns_filters_non_conversational_events():
         {"type": "summary"},
         {"type": "file-history-snapshot"},
         {"type": "queue-operation"},
+        {"type": "attachment", "timestamp": "2026-09-01T10:02:00Z", "attachment": {"type": "file"}},
+        {"type": "last-prompt", "lastPrompt": "hi"},
+        {"type": "cost-state", "message": {"content": "state"}},
     ]
     rec = record_from_turns(turns, thread_id="s1")
     assert rec.message_count == 2
@@ -178,6 +181,26 @@ def test_record_from_turns_counts_mixed_tool_result_and_text_as_user_turn():
     assert rec.turn_count == 1
     assert rec.messages[-1].role == "user"
     assert rec.messages[-1].content == "also, what about last month?"
+
+
+def test_a_transcript_with_only_bookkeeping_lines_is_not_sent_to_the_llm(tmp_path):
+    lines = [
+        {"type": "summary", "summary": "Earlier work", "leafUuid": "u1"},
+        {"type": "file-history-snapshot", "messageId": "m1", "snapshot": {}},
+        {"type": "last-prompt", "sessionId": "s1", "timestamp": "2026-09-01T10:00:00Z"},
+        {"type": "user", "sessionId": "s1", "message": {"role": "user", "content": [{"type": "image"}]}},
+    ]
+    path = tmp_path / "s1.jsonl"
+    path.write_text("\n".join(json.dumps(line) for line in lines), encoding="utf-8")
+    repo = FakeRepo()
+    extractor = FakeExtractor()
+    proc = FacetsProcessor(extractor=extractor, model="m1", repo_factory=lambda: repo)
+
+    result = proc.process_session(path, "alice", "alice/s1.jsonl", conn=None)
+
+    assert result.items_count == 0
+    assert extractor.calls == 0
+    assert repo.rows == {}
 
 
 def test_process_session_passes_the_fixed_llm_call_timeout(tmp_path):

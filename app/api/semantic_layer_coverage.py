@@ -73,13 +73,59 @@ def _mutes_repo() -> Any:
     return semantic_health_mutes_repo()
 
 
+class CoverageDomainCell(BaseModel):
+    status: str
+    detail: str
+    action: dict[str, Any] | None = None
+    raw: dict[str, Any] = Field(default_factory=dict)
+
+
+class CoverageSourceRow(BaseModel):
+    source_id: str
+    source_type: str
+    name: str
+    domains: dict[str, CoverageDomainCell]
+
+
+class CrossDomainCoverageResponse(BaseModel):
+    sources: list[CoverageSourceRow]
+
+
+class SemanticHealthSyncRow(BaseModel):
+    source_id: str
+    name: str
+    last_sync_status: str | None = None
+    last_sync_at: Any = None
+    last_sync_error: str | None = None
+    owned_model_count: int | None = None
+    scan_scope: Any = None
+
+
+class SemanticHealthResponse(BaseModel):
+    sources: list[SemanticHealthSyncRow]
+    orphaned_models: list[dict[str, Any]]
+    orphaned_table_bindings: list[dict[str, Any]]
+    invalid_models: list[dict[str, Any]]
+    metrics_missing_description: list[dict[str, Any]]
+    duplicate_metric_names: list[dict[str, Any]]
+    metrics_fail_to_execute: list[dict[str, Any]]
+    metrics_missing_relationships: list[dict[str, Any]]
+    coverage_summary: dict[str, Any]
+    mutes: list[dict[str, Any]]
+
+
+class SemanticMutesResponse(BaseModel):
+    items: list[dict[str, Any]]
+    count: int
+
+
 class CoverageTagCreate(BaseModel):
     resource_type: str
     resource_id: str
     source_id: str
 
 
-@router.get("/api/admin/semantic-model/coverage")
+@router.get("/api/admin/semantic-model/coverage", response_model=CrossDomainCoverageResponse)
 async def get_cross_domain_coverage(
     source: Optional[str] = None,
     user: dict = Depends(require_admin),
@@ -106,7 +152,7 @@ async def get_cross_domain_coverage(
     return await asyncio.to_thread(compute_cross_domain_coverage, source)
 
 
-@router.get("/api/admin/semantic-layer/health")
+@router.get("/api/admin/semantic-layer/health", response_model=SemanticHealthResponse)
 async def get_semantic_layer_health(
     user: dict = Depends(require_admin),
     mutes_repo: Any = Depends(_mutes_repo),
@@ -347,7 +393,7 @@ async def create_mute(
     return row
 
 
-@router.get("/api/admin/semantic-layer/mutes")
+@router.get("/api/admin/semantic-layer/mutes", response_model=SemanticMutesResponse)
 async def list_mutes(
     include_expired: bool = False,
     user: dict = Depends(require_admin),

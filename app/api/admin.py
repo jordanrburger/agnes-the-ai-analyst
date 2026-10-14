@@ -1887,9 +1887,26 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+def _validate_sharepoint_access(patch: dict[str, Any]) -> None:
+    access_patch = patch.get("access")
+    if not isinstance(access_patch, dict):
+        return
+    from app.instance_config import get_value
+    from src.sharepoint_access.settings import validate_access_patch
+
+    current = get_value("sharepoint", "access", default={})
+    merged = {**(current if isinstance(current, dict) else {}), **access_patch}
+    messages = validate_access_patch({"access": merged})
+    if messages:
+        raise HTTPException(status_code=422, detail={"error": "sharepoint_access_invalid", "messages": messages})
+
+
 def _validate_sharepoint_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("sharepoint")
-    if not isinstance(patch, dict) or patch.get("read_model") != "document":
+    if not isinstance(patch, dict):
+        return
+    _validate_sharepoint_access(patch)
+    if patch.get("read_model") != "document":
         return
     from app.switches import switch_value
     from src.repositories import use_pg
@@ -2656,6 +2673,7 @@ def _apply_extraction_env_locks(fields: dict[str, Any]) -> None:
 # being merged into the YAML root.
 _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "instance",
+    "session_telemetry",
     "data_source",
     "email",
     "telegram",
@@ -2917,6 +2935,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     # the `reset_cache()` every save triggers.
     "instance": "live",  # get_experience()/get_instance_brand()/get_instance_favicon()/get_home_route() are thin get_value() wrappers, called per render
     "theme": "live",  # get_theme_css_overrides() re-reads per render
+    "session_telemetry": "live",
     "ai": "live",
     "materialize": "live",  # connectors/bigquery/extractor.py::_get_lock_ttl_seconds() re-reads get_value("materialize", "lock_ttl_seconds") on every lock acquire/sweep, not just at import
     "marketplace": "live",
@@ -3222,6 +3241,19 @@ def _chat_config_default(name: str):
 
 
 _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
+    "session_telemetry": {
+        "required_for_groups": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Groups whose members must send their Claude Code and Codex sessions. For a member, "
+                "`agnes onboard` and `agnes update` turn session telemetry on with a personal token and "
+                "turn it back on when it was switched off; `GET /api/me` reports `telemetry.required`. "
+                "Group names, case-insensitive; empty or absent means nobody. Read on every call."
+            ),
+        },
+    },
     "knowledge": {
         "packaging": {
             "kind": "object",
@@ -3529,8 +3561,41 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "ingested into. document: each document is visible according to its "
                 "own SharePoint permissions. Switching to document is refused until "
                 "every ingested SharePoint item has been classified by origin, and "
-                "needs the Postgres app-state backend."
+                "needs the Postgres app-state backend. Restricted site access and "
+                "restricted content discovery are not enforced: confirm with the "
+                "tenant's IT that neither is used before you switch to document. "
+                "A custom permission level without Open Items may be reported as "
+                "read, and its holders may then read the content in Agnes."
             ),
+        },
+        "access": {
+            "kind": "object",
+            "hint": "Limits for reading SharePoint document permissions. Read on every pass.",
+            "fields": {
+                "rate_limit_ru_per_minute": {
+                    "kind": "int",
+                    "default": 1000,
+                    "hint": (
+                        "Microsoft Graph resource units per minute Agnes may spend per app registration "
+                        "(60 to 100000). Halved for a minute after Microsoft answers 429, then recovers."
+                    ),
+                },
+                "refresh_interval_hours": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": "Hours between permission refreshes (1 to 24). With 20% jitter it must stay below max_age_hours.",
+                },
+                "reconcile_interval_hours": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Hours between full SharePoint permission reconciliations (1 to 24).",
+                },
+                "max_age_hours": {
+                    "kind": "int",
+                    "default": 24,
+                    "hint": "Hours after which stored permissions count as stale (1 to 72).",
+                },
+            },
         },
     },
     "access_policies": {
@@ -4092,8 +4157,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 5,
                     "hint": (
-                        "Recent per-reader results of each query that stay inspectable by id (1 to 50). "
-                        "Read per call."
+                        "Recent per-reader results of each query that stay inspectable by id (1 to 50). Read per call."
                     ),
                 },
                 "max_filtered_runs_per_hour": {
@@ -4218,18 +4282,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Leaf-topic clustering over the facets above — the Topics section of "
                 "/admin/session-analysis. Makes NO LLM calls of its own (the embedding "
                 "model is self-hosted and KMeans is local), but it REQUIRES the "
-                "`agnes[embeddings]` extra — the `-rich` image — for bge-small and "
-                "scikit-learn, and it does nothing until `enabled` above is on too. "
+                "`agnes[embeddings]` extra for bge-small and scikit-learn, and it does "
+                "nothing until `enabled` above is on too. "
                 "The scheduler registers its row within about a minute of turning this on."
             ),
             "fields": {
                 "enabled": {
                     "kind": "bool",
-                    "default": _flag_default_path(("session_analysis", "clustering", "enabled"), False),
+                    "default": _flag_default_path(("session_analysis", "clustering", "enabled"), True),
                     "hint": (
-                        "Turn leaf-topic clustering on. Off by default: without the "
+                        "Leaf-topic clustering. On by default: without the "
                         "`agnes[embeddings]` extra the page reports exactly that and no "
-                        "job does any work."
+                        "job does any work. Turn it off to keep facets without topics."
                     ),
                 },
             },

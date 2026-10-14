@@ -243,13 +243,25 @@ _Avoid_: Permission model, access mode, ACL mode
 Whether a Document came from SharePoint or not. It is fixed by where the Document came from and never by the Collection it later sits in, so moving a Document out of its Collection does not make it an ordinary one. A Document that cannot be shown to have a non-SharePoint origin is treated as coming from SharePoint.
 _Avoid_: Source type, SharePoint flag, SharePoint-backed
 
-**ACL Set** _(not built yet)_:
+**ACL Set**:
 The list of people and groups SharePoint lets open a Document, read from the nearest folder or file above it that has its own permissions. Documents that inherit their permissions share one ACL Set.
 _Avoid_: Permission set, access list, ACL (unqualified)
 
-**ACL Binding** _(not built yet)_:
+**ACL Binding**:
 The link from one Document to the ACL Set that applies to it. A Document with no current ACL Binding is hidden from everyone while the Document model is on.
 _Avoid_: Binding (unqualified, it also means a person's linked Entra identity), permission link
+
+**Permission Walk**:
+One full listing of a SharePoint library that finds every folder and file with its own permissions, reads their ACL Sets and links every held Document to its ACL Set. An admin starts it.
+_Avoid_: ACL sync, crawl (a crawl reads content), sweep
+
+**Permission Refresh**:
+A re-read of the permissions of the ACL Sets already known for a SharePoint library, without listing the library again. It runs on its own schedule and when SharePoint reports a change, and an admin can start it.
+_Avoid_: ACL sync, permission sync, re-walk (a Permission Walk lists the whole library)
+
+**Membership Snapshot**:
+The last complete copy of what a person is a member of for SharePoint access: their Entra groups, the Microsoft 365 groups they own and whether their account is enabled, kept per person, plus the members of each SharePoint site group, kept per group. A failed refresh keeps the last complete copy.
+_Avoid_: Group sync (that is the sign-in group sync), membership cache
 
 ## Store
 
@@ -424,7 +436,7 @@ Something people needed the organisation to have decided or written down, and it
 _Avoid_: Knowledge gap (reads as a gap in a written-down source), open question (alone), missing knowledge
 
 **Memory Check**:
-A question with literal phrases its answer must and must not contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse. When the proposal is applied, its checks become the item's checks.
+A question with the claim its answer must state, judged for meaning by a model, and phrases a wrong answer would contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse. When the proposal is applied, its checks become the item's checks.
 _Avoid_: Test, eval (alone), validation, data probe (a different instrument that checks a claim against the data)
 
 **Memory Re-check**:
@@ -620,6 +632,10 @@ _Avoid_: surface, channel
 **Unassigned Session**:
 A telemetry session sent with a shared token whose client identity has no account yet. Admins see it; it counts toward no user until the identity is assigned.
 _Avoid_: anonymous session, orphan session
+
+**Required Telemetry**:
+An instance setting naming the groups whose members' coding-agent sessions must reach the instance. For a member, `agnes onboard` turns session telemetry on and `agnes update` turns it back on when it was switched off.
+_Avoid_: mandatory telemetry, forced telemetry, telemetry enforcement
 
 **Merged Session**:
 A session that reached the instance both as telemetry and as an uploaded transcript and is listed once. The transcript wins for what it contains; telemetry adds what it lacks.
