@@ -9,7 +9,7 @@ apiAppFactory -> analytics "Warms the DuckLake reader on api and gateway roles" 
 apiAppFactory -> wkOrchestrator "Rebuilds master views before serving when AGNES_REBUILD_ON_BOOT is set and the process holds the worker role" "in-process"
 apiAppFactory -> apiAppStateSchema "Upgrades the Postgres schema to head and takes the seed lease at boot" "in-process"
 apiAppFactory -> apiTelemetry "Sets up JSON logging, HTTP metrics, the /metrics route and dev debug panels" "in-process"
-apiAppFactory -> coordination "slack-socket-mode leader lease" "Redis"
+apiAppFactory -> coordination "slack-socket-mode leader lease; restarts Socket Mode on slack-secrets-changed" "Redis"
 
 apiConfig -> stateDisk "Reads instance.yaml and its overlay; writes the .env overlay" "File"
 apiConfig -> appState "Fernet-encrypted system_secrets rows; first-boot seed of source_connections" "SQL"
@@ -389,6 +389,7 @@ apiInstanceAdmin -> wkOrchestrator "Rebuilds the master views in the request aft
 
 apiVaultSecrets -> apiConfig "Fernet-encrypted system_secrets" "in-process"
 apiVaultSecrets -> appState "Vault rows and audit" "SQL"
+apiVaultSecrets -> coordination "Publishes slack-secrets-changed" "Redis"
 
 apiOnboarding -> apiWorkspaceTemplates "Initial workspace template and CLAUDE.md rendering" "in-process"
 apiOnboarding -> apiNotify "Notification inbox" "in-process"

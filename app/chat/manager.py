@@ -4196,7 +4196,12 @@ class ChatManager:
         # its memories. Never raises — see agent_profile.materialize_memories.
         if agent_row is not None and not is_action_mode_session(session):
             if companion is None:
-                agent_profile.materialize_memories(agent_row, session_dir, agent_profile.memory_reader_ids(session))
+                agent_profile.materialize_memories(
+                    agent_row,
+                    session_dir,
+                    agent_profile.memory_reader_ids(session),
+                    shared_only=agent_profile.memory_audience_is_public(session),
+                )
             # A companion materializes NO notebook (B1): not the pinned
             # agent's — it contributes instructions only — and not the
             # reader's default agent's either, which would otherwise ride

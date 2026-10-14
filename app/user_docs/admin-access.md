@@ -94,7 +94,8 @@ granted, and the tier only decides the laptop copy. If your instance runs
 the older "subscribe to add" mode (a setting on [Server
 config](/admin/server-config)), an Optional package can't be used until the
 person adds it from their Library. That mode explains most "I was granted
-it but I get *not in your stack*" reports.
+it but I get *not in your stack*" reports; the refusal then names the
+granted package that carries the table and the command that adds it.
 
 The same package can be Automatic for one group and Optional for another.
 If any of a person's grants is Automatic, Automatic wins.

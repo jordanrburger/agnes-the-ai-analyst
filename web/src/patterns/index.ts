@@ -150,6 +150,7 @@ export {
   type PanelStepsProps,
 } from './PanelSteps'
 export { chatHref, PromptList, type PromptListProps } from './PromptList'
+export { LoadMore, type LoadMoreProps } from './LoadMore'
 export { Pager, type PagerProps } from './Pager'
 export { ReadMore, type ReadMoreProps } from './ReadMore'
 export { RelatedList, type RelatedItem, type RelatedListProps } from './RelatedList'

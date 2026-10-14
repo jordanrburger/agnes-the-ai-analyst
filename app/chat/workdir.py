@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 #: can never drift onto two different directories.
 UPLOADS_DIRNAME = "uploads"
 
-AGENT_MEMORY_FILENAME = "agent-memory.md"
+AGENT_MEMORY_FILENAME = "agent_memory.md"
 
 #: Marker ``_sync_visible_uploads`` writes inside its own ``uploads/``, so a
 #: reader (``KaiEngineProvider._uploads_dir``) can tell "the server synced
@@ -825,7 +825,7 @@ class WorkdirManager:
         # an upload got no link — and then a file pasted mid-conversation
         # landed in a directory this session could not see.
         (ws / UPLOADS_DIRNAME).mkdir(parents=True, exist_ok=True)
-        (ws / ".claude" / AGENT_MEMORY_FILENAME).unlink(missing_ok=True)
+        (ws / ".claude" / "rules" / AGENT_MEMORY_FILENAME).unlink(missing_ok=True)
         entries = [e for e in WORKSPACE_LINK_ENTRIES if e != "CLAUDE.local.md"]
         if include_personal_override:
             entries.append("CLAUDE.local.md")

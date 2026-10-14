@@ -49,6 +49,7 @@ from app.api.chat import router as chat_router
 from app.auth.dependencies import get_current_user
 from app.chat.persistence import ChatRepository
 from app.chat.types import ChatSession, Surface
+from tests._slack_vault import slack_vault_fixture  # noqa: F401
 from tests._system_db import migrated_system_db
 
 
@@ -203,14 +204,8 @@ def _shared_e2e_db(monkeypatch):
 
 
 @pytest.fixture
-def slack_app(monkeypatch):
-    """Yield (TestClient, conn, state, captured_slack_calls).
-
-    Stubs ``SLACK_SIGNING_SECRET`` env, patches the sender at every
-    import site (events + sink modules both call it), and provides
-    the captured outbound calls list for assertions.
-    """
-    monkeypatch.setenv("SLACK_SIGNING_SECRET", _TEST_SIGNING_SECRET)
+def slack_app(monkeypatch, slack_vault):
+    slack_vault(SLACK_SIGNING_SECRET=_TEST_SIGNING_SECRET)
     captured: list[tuple[str, str, str]] = []
 
     async def fake_send(channel: str, thread_ts: str, text: str) -> None:
