@@ -235,6 +235,7 @@ def record_note_dependencies(memory_id: str, session_id: str | None) -> None:
     from src.sharepoint_access.dependencies import SubjectKind, record, session_files
 
     if not session_id:
+        record(SubjectKind.AGENT_MEMORY, memory_id, [])
         return
     files = session_files([session_id])
     if not files.unknown:

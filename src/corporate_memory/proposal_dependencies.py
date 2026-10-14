@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
+from src.corporate_memory.usage import ANALYST_SOURCE
 from src.repositories import improvement_proposals_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import EVIDENCE_KIND_RECHECK, EVIDENCE_KIND_WITHDRAWAL
 from src.repositories.memory_signals_pg import (
@@ -19,6 +20,7 @@ LEGACY_ITEM_EVIDENCE = "legacy_item"
 CHAT_SOURCE = "chat"
 CONTENTLESS_EVIDENCE = frozenset({"reviewer", EVIDENCE_KIND_WITHDRAWAL, EVIDENCE_KIND_RECHECK})
 NON_SHAREPOINT_SOURCES = frozenset({KAI_MEMORY_SOURCE, ORIGIN_OPEN_QUESTION})
+LEGACY_DELIVERED_SOURCES = frozenset({ANALYST_SOURCE})
 TARGET_ACTIONS = frozenset({"update", "resolve_conflict"})
 
 Evidence = Mapping[str, Any]
@@ -64,6 +66,7 @@ _EVIDENCE_RULES: tuple[tuple[Callable[[Evidence], bool], Callable[[Evidence], Fi
     (lambda e: e.get("evidence_kind") == LEGACY_ITEM_EVIDENCE, _legacy_item_files),
     (lambda e: e.get("source") == ITEM_REPORT_SOURCE and bool(_thread(e)), _reported_item_files),
     (lambda e: e.get("source") in NON_SHAREPOINT_SOURCES, _no_files),
+    (lambda e: e.get("source") in LEGACY_DELIVERED_SOURCES, _no_files),
     (lambda e: _thread(e).startswith(NOTE_THREAD_PREFIX), _note_files),
     (lambda e: e.get("source") == CHAT_SOURCE and bool(_thread(e)), _chat_files),
 )

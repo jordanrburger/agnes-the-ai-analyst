@@ -222,3 +222,8 @@ reference to the §2 list.
   check behind one owner (`_manifest_blocks_auto`, `servable`, `_digest_plan`) and no query in `collection` mode
   (§3, §4, §6); packaging rebuild by an explicit flag, not a fingerprint prefix (§6); `_in_budget_ids` reuses the
   spawn path (§5); `proposal_dependencies.py` with a dispatch table (§4).
+- Laptop sessions and session-less notes (Tomáš, 2026-10-14, option B): evidence with `source='analyst'` resolves to
+  no files, and a note written without a chat session records `none`, so both are delivered as today, like tables
+  (N8 legacy). The server cannot see which SharePoint files a laptop session read; the residual risk and the future
+  fix (a memory-signal tool that carries the session id) are tracked in #4063. Other unrecognised evidence stays
+  unknown.

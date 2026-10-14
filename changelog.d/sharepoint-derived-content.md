@@ -6,4 +6,6 @@
   `approval_policy: auto`, but only once Agnes knows which documents those conversations used. `agnes pull` ships
   knowledge packages without SharePoint content; a package built before the switch answers `403
   sharepoint_package_withdrawn` until it is rebuilt. The owner and admin lists of an agent's memory notes apply the
-  same rule. `collection` mode, the default, is unchanged.
+  same rule. Knowledge learned from laptop sessions and notes written outside an Agnes conversation are delivered
+  as before, because Agnes cannot see which documents those sessions read. `collection` mode, the default, is
+  unchanged.

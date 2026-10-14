@@ -204,7 +204,7 @@ def test_an_agent_note_carries_its_session_files_and_the_owner_view_follows_them
 
     stack = read_scope_for_request({**admin, "credential_surface": "stack"})
     browser = read_scope_for_request({**admin, "credential_surface": "all"})
-    assert readable_agent_memories([stack], notes) == [{"id": "note_typed"}]
+    assert readable_agent_memories([stack], notes) == [{"id": "note_from_a_laptop_agent"}, {"id": "note_typed"}]
     assert readable_agent_memories([browser], notes) == notes
 
 
@@ -274,10 +274,12 @@ def test_a_crawled_spreadsheet_is_stored_as_markdown_and_never_becomes_a_table(p
     assert [t for t in table_registry_repo().list_all() if t.get("bucket") == "col_sp"] == []
 
 
-def test_a_proposal_learned_from_a_laptop_session_has_an_unknown_manifest(pg_env):
+def test_a_proposal_learned_from_a_laptop_session_is_delivered_as_today(pg_env):
     from src.corporate_memory.proposal_dependencies import proposal_files
 
-    evidence = [{"evidence_kind": "signal", "source": "analyst", "thread_id": "laptop-1", "withdrawn_at": None}]
-    assert proposal_files({"action": "create", "evidence": evidence}).unknown
+    laptop = [{"evidence_kind": "signal", "source": "analyst", "thread_id": "laptop-1", "withdrawn_at": None}]
+    assert proposal_files({"action": "create", "evidence": laptop}) == dependencies.KNOWN_EMPTY
+    unrecognised = [{"evidence_kind": "signal", "source": "other", "thread_id": "x-1", "withdrawn_at": None}]
+    assert proposal_files({"action": "create", "evidence": unrecognised}).unknown
     reviewer = [{"evidence_kind": "reviewer", "source": "review", "thread_id": "", "withdrawn_at": None}]
     assert proposal_files({"action": "create", "evidence": reviewer}) == dependencies.KNOWN_EMPTY

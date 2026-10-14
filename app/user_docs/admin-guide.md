@@ -469,6 +469,11 @@ every one of them:
 - an **agent memory note** written in a conversation that used SharePoint
   documents is loaded, listed and counted only for people who can read those
   documents. Notes from before this release load as before;
+- knowledge learned from a session on an analyst's laptop, and a note written
+  outside a {{ brand }} conversation (for example by Claude Code with `agnes
+  memory notes add`), are delivered as before, like tables. {{ brand }} cannot see which
+  SharePoint documents such a session read, so this content is not checked
+  against document permissions;
 - **`agnes pull`** ships knowledge packages without SharePoint content. A
   package built before the switch is refused (`sharepoint_package_withdrawn`)
   until the next packaging run rebuilds it, and `agnes pull` removes the old
