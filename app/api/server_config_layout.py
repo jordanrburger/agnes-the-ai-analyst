@@ -2151,6 +2151,13 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 28,
     },
+    "company_decisions.enabled": {
+        "label": "Company decision log",
+        "area": "knowledge",
+        "group": "Company decisions",
+        "tier": "basic",
+        "help": "Lets people with decision rights record binding company decisions that every agent follows.",
+    },
     "semantic_layer.annotations_enabled": {
         "label": "Turn on semantic annotations",
         "area": "knowledge",

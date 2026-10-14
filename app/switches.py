@@ -559,6 +559,21 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="company_decisions",
+        config_keys=("company_decisions", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The company decision log: binding decisions recorded by people with decision rights on a "
+            "memory domain and delivered to agents as authority. Postgres-only. While off, the decision "
+            "API answers 404 and its MCP tools are hidden."
+        ),
+    ),
+    Switch(
         name="memory_trust_upstream_approval",
         config_keys=("corporate_memory_v2", "trust_upstream_approval"),
         env_var="",
