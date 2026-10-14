@@ -35,6 +35,8 @@ def policy_decision(proposal: dict[str, Any], config: dict[str, Any] | None) -> 
     if not config:
         return "review"
     payload = proposal.get("payload") or {}
+    if payload.get("admin_only") is True:
+        return "review"
     if _legacy_agent_update(proposal, payload):
         return "review"
     if _trusted_upstream(proposal, payload, config):

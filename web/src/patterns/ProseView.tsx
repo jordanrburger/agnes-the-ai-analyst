@@ -1,20 +1,16 @@
 import { Card, CopyField, DIAGRAM_LANGUAGES, Markdown, TooltipProvider } from '@keboola/design'
-import {
-  Children,
-  isValidElement,
-  useEffect,
-  useMemo,
-  type ComponentProps,
-  type ReactNode,
-} from 'react'
+import { Children, isValidElement, useMemo, type ComponentProps, type ReactNode } from 'react'
 import { ApiError } from '../api/errors'
 import { Note } from './Note'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton } from './PageSkeleton'
+import { useScrollToHash } from './scrollToHash'
 import type { QueryLike } from './IndexPage'
 import { outlineOf, proseRemarkPlugin, sectionsRemarkPlugin, type ProseHeading } from './prose'
 import './patterns.css'
 import './ProseView.css'
+
+export { useScrollToHash }
 
 type MarkdownComponents = NonNullable<ComponentProps<typeof Markdown>['components']>
 
@@ -196,22 +192,6 @@ function SiblingNav({ nav }: { nav: ProseNav }) {
       ))}
     </nav>
   )
-}
-
-function hashTarget(hash: string): string {
-  try {
-    return decodeURIComponent(hash.slice(1))
-  } catch {
-    return ''
-  }
-}
-
-export function useScrollToHash(ready: unknown) {
-  useEffect(() => {
-    if (!ready) return
-    const id = hashTarget(window.location.hash)
-    if (id) document.getElementById(id)?.scrollIntoView()
-  }, [ready])
 }
 
 function ScrollToHash({ source }: { source: string }) {

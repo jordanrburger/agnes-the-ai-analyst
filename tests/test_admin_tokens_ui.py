@@ -96,7 +96,7 @@ def test_non_admin_sees_my_tokens_page(fresh_db):
 
     client = TestClient(app)
     resp = client.get(
-        "/me/profile",
+        "/_legacy/me/profile",
         headers={"Accept": "text/html"},
         cookies={"access_token": sess},
     )
@@ -139,7 +139,7 @@ def test_admin_sees_my_tokens_on_tokens_path(fresh_db):
 
     client = TestClient(app)
     resp = client.get(
-        "/me/profile",
+        "/_legacy/me/profile",
         headers={"Accept": "text/html"},
         cookies={"access_token": admin_sess},
     )
