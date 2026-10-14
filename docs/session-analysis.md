@@ -162,6 +162,15 @@ its watermark where it was and re-reads the same page next tick (the
 conversations it already finished are cache hits); the analyst runner leaves
 the unvisited sessions unmarked and picks them up next tick.
 
+A failure the provider would return for every conversation — the model is not
+served (`LLMModelNotFoundError`, e.g. a mistyped `session_analysis.model` or a
+model not enabled in Vertex Model Garden), the credentials are rejected
+(`LLMAuthError`) or the budget is spent (`LLMQuotaExhaustedError`) — is not a
+per-conversation failure. The chat driver starts no further calls once it sees
+one, holds its watermark, and re-raises it so the `session-facets` job is
+`failed` with the provider's error rather than `done`. A refusal or an
+unparseable answer for one conversation still advances past it.
+
 The chat driver resumes from a keyset watermark in `export_watermarks`
 (`(last_message_at, id)` of the last row on the page, straight from
 `iter_conversations`'s `keys` — never a record's own `conversation_end`) and
@@ -418,6 +427,48 @@ runner offers it again. After three incomplete attempts the capture is
 Deleting a chat or an account, and transcript retention, delete a
 conversation's signals and capture state together with its facets. Nothing
 here is delivered to agents yet; this is the capture stage only.
+
+## Memory usage attribution
+
+`memory_item_usage` records which corporate-memory item revisions a
+conversation was given (`delivered`) or found in a knowledge search
+(`retrieved`), keyed `(source, thread_id)` exactly like `session_facets`, so
+`MemoryItemUsagePgRepository.usage_for_item` joins usage to the facet verdict.
+Writers go through `src/corporate_memory/usage.py`, which takes the source
+explicitly.
+
+- **`chat`**: delivery is recorded when the sandbox's `km_*.md` set is
+  rendered (`app/chat/memory_rules.py`); retrieval when a chat-bound session
+  calls `GET /api/knowledge/search`.
+- **`analyst`**: `agnes pull` keeps a bounded history of the bundles it wrote
+  in `<workspace>/.claude/agnes/memory-manifest.json`. `agnes push` sends,
+  with each Claude Code upload, the bundle in effect at the transcript's first
+  timestamp as the `memory_manifest` form field. The server derives the
+  `thread_id` from the stored transcript with
+  `services.session_pipeline.lib.thread_id_of`, the same helper the facets
+  processor uses, keeps only items the caller can still receive
+  (`select_items(audience_for(user))`), and records `delivered`. `agnes
+  search` and the laptop MCP `knowledge_search` send `CLAUDE_CODE_SESSION_ID`
+  as `client_session_id`, recorded as `retrieved` under that id; Claude Code
+  names the transcript after the same id and writes it as every turn's
+  `sessionId`. A session on the workspace's private list sends no id. The id
+  is honored only on bearer-token requests (never a cookie, so a cross-site
+  GET cannot write), and an analyst thread belongs to the first user who
+  wrote it: `record(..., bind_to_user=True)` refuses rows from anyone else.
+- Codex sessions record no analyst usage: Codex reads no `.claude/rules`, so
+  `agnes push` sends no manifest for them, and the CLI sends only the Claude
+  Code session id with a search.
+- **Telemetry-only sessions get no `delivered` rows.** A Claude Code session
+  ingested through live telemetry, with no `agnes push` upload, has facets
+  under `('analyst', <session id>)` and receives `retrieved` rows from CLI
+  searches (same id), but the manifest only travels with an upload, so its
+  delivery is not attributed and Impact undercounts delivery for those users.
+- Retracting a session or purging a chat deletes its usage rows with its
+  facets and signals (`src/session_purge.py`). `DELETE
+  /api/upload/sessions/{filename}` also deletes the caller's own analyst rows
+  for the session id the filename names, and `agnes mark-private` sends it
+  even for a session it never uploaded, so `/agnes-private` erases what
+  earlier searches recorded.
 
 ## Triggering a run manually
 

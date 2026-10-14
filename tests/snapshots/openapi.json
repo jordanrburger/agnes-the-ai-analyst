@@ -15028,6 +15028,18 @@
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "type": "string"
+          },
+          "memory_manifest": {
+            "anyOf": [
+              {
+                "maxLength": 262144,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Manifest"
           }
         },
         "required": [
@@ -49391,6 +49403,119 @@
         "title": "RecipeDetail",
         "type": "object"
       },
+      "RecipeOut": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "related_table_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Related Table Ids",
+            "type": "array"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "sql_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sql Template"
+          },
+          "status": {
+            "default": "prod",
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title"
+        ],
+        "title": "RecipeOut",
+        "type": "object"
+      },
       "RecipeRelatedTable": {
         "properties": {
           "id": {
@@ -52496,17 +52621,6 @@
             ],
             "title": "Input Tokens"
           },
-          "items_extracted": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Items Extracted"
-          },
           "mcp_calls": {
             "anyOf": [
               {
@@ -52528,15 +52642,6 @@
               }
             ],
             "title": "Output Tokens"
-          },
-          "pipeline_status": {
-            "enum": [
-              "pending",
-              "processed",
-              "extracted"
-            ],
-            "title": "Pipeline Status",
-            "type": "string"
           },
           "primary_model": {
             "anyOf": [
@@ -52642,8 +52747,7 @@
         "required": [
           "session_file",
           "tokens_total",
-          "processed",
-          "pipeline_status"
+          "processed"
         ],
         "title": "SelfSessionRow",
         "type": "object"
@@ -90539,7 +90643,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RecipeOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -90609,7 +90715,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/RecipeOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -125064,6 +125172,25 @@
             }
           },
           {
+            "description": "The Claude Code session the search runs in, sent by the analyst CLI. Memory items in the results are recorded as retrieved by that session, so they count toward its uploaded conversation's attribution.",
+            "in": "query",
+            "name": "client_session_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_\\-]{1,150}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The Claude Code session the search runs in, sent by the analyst CLI. Memory items in the results are recorded as retrieved by that session, so they count toward its uploaded conversation's attribution.",
+              "title": "Client Session Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -130281,7 +130408,7 @@
     },
     "/api/me/stats/sessions": {
       "get": {
-        "description": "Paginated session list for the calling user.\n\nJoins ``usage_session_summary`` (processed=true) with a filesystem\nscan of un-processed JSONL so a session appears immediately even\nbefore the UsageProcessor runs.  Additionally enriches each row\nwith verification-pipeline status (from ``session_processor_state``)\nand a ``download_url`` when the uploaded JSONL exists in\n``${DATA_DIR}/user_sessions/<user_id>/``.",
+        "description": "Paginated session list for the calling user.\n\nJoins ``usage_session_summary`` (processed=true) with a filesystem\nscan of un-processed JSONL so a session appears immediately even\nbefore the UsageProcessor runs; ``processed`` is false until it has.\nEach row carries a ``download_url`` when the uploaded JSONL exists in\n``${DATA_DIR}/user_sessions/<user_id>/``.",
         "operationId": "list_self_sessions_api_me_stats_sessions_get",
         "parameters": [
           {
@@ -132022,7 +132149,7 @@
     },
     "/api/memory/proposals": {
       "get": {
-        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead; those are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.",
+        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;\nboth are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.",
         "operationId": "list_memory_proposals_api_memory_proposals_get",
         "parameters": [
           {
@@ -132069,7 +132196,8 @@
               "default": "memory",
               "enum": [
                 "memory",
-                "semantic_model"
+                "semantic_model",
+                "source_gap"
               ],
               "title": "Target Kind",
               "type": "string"
@@ -140856,7 +140984,7 @@
     },
     "/api/upload/sessions": {
       "post": {
-        "description": "Upload a Claude session transcript (JSONL).\n\nThe stored file is handed to the usage processor immediately (background\ntask), so its tokens show up in usage data seconds after the push instead\nof on the next ten-minute sweep. The sweep stays as the catch-up path for\ncollector-ingested files and for one-shots that fail here.",
+        "description": "Upload a Claude session transcript (JSONL).\n\nThe stored file is handed to the usage processor immediately (background\ntask), so its tokens show up in usage data seconds after the push instead\nof on the next ten-minute sweep. The sweep stays as the catch-up path for\ncollector-ingested files and for one-shots that fail here.\n\n``memory_manifest`` is optional: a JSON list of ``{\"id\", \"revision\"}``, the\ncorporate-memory items the workspace's bundle carried when the session\nstarted. Items the caller can still receive are recorded as delivered to\nthe session's conversation, and the response reports how many as\n``memory_delivered``. A malformed manifest records nothing and never fails\nthe upload.",
         "operationId": "upload_session_api_upload_sessions_post",
         "parameters": [
           {
