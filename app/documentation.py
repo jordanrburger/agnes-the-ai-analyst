@@ -163,9 +163,9 @@ def _gate_semantic_annotations() -> bool:
 
 
 def _gate_company_decisions() -> bool:
-    from app.instance_config import get_company_decisions_enabled
+    from app.web.router import _company_decisions_available
 
-    return bool(get_company_decisions_enabled())
+    return _company_decisions_available()
 
 
 #: ``requires:`` values → the predicate that draws that feature's nav entry
