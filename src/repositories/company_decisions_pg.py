@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src.models.company_decisions import CompanyDecision
+from src.models.knowledge import MemoryDomain
 
 PENDING = "pending"
 ACTIVE = "active"
@@ -108,7 +109,12 @@ class CompanyDecisionsPgRepository:
                 reach.append(t.c.domain_id.in_(list(reach_domain_ids)))
             if reach_domainless:
                 reach.append(t.c.domain_id.is_(None))
-            visible = [sa.and_(t.c.status == ACTIVE, sa.or_(*reach))]
+            domains = MemoryDomain.__table__
+            live_domain = sa.or_(
+                t.c.domain_id.is_(None),
+                sa.exists().where(domains.c.id == t.c.domain_id, domains.c.deleted_at.is_(None)),
+            )
+            visible = [sa.and_(t.c.status == ACTIVE, live_domain, sa.or_(*reach))]
             owned = list(owned_domain_ids)
             if owned:
                 visible.append(t.c.domain_id.in_(owned))

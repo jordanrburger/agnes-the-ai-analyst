@@ -100,6 +100,22 @@ def test_owner_records_a_binding_decision_that_only_its_audience_sees(env):
     nulled = client.patch(f"{BASE}/{decision['id']}", json={"title": None}, headers=_h(tokens["owner"]))
     assert nulled.status_code == 422
     assert _record(client, tokens["owner"], finance, title="   ").status_code == 422
+    for reader in ("reader", "head_agent"):
+        seen = client.get(BASE, headers=_h(tokens[reader])).json()
+        assert [i["id"] for i in seen["items"]] == [decision["id"]]
+    from src.repositories import memory_domains_repo
+
+    memory_domains_repo().delete(finance)
+    for reader in ("reader", "head_agent", "admin_agent"):
+        assert client.get(BASE, headers=_h(tokens[reader])).json()["items"] == []
+        assert client.get(f"{BASE}/{decision['id']}", headers=_h(tokens[reader])).status_code == 404
+    for keeper in ("owner", "admin"):
+        assert client.get(f"{BASE}/{decision['id']}", headers=_h(tokens[keeper])).status_code == 200
+        kept = client.get(BASE, headers=_h(tokens[keeper])).json()
+        assert [i["id"] for i in kept["items"]] == [decision["id"]]
+    gone = _record(client, tokens["owner"], finance)
+    assert gone.status_code == 422
+    assert gone.json()["detail"]["code"] == "unknown_domain"
 
 
 def test_curators_and_agents_cannot_record(env):

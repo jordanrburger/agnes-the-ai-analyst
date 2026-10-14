@@ -8,7 +8,7 @@ from app.auth.dependencies import is_person_token_payload
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.resource_types import ResourceType
 from src.corporate_memory.delivery import DeliveryAudience, audience_for
-from src.repositories import resource_grants_repo
+from src.repositories import memory_domains_repo, resource_grants_repo
 from src.repositories.company_decisions_pg import ACTIVE, PENDING, REJECTED
 from src.service_accounts import is_person
 
@@ -55,6 +55,10 @@ def reaches(audience: DeliveryAudience, domain_id: str | None) -> bool:
     return audience.domain_ids is None or domain_id in audience.domain_ids
 
 
+def domain_live(domain_id: str | None) -> bool:
+    return domain_id is None or memory_domains_repo().get(domain_id) is not None
+
+
 def holds_person_credential(user: Any, token_payload: dict | None) -> bool:
     return not isinstance(user, PRINCIPAL_TYPES) and is_person(user) and is_person_token_payload(token_payload)
 
@@ -77,4 +81,4 @@ def can_see(view: Visibility, row: dict[str, Any]) -> bool:
         return True
     if row["status"] in (PENDING, REJECTED):
         return view.party_user_id is not None and view.party_user_id in (row["recorded_by"], row["decided_by_user_id"])
-    return row["status"] == ACTIVE and reaches(view.audience, row["domain_id"])
+    return row["status"] == ACTIVE and reaches(view.audience, row["domain_id"]) and domain_live(row["domain_id"])

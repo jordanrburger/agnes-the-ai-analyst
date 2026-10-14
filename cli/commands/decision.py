@@ -57,12 +57,14 @@ def list_decisions(
     ),
     domain: str = typer.Option("", "--domain", help="Only this memory domain id"),
     limit: int = typer.Option(50, "--limit", help="Page size, 1-200"),
+    offset: int = typer.Option(0, "--offset", help="Skip this many decisions"),
     as_json: bool = typer.Option(False, "--json", help="Print JSON"),
 ):
     """List company decisions you can see."""
     params = {
         "status": status,
         "limit": limit,
+        "offset": offset,
         **({"q": search} if search else {}),
         **({"domain_id": domain} if domain else {}),
     }
@@ -78,7 +80,8 @@ def list_decisions(
     for row in data["items"]:
         _show(row, False)
     if data.get("has_more"):
-        typer.echo("More decisions exist; raise --limit or narrow the search.")
+        next_offset = offset + len(data["items"])
+        typer.echo(f"More decisions exist; use --offset {next_offset} or narrow the search.")
 
 
 @decision_app.command("show")
