@@ -330,8 +330,6 @@ export function promptSection(
           await deps.client.bindGit(kind, path)
         } else if (prompt.source_mode === 'git') {
           await deps.client.setSource(kind, 'editor')
-          const content = String(values.content ?? '')
-          if (content !== prompt.default) await deps.client.save(kind, content)
         } else {
           await deps.client.save(kind, String(values.content ?? ''))
         }
