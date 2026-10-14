@@ -6,7 +6,7 @@ from typing import Any, cast
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.engine import Connection, Engine, RowMapping
 
 from src.models.sharepoint_access import (
     SpAclEntryExclusion,
@@ -436,7 +436,7 @@ class SharePointAclPgRepository:
         batch = list(rows)
         if not batch:
             return 0
-        d, b = self._drives, self._bindings
+        d = self._drives
         with self._engine.begin() as conn:
             drive = (
                 conn.execute(
@@ -449,31 +449,46 @@ class SharePointAclPgRepository:
             )
             if drive is None:
                 raise LookupError(f"drive {drive_id} of connection {connection_id} is not registered")
-            corpus_of = self._collections_of(conn, [x.corpus_file_id for x in batch])
-            values = [
-                {
-                    "corpus_file_id": x.corpus_file_id,
-                    "corpus_id": corpus_of.get(x.corpus_file_id),
-                    "connection_id": connection_id,
-                    "site_id": drive["site_id"],
-                    "drive_id": drive_id,
-                    "item_id": x.item_id,
-                    "parent_item_id": x.parent_item_id,
-                    "acl_set_id": None,
-                    "binding_state": "unverified",
-                    "binding_version": drive["binding_version"],
-                }
-                for x in batch
-            ]
-            stmt = pg_insert(b)
-            stmt = stmt.on_conflict_do_update(
-                index_elements=["corpus_file_id"],
-                set_={
-                    col: stmt.excluded[col]
-                    for col in ("corpus_id", "connection_id", "site_id", "drive_id", "item_id", "parent_item_id")
-                },
-            )
-            conn.execute(stmt, values)
+            return self._write_unverified(conn, connection_id, drive_id, drive, batch, reindexed=False)
+
+    def _write_unverified(
+        self,
+        conn: Connection,
+        connection_id: str,
+        drive_id: str,
+        drive: RowMapping,
+        batch: list[UnverifiedBinding],
+        *,
+        reindexed: bool,
+    ) -> int:
+        corpus_of = self._collections_of(conn, [x.corpus_file_id for x in batch])
+        if reindexed:
+            batch = [x for x in batch if x.corpus_file_id in corpus_of]
+            if not batch:
+                return 0
+        values = [
+            {
+                "corpus_file_id": x.corpus_file_id,
+                "corpus_id": corpus_of.get(x.corpus_file_id),
+                "connection_id": connection_id,
+                "site_id": drive["site_id"],
+                "drive_id": drive_id,
+                "item_id": x.item_id,
+                "parent_item_id": x.parent_item_id,
+                "acl_set_id": None,
+                "binding_state": "unverified",
+                "binding_version": drive["binding_version"],
+            }
+            for x in batch
+        ]
+        columns: tuple[str, ...] = ("corpus_id", "connection_id", "site_id", "drive_id", "item_id", "parent_item_id")
+        if reindexed:
+            columns = (*columns, "acl_set_id", "binding_state", "binding_version")
+        stmt = pg_insert(self._bindings)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["corpus_file_id"], set_={col: stmt.excluded[col] for col in columns}
+        )
+        conn.execute(stmt, values)
         return len(values)
 
     def drop_binding(self, corpus_file_id: str) -> None:
@@ -485,7 +500,7 @@ class SharePointAclPgRepository:
         batch = list(rows)
         if not batch:
             return 0
-        d, b = self._drives, self._bindings
+        d = self._drives
         with self._engine.begin() as conn:
             drive = (
                 conn.execute(
@@ -499,30 +514,7 @@ class SharePointAclPgRepository:
             )
             if drive is None:
                 return 0
-            stmt = pg_insert(b)
-            columns = ("connection_id", "site_id", "drive_id", "item_id", "parent_item_id", "acl_set_id")
-            stmt = stmt.on_conflict_do_update(
-                index_elements=["corpus_file_id"],
-                set_={col: stmt.excluded[col] for col in (*columns, "binding_state", "binding_version")},
-            )
-            conn.execute(
-                stmt,
-                [
-                    {
-                        "corpus_file_id": x.corpus_file_id,
-                        "connection_id": connection_id,
-                        "site_id": drive["site_id"],
-                        "drive_id": drive_id,
-                        "item_id": x.item_id,
-                        "parent_item_id": x.parent_item_id,
-                        "acl_set_id": None,
-                        "binding_state": "unverified",
-                        "binding_version": drive["binding_version"],
-                    }
-                    for x in batch
-                ],
-            )
-        return len(batch)
+            return self._write_unverified(conn, connection_id, drive_id, drive, batch, reindexed=True)
 
     def sets_due_refresh(self, connection_id: str, drive_id: str, older_than: datetime | None) -> list[dict[str, Any]]:
         s = self._sets
