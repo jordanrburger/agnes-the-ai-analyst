@@ -56,8 +56,11 @@ Not verified, and where the plan checks it:
   `write`, `owner` grant" rule handles it. PR #3319 saw another custom level reported as `read`, and read-only
   consent cannot read which level an entry uses. Slice 2 reads each
   site's role definitions (`_api/web/roledefinitions`); a site that defines a level without "Open Items" is flagged
-  on the connection page and its SharePoint content stays hidden until an admin confirms the level is not used for
-  documents (fail closed). Hidden-membership site groups are measured (validation E10).
+  on the connection page. Decided 2026-10-13 (product owner), the same lightweight treatment as restricted site
+  access: the site's content is not hidden. Agnes warns on the connection panel, in the wizard scope step and in
+  the `read_model` help text that such a level may be reported by Graph as `read` and Agnes may then let its holders
+  read the content. No storage, audit, migration or CLI. Hidden-membership site groups are measured (validation
+  E10).
 
 ## 2. How the switch-over works (refines design §7)
 
@@ -100,7 +103,19 @@ is ready, without adding a wider path:
   the `ReadScope` and ask `scope.sp_enforced`, and these are the only mode checks outside `ReadScope`:
   1. `manifest_readable` for a subject with no record;
   2. the `agnes pull` package build and download (packages without SharePoint-origin chunks);
-  3. hiding legacy alias rows without a file (slice 4).
+  3. hiding legacy alias rows without a file (slice 4);
+  4. the content freshness path (slice 5): `content_managed` (a walked drive **and** `read_model.current() ==
+     "document"`) decides whether a drive's content and its security-notification subscription move to
+     `sp-content-delta`; it is the one job-side reader of the switch, because a job serves no reader and so has no
+     `ReadScope`; slice 8 makes it "walked" alone. After a rollback to `collection` the content stream and the
+     subscription return to today's path (#3449 handler, subscription without `includesecuritywebhooks`); a webhook
+     secret already moved to the vault stays there and rotates in the vault;
+  5. a corporate memory proposal whose dependency manifest is unknown goes to review instead of applying
+     automatically (slice 6a, N6). Only in `document` mode, so `collection` mode keeps today's approval rule;
+  6. a digest regeneration drops the previous output when a dependency of the previous version is no longer an
+     input (slice 6a); in `collection` mode it feeds the previous output forward as today and the new version carries
+     the union of both versions' files, so digest prompts on the customer instance do not change. The digest
+     fingerprint also includes the mode, so every digest regenerates once at the switch.
   Slice 8 deletes `sp_enforced`, so the type checker finds every remaining use.
 - **No switch guard.** `collection` mode is today's behaviour, so no state of the instance makes `document` mode
   wider than `collection`: an unclassified SharePoint file in `collection` mode follows today's rule, an old process
@@ -176,7 +191,7 @@ builds a SharePoint-only restriction for it. O2, O3 and O4 were decided on 2026-
 | Decision | Built | Slice |
 |---|---|---|
 | O1 existence | (b), decided 2026-10-10 | 4 |
-| O2 consent | (c), decided 2026-10-12: read-only `Sites.Selected` (site role `read`) on Graph and SharePoint, because the customer will not grant full control; folder, library and web permission changes take the `410` path, and two cursors keep content fresh | 5 |
+| O2 consent | (b), decided 2026-10-13 after the parity test (REPORT §12.6): read-only `Sites.Selected` (site role `read`) on Graph and SharePoint plus the SharePoint change log after a `410`, with (c) as the fallback (known-set refresh, walk); was (c) on 2026-10-12 because the customer will not grant full control; two cursors keep content fresh | 5 |
 | O3 store owner | decided 2026-10-12: this plan ships its own SharePoint tables (slice 2); once the source-native implementation is finished, they move onto it in a later change, not part of this plan | 2 |
 | O4 Folder Reindex | (b), decided 2026-10-12: only a caller who can open the folder in SharePoint (the folder's nearest ACL root readable); counts and names per caller | 7 |
 | N1 redeemed organization links | grant nothing; the connection page counts files with redeemed links and their redeemers; one log line per such entry (site id, drive id, item id, permission id, link scope, redeemers' ids) | 2 |
@@ -195,7 +210,7 @@ builds a SharePoint-only restriction for it. O2, O3 and O4 were decided on 2026-
 |---|---|---|---|---|---|
 | 0 | Stop mirrored mode from deleting content | refusal of `access_mode: mirrored` | — | switch refused on the local instance | S |
 | 1 | Read foundation | human caller (same identity as tables), `sp_origin`, `ReadScope` with `sp_enforced` on every read method (admin bypass as for tables), the dependency store with `legacy` records, `manifest_readable`, `read_model` switch (stays `collection`) | — | in `document` mode nobody sees SharePoint content except a `surface=all` admin; `collection` mode unchanged | L |
-| 2 | Permission store and discovery | tables, rate limiter, SharePoint REST client, mapper, first walk, membership snapshots | 1 | 471 ACL sets `ok` on mirror-a (467 roots, 3 fixture roots, the drive root); persona snapshots equal SharePoint and Entra; the N1 and N9 counts and log lines (S27, S28 data part) | L |
+| 2 | Permission store and discovery | tables, rate limiter, SharePoint REST client, mapper, first walk, membership snapshots | 1 | 472 ACL sets `ok` on mirror-a (467 roots, 3 fixture roots, `C/c-notes.docx` (unique since 2026-10-12 for S28), the drive root); persona snapshots equal SharePoint and Entra; the N1 and N9 counts and log lines (S27, S28 data part) | L |
 | 3 | Predicate on search and collections | `readable_sp_sets`, converted text surfaces, readiness on the connection page | 2 | S03, S06, S07, S08 (text), S21, F01; latency within budget | L |
 | 4 | Fact graph and aliases | per-file graph visibility, alias provenance by file, readable facets | 3 | S01, S04, S08 step 3, S23 | L |
 | 5 | Freshness | `sp-delta` with two cursors, webhook generation, recovery, reconcile, `410` path, staleness | 2 | S10–S15, S19, S22, F02, F03, F07–F09 with timings | L |
@@ -308,7 +323,7 @@ predicate. Nothing changes in `collection` mode.
    `_alias_readable_sql` and their hand-bound parameters; the filter is therefore before any `LIMIT`, count or rank.
    An admin with a `surface=all` credential gets "all" for both parts through `access_policy._is_admin_bypass`, made
    public in this PR so the scope calls the table check and does not copy it; a `surface=stack` credential is
-   filtered (N5). `sp_enforced` and the three residual mode checks of §2 are listed in the PR description.
+   filtered (N5). `sp_enforced` and the residual mode checks listed in §2 are listed in the PR description.
    Also under the scope (found while planning the slice, 2026-10-12): `revealed` corrections pass only the
    collection part, never the SharePoint part; the admin fast paths that read membership and stats tables run only
    when `scope.unrestricted`; and admin routes that return SharePoint content or names (access picker search,
@@ -402,7 +417,7 @@ which principals each signed-in user holds. Reads do not use it yet.
 10. **Consent check before the switch on the customer instance** (read-only): run the walk against one library on
     the customer's tenant from a staging instance, to measure its real rate limit and root count.
 
-**Check.** On mirror-a: the walk finishes in about 45 min; 471 ACL sets (467 + 3 fixture + library root), 0
+**Check.** On mirror-a: the walk finishes in about 45 min; 472 ACL sets (467 + 3 fixture + `C/c-notes.docx`, unique since 2026-10-12 for S28, + library root), 0
 `partial`; every fixture file is bound to the ACL set the inventory names; the eight personas' snapshots equal Entra
 (`transitiveMemberOf`) and SharePoint REST (Members group). The limiter keeps sub-request `429`s below 5 % and the
 job never fails on them. Remove `e2e-p-direct` from `A/unique.xlsx` with the job paused: the next walk changes that
@@ -457,7 +472,7 @@ slice 2's walk, `document` mode:
 3. `node_alias_sources.corpus_file_id` (migration, PK change, consolidation upsert, the DuckDB migration script):
    alias writes record the file; deletes and replaces remove the file's alias rows in the same transaction as its
    claims and delete aliases left without a source (code map §2.4 lists the five delete paths). Legacy rows without
-   a file are hidden for SharePoint collections when `scope.sp_enforced` (one of the three residual mode checks of
+   a file are hidden for SharePoint collections when `scope.sp_enforced` (a residual mode check listed in
    §2) until re-extraction (a backfill job re-runs fact extraction per collection, budgeted).
 4. Library facets and typeahead: labels from aliases with a readable file source; counts from readable claims with
    tiers and `wrong`/`restricted` corrections. The per-collection membership tables cannot express per-file access:
@@ -491,11 +506,12 @@ alias that only one deleted file carried disappears while its entity stays throu
    `shared` and previously a root → its subtree re-binds to the nearest ancestor root with one `UPDATE … WHERE
    acl_set_id = :old` through `parent_acl_set_id`; a moved item or folder → re-bind it and its subtree (enumerated
    by folder delta, roots found by `ancestry.nearest_acl_root()`). Never depends on `sharedChanged` (validation §2.2).
-3. **`410` on the `acl_cursor`**: the four steps of design §3.3: refresh known ACL sets and site groups at once,
-   re-seed with `token=latest`, enqueue `sp-acl-walk` for the background re-enumeration, keep bindings until the
-   staleness limit. The re-seeded `acl_cursor` reports every item changed after the `410`, so a new file is bound at
-   once to its nearest known root. Only a file whose ancestor chain crosses a folder whose root status changed in the
-   gap stays `unverified` until the walk reaches it. `410` on the `content_cursor`: full listing with removal by absence.
+3. **`410` on the `acl_cursor`** (rewritten in slice 5 for the change log, design §3.3 v7): re-seed with
+   `token=latest` and refresh site groups; read the SharePoint change log from the last good cursor and re-read only
+   the changed items; on a library- or web-level row refresh the known sets (path phase first) without a walk; on any
+   other fallback refresh the known sets and queue a walk. A walk runs only for the first baseline, after such a
+   fallback, and daily as a safety net (`walk_trigger` records why). `410` on the `content_cursor`: full listing with
+   removal by absence.
 4. **A 5-minute `acl_cursor` read per drive, as a backstop.** Security webhooks arrived in about 30 s for every
    change measured, site-group membership included (validation §2.2), but PR #3319 saw one revoke without a
    notification. The recovery dispatcher row also bumps `requested_gen` of every drive whose `acl_cursor` has not
@@ -512,11 +528,47 @@ alias that only one deleted file carried disappears while its entity stays throu
    touches only the notification channel: it never resets or re-seeds an existing cursor and enqueues no crawl, so
    nothing is downloaded, converted or sent to fact extraction again. The #3449 handler cursor
    (`webhook_delta_cursors`) and the held-cursor logic go.
-7. **Recovery dispatcher** (scheduler row every 5 min) and **reconcile** (every 3 h: delta catch-up, ACL set refresh
-   due at `fetched_at + 2 h` with jitter, membership refresh).
+7. **Recovery dispatcher** (scheduler row every 5 min) and **reconcile** (every 3 h: content catch-up, failed-item
+   replay, orphan probes). The dispatcher also queues the ACL set refresh of a drive when one indexed query finds a
+   set past `fetched_at + refresh_interval_hours` (the refresh then reads every set due with jitter); a set whose last
+   attempt failed is retried after a 10-min backoff, and so is a membership user (both retry on the next run after
+   the failure: ACL ≤ 15 min, membership ≤ 15 min). Changed in slice 5's e2e
+   (2026-10-13, F02): with the refresh only on the reconcile, sets went stale when refresh × 1.2 + reconcile ≥ max
+   age, and content stayed hidden for up to a reconcile interval after a Graph outage ended.
 8. **Staleness**: the `sharepoint.access` section read by `settings.py`: `max_age_hours` (24, clamped 1–72),
-   `refresh_interval_hours` (2), `reconcile_interval_hours` (3), with the cross-key check (refresh + jitter < max
-   age) in one place.
+   `refresh_interval_hours` (2), `reconcile_interval_hours` (3), with the cross-key check (refresh + jitter + the
+   5-min dispatch < max age) in one place.
+   **Bounds** (agreed in slice 5's e2e, 2026-10-13). Detection is the webhook (measured 29–33 s) or the 5-min
+   backstop. A permission change the ACL delta reports, and a file moved under other permissions (including into a
+   new root during a `410` gap), is applied right after detection (measured about 35 s end to end). A change that
+   costs a `410` (read-only consent, O2: a folder, library or web permission change) is applied by the full refresh,
+   whose first phase reads only the sets on the path of served files (ancestor folders, roots above bound files, the
+   drive root) and commits them before the rest: detection + `path_sets` × 5 RU / `rate_limit_ru_per_minute` + about
+   10 s (mirror-a: 475 reads in 2 min 12 s for the whole refresh). **O2 limit for a newly broken folder**: such a
+   folder is found by whichever of the two `410` paths finishes first, so the bound is detection + min(phase-1 reads
+   × 5 / rate + ~10 s, the walk's listing (~45 min per million items) + its permission reads). The crossover is about
+   9,000 path folders at the default 1,000 RU/min. Worked example, a production library measured read-only on
+   2026-10-08: one drive, ~970k items, 329k served files in 66k path folders (median depth 8-9, max 16), 388 roots.
+   Reading the ancestor folders would take ~66k × 5 / 1,000 ≈ 5.5 h, longer than the walk's listing, so the refresh
+   leaves them to the walk (`ancestors_left_to_walk`) and a newly broken folder is applied by the walk (~45 min); a
+   change on one of the 388 known roots is applied within detection + ~2 min.
+   **Change-log fast path** (approved 2026-10-13 after the parity test with Graph + SharePoint `Sites.Selected` read):
+   on a `410`, `sp-delta` reads `POST _api/site/getchanges` from the last good cursor's ticks (permission flags only),
+   maps the changed list items to drive items and re-reads `/permissions` only for them, inline on LIGHT (≤ 120
+   items, ≤ 50 s per run, continuation with the token). Measured on mirror-a: a folder grant applied 34 s after the
+   change with 5 log rows and 1 permission read. It falls back to the path phase, and queues the walk, on a
+   library- or web-level row, more than 120 items, an HTTP error, an unmappable item, an unrecognised row or a
+   failed read (`walk_trigger = changelog_<reason>`). SP group membership is not in the app-only log and stays on
+   the membership chain. When the log succeeds no walk is queued; instead the dispatcher queues a walk for any
+   drive with no completed walk in 24 h (`walk_trigger = daily`), which catches what the log does not show. Daily
+   walk cost: listing pages (1,000 items each) + one `/permissions` read per root; mirror-a 1.16M items: 1,189
+   requests, 4,704 RU, 47 min (mirror-a walk stats, 2026-10-13); the production library above (production aggregates
+   2026-10-08: ~973k crawled items in its one drive, 388 + 79 = 467 roots across its two connections on that drive):
+   ~4,100 RU and ~40 min a day. Every refresh and continuation runs at
+   most ~1 min and continues in a new run of the same priority (path phase priority 10). The status shows `path_sets`
+   of the last full refresh, so an admin sees which side of the crossover a drive is on. The content stream keeps
+   today's `extraction.webhook_min_interval_s` guard, so a content-only change (an edit, a new file, a move out of
+   every scope) is applied within `webhook_min_interval_s` + about 15 s of the previous content read.
 9. **The crawler's fast path** stops using the shard planner and folder-delta targets; full crawls and shards stay
    for the reconcile and first load. Failed-item replay moves to the reconcile.
 
@@ -556,12 +608,15 @@ alias that only one deleted file carried disappears while its entity stays throu
    - agent memory notebooks: from the turn's marks (slice 6b); notes from before the release have a `legacy` record
      and load as today, as N8 does for corporate memory. Built in this final form only: the switch flips after
      slice 7, so no interim rule is needed.
-2. **`agnes pull`**: when `scope.sp_enforced` (one of the three residual mode checks of §2), packages exclude
+2. **`agnes pull`**: when `scope.sp_enforced` (a residual mode check listed in §2), packages exclude
    SharePoint-origin chunks and earlier package URLs answer 403. The design's
    `sharepoint.laptop_distribution` setting is not added: only its `false` behaviour is built, and the key comes with
    the `true` path of D7, which this plan does not build.
 3. **Collection-derived SQL tables**: SharePoint spreadsheets already never become `table_registry` rows (design H6:
    the crawl stores every file as Markdown). Add one test that keeps it so (security property).
+   Verified 2026-10-13 (#4182): true for crawled files. User uploads in a collection that also receives SharePoint
+   scopes keep their tables on today's rule (decided by sp-acl-impl-lead, option (a)); §6 counts them before the
+   switch.
 
 **Check.** S05 (digest 404 for `p-none`, no memory item cites a `B/` file, pull manifest has no SharePoint package);
 S29 (a proposal supported by two personas applies automatically only after its manifest is written, and then reaches
@@ -621,7 +676,7 @@ hidden until the permission check runs), after slices 5 and 7.
   `AGNES_ACL_GUARANTEE_MODE`, `AGNES_SP_SUBSCRIPTION_DAYS` and `AGNES_SP_SUBSCRIPTION_RENEW_WITHIN_HOURS` are removed
   (their replacements are `sharepoint.access` keys);
 - the `read_model` switch, `read_model.current()`, the classification validator, `ReadScope.sp_enforced` (the type
-  checker then finds the three residual mode checks of §2) and the `collection` branch of `ReadScope`;
+  checker then finds the residual mode checks listed in §2) and the `collection` branch of `ReadScope`;
 - on an instance that upgrades while still on `collection` (on-prem, fleet), the release runs the classification and
   the first walk before it drops the mode, or the operator announces D18 for that instance;
 - legacy alias rows without `corpus_file_id`;
@@ -642,7 +697,17 @@ lost; every SharePoint file still bound; the leak matrix unchanged before and af
    SharePoint-API `Sites.Selected` (the existing site grants cover it) and Graph `User.Read.All`.
 3. Slices 3–7 deployed (6a, 6b and 7 are built alongside 4 and 5); Run B of the whole test plan passes on the test
    tenant.
-4. Announce (D18), then switch the customer instance to `document`. TEAG-314's reworded negative test (O1(b)) runs
+4. Before the switch, confirm with the customer's IT that they use neither restricted site access nor restricted
+   content discovery on the connected sites (Agnes cannot read either with read-only consent and treats an unread
+   policy as not restricted, design §3.4). Announce (D18), then switch the customer instance to `document`. TEAG-314's reworded negative test (O1(b)) runs
    there with `p-none`-like users, read-only.
+   Before the switch, count read-only on the customer instance the collections that hold both SharePoint-crawled
+   files and user uploads (a SharePoint scope was routed into an existing collection; files with no `graph:` anchor in
+   a scope collection, or in a collection that has `graph:` anchors), and how many upload files `document` mode would
+   hide, since the origin classification marks them SharePoint (fail closed). If there are any, decide with Tomáš
+   before the switch (slice 6a, H6).
+   After the first walk on the customer instance, and before the switch, check on the connection panel whether a
+   connected site defines a custom permission level without "Open Items". If one does, discuss how the level is used
+   with the customer's IT before the switch (§1, decided 2026-10-13).
 5. Slice 8 after two weeks on `document` without a rollback.
 6. Libraries with sensitive documents are added after slice 8 (§2).

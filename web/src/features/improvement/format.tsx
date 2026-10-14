@@ -5,22 +5,6 @@ import type { Domain, Item, ProposalSummary } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
 
-const LOCALE = 'en-GB'
-
-function parse(iso: string | null | undefined): Date | null {
-  if (!iso) return null
-  const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/.test(iso)
-  const date = new Date(hasZone || !iso.includes('T') ? iso : `${iso}Z`)
-  return Number.isNaN(date.getTime()) ? null : date
-}
-
-export function formatDay(iso: string | null | undefined): string {
-  const date = parse(iso)
-  return date
-    ? date.toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' })
-    : ''
-}
-
 export const WAITING_STATUSES: readonly string[] = [
   'drafted',
   'evaluating',
@@ -47,6 +31,7 @@ export const ACTION_LABELS: Record<string, string> = {
 export const TARGET_LABELS: Record<string, string> = {
   memory: 'Memory',
   semantic_model: 'Semantic layer',
+  source_gap: 'Source gap',
 }
 
 export const SIGNAL_LABELS: Record<string, string> = {

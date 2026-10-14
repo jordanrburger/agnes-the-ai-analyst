@@ -50,9 +50,14 @@ one-line summary to their detail (what `<details>` would do in HTML), is
 chosen item filled, opening its description; arrow keys move the choice) is
 `ChoiceList` from the barrel. A table whose
 rows are edited in place and saved together (a mode per row, a name, a
-schedule only some rows use) is `EditableRows` from the barrel: `choice` and
-`text` columns, `enabledWhen` per cell, and a `validate` that sees every row so
-a clash between rows is caught before `onSubmit`; a disabled cell is sent
+schedule only some rows use) is `EditableRows` from the barrel: `choice`
+(a few options as a toggle group), `select` (a filterable option list, whose
+options can depend on the row), `toggle` (a checkbox sent as `'true'`/`'false'`)
+and `text` columns, `enabledWhen` per cell, and a `validate` on `text` and
+`select` columns that sees every row so a clash between rows is caught before
+`onSubmit`; `add` appends rows the page creates (with a unique `rowKey`),
+`removable` gives each row a Remove button and drops removed rows from the
+submit, `describe` is optional; a disabled cell is sent
 as an empty string, edits reset when `rows` changes (pass query data, not a
 fresh array per render), and `onDirtyChange` feeds the page's leave warning. A list whose rows are chosen and then acted on together (archive, delete) passes `selection` to
 `IndexBody` (a checkbox column, "Select all shown", `selectable` per row)
@@ -62,6 +67,10 @@ another archetype (a settings form in a `DetailPage` section body) comes from
 (a new `recordKey` starts it over from the new record's values), `onDirtyChange`
 takes any other editor's dirty state
 and `guard`, passed once as the archetype's children, keeps the leave warning.
+A `FormPage` section whose content is another pattern rather than fields (an
+`EditableRows` table saved as one draft) passes `body(onDirtyChange)` instead of
+`fields`: the section keeps its card, title and `intro`, the pattern owns its own
+submit, and the `onDirtyChange` it is handed feeds the page's leave warning.
 Import
 `ProseView` from `patterns/ProseView`, not the barrel, for the same reason as
 `FormPage`. Its renderer is exported from the same module as `ProseBlock`:
@@ -94,7 +103,7 @@ in. It is the layout for a surface with a secondary sidebar: a
 with the main menu, never scrolling with the content, a dropdown on phones), with
 the site footer moved into the content column while the page is shown. Use it for
 a surface of a handful of sections people move between; not for one long page
-or two or three views of one thing (`SectionTabs`). Its story explains the rules. The other
+or two or three views of one thing (`SectionTabs` between sibling pages, `UrlTabs` inside one page; a `FormPage` takes `tabs`, D26). Its story explains the rules. The other
 missing patterns and the pages they unlock are listed in #3131. A route file
 under `web/src/routes/` is data hooks (queries, mutations, local state) plus
 exactly one archetype — never hand-built layout, and never a `@keboola/design`

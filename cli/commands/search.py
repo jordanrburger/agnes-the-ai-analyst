@@ -14,6 +14,7 @@ import json as json_lib
 
 import typer
 
+from cli.lib.client_session import search_session_params
 from cli.v2_client import V2ClientError, api_get_json
 
 #: Canonical scope vocabulary (`.claude/skills/agnes-conventions/references/
@@ -121,7 +122,7 @@ def search(
         body = _local_body(query, k, flag_hint="--local" if local else "--scope local")
     else:
         try:
-            body = api_get_json("/api/knowledge/search", q=query, k=k)
+            body = api_get_json("/api/knowledge/search", q=query, k=k, **search_session_params())
             # Origin, on the wire as well as in the human output — a `--json`
             # caller must be able to tell which half answered.
             body.setdefault("source", "server")

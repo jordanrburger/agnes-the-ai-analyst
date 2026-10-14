@@ -22,6 +22,7 @@ treats `info` as non-promoting.
 import asyncio
 import logging
 import os
+import re
 import time
 from datetime import UTC, datetime
 
@@ -150,18 +151,22 @@ def _check_db_schema() -> dict:
 
 def _check_pg_db_schema() -> dict:
     """Postgres variant of :func:`_check_db_schema` — compares the DB's stamped
-    Alembic revision against the migration head shipped in this image. Doubles
+    Alembic revisions against the migration heads shipped in this image, by
+    revision closure. Doubles
     as a PG connectivity probe. Never opens the system DuckDB.
     """
     try:
         from src.db_pg import _pg_revisions
 
-        current, head, _db_ahead = _pg_revisions()
-        if current is None:
+        revisions = _pg_revisions()
+        if not revisions.current:
             return {"db_schema": "mismatch", "detail": "postgres alembic_version not stamped"}
-        if current == head:
-            return {"db_schema": "ok", "current": current, "expected": head}
-        return {"db_schema": "mismatch", "current": current, "expected": head}
+        result = {
+            "db_schema": "ok" if revisions.at_head else "mismatch",
+            "current": sorted(revisions.current),
+            "expected": sorted(revisions.heads),
+        }
+        return result
     except Exception as e:
         return {"db_schema": "unreachable", "detail": str(e)}
 
@@ -456,6 +461,16 @@ def _delivery_channel() -> str:
     return os.environ.get("AGNES_DELIVERY_CHANNEL") or os.environ.get("AGNES_TAG", "unknown")
 
 
+def _config_hash() -> str:
+    try:
+        from app.secrets import _state_dir
+
+        raw = (_state_dir() / "config-hash").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        return "unknown"
+    return raw if re.fullmatch(r"[0-9a-f]{64}", raw) else "unknown"
+
+
 @router.get("/api/version")
 async def version_info():
     """Lightweight version info — cacheable, no DB touch. Used by UI footer badge."""
@@ -469,5 +484,6 @@ async def version_info():
         "image_tag": os.environ.get("AGNES_TAG", "unknown"),
         "delivery_channel": _delivery_channel(),
         "build_tag": os.environ.get("AGNES_BUILD_TAG", "unknown"),
+        "config_hash": _config_hash(),
         "deployed_at": _DEPLOYED_AT,
     }

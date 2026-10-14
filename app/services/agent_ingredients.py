@@ -171,6 +171,9 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
         from src.sharepoint_access.scope import file_count_scope
 
         allowed = accessible_collection_ids(user)  # None => admin sees all
+        count_scope = file_count_scope(user, None, allowed)
+        if count_scope is not None:
+            allowed = count_scope.accessible_collection_ids
         cf_repo = corpus_files_repo()
         # One grouped count for every corpus at once. The per-collection
         # `len(list_for_corpus(...))` this replaces was an N+1 that also read
@@ -184,7 +187,7 @@ def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
         # made a populated Library look empty, and read as an access problem
         # rather than a hiccup (Devin Review on #2062).
         try:
-            file_counts = cf_repo.count_by_corpus(file_count_scope(user, None, allowed))
+            file_counts = cf_repo.count_by_corpus(count_scope)
         except Exception as exc:  # noqa: BLE001 — a count is metadata, never the listing
             logger.warning("agent ingredients: could not count collection files: %s", exc)
             file_counts = None

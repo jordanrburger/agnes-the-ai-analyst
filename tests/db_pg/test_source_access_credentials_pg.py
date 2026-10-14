@@ -11,7 +11,6 @@ import sqlalchemy as sa
 from connectors.mcp.oauth_client import OAuthTokenError, OAuthTransportError, TokenSet
 from src.source_access import credentials
 from src.source_access.refusals import SourceAccessRefusal
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONN = "bigquery"
@@ -34,17 +33,12 @@ class FakeGoogle:
 
 
 @pytest.fixture
-def env(pg_engine, monkeypatch):
+def env(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_VAULT_KEY", "TWMxHbnAmXbo9lHXNfLC8_ItqIYWatKQ_rOx1Vgg1yA=")
     monkeypatch.setenv("AGNES_COORDINATION_BACKEND", "memory")
     monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         for uid in ("u1", "u2"):
             conn.execute(
                 sa.text("INSERT INTO users (id, email, name) VALUES (:id, :e, :e)"),
@@ -56,7 +50,7 @@ def env(pg_engine, monkeypatch):
 
     reset_coordination_for_tests()
     credentials.reset_for_tests()
-    repo = SourceUserCredentialsPgRepository(pg_engine)
+    repo = SourceUserCredentialsPgRepository(pg_engine_at_head)
     monkeypatch.setattr(credentials, "_repo", lambda: repo)
     audits: list[dict] = []
     monkeypatch.setattr(credentials, "log_safe", lambda **kw: audits.append(kw))

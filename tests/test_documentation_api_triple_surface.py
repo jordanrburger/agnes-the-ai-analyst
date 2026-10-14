@@ -34,6 +34,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/documentation": ("docs list", "documentation_search"),
     "/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/documentation": ("docs list", "documentation_search"),
+    "/api/documentation/api-reference": ("docs api", "documentation_api"),
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
@@ -49,6 +50,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/certification-requests": ("certification-request list", "certification_request_list"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
+    "/api/decisions": ("decision list", "decisions_list"),
+    "/api/decisions/{decision_id}": ("decision show", "decision_get"),
     "/api/notifications": ("notifications list", "notifications_list"),
     "/api/notifications/unread-count": ("notifications list", "notifications_list"),
     "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
@@ -170,6 +173,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/admin/semantic-coverage": ("admin semantic coverage tables", "admin_semantic_coverage"),
     "/api/admin/telemetry/ingest": ("admin telemetry ingest-status", "admin_telemetry_ingest_status"),
     "/api/admin/telemetry/identities": ("admin telemetry identities", "admin_telemetry_identities"),
+    "/api/admin/telemetry/required": ("admin telemetry required", "admin_telemetry_required"),
     "/api/admin/telemetry/identities/{identity_id}": ("admin telemetry assign", "admin_telemetry_identity_assign"),
     # Cross-domain, cross-source completeness (F4.1) — deliberately a
     # DIFFERENT path from the Keboola-only report above, which it aggregates
@@ -533,6 +537,10 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/artifacts/{artifact_id}/webhooks/test-url": ("artifact webhook test-url", "artifact_webhook_test_url"),
     "/api/artifacts/{artifact_id}/watches": ("artifact watch add", "artifact_watch_add"),
     "/api/artifacts/{artifact_id}/watches/{watch_id}": ("artifact watch remove", "artifact_watch_remove"),
+    "/api/me/artifact-follows": ("artifact follow add", "artifact_follow_add"),
+    "/api/me/artifact-follows/{artifact_id}": ("artifact follow remove", "artifact_follow_remove"),
+    "/api/me/artifact-events": ("artifact events", "artifact_events"),
+    "/api/me/personal-agent/settings": ("artifact follow settings", "personal_agent_settings"),
     # Artifacts GC (Task 8, spec §6, §18) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
     # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
     "/api/admin/artifacts/gc": ("admin artifacts gc", "admin_artifacts_gc"),
@@ -1202,6 +1210,29 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/decisions/{decision_id}/supersession": (
+        "person credential only: reached by `agnes decision supersede`; an agent never records or changes a "
+        "company decision (invariant 1), so there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/retirement": (
+        "person credential only: reached by `agnes decision retire`; an agent never ends a company decision, "
+        "so there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/reaffirmation": (
+        "person credential only: reached by `agnes decision reaffirm`; an agent never vouches for a company "
+        "decision, so there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/confirmation": (
+        "only the named decider confirms, with their own credential: reached by `agnes decision confirm`; "
+        "there is no MCP tool"
+    ),
+    "/api/decisions/{decision_id}/rejection": (
+        "person credential only: reached by `agnes decision reject`; there is no MCP tool"
+    ),
+    "/api/admin/semantic-layer/page-context": (
+        "the /admin/semantic-layer page's own form vocabulary and sync status strip; the data it labels is "
+        "already reachable as `agnes admin semantic coverage|health|mutes` and their MCP tools, so it is REST-only"
+    ),
     "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": (
         "preparing a report action freezes the reader's own results into a task and shows them on the trusted page; "
         "it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has no CLI command "
@@ -2046,6 +2077,11 @@ _EXEMPT: dict[str, str] = {
         "agent-invokable tool would give a prompt-injected session a "
         "one-call identity map of the instance; it is not analyst tooling"
     ),
+    "/api/users/{user_id}/identity-relink": (
+        "admin relink of a user's SSO identity and SharePoint membership snapshot — CLI-reachable via "
+        "`agnes admin relink-identity`, never MCP-exposed under the standing credential-provisioning "
+        "exemption in CONTRIBUTING.md: it re-points which upstream identity the account authenticates as"
+    ),
     "/api/admin/sso/identities/{user_id}": (
         "admin unlink of one external identity — CLI-reachable via `agnes "
         "admin sso unlink`, deliberately never MCP-exposed: unlinking "
@@ -2121,6 +2157,12 @@ _EXEMPT: dict[str, str] = {
         "/effective-access is grandfathered REST-only for the same reason. "
         "If an `agnes admin simulate <user>` CLI ever lands, this should "
         "join its cohort rather than stay exempt"
+    ),
+    "/api/admin/users/{user_id}/shares": (
+        "feeds the Shares section of the admin person page — what one person "
+        "owns that is shared and with which groups, the person-side view of "
+        "/admin/access rows. Same UI-support reason as the grandfathered "
+        "sibling /effective-access: no analyst or agent workflow asks it"
     ),
     "/api/admin/users/{user_id}/revoke-sessions": (
         "server-side session termination without deactivation (issue #1676 "
@@ -2789,6 +2831,11 @@ _EXEMPT: dict[str, str] = {
         "persistence, no analyst CLI/MCP analogue."
     ),
     "/api/admin/reports/marketplace-digest": _REPORTS_REASON,
+    "/api/admin/dashboard/overview": (
+        "Render-path data for the /admin dashboard's setup chain and 'Needs you' "
+        "approval queues: every row is a count over a page an admin can already "
+        "open, and exists to link there. `agnes admin` already reaches each queue."
+    ),
     "/api/admin/dashboard/signals": (
         "Render-path split for the /admin dashboard's 'Needs fixing' zone, not a "
         "capability: every signal it returns is a count over a page an admin can "
@@ -2932,6 +2979,27 @@ _EXEMPT: dict[str, str] = {
     # ACL-permissions snapshot (TCRD-296 gap #79) — reads ALREADY-CAPTURED
     # Graph permissions (no live Graph call of its own), same admin/ops
     # display-primitive class as shard-plan above.
+    "/api/admin/sharepoint/connections/{connection_id}/access": (
+        "document-permission status of a SharePoint connection — CLI-reachable (agnes admin sharepoint access "
+        "status), never MCP-exposed under the standing operator security-posture diagnostics exemption in "
+        "CONTRIBUTING.md: it enumerates who can read what and where consent is missing"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/access/consent-check": (
+        "read-only consent probe of a SharePoint connection — CLI-reachable (agnes admin sharepoint access "
+        "consent-check), never MCP-exposed under the standing operator security-posture diagnostics exemption"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/access/walk": (
+        "admin trigger for the sp-acl-walk job — CLI-reachable (agnes admin sharepoint access walk), not "
+        "MCP-exposed, same reasoning as the acl-sync trigger: an operator job trigger, not an analyst surface"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/access/acl-refresh": (
+        "admin trigger for sp-acl-refresh runs of every managed drive — CLI-reachable (agnes admin sharepoint "
+        "access acl-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
+        "admin trigger for one sp-membership-refresh run — CLI-reachable (agnes admin sharepoint access "
+        "membership-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
+    ),
     "/api/admin/sharepoint/connections/{connection_id}/acl-snapshot": (
         "who SharePoint itself says can see each scope, already captured by the "
         "sharepoint-acl-sync job — CLI-reachable (agnes admin sharepoint acl-snapshot) but "
@@ -3014,6 +3082,10 @@ _EXEMPT: dict[str, str] = {
         "shared secret + receiver URL, feeding the operator's own Graph "
         "subscription create call — admin-only wizard bookkeeping, no analyst "
         "CLI/MCP analogue"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/webhook/secret": (
+        "write-only vault secret of the Graph change-notification receiver — CLI-reachable (agnes admin "
+        "sharepoint webhook-secret status|rotate|delete), never MCP-exposed: vault writes are not MCP tools"
     ),
     # Graph subscription lifecycle (connectors/sharepoint/subscriptions.py) —
     # same admin/scheduler maintenance class as the extract / run-due /
@@ -3150,6 +3222,10 @@ _EXEMPT: dict[str, str] = {
         "admin reads corporate memory's impact on chat conversations; CLI only (agnes admin memory impact), "
         "never MCP: an agent never curates (spec §7)"
     ),
+    "/api/memory/proposals/{proposal_id}/promotion": (
+        "an admin promotes a source gap into a memory or semantic-layer proposal; CLI only "
+        "(agnes admin memory proposals promote), never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "
         "never MCP: an agent never curates (spec §7)"
@@ -3265,6 +3341,11 @@ _EXEMPT: dict[str, str] = {
         "summary — CLI-reachable (agnes admin graph stats rebuild) but "
         "deliberately not MCP-exposed: an unscoped call recomputes every "
         "collection in the graph, an operator decision no analyst query needs"
+    ),
+    "/api/admin/graph/alias-provenance/rebuild": (
+        "admin/ops maintenance trigger for per-document alias provenance — "
+        "CLI-reachable (agnes admin graph alias-provenance rebuild) but not "
+        "MCP-exposed: a one-off operator backfill no analyst query needs"
     ),
     # TCRD-296 gap #62's recovery surface: one-time backlog fix for a facts
     # ledger entry a PRE-fix pass wrote as done despite carrying no claims —

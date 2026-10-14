@@ -172,6 +172,16 @@ answers but the answer you are waiting for has already finished, the page
 reconnects by itself and shows the answer as it stands; you do not need to
 reload. A long step that is still running is left alone.
 
+### If a conversation's earlier messages don't load
+
+When {{ brand }} is busy or your connection drops, opening a conversation can
+fail to load its earlier messages. The conversation then says "Couldn't load
+the earlier messages in this conversation. Nothing is lost." at the top, with
+a **Retry** button. Nothing was deleted, and an answer that is being written
+keeps arriving below. Press **Retry** to load the earlier messages again; if
+an answer is still being written, they load once it finishes. {{ brand }} also
+tries again by itself after each answer finishes.
+
 ### If the server restarts while an answer is being written
 
 When your administrator has turned on durable answers, an answer that is being

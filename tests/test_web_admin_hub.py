@@ -29,7 +29,7 @@ def _auth(token: str) -> dict:
 class TestAdminDashboard:
     def test_admin_sees_both_zones(self, seeded_app):
         c = seeded_app["client"]
-        resp = c.get("/admin", headers=_auth(seeded_app["admin_token"]))
+        resp = c.get("/_legacy/admin", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         body = resp.text
         assert "Needs you" in body
@@ -40,7 +40,7 @@ class TestAdminDashboard:
         clear signal renders NOTHING, and the zone collapses to one line — a
         dashboard of zeros is one nobody reads."""
         c = seeded_app["client"]
-        body = c.get("/admin", headers=_auth(seeded_app["admin_token"])).text
+        body = c.get("/_legacy/admin", headers=_auth(seeded_app["admin_token"])).text
         assert "Nothing needs your attention." in body
 
     def test_needs_fixing_is_not_resolved_in_the_render_path(self, seeded_app):
@@ -48,7 +48,7 @@ class TestAdminDashboard:
         fetched after first paint — not inlined. The skeleton + the script tag
         are what prove the split is still in place."""
         c = seeded_app["client"]
-        body = c.get("/admin", headers=_auth(seeded_app["admin_token"])).text
+        body = c.get("/_legacy/admin", headers=_auth(seeded_app["admin_token"])).text
         assert "data-adash-fixing" in body
         assert "js/admin/admin_dashboard.js" in body
 
@@ -74,7 +74,7 @@ class TestOverviewWearsTheAdminPagePattern:
         line still renders — that is the half worth the row."""
         from app.services.admin_dashboard import resolve_journey
 
-        body = seeded_app["client"].get("/admin", headers=_auth(seeded_app["admin_token"])).text
+        body = seeded_app["client"].get("/_legacy/admin", headers=_auth(seeded_app["admin_token"])).text
         for s in resolve_journey()["setup"]["steps"]:
             health = s.get("health")
             if not health:
@@ -99,7 +99,7 @@ class TestGridDeletionLeftNothingStranded:
     the exact regression these assertions exist to catch."""
 
     def _body(self, seeded_app) -> str:
-        return seeded_app["client"].get("/admin", headers=_auth(seeded_app["admin_token"])).text
+        return seeded_app["client"].get("/_legacy/admin", headers=_auth(seeded_app["admin_token"])).text
 
     def test_sync_is_reached_from_the_surface_that_owns_it(self, seeded_app):
         """/admin/sync is deliberately OFF the nav — a sync run is per-source,

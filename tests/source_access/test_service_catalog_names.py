@@ -158,7 +158,11 @@ def test_query_refuses_an_alias_shadowed_passthrough_view_for_an_admin(renamed_v
         'SELECT * FROM svc CROSS JOIN "fin"."hidden_v"',
         "SELECT * FROM svc CROSS JOIN bq.fin.hidden_v",
         "SELECT * FROM svc CROSS JOIN ML.PREDICT(MODEL fin.m, TABLE fin.hidden_v)",
-        "SELECT * FROM svc WHERE note = 'x' OR `id` = 1",
+        "SELECT `svc`.id FROM svc",
+        "SELECT * FROM svc WHERE `a b` = 1",
+        "SELECT `id` FROM svc, `fin.hidden_v`",
+        "SELECT * FROM svc CROSS JOIN `hidden_v`",
+        "SELECT * FROM svc CROSS JOIN fin.`hidden_v`",
         "SELECT * FROM svc WHERE note = 'unterminated",
     ],
 )
@@ -169,13 +173,35 @@ def test_query_accepts_only_catalog_names_from_an_analyst(renamed_view, analyst_
     _no_service_bigquery(renamed_view)
 
 
-def test_the_catalog_names_refusal_says_what_to_use(renamed_view, analyst_with_svc):
+def test_the_catalog_names_refusal_says_what_to_use(renamed_view, analyst_with_svc, monkeypatch):
     r = _post(renamed_view, analyst_with_svc, "SELECT * FROM svc CROSS JOIN raw.employees")
 
     assert r.status_code == 403, r.text
     detail = r.json()["detail"]
     assert detail["reason"] == "passthrough_path_unsupported"
     assert "catalog name" in detail["hint"]
+    assert "catalog_names" not in detail
+
+    from src.source_access.catalog_names import assert_catalog_names_only
+
+    from connectors.bigquery.access import BqProjects
+
+    analyst = {"id": "analyst1", "email": "analyst@test.com"}
+
+    def suggested(sql, billing="test-data-prj"):
+        projects = BqProjects(billing=billing, data="test-data-prj")
+        monkeypatch.setattr("connectors.bigquery.access.bigquery_projects", lambda: projects)
+        with pytest.raises(SourceAccessRefusal) as exc:
+            assert_catalog_names_only(analyst, sql, admin=False)
+        return exc.value.to_detail().get("catalog_names")
+
+    for spelling in ("ops.svc_src", "`test-data-prj.ops.svc_src`", "`test-data-prj`.ops.svc_src"):
+        assert suggested(f"SELECT * FROM {spelling} CROSS JOIN fin.hidden_v") == {spelling.replace("`", ""): "svc"}
+    assert suggested("SELECT * FROM ops.SVC_SRC") is None
+    assert suggested("SELECT * FROM ops.svc_src", billing="billing-prj") is None
+    assert suggested("SELECT * FROM `test-data-prj.ops.svc_src`", billing="billing-prj") == {
+        "test-data-prj.ops.svc_src": "svc"
+    }
 
 
 @pytest.mark.parametrize(
@@ -212,6 +238,10 @@ def test_an_analyst_refusal_says_what_to_use_and_never_names_an_ungranted_table(
         "SELECT * FROM svc WHERE a IS DISTINCT FROM svc.b",
         "SELECT * FROM svc AS t, UNNEST(t.tags) AS tag",
         "SELECT SAFE.PARSE_DATE('%Y', t.y) FROM svc AS t",
+        "SELECT SUM(s.`id`) FROM svc AS s",
+        "SELECT `id` FROM svc",
+        "SELECT id AS `group` FROM svc",
+        "SELECT * FROM svc WHERE note = 'x' OR `id` = 1",
     ],
 )
 def test_query_runs_catalog_names_for_an_analyst(renamed_view, analyst_with_svc, sql):
@@ -330,7 +360,7 @@ def test_v2_scan_refuses_a_backtick_name_in_an_analyst_where(renamed_view, analy
     try:
         r = renamed_view.client.post(
             "/api/v2/scan",
-            json={"table_id": "bq.ops.svc", "where": "`id` = 1"},
+            json={"table_id": "bq.ops.svc", "where": "`ops.svc_src`.id = 1"},
             headers=_auth(analyst_with_svc),
         )
     finally:
@@ -392,6 +422,60 @@ def test_the_lexical_gate_keeps_function_from_and_catalog_names(sql):
     from src.source_access.catalog_names import physical_reference
 
     assert physical_reference(sql, catalog_names=["svc"]) is None
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT SUM(r.`orders`) FROM t AS r",
+        "SELECT `orders` FROM t",
+        "SELECT x AS `group` FROM t",
+        "SELECT * FROM `orders`",
+        "SELECT * FROM `t` AS `select`",
+    ],
+)
+def test_the_lexical_gate_allows_a_plain_quoted_identifier_that_is_no_qualifier(sql):
+    from src.source_access.catalog_names import physical_reference
+
+    assert physical_reference(sql, catalog_names=["t", "orders"]) is None
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM `my-project.ds.t`",
+        "SELECT * FROM `ds.t`",
+        "SELECT * FROM `my-project`.ds.t",
+        "SELECT * FROM `ds`.`t`",
+        "SELECT * FROM `ds` . t",
+        "SELECT * FROM `ds`/* c */.t",
+        "SELECT * FROM ds.`t`",
+        "SELECT * FROM t, ds.`t`",
+        "SELECT `t`.col FROM t",
+        "SELECT * FROM `a b`",
+        "SELECT * FROM `my-project`",
+        "SELECT * FROM `123`",
+        "SELECT * FROM `a\\b`",
+        "SELECT * FROM `a\\`b`",
+        "SELECT * FROM ``",
+        "SELECT * FROM `orders",
+        "SELECT `orders` FROM `ds.t`",
+        "SELECT `ds.t`.col, `orders` FROM t",
+        "SELECT `orders` FROM t, `ds`.t",
+    ],
+)
+def test_the_lexical_gate_refuses_a_quoted_name_that_could_be_a_path(sql):
+    from src.source_access.catalog_names import physical_reference
+
+    assert physical_reference(sql, catalog_names=["t", "orders"]) is not None
+
+
+def test_a_plain_quoted_table_is_the_same_single_part_name_as_the_unquoted_one():
+    from src.source_access.catalog_names import table_position_names
+
+    quoted = table_position_names("SELECT * FROM `orders`")
+    assert quoted == table_position_names("SELECT * FROM orders") == [["orders"]]
+    assert table_position_names("SELECT * FROM `where` AS w, ds.t") == [["where"], ["ds", "t"]]
 
 
 def test_table_position_entries_point_at_each_reference():

@@ -91,6 +91,8 @@ const COMMENT = {
   created_at: '2026-09-20T11:00:00Z',
   uploads: [],
   removed_attachments: [],
+  unavailable_attachments: [],
+  pending_attachments: [],
 }
 
 const DETAIL = {
@@ -378,34 +380,35 @@ function mountClosed(closed: boolean) {
 }
 
 describe('MyIssuesPage closed report', () => {
-  it('replaces the reply box with a link that closes the panel and opens Report a problem', async () => {
+  it('replaces the reply box with a button that closes the panel and opens Report a problem', async () => {
     mountClosed(true)
     const panel = await screen.findByRole('dialog')
     await within(panel).findByText('Clicking Export shows a spinner forever.')
     expect(within(panel).queryByLabelText('Add a comment')).toBeNull()
     expect(within(panel).queryByRole('button', { name: 'Post comment' })).toBeNull()
     expect(document.getElementById('iss-attach-input')).toBeNull()
-    const notice = within(panel).getByText(/This report is closed\./)
-    expect(notice).toHaveTextContent(CLOSED)
-    await userEvent.click(within(notice).getByRole('link', { name: 'report a new problem' }))
+    expect(within(panel).getByText('Replies closed')).toBeInTheDocument()
+    expect(within(panel).getByText(CLOSED)).toBeInTheDocument()
+    await userEvent.click(within(panel).getByRole('button', { name: 'Report a new problem' }))
     expect(window.AgnesIssueReport?.open).toHaveBeenCalledTimes(1)
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
-  it('keeps the sentence without a dead link when the dialog is absent', async () => {
+  it('keeps the sentence without a dead button when the dialog is absent', async () => {
     delete window.AgnesIssueReport
     mountClosed(true)
     const panel = await screen.findByRole('dialog')
-    const notice = await within(panel).findByText(/This report is closed\./)
-    expect(notice).toHaveTextContent(CLOSED)
-    expect(within(notice).queryByRole('link')).toBeNull()
+    await within(panel).findByText(CLOSED)
+    expect(within(panel).queryByRole('button', { name: /report a new problem/i })).toBeNull()
+    expect(within(panel).queryByRole('link', { name: /report a new problem/i })).toBeNull()
   })
 
   it('keeps the reply box on a report whose replies are open', async () => {
     mountClosed(false)
     const panel = await screen.findByRole('dialog')
     expect(await within(panel).findByLabelText('Add a comment')).toBeInTheDocument()
-    expect(within(panel).queryByText(/This report is closed\./)).toBeNull()
+    expect(within(panel).queryByText(/This report is closed/)).toBeNull()
+    expect(within(panel).queryByText('Replies closed')).toBeNull()
   })
 
   it('swaps the form for the notice and toasts the message when a comment is refused', async () => {
@@ -427,7 +430,7 @@ describe('MyIssuesPage closed report', () => {
       new File(['d'], 'draft.txt', { type: 'text/plain' }),
     )
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
-    await within(panel).findByRole('link', { name: 'report a new problem' })
+    await within(panel).findByRole('button', { name: 'Report a new problem' })
     expect(within(panel).queryByLabelText('Add a comment')).toBeNull()
     await toastShown('Comment failed: ' + CLOSED, 'error')
     expect(within(panel).queryByText('draft.txt')).toBeNull()
@@ -453,7 +456,7 @@ describe('MyIssuesPage closed report', () => {
       new File(['a'], 'a.txt', { type: 'text/plain' }),
     )
     await userEvent.click(within(panel).getByRole('button', { name: 'Post comment' }))
-    await within(panel).findByRole('link', { name: 'report a new problem' })
+    await within(panel).findByRole('button', { name: 'Report a new problem' })
     expect(within(panel).getByText('a.txt')).toBeInTheDocument()
     expect(within(panel).getAllByText(CLOSED).length).toBeGreaterThan(0)
     expect(within(panel).queryByRole('button', { name: 'Retry a.txt' })).toBeNull()
@@ -934,6 +937,44 @@ describe('MyIssuesPage attachments', () => {
       ).toBeInTheDocument()
       expect(within(panel).queryByText(/Removed by support/)).toBeNull()
     })
+  })
+
+  it('names a support file that will not arrive, and one on its way until it lands', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let served = 0
+      const panel = await openPanel({
+        'GET /api/issues/i1': () => {
+          served += 1
+          return json({
+            ...DETAIL,
+            comments: [
+              {
+                ...COMMENT,
+                body: '![late.png](/api/issues/i1/attachments/att3) [report.pdf](/api/issues/i1/attachments/att2) ![big.png](/api/issues/i1/attachments/att5)',
+                unavailable_attachments: [
+                  { id: 'att2', filename: 'report.pdf' },
+                  { id: 'att5', filename: 'big.png' },
+                ],
+                pending_attachments: served > 1 ? [] : [{ id: 'att3', filename: 'late.png' }],
+              },
+            ],
+          })
+        },
+      })
+      expect(within(panel).getByText(/report\.pdf/)).toBeInTheDocument()
+      expect(within(panel).getByText(/big\.png/)).toBeInTheDocument()
+      expect(within(panel).getByText(/late\.png/)).toBeInTheDocument()
+      expect(within(panel).queryByRole('link', { name: 'report.pdf' })).toBeNull()
+      expect(within(panel).queryByRole('img')).toBeNull()
+
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await within(panel).findByRole('img', { name: 'late.png' })).toBeInTheDocument()
+      expect(within(panel).queryByText(/late\.png/)).toBeNull()
+      expect(within(panel).getByText(/big\.png/)).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('deletes an unsent upload after confirmation and refetches', async () => {

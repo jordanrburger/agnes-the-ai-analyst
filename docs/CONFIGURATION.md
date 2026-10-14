@@ -305,6 +305,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose the authoring Studio (`/admin/studio*` incl. the admin moderation queue, plus the public suggestion API). `false` hides the nav/palette entries, redirects the routes home, and 403s the suggestion API. **Default flipped to `false`** when the admin cleanup retired the surface — the Library builders (`/library` → "+ New") do the same authoring jobs; the pages are intact, so `true` restores all of it | `AGNES_STUDIO_ENABLED` | `studio.enabled` | `false` | `get_studio_enabled()` |
 | Expose in-product news: the `/admin/news` editor, the `/news` reader, the `/home` "What's new" strip and their rail/palette entries. UI only — `/api/admin/news/*` keeps serving and a published version is preserved, so re-enabling restores the surface with its content | `AGNES_NEWS_ENABLED` | `features.news_enabled` | `false` | `get_news_enabled()` |
 | Expose metric governance: metric approvals and owners, the Metrics catalog (`/metric-catalog`) and verified numbers from metrics in Artifacts. `false` makes the catalog pages and the approval and owner APIs answer 404 and restores the `All metrics` tab of `/semantic-layer`. See [`feature-flags.md`](feature-flags.md) | — | `features.metric_governance_enabled` | `false` | `get_metric_governance_enabled()` |
+| Expose the company decision log: binding decisions recorded by people with decision rights on a memory domain and delivered to agents as authority. `false` makes the decision API answer 404 and hides the `decisions_list` and `decision_get` MCP tools. Postgres-only. See [`feature-flags.md`](feature-flags.md) | — | `company_decisions.enabled` | `false` | `get_company_decisions_enabled()` |
 | Expose the maintained-digests admin PAGE (`/admin/knowledge-digests`) and its nav row. Deliberately narrow: `/api/admin/knowledge-digests/*`, `agnes admin digest`, the digest scheduler job and `agnes pull`'s digest delivery are untouched, so an instance keeps running digests headlessly while the page is hidden | `AGNES_KNOWLEDGE_DIGESTS_ENABLED` | `features.knowledge_digests_enabled` | `false` | `get_knowledge_digests_ui_enabled()` |
 | Expose the paste-a-SKILL.md publish page (`/admin/contribute-skill`), the landing target for an external "Load skill to Agnes" button. While off, the page redirects home, so a stale external button cannot publish past it; the Library's skill builder is the supported path | `AGNES_CONTRIBUTE_SKILL_ENABLED` | `features.contribute_skill_enabled` | `false` | `get_contribute_skill_enabled()` |
 | Expose the Moderation & Trust hub (`/admin/store`) and its nav + palette entries. Its three zones each have a nearer door — Submissions is its own nav row, curation is `/admin/marketplaces`, verification has `store.verification_enabled` — so the page was a landing spot for links already in the column. UI only: the store APIs and `/api/admin/share-requests*` keep serving | `AGNES_STORE_MODERATION_ENABLED` | `features.store_moderation_enabled` | `false` | `get_store_moderation_enabled()` |
@@ -543,22 +544,22 @@ its absence is a clean fallback, not an error.
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
-| Topic-clustering config block (`None` = off) | `session_analysis.clustering.enabled` | `false` | `get_session_analysis_clustering_config()` |
+| Topic-clustering config block (`None` = off) | `session_analysis.clustering.enabled` | `true` | `get_session_analysis_clustering_config()` |
 
-Nested under, and a separate gate from, `session_analysis.enabled` above —
-an instance running facets on the default image needs to be able to leave
-clustering off without that reading as a misconfiguration. Also requires the
-`agnes[embeddings]` extra (the published `-rich` image); on any other image
-every clustering read and job reports a clean "requires `agnes[embeddings]`"
-reason rather than an error. `target_topic_size` (default `200`, clamped
-`20`-`5000`) and `max_topics` (default `500`, clamped `2`-`2000`) size `k`;
+Nested under, and a separate gate from, `session_analysis.enabled` above,
+and on by default whenever that is on; set it to `false` to keep facets
+without topics. Also requires the `agnes[embeddings]` extra; on an image
+without it every clustering read and job reports a clean "requires
+`agnes[embeddings]`" reason rather than an error. `target_topic_size`
+(default `20`, clamped `20`-`5000`, a floor that grows as the square root of
+the corpus) and `max_topics` (default `500`, clamped `2`-`2000`) size `k`;
 `min_topic_size` (default `5`, clamped `2`-`100`) collapses smaller clusters
 into the reserved miscellaneous topic; `min_conversations` (default `100`,
 clamped `10`-`100000`) is the floor below which a fit refuses rather than
 emitting a degenerate result; `refit_interval_days` (default `7`, clamped
 `1`-`365`) and `refit_drift_threshold` (default `0.20`, clamped
 `0.01`-`1.0`) each independently trigger a refit; `random_seed` (default
-`42`, clamped `0`-`2147483647`) is passed to `MiniBatchKMeans` for
+`42`, clamped `0`-`2147483647`) is passed to `KMeans` for
 reproducibility; `max_embed_per_run` (default `2000`, clamped `1`-`50000`)
 bounds one assign tick's embedding work. See
 [`session-analysis.md`](session-analysis.md#clustering-leaf-topics) for the
@@ -696,6 +697,21 @@ so the ingress must keep a WebSocket open for longer than
 `voice.max_call_minutes`.
 
 ---
+
+### Session telemetry required by group
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Groups whose members must send their Claude Code and Codex sessions | `session_telemetry.required_for_groups` | absent (nobody) | `src.session_telemetry.policy.required_group_names()` |
+
+A list of group names, matched case-insensitively against the caller's groups
+(directory-synced or made on the Access page). For a member, `GET /api/me`
+reports `telemetry.required: true`, `agnes onboard` turns session telemetry on
+with a personal token, and `agnes update` turns it back on at every session
+start when it was switched off. Read on every call, so a save in
+`/admin/server-config` applies without a restart. See
+[`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md)
+→ *People without a managed machine*.
 
 ## Annotated `instance.yaml` examples
 

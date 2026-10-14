@@ -7,6 +7,7 @@ export const ARCHETYPES = [
   'ProseView',
   'SettingsOverview',
   'SettingsArea',
+  'BuilderShell',
 ] as const
 
 export {
@@ -15,7 +16,21 @@ export {
   type CollapsibleListProps,
 } from './CollapsibleList'
 export { AppLink } from './AppLink'
+export {
+  BuilderLink,
+  BuilderShell,
+  builderErrorText,
+  useBuilderConversation,
+  type BuilderBlocked,
+  type BuilderConversation,
+  type BuilderLinkOption,
+  type BuilderLinkProps,
+  type BuilderShellProps,
+  type BuilderTurnReply,
+  type BuilderTurnRequest,
+} from './BuilderShell'
 export { CodeBlock, type CodeBlockProps } from './CodeBlock'
+export { TranscriptView, type TranscriptViewProps } from './TranscriptView'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
 export {
@@ -32,6 +47,7 @@ export {
   type EditableRowsProps,
   type RowValues,
 } from './EditableRows'
+export { ExpandableImage, type ExpandableImageProps } from './ExpandableImage'
 export {
   ExclusiveFacetFilter,
   FacetChips,
@@ -134,12 +150,15 @@ export {
   type PanelStepsProps,
 } from './PanelSteps'
 export { chatHref, PromptList, type PromptListProps } from './PromptList'
+export { LoadMore, type LoadMoreProps } from './LoadMore'
+export { Pager, type PagerProps } from './Pager'
 export { ReadMore, type ReadMoreProps } from './ReadMore'
 export { RelatedList, type RelatedItem, type RelatedListProps } from './RelatedList'
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'
 export { QUICK_FILTER_THRESHOLD, foldText, matchesAllTerms } from './quickFilter'
 export { RowActions, type RowAction, type RowActionsProps } from './RowActions'
 export { SectionTabs, type SectionTab } from './SectionTabs'
+export { UrlTabs, type UrlTab, type UrlTabsProps, type UrlTabsSource } from './UrlTabs'
 export { SidePanel, type SidePanelProps } from './SidePanel'
 export {
   SideNav,
@@ -149,6 +168,12 @@ export {
   type SideNavProps,
 } from './SideNavPage'
 export { StateView, type StateViewProps, type ViewState } from './StateView'
+export {
+  DateRangeFilter,
+  dayAfter,
+  type DateRangeFilterProps,
+  type DateRangeValue,
+} from './DateRangeFilter'
 export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRange'
 export { TitleCell, type TitleCellProps } from './TitleCell'
 export { useNarrow } from './useNarrow'
@@ -161,3 +186,12 @@ export {
   type FlatList,
   type FlatOrdering,
 } from './sharedFlat'
+export { Timestamp, type TimestampProps } from './Timestamp'
+export {
+  formatAbsolute,
+  formatExact,
+  formatRelative,
+  formatTimestamp,
+  parseTimestamp,
+  type TimestampInput,
+} from './timeFormat'

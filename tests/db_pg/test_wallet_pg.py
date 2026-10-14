@@ -6,8 +6,6 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 10, 2, 12, 0, tzinfo=UTC)
 ADDR = "0x" + "ab" * 20
@@ -15,17 +13,10 @@ ASSET = "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.wallet_pg import WalletPgRepository
 
-    return WalletPgRepository(pg_engine)
+    return WalletPgRepository(pg_engine_at_head)
 
 
 @pytest.fixture

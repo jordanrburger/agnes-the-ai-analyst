@@ -362,10 +362,9 @@ carrying it into every future run.
 - A note from before this rule counts as written by whoever had the
   conversation it came from, and a note with no conversation counts as yours.
 - A scheduled run runs as you, so it uses the whole notebook.
-- In a Slack channel bound to the agent, each person who mentions it gets the
-  same notes as any colleague: the ones their own runs wrote, wherever they
-  ran the agent, plus the ones you shared. Your own mentions use the whole notebook. Replies
-  are posted in the thread, so everyone in the channel reads them.
+- In a Slack channel bound to the agent, replies are posted in the thread and
+  everyone in the channel reads them, so a channel conversation uses only the
+  notes you shared — even when you are the one who mentions it.
 - A conversation reads the notebook when it starts, so sharing or unsharing a
   note reaches a colleague's next conversation, not one already running.
 
@@ -373,6 +372,23 @@ There is no page for memories yet: you review them, and see the current mode
 (`agnes agent show <slug>`), with the CLI commands below. The listing shows who
 wrote each note and whether it is shared. The mode itself is changed through
 the agent API (`memory_write_mode`).
+
+## Running an agent without the knowledge graph
+
+On an instance that reads documents into a knowledge graph, every agent can
+use it by default. An agent's graph mode turns that off for one agent while
+everyone else keeps it:
+
+| Graph mode | What happens |
+|---|---|
+| `all` (default) | The agent gets the knowledge graph tools and the instructions on when to use them. |
+| `none` | The agent gets neither, and a knowledge graph tool called by name anyway is refused. |
+
+`all` never turns the knowledge graph on where the instance has it off. Set
+the mode with `agnes agent create … --graph-mode none` or
+`agnes agent update <slug> --graph-mode none`, or through the agent API
+(`graph_mode`); `agnes agent show <slug>` prints the current mode. A mode of
+`none` needs a Postgres-backed instance.
 
 ## For technical users: CLI and API
 

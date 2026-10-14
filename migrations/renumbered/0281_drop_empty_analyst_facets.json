@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0286_sharepoint_permission_store",
+    "0287_sharepoint_walk_staging"
+  ],
+  "stamp": "0288_drop_empty_analyst_facets"
+}

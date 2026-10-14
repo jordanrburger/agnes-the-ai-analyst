@@ -213,7 +213,6 @@ class TestQueryResponseField:
 
 
 class TestMcpQueryPassthrough:
-
     def _run_query_tool(self, payload):
         import asyncio
         from unittest.mock import AsyncMock
@@ -403,10 +402,47 @@ def stub_bq(monkeypatch):
         data = "test-data-prj"
         billing = "test-billing-prj"
 
+    class _FakeJob:
+        job_id = "job_1"
+        total_bytes_processed = 1024
+        total_bytes_billed = 10_485_760
+
+        def __init__(self, failure):
+            self._failure = failure
+
+        def result(self, timeout=None):
+            if self._failure is not None:
+                raise self._failure
+            return self
+
+        def to_arrow(self, create_bqstorage_client=True):
+            import pyarrow as pa
+
+            if self._failure is not None:
+                raise self._failure
+            return pa.table({"c0": [1]})
+
+    class _FakeClient:
+        def __init__(self, access):
+            self._access = access
+
+        def query(self, sql, job_config=None, **kwargs):
+            self._access.calls.append(sql)
+            return _FakeJob(self._access.failure)
+
     class _FakeBqAccess:
         projects = _FakeProjects()
 
-    monkeypatch.setattr("app.api.query.get_bq_access", lambda: _FakeBqAccess(), raising=False)
+        def __init__(self):
+            self.calls: list[str] = []
+            self.failure = None
+
+        def client(self):
+            return _FakeClient(self)
+
+    service = _FakeBqAccess()
+    monkeypatch.setattr("app.api.query.get_bq_access", lambda: service, raising=False)
+    return service
 
 
 def _register_bq_remote(name: str, bucket: str, source_table: str) -> None:
@@ -442,7 +478,9 @@ class TestEngineLabel:
     def test_bigquery_pushdown_is_judged_on_bigquery(self, orders_app, engine_probe, stub_bq, monkeypatch):
         """The rewrite fired and BQ composed the whole statement."""
         _register_bq_remote("ue", "fin", "ue")
-        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(_StubAnalytics()), raising=False)
+        monkeypatch.setattr(
+            "app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(_StubAnalytics()), raising=False
+        )
 
         r = orders_app["client"].post(
             "/api/query",
@@ -461,7 +499,7 @@ class TestEngineLabel:
         BigQuery-only one must not pass silently."""
         _register_bq_remote("ue", "fin", "ue")
         stub = _StubAnalytics()
-        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(stub), raising=False)
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(stub), raising=False)
 
         r = orders_app["client"].post(
             "/api/query",
@@ -475,9 +513,12 @@ class TestEngineLabel:
     def test_bigquery_parse_error_fallback_is_judged_on_duckdb(self, orders_app, engine_probe, stub_bq, monkeypatch):
         """The rewrite fired, BQ refused it, and the statement re-ran through
         DuckDB. The numbers came from DuckDB, so the verdict must too."""
+        from google.api_core import exceptions as gexc
+
         _register_bq_remote("ue", "fin", "ue")
-        stub = _StubAnalytics(fail_on_bigquery_query=True)
-        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda: GateCatalog(stub), raising=False)
+        stub = _StubAnalytics()
+        stub_bq.failure = gexc.BadRequest("Syntax error: Unexpected token at [1:42]")
+        monkeypatch.setattr("app.api.query.get_analytics_db_readonly", lambda *a, **k: GateCatalog(stub), raising=False)
 
         r = orders_app["client"].post(
             "/api/query",
@@ -485,7 +526,7 @@ class TestEngineLabel:
             headers=_auth(orders_app["admin_token"]),
         )
         assert r.status_code == 200, r.text
-        assert len(stub.sqls) == 2, "precondition: rewrite raised, then fell back"
+        assert len(stub_bq.calls) == 1 and stub.sqls[-1] == "SELECT (count(*))::INT FROM ue"
         assert engine_probe["engine"] == "duckdb"
 
     def test_databricks_plan_is_judged_on_databricks(self, orders_app, engine_probe, monkeypatch):

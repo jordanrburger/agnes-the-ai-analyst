@@ -229,8 +229,13 @@ __all__ = [
     "memory_item_usage_repo",
     "memory_checks_repo",
     "memory_open_questions_repo",
+    "company_decisions_repo",
     "sp_content_dependencies_repo",
     "sp_origin_repo",
+    "sharepoint_acl_repo",
+    "sharepoint_drive_sync_repo",
+    "sharepoint_memberships_repo",
+    "graph_alias_provenance_repo",
     "improvement_proposals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
@@ -274,6 +279,9 @@ __all__ = [
     "artifact_webhooks_repo",
     "artifact_user_tags_repo",
     "artifact_watches_repo",
+    "artifact_events_repo",
+    "artifact_follows_repo",
+    "personal_agent_settings_repo",
     "artifact_decisions_repo",
     "report_action_runs_repo",
     # Session facets (0122_session_facets) — Postgres-only
@@ -904,8 +912,23 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_open_questions": {
         PG: ("src.repositories.memory_open_questions_pg", "MemoryOpenQuestionsPgRepository"),
     },
+    "company_decisions": {
+        PG: ("src.repositories.company_decisions_pg", "CompanyDecisionsPgRepository"),
+    },
     "sp_content_dependencies": {
         PG: ("src.repositories.sp_content_dependencies_pg", "SpContentDependenciesPgRepository"),
+    },
+    "sharepoint_acl": {
+        PG: ("src.repositories.sharepoint_acl_pg", "SharePointAclPgRepository"),
+    },
+    "sharepoint_drive_sync": {
+        PG: ("src.repositories.sharepoint_drive_sync_pg", "SharePointDriveSyncPgRepository"),
+    },
+    "sharepoint_memberships": {
+        PG: ("src.repositories.sharepoint_memberships_pg", "SharePointMembershipsPgRepository"),
+    },
+    "graph_alias_provenance": {
+        PG: ("src.repositories.graph_alias_provenance_pg", "GraphAliasProvenancePgRepository"),
     },
     "sp_origin": {
         PG: ("src.repositories.sp_origin_pg", "SpOriginPgRepository"),
@@ -1052,6 +1075,15 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_decisions": {
         PG: ("src.repositories.artifact_decisions_pg", "ArtifactDecisionsPgRepository"),
+    },
+    "artifact_events": {
+        PG: ("src.repositories.artifact_events_pg", "ArtifactEventsPgRepository"),
+    },
+    "artifact_follows": {
+        PG: ("src.repositories.artifact_follows_pg", "ArtifactFollowsPgRepository"),
+    },
+    "personal_agent_settings": {
+        PG: ("src.repositories.personal_agent_settings_pg", "PersonalAgentSettingsPgRepository"),
     },
     "report_action_runs": {
         PG: ("src.repositories.report_action_runs_pg", "ReportActionRunsPgRepository"),
@@ -1703,12 +1735,32 @@ def memory_open_questions_repo() -> Any:
     return _build("memory_open_questions")
 
 
+def company_decisions_repo() -> Any:
+    return _build("company_decisions")
+
+
 def sp_content_dependencies_repo() -> Any:
     return _build("sp_content_dependencies")
 
 
 def sp_origin_repo() -> Any:
     return _build("sp_origin")
+
+
+def sharepoint_acl_repo() -> Any:
+    return _build("sharepoint_acl")
+
+
+def sharepoint_drive_sync_repo() -> Any:
+    return _build("sharepoint_drive_sync")
+
+
+def sharepoint_memberships_repo() -> Any:
+    return _build("sharepoint_memberships")
+
+
+def graph_alias_provenance_repo() -> Any:
+    return _build("graph_alias_provenance")
 
 
 def improvement_proposals_repo() -> Any:
@@ -1901,6 +1953,21 @@ def artifact_user_tags_repo() -> Any:
 def artifact_watches_repo() -> Any:
     """Readers' subscriptions to an artifact's changes (PG-only)."""
     return _build("artifact_watches")
+
+
+def artifact_events_repo() -> Any:
+    """Durable artifact change events, read by followers (PG-only)."""
+    return _build("artifact_events")
+
+
+def artifact_follows_repo() -> Any:
+    """A person's follow list of artifacts (PG-only)."""
+    return _build("artifact_follows")
+
+
+def personal_agent_settings_repo() -> Any:
+    """A person's personal-agent preferences (PG-only)."""
+    return _build("personal_agent_settings")
 
 
 def artifact_decisions_repo() -> Any:

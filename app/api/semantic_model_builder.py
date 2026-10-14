@@ -52,6 +52,7 @@ from app.api.builder_core import (
     MAX_MESSAGE_CHARS,
     OPENING_JOB,
     BuilderMessage,
+    BuilderSlotOut,
     Slot,
     history_prompt_section,
     is_opening_turn,
@@ -122,6 +123,21 @@ class SemanticModelTurnRequest(BaseModel):
     message: str = Field(max_length=MAX_MESSAGE_CHARS)
     history: List[BuilderMessage] = Field(default_factory=list)
     draft: Optional[SemanticModelDraft] = None
+
+
+class SemanticModelPatch(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    datasets: Optional[List[DatasetDraft]] = None
+    metrics: Optional[List[MetricDraft]] = None
+
+
+class SemanticModelTurnResponse(BaseModel):
+    reply: str
+    patch: SemanticModelPatch
+    suggestions: List[str]
+    engine: str
+    slots: List[BuilderSlotOut]
 
 
 SYSTEM = """You are the builder inside Agnes, a governed data platform, helping
@@ -631,7 +647,11 @@ def _llm_turn(
         )
 
 
-@router.post("/builder/turn")
+@router.post(
+    "/builder/turn",
+    response_model=SemanticModelTurnResponse,
+    response_model_exclude_unset=True,
+)
 async def semantic_model_builder_turn(
     payload: SemanticModelTurnRequest,
     user: dict = Depends(get_current_user),

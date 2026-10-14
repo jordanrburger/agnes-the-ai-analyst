@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime
+from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -27,6 +28,7 @@ from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.read_scope import get_read_scope
 from app.resource_types import ResourceType, list_resource_types
+from app.services.user_shares import shares_owned_by
 from app.services.library_sharing import (
     approve_pending_for_grant,
     record_agent_share_added,
@@ -329,8 +331,74 @@ def _mcp_tool_grants() -> dict:
     return out
 
 
-@router.get("/access-overview", response_model=dict)
-async def access_overview(
+class AccessOverviewGroup(BaseModel):
+    id: str
+    name: str
+    description: str | None = None
+    is_system: bool
+    created_by: str | None = None
+    origin: Any = None
+    is_google_managed: bool
+    mapped_email: str | None = None
+    created_at: str | None = None
+    member_count: int
+    grant_count: int
+    is_everyone: bool
+
+
+class AccessOverviewAudience(BaseModel):
+    id: str
+    kind: str
+    name: str
+    reaches_all: bool
+    grant_count: int
+    member_count: int | None = None
+    origin: Any = None
+
+
+class AccessOverviewGrant(BaseModel):
+    id: str
+    group_id: str
+    resource_type: str
+    resource_id: str
+    dangling_status: str | None = None
+    requirement: str
+    assigned_by: str | None = None
+    assigned_by_name: str | None = None
+    source: str | None = None
+    managed_by: Any = None
+    section: Any = None
+    audience: str | None = None
+    scope: str | None = None
+
+
+class AccessOverviewResource(BaseModel):
+    type_key: str
+    type_display: str
+    type_description: str | None = None
+    family: str
+    family_display: str
+    blocks: list[dict[str, Any]]
+
+
+class AccessOverviewFamily(BaseModel):
+    key: str
+    display_name: str
+    blurb: str | None = None
+
+
+class AccessOverviewResponse(BaseModel):
+    groups: list[AccessOverviewGroup]
+    audiences: list[AccessOverviewAudience]
+    grants: list[AccessOverviewGrant]
+    resources: list[AccessOverviewResource]
+    mcp_tool_grants: dict[str, dict[str, Any]]
+    families: list[AccessOverviewFamily]
+    account_total: int
+
+
+@router.get("/access-overview", response_model=AccessOverviewResponse)
+def access_overview(
     user: dict = Depends(require_admin),
     scope: ReadScope = Depends(get_read_scope),
 ):
@@ -813,7 +881,7 @@ def _group_to_response(
 
 
 @router.get("/groups", response_model=list[GroupResponse])
-async def list_groups(
+def list_groups(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -1945,6 +2013,38 @@ async def remove_user_from_group(
     )
 
 
+class UserShareGrant(BaseModel):
+    group_id: str | None = None
+    group: str | None = None
+    by_owner: bool
+    by: str
+    requirement: str
+
+
+class UserShareItem(BaseModel):
+    kind: str
+    id: str
+    name: str
+    href: str | None = None
+    grants: list[UserShareGrant]
+
+
+class UserSharesResponse(BaseModel):
+    owned: list[UserShareItem]
+    shared: int
+    kinds_covered: list[str]
+    kinds_missing: list[str]
+
+
+@router.get("/users/{user_id}/shares", response_model=UserSharesResponse)
+def user_shares(user_id: str, user: dict = Depends(require_admin)):
+    """What this person owns that is shared, and with which groups."""
+    target = users_repo().get_by_id(user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    return shares_owned_by(str(target["id"]))
+
+
 class EffectiveAccessItem(BaseModel):
     resource_type: str
     resource_id: str
@@ -2133,13 +2233,10 @@ def _table_access_diagnoses(
         rows = repo.list_all()
         unreachable: list[dict] = []
     else:
-        rows = []
-        for table_id in accessible:
-            row = repo.get(table_id)
-            if row:
-                rows.append(row)
+        by_id = {row["id"]: row for row in repo.list_all()} if accessible or include_unreachable else {}
+        rows = [by_id[table_id] for table_id in accessible if table_id in by_id]
         reachable_ids = {row["id"] for row in rows}
-        unreachable = [row for row in repo.list_all() if row["id"] not in reachable_ids] if include_unreachable else []
+        unreachable = [row for row in by_id.values() if row["id"] not in reachable_ids] if include_unreachable else []
 
     out = [
         TableAccessDiagnosis(table_id=row["id"], policy=TablePolicyDiagnosis(**_table_policy_diagnosis(row, principal)))
@@ -2530,7 +2627,7 @@ me_router = APIRouter(prefix="/api/me", tags=["me"])
     "/effective-access",
     response_model=EffectiveAccessResponse,
 )
-async def my_effective_access(
+def my_effective_access(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
     scope: ReadScope = Depends(get_read_scope),

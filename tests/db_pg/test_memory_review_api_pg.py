@@ -205,6 +205,20 @@ def test_the_list_says_who_a_proposal_and_its_item_are_shared_with(api):
         "narrowed_by": [],
     }
 
+    grouped = api["propose"](domains=("md_finance",))
+    decided = c.patch(
+        f"/api/memory/proposals/{grouped['id']}",
+        json={"decision": "approve", "audience": f"group:{readers['id']}"},
+        headers=admin,
+    )
+    assert decided.status_code == 200, decided.text
+    grouped_item = {i["id"]: i for i in c.get("/api/memory/items", headers=admin).json()["items"]}[
+        decided.json()["item"]["id"]
+    ]
+    assert grouped_item["shared_with"]["kind"] == "groups"
+    assert grouped_item["shared_with"]["groups"] == ["Finance readers"]
+    assert grouped_item["shared_with"]["narrowed_by"] == []
+
     resource_grants_repo().create(readers["id"], "memory_domain", "md_data", assigned_by="admin1", scope="everyone")
     everyone = api["propose"](domains=("md_data",))
     detail = c.get(f"/api/memory/proposals/{everyone['id']}", headers=admin).json()
@@ -913,3 +927,82 @@ def test_a_decided_proposal_cannot_be_retargeted(api):
         f"/api/memory/proposals/{old['id']}/retargeting", json={"to": "memory"}, headers=api["admin"]
     )
     assert (response.status_code, response.json()["detail"]["error"]) == (409, "proposal_not_open")
+
+
+def _source_gap_proposal():
+    from src.repositories import improvement_proposals_repo
+
+    return improvement_proposals_repo().create(
+        action="create",
+        subject="won deals",
+        target_kind="source_gap",
+        payload={
+            "title": "won deals",
+            "statement": "Exclude Closed Lost stages when counting won deals.",
+            "domain_ids": ["md_finance"],
+        },
+        created_by="improvement-agent",
+        evidence=[
+            {
+                "evidence_kind": "signal",
+                "source": "chat",
+                "thread_id": "c1",
+                "user_id": "u1",
+                "signal_kind": "source_gap",
+                "statement": "is_won is set on Closed Lost stages",
+                "evidence_quote": "quote",
+            }
+        ],
+    )
+
+
+def test_a_source_gap_waits_outside_review_and_can_only_be_dismissed(api):
+    gap = _source_gap_proposal()
+    c = api["client"]
+    review = c.get("/api/memory/proposals", headers=api["admin"]).json()["proposals"]
+    assert gap["id"] not in [p["id"] for p in review]
+    gaps = c.get("/api/memory/proposals", params={"target_kind": "source_gap"}, headers=api["admin"])
+    assert [p["id"] for p in gaps.json()["proposals"]] == [gap["id"]]
+    curator = c.get("/api/memory/proposals", params={"target_kind": "source_gap"}, headers=api["curator"])
+    assert curator.status_code == 403
+    approved = c.patch(f"/api/memory/proposals/{gap['id']}", json={"decision": "approve"}, headers=api["admin"])
+    assert (approved.status_code, approved.json()["detail"]["error"]) == (409, "source_gap_needs_promotion")
+    dismissed = c.patch(f"/api/memory/proposals/{gap['id']}", json={"decision": "reject"}, headers=api["admin"])
+    assert dismissed.json()["proposal"]["status"] == "rejected"
+
+
+def test_a_promoted_source_gap_enters_review_with_its_evidence(api):
+    gap = _source_gap_proposal()
+    c = api["client"]
+    response = c.post(
+        f"/api/memory/proposals/{gap['id']}/promotion",
+        json={"statement": "Count won deals without Closed Lost stages."},
+        headers=api["admin"],
+    )
+    assert response.status_code == 200, response.text
+    promoted = response.json()
+    assert (promoted["id"], promoted["target_kind"], promoted["status"]) == (gap["id"], "memory", "drafted")
+    assert promoted["statement"] == "Count won deals without Closed Lost stages."
+    assert promoted["promoted_from_source_gap"] is True
+    assert promoted["support_distinct_users"] == 0
+    assert [e["signal_kind"] for e in promoted["evidence"]] == ["source_gap"]
+    review = c.get("/api/memory/proposals", headers=api["admin"]).json()["proposals"]
+    assert gap["id"] in [p["id"] for p in review]
+    curated = c.get("/api/memory/proposals", headers=api["curator"]).json()["proposals"]
+    assert gap["id"] not in [p["id"] for p in curated]
+
+
+def test_only_an_admin_promotes_and_only_an_open_source_gap(api):
+    gap = _source_gap_proposal()
+    c = api["client"]
+    curator = c.post(f"/api/memory/proposals/{gap['id']}/promotion", json={}, headers=api["curator"])
+    assert curator.status_code == 403
+    semantic = c.post(
+        f"/api/memory/proposals/{gap['id']}/promotion", json={"to": "semantic_model"}, headers=api["admin"]
+    )
+    assert (semantic.status_code, semantic.json()["detail"]["error"]) == (422, "address_and_op_required")
+    blank = c.post(f"/api/memory/proposals/{gap['id']}/promotion", json={"statement": "  "}, headers=api["admin"])
+    assert (blank.status_code, blank.json()["detail"]["error"]) == (422, "empty_statement")
+    c.post(f"/api/memory/proposals/{gap['id']}/promotion", json={}, headers=api["admin"])
+    again = c.post(f"/api/memory/proposals/{gap['id']}/promotion", json={}, headers=api["admin"])
+    assert (again.status_code, again.json()["detail"]["error"]) == (422, "not_a_source_gap")

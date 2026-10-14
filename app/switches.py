@@ -530,15 +530,16 @@ SWITCHES: tuple[Switch, ...] = (
         config_keys=("session_analysis", "clustering", "enabled"),
         env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
             "Leaf-topic clustering over the facets above (the Topics section of "
-            "/admin/session-analysis). Requires the `agnes[embeddings]` extra — the "
-            "`-rich` image — for the embedding model and scikit-learn; it makes no LLM "
-            "calls of its own. Needs `session_analysis` on as well."
+            "/admin/session-analysis). On by default whenever `session_analysis` is on. "
+            "Requires the `agnes[embeddings]` extra for the embedding model and "
+            "scikit-learn; without it every job skips and the page says so. It makes "
+            "no LLM calls of its own."
         ),
     ),
     Switch(
@@ -555,6 +556,21 @@ SWITCHES: tuple[Switch, ...] = (
             "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
             "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
             "Postgres-only. While off, no corporate memory is delivered."
+        ),
+    ),
+    Switch(
+        name="company_decisions",
+        config_keys=("company_decisions", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The company decision log: binding decisions recorded by people with decision rights on a "
+            "memory domain and delivered to agents as authority. Postgres-only. While off, the decision "
+            "API answers 404 and its MCP tools are hidden."
         ),
     ),
     Switch(
@@ -1283,7 +1299,11 @@ SWITCHES: tuple[Switch, ...] = (
             "collection it was ingested into. document = each document is visible "
             "according to its own SharePoint permissions. Switching to document is "
             "refused until every ingested SharePoint item has been classified by "
-            "origin, and needs the Postgres app-state backend."
+            "origin, and needs the Postgres app-state backend. Restricted site "
+            "access and restricted content discovery are not enforced: confirm with "
+            "the tenant's IT that neither is used before you switch to document. "
+            "A custom permission level without Open Items may be reported as read, "
+            "and its holders may then read the content in Agnes."
         ),
     ),
     Switch(
@@ -1439,6 +1459,23 @@ SWITCHES: tuple[Switch, ...] = (
             "records what became of it. Off: declaring actions and every action route answer "
             "`409 feature_disabled`. Postgres only. Needs the restricted action mode for the pinned agent "
             "before it is useful; turn on only once every gateway, API process and worker runs this release."
+        ),
+    ),
+    Switch(
+        name="personal_artifact_agent",
+        config_keys=("features", "personal_artifact_agent_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Personal artifact agent: Agnes records artifact changes as events and keeps each person's "
+            "follow list, filled automatically from what they create, publish, comment on, are mentioned in "
+            "or are shared. Off: no events are recorded, no follows are created and the follow routes answer "
+            "`409 personal_artifact_agent_disabled`. Postgres only. Turn on only once every API process and "
+            "worker runs this release."
         ),
     ),
     Switch(

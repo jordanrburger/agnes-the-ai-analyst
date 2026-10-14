@@ -123,7 +123,7 @@ function row(r: Partial<Row> & Pick<Row, 'id' | 'kind' | 'name' | 'status' | 'to
   return { meta: '', quote: '', noReason: false, removing: false, level: null, actions: [], ...r }
 }
 
-export function buildRows(m: Model, fmtDate: (iso: string) => string = (iso) => iso): Row[] {
+export function buildRows(m: Model, describeTime: (iso: string) => string = (iso) => iso): Row[] {
   const rows: Row[] = []
   const declinedBy = new Map(m.declined.map((d) => [d.group_id, d]))
   for (const id of m.added) {
@@ -177,7 +177,7 @@ export function buildRows(m: Model, fmtDate: (iso: string) => string = (iso) => 
         name: d.group_name || groupName(m, d.group_id) || 'A group',
         status: 'Declined',
         tone: 'danger',
-        meta: who + (d.decided_at ? ` on ${fmtDate(d.decided_at)}` : ''),
+        meta: who + (d.decided_at ? ` · ${describeTime(d.decided_at)}` : ''),
         quote: d.note ? d.note.trim() : '',
         noReason: !d.note,
         actions: [

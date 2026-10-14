@@ -68,7 +68,7 @@ SUCCESS_SIGNAL_SOURCES = (
 #: Bump ONLY for a deliberate prompt change — it invalidates every cached
 #: facet row and reprocesses the whole backlog at real LLM cost.
 PROMPT_VERSION = 1
-SIGNALS_PROMPT_VERSION = 3
+SIGNALS_PROMPT_VERSION = 4
 
 
 def facets_prompt_version(*, knowledge_signals: bool) -> int:
@@ -103,6 +103,8 @@ def already_extracted(cached: tuple | None, conversation_end, version: int = PRO
 #: Error categories that mean the run could not continue, as opposed to a
 #: recoverable hiccup. Kept narrow on purpose.
 TERMINAL_ERROR_TYPES = frozenset({"rate_limited", "context_overflow", "auth_error"})
+
+_SPEAKER_ROLES = frozenset({"user", "assistant"})
 
 
 @dataclass(frozen=True)
@@ -162,3 +164,7 @@ class ConversationRecord:
         see ``reconcile.py``.
         """
         return bool(self.error_types) or self.last_run_status == "error"
+
+    @property
+    def has_conversation(self) -> bool:
+        return any(m.role in _SPEAKER_ROLES and m.content.strip() for m in self.messages)

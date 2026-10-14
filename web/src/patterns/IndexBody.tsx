@@ -1,4 +1,4 @@
-import { Checkbox, Table } from '@keboola/design'
+import { Button, Checkbox, Table } from '@keboola/design'
 import {
   useEffect,
   useRef,
@@ -64,6 +64,8 @@ export interface IndexBodyProps<T> {
     blocked?: ReactNode
     notFound?: ReactNode
   }
+  emptyAction?: ReactNode
+  onClear?: () => void
   rowActions?: (row: T) => ReactNode
   /** Classes for one record's `<tr>` or card `<article>`, e.g. a revoked
       token's tint. Added to the pattern's own class, never replacing it. */
@@ -165,6 +167,24 @@ function useRowActivation<T>(onRowActivate: ((row: T) => void) | undefined) {
 
 const NOTHING_FOUND = 'Nothing matches this search.'
 
+function ClearSearchButton({ onClear }: { onClear: () => void }) {
+  return (
+    <Button type="button" variant="secondary" size="small" onClick={onClear}>
+      Clear search and filters
+    </Button>
+  )
+}
+
+export function stateAction(
+  state: ViewState | 'ready',
+  emptyAction: ReactNode,
+  onClear: (() => void) | undefined,
+): ReactNode {
+  if (state === 'empty') return emptyAction
+  if (state === 'nothing_found' && onClear) return <ClearSearchButton onClear={onClear} />
+  return undefined
+}
+
 const MESSAGE_BY_STATE: Record<ViewState, keyof IndexBodyProps<unknown>['messages']> = {
   loading: 'loading',
   empty: 'empty',
@@ -180,6 +200,8 @@ export function IndexBody<T>({
   rowKey,
   state,
   messages,
+  emptyAction,
+  onClear,
   rowActions,
   rowClassName,
   selectedKey,
@@ -248,6 +270,7 @@ export function IndexBody<T>({
   const message = messageKey
     ? (messages[messageKey] ?? (messageKey === 'nothingFound' ? NOTHING_FOUND : undefined))
     : undefined
+  const action = stateAction(state, emptyAction, onClear)
   const renderCard = (row: T, keyPrefix = '') => (
     <article
       className={[
@@ -327,7 +350,7 @@ export function IndexBody<T>({
         {state === 'loading' ? (
           <SkeletonCards label={message} />
         ) : state !== 'ready' ? (
-          message !== undefined && <StateView state={state} message={message} />
+          message !== undefined && <StateView state={state} message={message} action={action} />
         ) : groups ? (
           groups.map((group) => {
             const open = !collapsed.has(group.key)
@@ -420,7 +443,7 @@ export function IndexBody<T>({
         <Table.Body>
           {state === 'loading' && <SkeletonRows columns={colSpan} label={message} />}
           {state !== 'ready' && state !== 'loading' && message !== undefined && (
-            <StateView state={state} message={message} asRow={{ colSpan }} />
+            <StateView state={state} message={message} action={action} asRow={{ colSpan }} />
           )}
           {state === 'ready' && !groups && (rows ?? []).map((row) => renderRow(row))}
         </Table.Body>

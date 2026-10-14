@@ -1,5 +1,5 @@
-import { AppLink, type Column } from '../../patterns'
-import { formatDay, WAITING_STATUSES } from './format'
+import { AppLink, Timestamp, type Column } from '../../patterns'
+import { WAITING_STATUSES } from './format'
 import { proposalPath } from './paths'
 import type { Annotation, ProposalSummary } from './types'
 
@@ -19,7 +19,18 @@ export const GAP_COLUMNS: Column<ProposalSummary>[] = [
   { id: 'op', header: 'Change', cell: (row) => row.semantic?.op ?? '' },
   { id: 'probe', header: 'Data probe', cell: (row) => row.semantic?.probe_verdict ?? '' },
   { id: 'support', header: 'People', cell: (row) => row.support_distinct_users },
-  { id: 'created', header: 'Created', cell: (row) => formatDay(row.created_at) },
+  { id: 'created', header: 'Created', cell: (row) => <Timestamp value={row.created_at} /> },
+]
+
+export const CONVERSATION_GAP_COLUMNS: Column<ProposalSummary>[] = [
+  {
+    id: 'title',
+    header: 'Gap',
+    cell: (row) => <AppLink href={proposalPath(row.id)}>{row.title}</AppLink>,
+  },
+  { id: 'statement', header: 'Rule it implies', cell: (row) => row.statement || '–' },
+  { id: 'support', header: 'People', cell: (row) => row.support_distinct_users },
+  { id: 'created', header: 'Found', cell: (row) => <Timestamp value={row.created_at} /> },
 ]
 
 export const ANNOTATION_COLUMNS: Column<Annotation>[] = [
@@ -27,5 +38,5 @@ export const ANNOTATION_COLUMNS: Column<Annotation>[] = [
   { id: 'model', header: 'Model', cell: (row) => row.model_id },
   { id: 'status', header: 'Status', cell: (row) => row.status },
   { id: 'reason', header: 'Why', cell: (row) => row.status_reason ?? '' },
-  { id: 'created', header: 'Created', cell: (row) => formatDay(row.created_at) },
+  { id: 'created', header: 'Created', cell: (row) => <Timestamp value={row.created_at} /> },
 ]

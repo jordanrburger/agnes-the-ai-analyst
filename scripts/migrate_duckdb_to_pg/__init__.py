@@ -166,6 +166,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # fact-graph alias provenance (0084) — per-corpus join table over
     # node_aliases, likewise PG-only with no DuckDB source.
     "node_alias_sources": ["type", "natural_key", "corpus_id"],
+    "node_alias_file_sources": ["type", "natural_key", "corpus_file_id"],
     # external SSO login (0079) — PG-only with no DuckDB source; the
     # identity table's PK IS the bound user (one external identity per
     # user), and sso_config keeps its default "id" PK.
@@ -239,6 +240,28 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "memory_open_questions": ["question_key"],
     "agent_job_bindings": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
+    "sp_drives": ["connection_id", "drive_id"],
+    "sp_drive_folders": ["connection_id", "drive_id", "item_id"],
+    "sp_acl_set_principals": ["acl_set_id", "version", "principal_kind", "principal_ref"],
+    "sp_acl_entry_exclusions": ["acl_set_id", "version", "permission_id"],
+    "sp_file_bindings": ["corpus_file_id"],
+    "sp_site_group_snapshots": ["connection_id", "site_id", "group_id"],
+    "sp_site_group_snapshot_members": [
+        "connection_id",
+        "site_id",
+        "group_id",
+        "generation",
+        "principal_kind",
+        "principal_ref",
+    ],
+    "sp_site_policies": ["connection_id", "site_id"],
+    "sp_site_policy_principals": ["connection_id", "site_id", "list", "principal_kind", "principal_ref"],
+    "sp_membership_snapshots": ["user_id"],
+    "sp_membership_snapshot_members": ["user_id", "generation", "principal_kind", "principal_ref"],
+    "sp_walk_items": ["connection_id", "drive_id", "epoch", "item_id"],
+    "sp_walk_reads": ["connection_id", "drive_id", "epoch", "item_id"],
+    "artifact_follows": ["user_id", "artifact_id"],
+    "personal_agent_settings": ["user_id"],
 }
 
 

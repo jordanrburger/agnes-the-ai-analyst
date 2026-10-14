@@ -239,9 +239,7 @@ function DataPackagesIndexRoute() {
                 <p>Create one with New at the top of the page.</p>
               </div>
             }
-            nothingFound={
-              <div className="adp-noresults">No data packages match your search or filters.</div>
-            }
+            nothingFound="No data packages match your search or filters."
             body={{
               columns: PACKAGE_COLUMNS,
               rowKey: (r) => r.id,
@@ -265,9 +263,7 @@ function DataPackagesIndexRoute() {
                 </p>
               </div>
             }
-            nothingFound={
-              <div className="adp-noresults">No memory domains match your search or filters.</div>
-            }
+            nothingFound="No memory domains match your search or filters."
             body={{
               columns: DOMAIN_COLUMNS,
               rowKey: (r) => r.id,

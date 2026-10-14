@@ -718,6 +718,9 @@ def get_data_source_type() -> str:
     return os.environ.get("DATA_SOURCE") or "local"
 
 
+SLACK_RECHECK_MAX_SECONDS = 86400
+
+
 def get_slack_transport() -> str:
     """Inbound Slack transport for this instance: "http" (default) | "socket".
 
@@ -2728,6 +2731,10 @@ def get_metric_governance_enabled() -> bool:
     return feature_enabled("features", "metric_governance_enabled", default=False)
 
 
+def get_company_decisions_enabled() -> bool:
+    return feature_enabled("company_decisions", "enabled", default=False)
+
+
 def get_mcp_source_url_runtime_enforce() -> bool:
     return feature_enabled(
         "mcp",
@@ -3994,7 +4001,7 @@ def get_memory_config() -> dict | None:
 #: above; the commented block in config/instance.yaml.example documents the
 #: same numbers.
 SESSION_ANALYSIS_CLUSTERING_BOUNDS: dict[str, tuple[int, int, int]] = {
-    "target_topic_size": (200, 20, 5000),
+    "target_topic_size": (20, 20, 5000),
     "min_topic_size": (5, 2, 100),
     "min_conversations": (100, 10, 100_000),
     "max_topics": (500, 2, 2000),
@@ -4033,7 +4040,7 @@ def get_session_analysis_clustering_config() -> dict | None:
         "clustering",
         "enabled",
         env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
-        default=False,
+        default=True,
     ):
         return None
 

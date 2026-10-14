@@ -27,6 +27,7 @@ import sqlalchemy as sa
 from tests.db_pg._issue_helpers import auth as _auth
 from tests.db_pg._issue_helpers import file_report as _file
 from tests.db_pg._issue_helpers import repo as _repo
+from tests.db_pg._issue_helpers import store_attachment_bytes
 
 pytestmark = pytest.mark.pg_only
 
@@ -95,12 +96,10 @@ def _inbound(client, token, *, fetched: bool = True, ext_ids=("26793",)) -> dict
     row = _file(client, token)
     assert _push(client, [_change(row["id"], comments=[_support_comment(ext_ids)])]).status_code == 200
     if fetched:
-        from app.services.support_sender import _store_attachment_bytes
-
         repo = _repo()
         for ref in repo.list_pending_attachments(limit=100):
             if ref["issue_id"] == row["id"]:
-                path = _store_attachment_bytes(row["id"], ref["external_attachment_id"], PNG)
+                path = store_attachment_bytes(row["id"], ref["external_attachment_id"], PNG)
                 assert repo.mark_attachment_stored(ref["id"], stored_path=path) is True
     return row
 
