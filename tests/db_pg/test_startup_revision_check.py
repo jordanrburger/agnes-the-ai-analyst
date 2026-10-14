@@ -563,3 +563,45 @@ def test_ensure_refuses_before_any_repair_when_another_row_is_unknown(pg_under_a
     with pg_under_app.connect() as conn:
         rows = set(conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalars())
     assert rows == {"0077_facts_ingest_runs", "0999_from_the_future"}
+
+
+def test_ensure_refuses_an_unknown_row_written_while_it_waited_for_the_lock(pg_under_app):
+    import threading
+    import time
+
+    import sqlalchemy as sa
+    from alembic import command
+
+    from src.db_pg import _PG_MIGRATE_LOCK_KEY, ensure_pg_at_head
+
+    _head, prev = _head_and_prev()
+    command.upgrade(_alembic_config(str(pg_under_app.url)), prev)
+
+    errors: list[BaseException] = []
+
+    def run():
+        try:
+            ensure_pg_at_head()
+        except BaseException as exc:
+            errors.append(exc)
+
+    with pg_under_app.connect() as holder:
+        holder.execute(sa.text("SELECT pg_advisory_lock(:key)"), {"key": _PG_MIGRATE_LOCK_KEY})
+        worker = threading.Thread(target=run)
+        worker.start()
+        deadline = time.monotonic() + 30
+        with pg_under_app.connect() as probe:
+            while not probe.execute(
+                sa.text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")
+            ).scalar():
+                assert time.monotonic() < deadline, "ensure_pg_at_head never waited for the lock"
+        with pg_under_app.begin() as conn:
+            conn.execute(sa.text("INSERT INTO alembic_version (version_num) VALUES ('0999_from_the_future')"))
+        holder.execute(sa.text("SELECT pg_advisory_unlock(:key)"), {"key": _PG_MIGRATE_LOCK_KEY})
+        holder.commit()
+    worker.join(timeout=120)
+
+    assert len(errors) == 1 and "AHEAD" in str(errors[0])
+    with pg_under_app.connect() as conn:
+        rows = set(conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalars())
+    assert rows == {prev, "0999_from_the_future"}

@@ -810,6 +810,7 @@ def ensure_pg_at_head() -> None:
             # the repair and/or upgrade while this one waited.
             revisions = _pg_revisions()
             if revisions.unknown - RENUMBERED_REVISION_REPAIRS.keys():
+                assert_pg_at_head()
                 return
             repairable = sorted(revisions.current & RENUMBERED_REVISION_REPAIRS.keys())
             if repairable:
