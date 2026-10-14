@@ -245,8 +245,8 @@ class UserRepository:
         """Resolve the account bound to a Slack ``user_id`` (NULL until the
         analyst redeems a /agnes verification code). Used by the Slack bot to
         map an incoming Slack identity to an Agnes user."""
-        result = self.conn.execute("SELECT * FROM users WHERE slack_user_id = ?", [slack_user_id]).fetchone()
-        return self._row_to_dict(result)
+        rows = self.conn.execute("SELECT * FROM users WHERE slack_user_id = ? LIMIT 2", [slack_user_id]).fetchall()
+        return self._row_to_dict(rows[0]) if len(rows) == 1 else None
 
     def list_all(self) -> List[Dict[str, Any]]:
         """Return EVERY user row. Used by bootstrap-lock + startup

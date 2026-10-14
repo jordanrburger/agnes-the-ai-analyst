@@ -49,6 +49,9 @@ class BindingThrottled(Exception):
     has exceeded the allowed attempts in the sliding window."""
 
 
+class BindingConflict(Exception): ...
+
+
 def _binding_backend_is_redis() -> bool:
     return resolve_backend_name() == "redis"
 
@@ -294,11 +297,19 @@ def redeem_verification_code(
         # Bind: write slack_user_id to the user row through the factory so the
         # binding lands in the active state backend (Postgres or DuckDB) — a raw
         # UPDATE on the DuckDB connection never reached the PG-resident users table.
+        from sqlalchemy.exc import IntegrityError
+
         from src.repositories import users_repo
 
         _u = users_repo().get_by_email(user_email)
         if _u:
-            users_repo().update(id=_u["id"], slack_user_id=slack_user_id)
+            holder = users_repo().get_by_slack_user_id(slack_user_id)
+            if holder and holder["id"] != _u["id"]:
+                users_repo().update(id=holder["id"], slack_user_id=None)
+            try:
+                users_repo().update(id=_u["id"], slack_user_id=slack_user_id)
+            except IntegrityError as exc:
+                raise BindingConflict(slack_user_id) from exc
         if not _binding_backend_is_redis():
             # redis path already claimed (deleted) the code atomically above.
             conn.execute("DELETE FROM slack_binding_codes WHERE code = ?", [code])
