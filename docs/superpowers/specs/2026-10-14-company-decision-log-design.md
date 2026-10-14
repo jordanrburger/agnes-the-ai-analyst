@@ -210,6 +210,14 @@ PG-only in `_REGISTRY`; reached through `company_decisions_repo()`).
   becomes `superseded`. If it names someone else, it starts `pending`, and
   supersession happens on confirm. The caller must be an owner of *both*
   domains. Only an `active` decision can be superseded, and cycles are refused.
+  Confirming a pending successor locks its predecessor (`SELECT … FOR UPDATE`)
+  and requires that it is still `active`. If it is not, the confirm is refused
+  with `409 predecessor_not_active` and the successor becomes `rejected`. In
+  the same way, retiring a decision or superseding it directly rejects any
+  pending successor of it, in the same transaction, with the note "predecessor
+  retired" or "predecessor superseded", and notifies that successor's recorder
+  and decider. A pending replacement can therefore never revive authority that
+  was ended deliberately.
   The supersede and cycle checks follow `src/artifacts/decisions.py`.
   They are extracted into a small shared helper only if that stays trivial;
   otherwise they are duplicated deliberately.
@@ -256,7 +264,7 @@ New Postgres-only table `decision_requests`, plus `decision_request_votes`.
 | `status` | `draft` · `open` · `decided` · `declined` · `withdrawn` |
 | `pending_decision_id` | set while an answer recorded on someone else's behalf waits for confirmation. The request stays `open` until it is confirmed |
 | `requested_by`, `requested_at`, `requested_via` | `requested_via` ∈ `web`, `cli`, `mcp`, `chat`. For an agent this records the human the run acts for, never the agent alone |
-| `decision_id`, `decided_at` | set on `decided` |
+| `decision_id`, `decided_at`, `linked_by` | set on `decided`; `linked_by` only when an existing decision was linked (§6.4) |
 | `closed_by`, `closed_at`, `close_note` | set on `declined`/`withdrawn`; the note is required |
 | `escalated_at` | set once the overdue notice has gone to admins (§6.5) |
 | `confirmed_at` | when a `draft` was confirmed by its person and became `open` |
@@ -340,7 +348,18 @@ and steps 2–4 run in the confirm transaction. A rejection clears
 
 1. Insert the `company_decisions` row with `request_id`, `question_key` and
    `source_refs`, plus the request's `origin_ref`. Alternatively, link an
-   existing active decision.
+   existing active decision ("already decided"). Linking presents that
+   decision as the answer to a new question, so:
+   - the caller needs Decision Rights on the linked decision's domain as well
+     as the request's;
+   - the linked decision must be `active` and is never modified;
+   - the link is stored on the request (`decision_id`, `linked_by`), not on the
+     decision;
+   - the decision's owners are notified, and it is audited as
+     `decision_request.link`.
+
+   An owner of only the request's domain cannot link; they record a new
+   decision instead.
 2. Close the request as `decided`.
 3. Upsert `memory_open_questions` for the key: status `decided`, `decision_id`,
    `decided_by`, and `considered_threads` = the key's current threads (§8, seam
@@ -542,10 +561,15 @@ with them, and Jordan confirmed the defaults for seams 3 and 5 on 2026-10-14
   allocated inside the rules allocator, which memory phase 2 (M12) will unify;
   when M12 lands this key becomes the decisions share of that allocator.
   - When the budget is exceeded, the most recently decided and most-retrieved
-    decisions render in full, and the rest render as one line each (title plus
-    id) under "More decisions: fetch with decision_get".
-  - The response reports the truncation, and the Health tab shows it.
-  - Nothing is ever silently dropped.
+    decisions render in full. The rest render as one line each (title plus id)
+    under "More decisions: fetch with decision_get", for as many as still fit.
+  - The rendering never exceeds the budget. When even the one-line index does
+    not fit, it ends with one final line: "N more active decisions are not
+    listed here. Search them with knowledge_search or decisions_list."
+  - The response reports how many rendered in full, as index lines and not at
+    all. The Health tab shows it, and owners see when their domain's decisions
+    no longer fit.
+  - Nothing is dropped without being counted and pointed to.
 
 ### 9.2 Search and tools
 
@@ -572,8 +596,17 @@ The measurement consumes session analysis and builds no detector of its own.
 
 - **Asked again.** For a decision with a `question_key`: the `knowledge_missing`
   conversations on that key that are not in the decision's `considered_threads`
-  and are newer than `decided_at`. In stage D4 this is exactly the existing
-  `reopened` computation in `memory_open_questions_pg`, read per key.
+  *and* whose conversation ended after `decided_at` (the signal's
+  `conversation_end`; its `created_at` is when analysis ran, not when the
+  question was asked). Where `conversation_end` is unknown, it falls back to
+  `created_at`, and the report counts those fallbacks.
+  - Memory's `reopened` flag checks only the snapshot, so a signal newly
+    extracted from an older conversation would count as recurrence. D4 adds the
+    date condition in its own per-key read and does not reuse `reopened`
+    as-is.
+  - An unconsidered conversation that ended *before* the decision still makes
+    the question show as reopened on the Questions tab, which is correct for
+    triage, but it never counts as asked again.
   - Before SA2-15 it sees only the current signals prompt version.
   - SA2-6's carry-over keeps consumed signals consumed across a version change.
 - **After SA2-15** (stage D5), the same number comes from SA2-15's per-key read
@@ -662,7 +695,7 @@ audit posture in `src/audit_posture.py`.
   carries both `recorded_by` and `decided_by`;
 - `decision_request.file`, `decision_request.confirm`, `decision_request.vote`,
   `decision_request.update`,
-  `decision_request.decide`, `decision_request.decline`,
+  `decision_request.decide`, `decision_request.link`, `decision_request.decline`,
   `decision_request.withdraw`.
 
 ### 12.2 CLI
