@@ -1,7 +1,6 @@
 import { Badge, ButtonInline } from '@keboola/design'
 import {
   TitleCell,
-  Timestamp,
   formatTimestamp,
   type Column,
   type Facet,
@@ -155,7 +154,7 @@ function WhenCell({ row }: { row: SessionRow }) {
   return (
     <TitleCell
       href={sessionHref(row)}
-      title={<Timestamp value={row.started_at} />}
+      title={formatTimestamp(row.started_at) || '—'}
       description={matchText(row)}
       badge={
         resumed ? (
