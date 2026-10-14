@@ -1205,12 +1205,16 @@ async def _reconcile_slack_bot_identity(app) -> None:
     from services.slack_bot.secrets import read_slack_secret
 
     resolved_for: str | None = None
+    vault_failing = False
     wake: asyncio.Event = app.state.slack_identity_wake
     while True:
         try:
             bot_token = await asyncio.to_thread(read_slack_secret, "SLACK_BOT_TOKEN") or ""
+            vault_failing = False
         except Exception:
-            logger.warning("Slack bot user id not refreshed: the vault could not be read")
+            if not vault_failing:
+                logger.warning("Slack bot user id not refreshed: the vault could not be read")
+            vault_failing = True
             bot_token = None
         if bot_token is not None and bot_token != resolved_for:
             if not bot_token:
