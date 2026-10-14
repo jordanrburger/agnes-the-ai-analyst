@@ -76,8 +76,8 @@ docker compose up
 What the overlay does:
 
 - Adds a `postgres:16-alpine` service with a named volume (`postgres_data`).
-- Adds a one-shot `migrate` service that runs `alembic upgrade head`
-  against the Postgres above, then exits.
+- Adds a one-shot `migrate` service that runs `python -m app.db_migrate`
+  (shipped in the image) against the Postgres above, then exits.
 - Wires `DATABASE_URL=postgresql+psycopg://agnes:${POSTGRES_PASSWORD}@postgres:5432/agnes`
   into both `migrate` and `app`. The `app` service waits for `migrate`
   to exit 0 before booting uvicorn, so a botched upgrade blocks the
@@ -116,7 +116,7 @@ configparser's interpolation.
 
 ### Migration step in CI/CD
 
-Run `alembic upgrade head` against the production DB **before** the new
+Run `python -m app.db_migrate` against the production DB **before** the new
 image starts serving traffic — this is the standard expand-then-deploy
 pattern. The migration is idempotent (re-running on a head DB is a
 no-op), so a re-deploy after a failed image pull is safe.
@@ -126,7 +126,7 @@ no-op), so a re-deploy after a failed image pull is safe.
 docker run --rm \
   -e DATABASE_URL="${DATABASE_URL}" \
   ghcr.io/keboola/agnes-the-ai-analyst:${IMAGE_TAG} \
-  alembic upgrade head
+  python -m app.db_migrate
 
 # Then deploy the app image. The image already contains alembic + the
 # migrations dir — no extra build step needed.
@@ -139,7 +139,7 @@ docker run --rm \
 > advisory lock, so concurrent replicas serialize and the late starter
 > no-ops. Set `AGNES_PG_AUTO_MIGRATE=0` to disable this and **fail closed at
 > boot** instead — for deployments whose pipeline owns migrations via the
-> pre-deploy `alembic upgrade head` above (the error names the current and
+> pre-deploy `python -m app.db_migrate` above (the error names the current and
 > head revisions). Two cases always fail closed regardless of the flag: a DB
 > *ahead* of the image (app rollback after a newer image migrated — roll the
 > image forward, never auto-downgrade), and a failed upgrade (never serve on
@@ -189,14 +189,14 @@ creation.
 ## Running migrations
 
 ```bash
-# Upgrade to head
-DATABASE_URL=... alembic upgrade head
+# Upgrade to every head (never `upgrade head`, which refuses several heads)
+DATABASE_URL=... alembic upgrade heads
 
 # Downgrade by one revision
 DATABASE_URL=... alembic downgrade -1
 
 # Generate offline SQL (for DBA review)
-DATABASE_URL=... alembic upgrade head --sql > /tmp/up.sql
+DATABASE_URL=... alembic upgrade heads --sql > /tmp/up.sql
 
 # Autogenerate a fresh revision from a model change
 DATABASE_URL=... alembic revision --autogenerate -m "your message"
