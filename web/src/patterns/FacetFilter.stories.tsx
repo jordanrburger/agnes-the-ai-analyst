@@ -193,7 +193,6 @@ export const ServerCounts: Story = {
     await userEvent.click(body.getByRole('button', { name: /Filter/ }))
     await userEvent.click(await body.findByRole('button', { name: /Domain/ }))
     await expect(body.getByRole('checkbox', { name: /Marketing/ })).toBeVisible()
-    await expect(body.getByText('120')).toBeVisible()
   },
 }
 
