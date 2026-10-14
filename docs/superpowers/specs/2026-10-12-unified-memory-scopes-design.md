@@ -497,6 +497,32 @@ milestone M9b, planned only once the U5 re-review rules for them. Gate 1
 for personal notes does not by itself let an agent's lessons apply on write:
 that needs its own ruling.
 
+**The U5 review of 2026-10-14** (Vašek Nosek, who built Kai's memory; [#4314](https://github.com/keboola/agnes-the-ai-analyst/pull/4314#issuecomment-6171271560)). It
+agrees with auto-apply and proposes three changes. They are proposals until
+Jordan Burger rules on them; nothing below is built or decided by the review:
+
+1. **One setting, Ask or Auto, default Auto**, covering both `remember` in
+   chat and automatic capture. Auto saves and says "Remembered: X [Undo]
+   [Edit]" (inline in chat; a next-chat notice or an Inbox item for
+   capture). Ask shows an approval card or leaves the note pending. Kai's
+   matching default is outside this repository.
+2. **Gate 2 without word lists.** The first-person and instruction checks
+   (and the coarse special-category screen) stop valid facts ("If I'm out,
+   Jana covers my flows") and fail in languages that drop the pronoun. Code
+   keeps only language-independent checks (gate 1, the quote and grounding
+   against the person's own turns, the caps); a separate model call that
+   sees only the candidate note, never the excerpt, decides fact or
+   instruction and the special categories, with a fixed structured output.
+   A failed, refused or malformed answer leaves the note pending. Gates 3–5
+   stay as the backstop.
+3. **Notices in the Inbox**: one rolling item per person ("Agnes remembered
+   N things about you"), and the organisation's pending items as one rolled-up
+   admin-queue item, both on the Inbox mechanism the owner-notification
+   design (#4464) extends; an email digest later.
+
+If ruled, M9b is planned on point 2's design, M11 and M14 take point 1's
+default, and point 3 lands in M14 plus one admin-queue entry.
+
 The personal setting's `auto` is reachable only through the API today (§18 Q8).
 For automatic capture to behave like the products it is compared with, the
 page has to offer it; Q8 is re-opened for that.
