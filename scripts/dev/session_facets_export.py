@@ -6,8 +6,13 @@ Runs inside the app container, where DATABASE_URL is already set:
 
 or anywhere with --dsn. The connection is opened with default_transaction_read_only
 as a libpq startup option, so no statement in it can write. Thread ids are
-salted-hashed, free text is scrubbed of emails, URLs, hostnames, IP addresses and
-long identifiers, and no user identity is read.
+salted-hashed and no user identity is read. Free text is scrubbed by pattern only:
+emails, URLs, hostnames, IP addresses, phone numbers, long identifiers and tokens.
+Names and other personal details in labels and summaries are NOT removed, so treat
+an export as confidential.
+
+The admin-API mode (--api-profile) cannot see embeddings, run history or topic
+assignments; it lists those under "missing".
 """
 
 from __future__ import annotations
@@ -63,6 +68,10 @@ SCRUBBERS = (
     (re.compile(r"\b\d{1,3}(\.\d{1,3}){3}\b"), "<ip>"),
     (re.compile(r"\b(?:[a-z0-9-]+\.){2,}[a-z]{2,}\b", re.IGNORECASE), "<host>"),
     (re.compile(r"\b[0-9a-f]{12,}\b", re.IGNORECASE), "<id>"),
+    (
+        re.compile(r"\+?\(?\d[\d ().-]{7,}\d"),
+        lambda m: "<phone>" if sum(c.isdigit() for c in m.group()) >= 9 else m.group(),
+    ),
     (re.compile(r"\b\d{7,}\b"), "<num>"),
     (re.compile(r"\b(?:sk|pat|ghp|xox[bp])[-_][A-Za-z0-9_-]{8,}"), "<token>"),
 )
@@ -198,23 +207,33 @@ def export_api(profile: str, *, limit: int | None, scrub_text: bool, salt: str) 
 
     out: dict = {
         "exported_at": datetime.now(UTC).isoformat(),
-        "scrubbed": scrub_text,
+        "scrubbed": "patterns" if scrub_text else False,
         "mode": "api",
+        "missing": ["embeddings", "topic_run_history", "active_assignments", "facet_columns_missing"],
         "server_host_hash": hashlib.sha256(get_server_url().encode()).hexdigest()[:12],
         "read_only": "http GET only",
     }
     status = get("/status")
     out["switches"] = {k: status.get(k) for k in ("enabled", "corpora", "model", "analyzed_count")}
-    rows: list[dict] = []
+    rows: dict[tuple[str, str], dict] = {}
     page = 500
+    offset = 0
+    total = 0
     while True:
-        batch = get("/facets", limit=page, offset=len(rows))
-        rows.extend(batch.get("rows") or [])
-        if not batch.get("rows") or len(rows) >= (batch.get("total") or 0) or (limit and len(rows) >= limit):
+        batch = get("/facets", limit=page, offset=offset)
+        page_rows = batch.get("rows") or []
+        total = batch.get("total") or 0
+        for row in page_rows:
+            rows.setdefault((row["source"], row["thread_id"]), row)
+        offset += len(page_rows)
+        if not page_rows or offset >= total or (limit and len(rows) >= limit):
             break
-    if limit:
-        rows = rows[:limit]
+    if not limit and len(rows) != total:
+        out["paging_warning"] = f"{len(rows)} distinct facets exported, server reported {total}; re-run when idle"
+        print(out["paging_warning"], file=sys.stderr)
+    rows = list(rows.values())[:limit] if limit else list(rows.values())
     out["facets"] = [shape_facet(row, hashed, scrub_text) for row in rows]
+    out["embeddings"] = None
     out.update(local_aggregates(out["facets"]))
     topics = get("/topics")
     out["switches"]["clustering_available"] = topics.get("available")
@@ -228,7 +247,7 @@ def export_api(profile: str, *, limit: int | None, scrub_text: bool, salt: str) 
         }
         for t in topics.get("topics") or []
     ]
-    out["active_assignments"] = []
+    out["active_assignments"] = None
     return out
 
 
@@ -247,7 +266,11 @@ def export(dsn: str, *, limit: int | None, scrub_text: bool, salt: str) -> dict:
     def hashed(source: str, thread_id: str) -> str:
         return hashlib.sha256(f"{salt}|{source}|{thread_id}".encode()).hexdigest()[:16]
 
-    out: dict = {"exported_at": datetime.now(UTC).isoformat(), "scrubbed": scrub_text, "switches": switch_state()}
+    out: dict = {
+        "exported_at": datetime.now(UTC).isoformat(),
+        "scrubbed": "patterns" if scrub_text else False,
+        "switches": switch_state(),
+    }
     with connect(dsn) as conn, conn.cursor() as cur:
         cur.execute("SHOW default_transaction_read_only")
         out["read_only"] = (cur.fetchone() or [None])[0]
@@ -301,13 +324,24 @@ def export(dsn: str, *, limit: int | None, scrub_text: bool, salt: str) -> dict:
                 "embedding_model, embedding_version, mean_distance, left(error, 300) AS error "
                 "FROM session_topic_runs ORDER BY created_at DESC LIMIT 50"
             )
-            out["topic_runs"] = [{k: jsonable(v) for k, v in r.items()} for r in rows_as_dicts(cur)]
-            active = [r for r in out["topic_runs"] if r["status"] == "active"]
+            out["topic_runs"] = [
+                {k: jsonable(scrub(v, scrub_text) if k == "error" else v) for k, v in r.items()}
+                for r in rows_as_dicts(cur)
+            ]
+            cur.execute(
+                "SELECT id FROM session_topic_runs WHERE status = 'active' "
+                "ORDER BY completed_at DESC NULLS LAST, created_at DESC LIMIT 1"
+            )
+            active = cur.fetchone()
             if active:
-                run_id = active[0]["id"]
+                run_id = active[0]
+                out["active_run_id"] = run_id
                 cur.execute(
-                    "SELECT topic_id, size, mean_distance, provisional_name, is_misc FROM session_topics "
-                    "WHERE run_id = %s ORDER BY size DESC",
+                    "SELECT t.topic_id, t.size AS fit_size, count(a.thread_id) AS live_size, t.mean_distance, "
+                    "t.provisional_name, t.is_misc FROM session_topics t "
+                    "LEFT JOIN session_topic_assignments a ON a.run_id = t.run_id AND a.topic_id = t.topic_id "
+                    "WHERE t.run_id = %s GROUP BY t.topic_id, t.size, t.mean_distance, t.provisional_name, t.is_misc "
+                    "ORDER BY live_size DESC",
                     (run_id,),
                 )
                 out["active_topics"] = [
