@@ -19943,19 +19943,35 @@
         "title": "CoverUpdate",
         "type": "object"
       },
+      "CoverageAction": {
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "href"
+        ],
+        "title": "CoverageAction",
+        "type": "object"
+      },
       "CoverageDomainCell": {
         "properties": {
           "action": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/CoverageAction"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Action"
+            ]
           },
           "detail": {
             "title": "Detail",
@@ -20007,6 +20023,58 @@
           "domains"
         ],
         "title": "CoverageSourceRow",
+        "type": "object"
+      },
+      "CoverageTag": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          },
+          "resource_type": {
+            "title": "Resource Type",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "tagged_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagged At"
+          },
+          "tagged_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tagged By"
+          }
+        },
+        "required": [
+          "id",
+          "resource_type",
+          "resource_id",
+          "source_id"
+        ],
+        "title": "CoverageTag",
         "type": "object"
       },
       "CoverageTagCreate": {
@@ -53390,6 +53458,137 @@
         "title": "SemanticEditOut",
         "type": "object"
       },
+      "SemanticFeedbackItem": {
+        "additionalProperties": true,
+        "properties": {
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sql"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "SemanticFeedbackItem",
+        "type": "object"
+      },
       "SemanticFeedbackListResponse": {
         "properties": {
           "count": {
@@ -53398,8 +53597,7 @@
           },
           "items": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticFeedbackItem"
             },
             "title": "Items",
             "type": "array"
@@ -53579,73 +53777,336 @@
         "title": "SemanticGlossaryDetail",
         "type": "object"
       },
+      "SemanticHealthCoverageSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "missing_count": {
+            "default": 0,
+            "title": "Missing Count",
+            "type": "integer"
+          },
+          "partial_count": {
+            "default": 0,
+            "title": "Partial Count",
+            "type": "integer"
+          }
+        },
+        "title": "SemanticHealthCoverageSummary",
+        "type": "object"
+      },
+      "SemanticHealthDuplicateMetric": {
+        "additionalProperties": true,
+        "properties": {
+          "expressions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Expressions",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SemanticHealthDuplicateMetric",
+        "type": "object"
+      },
+      "SemanticHealthFailingMetric": {
+        "additionalProperties": true,
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "metric_id": {
+            "title": "Metric Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "metric_id",
+          "error"
+        ],
+        "title": "SemanticHealthFailingMetric",
+        "type": "object"
+      },
+      "SemanticHealthInvalidModel": {
+        "additionalProperties": true,
+        "properties": {
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "validation_errors": {
+            "title": "Validation Errors"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "SemanticHealthInvalidModel",
+        "type": "object"
+      },
+      "SemanticHealthMetricRef": {
+        "additionalProperties": true,
+        "properties": {
+          "metric_id": {
+            "title": "Metric Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "metric_id"
+        ],
+        "title": "SemanticHealthMetricRef",
+        "type": "object"
+      },
+      "SemanticHealthMissingRelationship": {
+        "additionalProperties": true,
+        "properties": {
+          "datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "metric_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Name"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "SemanticHealthMissingRelationship",
+        "type": "object"
+      },
+      "SemanticHealthMute": {
+        "additionalProperties": true,
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "muted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Muted At"
+          },
+          "muted_by": {
+            "title": "Muted By",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "muted_by"
+        ],
+        "title": "SemanticHealthMute",
+        "type": "object"
+      },
+      "SemanticHealthOrphanedModel": {
+        "additionalProperties": true,
+        "properties": {
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "SemanticHealthOrphanedModel",
+        "type": "object"
+      },
       "SemanticHealthResponse": {
         "properties": {
           "coverage_summary": {
-            "additionalProperties": true,
-            "title": "Coverage Summary",
-            "type": "object"
+            "$ref": "#/components/schemas/SemanticHealthCoverageSummary"
           },
           "duplicate_metric_names": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthDuplicateMetric"
             },
             "title": "Duplicate Metric Names",
             "type": "array"
           },
           "invalid_models": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthInvalidModel"
             },
             "title": "Invalid Models",
             "type": "array"
           },
           "metrics_fail_to_execute": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthFailingMetric"
             },
             "title": "Metrics Fail To Execute",
             "type": "array"
           },
           "metrics_missing_description": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthMetricRef"
             },
             "title": "Metrics Missing Description",
             "type": "array"
           },
           "metrics_missing_relationships": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthMissingRelationship"
             },
             "title": "Metrics Missing Relationships",
             "type": "array"
           },
           "mutes": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthMute"
             },
             "title": "Mutes",
             "type": "array"
           },
           "orphaned_models": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthOrphanedModel"
             },
             "title": "Orphaned Models",
             "type": "array"
           },
           "orphaned_table_bindings": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthTableBinding"
             },
             "title": "Orphaned Table Bindings",
             "type": "array"
@@ -53728,6 +54189,71 @@
           "name"
         ],
         "title": "SemanticHealthSyncRow",
+        "type": "object"
+      },
+      "SemanticHealthTableBinding": {
+        "additionalProperties": true,
+        "properties": {
+          "binding": {
+            "title": "Binding",
+            "type": "string"
+          },
+          "column_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column Count"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "missing_tables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Tables",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "table_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Id"
+          }
+        },
+        "required": [
+          "binding"
+        ],
+        "title": "SemanticHealthTableBinding",
         "type": "object"
       },
       "SemanticLayerFacet": {
@@ -54275,6 +54801,94 @@
         "title": "SemanticLayerModelCounts",
         "type": "object"
       },
+      "SemanticLayerMuteSource": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "SemanticLayerMuteSource",
+        "type": "object"
+      },
+      "SemanticLayerOption": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label"
+        ],
+        "title": "SemanticLayerOption",
+        "type": "object"
+      },
+      "SemanticLayerPageContext": {
+        "properties": {
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerOption"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "feedback_statuses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Feedback Statuses",
+            "type": "array"
+          },
+          "mute_sources": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerMuteSource"
+            },
+            "title": "Mute Sources",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "sync": {
+            "$ref": "#/components/schemas/SemanticLayerSyncSummary"
+          },
+          "tag_types": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerTagType"
+            },
+            "title": "Tag Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "domains",
+          "feedback_statuses",
+          "tag_types",
+          "sources",
+          "mute_sources",
+          "sync"
+        ],
+        "title": "SemanticLayerPageContext",
+        "type": "object"
+      },
       "SemanticLayerSeeAlso": {
         "properties": {
           "kind": {
@@ -54293,6 +54907,29 @@
         "title": "SemanticLayerSeeAlso",
         "type": "object"
       },
+      "SemanticLayerSource": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_type": {
+            "title": "Source Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "source_type"
+        ],
+        "title": "SemanticLayerSource",
+        "type": "object"
+      },
       "SemanticLayerSourceFilter": {
         "properties": {
           "name": {
@@ -54309,6 +54946,63 @@
           "name"
         ],
         "title": "SemanticLayerSourceFilter",
+        "type": "object"
+      },
+      "SemanticLayerSyncSummary": {
+        "properties": {
+          "fallback_last_sync_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback Last Sync At"
+          },
+          "fallback_source_count": {
+            "default": 0,
+            "title": "Fallback Source Count",
+            "type": "integer"
+          },
+          "fallback_synced_count": {
+            "default": 0,
+            "title": "Fallback Synced Count",
+            "type": "integer"
+          },
+          "fallback_unavailable": {
+            "default": false,
+            "title": "Fallback Unavailable",
+            "type": "boolean"
+          },
+          "last_completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Completed At"
+          },
+          "last_result": {
+            "title": "Last Result"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          }
+        },
+        "title": "SemanticLayerSyncSummary",
         "type": "object"
       },
       "SemanticLayerTab": {
@@ -54332,6 +55026,55 @@
           "count"
         ],
         "title": "SemanticLayerTab",
+        "type": "object"
+      },
+      "SemanticLayerTagResource": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "resource_id": {
+            "title": "Resource Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_id",
+          "label"
+        ],
+        "title": "SemanticLayerTagResource",
+        "type": "object"
+      },
+      "SemanticLayerTagType": {
+        "properties": {
+          "id_format": {
+            "title": "Id Format",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerTagResource"
+            },
+            "title": "Resources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "id_format",
+          "resources"
+        ],
+        "title": "SemanticLayerTagType",
         "type": "object"
       },
       "SemanticMetricDetail": {
@@ -54882,8 +55625,7 @@
           },
           "items": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/SemanticHealthMute"
             },
             "title": "Items",
             "type": "array"
@@ -55693,6 +56435,65 @@
           }
         },
         "title": "SemanticSourceUpdate",
+        "type": "object"
+      },
+      "SemanticSourcesRefreshResult": {
+        "additionalProperties": true,
+        "properties": {
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "migrated": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Migrated",
+            "type": "array"
+          },
+          "skipped_disabled": {
+            "default": 0,
+            "title": "Skipped Disabled",
+            "type": "integer"
+          },
+          "skipped_duplicate_project": {
+            "default": 0,
+            "title": "Skipped Duplicate Project",
+            "type": "integer"
+          },
+          "skipped_not_configured": {
+            "default": 0,
+            "title": "Skipped Not Configured",
+            "type": "integer"
+          },
+          "skipped_running": {
+            "default": 0,
+            "title": "Skipped Running",
+            "type": "integer"
+          },
+          "sources": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "synced": {
+            "default": 0,
+            "title": "Synced",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "SemanticSourcesRefreshResult",
         "type": "object"
       },
       "SendSessionMessageBody": {
@@ -72220,7 +73021,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -92555,7 +93356,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticSourcesRefreshResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -93098,7 +93901,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticFeedbackItem"
+                }
               }
             },
             "description": "Successful Response"
@@ -93403,7 +94208,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticHealthMute"
+                }
               }
             },
             "description": "Successful Response"
@@ -93481,6 +94288,59 @@
           }
         },
         "summary": "Delete Mute"
+      }
+    },
+    "/api/admin/semantic-layer/page-context": {
+      "get": {
+        "description": "The vocabulary /admin/semantic-layer renders around its four reports: the\ncoverage domains, the feedback statuses, what can be tagged to a source,\nthe sources a check can be muted for, and the semantic sync status.",
+        "operationId": "get_semantic_layer_page_context_api_admin_semantic_layer_page_context_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticLayerPageContext"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Semantic Layer Page Context"
       }
     },
     "/api/admin/semantic-model/coverage": {
@@ -93588,7 +94448,9 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CoverageTag"
+                }
               }
             },
             "description": "Successful Response"

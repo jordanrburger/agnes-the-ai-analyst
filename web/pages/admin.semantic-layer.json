@@ -1,10 +1,40 @@
 {
   "path": "/admin/semantic-layer",
   "status": {
-    "state": "jinja"
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Semantic layer",
+    "chrome": "admin",
+    "admin": true,
+    "section_tabs": true
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/admin/semantic-layer",
+    "flipped": "2026-10-14",
+    "heads": {
+      "jinja": [
+        "app/web/templates/admin_semantic_layer.html"
+      ],
+      "react": [
+        "web/src/routes/admin/semantic-layer.tsx",
+        "web/src/features/admin-semantic-layer/"
+      ]
+    },
+    "shared": []
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [
+      "nav.tab-strip[aria-label=\"Views\"]",
+      "thead",
+      ".apg-sechead__title",
+      ".apg-sechead__end",
+      ".fbar",
+      ".state-panel",
+      ".note"
+    ],
+    "reason": "The twin's Coverage/Health/Mute/Feedback strip is a link row and its tables are hand-built grids with their own headers; React puts the lenses in view tabs, each list in an IndexSection with an h2 head, search and the section's own count, and the sync and ontology notices in the Note pattern. The feedback status select becomes a Status facet, and an empty list shows the StateView's copy."
   }
 }

@@ -206,13 +206,9 @@ POST /api/admin/run-knowledge-digests
 POST /api/admin/run-knowledge-packaging
 POST /api/admin/run-reap-stuck-reviews
 POST /api/admin/run-retention-prune
-POST /api/admin/run-semantic-sources-refresh
 POST /api/admin/run-session-collector
 POST /api/admin/run-session-processor
 POST /api/admin/semantic-auto-draft-sweep
-POST /api/admin/semantic-feedback/{feedback_id}/resolve
-POST /api/admin/semantic-layer/mutes
-POST /api/admin/semantic-model/coverage/tags
 POST /api/admin/semantic-models
 POST /api/admin/semantic-models/{model_id}/detach
 POST /api/admin/semantic-models/{model_id}/reattach
