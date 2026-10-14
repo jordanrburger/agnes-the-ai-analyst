@@ -2173,9 +2173,16 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
         not isinstance(message_cap, int) or isinstance(message_cap, bool) or message_cap <= 0
     ):
         raise HTTPException(status_code=422, detail="chat.max_message_chars must be a positive integer")
+    from app.instance_config import SLACK_RECHECK_MAX_SECONDS
+
     recheck = chat.get("slack_recheck_seconds")
-    if "slack_recheck_seconds" in chat and (not isinstance(recheck, int) or isinstance(recheck, bool) or recheck <= 0):
-        raise HTTPException(status_code=422, detail="chat.slack_recheck_seconds must be a positive integer")
+    if recheck is not None and (
+        not isinstance(recheck, int) or isinstance(recheck, bool) or not 0 < recheck <= SLACK_RECHECK_MAX_SECONDS
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=f"chat.slack_recheck_seconds must be an integer from 1 to {SLACK_RECHECK_MAX_SECONDS}",
+        )
     cap = chat.get("concurrency_per_user")
     if cap is None:
         return
@@ -3301,7 +3308,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Seconds between the gateway's checks of the Slack tokens in the vault. A saved token "
                 "is picked up at once; this check catches a missed change and retries the bot identity "
                 "lookup. Socket Mode connect, disconnect and recovery deadlines stay at the fixed 15 s "
-                "lease ttl. Positive integer; read on every check, so a save applies without a restart."
+                "lease ttl. Whole seconds from 1 to 86400; read on every check, so a save applies without a restart."
             ),
         },
         "durable_turn_retention_days": {

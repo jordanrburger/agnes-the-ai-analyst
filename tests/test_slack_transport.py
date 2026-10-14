@@ -460,10 +460,11 @@ def test_slack_secret_change_restarts_socket_mode_with_fresh_tokens(monkeypatch,
         await _until(lambda: app.state.slack_bot_user_id is None)
 
         await main_mod._close_slack_socket_transport(app)
+        seen_at_close = list(seen)
         slack_vault(SLACK_APP_TOKEN="xapp-third", SLACK_BOT_TOKEN="xoxb-bot")
         announce_slack_secrets_changed()
         await asyncio.sleep(0)
-        assert len(seen) == 4
+        assert seen == seen_at_close
         assert app.state.slack_socket_lease_task is None
         assert app.state.slack_socket_supervisor is None
 

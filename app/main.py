@@ -949,11 +949,13 @@ async def _start_slack_socket_transport(app) -> None:
 
 
 def _slack_recheck_s() -> float:
-    from app.instance_config import get_value
+    from app.instance_config import SLACK_RECHECK_MAX_SECONDS, get_value
 
     raw = get_value("chat", "slack_recheck_seconds", default=15)
-    if not isinstance(raw, int) or isinstance(raw, bool) or raw <= 0:
-        logger.warning("chat.slack_recheck_seconds=%r is not a positive integer; using 15", raw)
+    if not isinstance(raw, int) or isinstance(raw, bool) or not 0 < raw <= SLACK_RECHECK_MAX_SECONDS:
+        logger.warning(
+            "chat.slack_recheck_seconds=%r is not an integer from 1 to %s; using 15", raw, SLACK_RECHECK_MAX_SECONDS
+        )
         return 15.0
     return float(raw)
 
@@ -1144,6 +1146,7 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
             elif read_task is not None:
                 stalled_at = app.state.slack_socket_token_read[2] + deadline_s
                 if loop.time() >= stalled_at:
+                    app.state.slack_socket_token_read = None
                     _vault_unreadable("Slack Socket Mode: the vault read is not finishing; releasing the lease")
                     _hand_off(max(deadline_s, recheck_s))
                     return
@@ -1160,6 +1163,9 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
             if wake.is_set():
                 woken = True
                 wake.clear()
+    except Exception:
+        logger.exception("Slack Socket Mode supervisor failed; releasing the lease")
+        _hand_off()
     finally:
         await _disconnect_slack_dispatcher(app, timeout_s=deadline_s)
 
