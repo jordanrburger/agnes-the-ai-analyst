@@ -64,6 +64,17 @@ called, with their results. Whatever appeared in the session is part of it,
 including query results the agent printed. The data files copied to your
 laptop are not uploaded.
 
+`agnes push` also uploads sessions that ran in a git worktree of your
+workspace's repository, for example when a tool starts each session in its own
+worktree. The same export policy, private marking and secret removal apply to
+them.
+
+The server accepts at most 50 MiB per session. A longer session is not left
+out: `agnes push` uploads a shortened copy in which long pieces of text are cut
+and end with a note saying how many characters were removed. Token counts,
+timestamps and the structure of the conversation stay as they were, and the
+transcript on your laptop is never changed.
+
 If you fork a Claude Code session, the new session starts with a copy of the
 earlier conversation. {{ brand }} counts the tokens and cost of those earlier
 messages once, in the session that was uploaded first, because they were

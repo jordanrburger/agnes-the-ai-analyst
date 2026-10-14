@@ -27,6 +27,7 @@ fresh new-format row supersedes it. The parser never raises on old rows.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -134,16 +135,22 @@ def read_failed_sessions(workspace: Path) -> set[str]:
     retry" contract. Keyed by session_id alone (not size): the permanent
     failure types — 413 too-large, 400 filename, 403 RBAC — all re-fail
     regardless of how the transcript grows, so a size-sensitive key would only
-    waste bandwidth re-uploading a file the server will reject again. Recovery
-    is clearing ``agnes-sessions-failed.txt`` (matching the old behaviour where
-    a dropped entry was gone for good). Rows are
+    waste bandwidth re-uploading a file the server will reject again. A ``413``
+    row without the fifth ``after-compaction`` field predates compaction and is
+    not counted. Recovery is clearing ``agnes-sessions-failed.txt`` (matching
+    the old behaviour where a dropped entry was gone for good). Rows are
     ``<iso>\\t<session_id>\\t<status>\\t<path>``; the session_id is the second
     field. Missing file / malformed rows → not counted.
     """
-    return _read_session_ids(failed_log_path(workspace), index=1)
+    return _read_session_ids(failed_log_path(workspace), index=1, include=_is_current_failure)
 
 
-def _read_session_ids(path: Path, index: int) -> set[str]:
+def _is_current_failure(parts: list[str]) -> bool:
+    is_legacy_too_large = len(parts) >= 3 and parts[2].strip() == "413" and len(parts) < 5
+    return not is_legacy_too_large
+
+
+def _read_session_ids(path: Path, index: int, include: Callable[[list[str]], bool] | None = None) -> set[str]:
     out: set[str] = set()
     try:
         text = path.read_text(encoding="utf-8")
@@ -152,6 +159,8 @@ def _read_session_ids(path: Path, index: int) -> set[str]:
     for raw in text.splitlines():
         parts = raw.split("\t")
         if len(parts) <= index:
+            continue
+        if include is not None and not include(parts):
             continue
         sid = parts[index].strip()
         if sid:
@@ -201,6 +210,8 @@ def mark_failed_permanent(
     transcript_path: os.PathLike | str,
     status_code: int | str,
     when: datetime | None = None,
+    *,
+    after_compaction: bool = False,
 ) -> None:
     """Append ``<iso_ts>\\t<session_id>\\t<status>\\t<path>`` to the failed audit log.
 
@@ -209,7 +220,10 @@ def mark_failed_permanent(
     validation). The path is logged for a forensic trail rather than silently
     dropped; the session is simply not recorded as uploaded.
     """
-    line = f"{_iso(when)}\t{session_id}\t{status_code}\t{transcript_path}\n"
+    line = f"{_iso(when)}\t{session_id}\t{status_code}\t{transcript_path}"
+    if after_compaction:
+        line += "\tafter-compaction"
+    line += "\n"
     with open(failed_log_path(workspace), "a", encoding="utf-8") as f:
         f.write(line)
 
