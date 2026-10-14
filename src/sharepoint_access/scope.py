@@ -242,7 +242,9 @@ class ReadScope:
             return {**self.folder_path(str(payload.get("rel_path") or "")), "counts": counts}
         if result is None:
             return {"counts": None}
-        return {"counts": self._readable_folder_counts(result), "permission_check": "waiting"}
+        outcomes = result.get("file_outcomes")
+        waiting = isinstance(outcomes, dict) and bool(outcomes.get("files_waiting"))
+        return {"counts": self._readable_folder_counts(result), **({"permission_check": "waiting"} if waiting else {})}
 
     def _readable_folder_counts(self, result: dict[str, Any]) -> dict[str, int]:
         outcomes = result.get("file_outcomes")

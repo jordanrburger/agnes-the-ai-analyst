@@ -480,6 +480,7 @@ class FolderReindexIngestor(crawler._Ingestor):
         self._batch_size = batch_size
         self._lock = threading.Lock()
         self._pending: list[UnverifiedBinding] = []
+        self.held: set[str] = set()
         self.indexed: set[str] = set()
         self.failed: set[str] = set()
         self.removed: set[str] = set()
@@ -487,6 +488,7 @@ class FolderReindexIngestor(crawler._Ingestor):
     def _held(self, file_id: str, stable_id: str) -> None:
         self._acl.drop_binding(file_id)
         with self._lock:
+            self.held.add(file_id)
             self._pending.append(UnverifiedBinding(file_id, stable_id.removeprefix("graph:")))
             due = len(self._pending) >= self._batch_size
         if due:
@@ -636,6 +638,7 @@ async def _reindex_async(
             "files_unchanged": sorted(seen - ingestor.indexed - ingestor.failed),
             "files_failed": sorted(ingestor.failed),
             "files_removed": sorted(ingestor.removed),
+            "files_waiting": sorted(ingestor.held),
         }
     return result
 

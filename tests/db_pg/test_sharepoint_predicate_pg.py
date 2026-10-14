@@ -301,7 +301,9 @@ def test_collections_without_a_readable_document_are_hidden(store, monkeypatch, 
     chunks_rule = scope.readable_chunks("c")
     with get_engine().connect() as conn:
         listed = {r[0] for r in conn.execute(sa.text(f"SELECT f.id FROM {files.text}"), files.params)}
-        chunk_files = {r[0] for r in conn.execute(sa.text(f"SELECT c.file_id FROM {chunks_rule.text}"), chunks_rule.params)}
+        chunk_files = {
+            r[0] for r in conn.execute(sa.text(f"SELECT c.file_id FROM {chunks_rule.text}"), chunks_rule.params)
+        }
     if mode == "document":
         assert listed & set(FILES) == _readable_files(user_id)
     assert chunk_files == listed
@@ -311,7 +313,7 @@ def test_folder_gate_and_shared_job_counts_follow_each_readers_acl_sets(store):
     from app.auth.human_caller import HumanCaller
     from connectors.sharepoint import crawler
     from connectors.sharepoint.access.folders import nearest_acl_set
-    from src.sharepoint_access.scope import ReadScope, SharePointReader
+    from src.sharepoint_access.scope import FOLDER_COUNT_KEYS, ReadScope, SharePointReader
 
     _exec(
         "INSERT INTO sp_drive_folders (connection_id, drive_id, item_id, parent_item_id) "
@@ -348,6 +350,7 @@ def test_folder_gate_and_shared_job_counts_follow_each_readers_acl_sets(store):
         "file_outcomes": {
             "files_seen": ["f_direct", "f_group", "f_unverified", "f_tenant"],
             "files_indexed": ["f_direct", "f_group", "f_unverified", "f_tenant"],
+            "files_waiting": ["f_unverified"],
         },
     }
     assert direct.folder_result_projection(job, result) == {
@@ -355,4 +358,4 @@ def test_folder_gate_and_shared_job_counts_follow_each_readers_acl_sets(store):
         "permission_check": "waiting",
     }
     assert member.folder_result_projection(job, result)["counts"]["files_indexed"] == 2
-    assert member.folder_result_projection(job, {"files_indexed": 4})["counts"]["files_indexed"] == 0
+    assert member.folder_result_projection(job, {"files_indexed": 4}) == {"counts": dict.fromkeys(FOLDER_COUNT_KEYS, 0)}
