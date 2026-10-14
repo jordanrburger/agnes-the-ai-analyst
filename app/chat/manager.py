@@ -4148,12 +4148,13 @@ class ChatManager:
                         session.agent_id,
                     )
                     dynamic_prof = None
-                if dynamic_prof is None:
-                    dynamic_prof = agent_profile.workspace_profile_without_graph(
-                        agent_row,
-                        lambda: self._workdir_mgr.render_workspace_prompt_without_graph(session.user_email),
-                    )
             prof = dynamic_prof or prof
+            claude_md_override = None
+            if agent_row and prof is None:
+                claude_md_override = agent_profile.workspace_prompt_without_graph(
+                    agent_row,
+                    lambda: self._workdir_mgr.render_workspace_prompt_without_graph(session.user_email),
+                )
             # The row still names a profile but resolution just returned
             # None (access revoked mid-conversation): the session dir may
             # predate the ownership marker and hold a stale real CLAUDE.md
@@ -4161,7 +4162,11 @@ class ChatManager:
             # WorkdirManager._clear_profile_materialization).
             previously_profiled = prof is None and bool(getattr(session, "profile", None))
             session_dir = self._workdir_mgr.prepare_session_dir(
-                session.user_email, chat_id, profile=prof, previously_profiled=previously_profiled
+                session.user_email,
+                chat_id,
+                profile=prof,
+                previously_profiled=previously_profiled,
+                claude_md_override=claude_md_override,
             )
             # A draft skill being previewed. Written into THIS session's own
             # .claude (forced to a copy, never the shared workspace) so the

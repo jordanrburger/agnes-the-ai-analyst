@@ -667,21 +667,13 @@ def graph_enabled_for(agent_row: dict | None) -> bool:
     return (agent_row or {}).get("graph_mode") != "none"
 
 
-def workspace_profile_without_graph(
-    agent_row: dict, render_workspace_prompt: Callable[[], str | None], *, advertise_memory_write: bool = True
-) -> ChatProfile | None:
+def workspace_prompt_without_graph(agent_row: dict, render_workspace_prompt: Callable[[], str | None]) -> str | None:
     if not _facts_rails_enabled() or graph_enabled_for(agent_row):
         return None
     rendered = render_workspace_prompt()
     if not rendered or not rendered.strip():
         return None
-    slug = agent_row.get("slug") or agent_row.get("id") or "agent"
-    return ChatProfile(
-        slug=f"agent-{slug}",
-        claude_md=ensure_provenance_rails(rendered),
-        skill_name="agnes-agent-context",
-        skill_body=_context_skill(agent_row, advertise_memory_write=advertise_memory_write),
-    )
+    return ensure_provenance_rails(rendered)
 
 
 def _toolset_section(agent_row: dict, user_email: str | None, toolset: dict | None) -> str:
@@ -999,15 +991,6 @@ def build_profile(
 
 
 def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
-    """Map an agent's scope modes + its ``agent_scope`` rows into
-    ``{"plugins": [...] | "all", "connections": [...] | "all",
-    "tables": [...] | "all", "memory_domains": [...] | "all"}``.
-
-    ``mode == 'all'`` -> the literal string ``"all"``. ``mode ==
-    'selected'`` -> the sorted list of ``item_id`` for that item_type drawn
-    from ``scope_items`` (each a ``{"item_type": ..., "item_id": ...}``
-    dict, e.g. from ``agents_repo().get_scope``).
-    """
     by_type: dict[str, list[str]] = {}
     for item in scope_items:
         item_type = item.get("item_type")
