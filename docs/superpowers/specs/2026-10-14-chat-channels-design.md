@@ -133,13 +133,14 @@ A channel's content is readable only by its members. Today, a lesson an agent
 learns in any session can become company memory after review, and an agent's
 own note can reach every later run of that agent, for any caller.
 
-- **Recommended:** add one memory scope, **`channel:<id>`**, delivered only into
-  that channel's runs and listed to its members, and one agent sub-scope,
-  **`agent:<id>/channel:<id>`**, for notes an agent writes while working in the
-  channel. Lessons the loop finds in a channel are proposed at `channel:<id>`
-  by default. A curator may widen one to a group or the company, seeing the
-  channel thread's evidence and the data it used. Nothing personal is ever
-  captured from a channel.
+- **Recommended:** add one memory scope, **`chat_channel:<id>`**, delivered
+  only into that channel's runs and listed to its members, and one agent
+  sub-scope, **`agent:<id>/chat_channel:<id>`**, for notes an agent writes
+  while working in the channel. Lessons the loop finds in a channel are
+  proposed at `chat_channel:<id>` by default. A curator may widen one to a
+  group, the company or the agent's every-caller scope, seeing the channel
+  thread's evidence and the data it used. Nothing personal is ever captured
+  from a channel.
 - Alternative: treat a channel thread like any other session. Lessons go
   through the normal organisation pipeline with no default scope, and an
   agent's notes go to `agent:<id>`. Simpler, but a note learned from the "Q4
@@ -147,8 +148,10 @@ own note can reach every later run of that agent, for any caller.
   channel.
 
 This extends the memory scopes spec (§3 of
-`2026-10-12-unified-memory-scopes-design.md`), so it is coordinated with the
-memory work before any code (§9, stage 4).
+`2026-10-12-unified-memory-scopes-design.md`). The memory session that owns
+that spec reviewed it on 2026-10-14: it fits the spec's scope grammar and lands
+as an **amendment to M10** (scopes on memory items), not as schema of this
+spec's own. §7.5 lists what the amendment carries.
 
 ### R4. Slack channels with people who are not Agnes users
 
@@ -388,8 +391,8 @@ on it, session analysis attributes by it). Stage 1 therefore:
   channel-aware or channel-excluded, so no path treats the placeholder as the
   person behind the conversation.
 
-Deleting the channel archives its threads; hard erase follows the admin's
-existing conversation-erase path.
+Archiving a channel makes it read-only for its members. Deleting it is a hard
+erase, described with its memory consequences in §7.5.
 
 ### 7.2 Session analysis
 
@@ -397,12 +400,18 @@ existing conversation-erase path.
   transcript. `ConversationRecord` gains the channel id and a speaker on every
   turn (person or agent). The record has no single `user_id`.
 - **Speakers are credited.** Memory signals carry the user id of the person who
-  said the evidence turn, and "distinct users" thresholds count speakers. This
-  also fixes a gap in co-sessions today, where a lesson a guest typed is
-  credited to the session's owner.
+  said the evidence turn, and "distinct users" thresholds count speakers. (The
+  same gap in co-sessions today, where a lesson a guest typed is credited to the
+  session's owner, gets a minimal fix in memory M9, independent of this spec.)
 - **Agents are credited per turn.** Facets and outcomes are attributed to the
   agent that produced each turn, so the per-agent improvement loop (ruled
   14 Oct) sees each agent's own work.
+- **Signals and proposals carry `agent_id` and `channel_id`.** The speaker on
+  each `ConversationRecord` turn is the input for both: a signal's `agent_id`
+  is the agent whose turn the evidence came from (or answered), and its
+  `channel_id` is the thread's channel. The improvement agent carries both onto
+  the proposal, which is how the default `chat_channel:` scope (§7.4) and
+  per-agent routing are decided.
 - **Who sees it:** admins only, as for every session today. Facets stay free of
   personal data by prompt.
 - **Until stage 4**, channel threads are excluded from session analysis and
@@ -417,7 +426,8 @@ A channel's readers are its members, so a seat receives:
   several people (`audience_for`): `all`, and `group:<id>` only for groups
   every member is in, in memory domains every member holds;
 - `agent:<A>` (notes the agent's owner shared with every caller);
-- under R3's recommendation, `channel:<C>` and `agent:<A>/channel:<C>`.
+- under R3's recommendation, `chat_channel:<C>` and
+  `agent:<A>/chat_channel:<C>`.
 
 Never `user:<id>`, never `agent:<A>/user:<id>`, never the agent owner's
 personal scope. This follows the memory scopes spec's rule that "a session's
@@ -428,12 +438,45 @@ reader set is the people behind it".
 - **Personal capture is off** (no `user_stated_self` signals), as for
   co-sessions in the memory scopes spec.
 - **Organisation lessons** follow the normal reviewed pipeline. Under R3 the
-  proposal's default scope is `channel:<C>`; widening shows the curator the
-  thread and its footprint.
-- **An agent's own notes** written in a channel go to `agent:<A>/channel:<C>`
-  under R3. The agent's owner can inspect them like any notes, and may promote
-  one to `agent:<A>` only after a curator-style confirmation that it carries
-  nothing channel-specific.
+  proposal's default scope is `chat_channel:<C>`.
+- **An agent's own notes** written in a channel go to
+  `agent:<A>/chat_channel:<C>` under R3. The agent's owner can inspect them
+  like any notes.
+- **Widening is its own action.** Moving an item from `chat_channel:<C>` to a
+  group, to `all`, or from `agent:<A>/chat_channel:<C>` to `agent:<A>`, is a
+  new curator-confirmed action that shows the source thread and its Thread
+  Footprint. It is never automatic and never done by the improvement agent. It
+  is built in the memory spec's M13 slot (moving between scopes, `rescope`).
+
+### 7.5 The memory amendment (M10, M11, M13)
+
+What the memory work carries for channels, agreed with the memory session on
+2026-10-14:
+
+1. **Scope kind and storage (M10).** `chat_channel` is a scope kind, stored in
+   a `scope_chat_channel_id` column added in M10's migration, and read through
+   `MemoryReader` like every other scope. The agent sub-scope
+   `agent:<A>/chat_channel:<C>` follows when notebooks move into the store
+   (M11).
+2. **Membership is checked on every read.** `MemoryReader` resolves a reader's
+   `chat_channel:` scopes from live channel membership on each read, never from
+   a cached list. A member who leaves stops receiving the channel's items at
+   once, on every surface (a channel seat, `/memory/items`, the API, the CLI).
+3. **Widening** is the curator-confirmed action of §7.4, in the M13 slot.
+4. **Erasure.** Deleting a channel hard-erases its threads, messages and seats,
+   every item in `chat_channel:<C>` and `agent:<A>/chat_channel:<C>`, and the
+   signals, proposals and evidence rows that point at its threads. An item a
+   curator already widened out of the channel survives as the approved
+   statement it became; its evidence rows from the channel are deleted, and the
+   item shows "source deleted" in place of the thread link.
+5. **A departed member's evidence turns.** Leaving is not erasure. The person's
+   messages stay in the channel, attributed to them, and evidence rows quoting
+   them stay on signals and proposals, because they said it to the group. Their
+   support still counts toward "distinct users". If the person's account is
+   later erased, the existing account-erase path applies to these rows like any
+   others.
+6. **Attribution.** Signals and proposals carry `agent_id` and `channel_id`
+   (§7.2).
 
 ## 8. Data model (Postgres only)
 
@@ -580,7 +623,7 @@ The detailed implementation plan is written after this spec is approved.
 | **1. Core** | Tables; `ChannelPrincipal` and the site sweep; membership and scope rules; threads with one agent per thread via @mention; Thread Footprint and visibility; per-person refusals; REST and CLI; the live conversation pattern, then `/channels` pages; user docs. Delegation refused; channels excluded from session analysis. | R1, R2 |
 | **2. Several agents** | Seats per agent; turn queue; Agent Handoff with limits; delegation under the channel principal | 1 |
 | **3. Ask Privately** | Private continuation with summary seed; Share to channel | 1 |
-| **4. Learning** | Thread records with speakers and per-agent attribution; memory delivery for channels; `channel:` and `agent:/channel:` scopes; channel threads join session analysis | 1, R3; memory scopes M10 (scopes on memory items) for `channel:`, M11 (notebooks in the store) for `agent:/channel:`; coordinated with the memory coordinator |
+| **4. Learning** | Thread records with speakers; signals and proposals with `agent_id` and `channel_id`; memory delivery into channel seats; channel threads join session analysis and capture; deleting a channel erases its memory (§7.5) | 1, R3; the memory amendment of §7.5, built by the memory work: the `chat_channel` scope kind and live membership on read in M10, `agent:/chat_channel:` in M11, widening in M13 |
 | **5. Slack** | Linking; member mirroring; outside-readers mode; plain-reply context; several agents in Slack; migration rules | 2, R4 |
 | **6. MCP** | `channel_list`, `channel_thread_read`, `channel_post` | 1 |
 
