@@ -10,6 +10,8 @@ from cli.main import app
 def walk(command, prefix: list[str], names: list[str]) -> None:
     subcommands = getattr(command, "commands", None)
     if subcommands:
+        if prefix and getattr(command, "invoke_without_command", False):
+            names.append(" ".join(prefix))
         for name, sub in sorted(subcommands.items()):
             if not getattr(sub, "hidden", False):
                 walk(sub, prefix + [name], names)

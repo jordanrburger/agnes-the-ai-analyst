@@ -71,7 +71,7 @@ Finish
 **C1 Route and page sweep**
 ```
 Charter focus C1: open every page (all web/pages/*.json routes and their /_legacy twins) as uiadmin AND as each non-admin persona and anon.
-For each: HTTP status, console errors, failed network calls, broken layout at 1280 px and 375 px, empty states, links that 404. Compare status and final URL per persona with the baseline.
+For each: HTTP status, console errors, failed network calls, broken layout at 1280 px and 375 px, empty states, links that 404. When a page's status, final URL or refusal looks wrong, compare it with the baseline for the same persona (GET only).
 With each feature flag that is OFF: guarded pages must redirect or 404 consistently and must not render data; nav items for disabled features must be absent.
 Check the bootstrap data embedded in pages (<script id="agnes-bootstrap">, its routes list) and report which disabled or admin-only paths it exposes to non-admins.
 ```

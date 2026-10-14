@@ -40,7 +40,7 @@ def pages(src: Path):
     for path in sorted((src / "web" / "pages").glob("*.json")):
         record = json.loads(path.read_text())
         if record.get("path"):
-            flags = ",".join(k for k in ("spa", "legacy", "guard", "admin", "staged", "mirror") if record.get(k))
+            flags = ",".join(k for k in ("spa", "legacy", "guard", "admin") if (record.get("route") or {}).get(k))
             yield {
                 "id": f"PAGE-{path.stem}",
                 "surface": "page",
