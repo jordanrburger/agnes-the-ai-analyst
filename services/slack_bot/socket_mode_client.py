@@ -177,9 +177,9 @@ class SocketModeDispatcher:
         """Clean shutdown of the WS at app teardown."""
         if self._client is not None:
             try:
-                await self._client.disconnect()
+                await self._client.close()
             except Exception:
-                logger.exception("Slack Socket Mode disconnect failed (non-fatal)")
+                logger.exception("Slack Socket Mode close failed (non-fatal)")
             finally:
                 self._client = None
                 logger.info("Slack Socket Mode disconnected")

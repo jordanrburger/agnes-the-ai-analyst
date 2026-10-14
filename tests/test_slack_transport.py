@@ -465,6 +465,49 @@ def test_slack_secret_change_restarts_socket_mode_with_fresh_tokens(monkeypatch,
     finally:
         reset_coordination_for_tests()
 
+def test_dispatcher_stop_closes_the_sdk_client_so_it_cannot_reconnect():
+    from services.slack_bot.socket_mode_client import SocketModeDispatcher
+
+    calls: list[str] = []
+
+    class FakeSdkClient:
+        async def close(self):
+            calls.append("close")
+
+        async def disconnect(self):
+            calls.append("disconnect")
+
+    dispatcher = SocketModeDispatcher(app=object(), app_token="xapp-x", bot_token="xoxb-y")
+    dispatcher._client = FakeSdkClient()
+    asyncio.run(dispatcher.stop())
+    assert calls == ["close"]
+    assert dispatcher._client is None
+
+
+def test_a_connect_that_never_finishes_is_abandoned_and_cleaned_up(monkeypatch):
+    from types import SimpleNamespace
+
+    events: list[str] = []
+
+    class HangingDispatcher:
+        def __init__(self, *, app, app_token, bot_token):
+            pass
+
+        async def start(self):
+            events.append("start")
+            await asyncio.Event().wait()
+
+        async def stop(self):
+            events.append("stop")
+
+    monkeypatch.setattr(main_mod, "SocketModeDispatcher", HangingDispatcher)
+    app = SimpleNamespace(state=SimpleNamespace(slack_socket_dispatcher=None))
+    with pytest.raises(TimeoutError):
+        asyncio.run(main_mod._connect_slack_dispatcher(app, "xapp-a", "xoxb-b", timeout_s=0.01))
+    assert events == ["start", "stop"]
+    assert app.state.slack_socket_dispatcher is None
+
+
 def test_start_slack_socket_transport_http_is_noop(monkeypatch):
     from types import SimpleNamespace
 

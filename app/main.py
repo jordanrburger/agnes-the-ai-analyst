@@ -981,10 +981,10 @@ async def _stop_dispatcher(dispatcher) -> None:
         logger.error("Slack Socket Mode dispatcher stop failed", exc_info=stopping.exception())
 
 
-async def _connect_slack_dispatcher(app, app_token: str, bot_token: str) -> None:
+async def _connect_slack_dispatcher(app, app_token: str, bot_token: str, *, timeout_s: float) -> None:
     dispatcher = SocketModeDispatcher(app=app, app_token=app_token, bot_token=bot_token)
     try:
-        await dispatcher.start()
+        await asyncio.wait_for(dispatcher.start(), timeout_s)
     except BaseException:
         await _stop_dispatcher(dispatcher)
         raise
@@ -1042,7 +1042,7 @@ async def _supervise_slack_dispatcher(app, *, recheck_s: float) -> None:
                     await _disconnect_slack_dispatcher(app)
                     connected_tokens = None
                     try:
-                        await _connect_slack_dispatcher(app, *tokens)
+                        await _connect_slack_dispatcher(app, *tokens, timeout_s=recheck_s)
                         connected_tokens = tokens
                     except Exception:
                         logger.exception("Slack Socket Mode connect failed; releasing the lease for %ss", recheck_s)
