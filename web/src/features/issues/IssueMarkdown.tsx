@@ -82,7 +82,17 @@ class PlainTextOnError extends Component<
   }
 
   componentDidCatch(error: unknown) {
-    if ('reportError' in window) window.reportError(error)
+    const { reportError } = window as Partial<Pick<Window, 'reportError'>>
+    if (reportError) {
+      reportError.call(window, error)
+      return
+    }
+    window.dispatchEvent(
+      new ErrorEvent('error', {
+        error,
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    )
   }
 
   render() {
