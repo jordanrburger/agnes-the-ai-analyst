@@ -88,7 +88,8 @@ renews your access while the query runs.
   agents you share.
 - **Name tables the way the catalog lists them.** A question over tables that
   use the shared account must use the table names `agnes catalog` shows, not
-  BigQuery paths such as `dataset.table` or a name in backticks. Write an
+  BigQuery paths such as `dataset.table` or `` `project.dataset.table` ``. A
+  single column or alias in backticks, such as `` `group` ``, is fine. Write an
   array field as `UNNEST(alias.field)`.
 - **Some stored results pause.** A shared artifact's data or a synced table
   built with the shared account from tables that now read as each person is

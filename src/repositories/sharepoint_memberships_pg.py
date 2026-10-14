@@ -106,25 +106,49 @@ class SharePointMembershipsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(stmt)
 
+    def record_users_attempt_failed(self, user_ids: Iterable[str], error: str) -> int:
+        ids = sorted(set(user_ids))
+        if not ids:
+            return 0
+        s = self._snapshots
+        stmt = (
+            sa.update(s)
+            .where(s.c.user_id.in_(ids))
+            .values(last_attempt_at=_now(), last_attempt_status="failed", last_error=error[:2000])
+        )
+        with self._engine.begin() as conn:
+            return int(conn.execute(stmt).rowcount or 0)
+
     def drop_user_snapshot(self, user_id: str) -> bool:
         s = self._snapshots
         with self._engine.begin() as conn:
             return bool(conn.execute(sa.delete(s).where(s.c.user_id == user_id)).rowcount)
 
-    def users_due(self, tenant_id: str, older_than: datetime, *, provider_type: str) -> list[dict[str, Any]]:
+    def users_due(
+        self, tenant_id: str, older_than: datetime, *, provider_type: str, retry_failed_before: datetime | None = None
+    ) -> list[dict[str, Any]]:
         sql = sa.text(
             "SELECT i.user_id, i.tenant_id, i.subject AS object_id FROM user_external_identities i "
             "LEFT JOIN sp_membership_snapshots s ON s.user_id = i.user_id "
             "AND lower(s.tenant_id) = lower(i.tenant_id) AND s.object_id = lower(i.subject) "
             "WHERE i.provider_type = :pt AND lower(i.tenant_id) = lower(:tid) "
             "AND (s.completed_at IS NULL OR s.completed_at < :older) "
-            "AND (s.last_attempt_at IS NULL OR s.last_attempt_at < :older OR s.completed_at IS NULL) "
+            "AND (s.last_attempt_at IS NULL OR s.last_attempt_at < :older OR s.completed_at IS NULL "
+            "OR (s.last_attempt_status = 'failed' AND s.last_attempt_at < :retry)) "
             "ORDER BY s.completed_at NULLS FIRST, i.user_id"
         )
         with self._engine.connect() as conn:
             return [
                 dict(r)
-                for r in conn.execute(sql, {"pt": provider_type, "tid": tenant_id, "older": older_than}).mappings()
+                for r in conn.execute(
+                    sql,
+                    {
+                        "pt": provider_type,
+                        "tid": tenant_id,
+                        "older": older_than,
+                        "retry": retry_failed_before or older_than,
+                    },
+                ).mappings()
             ]
 
     def a_linked_object_id(self, tenant_id: str, *, provider_type: str) -> str | None:
@@ -240,6 +264,16 @@ class SharePointMembershipsPgRepository:
         with self._engine.begin() as conn:
             conn.execute(stmt)
 
+    def record_site_attempt_failed(self, connection_id: str, site_id: str, error: str) -> int:
+        g = self._groups
+        stmt = (
+            sa.update(g)
+            .where(g.c.connection_id == connection_id, g.c.site_id == site_id)
+            .values(last_attempt_at=_now(), last_attempt_status="failed", last_error=error[:2000])
+        )
+        with self._engine.begin() as conn:
+            return int(conn.execute(stmt).rowcount or 0)
+
     def site_group_members(self, connection_id: str, site_id: str, group_id: str) -> list[Principal]:
         g, m = self._groups, self._group_members
         stmt = (
@@ -269,8 +303,13 @@ class SharePointMembershipsPgRepository:
     def site_group_status(self, connection_id: str) -> dict[str, int]:
         g = self._groups
         stmt = sa.select(g.c.status, sa.func.count()).where(g.c.connection_id == connection_id).group_by(g.c.status)
+        failed = sa.select(sa.func.count()).where(
+            g.c.connection_id == connection_id, g.c.last_attempt_status == "failed"
+        )
         with self._engine.connect() as conn:
-            return {status: int(n) for status, n in conn.execute(stmt)}
+            counts = {status: int(n) for status, n in conn.execute(stmt)}
+            counts["last_attempt_failed"] = int(conn.execute(failed).scalar_one())
+        return counts
 
     def upsert_site_policy(
         self,

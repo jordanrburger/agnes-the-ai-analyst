@@ -255,6 +255,10 @@ _Avoid_: Binding (unqualified, it also means a person's linked Entra identity), 
 One full listing of a SharePoint library that finds every folder and file with its own permissions, reads their ACL Sets and links every held Document to its ACL Set. An admin starts it.
 _Avoid_: ACL sync, crawl (a crawl reads content), sweep
 
+**Permission Refresh**:
+A re-read of the permissions of the ACL Sets already known for a SharePoint library, without listing the library again. It runs on its own schedule and when SharePoint reports a change, and an admin can start it.
+_Avoid_: ACL sync, permission sync, re-walk (a Permission Walk lists the whole library)
+
 **Membership Snapshot**:
 The last complete copy of what a person is a member of for SharePoint access: their Entra groups, the Microsoft 365 groups they own and whether their account is enabled, kept per person, plus the members of each SharePoint site group, kept per group. A failed refresh keeps the last complete copy.
 _Avoid_: Group sync (that is the sign-in group sync), membership cache
@@ -333,7 +337,7 @@ _Avoid_: Widget, block, card (as the name)
 
 **Design system**:
 A versioned brand kit for Artifacts: design tokens, role aliases, components, and written guidance on how a document in that brand looks. An Artifact version records the design-system version it was authored against; a new version keeps its base version's design system unless the publish replaces or removes it.
-_Avoid_: Theme (that is the Agnes UI's colour scheme), brand kit, template (as the name)
+_Avoid_: Theme (that is the Agnes UI's colour scheme; a Conversation Theme groups conversation categories), brand kit, template (as the name)
 
 **Content system**:
 A versioned guide to how an Artifact is written, of one of two kinds: a Document type (structure) or a Writing style (sentences). Together with a Design system, which says how an Artifact looks, they are independent axes: an Artifact can carry one of each. Built-in ones are referenced as `agnes/<slug>@<n>`, Store ones as `<store item id>@<version>`. An Artifact version records the content system it follows, pinned by digest; a new version keeps its base version's content system unless the publish replaces or removes it. A content system authorises nothing: it shapes the document, never what the agent may do.
@@ -351,16 +355,16 @@ _Avoid_: Tone of voice, house style, style guide, theme (that is a Design system
 What a new Artifact of a given kind begins from: the Design system and the Document type an admin recommends for it (when the person starting it can use them), plus a skeleton document whose numbers say "not configured" until queries are added. The only kind today is the report. A starter fills only what the person did not choose themselves, pins the versions when the Artifact is created, and authorises nothing: recommending a Design system never gives anyone access to it, and changing the recommendation never restyles an existing Artifact.
 _Avoid_: Template, scaffold, boilerplate, preset
 
-**Decision**:
-A record on one Artifact of something decided about it: what was decided and why, its outcome (accepted, rejected or deferred), who decided and when, and the comments it came from. Editors record Decisions and every reader of the Artifact sees them; a later accepted Decision can replace an earlier one, which then reads as superseded. A Decision is a record beside the document and never changes it.
-_Avoid_: Resolution, verdict, ruling, version note (a note describes a version; a Decision is its own record)
+**Artifact Decision**:
+A record on one Artifact of something decided about it: what was decided and why, its outcome (accepted, rejected or deferred), who decided and when, and the comments it came from. Editors record Artifact Decisions and every reader of the Artifact sees them; a later accepted Artifact Decision can replace an earlier one, which then reads as superseded. An Artifact Decision is a record beside the document and never changes it, and it binds nothing beyond its Artifact: a choice every agent must follow is a Company Decision.
+_Avoid_: Decision (alone), resolution, verdict, ruling, version note (a note describes a version; an Artifact Decision is its own record)
 
 **Form response**:
 An answer a reader sends from a form built into an Artifact, after confirming it in a window Agnes controls. It is stored as a document comment marked as a form answer, so it follows the Artifact's comment rules; a person's latest answer that has not been withdrawn is their current one. Off until an Editor turns on the Artifact's form responses setting.
 _Avoid_: Submission (a Store Item is submitted for review), survey result, vote
 
 **Knowledge map**:
-What an Artifact is tied to: the artifacts it is related to (linked by an Editor), the artifacts it references, the artifacts that reference it, and its Decisions. Shown as a map or a list in the Knowledge map card and read with `agnes artifact connections`. Not the Knowledge Graph (Entities extracted from Collections), and not Links to share, which are the URLs where the Artifact itself can be opened.
+What an Artifact is tied to: the artifacts it is related to (linked by an Editor), the artifacts it references, the artifacts that reference it, and its Artifact Decisions. Shown as a map or a list in the Knowledge map card and read with `agnes artifact connections`. Not the Knowledge Graph (Entities extracted from Collections), and not Links to share, which are the URLs where the Artifact itself can be opened.
 _Avoid_: Knowledge graph (that is a different thing), Links (alone), context, relations
 
 **People filter**:
@@ -369,7 +373,7 @@ _Avoid_: Author filter (a person who only replied also matches), user filter
 
 **Topic**:
 A subject an Artifact is about, taken from the keywords of its latest version, lower-cased and tidied, with a few filler words ignored. A list row shows at most two Topics, and filtering by one narrows the list to the Artifacts that carry it.
-_Avoid_: Tag or Label (a Label is private to one person and set by them; a Topic comes from the document), keyword (as the name shown to users)
+_Avoid_: Tag or Label (a Label is private to one person and set by them; a Topic comes from the document), keyword (as the name shown to users), Conversation Topic (what a conversation is about, found by session analysis)
 
 **Made by my agents**:
 The Artifacts list view of everything that one of your own agents published. It appears only when you have at least one such Artifact.
@@ -417,7 +421,7 @@ _Avoid_: Moderator, knowledge admin
 
 **Memory Domain**:
 A named label an admin creates (Finance, Engineering) that a memory item or improvement proposal carries to say what it is about, and that also limits who receives the item: an item in a domain reaches only the groups the domain is shared with, through a `memory_domain` grant, and admins. An item in no domain reaches everyone its audience names. A domain shared with nobody keeps its items from everyone but admins, which the admin pages say in plain words ("Shared with: admins only").
-_Avoid_: Topic (session analysis's word for what a conversation is about), category, bucket, collection, memory collection
+_Avoid_: Conversation Topic (what a conversation is about), Topic, category, bucket, collection, memory collection
 
 **Improvement Agent**:
 The scheduled job that turns memory signals into improvement proposals: it compares each signal with the nearest memory items and open proposals and proposes the smallest change, or none. Its policy is the editable instructions of the seeded `memory-improvement` agent profile. It can never apply a proposal.
@@ -449,7 +453,7 @@ _Avoid_: Agent memory (alone), memory (alone; corporate memory is the organizati
 
 **Memory Note**:
 One short statement in a Memory Notebook, such as a standing preference for how answers should look or what a person works on. A note the agent proposes is either Stated (the person said it outright) or Observed (the agent noticed it across a conversation and says what it saw). A note counts only once it is active, and it may replace an older note, which is retired when the replacement becomes active.
-_Avoid_: Memory (for one item), fact, preference, Decision
+_Avoid_: Memory (for one item), fact, preference, Decision (a Company Decision is the organization's, never one agent's note)
 
 **User Memory**:
 The Memory Notebook of a person's default agent, as their own conversations with it use it: the active notes are read when a conversation starts, and the agent may propose new ones. A Claude Code or Codex session on the person's own computer writes to the same notebook once the person says yes, and records which session the note came from. It exists only on an instance that turned it on; a person can turn it off for themselves, and can start a single conversation without it.
@@ -458,6 +462,30 @@ _Avoid_: Personalization, profile, chat history, long-term memory
 **Conversation without memory**:
 A conversation the person started with memory off: it loads none of their Memory Notes and the agent proposes none. The choice is made before the first message and cannot change afterwards.
 _Avoid_: Incognito chat, private chat (it is saved like any other), temporary chat
+
+## Decisions
+
+What the organization has decided and every agent must follow, and the questions it has not decided yet. A Company Decision is authority, not evidence: Corporate Memory, documents and conversations never change or outrank it, and no agent or automatic policy ever records one.
+
+**Company Decision** _(not built yet)_:
+A choice the organization has made that every agent must follow, such as a policy, a definition or a standard, with who decided it, when, why, and which Memory Domain it governs. It stays in force until a later Company Decision supersedes it or a Decision Owner retires it, and only a Decision Owner, never an agent, records one. One recorded on someone else's behalf binds nothing until that person confirms it.
+_Avoid_: Decision (alone), policy (the memory approval policy and Action Policy are different things), ruling, resolution, rule, Memory Item (evidence, not authority)
+
+**Decision Log** _(not built yet)_:
+Every Company Decision the organization has recorded, including superseded and retired ones, so the history of what was decided, by whom and what replaced it is never lost.
+_Avoid_: Decision register, policy library, ADR (a design record in this repository, not an organization's decision)
+
+**Decision Request** _(not built yet)_:
+A question the organization has not decided, routed to the Decision Owners who may decide it. People who ask the same question again join it rather than opening another, and an agent may only draft one, which reaches the Decision Owners once the person it works for confirms it; it ends in a Company Decision, or is declined or withdrawn with a reason, and never expires on its own.
+_Avoid_: Escalation, ticket, approval request, open question (alone; an Open Knowledge Question is where many of them start)
+
+**Decision Owner** _(not built yet)_:
+A person who may record, supersede and retire Company Decisions and answer Decision Requests for one Memory Domain, by belonging to a group that holds Decision Rights on it; admins are Decision Owners everywhere. Curating a domain's knowledge does not make someone its Decision Owner.
+_Avoid_: Approver, steward, decider, Memory Curator (curates knowledge, does not decide)
+
+**Decision Rights** _(not built yet)_:
+The grant that makes a group's members Decision Owners for one Memory Domain.
+_Avoid_: Decision permission, curation (a different grant)
 
 ## Source Access
 
@@ -629,9 +657,45 @@ _Avoid_: surface, channel
 A telemetry session sent with a shared token whose client identity has no account yet. Admins see it; it counts toward no user until the identity is assigned.
 _Avoid_: anonymous session, orphan session
 
+**Required Telemetry**:
+An instance setting naming the groups whose members' coding-agent sessions must reach the instance. For a member, `agnes onboard` turns session telemetry on and `agnes update` turns it back on when it was switched off.
+_Avoid_: mandatory telemetry, forced telemetry, telemetry enforcement
+
 **Merged Session**:
 A session that reached the instance both as telemetry and as an uploaded transcript and is listed once. The transcript wins for what it contains; telemetry adds what it lacks.
 _Avoid_: duplicate session, combined session
+
+**Client OS**:
+The operating system a coding-agent client reports with its telemetry (`os.type`: `darwin`, `linux` or `windows`), kept on the session so sessions from one kind of machine can be told apart.
+_Avoid_: platform, device
+
+## Session Analysis
+
+Agnes reading its own conversations, chat and analyst sessions alike, to describe what each was about and how it went. The results stay on the instance.
+
+**Session Analysis**:
+The scheduled reading of an instance's conversations into Conversation Facets, grouped into Conversation Topics, and fed to Corporate Memory as Memory Signals.
+_Avoid_: Conversation analytics, observability (alone), session telemetry (that is how sessions arrive)
+
+**Conversation Facet**:
+One structured fact Session Analysis records about one conversation, such as what the person wanted, whether it succeeded, why it failed, or how the person reacted. It holds no names or literal data values.
+_Avoid_: Tag, label, annotation (a Semantic Annotation), metadata
+
+**Conversation Topic** _(not built yet)_:
+A recurring kind of request on one instance, found by grouping similar conversations, with a short name and description. It keeps its identity and name from one regrouping to the next unless the conversations behind it really change. Each conversation keeps its own short label beneath its Topic.
+_Avoid_: Topic (alone; an Artifact Topic is a different thing), cluster, intent, task category
+
+**Conversation Category** _(not built yet)_:
+A group of related Conversation Topics on one instance, named for the work they share.
+_Avoid_: Category (alone), task category, subtheme
+
+**Conversation Theme** _(not built yet)_:
+The broadest group on one instance: a set of related Conversation Categories. Themes, Categories and Topics differ from instance to instance and are never compared across instances.
+_Avoid_: Theme (alone; that is the Agnes UI's colour scheme), domain, area
+
+**Topic Finding** _(not built yet)_:
+A recorded observation that a Conversation Topic stands out: it fails more often than the instance as a whole, keeps running into missing knowledge, or keeps having people teach the agent the same things. It changes nothing by itself; it is evidence a reviewer or an improvement proposal can use.
+_Avoid_: Alert, insight, problem topic
 
 ## Notifications
 

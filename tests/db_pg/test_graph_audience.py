@@ -29,8 +29,6 @@ import pytest
 from src.sharepoint_access.scope import read_scope_for_user as _scope
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORPUS_PLAIN = "col_plain"
 CORPUS_TIERED = "col_tiered"
@@ -42,18 +40,12 @@ CORPUS_TIERED = "col_tiered"
 
 
 @pytest.fixture
-def pg_env(tmp_path, monkeypatch, pg_engine):
+def pg_env(tmp_path, monkeypatch, pg_engine_at_head):
     """Alembic-upgraded Postgres wired as the active backend (mirrors
     ``test_graph_read_pg.py``'s own ``pg_env``)."""
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -61,8 +53,8 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
 
     from tests.db_pg._parity_sweep_util import _seed_pg_system_groups
 
-    _seed_pg_system_groups(pg_engine)
-    return pg_engine
+    _seed_pg_system_groups(pg_engine_at_head)
+    return pg_engine_at_head
 
 
 @pytest.fixture
@@ -78,14 +70,14 @@ def _dict_user(user_id: str) -> dict:
     return {"id": user_id, "email": f"{user_id}@test.com"}
 
 
-def _admin_user(pg_engine) -> dict:
+def _admin_user(pg_engine_at_head) -> dict:
     """A REAL Admin-group member (``accessible_collection_ids`` resolves
     admin status via an actual membership row, per ``test_graph_read_pg.py``'s
     own ``_admin()`` precedent)."""
     from src.repositories import user_group_members_repo, users_repo
 
     users_repo().create(id="admin1", email="admin@test.com", name="Admin")
-    with pg_engine.connect() as conn:
+    with pg_engine_at_head.connect() as conn:
         admin_gid = conn.execute(sa.text("SELECT id FROM user_groups WHERE name = 'Admin'")).scalar()
     user_group_members_repo().add_member("admin1", admin_gid, source="system_seed")
     return _dict_user("admin1")
@@ -179,7 +171,7 @@ def _seed_tiered_collection(collection_id: str, classes: list[tuple[str, list[st
     )
 
 
-def _seed_matrix(pg_engine, repo):
+def _seed_matrix(pg_engine_at_head, repo):
     """The Task 10 fixture, shared by every visibility-matrix test below:
 
     - ``col_plain`` (non-tiered): one untagged claim (``fact_plain``) —
@@ -402,13 +394,13 @@ def test_ingest_round_trip_stores_audience_on_the_claim(pg_env, repo):
     assert stored == "full"
 
 
-def test_http_ingest_rejects_invalid_audience_with_422(tmp_path, monkeypatch, pg_engine):
+def test_http_ingest_rejects_invalid_audience_with_422(tmp_path, monkeypatch, pg_engine_at_head):
     """A malformed ``evidence[].audience`` (fails ``^[a-z0-9_-]{1,64}$``) is
     a whole-batch 422, nothing written — checked before any DB lookup."""
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
-    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
 
     body = {
         "nodes": [
@@ -588,11 +580,11 @@ def test_same_quote_same_audience_stays_deduplicated(pg_env, repo):
     assert repo.add_claim(**kwargs) is None
 
 
-def _ingest_client(tmp_path, monkeypatch, pg_engine):
+def _ingest_client(tmp_path, monkeypatch, pg_engine_at_head):
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
-    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_at_head)
     return client, {"Authorization": f"Bearer {admin_token}"}
 
 
@@ -610,8 +602,8 @@ def _audience_ingest_body(audience: str, corpus_id: str = CORPUS_TIERED) -> dict
     }
 
 
-def test_http_ingest_rejects_audience_that_is_not_a_scope_tier(tmp_path, monkeypatch, pg_engine):
-    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine)
+def test_http_ingest_rejects_audience_that_is_not_a_scope_tier(tmp_path, monkeypatch, pg_engine_at_head):
+    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine_at_head)
     _seed_hr_scope(tiers=["full", "redacted"])
 
     r = client.post("/api/graph/ingest", json=_audience_ingest_body("secret"), headers=headers)
@@ -622,12 +614,12 @@ def test_http_ingest_rejects_audience_that_is_not_a_scope_tier(tmp_path, monkeyp
     assert detail["items"][0]["audience"] == "secret"
     assert detail["items"][0]["corpus_id"] == CORPUS_TIERED
     assert detail["items"][0]["tiers"] == ["full", "redacted"]
-    with pg_engine.connect() as conn:
+    with pg_engine_at_head.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM claims")).scalar() == 0
 
 
-def test_http_ingest_rejects_audience_on_a_collection_without_tiers(tmp_path, monkeypatch, pg_engine):
-    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine)
+def test_http_ingest_rejects_audience_on_a_collection_without_tiers(tmp_path, monkeypatch, pg_engine_at_head):
+    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine_at_head)
     _seed_uploader("uploader1")
     _seed_collection(collection_id=CORPUS_PLAIN, created_by="uploader1")
 
@@ -639,8 +631,8 @@ def test_http_ingest_rejects_audience_on_a_collection_without_tiers(tmp_path, mo
     assert detail["items"][0]["tiers"] == []
 
 
-def test_http_ingest_accepts_a_declared_scope_tier(tmp_path, monkeypatch, pg_engine):
-    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine)
+def test_http_ingest_accepts_a_declared_scope_tier(tmp_path, monkeypatch, pg_engine_at_head):
+    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine_at_head)
     _seed_hr_scope(tiers=["full", "redacted"])
     _seed_corpus_file(corpus_id=CORPUS_TIERED, file_id="cf_aud", status="indexed", path="doc_aud.md")
 
@@ -673,8 +665,10 @@ def _copy_evidence_node(audience: str) -> dict:
     }
 
 
-def test_http_ingest_checks_an_omitted_copy_against_the_collection_ingest_picks(tmp_path, monkeypatch, pg_engine):
-    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine)
+def test_http_ingest_checks_an_omitted_copy_against_the_collection_ingest_picks(
+    tmp_path, monkeypatch, pg_engine_at_head
+):
+    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine_at_head)
     _seed_hr_scope(tiers=["full", "redacted"])
     _seed_collection(collection_id=CORPUS_PLAIN, created_by="uploader1")
     _seed_copy_in(CORPUS_TIERED, "cf_copy_tiered")
@@ -686,12 +680,14 @@ def test_http_ingest_checks_an_omitted_copy_against_the_collection_ingest_picks(
     detail = r.json()["detail"]
     assert detail["reason"] == "unknown_audience_tier"
     assert detail["items"][0]["corpus_id"] == CORPUS_PLAIN
-    with pg_engine.connect() as conn:
+    with pg_engine_at_head.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM claims")).scalar() == 0
 
 
-def test_http_ingest_checks_an_undeclared_copy_within_the_batch_declared_collections(tmp_path, monkeypatch, pg_engine):
-    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine)
+def test_http_ingest_checks_an_undeclared_copy_within_the_batch_declared_collections(
+    tmp_path, monkeypatch, pg_engine_at_head
+):
+    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine_at_head)
     _seed_hr_scope(tiers=["full", "redacted"])
     _seed_collection(collection_id=CORPUS_PLAIN, created_by="uploader1")
     _seed_copy_in(CORPUS_PLAIN, "cf_copy_plain")
@@ -708,8 +704,10 @@ def test_http_ingest_checks_an_undeclared_copy_within_the_batch_declared_collect
     assert r.json()["resolved_file_by_doc"] == {"doc_copy": "cf_copy_tiered"}
 
 
-def test_http_ingest_checks_an_undeclared_copy_in_every_collection_the_batch_declared(tmp_path, monkeypatch, pg_engine):
-    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine)
+def test_http_ingest_checks_an_undeclared_copy_in_every_collection_the_batch_declared(
+    tmp_path, monkeypatch, pg_engine_at_head
+):
+    client, headers = _ingest_client(tmp_path, monkeypatch, pg_engine_at_head)
     _seed_hr_scope(tiers=["full", "redacted"])
     _seed_collection(collection_id=CORPUS_PLAIN, created_by="uploader1")
     _seed_copy_in(CORPUS_TIERED, "cf_copy_tiered")

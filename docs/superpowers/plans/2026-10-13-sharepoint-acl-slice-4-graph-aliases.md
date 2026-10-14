@@ -11,9 +11,9 @@ readable claim answers `404` like an unknown id, `revealed` never makes a ShareP
 name shown (search, entity page, Library facets, typeahead, summaries) comes from an alias a readable file
 established. `collection` mode does not change.
 
-**Alembic revision:** `0292_sharepoint_graph_aliases`, `down_revision` = `migrations/HEAD` when the file is created
+**Alembic revision:** `0304_sharepoint_graph_aliases`, `down_revision` = `migrations/HEAD` when the file is created
 (`0287_sharepoint_walk_staging` today; if slice 5's `0288` lands first, chain on it), plus
-`migrations/shipped/0292_sharepoint_graph_aliases` and `migrations/HEAD`.
+`migrations/shipped/0304_sharepoint_graph_aliases` and `migrations/HEAD`.
 
 ## What the code looks like today (findings that shape the tasks)
 
@@ -46,7 +46,7 @@ established. `collection` mode does not change.
 
 Order: 1 → 2 → 3, 4, 5 in parallel → 6 → 7 → 8.
 
-### Task 1. Alias provenance by file (migration `0292_sharepoint_graph_aliases`)
+### Task 1. Alias provenance by file (migration `0304_sharepoint_graph_aliases`)
 
 - New table `node_alias_file_sources(type, natural_key, corpus_file_id)`, PK all three, FK `(type, natural_key)` →
   `node_aliases` `ON DELETE CASCADE`, FK `corpus_file_id` → `corpus_files.id` `ON DELETE CASCADE`, index on

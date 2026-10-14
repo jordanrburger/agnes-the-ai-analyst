@@ -13,6 +13,8 @@ from src.models.session_facets import SessionFacet
 DELIVERED = "delivered"
 RETRIEVED = "retrieved"
 USAGE_KINDS = (DELIVERED, RETRIEVED)
+_CHUNK = 500
+_THREAD_LOCK_NAMESPACE = 4330
 
 
 class MemoryItemUsagePgRepository:
@@ -30,6 +32,7 @@ class MemoryItemUsagePgRepository:
         kind: str,
         refs: Sequence[tuple[str, int]],
         user_id: str | None = None,
+        bind_to_user: bool = False,
     ) -> int:
         if kind not in USAGE_KINDS:
             raise ValueError(f"unknown_usage_kind:{kind}")
@@ -37,6 +40,13 @@ class MemoryItemUsagePgRepository:
         if not wanted or not source or not thread_id:
             return 0
         with self._engine.begin() as conn:
+            if bind_to_user:
+                conn.execute(
+                    sa.text("SELECT pg_advisory_xact_lock(:ns, hashtext(:thread))"),
+                    {"ns": _THREAD_LOCK_NAMESPACE, "thread": f"{source}:{thread_id}"},
+                )
+                if self._written_by_someone_else(conn, source, thread_id, user_id):
+                    return 0
             known = {
                 row[0]
                 for row in conn.execute(
@@ -61,6 +71,32 @@ class MemoryItemUsagePgRepository:
                 pg_insert(self._usage).values(rows).on_conflict_do_nothing().returning(self._usage.c.item_id)
             )
             return len(inserted.fetchall())
+
+    def _written_by_someone_else(self, conn: sa.Connection, source: str, thread_id: str, user_id: str | None) -> bool:
+        usage = self._usage
+        stmt = sa.select(sa.literal(1)).where(
+            usage.c.source == source,
+            usage.c.thread_id == thread_id,
+            usage.c.user_id.is_distinct_from(user_id),
+        )
+        return conn.execute(stmt.limit(1)).first() is not None
+
+    def delete_threads(
+        self, keys: Sequence[tuple[str, str]], *, user_id: str | None = None, user_ids: Sequence[str] | None = None
+    ) -> int:
+        wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
+        usage = self._usage
+        deleted = 0
+        with self._engine.begin() as conn:
+            for start in range(0, len(wanted), _CHUNK):
+                chunk = wanted[start : start + _CHUNK]
+                stmt = sa.delete(usage).where(sa.tuple_(usage.c.source, usage.c.thread_id).in_(chunk))
+                if user_id is not None:
+                    stmt = stmt.where(usage.c.user_id == user_id)
+                if user_ids is not None:
+                    stmt = stmt.where(usage.c.user_id.in_(list(user_ids)))
+                deleted += conn.execute(stmt).rowcount or 0
+        return deleted
 
     def recent_use_counts(
         self,

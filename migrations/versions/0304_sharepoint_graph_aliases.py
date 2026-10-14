@@ -1,7 +1,7 @@
 """sharepoint graph aliases: alias provenance by document
 
-Revision ID: 0292_sharepoint_graph_aliases
-Revises: 0288_drop_empty_analyst_facets
+Revision ID: 0304_sharepoint_graph_aliases
+Revises: 0298_attachment_fetch_faults
 Create Date: 2026-10-13
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0292_sharepoint_graph_aliases"
-down_revision: str | Sequence[str] | None = "0288_drop_empty_analyst_facets"
+revision: str = "0304_sharepoint_graph_aliases"
+down_revision: str | Sequence[str] | None = "0298_attachment_fetch_faults"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

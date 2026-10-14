@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0295_sharepoint_freshness",
+    "0296_memory_signal_consumption",
+    "0297_client_sessions_os_type",
+    "0298_attachment_fetch_faults"
+  ],
+  "stamp": "0304_sharepoint_graph_aliases"
+}
