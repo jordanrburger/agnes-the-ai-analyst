@@ -294,6 +294,7 @@ logger = logging.getLogger(__name__)
 # dead worker's job is reclaimable within minutes, and a live one has three
 # full ticks of slack before the lease could ever lapse out from under it.
 _DEFAULT_HEARTBEAT_PROTECTED_LEASE_S = 300
+_SP_DELTA_LEASE_S = 120
 _DEFAULT_DATA_REFRESH_LEASE_S = _DEFAULT_HEARTBEAT_PROTECTED_LEASE_S
 _DEFAULT_JIRA_REFRESH_LEASE_S = 300
 # One API request per organization, gently paced — a few-hundred-organization site
@@ -2220,20 +2221,54 @@ def _run_sharepoint_origin_classify(payload: dict):
 
 def _run_sp_acl_walk(payload: dict):
     from app.worker.kinds_sharepoint_access import run_sp_acl_walk
+    from connectors.sharepoint.access.jobs import run_one_at_a_time
 
-    return run_sp_acl_walk(payload)
+    return run_one_at_a_time(run_sp_acl_walk, payload)
 
 
-def _run_sp_membership_refresh(payload: dict) -> dict:
+def _run_sp_membership_refresh(payload: dict):
     from app.worker.kinds_sharepoint_access import run_sp_membership_refresh
+    from connectors.sharepoint.access.jobs import run_one_at_a_time
 
-    return run_sp_membership_refresh(payload)
+    return run_one_at_a_time(run_sp_membership_refresh, payload)
 
 
-def _run_sp_membership_part(payload: dict) -> dict:
+def _run_sp_delta(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_delta
+
+    return run_sp_delta(payload)
+
+
+def _run_sp_content_delta(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_content_delta
+
+    return run_sp_content_delta(payload)
+
+
+def _run_sp_acl_refresh(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_acl_refresh
+    from connectors.sharepoint.access.jobs import run_one_at_a_time
+
+    return run_one_at_a_time(run_sp_acl_refresh, payload)
+
+
+def _run_sp_reconcile(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_reconcile
+
+    return run_sp_reconcile(payload)
+
+
+def _run_sp_freshness_dispatch(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_freshness_dispatch
+
+    return run_sp_freshness_dispatch(payload)
+
+
+def _run_sp_membership_part(payload: dict):
     from app.worker.kinds_sharepoint_access import run_sp_membership_part
+    from connectors.sharepoint.access.jobs import run_one_at_a_time
 
-    return run_sp_membership_part(payload)
+    return run_one_at_a_time(run_sp_membership_part, payload)
 
 
 def _run_certified_queries_check(payload: dict) -> dict:
@@ -2719,6 +2754,51 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="sp-delta",
+            handler=_run_sp_delta,
+            lane=LIGHT_LANE,
+            lease_seconds=_SP_DELTA_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-content-delta",
+            handler=_run_sp_content_delta,
+            lane=EXTRACTION_LANE,
+            lease_seconds=_DEFAULT_EXTRACTION_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-acl-refresh",
+            handler=_run_sp_acl_refresh,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-reconcile",
+            handler=_run_sp_reconcile,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-freshness-dispatch",
+            handler=_run_sp_freshness_dispatch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="sharepoint-crawl-watch",
             handler=_run_sharepoint_crawl_watch,
             lane=LIGHT_LANE,
@@ -3019,12 +3099,6 @@ def register_all_kinds() -> None:
 
     register_kind(
         JobKind(
-            # design 2026-09-16: conversation-topic clustering, fit half. Not
-            # the expensive step — MiniBatchKMeans over a corpus this size is
-            # seconds; the minutes belong to embedding, which lives in
-            # session-topics-assign above and is already bounded per tick by
-            # max_embed_per_run. Registered UNCONDITIONALLY, same no-op
-            # posture as session-topics-assign above.
             name="session-topics-fit",
             handler=_run_session_topics_fit,
             lane=LIGHT_LANE,

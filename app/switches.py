@@ -530,15 +530,16 @@ SWITCHES: tuple[Switch, ...] = (
         config_keys=("session_analysis", "clustering", "enabled"),
         env_var="AGNES_SESSION_ANALYSIS_CLUSTERING_ENABLED",
         kind="bool",
-        default=False,
+        default=True,
         effect="live",
         category="product",
         editable=True,
         description=(
             "Leaf-topic clustering over the facets above (the Topics section of "
-            "/admin/session-analysis). Requires the `agnes[embeddings]` extra, which the "
-            "standard image ships, for the embedding model and scikit-learn; it makes no LLM "
-            "calls of its own. Needs `session_analysis` on as well."
+            "/admin/session-analysis). On by default whenever `session_analysis` is on. "
+            "Requires the `agnes[embeddings]` extra, which the standard image ships, for the "
+            "embedding model and scikit-learn; without it every job skips and the page says so. "
+            "It makes no LLM calls of its own."
         ),
     ),
     Switch(

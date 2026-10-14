@@ -1,7 +1,20 @@
 {
   "path": "/whats-new",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "What's new",
+    "chrome": "app",
+    "admin": false
+  },
+  "staged": {
+    "heads": {
+      "jinja": ["app/web/templates/whats_new.html"],
+      "react": ["web/src/routes/whats-new.tsx", "web/src/features/whats-new/"]
+    },
+    "shared": []
   },
   "gate": {
     "maxDiffRatio": 0.001,

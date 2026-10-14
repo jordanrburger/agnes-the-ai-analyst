@@ -603,6 +603,13 @@ def _restore_silenced_logger_levels():
         logger.setLevel(level)
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_teardown(item):
+    dashboard = sys.modules.get("app.services.admin_dashboard")
+    if dashboard is not None and dashboard._setup_rail_refreshing.acquire(timeout=30):
+        dashboard._setup_rail_refreshing.release()
+
+
 @pytest.fixture(autouse=True)
 def _flea_guardrails_disabled_by_default(monkeypatch):
     """Default flea-market upload pipeline to OFF for every test.
@@ -841,23 +848,36 @@ def close_tmp_handles(basetemp: str) -> None:
             with _contextlib.suppress(Exception):
                 handler.close()
 
-    _db = sys.modules.get("src.db")
-    if _db is not None and any(
-        handle_outlives_tmp(p, basetemp)
-        for p in (_db._system_db_path, _db._operational_db_path, _db._analytics_db_path)
-    ):
-        _db.close_singleton_connections()
-        _db._system_db_path = None
-        _db._operational_db_path = None
-        _db._analytics_db_path = None
+    _dash = sys.modules.get("app.services.admin_dashboard")
+    if _dash is not None:
+        from app.api.health_probes import drain_budget_s
 
-    _dl = sys.modules.get("src.ducklake_session")
-    if _dl is not None and any(
-        element and str(element).startswith(prefix)
-        for key in (_dl._read_key, _dl._write_key, _dl._shared_file_key)
-        for element in (key or ())
-    ):
-        _dl.close_ducklake_sessions()
+        refresh_bar = _dash.setup_rail_refresh_barred(drain_budget_s())
+    else:
+        refresh_bar = _contextlib.nullcontext(True)
+    with refresh_bar as refresh_barred:
+        if not refresh_barred:
+            raise RuntimeError(
+                "a background setup-rail refresh is still reading the DuckDB singletons; "
+                "refusing to close them under it"
+            )
+        _db = sys.modules.get("src.db")
+        if _db is not None and any(
+            handle_outlives_tmp(p, basetemp)
+            for p in (_db._system_db_path, _db._operational_db_path, _db._analytics_db_path)
+        ):
+            _db.close_singleton_connections()
+            _db._system_db_path = None
+            _db._operational_db_path = None
+            _db._analytics_db_path = None
+
+        _dl = sys.modules.get("src.ducklake_session")
+        if _dl is not None and any(
+            element and str(element).startswith(prefix)
+            for key in (_dl._read_key, _dl._write_key, _dl._shared_file_key)
+            for element in (key or ())
+        ):
+            _dl.close_ducklake_sessions()
 
 
 @pytest.fixture(autouse=True)

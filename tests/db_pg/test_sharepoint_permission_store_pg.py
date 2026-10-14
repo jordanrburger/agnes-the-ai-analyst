@@ -3,13 +3,16 @@ from __future__ import annotations
 import pytest
 import sqlalchemy as sa
 
-from src.repositories import sharepoint_acl_repo
+from src.repositories import sharepoint_acl_repo, sharepoint_drive_sync_repo
 from src.sharepoint_access.store_types import (
+    AclPageEffects,
     AclSetRead,
     Exclusion,
     FileBinding,
+    FolderParent,
     LeaseLost,
     Principal,
+    Stream,
     WalkResult,
 )
 from tests.db_pg.test_graph_audience import (  # noqa: F401
@@ -36,8 +39,10 @@ def repo(pg_env):  # noqa: F811
     return r
 
 
-def _result(*sets: AclSetRead, bindings: tuple[FileBinding, ...] = ()) -> WalkResult:
-    return WalkResult(site_id=SITE, sets=sets, bindings=bindings, content_cursor="c", acl_cursor="a")
+def _result(
+    *sets: AclSetRead, bindings: tuple[FileBinding, ...] = (), folders: tuple[FolderParent, ...] = ()
+) -> WalkResult:
+    return WalkResult(site_id=SITE, sets=sets, bindings=bindings, content_cursor="c", acl_cursor="a", folders=folders)
 
 
 def _rows(engine, sql: str) -> list[tuple]:
@@ -46,7 +51,7 @@ def _rows(engine, sql: str) -> list[tuple]:
 
 
 def test_child_set_committed_with_parent_and_bindings(repo, pg_env):  # noqa: F811
-    epoch = repo.acquire_drive_lease(CONN, DRIVE)
+    epoch = repo.acquire_walk_lease(CONN, DRIVE)
     report = repo.commit_walk(
         CONN,
         DRIVE,
@@ -73,14 +78,14 @@ def test_child_set_committed_with_parent_and_bindings(repo, pg_env):  # noqa: F8
 
 def test_version_bumps_only_when_content_changes(repo, pg_env):  # noqa: F811
     root = AclSetRead("root", None, frozenset({ALICE, BOB}))
-    repo.commit_walk(CONN, DRIVE, repo.acquire_drive_lease(CONN, DRIVE), _result(root))
-    same = repo.commit_walk(CONN, DRIVE, repo.acquire_drive_lease(CONN, DRIVE), _result(root))
+    repo.commit_walk(CONN, DRIVE, repo.acquire_walk_lease(CONN, DRIVE), _result(root))
+    same = repo.commit_walk(CONN, DRIVE, repo.acquire_walk_lease(CONN, DRIVE), _result(root))
     assert same.changed == ()
     redeemed = Exclusion("perm1", "link", None, "redeemed_link", "organization", ("carol",))
     changed = repo.commit_walk(
         CONN,
         DRIVE,
-        repo.acquire_drive_lease(CONN, DRIVE),
+        repo.acquire_walk_lease(CONN, DRIVE),
         _result(AclSetRead("root", None, frozenset({ALICE}), (redeemed,))),
     )
     assert [c.version for c in changed.changed] == [2]
@@ -90,13 +95,13 @@ def test_version_bumps_only_when_content_changes(repo, pg_env):  # noqa: F811
 
 def test_failed_read_keeps_complete_version(repo, pg_env):  # noqa: F811
     repo.commit_walk(
-        CONN, DRIVE, repo.acquire_drive_lease(CONN, DRIVE), _result(AclSetRead("root", None, frozenset({ALICE})))
+        CONN, DRIVE, repo.acquire_walk_lease(CONN, DRIVE), _result(AclSetRead("root", None, frozenset({ALICE})))
     )
     before = _rows(pg_env, "SELECT fetched_at FROM sp_acl_sets")
     repo.commit_walk(
         CONN,
         DRIVE,
-        repo.acquire_drive_lease(CONN, DRIVE),
+        repo.acquire_walk_lease(CONN, DRIVE),
         _result(AclSetRead("root", None, failed=True, error="429"), AclSetRead("new", "root", failed=True)),
     )
     assert _rows(pg_env, "SELECT fetched_at FROM sp_acl_sets WHERE root_item_id = 'root'") == before
@@ -108,13 +113,13 @@ def test_failed_read_keeps_complete_version(repo, pg_env):  # noqa: F811
 
 
 def test_stale_epoch_writes_nothing(repo, pg_env):  # noqa: F811
-    stale = repo.acquire_drive_lease(CONN, DRIVE)
-    current = repo.acquire_drive_lease(CONN, DRIVE)
+    stale = repo.acquire_walk_lease(CONN, DRIVE)
+    current = repo.acquire_walk_lease(CONN, DRIVE)
     with pytest.raises(LeaseLost):
         repo.commit_walk(CONN, DRIVE, stale, _result(AclSetRead("root", None, frozenset({ALICE}))))
     assert repo.fail_walk(CONN, DRIVE, stale, "late") is False
     assert _rows(pg_env, "SELECT count(*) FROM sp_acl_sets") == [(0,)]
-    assert _rows(pg_env, "SELECT delta_status, lease_epoch FROM sp_drives") == [("running", current)]
+    assert _rows(pg_env, "SELECT delta_status, walk_epoch FROM sp_drives") == [("never", current)]
 
 
 def test_unlisted_binding_becomes_unverified(repo, pg_env):  # noqa: F811
@@ -122,14 +127,145 @@ def test_unlisted_binding_becomes_unverified(repo, pg_env):  # noqa: F811
     repo.commit_walk(
         CONN,
         DRIVE,
-        repo.acquire_drive_lease(CONN, DRIVE),
+        repo.acquire_walk_lease(CONN, DRIVE),
         _result(root, bindings=(FileBinding("f_root", "i1", "root"), FileBinding("f_unique", "i2", "root"))),
     )
     report = repo.commit_walk(
         CONN,
         DRIVE,
-        repo.acquire_drive_lease(CONN, DRIVE),
+        repo.acquire_walk_lease(CONN, DRIVE),
         _result(root, bindings=(FileBinding("f_root", "i1", "root"),)),
     )
     assert report.unverified == 1
     assert repo.binding_counts(CONN) == {DRIVE: {"verified": 1, "unverified": 1}}
+
+
+TREE = (
+    FolderParent("root", None),
+    FolderParent("a", "root"),
+    FolderParent("b", "a"),
+    FolderParent("c", "b"),
+)
+
+
+@pytest.fixture
+def walked(repo, pg_env):  # noqa: F811
+    _seed_corpus_file(corpus_id="col_a", file_id="f_deep")
+    repo.commit_walk(
+        CONN,
+        DRIVE,
+        repo.acquire_walk_lease(CONN, DRIVE),
+        _result(
+            AclSetRead("root", None, frozenset({ALICE})),
+            AclSetRead("a", "root", frozenset({BOB})),
+            AclSetRead("c", "a", frozenset({GROUP})),
+            bindings=(
+                FileBinding("f_root", "i1", "root", "root"),
+                FileBinding("f_unique", "i2", "a", "a"),
+                FileBinding("f_deep", "i3", "c", "c"),
+            ),
+            folders=TREE,
+        ),
+    )
+    return repo
+
+
+def test_second_stream_acquire_fences_the_first(walked, pg_env):  # noqa: F811
+    sync = sharepoint_drive_sync_repo()
+    first = sync.acquire_stream(CONN, DRIVE, Stream.ACL)
+    second = sync.acquire_stream(CONN, DRIVE, Stream.ACL)
+    with pytest.raises(LeaseLost):
+        walked.commit_acl_page(CONN, DRIVE, first, AclPageEffects(removed_roots=("a",)), "stale")
+    assert _rows(pg_env, "SELECT count(*) FROM sp_acl_sets WHERE root_item_id = 'a'") == [(1,)]
+    walked.commit_acl_page(CONN, DRIVE, second, AclPageEffects(), "fresh")
+    assert _rows(pg_env, "SELECT acl_cursor FROM sp_drives") == [("fresh",)]
+    content = sync.acquire_stream(CONN, DRIVE, Stream.CONTENT)
+    assert content == 1 and sync.acquire_stream(CONN, DRIVE, Stream.ACL) == second + 1
+
+
+def test_losing_a_root_rebinds_its_subtree_and_nested_sets(walked, pg_env):  # noqa: F811
+    epoch = sharepoint_drive_sync_repo().acquire_stream(CONN, DRIVE, Stream.ACL)
+    report = walked.commit_acl_page(
+        CONN,
+        DRIVE,
+        epoch,
+        AclPageEffects(removed_roots=("a",), folder_deletes=()),
+        "next",
+    )
+    assert report.deleted_sets == 1
+    assert _rows(
+        pg_env,
+        "SELECT b.corpus_file_id, s.root_item_id FROM sp_file_bindings b JOIN sp_acl_sets s ON s.id = b.acl_set_id ORDER BY 1",
+    ) == [("f_deep", "c"), ("f_root", "root"), ("f_unique", "root")]
+    assert _rows(
+        pg_env,
+        "SELECT c.root_item_id, p.root_item_id FROM sp_acl_sets c LEFT JOIN sp_acl_sets p ON p.id = c.parent_acl_set_id ORDER BY 1",
+    ) == [("c", "root"), ("root", None)]
+
+
+def test_moved_folder_rebinds_subtree_and_reparents_nested_sets(walked, pg_env):  # noqa: F811
+    epoch = sharepoint_drive_sync_repo().acquire_stream(CONN, DRIVE, Stream.ACL)
+    walked.commit_acl_page(
+        CONN,
+        DRIVE,
+        epoch,
+        AclPageEffects(folder_upserts=(FolderParent("b", "root"),), subtree_rebinds=("b",)),
+        "next",
+    )
+    assert _rows(
+        pg_env,
+        "SELECT c.root_item_id, p.root_item_id FROM sp_acl_sets c LEFT JOIN sp_acl_sets p ON p.id = c.parent_acl_set_id ORDER BY 1",
+    ) == [("a", "root"), ("c", "root"), ("root", None)]
+    assert _rows(
+        pg_env,
+        "SELECT b.corpus_file_id, s.root_item_id FROM sp_file_bindings b JOIN sp_acl_sets s ON s.id = b.acl_set_id ORDER BY 1",
+    ) == [("f_deep", "c"), ("f_root", "root"), ("f_unique", "a")]
+
+
+def test_walk_commit_fences_out_a_live_delta_page(walked, pg_env):  # noqa: F811
+    sync = sharepoint_drive_sync_repo()
+    epoch = sync.acquire_stream(CONN, DRIVE, Stream.ACL)
+    gen_before = _rows(pg_env, "SELECT requested_gen FROM sp_drives")[0][0]
+    walked.commit_walk(
+        CONN, DRIVE, walked.acquire_walk_lease(CONN, DRIVE), _result(AclSetRead("root", None, frozenset({ALICE})))
+    )
+    with pytest.raises(LeaseLost):
+        walked.commit_acl_page(CONN, DRIVE, epoch, AclPageEffects(), "late")
+    assert _rows(pg_env, "SELECT requested_gen FROM sp_drives")[0][0] == gen_before + 1
+
+
+def test_first_walk_seeds_content_cursor_and_a_rewalk_keeps_it(walked, pg_env):  # noqa: F811
+    assert _rows(pg_env, "SELECT content_cursor, delta_status FROM sp_drives") == [("c", "ok")]
+    walked.commit_walk(
+        CONN,
+        DRIVE,
+        walked.acquire_walk_lease(CONN, DRIVE),
+        WalkResult(
+            site_id=SITE,
+            sets=(AclSetRead("root", None, frozenset({ALICE})),),
+            bindings=(),
+            content_cursor="newer",
+            acl_cursor="a2",
+        ),
+    )
+    assert _rows(pg_env, "SELECT content_cursor, acl_cursor FROM sp_drives") == [("c", "a2")]
+
+
+def test_failed_rewalk_keeps_status_and_sync_time(walked, pg_env):  # noqa: F811
+    before = _rows(pg_env, "SELECT delta_status, delta_synced_at FROM sp_drives")
+    epoch = walked.acquire_walk_lease(CONN, DRIVE)
+    assert walked.fail_walk(CONN, DRIVE, epoch, "boom")
+    assert _rows(pg_env, "SELECT delta_status, delta_synced_at FROM sp_drives") == before
+    assert walked.drive_status(CONN)[0]["walk_state"] == "failed"
+
+
+def test_request_delta_only_on_managed_drive(repo, pg_env):  # noqa: F811
+    sync = sharepoint_drive_sync_repo()
+    assert sync.request_delta(CONN, DRIVE) is None and not sync.any_managed_drive()
+    repo.commit_walk(
+        CONN, DRIVE, repo.acquire_walk_lease(CONN, DRIVE), _result(AclSetRead("root", None, frozenset({ALICE})))
+    )
+    assert sync.any_managed_drive() and sync.request_delta(CONN, DRIVE) == 2
+    epoch = sync.acquire_stream(CONN, DRIVE, Stream.ACL)
+    sync.commit_stream_round(CONN, DRIVE, Stream.ACL, epoch, 2, renew_synced=True)
+    assert _rows(pg_env, "SELECT completed_gen, acl_read_at IS NOT NULL FROM sp_drives") == [(2, True)]

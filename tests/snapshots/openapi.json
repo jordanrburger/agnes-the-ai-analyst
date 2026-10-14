@@ -133,6 +133,30 @@
       },
       "AccessDriveStatus": {
         "properties": {
+          "acl_gap_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acl Gap Since"
+          },
+          "acl_read_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acl Read At"
+          },
           "acl_sets": {
             "additionalProperties": {
               "type": "integer"
@@ -150,6 +174,52 @@
             },
             "title": "Bindings",
             "type": "object"
+          },
+          "completed_gen": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed Gen"
+          },
+          "content_completed_gen": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Completed Gen"
+          },
+          "content_read_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Read At"
+          },
+          "content_synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Synced At"
           },
           "delta_status": {
             "title": "Delta Status",
@@ -174,6 +244,43 @@
           "fresh": {
             "title": "Fresh",
             "type": "boolean"
+          },
+          "last_full_refresh": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FullPermissionRefresh"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "managed": {
+            "title": "Managed",
+            "type": "boolean"
+          },
+          "reconciled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled At"
+          },
+          "requested_gen": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Gen"
           },
           "site_id": {
             "title": "Site Id",
@@ -214,6 +321,16 @@
             ],
             "title": "Walk Started At"
           },
+          "walk_state": {
+            "enum": [
+              "never",
+              "running",
+              "failed",
+              "ok"
+            ],
+            "title": "Walk State",
+            "type": "string"
+          },
           "walk_stats": {
             "anyOf": [
               {
@@ -237,11 +354,22 @@
           "web_url",
           "delta_status",
           "delta_synced_at",
+          "walk_state",
           "walk_started_at",
           "walk_finished_at",
           "walk_error",
           "walk_stats",
           "binding_version",
+          "requested_gen",
+          "completed_gen",
+          "content_completed_gen",
+          "acl_read_at",
+          "content_synced_at",
+          "content_read_at",
+          "acl_gap_since",
+          "reconciled_at",
+          "managed",
+          "last_full_refresh",
           "fresh",
           "acl_sets",
           "bindings"
@@ -890,6 +1018,36 @@
           "levels_without_open_items"
         ],
         "title": "AccessSitePolicy",
+        "type": "object"
+      },
+      "AccessSubscription": {
+        "properties": {
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "security": {
+            "title": "Security",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "drive_id",
+          "expires_at",
+          "security"
+        ],
+        "title": "AccessSubscription",
         "type": "object"
       },
       "AccessTestCallBody": {
@@ -14436,6 +14594,29 @@
         "title": "BuilderMessage",
         "type": "object"
       },
+      "BuilderSlotOut": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "known": {
+            "title": "Known",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "known"
+        ],
+        "title": "BuilderSlotOut",
+        "type": "object"
+      },
       "BuilderTurnRequest": {
         "properties": {
           "apply": {
@@ -18187,6 +18368,13 @@
             "title": "Sites",
             "type": "array"
           },
+          "subscriptions": {
+            "items": {
+              "$ref": "#/components/schemas/AccessSubscription"
+            },
+            "title": "Subscriptions",
+            "type": "array"
+          },
           "unbound_sharepoint_files": {
             "$ref": "#/components/schemas/AccessUnboundFiles"
           }
@@ -18195,6 +18383,7 @@
           "connection_id",
           "max_age_hours",
           "drives",
+          "subscriptions",
           "entries",
           "site_groups",
           "sites",
@@ -28228,6 +28417,40 @@
           "active"
         ],
         "title": "FreezeStatus",
+        "type": "object"
+      },
+      "FullPermissionRefresh": {
+        "properties": {
+          "ancestor_folders": {
+            "title": "Ancestor Folders",
+            "type": "integer"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "title": "Finished At",
+            "type": "string"
+          },
+          "path_seconds": {
+            "title": "Path Seconds",
+            "type": "number"
+          },
+          "path_sets": {
+            "title": "Path Sets",
+            "type": "integer"
+          },
+          "permission_reads": {
+            "title": "Permission Reads",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "finished_at",
+          "path_sets",
+          "path_seconds",
+          "permission_reads",
+          "ancestor_folders"
+        ],
+        "title": "FullPermissionRefresh",
         "type": "object"
       },
       "FundingSwitched": {
@@ -43168,6 +43391,52 @@
         "title": "PerUserSecretCoverage",
         "type": "object"
       },
+      "PermissionRefreshJob": {
+        "properties": {
+          "deduped": {
+            "title": "Deduped",
+            "type": "boolean"
+          },
+          "drive_id": {
+            "title": "Drive Id",
+            "type": "string"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          }
+        },
+        "required": [
+          "drive_id",
+          "job_id",
+          "deduped"
+        ],
+        "title": "PermissionRefreshJob",
+        "type": "object"
+      },
+      "PermissionRefreshStarted": {
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/PermissionRefreshJob"
+            },
+            "title": "Jobs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "jobs"
+        ],
+        "title": "PermissionRefreshStarted",
+        "type": "object"
+      },
       "PermissionWalkJob": {
         "properties": {
           "deduped": {
@@ -50826,6 +51095,57 @@
         "title": "SemanticModelApply",
         "type": "object"
       },
+      "SemanticModelApplyResult": {
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "outcome": {
+            "enum": [
+              "applied",
+              "submitted_for_review"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "suggestion_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestion Id"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "SemanticModelApplyResult",
+        "type": "object"
+      },
       "SemanticModelCreate": {
         "properties": {
           "description": {
@@ -51093,6 +51413,62 @@
         "title": "SemanticModelPackageLink",
         "type": "object"
       },
+      "SemanticModelPatch": {
+        "properties": {
+          "datasets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DatasetDraft"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasets"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MetricDraft"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metrics"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "SemanticModelPatch",
+        "type": "object"
+      },
       "SemanticModelTurnRequest": {
         "properties": {
           "draft": {
@@ -51122,6 +51498,44 @@
           "message"
         ],
         "title": "SemanticModelTurnRequest",
+        "type": "object"
+      },
+      "SemanticModelTurnResponse": {
+        "properties": {
+          "engine": {
+            "title": "Engine",
+            "type": "string"
+          },
+          "patch": {
+            "$ref": "#/components/schemas/SemanticModelPatch"
+          },
+          "reply": {
+            "title": "Reply",
+            "type": "string"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/BuilderSlotOut"
+            },
+            "title": "Slots",
+            "type": "array"
+          },
+          "suggestions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reply",
+          "patch",
+          "suggestions",
+          "engine",
+          "slots"
+        ],
+        "title": "SemanticModelTurnResponse",
         "type": "object"
       },
       "SemanticModelUpdate": {
@@ -66059,6 +66473,24 @@
           "url"
         ],
         "title": "WebhookCreate",
+        "type": "object"
+      },
+      "WebhookSecretStatus": {
+        "properties": {
+          "has_secret": {
+            "title": "Has Secret",
+            "type": "boolean"
+          },
+          "in_vault": {
+            "title": "In Vault",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_secret",
+          "in_vault"
+        ],
+        "title": "WebhookSecretStatus",
         "type": "object"
       },
       "WebhookTestUrl": {
@@ -93132,6 +93564,71 @@
         ]
       }
     },
+    "/api/admin/sharepoint/connections/{connection_id}/access/acl-refresh": {
+      "post": {
+        "description": "Re-read the permissions of every ACL Set of every managed drive of the connection now (one\n`sp-acl-refresh` job per drive, all sets, not only the ones due). A drive already queued is reported\nas deduped.",
+        "operationId": "refresh_permissions_now_api_admin_sharepoint_connections__connection_id__access_acl_refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermissionRefreshStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Permissions Now",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/sharepoint/connections/{connection_id}/access/consent-check": {
       "post": {
         "description": "Live, read-only probes of the permissions the document model needs: Graph content read and\n`/permissions` on one drive, Graph directory read of one linked user, and SharePoint REST site groups.\nNothing is stored.",
@@ -96245,7 +96742,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/webhook": {
       "post": {
-        "description": "(Re)generate this connection's Graph change-notification receiver\nsecret and return the receiver URL alongside it. The secret becomes the\n``clientState`` of every Graph drive subscription\n``POST .../subscriptions/ensure`` (below) creates for this connection;\nthe URL is what those subscriptions push to.\n\nAlways mints a FRESH random secret \u2014 there is no \"read the current\none\" verb, matching the outbound-webhook pattern\n(``app/api/agent_webhooks.py``): a caller who wants to see it again\ncalls this again, which also rotates it, invalidating whatever Graph\nsubscription was signed with the old value. A rotation does NOT rewrite\na live subscription's ``clientState`` (Graph treats it as immutable), so\nfollow a rotation with ``POST .../subscriptions/ensure`` \u2014 every\nnotification signed with the old secret is dropped silently by the\nreceiver until you do.\n\nUnlike the outbound-webhook secret, this one is NOT hidden after\ncreation: it lives in this connection's own ``config.webhook_secret``\n(see ``SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS``), the same trust\nboundary ``config.tenant_id``/``client_id`` already sit behind, so any\nadmin who can ``GET`` this connection can also read it back later. That\nis an admin-to-admin visibility question, not a public one \u2014 the\nreceiver route (``app/api/sharepoint_webhooks.py``) never returns it and\nverifies every notification's ``clientState`` against it in constant\ntime.",
+        "description": "(Re)generate this connection's Graph change-notification receiver\nsecret and return the receiver URL alongside it. The secret becomes the\n``clientState`` of every Graph drive subscription\n``POST .../subscriptions/ensure`` (below) creates for this connection;\nthe URL is what those subscriptions push to.\n\nAlways mints a FRESH random secret \u2014 there is no \"read the current\none\" verb, matching the outbound-webhook pattern\n(``app/api/agent_webhooks.py``): a caller who wants to see it again\ncalls this again, which also rotates it, invalidating whatever Graph\nsubscription was signed with the old value. A rotation does NOT rewrite\na live subscription's ``clientState`` (Graph treats it as immutable), so\nfollow a rotation with ``POST .../subscriptions/ensure`` \u2014 every\nnotification signed with the old secret is dropped silently by the\nreceiver until you do.\n\nUntil the connection reads walked libraries in the ``document`` read\nmodel the secret lives in this connection's own ``config.webhook_secret``\nand is returned here; from then on (or once a vault row exists) it is\nwritten to the vault and never returned\n(``{\"webhook_url\", \"has_secret\": true}``). The receiver verifies every\nnotification's ``clientState`` against it in constant time.",
         "operationId": "rotate_webhook_secret_api_admin_sharepoint_connections__connection_id__webhook_post",
         "parameters": [
           {
@@ -96301,6 +96798,127 @@
           }
         },
         "summary": "Rotate Webhook Secret",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/webhook/secret": {
+      "delete": {
+        "description": "Delete the connection's Graph change-notification secret (vault row and any legacy config copy).\nNotifications are dropped until a new secret is rotated in and the subscriptions are ensured again.",
+        "operationId": "remove_webhook_secret_api_admin_sharepoint_connections__connection_id__webhook_secret_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Webhook Secret",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "Whether a Graph change-notification secret is set for the connection and whether it lives in the\nvault. The value is never returned.",
+        "operationId": "webhook_secret_status_api_admin_sharepoint_connections__connection_id__webhook_secret_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookSecretStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Webhook Secret Status",
         "tags": [
           "admin"
         ]
@@ -117182,6 +117800,62 @@
         ]
       }
     },
+    "/api/documentation/api-reference": {
+      "get": {
+        "description": "The REST API reference (``docs/api-reference.md``) as Markdown. Unlisted:\nit is not one of the user-guide pages.",
+        "operationId": "get_api_reference_api_documentation_api_reference_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentationPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Api Reference",
+        "tags": [
+          "documentation"
+        ]
+      }
+    },
     "/api/documentation/{slug}": {
       "get": {
         "description": "One page as Markdown.",
@@ -129972,7 +130646,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticModelApplyResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -130036,7 +130712,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticModelTurnResponse"
+                }
               }
             },
             "description": "Successful Response"

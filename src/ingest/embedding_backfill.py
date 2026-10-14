@@ -7,8 +7,8 @@ from typing import Any
 from src.ingest.embeddings import embed_texts, embedding_extra_installed
 from src.repositories import corpus_chunks_repo
 
-BATCH_SIZE = 256
-TIME_BUDGET_SECONDS = 240.0
+BATCH_SIZE = 64
+TIME_BUDGET_SECONDS = 60.0
 
 
 def backfill_missing_embeddings(

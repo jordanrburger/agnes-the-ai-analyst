@@ -25,23 +25,16 @@ from sqlalchemy import text as sa_text
 
 from app.worker import kinds_session_topics as worker
 from src.db_pg import get_engine
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 NOW = datetime(2026, 9, 16, 12, 0, tzinfo=UTC)
 
 
-def _make_pg_repos(pg_engine, monkeypatch):
+def _make_pg_repos(pg_engine_at_head, monkeypatch):
     """Upgrade a fresh PG schema to head and point the factory at it."""
-    from alembic.config import Config
 
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -49,14 +42,14 @@ def _make_pg_repos(pg_engine, monkeypatch):
 
 
 @pytest.fixture
-def pg_app(pg_engine, monkeypatch):
+def pg_app(pg_engine_at_head, monkeypatch):
     """Schema-ready Postgres engine wired into the repository factory.
 
     Named ``pg_app`` for parity with the brief's tests and with Task 5's own
     local fixture of the same name in ``test_session_topics_repo.py``.
     """
-    _make_pg_repos(pg_engine, monkeypatch)
-    return pg_engine
+    _make_pg_repos(pg_engine_at_head, monkeypatch)
+    return pg_engine_at_head
 
 
 def _facet(pg_app, source, thread_id, label="a label"):

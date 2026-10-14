@@ -423,7 +423,14 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Document permissions",
         "tier": "advanced",
-        "help": "Hours between permission refreshes. Must be shorter than the staleness limit.",
+        "help": "Hours between permission refreshes. With its jitter it must stay shorter than the staleness limit.",
+    },
+    "sharepoint.access.reconcile_interval_hours": {
+        "label": "How often SharePoint permissions are fully reconciled",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Hours between full reconciliations of stored document permissions against SharePoint.",
     },
     "sharepoint.access.max_age_hours": {
         "label": "When SharePoint permissions count as stale",
@@ -856,6 +863,16 @@ FIELDS: dict[str, _Field] = {
         "control": "model",
         "essential": 26,
     },
+    "session_telemetry.required_for_groups": {
+        "label": "Groups that must send session telemetry",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "basic",
+        "help": "Members of these groups send their Claude Code and Codex sessions: agnes onboard "
+        "turns it on for them and agnes update turns it back on when it was switched off. Group "
+        "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
+        "under the organisation's device management.",
+    },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
         "area": "knowledge",
@@ -905,7 +922,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Session analysis",
         "tier": "advanced",
-        "help": "Groups analysed conversations into topics. Off by default. "
+        "help": "Groups analysed conversations into topics. On by default. "
         "It needs the embeddings add-on installed, or the page just "
         "says so.",
     },

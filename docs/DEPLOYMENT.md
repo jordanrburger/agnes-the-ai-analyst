@@ -968,10 +968,12 @@ clustering on every instance. It costs about 1 to 1.2 GB of image. The process
 that first embeds loads the model and holds about 600 MB more memory: the
 worker for topic clustering, and the API process for Collections search.
 
-Chunks indexed before an instance had the extra have no vector. The hourly
-`corpus-chunks-embed` job fills them in, for up to four minutes per run, so
-an upgraded instance's older Collection files rank semantically within hours
-without being re-ingested.
+Chunks indexed before an instance had the extra have no vector. The
+`corpus-chunks-embed` job fills them in every 15 minutes, for up to a minute
+per run. That is about 10–20 chunks a second on two CPUs, or roughly 2,400–4,800
+chunks an hour, so 10,000 chunks take two to four hours and 100,000 take one
+to two days, with no re-ingest. Each run holds one of the two LIGHT-lane
+slots for at most about a minute.
 
 One capability stays an optional extra, because it adds layout models on
 top of torch:

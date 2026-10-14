@@ -58,6 +58,7 @@ export default function CodeField({
       required={required}
       placeholder={placeholder}
       mode={mode}
+      editorClassName="code-field__editor"
       withLineNumbers
       withLineWrapping
       previousValue={showDiff ? compareTo : undefined}

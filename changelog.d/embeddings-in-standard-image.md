@@ -10,8 +10,9 @@
   On the standard image it used to be lexical-only, so result ranking changes.
   The API process loads the embedding model the first time someone searches a
   Collection and holds about 600 MB more memory from then on. Files indexed
-  before the upgrade get their vectors from a new hourly `corpus-chunks-embed`
-  job, with no re-ingest, so their ranking catches up over the first hours.
+  before the upgrade get their vectors from a new `corpus-chunks-embed` job that
+  runs every 15 minutes, with no re-ingest. A typical library of 10,000 chunks
+  catches up within two to four hours.
 
 ### Internal
 - `torch` and `torchvision` come from the PyTorch CPU index on Linux. This

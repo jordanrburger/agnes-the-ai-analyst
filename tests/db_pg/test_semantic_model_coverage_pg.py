@@ -14,8 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _COVERAGE = "/api/admin/semantic-model/coverage"
@@ -26,19 +24,13 @@ PG_ONLY = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
 
 
 @pytest.fixture
-def pg_state(pg_engine, tmp_path, monkeypatch):
+def pg_state(pg_engine_at_head, tmp_path, monkeypatch):
     """Postgres app-state backend, migrated to head, repos routed to it."""
     import importlib
 
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -47,7 +39,7 @@ def pg_state(pg_engine, tmp_path, monkeypatch):
     import src.repositories
 
     importlib.reload(src.repositories)
-    return pg_engine
+    return pg_engine_at_head
 
 
 def _connection(conn_id: str, *, source_type: str, name: str, is_default: bool = False) -> str:
