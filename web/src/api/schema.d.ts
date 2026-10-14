@@ -17571,6 +17571,8 @@ export interface paths {
         /**
          * List Decisions
          * @description List company decisions you can see: active ones in domains you receive, and every status in domains you own.
+         *
+         *     An agent or connector credential sees active decisions only, whatever its person could see.
          */
         get: operations["list_decisions_api_decisions_get"];
         put?: never;
@@ -17595,6 +17597,8 @@ export interface paths {
         /**
          * Get Decision
          * @description Read one company decision. A decision you cannot see answers 404.
+         *
+         *     An agent or connector credential sees active decisions only, whatever its person could see.
          */
         get: operations["get_decision_api_decisions__decision_id__get"];
         put?: never;
@@ -17604,7 +17608,9 @@ export interface paths {
         head?: never;
         /**
          * Edit Decision
-         * @description Edit a decision's title, rationale or review date. What was decided changes only by superseding it.
+         * @description Edit an active decision's title, rationale or review date. What was decided changes only by superseding it.
+         *
+         *     A pending decision cannot be edited: withdraw it and record it again.
          */
         patch: operations["edit_decision_api_decisions__decision_id__patch"];
         trace?: never;

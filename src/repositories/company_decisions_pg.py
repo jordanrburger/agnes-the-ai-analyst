@@ -203,11 +203,7 @@ class CompanyDecisionsPgRepository:
     def update_fields(self, decision_id: str, fields: dict[str, Any]) -> dict[str, Any]:
         values = {k: v for k, v in fields.items() if k in EDITABLE_FIELDS}
         with self._engine.begin() as conn:
-            row = self._one(conn, decision_id, lock=True)
-            if row is None:
-                raise DecisionStateError("decision_not_found")
-            if row["status"] not in (PENDING, ACTIVE):
-                raise DecisionStateError("not_active")
+            row = self._require(conn, decision_id, ACTIVE)
             if not values:
                 return row
             return self._update(conn, decision_id, **values)

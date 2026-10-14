@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from tests.db_pg._parity_sweep_util import build_seeded_client
+pytestmark = pytest.mark.pg_only
 
 BASE = "/api/decisions"
 
@@ -26,8 +26,8 @@ def _enable(monkeypatch) -> None:
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch, pg_engine):
-    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+def env(monkeypatch, seeded_app_both):
+    client, admin_token = seeded_app_both["client"], seeded_app_both["admin_token"]
     _enable(monkeypatch)
     from app.auth.jwt import create_access_token
     from src.repositories import (
@@ -69,6 +69,13 @@ def env(tmp_path, monkeypatch, pg_engine):
         "owner_agent": create_access_token(
             "owner1", "owner@example.com", extra_claims={"scope": "chat", "chat_session_id": "c1"}
         ),
+        "head_agent": create_access_token(
+            "head1", "head@example.com", extra_claims={"scope": "chat", "chat_session_id": "c2"}
+        ),
+        "head_connector": create_access_token("head1", "head@example.com", extra_claims={"scope": "mcp-oauth"}),
+        "admin_agent": create_access_token(
+            "admin1", "admin@test.com", extra_claims={"scope": "chat", "chat_session_id": "c3"}
+        ),
     }
     return client, tokens, finance
 
@@ -103,7 +110,13 @@ def test_curators_and_agents_cannot_record(env):
     domainless = _record(client, tokens["owner"], None)
     assert domainless.status_code == 403
     assert domainless.json()["detail"]["code"] == "decision_rights_required"
-    assert _record(client, tokens["owner_agent"], finance).status_code in (401, 403)
+    assert _record(client, tokens["owner_agent"], finance).status_code == 403
+    probe = _record(client, tokens["curator"], "no-such-domain")
+    assert probe.status_code == 403
+    assert probe.json()["detail"]["code"] == "decision_rights_required"
+    unknown = _record(client, tokens["admin"], "no-such-domain")
+    assert unknown.status_code == 422
+    assert unknown.json()["detail"]["code"] == "unknown_domain"
 
 
 def test_a_decision_recorded_for_someone_else_binds_only_after_they_confirm(env):
@@ -112,6 +125,19 @@ def test_a_decision_recorded_for_someone_else_binds_only_after_they_confirm(env)
     assert pending["status"] == "pending"
     assert pending["binding"] is False
     assert client.get(f"{BASE}/{pending['id']}", headers=_h(tokens["reader"])).status_code == 404
+    active = _record(client, tokens["owner"], finance, title="Expense policy").json()
+    for agent in ("head_agent", "head_connector", "admin_agent"):
+        seen = client.get(BASE, params={"status": "all"}, headers=_h(tokens[agent]))
+        assert seen.status_code == 200
+        assert [i["id"] for i in seen.json()["items"]] == [active["id"]]
+        assert client.get(f"{BASE}/{pending['id']}", headers=_h(tokens[agent])).status_code == 404
+    from src.repositories import audit_repo
+
+    browsed, _ = audit_repo().query(action="decision.browse", user_id="head1")
+    assert browsed
+    reworded = client.patch(f"{BASE}/{pending['id']}", json={"title": "Business class"}, headers=_h(tokens["owner"]))
+    assert reworded.status_code == 409
+    assert reworded.json()["detail"]["code"] == "not_active"
     recorder_try = client.post(f"{BASE}/{pending['id']}/confirmation", headers=_h(tokens["owner"]))
     assert recorder_try.status_code == 403
     assert recorder_try.json()["detail"]["code"] == "not_the_decider"
@@ -121,6 +147,7 @@ def test_a_decision_recorded_for_someone_else_binds_only_after_they_confirm(env)
     confirmed = client.post(f"{BASE}/{pending['id']}/confirmation", headers=_h(tokens["head"]))
     assert confirmed.status_code == 200
     assert confirmed.json()["status"] == "active"
+    assert confirmed.json()["title"] == "Travel policy"
     assert client.get(f"{BASE}/{pending['id']}", headers=_h(tokens["reader"])).status_code == 200
 
 
@@ -129,6 +156,41 @@ def test_a_named_decider_without_rights_is_refused(env):
     refused = _record(client, tokens["owner"], finance, decided_by_user_id="reader1")
     assert refused.status_code == 422
     assert refused.json()["detail"]["code"] == "decider_lacks_decision_rights"
+    from app.auth.jwt import create_access_token
+    from src.repositories import (
+        memory_domains_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+        users_repo,
+    )
+
+    hr = memory_domains_repo().create(
+        name="HR", slug="hr", description=None, icon=None, color=None, created_by="admin1"
+    )
+    hr_deciders = user_groups_repo().create(name="HR deciders", created_by="admin1")["id"]
+    users_repo().create(id="hrhead1", email="hrhead@example.com", name="Head of HR")
+    for uid in ("owner1", "hrhead1"):
+        user_group_members_repo().add_member(uid, hr_deciders, source="admin", added_by="admin1")
+    resource_grants_repo().create(hr_deciders, "decision_domain", hr, assigned_by="admin1")
+    resource_grants_repo().create(hr_deciders, "memory_domain", hr, assigned_by="admin1")
+    original = _record(client, tokens["owner"], finance).json()
+    moved = client.post(
+        f"{BASE}/{original['id']}/supersession",
+        json={
+            "title": "Travel policy",
+            "statement": "HR owns travel.",
+            "domain_id": hr,
+            "decided_by_user_id": "hrhead1",
+        },
+        headers=_h(tokens["owner"]),
+    ).json()
+    assert moved["status"] == "pending"
+    hr_head = create_access_token("hrhead1", "hrhead@example.com")
+    across = client.post(f"{BASE}/{moved['id']}/confirmation", headers=_h(hr_head))
+    assert across.status_code == 403
+    assert across.json()["detail"]["code"] == "decision_rights_required"
+    assert client.get(f"{BASE}/{original['id']}", headers=_h(tokens["owner"])).json()["status"] == "active"
 
 
 def test_retiring_a_decision_rejects_its_pending_successor(env):
@@ -155,6 +217,26 @@ def test_retiring_a_decision_rejects_its_pending_successor(env):
     assert late.status_code == 409
     after = client.get(f"{BASE}/{successor['id']}", headers=_h(tokens["head"])).json()
     assert after["status"] == "rejected"
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+    from src.repositories import audit_repo
+
+    raced = _record(client, tokens["owner"], finance, title="Per diem").json()
+    racing = client.post(
+        f"{BASE}/{raced['id']}/supersession",
+        json={"title": "Per diem", "statement": "No per diem.", "decided_by_user_id": "head1"},
+        headers=_h(tokens["owner"]),
+    ).json()
+    with get_engine().begin() as conn:
+        conn.execute(sa.text("UPDATE company_decisions SET status = 'retired' WHERE id = :id"), {"id": raced["id"]})
+    refused = client.post(f"{BASE}/{racing['id']}/confirmation", headers=_h(tokens["head"]))
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "predecessor_not_active"
+    trail, _ = audit_repo().query(action="decision.reject", resource=f"decision:{racing['id']}")
+    assert [(r["user_id"], r["params"]["auto"], r["params"]["reason"]) for r in trail] == [
+        ("head1", True, "predecessor_not_active")
+    ]
 
 
 def test_superseding_by_the_decider_replaces_the_old_decision_at_once(env):

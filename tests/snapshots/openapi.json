@@ -120716,7 +120716,7 @@
     },
     "/api/decisions": {
       "get": {
-        "description": "List company decisions you can see: active ones in domains you receive, and every status in domains you own.",
+        "description": "List company decisions you can see: active ones in domains you receive, and every status in domains you own.\n\nAn agent or connector credential sees active decisions only, whatever its person could see.",
         "operationId": "list_decisions_api_decisions_get",
         "parameters": [
           {
@@ -120910,7 +120910,7 @@
     },
     "/api/decisions/{decision_id}": {
       "get": {
-        "description": "Read one company decision. A decision you cannot see answers 404.",
+        "description": "Read one company decision. A decision you cannot see answers 404.\n\nAn agent or connector credential sees active decisions only, whatever its person could see.",
         "operationId": "get_decision_api_decisions__decision_id__get",
         "parameters": [
           {
@@ -120973,7 +120973,7 @@
         ]
       },
       "patch": {
-        "description": "Edit a decision's title, rationale or review date. What was decided changes only by superseding it.",
+        "description": "Edit an active decision's title, rationale or review date. What was decided changes only by superseding it.\n\nA pending decision cannot be edited: withdraw it and record it again.",
         "operationId": "edit_decision_api_decisions__decision_id__patch",
         "parameters": [
           {

@@ -180,7 +180,7 @@ def edit(
     review_by: str = typer.Option(None, "--review-by"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Edit a decision's title, rationale or review date."""
+    """Edit an active decision's title, rationale or review date."""
     body = {k: v for k, v in {"title": title, "rationale": rationale, "review_by": review_by}.items() if v is not None}
     resp = api_patch(f"/api/decisions/{encode_segment(decision_id)}", json=body)
     if resp.status_code != 200:

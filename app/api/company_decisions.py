@@ -3,13 +3,14 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.company_decisions import service
 from src.company_decisions.errors import DecisionError
+from src.company_decisions.rights import holds_person_credential
 from src.repositories.company_decisions_pg import ACTIVE
 
 
@@ -134,6 +135,10 @@ def _run(fn: Any, *args: Any, **kwargs: Any) -> Any:
         raise HTTPException(status_code=exc.status, detail={"code": exc.code}) from exc
 
 
+def _person_credential(request: Request, user: Any) -> bool:
+    return holds_person_credential(user, getattr(request.state, "token_payload", None))
+
+
 def _audit(user: dict, action: str, row: dict[str, Any], **params: Any) -> None:
     log_safe(
         user_id=user.get("id"),
@@ -151,6 +156,7 @@ def _parties(row: dict[str, Any]) -> dict[str, Any]:
 
 @router.get("", response_model=CompanyDecisionListOut)
 def list_decisions(
+    request: Request,
     status: ListStatus = "active",
     domain_id: str | None = None,
     q: str | None = Query(default=None, max_length=200),
@@ -158,15 +164,30 @@ def list_decisions(
     offset: int = Query(default=0, ge=0),
     user: Any = Depends(get_current_user),
 ) -> CompanyDecisionListOut:
-    """List company decisions you can see: active ones in domains you receive, and every status in domains you own."""
-    rows, more = _run(service.list_decisions, user, status=status, domain_id=domain_id, q=q, limit=limit, offset=offset)
+    """List company decisions you can see: active ones in domains you receive, and every status in domains you own.
+
+    An agent or connector credential sees active decisions only, whatever its person could see.
+    """
+    rows, more = _run(
+        service.list_decisions,
+        user,
+        person_credential=_person_credential(request, user),
+        status=status,
+        domain_id=domain_id,
+        q=q,
+        limit=limit,
+        offset=offset,
+    )
     return CompanyDecisionListOut(items=[_out(r) for r in rows], has_more=more)
 
 
 @router.get("/{decision_id}", response_model=CompanyDecisionOut)
-def get_decision(decision_id: str, user: Any = Depends(get_current_user)) -> CompanyDecisionOut:
-    """Read one company decision. A decision you cannot see answers 404."""
-    return _out(_run(service.get_decision, user, decision_id))
+def get_decision(decision_id: str, request: Request, user: Any = Depends(get_current_user)) -> CompanyDecisionOut:
+    """Read one company decision. A decision you cannot see answers 404.
+
+    An agent or connector credential sees active decisions only, whatever its person could see.
+    """
+    return _out(_run(service.get_decision, user, decision_id, person_credential=_person_credential(request, user)))
 
 
 @router.post("", response_model=CompanyDecisionOut, status_code=201)
@@ -181,7 +202,10 @@ def record_decision(body: CompanyDecisionIn, user: dict = Depends(require_person
 def edit_decision(
     decision_id: str, body: CompanyDecisionPatch, user: dict = Depends(require_person_credential)
 ) -> CompanyDecisionOut:
-    """Edit a decision's title, rationale or review date. What was decided changes only by superseding it."""
+    """Edit an active decision's title, rationale or review date. What was decided changes only by superseding it.
+
+    A pending decision cannot be edited: withdraw it and record it again.
+    """
     fields = body.model_dump(include=body.model_fields_set)
     row = _run(service.edit, user, decision_id, fields)
     if fields:
@@ -225,7 +249,19 @@ def reaffirm_decision(
 @router.post("/{decision_id}/confirmation", response_model=CompanyDecisionOut)
 def confirm_decision(decision_id: str, user: dict = Depends(require_person_credential)) -> CompanyDecisionOut:
     """Confirm a decision recorded in your name. Only the named decider can confirm it."""
-    row = _run(service.confirm, user, decision_id)
+    try:
+        row = service.confirm(user, decision_id)
+    except DecisionError as exc:
+        if exc.refused is not None:
+            _audit(
+                user,
+                "decision.reject",
+                exc.refused,
+                auto=True,
+                reason=exc.code,
+                **_parties(exc.refused),
+            )
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code}) from exc
     _audit(user, "decision.confirm", row, **_parties(row))
     return _out(row)
 

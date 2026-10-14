@@ -6,17 +6,9 @@ from typing import Any
 
 from src.company_decisions import notify
 from src.company_decisions.errors import DecisionError
-from src.company_decisions.rights import owned_domain_ids, owns, person_id, reaches, user_holds_rights
-from src.corporate_memory.delivery import audience_for
+from src.company_decisions.rights import can_see, owned_domain_ids, owns, person_id, user_holds_rights, visibility
 from src.repositories import company_decisions_repo, memory_domains_repo, users_repo
-from src.repositories.company_decisions_pg import (
-    ACTIVE,
-    PENDING,
-    REJECTED,
-    STATUSES,
-    DecisionStateError,
-    new_decision_id,
-)
+from src.repositories.company_decisions_pg import ACTIVE, PENDING, STATUSES, DecisionStateError, new_decision_id
 from src.service_accounts import is_person
 
 _FUTURE_SLACK = timedelta(minutes=5)
@@ -37,45 +29,46 @@ def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
-def can_see(user: Any, row: dict[str, Any]) -> bool:
-    if owns(owned_domain_ids(user), row["domain_id"]):
-        return True
-    if row["status"] in (PENDING, REJECTED):
-        pid = person_id(user)
-        return pid is not None and pid in (row["recorded_by"], row["decided_by_user_id"])
-    return row["status"] == ACTIVE and reaches(audience_for(user), row["domain_id"])
-
-
-def get_decision(user: Any, decision_id: str) -> dict[str, Any]:
+def get_decision(user: Any, decision_id: str, *, person_credential: bool) -> dict[str, Any]:
     row = company_decisions_repo().get(decision_id)
-    if row is None or not can_see(user, row):
+    if row is None or not can_see(visibility(user, person_credential=person_credential), row):
         raise DecisionError("decision_not_found", 404)
     return row
 
 
+def _person_row(user: Any, decision_id: str) -> dict[str, Any]:
+    return get_decision(user, decision_id, person_credential=True)
+
+
 def list_decisions(
-    user: Any, *, status: str, domain_id: str | None, q: str | None, limit: int, offset: int
+    user: Any,
+    *,
+    person_credential: bool,
+    status: str,
+    domain_id: str | None,
+    q: str | None,
+    limit: int,
+    offset: int,
 ) -> tuple[list[dict[str, Any]], bool]:
     statuses = list(STATUSES) if status == "all" else [status]
-    owned = owned_domain_ids(user)
-    audience = audience_for(user)
+    view = visibility(user, person_credential=person_credential)
     rows = company_decisions_repo().list_visible(
         statuses=statuses,
         domain_id=domain_id,
         q=q,
         limit=limit + 1,
         offset=offset,
-        admin=owned is None,
-        reach_domain_ids=audience.domain_ids,
-        reach_domainless=not audience.restricted,
-        owned_domain_ids=owned or set(),
-        party_user_id=person_id(user),
+        admin=view.owned is None,
+        reach_domain_ids=view.audience.domain_ids,
+        reach_domainless=not view.audience.restricted,
+        owned_domain_ids=view.owned or set(),
+        party_user_id=view.party_user_id,
     )
     return rows[:limit], len(rows) > limit
 
 
 def _owner_row(user: Any, decision_id: str) -> dict[str, Any]:
-    row = get_decision(user, decision_id)
+    row = _person_row(user, decision_id)
     if not owns(owned_domain_ids(user), row["domain_id"]):
         raise DecisionError("decision_rights_required", 403)
     return row
@@ -84,15 +77,15 @@ def _owner_row(user: Any, decision_id: str) -> dict[str, Any]:
 def record(user: Any, payload: dict[str, Any], *, supersedes_id: str | None = None) -> tuple[dict[str, Any], list[str]]:
     actor = person_id(user)
     owned = owned_domain_ids(user)
-    predecessor = get_decision(user, supersedes_id) if supersedes_id is not None else None
+    predecessor = _person_row(user, supersedes_id) if supersedes_id is not None else None
     if predecessor is not None and "domain_id" not in payload:
         domain_id = predecessor["domain_id"]
     else:
         domain_id = payload.get("domain_id")
-    if domain_id is not None and memory_domains_repo().get(domain_id) is None:
-        raise DecisionError("unknown_domain", 422)
     if actor is None or not owns(owned, domain_id):
         raise DecisionError("decision_rights_required", 403)
+    if domain_id is not None and memory_domains_repo().get(domain_id) is None:
+        raise DecisionError("unknown_domain", 422)
     if predecessor is not None and not owns(owned, predecessor["domain_id"]):
         raise DecisionError("decision_rights_required", 403)
     decider_id = payload.get("decided_by_user_id") or actor
@@ -138,27 +131,33 @@ def record(user: Any, payload: dict[str, Any], *, supersedes_id: str | None = No
 
 
 def confirm(user: Any, decision_id: str) -> dict[str, Any]:
-    row = get_decision(user, decision_id)
+    row = _person_row(user, decision_id)
     actor = person_id(user)
     if actor is None or row["decided_by_user_id"] != actor:
         raise DecisionError("not_the_decider", 403)
-    if not owns(owned_domain_ids(user), row["domain_id"]):
+    owned = owned_domain_ids(user)
+    if not owns(owned, row["domain_id"]):
         raise DecisionError("decision_rights_required", 403)
     repo = company_decisions_repo()
+    if row["supersedes_id"] is not None:
+        predecessor = repo.get(row["supersedes_id"])
+        if predecessor is not None and not owns(owned, predecessor["domain_id"]):
+            raise DecisionError("decision_rights_required", 403)
     try:
         confirmed = repo.confirm(decision_id)
     except DecisionStateError as exc:
-        if exc.code == "predecessor_not_active":
-            refused = repo.get(decision_id)
-            if refused is not None:
-                notify.rejected(refused, actor)
-        raise _translated(exc) from exc
+        if exc.code != "predecessor_not_active":
+            raise _translated(exc) from exc
+        refused = repo.get(decision_id)
+        if refused is not None:
+            notify.rejected(refused, actor)
+        raise DecisionError(exc.code, 409, refused=refused) from exc
     notify.settled(confirmed, "Confirmed")
     return confirmed
 
 
 def reject(user: Any, decision_id: str, note: str) -> dict[str, Any]:
-    row = get_decision(user, decision_id)
+    row = _person_row(user, decision_id)
     actor = person_id(user)
     if actor is None or actor not in (row["decided_by_user_id"], row["recorded_by"]):
         raise DecisionError("not_a_party", 403)
@@ -184,6 +183,8 @@ def reaffirm(user: Any, decision_id: str, review_by: date | None) -> dict[str, A
 
 def edit(user: Any, decision_id: str, fields: dict[str, Any]) -> dict[str, Any]:
     row = _owner_row(user, decision_id)
+    if row["status"] != ACTIVE:
+        raise DecisionError("not_active", 409)
     if not fields:
         return row
     if "title" in fields:
