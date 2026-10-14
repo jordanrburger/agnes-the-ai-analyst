@@ -5,13 +5,13 @@ import {
   Note,
   type DetailHeader,
   type DetailSection,
+  Timestamp,
   type OverflowMenuItem,
 } from '../../patterns'
 import type { ImprovementApi } from './api'
 import { ChecksList, evaluationFacts } from './checks'
 import { EvidenceTable } from './evidence'
 import {
-  formatDay,
   label,
   nextStep,
   proposalChange,
@@ -33,6 +33,7 @@ export interface ProposalHandlers {
   reject: () => void
   requeue: () => void
   retarget: () => void
+  promote: () => void
 }
 
 export function isOpen(proposal: Proposal): boolean {
@@ -65,10 +66,16 @@ export function proposalHeader(
     facts: [
       { label: 'Why', value: whyText(proposal) },
       { label: 'Shared with', value: sharedWithText(proposal.shared_with, domains) },
-      { label: 'Created', value: formatDay(proposal.created_at) },
-      ...(proposal.decided_at ? [{ label: 'Decided', value: formatDay(proposal.decided_at) }] : []),
+      { label: 'Created', value: <Timestamp value={proposal.created_at} /> },
+      ...(proposal.decided_at
+        ? [{ label: 'Decided', value: <Timestamp value={proposal.decided_at} /> }]
+        : []),
     ],
-    primaryAction: open && !gap ? <Button onClick={handlers.approve}>Approve</Button> : undefined,
+    primaryAction: !open ? undefined : gap ? (
+      <Button onClick={handlers.promote}>Promote</Button>
+    ) : (
+      <Button onClick={handlers.approve}>Approve</Button>
+    ),
     menu: menu.length ? menu : undefined,
   }
 }
@@ -90,14 +97,20 @@ export function proposalNotes(proposal: Proposal, domains: Domain[]) {
       )}
       {proposal.target_kind === 'source_gap' && (
         <Note tone="neutral">
-          A source gap found in conversation. It stays on Source gaps and never enters Review on its
-          own.
+          A source gap found in conversation. It enters Review only when an admin promotes it, into
+          memory or the semantic layer.
         </Note>
       )}
       {proposal.retargeted_from && (
         <Note tone="neutral">
           Moved over from the semantic layer. Only admins see this proposal, because its evidence
           may quote conversations about data a domain's curators cannot read.
+        </Note>
+      )}
+      {proposal.promoted_from_source_gap && (
+        <Note tone="neutral">
+          Promoted from Source gaps. Only admins see this proposal, because its evidence may quote
+          conversations about data a domain's curators cannot read.
         </Note>
       )}
       {proposal.decision_note && (

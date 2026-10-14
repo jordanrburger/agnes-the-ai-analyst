@@ -335,6 +335,7 @@ def test_compute_effective_scope_selected_modes_map_ids():
         "connections": ["c1"],
         "tables": ["t1"],
         "memory_domains": ["m1"],
+        "graph": "all",
     }
 
 
@@ -405,6 +406,7 @@ def test_record_snapshot_writes_a_row(agents_env):
         "connections": "all",
         "tables": ["t1"],
         "memory_domains": "all",
+        "graph": "all",
     }
 
 

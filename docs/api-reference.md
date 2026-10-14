@@ -6394,16 +6394,18 @@ sync. Body `{path}` — the folder's drive-relative path as the collection shows
 it in file paths — or `{link}`, a SharePoint URL to the folder (address bar or
 "Copy link"); exactly one, plus `confirm_large` (default `false`). A `link` must be `https` on the host of a drive that
 feeds the collection, is resolved with Graph `/shares/{token}/driveItem`, and
-works for a folder the collection does not show yet. Any reader of the collection may call it; the caller must
+works for a folder the collection does not show yet. Any reader of the collection may call it (under the Document
+read model, only one who can also open the folder; see below); the caller must
 also be able to read every collection the folder's files are routed to. It
-answers `202 {job_id, state, path, files_in_folder, size_level}` — `size_level` is
+answers `202 {job_id, state, path, files_in_folder, size_level}` (no `path` under the Document read model) — `size_level` is
 `null`, `notice` (over 5,000 indexed files) or `warning` (over 50,000), and
 `files_in_folder` is capped at 50,001. A folder over 5,000 indexed files with
 `confirm_large` false queues nothing and answers `409 {"error":
-"folder_is_large", path, files_in_folder, size_level}`; the caller asks the
+"folder_is_large", path, files_in_folder, size_level}` (no `path` under the Document read model); the caller asks the
 person and repeats the request with `confirm_large: true`. Every refusal (a path the collection
 does not show, an anonymised or ambiguous source, an excluded subtree, a
-folder routed to another collection, a destination the caller cannot read)
+folder routed to another collection, a destination the caller cannot read,
+under the Document read model a folder the caller cannot open)
 is the same `404 {"error": "folder_not_reindexable"}`, so the endpoint cannot
 be used to probe for folders; the reason goes to the server log. An agent
 principal is authorized through its own effective scope for every destination
@@ -6432,6 +6434,8 @@ of the latest clean reindex of the folder or a folder above it.
 - /api/collections/{collection_id}/files/{file_id}/reingest
 - /api/collections/{collection_id}/folder-reindex
 - /api/collections/{collection_id}/folder-reindex/{job_id}
+
+Under the Document read model the caller must also be able to open the folder in SharePoint (the ACL Set of the folder's nearest ACL root is readable for them; a grant on one file does not count), and the worker checks it again when the job runs. In that model the 202, 409 and status answers carry no `path`, the status counts only files the caller may read (from the job's recorded file ids, so two callers of one job see their own counts; removed files count 0), and a finished job answers `permission_check: "waiting"`: reindexed files stay hidden until `sp-delta` verifies their ACL Bindings. Under the Collection read model the answers are unchanged.
 
 ### `/api/graph` — Node graph over Collections
 
@@ -7619,6 +7623,7 @@ the page is `/me/profile`.
 - /api/memory/proposals
 - /api/memory/proposals/{proposal_id}
 - /api/memory/proposals/{proposal_id}/evaluations
+- /api/memory/proposals/{proposal_id}/promotion
 - /api/memory/proposals/{proposal_id}/retargeting
 - /api/memory/received
 - /api/memory/received/{item_id}/dismissal
@@ -7800,6 +7805,29 @@ from a `source_gap` signal there, never as a memory proposal, so `GET
 (admin-only; a curator gets `403 not_a_curator`). A source gap is never checked
 and never auto-applied. A PATCH may reject (dismiss) it; an approval answers
 `409 source_gap_needs_promotion`.
+
+`POST /api/memory/proposals/{proposal_id}/promotion` promotes an open source gap
+into a proposal reviewers decide, for an admin only (a curator gets
+`403 not_a_curator`). Body: `{"to": "memory" | "semantic_model", "statement"?,
+"domain_ids"?, "address"?, "op"?, "new_text"?}`. With `to: "memory"` (the
+default) the gap itself becomes a memory proposal: same id, its evidence and its
+rule statement kept (`statement` and `domain_ids` replace them when given),
+status `drafted` so its memory checks run, and `promoted_from_source_gap: true`
+on the summary. Like a proposal retargeted from the semantic layer, it stays
+admin-only, because its evidence may quote conversations about data a domain's
+curators cannot read; a blank `statement` is `422 empty_statement`. With
+`to: "semantic_model"`, `address` and `op`
+(`append_caveat` or `replace_text`) are required (`422
+address_and_op_required`) and `new_text` is the proposed text: a semantic-layer
+proposal opens as `POST /api/admin/semantic-findings` would open it, with the
+gap's live evidence copied onto it, and the gap closes as `rejected` with
+`policy_decision` `promoted`; the semantic finding's own errors apply
+(`409 feature_disabled`, `404 model_not_found`, `422 model_not_source_owned`,
+`422 volatile_count` with `counts`, …). The gap stays locked for the whole
+promotion, so a concurrent dismissal or evidence withdrawal waits for it. Answers `200` with the proposal that now waits for
+review. Errors: `404 proposal_not_found`, `422 not_a_source_gap`, `409
+proposal_not_open`, `422 empty_statement`. Audited as
+`memory.source_gap_promoted`.
 
 The same queue also holds semantic-layer findings (`target_kind=semantic_model`,
 opened by `POST /api/admin/semantic-findings` above). `GET /api/memory/proposals`
@@ -8612,7 +8640,7 @@ scope and token issuance, remain interactive-session-only. CLI:
 `[--tone TEXT] [--greeting TEXT] [--status draft|ready]`
 `[--memory-write-mode off|propose|auto] [--plugins-mode all|selected]`
 `[--connections-mode all|selected] [--tables-mode all|selected]`
-`[--memory-mode all|selected] [--json]`. An empty description clears it;
+`[--memory-mode all|selected] [--graph-mode all|none] [--json]`. An empty description clears it;
 `--clear-model` restores the server default and `--clear-budget` removes the
 budget limit. A git-bound prompt edit returns `409 source_owned`.
 
@@ -8620,8 +8648,20 @@ budget limit. A git-bound prompt edit returns `409 source_owned`.
 returns `400 invalid_status`. Create (`POST /api/v1/agents`) validates the
 normalized status the same way; omitted, null or blank create status defaults
 to `ready`. `agnes agent create` supports an optional `--slug`, plus
-`--description`, `--role`, `--tone`, `--greeting`, `--status` and `--template`
-(`template_entity_id`). Create and update both read a prompt from stdin with
+`--description`, `--role`, `--tone`, `--greeting`, `--status`, `--graph-mode` and `--template`
+(`template_entity_id`).
+
+`graph_mode` (create and update, `all` or `none`, default `all`; any other
+value is `400 invalid_mode`) decides whether the agent's runs get the
+knowledge graph. With `none` they get no `graph_*` MCP tools in `tools/list`,
+no knowledge graph section in the workspace prompt (a persona's rails and the
+default template alike) and a `graph_*` tool or `/api/graph*` call made under
+the agent's credential (its live session principal, its agent PAT, or an owner
+token carrying the session's `chat_session_id`) is
+`403 {"detail": {"error": "graph_disabled_for_agent"}}`. The instance's
+`graph` switch still wins: `all` grants nothing while it is off. Every agent
+row carries `graph_mode`; on the frozen DuckDB app-state backend it reads `all`
+and setting `none` is `501 requires_postgres_backend`. Create and update both read a prompt from stdin with
 `--prompt-file -`. `agnes agent show` displays status, role, tone, greeting,
 the system prompt and any template-repo prompt binding.
 

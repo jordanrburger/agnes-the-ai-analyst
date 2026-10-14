@@ -14,14 +14,19 @@ import {
   proposalNotes,
   proposalSections,
 } from '../../../../features/improvement/proposal-sections'
+import { PromoteDialog } from '../../../../features/improvement/PromoteDialog'
 import { RetargetDialog } from '../../../../features/improvement/RetargetDialog'
-import type { DecisionBody, RetargetBody } from '../../../../features/improvement/types'
+import type {
+  DecisionBody,
+  PromoteBody,
+  RetargetBody,
+} from '../../../../features/improvement/types'
 
 export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id')({
   component: ProposalRoute,
 })
 
-type Dialog = 'approve' | 'reject' | 'retarget' | null
+type Dialog = 'approve' | 'reject' | 'retarget' | 'promote' | null
 
 function errorCode(error: Error): string {
   if (error instanceof ApiError && error.detail && typeof error.detail === 'object') {
@@ -99,6 +104,16 @@ function ProposalRoute() {
     },
     onError: failed('Could not move it to memory'),
   })
+  const promote = useMutation({
+    mutationFn: (body: PromoteBody) => client.promote(proposal_id, body),
+    onSuccess: (promoted) => {
+      setDialog(null)
+      toast('Promoted. It now waits in Review.', 'success')
+      void refresh()
+      if (promoted.id !== proposal_id) void navigate({ to: proposalPath(promoted.id) })
+    },
+    onError: failed('Could not promote it'),
+  })
 
   return (
     <DetailPage
@@ -112,6 +127,7 @@ function ProposalRoute() {
             reject: () => setDialog('reject'),
             requeue: () => requeue.mutate(),
             retarget: () => setDialog('retarget'),
+            promote: () => setDialog('promote'),
           },
           domains.data ?? [],
         )
@@ -134,6 +150,16 @@ function ProposalRoute() {
             onCancel={() => setDialog(null)}
             onApprove={(body) => decide.mutate(body)}
           />
+          {proposal.data.target_kind === 'source_gap' && (
+            <PromoteDialog
+              open={dialog === 'promote'}
+              proposal={proposal.data}
+              domains={domains.data ?? []}
+              busy={promote.isPending}
+              onCancel={() => setDialog(null)}
+              onPromote={(body) => promote.mutate(body)}
+            />
+          )}
           {proposal.data.target_kind === 'semantic_model' && (
             <RetargetDialog
               open={dialog === 'retarget'}

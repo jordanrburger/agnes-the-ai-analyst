@@ -85,12 +85,6 @@ export function usd(value: string | null | undefined): string {
   return value === null || value === undefined || value === '' ? '—' : `$${value}`
 }
 
-export function when(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString()
-}
-
 export function shortHash(hash: string): string {
   return hash.length > 14 ? `${hash.slice(0, 8)}…${hash.slice(-4)}` : hash
 }

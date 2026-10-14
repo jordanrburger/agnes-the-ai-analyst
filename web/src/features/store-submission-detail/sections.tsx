@@ -6,12 +6,11 @@ import {
   Note,
   RowActions,
   StateView,
+  Timestamp,
   type Column,
   type DetailSection,
   type Fact,
 } from '../../patterns'
-import { fmtUtc, relativeTime } from './format'
-import { useNow } from './hooks'
 import type {
   StoreSubmissionAdminItem,
   StoreSubmissionAuditRow,
@@ -98,12 +97,6 @@ function Vchip({ n }: { n?: number | null }) {
   return <Verdict value="approved" label={`v${n}`} />
 }
 
-function RelativeTime({ iso }: { iso: string | null | undefined }) {
-  const now = useNow(10000)
-  if (!iso) return null
-  return <span>{relativeTime(iso, now)}</span>
-}
-
 function Records<T>({
   rows,
   columns,
@@ -159,8 +152,7 @@ const AUDIT_COLUMNS: Column<StoreSubmissionAuditRow>[] = [
   {
     id: 'when',
     header: 'When',
-    cell: (row) =>
-      row.timestamp ? <time dateTime={row.timestamp}>{fmtUtc(row.timestamp)}</time> : null,
+    cell: (row) => (row.timestamp ? <Timestamp value={row.timestamp} /> : null),
   },
   {
     id: 'action',
@@ -178,7 +170,6 @@ const AUDIT_COLUMNS: Column<StoreSubmissionAuditRow>[] = [
     },
   },
   { id: 'details', header: 'Details', cell: auditDetails },
-  { id: 'ago', header: 'Ago', cell: (row) => <RelativeTime iso={row.timestamp} /> },
 ]
 
 function Timeline({ rows }: { rows: StoreSubmissionAuditRow[] }) {
@@ -237,7 +228,7 @@ function bundleStatusFact(sub: StoreSubmissionAdminItem): ReactNode {
     return (
       <>
         <Verdict value="blocked_inline" label="purged" /> on{' '}
-        <time dateTime={sub.bundle_purged_at}>{fmtUtc(sub.bundle_purged_at)}</time>
+        <Timestamp value={sub.bundle_purged_at} />
       </>
     )
   }
@@ -272,9 +263,7 @@ function referenceFacts(d: StoreSubmissionDetailResponse): Fact[] {
     },
     {
       label: 'Created',
-      value: sub.created_at ? (
-        <time dateTime={sub.created_at}>{fmtUtc(sub.created_at)}</time>
-      ) : null,
+      value: sub.created_at ? <Timestamp value={sub.created_at} /> : null,
     },
   ]
 }
@@ -316,8 +305,7 @@ function versionsSection(d: StoreSubmissionDetailResponse): DetailSection | null
     {
       id: 'created',
       header: 'Created',
-      cell: (s) =>
-        s.created_at ? <time dateTime={s.created_at}>{fmtUtc(s.created_at)}</time> : null,
+      cell: (s) => (s.created_at ? <Timestamp value={s.created_at} /> : null),
     },
   ]
   return {
@@ -357,7 +345,7 @@ function overrideHistorySection(d: StoreSubmissionDetailResponse): DetailSection
             ? [
                 {
                   label: 'On',
-                  value: <time dateTime={d.sub.updated_at}>{fmtUtc(d.sub.updated_at)}</time>,
+                  value: <Timestamp value={d.sub.updated_at} />,
                 },
               ]
             : []),

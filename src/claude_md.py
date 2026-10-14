@@ -413,6 +413,7 @@ def build_claude_md_context(
     has_cli: bool = True,
     data_overview: bool = False,
     now: datetime | None = None,
+    graph_enabled: bool = True,
 ) -> dict[str, Any]:
     """Compose the Jinja2 render context for the CLAUDE.md template. Pure, no side effects.
 
@@ -468,7 +469,7 @@ def build_claude_md_context(
             # prose here can never drift from what the CLI actually writes.
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
-        "graph": {"enabled": _graph_enabled()},
+        "graph": {"enabled": graph_enabled and _graph_enabled()},
         "collections": _collections_for_user(conn, user=user),
         "marketplaces": _marketplaces_for_user(conn, user),
         "user": {
@@ -616,6 +617,7 @@ def render_claude_md(
     has_cli: bool = True,
     data_overview: bool = False,
     now: datetime | None = None,
+    graph_enabled: bool = True,
 ) -> str:
     """Resolve the active template (override or default) and render it for the given user.
 
@@ -658,6 +660,7 @@ def render_claude_md(
             has_cli=has_cli,
             data_overview=data_overview,
             now=now,
+            graph_enabled=graph_enabled,
         )
     )
     # An override replaced the shipped template, and with it the spelling

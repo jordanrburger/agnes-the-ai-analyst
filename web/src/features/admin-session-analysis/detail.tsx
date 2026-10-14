@@ -10,11 +10,12 @@ import {
   Note,
   SidePanel,
   StateView,
+  Timestamp,
   type Fact,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import type { FacetRow, SessionAnalysisApi } from './api'
-import { fmtWhen, humanize } from './format'
+import { humanize } from './format'
 
 type Value = string | number | boolean | null | undefined | string[] | Record<string, number>
 
@@ -50,6 +51,18 @@ function FactSection({ title, pairs }: { title: string; pairs: [string, Value][]
   if (list.length === 0) return null
   return (
     <Section title={title}>
+      <FactList facts={list} />
+    </Section>
+  )
+}
+
+function TimingSection({ pairs }: { pairs: [string, string | null | undefined][] }) {
+  const list = pairs.flatMap(([label, value]) =>
+    value ? [{ label, value: <Timestamp value={value} /> }] : [],
+  )
+  if (list.length === 0) return null
+  return (
+    <Section title="Timing">
       <FactList facts={list} />
     </Section>
   )
@@ -207,12 +220,11 @@ export function ConversationPanel({
               ['Prompt version', row.prompt_version],
             ]}
           />
-          <FactSection
-            title="Timing"
+          <TimingSection
             pairs={[
-              ['Started', fmtWhen(row.conversation_start)],
-              ['Ended', fmtWhen(row.conversation_end)],
-              ['Extracted', fmtWhen(row.extracted_at)],
+              ['Started', row.conversation_start],
+              ['Ended', row.conversation_end],
+              ['Extracted', row.extracted_at],
             ]}
           />
           <Section title="Identity">
