@@ -6515,8 +6515,8 @@ def register_foundation_tools(
         conversation.
 
         Args:
-            content: The note or the fact, one or two plain sentences, kept short; an over-long one
-                is refused.
+            content: A personal note as one standalone sentence, or a fact for everyone in one or two
+                standalone sentences, kept short; an over-long one is refused.
             origin: ``stated`` when the user said it outright; ``observed`` when they asked for the
                 same thing repeatedly in this conversation (personal notes only).
             reason: Required with ``origin="observed"``: one line, at most 200 characters, saying
