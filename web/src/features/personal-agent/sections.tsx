@@ -7,14 +7,15 @@ import {
   Note,
   QUICK_FILTER_THRESHOLD,
   StateView,
+  Timestamp,
   type DetailHeader,
   type DetailSection,
   type Fact,
 } from '../../patterns'
 import type { FormSection, FormSections, FormValues } from '../../patterns/FormPage'
-import { formatDateTime, plural } from '../admin-users/format'
+import { plural } from '../admin-users/format'
 import type { AgentSettings, AgentStatus, Digest, Rule } from './api'
-import { agentState, digestLabel, dispositionText, wakeLabel } from './format'
+import { agentState, digestLabel, dispositionText, wakeStateText } from './format'
 
 export function agentHeader(
   status: AgentStatus,
@@ -167,8 +168,13 @@ function wakesBody(status: AgentStatus) {
   return (
     <FactList
       facts={status.batches.map((wake) => ({
-        label: wakeLabel(wake),
-        value: `${plural(wake.events, 'event', 'events')}: ${dispositionText(wake.dispositions)}`,
+        label: wakeStateText(wake),
+        value: (
+          <>
+            <Timestamp value={wake.created_at} /> — {plural(wake.events, 'event', 'events')}:{' '}
+            {dispositionText(wake.dispositions)}
+          </>
+        ),
         key: wake.id,
       }))}
     />
@@ -303,7 +309,11 @@ function digestsBody(
             initialCount={visible.length}
             items={visible.map((digest) => ({
               id: digest.id,
-              summary: `${digestLabel(digest)} (${formatDateTime(digest.created_at)})`,
+              summary: (
+                <>
+                  {digestLabel(digest)} (<Timestamp value={digest.created_at} />)
+                </>
+              ),
               detail: digestDetail(digest, reporting, onReport),
             }))}
           />

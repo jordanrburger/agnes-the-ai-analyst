@@ -1,4 +1,4 @@
-import { formatDateTime, plural } from '../admin-users/format'
+import { plural } from '../admin-users/format'
 import type { AgentStatus, Digest, Wake } from './api'
 
 export function dispositionText(counts: Record<string, number>): string {
@@ -8,11 +8,8 @@ export function dispositionText(counts: Record<string, number>): string {
   return parts.length > 0 ? parts.join(', ') : 'no events'
 }
 
-export function wakeLabel(wake: Wake): string {
-  const when = formatDateTime(wake.created_at)
-  return wake.defer_reason
-    ? `${when} — ${wake.state} (${wake.defer_reason})`
-    : `${when} — ${wake.state}`
+export function wakeStateText(wake: Wake): string {
+  return wake.defer_reason ? `${wake.state} (${wake.defer_reason})` : wake.state
 }
 
 export function agentState(status: AgentStatus): string {
