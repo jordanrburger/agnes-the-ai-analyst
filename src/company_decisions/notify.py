@@ -18,7 +18,6 @@ def _send(user_ids: Iterable[str | None], row: dict[str, Any], kind: str, title:
                     "kind": kind,
                     "title": title[:200],
                     "event_key": f"decision:{row['id']}:{suffix}",
-                    "url": f"/decisions/{row['id']}",
                     "target_type": "company_decision",
                     "target_id": row["id"],
                 },

@@ -1247,6 +1247,7 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
     if getattr(session, "is_co_session", False):
         return None
     agent_id = getattr(session, "agent_id", None)
+    agent = None
     if agent_id:
         from src.repositories import agents_repo
 
@@ -1254,6 +1255,7 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
         if agent is None or agent.get("deleted_at") is not None:
             return None
 
+    from app.chat.agent_profile import graph_enabled_for
     from app.chat.workspace_prompt import render_sandbox_workspace_prompt
 
     # The clock is PINNED to the session's start, and that is what keeps this
@@ -1278,6 +1280,7 @@ def _workspace_prompt_for(session: Any, *, override_active: bool = False, data_o
         has_cli=False,
         now=getattr(session, "started_at", None),
         data_overview=data_overview,
+        graph_enabled=agent is None or graph_enabled_for(agent),
     )
     # Same emptiness guard as `WorkdirManager`: a prompt that renders blank
     # must not blank out the template's own instructions.

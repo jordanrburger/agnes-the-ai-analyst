@@ -338,6 +338,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "data_app_share_get",
         "data_app_tables_list",
         "data_apps_list",
+        "decision_get",
+        "decisions_list",
         "describe",
         "design_system_get",
         "design_system_list",

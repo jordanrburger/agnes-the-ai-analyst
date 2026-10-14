@@ -12,7 +12,7 @@ A company decision is authority, not knowledge. Notes in [corporate memory](/doc
 
 ## What agents see
 
-Agents receive only **binding** decisions: the active ones in the memory domains you receive. A decision that is still waiting for confirmation, was rejected, was replaced or was retired binds nothing, and agents never see it. This holds for every credential an agent uses, including the web chat and an AI connector working on your behalf.
+Agents receive only **binding** decisions: the active ones in the memory domains you receive. A decision that is still waiting for confirmation, was rejected, was replaced or was retired binds nothing, and agents never see it. Neither does a decision whose memory domain was deleted: only its decision owners and admins still see it. This holds for every credential an agent uses, including the web chat and an AI connector working on your behalf.
 
 Agents read decisions with the MCP tools `decisions_list` and `decision_get`, and cite a decision's id when they rely on it.
 

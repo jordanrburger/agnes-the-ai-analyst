@@ -36954,6 +36954,8 @@ export interface components {
             connections?: string[] | null;
             /** Description */
             description?: string | null;
+            /** Graph Mode */
+            graph_mode?: string | null;
             /** Greeting */
             greeting?: string | null;
             /** Instructions */
@@ -52555,6 +52557,8 @@ export interface components {
             connections_mode?: string | null;
             /** Description */
             description?: string | null;
+            /** Graph Mode */
+            graph_mode?: string | null;
             /** Greeting */
             greeting?: string | null;
             /** Instructions */

@@ -131,6 +131,10 @@ _Avoid_: Ingest run, run
 A Claim Graph Ingest holds back because its Document is known but not yet ready to check the Quote against; the Claim Producer sends it again later.
 _Avoid_: Pending claim
 
+**Graph Mode**:
+Whether one agent's runs may use the Knowledge Graph: all (the default) or none. With none the agent is not told the graph exists and cannot query it, while every other agent keeps it. It never turns the graph on where the instance has it off.
+_Avoid_: Graph scope, fact access, graph toggle
+
 **Rejected Claim**:
 A Claim Graph Ingest refuses because its Document is unknown or its Quote is not found verbatim in it. Unlike a Deferred Claim, it is not expected back on its own: sending it again helps only once the cause is fixed, such as the missing Document arriving.
 _Avoid_: Rejected fact

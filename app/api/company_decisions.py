@@ -144,7 +144,7 @@ def _audit(user: dict, action: str, row: dict[str, Any], **params: Any) -> None:
         user_id=user.get("id"),
         action=action,
         resource=f"decision:{row['id']}"[:256],
-        params={"status": row["status"], "domain_id": row["domain_id"], **params},
+        params={"status": row["status"], "domain_id": row["domain_id"], **_parties(row), **params},
         result="success",
         client_kind=client_kind_from_user(user),
     )
@@ -194,7 +194,7 @@ def get_decision(decision_id: str, request: Request, user: Any = Depends(get_cur
 def record_decision(body: CompanyDecisionIn, user: dict = Depends(require_person_credential)) -> CompanyDecisionOut:
     """Record a company decision. Naming another decider makes it pending until that person confirms it."""
     row, _ = _run(service.record, user, body.model_dump())
-    _audit(user, "decision.record", row, decided_by_user_id=row["decided_by_user_id"])
+    _audit(user, "decision.record", row)
     return _out(row)
 
 
@@ -253,16 +253,9 @@ def confirm_decision(decision_id: str, user: dict = Depends(require_person_crede
         row = service.confirm(user, decision_id)
     except DecisionError as exc:
         if exc.refused is not None:
-            _audit(
-                user,
-                "decision.reject",
-                exc.refused,
-                auto=True,
-                reason=exc.code,
-                **_parties(exc.refused),
-            )
+            _audit(user, "decision.reject", exc.refused, auto=True, reason=exc.code)
         raise HTTPException(status_code=exc.status, detail={"code": exc.code}) from exc
-    _audit(user, "decision.confirm", row, **_parties(row))
+    _audit(user, "decision.confirm", row)
     return _out(row)
 
 
@@ -272,5 +265,5 @@ def reject_decision(
 ) -> CompanyDecisionOut:
     """Reject a pending decision recorded in your name, or withdraw one you recorded."""
     row = _run(service.reject, user, decision_id, body.note)
-    _audit(user, "decision.reject", row, **_parties(row))
+    _audit(user, "decision.reject", row)
     return _out(row)
