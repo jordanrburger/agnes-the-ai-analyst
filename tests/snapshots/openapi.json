@@ -20102,6 +20102,17 @@
             ],
             "title": "Description"
           },
+          "graph_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graph Mode"
+          },
           "greeting": {
             "anyOf": [
               {
@@ -66429,6 +66440,17 @@
               }
             ],
             "title": "Description"
+          },
+          "graph_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graph Mode"
           },
           "greeting": {
             "anyOf": [
