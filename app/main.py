@@ -952,14 +952,10 @@ def _slack_recheck_s() -> float:
     from app.instance_config import get_value
 
     raw = get_value("chat", "slack_recheck_seconds", default=15)
-    try:
-        seconds = int(raw)
-    except (TypeError, ValueError):
-        seconds = 0
-    if seconds <= 0:
+    if not isinstance(raw, int) or isinstance(raw, bool) or raw <= 0:
         logger.warning("chat.slack_recheck_seconds=%r is not a positive integer; using 15", raw)
         return 15.0
-    return float(seconds)
+    return float(raw)
 
 
 def _uvicorn_workers() -> int:
@@ -1037,8 +1033,20 @@ async def _hand_off_slack_lease(app, *, backoff_s: float) -> None:
         await _start_slack_socket_transport(app)
 
 
+async def _slack_dispatcher_connected(dispatcher) -> bool:
+    probe = getattr(dispatcher, "is_connected", None)
+    if probe is None:
+        return True
+    try:
+        return bool(await probe())
+    except Exception:
+        logger.exception("Slack Socket Mode health check failed")
+        return False
+
+
 async def _supervise_slack_dispatcher(app) -> None:
     connected_tokens: tuple[str, str] | None = None
+    unhealthy_since: float | None = None
     refused_reason = ""
     wake: asyncio.Event = app.state.slack_socket_wake
     try:
@@ -1062,7 +1070,21 @@ async def _supervise_slack_dispatcher(app) -> None:
                     if reason != refused_reason:
                         logger.error("Slack Socket Mode off: %s", reason)
                     refused_reason = reason
-                elif tokens != connected_tokens or app.state.slack_socket_dispatcher is None:
+                elif tokens == connected_tokens and app.state.slack_socket_dispatcher is not None:
+                    now = asyncio.get_running_loop().time()
+                    if await _slack_dispatcher_connected(app.state.slack_socket_dispatcher):
+                        unhealthy_since = None
+                    elif unhealthy_since is None:
+                        unhealthy_since = now
+                    elif now - unhealthy_since >= recheck_s:
+                        logger.error("Slack Socket Mode has not reconnected; releasing the lease")
+                        if not getattr(app.state, "slack_socket_closed", False):
+                            app.state.slack_socket_handoff = asyncio.create_task(
+                                _hand_off_slack_lease(app, backoff_s=recheck_s), name="slack-socket-handoff"
+                            )
+                        return
+                else:
+                    unhealthy_since = None
                     refused_reason = ""
                     await _disconnect_slack_dispatcher(app, timeout_s=recheck_s)
                     connected_tokens = None
@@ -1141,9 +1163,7 @@ async def _reconcile_slack_bot_identity(app) -> None:
                     app.state.slack_bot_user_id = resolved
                     resolved_for = bot_token
                 else:
-                    logger.warning(
-                        "Slack bot user id could not be refreshed; keeping %r", app.state.slack_bot_user_id
-                    )
+                    logger.warning("Slack bot user id could not be refreshed; keeping %r", app.state.slack_bot_user_id)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(wake.wait(), _slack_recheck_s())
         wake.clear()

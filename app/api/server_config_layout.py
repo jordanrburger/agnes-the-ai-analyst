@@ -2759,6 +2759,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "How long a server keeps its claim on a chat before another server may take it over.",
     },
+    "chat.slack_recheck_seconds": {
+        "label": "Check the Slack tokens every",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How often the server re-reads the saved Slack tokens. A saved token is picked up at "
+        "once; this check catches a missed change and retries a failed Socket Mode connection.",
+    },
     "chat.durable_turn_retention_days": {
         "label": "Keep records of finished answers",
         "area": "server",

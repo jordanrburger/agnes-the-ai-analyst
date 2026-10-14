@@ -214,6 +214,9 @@ class SocketModeDispatcher:
         await self._client.connect()
         logger.info("Slack Socket Mode connected")
 
+    async def is_connected(self) -> bool:
+        return self._client is not None and await self._client.is_connected()
+
     async def stop(self) -> None:
         """Clean shutdown of the WS at app teardown."""
         if self._client is not None:

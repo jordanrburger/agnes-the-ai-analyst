@@ -2173,6 +2173,9 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
         not isinstance(message_cap, int) or isinstance(message_cap, bool) or message_cap <= 0
     ):
         raise HTTPException(status_code=422, detail="chat.max_message_chars must be a positive integer")
+    recheck = chat.get("slack_recheck_seconds")
+    if "slack_recheck_seconds" in chat and (not isinstance(recheck, int) or isinstance(recheck, bool) or recheck <= 0):
+        raise HTTPException(status_code=422, detail="chat.slack_recheck_seconds must be a positive integer")
     cap = chat.get("concurrency_per_user")
     if cap is None:
         return
@@ -2981,6 +2984,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "max_message_chars"): "live",
+    ("chat", "slack_recheck_seconds"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
     ("chat", "sidecar_max_parts"): "live",
     ("chat", "sidecar_continuation_streak_cap"): "live",
