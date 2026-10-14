@@ -697,6 +697,16 @@ jobs:
       - name: Build wheel
         run: uv build --wheel --out-dir dist
 
+      - name: Wheel paths fit a Windows install under MAX_PATH
+        run: |
+          python3 - <<'PY'
+          import glob, sys, zipfile
+          longest = max(zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist(), key=len)
+          if len(longest) > 110:
+              sys.exit(f"wheel path {longest} is {len(longest)} characters; a Windows uv-tool install adds up to ~150 more and fails past 260")
+          print(f"longest wheel path: {len(longest)} characters")
+          PY
+
       - name: Write CLI install assertion script
         run: |
           cat > /tmp/smoke.py <<'PY'
