@@ -9,6 +9,16 @@ import { describeView, fmtWhen } from './format'
 type ReviewState = '' | 'needs_review' | 'reviewed'
 type Rating = '' | 'good' | 'bad'
 
+interface AnnotationForm {
+  tags: string
+  note: string
+  review: ReviewState
+  rating: Rating
+}
+
+const EMPTY_FORM: AnnotationForm = { tags: '', note: '', review: '', rating: '' }
+const FORM_KEYS = ['tags', 'note', 'review', 'rating'] as const
+
 export interface AnnotationConflict {
   message: string
   current: SessionAnnotation | null
@@ -38,27 +48,57 @@ export function AnnotateDialog({
 }) {
   const open = row != null
   const base = conflict ? conflict.current : (row?.annotation ?? null)
-  const [tags, setTags] = useState('')
-  const [note, setNote] = useState('')
-  const [review, setReview] = useState<ReviewState>('')
-  const [rating, setRating] = useState<Rating>('')
+  const [form, setForm] = useState<{
+    initial: AnnotationForm
+    current: AnnotationForm
+    rebased: boolean
+  }>({
+    initial: EMPTY_FORM,
+    current: EMPTY_FORM,
+    rebased: false,
+  })
   useEffect(() => {
     if (!open) return
-    setTags(base?.tags.join(', ') ?? '')
-    setNote(base?.note ?? '')
-    setReview((base?.review_state ?? '') as ReviewState)
-    setRating((base?.rating ?? '') as Rating)
-  }, [open, base])
+    const next: AnnotationForm = {
+      tags: base?.tags.join(', ') ?? '',
+      note: base?.note ?? '',
+      review: (base?.review_state ?? '') as ReviewState,
+      rating: (base?.rating ?? '') as Rating,
+    }
+    setForm((prev) => {
+      if (!conflict) return { initial: next, current: next, rebased: false }
+      const current = { ...next }
+      for (const key of FORM_KEYS)
+        if (prev.current[key] !== prev.initial[key])
+          Object.assign(current, { [key]: prev.current[key] })
+      return { initial: next, current, rebased: true }
+    })
+  }, [open, base, conflict])
+  const { initial, current, rebased } = form
+  const { tags, note, review, rating } = current
+  const set =
+    <K extends keyof AnnotationForm>(key: K) =>
+    (value: AnnotationForm[K]) =>
+      setForm((prev) => ({ ...prev, current: { ...prev.current, [key]: value } }))
+  const setTags = set('tags')
+  const setNote = set('note')
+  const setReview = set('review')
+  const setRating = set('rating')
 
   const version = base?.updated_at ? String(base.updated_at) : null
-  const save = () =>
+  const changes: Record<string, unknown> = {}
+  if (parseTags(tags).join(',') !== parseTags(initial.tags).join(','))
+    changes.tags = parseTags(tags)
+  if (note.trim() !== initial.note.trim()) changes.note = note.trim() || null
+  if (review !== initial.review) changes.review_state = review || null
+  if (rating !== initial.rating) changes.rating = rating || null
+  const save = () => {
+    if (Object.keys(changes).length === 0 && !rebased) return onCancel()
     onSave({
-      tags: parseTags(tags),
-      note: note.trim() || null,
-      review_state: review || null,
-      rating: rating || null,
+      ...changes,
       ...(version ? { expected_updated_at: version } : { expect_absent: true }),
     })
+  }
 
   return (
     <DialogShell
@@ -84,7 +124,8 @@ export function AnnotateDialog({
     >
       {conflict && (
         <Note tone="warn">
-          {conflict.message} The form now shows what is stored; save again to replace it.
+          {conflict.message} Fields you did not edit now show what is stored; your edits are kept.
+          Save again to apply them.
         </Note>
       )}
       <FormGroup>

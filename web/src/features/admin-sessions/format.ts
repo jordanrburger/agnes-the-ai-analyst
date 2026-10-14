@@ -156,6 +156,5 @@ export function costTitle(r: SessionRow): string {
 }
 
 export function toolCallsTitle(r: SessionRow): string {
-  const native = Math.max(0, (r.tool_calls ?? 0) - (r.mcp_calls ?? 0))
-  return `${fmtN(native)} native · ${fmtN(r.mcp_calls ?? 0)} MCP · ${fmtN(r.subagent_dispatches ?? 0)} subagent`
+  return `${fmtN(r.tool_calls ?? 0)} native · ${fmtN(r.mcp_calls ?? 0)} MCP · ${fmtN(r.subagent_dispatches ?? 0)} subagent`
 }

@@ -1,12 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ApiError } from '../../../api/errors'
 import { ConfirmAction, DisplayMenu, IndexPage, Pager, ViewTabs } from '../../../patterns'
 import { toast } from '../../../patterns/toast'
 import {
   DEFAULT_FILTERS,
   isSearching,
+  MAX_OFFSET,
   PAGE_SIZE,
   sessionHref,
   sessionsApi,
@@ -175,7 +176,37 @@ function SessionsRoute() {
   const selection = selectionOf(filters)
   const activeQuick = quickViewOf(filters)
   const saved = views.data ?? null
-  const totalPages = list ? Math.ceil(list.total / PAGE_SIZE) : 0
+  const totalPages = list
+    ? Math.min(Math.ceil(list.total / PAGE_SIZE), Math.floor(MAX_OFFSET / PAGE_SIZE) + 1)
+    : 0
+  const activeSaved = saved?.find((v) =>
+    (Object.keys(DEFAULT_FILTERS) as (keyof SessionsFilters)[]).every(
+      (key) =>
+        String({ ...DEFAULT_FILTERS, ...(v.query as Partial<SessionsFilters>) }[key]) ===
+        String(filters[key]),
+    ),
+  )
+
+  useEffect(() => {
+    if (!result) return
+    const patch: Partial<SessionsFilters> = {}
+    if (!outcomesAvailable && filters.outcome) patch.outcome = ''
+    if (!annotationsAvailable) {
+      if (filters.review) patch.review = ''
+      if (filters.tag) patch.tag = ''
+      if (filters.rating) patch.rating = ''
+    }
+    if (Object.keys(patch).length) update(patch)
+  }, [
+    result,
+    outcomesAvailable,
+    annotationsAvailable,
+    filters.outcome,
+    filters.review,
+    filters.tag,
+    filters.rating,
+    update,
+  ])
   const narrowed = searching || Object.keys(selection).length > 0
 
   const footer = (() => {
@@ -226,7 +257,7 @@ function SessionsRoute() {
               saved: true,
             })),
           ]}
-          activeId={activeQuick ?? ''}
+          activeId={activeSaved ? `saved:${activeSaved.id}` : (activeQuick ?? '')}
           onNew={saved ? () => setSavingView(true) : undefined}
           onEdit={(id) => setDeleting(saved?.find((v) => `saved:${v.id}` === id) ?? null)}
           onSelect={(id) => {

@@ -6,7 +6,10 @@ type WindowValue = (typeof WINDOWS)[number]['value']
 
 function spark(k: SessionKpis, dataKey: 'sessions' | 'tool_errors' | 'cost_usd', name: string) {
   return {
-    data: k.trend.points.map((p) => ({ t: p.t, [dataKey]: p[dataKey] ?? 0 })),
+    data: k.trend.points.map((p) => ({
+      t: p.t,
+      [dataKey]: dataKey === 'cost_usd' ? p[dataKey] : (p[dataKey] ?? 0),
+    })),
     xKey: 't',
     dataKey,
     name,

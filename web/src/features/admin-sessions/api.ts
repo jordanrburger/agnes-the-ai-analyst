@@ -64,6 +64,8 @@ export function isSearching(f: SessionsFilters): boolean {
   return f.q.trim().length >= 2
 }
 
+export const MAX_OFFSET = 50000
+
 function annotationPath(row: SessionRow) {
   return {
     username: row.session_dir || '_',
@@ -92,7 +94,7 @@ export function sessionsApi(api: ApiClient) {
       if (isSearching(f)) {
         const data = await unwrap(
           api.GET('/api/admin/sessions/search', {
-            params: { query: { ...filterQuery(f), q: f.q.trim(), limit: PAGE_SIZE } },
+            params: { query: { ...filterQuery(f), q: f.q.trim(), sort: f.sort, limit: PAGE_SIZE } },
           }),
         )
         return { kind: 'search', data }
@@ -102,6 +104,7 @@ export function sessionsApi(api: ApiClient) {
           params: {
             query: {
               ...filterQuery(f),
+              ...(f.q.trim() ? { q: f.q.trim() } : {}),
               sort: f.sort,
               limit: PAGE_SIZE,
               offset: (page - 1) * PAGE_SIZE,

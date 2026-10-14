@@ -27,7 +27,6 @@ export const ORDERINGS = [
   { value: 'tool_calls:desc', label: 'Most tool calls' },
   { value: 'tool_errors:desc', label: 'Most errors' },
   { value: 'total_tokens:desc', label: 'Most tokens' },
-  { value: 'cost_usd:desc', label: 'Highest cost' },
 ]
 
 export function quickViewOf(f: SessionsFilters): string | null {
@@ -38,6 +37,8 @@ export function quickViewOf(f: SessionsFilters): string | null {
 }
 
 const SINGLE_KEYS = ['username', 'model', 'source', 'outcome', 'review', 'tag', 'rating'] as const
+export const OUTCOME_KEYS = ['outcome'] as const
+export const ANNOTATION_KEYS = ['review', 'tag', 'rating'] as const
 export type FacetKey = (typeof SINGLE_KEYS)[number] | 'only_errors'
 
 export function selectionOf(f: SessionsFilters): FacetSelection {
@@ -92,7 +93,7 @@ export function sessionFacets(
       key: 'outcome',
       label: 'Outcome',
       single: true,
-      options: ['succeeded', 'failed', 'not_analyzed'],
+      options: ['succeeded', 'failed', 'unknown'],
       values: () => echo(sel, 'outcome'),
     })
   if (annotationsAvailable) {
@@ -101,7 +102,7 @@ export function sessionFacets(
         key: 'review',
         label: 'Review',
         single: true,
-        options: ['needs_review', 'reviewed', 'none'],
+        options: ['needs_review', 'reviewed', 'unreviewed'],
         values: () => echo(sel, 'review'),
       },
       {
