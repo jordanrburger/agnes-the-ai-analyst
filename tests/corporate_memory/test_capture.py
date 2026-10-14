@@ -219,6 +219,7 @@ def test_a_personal_audience_signal_is_dropped_but_its_sibling_is_kept(memory_on
         knowledge_signals=[
             {"kind": "user_corrected", "subject": "definition of bench", "turn_ids": [2]},
             {"kind": "user_taught", "subject": "personal preference", "turn_ids": [2]},
+            {"kind": "user_stated_self", "subject": "user's team", "turn_ids": [0]},
         ],
     )
     personal_reply = dict(SIGNAL_REPLY, audience_hint="personal")
@@ -230,6 +231,7 @@ def test_a_personal_audience_signal_is_dropped_but_its_sibling_is_kept(memory_on
     assert len(repo.calls) == 1
     kinds = [row["signal_kind"] for row in repo.calls[0]["rows"]]
     assert kinds == ["user_corrected"]
+    assert extractor.calls == 3
 
 
 def test_a_duckdb_backend_is_a_quiet_no_op(memory_on):
