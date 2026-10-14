@@ -44,8 +44,11 @@ Group = tuple[str, str, str | None]
 
 
 class LockLike(Protocol):
-    raw: dict[str, Any]
-    sha256: str
+    @property
+    def raw(self) -> dict[str, Any]: ...
+
+    @property
+    def sha256(self) -> str: ...
 
     def file(self, name: str) -> Path: ...
 

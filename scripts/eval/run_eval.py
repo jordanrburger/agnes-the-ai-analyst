@@ -31,6 +31,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -45,6 +46,11 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from scripts.bench_memory.agnes import Admin
+from scripts.bench_memory.budget import Budget, BudgetExceeded, Unlimited
+from scripts.bench_memory.cost import GenerationLedger
+from scripts.eval import rounds
+from scripts.eval.a3r import A3rArm
 from scripts.eval.arms import (  # noqa: E402
     AgentSurface,
     AgnesArm,
@@ -68,14 +74,24 @@ from scripts.eval.heldout import (
     write_pool,
 )
 from scripts.eval.lock import Lock, LockMismatch, load_lock, verify_lock, write_lock
-from scripts.eval.prompts import API_DRIVEN_ARMS, MANUAL_ARMS, TRANSCRIPT_IMPORT_ARMS, Prompt, load_prompts  # noqa: E402
-from scripts.eval.records import RunRecord, TokenCounts, Turn, write_record  # noqa: E402
+from scripts.eval.preflight import PreflightError, check_agent_arms
+from scripts.eval.prompts import (
+    API_DRIVEN_ARMS,
+    MANUAL_ARMS,
+    TEST_ARMS,
+    TRANSCRIPT_IMPORT_ARMS,
+    Prompt,
+    load_prompts,
+)
+from scripts.eval.records import RunRecord, TokenCounts, Turn, read_record, record_path, write_record  # noqa: E402
+from scripts.eval.spend import AGNES_ARMS, SPEND_KIND, AgnesLedger, anthropic_cost_usd
 from scripts.eval.tool_chain import FACT_CHAIN, ChainSpec, chain_completion_rate, grade_chain  # noqa: E402
 
 _SURFACES: dict[str, type[AgentSurface]] = {"chat": ChatSurface, "slack": SlackSurface}
 _LOCK_KEYS = ("round", "repo_commit", "arms", "runs_per_question", "answer_model")
 _PROBE_STRATUM = "access-probe"
-_MODEL_ARMS = ("A0", "A3")
+_MODEL_ARMS = ("A0", "A3", "A3r")
+EXIT_BUDGET = 3
 
 
 def build_executor(arm: str, arm_config: dict) -> ArmExecutor:
@@ -95,19 +111,27 @@ def build_executor(arm: str, arm_config: dict) -> ArmExecutor:
                 "A3 without a pack is just A0"
             )
         return AnthropicArm(arm="A3", **arm_config)
-    if arm == "A4":
+    if arm == "A3r":
+        return A3rArm(
+            runs_dir=Path(arm_config["runs_dir"]),
+            seed_pack_file=Path(arm_config["seed_pack_file"]),
+            model=str(arm_config["model"]),
+            api_key_env=arm_config.get("api_key_env", "ANTHROPIC_API_KEY"),
+        )
+    if arm in AGNES_ARMS:
         cfg = dict(arm_config)
+        cfg.pop("admin_token_env", None)
         surface_name = cfg.pop("surface", "chat")
         surface_cls = _SURFACES.get(surface_name)
         if surface_cls is None:
-            raise ValueError(f"unknown A4 surface {surface_name!r} -- choose one of {sorted(_SURFACES)}")
+            raise ValueError(f"unknown {arm} surface {surface_name!r} -- choose one of {sorted(_SURFACES)}")
         base_url = cfg.pop("base_url")
         agent_slug = cfg.pop("agent_slug")
         persona_tokens = cfg.pop("persona_tokens", {})
         cfg.pop("personas", None)  # consumed by run_round, not the executor
         timeout_s = cfg.pop("timeout_s", 120.0)
         surface = surface_cls(base_url, agent_slug)
-        return AgnesArm(surface, persona_tokens=persona_tokens, timeout_s=timeout_s)
+        return AgnesArm(surface, persona_tokens=persona_tokens, timeout_s=timeout_s, arm=arm)
     raise ValueError(
         f"arm {arm!r} has no API executor -- A1/A2 are manual-transcript "
         f"import only, see `import-transcript` (arms.py module docstring)"
@@ -175,8 +199,9 @@ def apply_lock(config: RunConfig, lock: Lock) -> RunConfig:
     model = str(lock.raw["answer_model"])
     arm_config = {arm: dict(cfg) for arm, cfg in config.arm_config.items()}
     for arm in _MODEL_ARMS:
-        if arm not in arm_config:
+        if arm not in arm_config and arm not in lock.raw["arms"]:
             continue
+        arm_config.setdefault(arm, {})
         configured = arm_config[arm].get("model")
         if configured and configured != model:
             raise LockMismatch(f"run config sets {arm} model {configured!r}, the lock's answer_model is {model!r}")
@@ -190,12 +215,41 @@ def apply_lock(config: RunConfig, lock: Lock) -> RunConfig:
     )
 
 
+def arm_settings(config: RunConfig, arm: str, lock: Lock | None) -> dict:
+    agnes = config.arm_config.get("A4", {})
+    if arm == "A4g-":
+        return agnes | config.arm_config.get(arm, {})
+    if arm != "A3r":
+        return dict(config.arm_config.get(arm, {}))
+    if lock is None:
+        raise ValueError("arm 'A3r' replays a locked A4 round; run it with --lock")
+    return (
+        {"personas": agnes.get("personas")}
+        | config.arm_config.get(arm, {})
+        | {
+            "runs_dir": config.output_dir,
+            "seed_pack_file": lock.file("seed_pack"),
+        }
+    )
+
+
+def _finished(path: Path) -> bool:
+    return path.exists() and not read_record(path).errors
+
+
+def _model_of(executor: ArmExecutor) -> str | None:
+    return getattr(executor, "model", None)
+
+
 def run_round(
     config: RunConfig,
     *,
     only_arm: str | None = None,
     only_prompt: str | None = None,
     lock: Lock | None = None,
+    budget: Budget | Unlimited | None = None,
+    ledger: AgnesLedger | None = None,
+    resume: bool = False,
 ) -> list[Path]:
     prompts = load_heldout_prompts(lock.file("questions")) if lock else load_prompts()
     if config.prompt_ids:
@@ -203,9 +257,10 @@ def run_round(
     if only_prompt:
         prompts = [p for p in prompts if p.id == only_prompt]
 
+    guard = budget or Unlimited()
     written: list[Path] = []
     records: list[RunRecord] = []
-    for arm in config.arms:
+    for arm in sorted(config.arms, key=lambda a: a == "A3r"):
         if only_arm and arm != only_arm:
             continue
         if arm in MANUAL_ARMS:
@@ -214,26 +269,83 @@ def run_round(
                 file=sys.stderr,
             )
             continue
-        if arm not in API_DRIVEN_ARMS:
+        if arm not in API_DRIVEN_ARMS + TEST_ARMS:
             print(f"[run_eval] skipping unknown arm {arm!r}", file=sys.stderr)
             continue
-        executor = build_executor(arm, config.arm_config.get(arm, {}))
-        configured = config.arm_config.get(arm, {}).get("personas") or [None]
-        for prompt in prompts:
-            for persona in personas_for(prompt, lock, configured):
-                for run_index in range(1, config.runs_per_prompt + 1):
-                    print(f"[run_eval] {config.round} {arm} {prompt.id} persona={persona} run#{run_index}")
-                    record = executor.run(prompt, persona=persona, run_index=run_index, round_id=config.round)
-                    if lock:
-                        record.raw = (record.raw or {}) | {"lock_sha256": lock.sha256}
-                    path = write_record(config.output_dir, record)
-                    written.append(path)
-                    records.append(record)
-                    if record.errors:
-                        print(f"[run_eval]   errors: {record.errors}", file=sys.stderr)
+        settings = arm_settings(config, arm, lock)
+        executor = build_executor(arm, settings)
+        configured = settings.get("personas") or [None]
+        kind = SPEND_KIND.get(arm, "answer")
+        held = ledger if arm in AGNES_ARMS else None
+        try:
+            for prompt in prompts:
+                for persona in personas_for(prompt, lock, configured):
+                    for run_index in range(1, config.runs_per_prompt + 1):
+                        path = record_path(config.output_dir, config.round, arm, prompt.id, run_index, persona)
+                        if resume and _finished(path):
+                            continue
+                        print(f"[run_eval] {config.round} {arm} {prompt.id} persona={persona} run#{run_index}")
+                        estimate = guard.reserve(kind)
+                        record = executor.run(prompt, persona=persona, run_index=run_index, round_id=config.round)
+                        if lock:
+                            record.raw = (record.raw or {}) | {"lock_sha256": lock.sha256}
+                        if held is not None:
+                            held.hold(record, estimate)
+                        else:
+                            model = _model_of(executor)
+                            guard.settle(kind, estimate, anthropic_cost_usd(record, model) if model else None)
+                        written.append(write_record(config.output_dir, record))
+                        records.append(record)
+                        if record.errors:
+                            print(f"[run_eval]   errors: {record.errors}", file=sys.stderr)
+        finally:
+            if held is not None:
+                for checked in held.settle():
+                    write_record(config.output_dir, checked)
+                    if checked.errors:
+                        print(
+                            f"[run_eval]   {checked.prompt_id} run#{checked.run_index}: {checked.errors}",
+                            file=sys.stderr,
+                        )
     if records:
         print(chain_summary(records))
     return written
+
+
+def _agnes_guards(config: RunConfig, lock: Lock, only_arm: str | None) -> AgnesLedger | None:
+    arms = [a for a in config.arms if a in AGNES_ARMS and (only_arm is None or a == only_arm)]
+    if not arms:
+        return None
+    agnes = config.arm_config.get("A4", {})
+    admin_env = agnes.get("admin_token_env")
+    admin_token = os.environ.get(admin_env or "")
+    if not admin_token:
+        raise ValueError(f"set arm_config.A4.admin_token_env to an env var holding an admin PAT (got {admin_env!r})")
+    answer_model = str(lock.raw["answer_model"])
+    if "A4g-" in config.arms:
+        persona = (lock.raw.get("personas") or {}).get("verdict") or next(iter(agnes.get("personas") or []), None)
+        token_env = (agnes.get("persona_tokens") or {}).get(persona)
+        token = os.environ.get(token_env or "")
+        if not token:
+            raise ValueError(f"the A4g- preflight reads the agents as persona {persona!r}; set ${token_env}")
+        slugs = {arm: arm_settings(config, arm, lock)["agent_slug"] for arm in ("A4", "A4g-")}
+        check_agent_arms(str(agnes["base_url"]), token, slugs, answer_model)
+    return AgnesLedger(admin=Admin(str(agnes["base_url"]), admin_token), answer_model=answer_model, budget=_NO_BUDGET)
+
+
+_NO_BUDGET = Unlimited()
+
+
+def _resume_hint(args: argparse.Namespace) -> str:
+    argv = list(args.argv)
+    if args.command == "run" and "--resume" not in argv:
+        argv.append("--resume")
+    return "python -m scripts.eval.run_eval " + shlex.join(argv)
+
+
+def _budget_stop(exc: BudgetExceeded, args: argparse.Namespace) -> int:
+    print(f"[run_eval] {exc}\nresume with:\n{_resume_hint(args)}", file=sys.stderr)
+    return EXIT_BUDGET
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
@@ -241,12 +353,74 @@ def _cmd_run(args: argparse.Namespace) -> int:
         lock = load_lock(Path(args.lock))
         check_lock(lock)
         config = apply_lock(load_run_config(Path(args.config)), lock)
-    except (LockMismatch, OSError, KeyError, TypeError, ValueError) as exc:
+        budget = Budget(max_usd=args.max_usd, ledger=GenerationLedger())
+        ledger = _agnes_guards(config, lock, args.arm)
+    except (LockMismatch, PreflightError, OSError, KeyError, TypeError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    print(f"[run_eval] protocol lock {lock.path.name} sha256={lock.sha256}")
-    written = run_round(config, only_arm=args.arm, only_prompt=args.prompt, lock=lock)
-    print(f"[run_eval] wrote {len(written)} record(s) under {config.output_dir}")
+    if ledger is not None:
+        ledger.budget = budget
+    print(f"[run_eval] protocol lock {lock.path.name} sha256={lock.sha256}, spend cap ${args.max_usd:.2f}")
+    try:
+        written = run_round(
+            config,
+            only_arm=args.arm,
+            only_prompt=args.prompt,
+            lock=lock,
+            budget=budget,
+            ledger=ledger,
+            resume=args.resume,
+        )
+    except BudgetExceeded as exc:
+        return _budget_stop(exc, args)
+    print(f"[run_eval] wrote {len(written)} record(s) under {config.output_dir}; spent about ${budget.spent():.2f}")
+    return 0
+
+
+def _verified_lock(path: Path) -> Lock:
+    lock = load_lock(path)
+    verify_lock(lock)
+    return lock
+
+
+def _cmd_judge(args: argparse.Namespace) -> int:
+    try:
+        lock = _verified_lock(args.lock)
+        budget = Budget(max_usd=args.max_usd, ledger=GenerationLedger())
+        summary = rounds.judge_round(lock, args.runs, budget)
+    except BudgetExceeded as exc:
+        return _budget_stop(exc, args)
+    except (LockMismatch, OSError, KeyError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(
+        f"[run_eval] judged {summary.graded} answer(s), {summary.ungraded} ungraded; "
+        f"wrote {summary.path}; spent about ${budget.spent():.2f}"
+    )
+    return 0
+
+
+def _cmd_audit_sheet(args: argparse.Namespace) -> int:
+    try:
+        lock = _verified_lock(args.lock)
+        nonces, count = rounds.write_audit_sheet(lock, args.runs, args.out)
+    except (LockMismatch, OSError, KeyError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"[run_eval] wrote {count} answer(s) to {args.out}; keep {nonces} beside it and away from the grader")
+    return 0
+
+
+def _cmd_decide(args: argparse.Namespace) -> int:
+    try:
+        lock = _verified_lock(args.lock)
+        decision = rounds.decide_round(lock, args.runs, args.audit)
+    except (LockMismatch, OSError, KeyError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(rounds.format_decision(decision))
+    path = rounds.write_decision(decision, args.runs, str(lock.raw["round"]))
+    print(f"\n[run_eval] wrote {path}")
     return 0
 
 
@@ -407,7 +581,27 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     run_p.add_argument("--arm", default=None, help="Restrict to one arm (default: all arms in the config)")
     run_p.add_argument("--prompt", default=None, help="Restrict to one prompt id (default: all)")
+    run_p.add_argument("--max-usd", required=True, type=float, help="Stop before a call would pass this spend")
+    run_p.add_argument("--resume", action="store_true", help="Skip runs whose record is already on disk without errors")
     run_p.set_defaults(func=_cmd_run)
+
+    judge_p = sub.add_parser("judge", help="Grade every answer of a locked round with the pinned judge model.")
+    judge_p.add_argument("--lock", required=True, type=Path)
+    judge_p.add_argument("--runs", required=True, type=Path, help="The run config's output_dir")
+    judge_p.add_argument("--max-usd", required=True, type=float, help="Stop before a call would pass this spend")
+    judge_p.set_defaults(func=_cmd_judge)
+
+    audit_p = sub.add_parser("audit-sheet", help="Write the blind human audit sheet for a judged round.")
+    audit_p.add_argument("--lock", required=True, type=Path)
+    audit_p.add_argument("--runs", required=True, type=Path, help="The run config's output_dir")
+    audit_p.add_argument("--out", required=True, type=Path, help="Sheet path in the private repository")
+    audit_p.set_defaults(func=_cmd_audit_sheet)
+
+    decide_p = sub.add_parser("decide", help="Print the Test A and Test B verdicts of a judged round.")
+    decide_p.add_argument("--lock", required=True, type=Path)
+    decide_p.add_argument("--runs", required=True, type=Path, help="The run config's output_dir")
+    decide_p.add_argument("--audit", type=Path, default=None, help="The filled-in audit sheet")
+    decide_p.set_defaults(func=_cmd_decide)
 
     lock_p = sub.add_parser("lock", help="Freeze a protocol: pin every file the spec names by sha256.")
     lock_p.add_argument("--spec", required=True, type=Path, help="Draft lock YAML; file paths relative to --out")
@@ -463,6 +657,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    args.argv = list(sys.argv[1:] if argv is None else argv)
     return args.func(args)
 
 

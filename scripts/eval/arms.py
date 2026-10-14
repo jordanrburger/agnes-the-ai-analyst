@@ -460,7 +460,9 @@ class AgnesArm(ArmExecutor):
         *,
         persona_tokens: dict[str, str],
         timeout_s: float = 120.0,
+        arm: str = "A4",
     ) -> None:
+        self.arm = arm
         self.surface = surface
         self.persona_tokens = persona_tokens
         self.timeout_s = timeout_s

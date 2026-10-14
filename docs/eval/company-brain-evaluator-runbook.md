@@ -171,6 +171,16 @@ export AGNES_EVAL_TOKEN_ASSOCIATE=$(agnes auth token create --name eval-associat
 
 Keep both only in your shell, and never write either one into a file in any repository.
 
+The run also reads each A4 session's `llm_calls` rows to check the answer model and measure the spend, which needs
+your own admin personal access token. Mint it signed in as yourself:
+
+```bash
+export AGNES_EVAL_ADMIN_TOKEN=$(agnes auth token create --name eval-admin --ttl 7d --raw)
+```
+
+The run config names it in `admin_token_env`. Like the persona tokens, it stays in your shell and never goes into a
+file.
+
 ## 8. Lock the protocol
 
 Write `<private>/lock_draft.yaml`. File paths are relative to the lock's directory:
@@ -239,9 +249,18 @@ arm_config:
     persona_tokens:
       principal: AGNES_EVAL_TOKEN_PRINCIPAL
       associate: AGNES_EVAL_TOKEN_ASSOCIATE
+    admin_token_env: AGNES_EVAL_ADMIN_TOKEN
+  A4g-:
+    agent_slug: eval-agent-nograph
 ```
 
-Set `--max-usd` on each run from the approved budget.
+- `admin_token_env` is required whenever the lock's arms include A4 or A4g-.
+- `A4g-` is needed only when the lock's arms include it (Test B). It inherits every other key from `A4`, so it names
+  only the second agent: the same owner, scope and model as `eval-agent`, with `graph_mode: none`. Before the round
+  starts, the run reads both agents as the first persona in `personas` and refuses to start unless `eval-agent` has
+  `graph_mode: all`, the second agent has `none`, and both pin the lock's `answer_model`.
+- A3r needs no stanza. It answers with the lock's `answer_model`, reads `ANTHROPIC_API_KEY` (set `api_key_env` under
+  `A3r` to use another variable), and runs after every A4 run of the round, from the tool results each A4 record kept.
 
 ## 10. Run, judge and decide (after spend approval)
 
@@ -253,5 +272,28 @@ python -m scripts.eval.run_eval decide --lock <private>/protocol.lock --runs <pr
 ```
 
 The brain coordinator approves the first two commands, with their estimates and run counts, before they run.
-`--max-usd`, `judge`, `audit-sheet` and `decide` come with the later evaluator cards (A3r, the judge and the verdicts).
-Until those cards land, `run` accepts `--lock` but not `--max-usd`.
+
+- **`run`** stops before any call that would take the spend past `--max-usd`, exits with status 3 and prints the
+  command that resumes it. The resume command adds `--resume`, which skips every run whose record is already on disk
+  without errors. A4 runs are checked against the answer model after the ledger's flush window (about 35 seconds after
+  the last run of an arm). A run answered by another model is recorded as failed and is never scored.
+- **`judge`** grades every answer with the lock's `judge_model`, in a seeded random order across arms, and appends to
+  `runs/<round>/judged.jsonl`. Re-running the same command resumes it and retries the answers left ungraded. It stops
+  at `--max-usd` the same way `run` does.
+- **`audit-sheet`** writes the blind sheet you grade by hand. It holds two kinds of answer:
+  - a stratified 20% sample of the Principal runs, covering every arm, every stratum and at least one run of every
+    question;
+  - every A4 answer to an access probe, for every persona.
+
+  It groups the answers by the persona that asked. The arm behind each answer is kept in `audit.md.nonces.json`
+  beside the sheet; keep that file away from whoever grades.
+- **`decide`** prints Test A and, when the lock has A4g-, Test B. Each comes with:
+  - its mean difference and 95% interval;
+  - the number of questions, and how many were dropped for missing an arm;
+  - its gates and the per-stratum differences;
+  - the named next test when the result is inconclusive.
+
+  It writes the same report to `runs/<round>/decision.json`. Your gate wins over the judge's on every answer you
+  graded. Any ungraded answer makes the round `incomplete`. If your scores agree with the judge's on fewer than 80% of
+  the answers, every verdict is `inconclusive_judge`, unless you found a leak, which fails the gate whatever the
+  agreement.
