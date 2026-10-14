@@ -923,7 +923,8 @@ async def _start_slack_socket_transport(app) -> None:
         return
 
     lease_ttl_s = 15
-    app.state.slack_socket_wake = asyncio.Event()
+    if not hasattr(app.state, "slack_socket_wake"):
+        app.state.slack_socket_wake = asyncio.Event()
     app.state.slack_socket_supervisor = None
 
     async def _start() -> None:
@@ -935,8 +936,7 @@ async def _start_slack_socket_transport(app) -> None:
         supervisor = app.state.slack_socket_supervisor
         if supervisor is not None:
             supervisor.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await supervisor
+            await _settle(supervisor)
         app.state.slack_socket_supervisor = None
 
     from app.coordination.leases import default_holder_id, run_with_lease
@@ -961,13 +961,32 @@ def _read_slack_socket_tokens() -> tuple[str, str]:
     return read_slack_secret("SLACK_APP_TOKEN") or "", read_slack_secret("SLACK_BOT_TOKEN") or ""
 
 
+async def _settle(task: asyncio.Future) -> None:
+    caller_cancelled = False
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            caller_cancelled = True
+    if not task.cancelled():
+        task.exception()
+    if caller_cancelled:
+        raise asyncio.CancelledError
+
+
+async def _stop_dispatcher(dispatcher) -> None:
+    stopping = asyncio.ensure_future(dispatcher.stop())
+    await _settle(stopping)
+    if not stopping.cancelled() and stopping.exception() is not None:
+        logger.error("Slack Socket Mode dispatcher stop failed", exc_info=stopping.exception())
+
+
 async def _connect_slack_dispatcher(app, app_token: str, bot_token: str) -> None:
     dispatcher = SocketModeDispatcher(app=app, app_token=app_token, bot_token=bot_token)
     try:
         await dispatcher.start()
     except BaseException:
-        with contextlib.suppress(Exception):
-            await asyncio.shield(dispatcher.stop())
+        await _stop_dispatcher(dispatcher)
         raise
     app.state.slack_socket_dispatcher = dispatcher
 
@@ -977,11 +996,21 @@ async def _disconnect_slack_dispatcher(app) -> None:
     if dispatcher is None:
         return
     try:
-        await asyncio.shield(dispatcher.stop())
-    except Exception:
-        logger.exception("Slack Socket Mode dispatcher stop failed")
+        await _stop_dispatcher(dispatcher)
     finally:
         app.state.slack_socket_dispatcher = None
+
+
+async def _hand_off_slack_lease(app, *, backoff_s: float) -> None:
+    task = getattr(app.state, "slack_socket_lease_task", None)
+    app.state.slack_socket_lease_task = None
+    if task is not None:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    await asyncio.sleep(backoff_s)
+    if not getattr(app.state, "slack_socket_closed", False):
+        await _start_slack_socket_transport(app)
 
 
 async def _supervise_slack_dispatcher(app, *, recheck_s: float) -> None:
@@ -1016,7 +1045,13 @@ async def _supervise_slack_dispatcher(app, *, recheck_s: float) -> None:
                         await _connect_slack_dispatcher(app, *tokens)
                         connected_tokens = tokens
                     except Exception:
-                        logger.exception("Slack Socket Mode connect failed; retrying in %ss", recheck_s)
+                        logger.exception("Slack Socket Mode connect failed; releasing the lease for %ss", recheck_s)
+                        if getattr(app.state, "slack_socket_closed", False):
+                            return
+                        app.state.slack_socket_handoff = asyncio.create_task(
+                            _hand_off_slack_lease(app, backoff_s=recheck_s), name="slack-socket-handoff"
+                        )
+                        return
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(wake.wait(), recheck_s)
             wake.clear()
@@ -1025,6 +1060,13 @@ async def _supervise_slack_dispatcher(app, *, recheck_s: float) -> None:
 
 
 async def _close_slack_socket_transport(app) -> None:
+    app.state.slack_socket_closed = True
+    handoff = getattr(app.state, "slack_socket_handoff", None)
+    app.state.slack_socket_handoff = None
+    if handoff is not None:
+        handoff.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await handoff
     unsubscribe = getattr(app.state, "slack_secrets_unsubscribe", None)
     app.state.slack_secrets_unsubscribe = None
     if unsubscribe is not None:

@@ -15,8 +15,8 @@
 
 ### Fixed
 - **Saving or rotating a Slack token now reaches Socket Mode without a
-  restart.** Saving, replacing or removing a Slack bot secret in
-  `/admin/server-config` restarts the gateway's Socket Mode connection with
-  the current tokens, so a first save turns Socket Mode on and a rotated
-  `SLACK_APP_TOKEN` replaces the old one. Previously the gateway kept the
-  tokens it read at start until it was restarted.
+  restart.** When `SLACK_APP_TOKEN` or `SLACK_BOT_TOKEN` changes in
+  `/admin/server-config`, the gateway reconnects Socket Mode with the new
+  pair within seconds: a first save turns it on, a rotation replaces the old
+  connection and removing either token turns it off. Previously the gateway
+  kept the tokens it read at start until it was restarted.
