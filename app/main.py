@@ -856,6 +856,7 @@ from app.instance_config import get_slack_transport
 from services.slack_bot.socket_mode_client import (
     SocketModeDispatcher,
     socket_mode_preflight,
+    socket_mode_runtime_preflight,
 )
 
 logger = logging.getLogger(__name__)
@@ -888,12 +889,6 @@ async def _start_slack_socket_transport(app) -> None:
     fail-closed gates. On any miss -> log + leave Slack HTTP-only; never
     crash and never start a dead WS.
 
-    Gateway-role gating and the token/workers preflight decide whether
-    this PROCESS participates at all — unrelated to cross-process
-    exclusivity, so both stay outside the lease below (a non-gateway
-    replica, or one with a broken Slack config, never even tries to
-    acquire the lease).
-
     Once a process passes those gates, it races every other
     Role.GATEWAY replica for the `slack-socket-mode` leader lease (see
     app/coordination/leases.py) — Slack's Socket Mode protocol allows
@@ -922,63 +917,48 @@ async def _start_slack_socket_transport(app) -> None:
         return
     if get_slack_transport() != "socket":
         return
-    try:
-        app_token, bot_token = await asyncio.to_thread(_read_slack_socket_tokens)
-    except Exception:
-        logger.warning("Slack Socket Mode: the vault could not be read at start; treating the tokens as unset")
-        app_token, bot_token = "", ""
-    ok, reason = _slack_socket_preflight(app_token, bot_token)
+    ok, reason = socket_mode_runtime_preflight(workers=_uvicorn_workers(), backend=_chat_coordination_backend())
     if not ok:
         logger.error("Slack Socket Mode disabled: %s", reason)
         return
 
-    app.state.slack_socket_lock = asyncio.Lock()
-    app.state.slack_socket_holding = False
+    lease_ttl_s = 15
+    app.state.slack_socket_wake = asyncio.Event()
+    app.state.slack_socket_supervisor = None
 
     async def _start() -> None:
-        async with app.state.slack_socket_lock:
-            try:
-                fresh_app_token, fresh_bot_token = await asyncio.to_thread(_read_slack_socket_tokens)
-                fresh_ok, fresh_reason = _slack_socket_preflight(fresh_app_token, fresh_bot_token)
-                if not fresh_ok:
-                    raise RuntimeError(f"Slack Socket Mode refused: {fresh_reason}")
-                await _connect_slack_dispatcher(app, fresh_app_token, fresh_bot_token)
-            except Exception:
-                logger.exception("Slack Socket Mode start() failed")
-                raise
-            app.state.slack_socket_holding = True
+        app.state.slack_socket_supervisor = asyncio.create_task(
+            _supervise_slack_dispatcher(app, recheck_s=lease_ttl_s), name="slack-socket-supervisor"
+        )
 
     async def _stop() -> None:
-        async with app.state.slack_socket_lock:
-            app.state.slack_socket_holding = False
-            await _disconnect_slack_dispatcher(app)
+        supervisor = app.state.slack_socket_supervisor
+        if supervisor is not None:
+            supervisor.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await supervisor
+        app.state.slack_socket_supervisor = None
 
     from app.coordination.leases import default_holder_id, run_with_lease
 
     app.state.slack_socket_lease_task = asyncio.create_task(
-        run_with_lease("slack-socket-mode", default_holder_id(), ttl_s=15, start=_start, stop=_stop),
+        run_with_lease("slack-socket-mode", default_holder_id(), ttl_s=lease_ttl_s, start=_start, stop=_stop),
         name="slack-socket-lease",
     )
     await asyncio.sleep(0)
+
+
+def _uvicorn_workers() -> int:
+    try:
+        return int(os.environ.get("UVICORN_WORKERS", "1"))
+    except ValueError:
+        return 1
 
 
 def _read_slack_socket_tokens() -> tuple[str, str]:
     from services.slack_bot.secrets import read_slack_secret
 
     return read_slack_secret("SLACK_APP_TOKEN") or "", read_slack_secret("SLACK_BOT_TOKEN") or ""
-
-
-def _slack_socket_preflight(app_token: str, bot_token: str) -> tuple[bool, str]:
-    try:
-        workers = int(os.environ.get("UVICORN_WORKERS", "1"))
-    except ValueError:
-        workers = 1
-    return socket_mode_preflight(
-        workers=workers,
-        app_token=app_token,
-        bot_token=bot_token,
-        backend=_chat_coordination_backend(),
-    )
 
 
 async def _connect_slack_dispatcher(app, app_token: str, bot_token: str) -> None:
@@ -994,52 +974,57 @@ async def _connect_slack_dispatcher(app, app_token: str, bot_token: str) -> None
 
 async def _disconnect_slack_dispatcher(app) -> None:
     dispatcher = getattr(app.state, "slack_socket_dispatcher", None)
-    app.state.slack_socket_dispatcher = None
     if dispatcher is None:
         return
     try:
         await asyncio.shield(dispatcher.stop())
     except Exception:
         logger.exception("Slack Socket Mode dispatcher stop failed")
+    finally:
+        app.state.slack_socket_dispatcher = None
 
 
-async def _reconnect_held_slack_dispatcher(app) -> None:
-    async with app.state.slack_socket_lock:
-        if not app.state.slack_socket_holding:
-            return
-        try:
-            app_token, bot_token = await asyncio.to_thread(_read_slack_socket_tokens)
-        except Exception:
-            logger.warning(
-                "Slack Socket Mode: the vault could not be read after a secret change; keeping the current tokens"
-            )
-            return
-        ok, reason = _slack_socket_preflight(app_token, bot_token)
+async def _supervise_slack_dispatcher(app, *, recheck_s: float) -> None:
+    connected_tokens: tuple[str, str] | None = None
+    refused_reason = ""
+    wake: asyncio.Event = app.state.slack_socket_wake
+    try:
+        while True:
+            try:
+                tokens = await asyncio.to_thread(_read_slack_socket_tokens)
+            except Exception:
+                logger.warning("Slack Socket Mode: the vault could not be read; keeping the current connection")
+                tokens = None
+            if tokens is not None:
+                ok, reason = socket_mode_preflight(
+                    workers=_uvicorn_workers(),
+                    app_token=tokens[0],
+                    bot_token=tokens[1],
+                    backend=_chat_coordination_backend(),
+                )
+                if not ok:
+                    await _disconnect_slack_dispatcher(app)
+                    connected_tokens = None
+                    if reason != refused_reason:
+                        logger.error("Slack Socket Mode off: %s", reason)
+                    refused_reason = reason
+                elif tokens != connected_tokens or app.state.slack_socket_dispatcher is None:
+                    refused_reason = ""
+                    await _disconnect_slack_dispatcher(app)
+                    connected_tokens = None
+                    try:
+                        await _connect_slack_dispatcher(app, *tokens)
+                        connected_tokens = tokens
+                    except Exception:
+                        logger.exception("Slack Socket Mode connect failed; retrying in %ss", recheck_s)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(wake.wait(), recheck_s)
+            wake.clear()
+    finally:
         await _disconnect_slack_dispatcher(app)
-        if not ok:
-            logger.error("Slack Socket Mode stopped: %s", reason)
-            return
-        try:
-            await _connect_slack_dispatcher(app, app_token, bot_token)
-        except Exception:
-            logger.exception("Slack Socket Mode reconnect after a secret change failed")
-
-
-async def _refresh_slack_socket_transport(app) -> None:
-    async with app.state.slack_socket_refresh_lock:
-        if app.state.slack_socket_closed:
-            return
-        try:
-            if getattr(app.state, "slack_socket_lease_task", None) is None:
-                await _start_slack_socket_transport(app)
-            else:
-                await _reconnect_held_slack_dispatcher(app)
-        except Exception:
-            logger.exception("Slack Socket Mode refresh failed (non-fatal)")
 
 
 async def _close_slack_socket_transport(app) -> None:
-    app.state.slack_socket_closed = True
     unsubscribe = getattr(app.state, "slack_secrets_unsubscribe", None)
     app.state.slack_secrets_unsubscribe = None
     if unsubscribe is not None:
@@ -1047,15 +1032,18 @@ async def _close_slack_socket_transport(app) -> None:
             unsubscribe()
         except Exception:
             logger.exception("slack-secrets-changed unsubscribe failed (non-fatal)")
-    refreshes = list(getattr(app.state, "slack_socket_refreshes", ()))
-    if refreshes:
-        await asyncio.gather(*refreshes, return_exceptions=True)
     task = getattr(app.state, "slack_socket_lease_task", None)
     app.state.slack_socket_lease_task = None
     if task is not None:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+    supervisor = getattr(app.state, "slack_socket_supervisor", None)
+    app.state.slack_socket_supervisor = None
+    if supervisor is not None:
+        supervisor.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await supervisor
 
 
 def _follow_slack_secret_changes(app) -> None:
@@ -1063,17 +1051,14 @@ def _follow_slack_secret_changes(app) -> None:
     from services.slack_bot.secrets import SLACK_SECRETS_CHANGED_CHANNEL
 
     loop = asyncio.get_running_loop()
-    app.state.slack_socket_refresh_lock = asyncio.Lock()
-    app.state.slack_socket_closed = False
-    app.state.slack_socket_refreshes = set()
 
-    def _schedule_refresh() -> None:
-        task = loop.create_task(_refresh_slack_socket_transport(app), name="slack-socket-refresh")
-        app.state.slack_socket_refreshes.add(task)
-        task.add_done_callback(app.state.slack_socket_refreshes.discard)
+    def _wake_supervisor() -> None:
+        wake = getattr(app.state, "slack_socket_wake", None)
+        if wake is not None:
+            wake.set()
 
     def _on_slack_secrets_changed(_message: str) -> None:
-        loop.call_soon_threadsafe(_schedule_refresh)
+        loop.call_soon_threadsafe(_wake_supervisor)
 
     app.state.slack_secrets_unsubscribe = coordination().subscribe(
         SLACK_SECRETS_CHANGED_CHANNEL, _on_slack_secrets_changed

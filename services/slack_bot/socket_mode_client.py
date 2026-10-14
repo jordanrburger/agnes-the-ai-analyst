@@ -85,6 +85,18 @@ def socket_mode_preflight(
     return True, ""
 
 
+def socket_mode_runtime_preflight(*, workers: int, backend: str = "memory") -> tuple[bool, str]:
+    if workers > 1 and backend != "redis":
+        return False, (
+            "Socket Mode requires a single worker (UVICORN_WORKERS > 1) "
+            "unless coordination.backend='redis' — without shared "
+            "coordination state, N workers fracture dedup"
+        )
+    if not _slack_sdk_importable():
+        return False, ("Socket Mode requires the 'slack-socket' extra — install with: pip install '.[slack-socket]'")
+    return True, ""
+
+
 class SocketModeImportError(RuntimeError):
     """Raised when transport=socket but slack_sdk is not importable."""
 

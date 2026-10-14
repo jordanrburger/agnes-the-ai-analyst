@@ -366,6 +366,7 @@ def test_start_slack_socket_transport_happy(monkeypatch, slack_vault):
     monkeypatch.setattr(main_mod, "get_slack_transport", lambda: "socket")
     monkeypatch.setattr(main_mod, "SocketModeDispatcher", FakeDispatcher)
     monkeypatch.setattr(main_mod, "socket_mode_preflight", lambda **k: (True, ""))
+    monkeypatch.setattr(main_mod, "socket_mode_runtime_preflight", lambda **k: (True, ""))
     slack_vault(SLACK_APP_TOKEN="xapp-a", SLACK_BOT_TOKEN="xoxb-b")
     monkeypatch.setenv("UVICORN_WORKERS", "1")
 
@@ -423,6 +424,7 @@ def test_slack_secret_change_restarts_socket_mode_with_fresh_tokens(monkeypatch,
         "socket_mode_preflight",
         lambda *, app_token, bot_token, **_: (bool(app_token and bot_token), "token missing"),
     )
+    monkeypatch.setattr(main_mod, "socket_mode_runtime_preflight", lambda **k: (True, ""))
     monkeypatch.setenv("UVICORN_WORKERS", "1")
     app = SimpleNamespace(state=SimpleNamespace())
 
@@ -435,7 +437,8 @@ def test_slack_secret_change_restarts_socket_mode_with_fresh_tokens(monkeypatch,
     async def _run():
         await main_mod._start_slack_socket_transport(app)
         main_mod._follow_slack_secret_changes(app)
-        assert app.state.slack_socket_lease_task is None
+        await _until(lambda: app.state.slack_socket_supervisor is not None)
+        assert seen == []
 
         slack_vault(SLACK_APP_TOKEN="xapp-first", SLACK_BOT_TOKEN="xoxb-bot")
         announce_slack_secrets_changed()
@@ -445,13 +448,17 @@ def test_slack_secret_change_restarts_socket_mode_with_fresh_tokens(monkeypatch,
         announce_slack_secrets_changed()
         await _until(lambda: seen[1:] == [("stop", "xapp-first"), ("start", "xapp-second")])
 
+        slack_vault()
+        announce_slack_secrets_changed()
+        await _until(lambda: seen[3:] == [("stop", "xapp-second")])
+
         await main_mod._close_slack_socket_transport(app)
-        assert seen[-1] == ("stop", "xapp-second")
+        slack_vault(SLACK_APP_TOKEN="xapp-third", SLACK_BOT_TOKEN="xoxb-bot")
         announce_slack_secrets_changed()
         await asyncio.sleep(0)
-        await _until(lambda: not app.state.slack_socket_refreshes)
         assert len(seen) == 4
         assert app.state.slack_socket_lease_task is None
+        assert app.state.slack_socket_supervisor is None
 
     try:
         asyncio.run(_run())
@@ -475,7 +482,7 @@ def test_start_slack_socket_transport_failclosed_on_preflight(monkeypatch, slack
     from types import SimpleNamespace
 
     monkeypatch.setattr(main_mod, "get_slack_transport", lambda: "socket")
-    monkeypatch.setattr(main_mod, "socket_mode_preflight", lambda **k: (False, "SLACK_APP_TOKEN missing"))
+    monkeypatch.setattr(main_mod, "socket_mode_runtime_preflight", lambda **k: (False, "Socket Mode requires a single worker"))
     slack_vault(SLACK_APP_TOKEN="", SLACK_BOT_TOKEN="")
     caplog.set_level(logging.ERROR, logger="app.main")
     app = SimpleNamespace(state=SimpleNamespace())
@@ -514,6 +521,7 @@ def test_start_slack_socket_transport_routes_through_run_with_lease(monkeypatch,
     monkeypatch.setattr(main_mod, "get_slack_transport", lambda: "socket")
     monkeypatch.setattr(main_mod, "SocketModeDispatcher", FakeDispatcher)
     monkeypatch.setattr(main_mod, "socket_mode_preflight", lambda **k: (True, ""))
+    monkeypatch.setattr(main_mod, "socket_mode_runtime_preflight", lambda **k: (True, ""))
     monkeypatch.setattr("app.coordination.leases.run_with_lease", fake_run_with_lease)
     slack_vault(SLACK_APP_TOKEN="xapp-a", SLACK_BOT_TOKEN="xoxb-b")
     monkeypatch.setenv("UVICORN_WORKERS", "1")

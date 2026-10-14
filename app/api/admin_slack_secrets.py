@@ -12,6 +12,7 @@ mirroring the MCP secret endpoints).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -89,7 +90,7 @@ async def set_slack_secret(
             detail="vault_key_not_configured: set AGNES_VAULT_KEY on the server before storing secrets",
         ) from exc
     _audit(user["id"], "slack.secret.set", f"slack_secret:{name}")
-    announce_slack_secrets_changed()
+    await asyncio.to_thread(announce_slack_secrets_changed)
 
 
 @router.delete("/slack-secrets/{name}", status_code=204)
@@ -102,4 +103,4 @@ async def delete_slack_secret(
         raise HTTPException(status_code=400, detail="unknown_slack_secret")
     system_secrets_repo().delete(name)
     _audit(user["id"], "slack.secret.clear", f"slack_secret:{name}")
-    announce_slack_secrets_changed()
+    await asyncio.to_thread(announce_slack_secrets_changed)
