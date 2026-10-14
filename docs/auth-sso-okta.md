@@ -60,21 +60,27 @@ and returns it only from the userinfo endpoint. When the ID token has no
 `email_verified` from that answer only when its `sub` equals the ID token's
 `sub` and its `email` equals the ID token's `email`. The endpoint must be an
 `https://` URL on the issuer's host, and the request goes through the same
-guarded HTTP client as the rest of the sign-in. An explicit
-`email_verified: false` in the ID token is final and the userinfo endpoint is
-not asked. A generic provider that publishes the claim in neither place has
-to be configured to emit it.
+guarded HTTP client as the rest of the sign-in. An endpoint off the issuer's
+host, an error response or an unreachable endpoint ends the sign-in with
+`sso_oauth_failed` (the server log names the cause), not with a claim about
+the user's email. An explicit `email_verified: false` in the ID token is final
+and the userinfo endpoint is not asked. A generic provider that publishes the
+claim in neither place, or publishes no userinfo endpoint, has to be
+configured to emit it.
 
 Where the issuer may point is restricted, because the server fetches it:
 the host must be a public name (not an IP literal, `localhost`, or a name
 that resolves to a private, loopback, link-local or reserved address), and
 the discovery document's `authorization_endpoint`, `token_endpoint` and
 `jwks_uri` must all be `https://` URLs on the issuer's own host (an Okta
-custom domain and a custom authorization server both keep them there). The
-checks run when the config is saved, in *Test config*, and again on every
-sign-in before the client secret is sent anywhere; every request the
-sign-in makes to the issuer goes through the same guarded HTTP client the
-Okta group source uses (DNS pinned at connect time, `https://` only,
+custom domain and a custom authorization server both keep them there). A
+discovery document that carries HTTP client options at its top level
+(`proxy`, `verify`, `timeout`, `headers`, `token_placement` and the like) is
+refused as well, because the OAuth library would apply them to its own
+requests. The checks run when the config is saved, in *Test config*, and
+again on every sign-in before the client secret is sent anywhere; every
+request the sign-in makes to the issuer goes through the same guarded HTTP
+client the Okta group source uses (DNS pinned at connect time, `https://` only,
 redirects re-validated). An identity provider on a private network is
 reachable only when the operator lists its host in
 `security.ssrf_allowed_hosts`; the allowlist admits private-network

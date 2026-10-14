@@ -290,9 +290,7 @@ def test_admin_relink_drops_the_binding_and_the_membership_snapshot(sso_pg):
     sharepoint_memberships_repo().replace_user_snapshot(
         user["id"], tenant_id=OTHER_TENANT, object_id="oid-old", account_enabled=True, user_type="Member", members=()
     )
-    r = client.post(
-        f"/api/users/{user['id']}/identity-relink", headers={"Authorization": f"Bearer {admin_token}"}
-    )
+    r = client.post(f"/api/users/{user['id']}/identity-relink", headers={"Authorization": f"Bearer {admin_token}"})
     assert r.status_code == 200
     assert r.json() == {"user_id": user["id"], "identity_removed": True, "snapshot_dropped": True}
     assert user_external_identities_repo().get_by_user_id(user["id"]) is None
@@ -631,7 +629,7 @@ def test_callback_okta_error_paths(sso_okta_pg, monkeypatch):
     cases = [
         (_okta_userinfo(email=""), "sso_no_email"),
         (_okta_userinfo(email_verified=False), "sso_email_unverified"),
-        (unverified, "sso_email_unverified"),
+        (unverified, "sso_oauth_failed"),
         (_okta_userinfo(sub=""), "sso_no_subject"),
         (_okta_userinfo(iss="https://other.okta.com"), "sso_wrong_issuer"),
         (_okta_userinfo(aud="someone-else"), "sso_wrong_audience"),
@@ -675,18 +673,20 @@ def test_callback_okta_reads_email_verified_from_userinfo_when_the_id_token_omit
 def test_callback_okta_userinfo_cannot_verify_a_different_identity(sso_okta_pg, monkeypatch):
     client, _ = sso_okta_pg
     without_claim = _okta_id_token_without_email_verified()
+    off_host = _okta_metadata(userinfo_endpoint="https://evil.example/userinfo")
     cases = [
-        (without_claim, {**_OKTA_USERINFO_ANSWER, "sub": "00uSOMEONEELSE"}, None, 1),
-        (without_claim, {**_OKTA_USERINFO_ANSWER, "email": "other@example.com"}, None, 1),
-        (without_claim, {**_OKTA_USERINFO_ANSWER, "email_verified": False}, None, 1),
-        (without_claim, {"sub": "00u1abcDEF", "email": "user@example.com"}, None, 1),
-        (without_claim, _OKTA_USERINFO_ANSWER, _okta_metadata(userinfo_endpoint="https://evil.example/userinfo"), 0),
-        (without_claim, _OKTA_USERINFO_ANSWER, _okta_metadata(userinfo_endpoint=None), 0),
-        (_okta_userinfo(email_verified=False), _OKTA_USERINFO_ANSWER, None, 0),
+        (without_claim, {**_OKTA_USERINFO_ANSWER, "sub": "00uSOMEONEELSE"}, None, 1, "sso_email_unverified"),
+        (without_claim, {**_OKTA_USERINFO_ANSWER, "email": "other@example.com"}, None, 1, "sso_email_unverified"),
+        (without_claim, {**_OKTA_USERINFO_ANSWER, "email_verified": False}, None, 1, "sso_email_unverified"),
+        (without_claim, {"sub": "00u1abcDEF", "email": "user@example.com"}, None, 1, "sso_email_unverified"),
+        (without_claim, _OKTA_USERINFO_ANSWER, _okta_metadata(userinfo_endpoint=None), 0, "sso_email_unverified"),
+        (_okta_userinfo(email_verified=False), _OKTA_USERINFO_ANSWER, None, 0, "sso_email_unverified"),
+        (without_claim, _OKTA_USERINFO_ANSWER, off_host, 0, "sso_oauth_failed"),
+        (without_claim, None, None, 1, "sso_oauth_failed"),
     ]
-    for id_token, answer, metadata, expected_calls in cases:
+    for id_token, answer, metadata, expected_calls, expected_error in cases:
         fake, r = _run_flow(client, monkeypatch, userinfo=id_token, userinfo_response=answer, metadata=metadata)
-        assert r.headers["location"] == "/login?error=sso_email_unverified", answer
+        assert r.headers["location"] == f"/login?error={expected_error}", answer
         assert "access_token" not in r.headers.get("set-cookie", "")
         assert fake.userinfo.await_count == expected_calls, answer
 

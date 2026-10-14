@@ -5,6 +5,8 @@ from ipaddress import ip_address
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+from authlib.integrations.httpx_client.utils import HTTPX_CLIENT_KWARGS
+
 ENTRA = "entra"
 OKTA = "okta"
 GENERIC = "generic"
@@ -163,6 +165,19 @@ def destination_error(issuer: str | None) -> str | None:
 
 _ENDPOINT_KEYS = ("authorization_endpoint", "token_endpoint", "jwks_uri")
 
+_CLIENT_OPTION_KEYS = frozenset(HTTPX_CLIENT_KWARGS) | {
+    "client_id",
+    "client_secret",
+    "token_endpoint_auth_method",
+    "revocation_endpoint_auth_method",
+    "scope",
+    "redirect_uri",
+    "token",
+    "token_placement",
+    "update_token",
+    "leeway",
+}
+
 
 def metadata_error(document: dict[str, Any], cfg: dict[str, Any]) -> str | None:
     if not uses_issuer(preset_of(cfg)):
@@ -170,6 +185,9 @@ def metadata_error(document: dict[str, Any], cfg: dict[str, Any]) -> str | None:
     published = normalize_issuer(str(document.get("issuer") or ""))
     if published != normalize_issuer(cfg.get("issuer")):
         return f"discovery document names issuer {published or '(none)'!r}, not the configured issuer"
+    overrides = sorted(_CLIENT_OPTION_KEYS.intersection(document))
+    if overrides:
+        return f"discovery document sets HTTP client options {overrides}"
     for key in _ENDPOINT_KEYS:
         problem = endpoint_error(document, cfg, key)
         if problem:
