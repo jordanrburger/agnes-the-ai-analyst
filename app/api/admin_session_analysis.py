@@ -624,9 +624,12 @@ def status(_user: dict = Depends(require_admin)) -> dict:
     repo = _repo()
     last_run = None
     try:
+        from services.session_processors.facets_store import LEDGER_NAME
         from src.repositories import session_processor_state_repo
 
-        last_run = session_processor_state_repo().max_processed_at("facets")
+        state = session_processor_state_repo()
+        runs = [state.max_processed_at(name) for name in ("facets", LEDGER_NAME)]
+        last_run = max((run for run in runs if run is not None), default=None)
     except Exception:
         # Never let an observability read break the page that reports it.
         logger.debug("session-analysis: could not read the last processor run", exc_info=True)
@@ -682,8 +685,8 @@ def run_now(
             skipped.append({"corpus": "analyst", "reason": "not in session_analysis.corpora"})
         else:
             from app.api.admin import _get_processor_run_lock, _session_processor_max_per_run
-            from services.session_pipeline.runner import run_processor
             from services.session_processors.facets import build_facets_processor
+            from services.session_processors.facets_store import run_facets_tick
 
             # Share the generic endpoint's lock. Without it a manual run and
             # the scheduled one can overlap and extract the same pending
@@ -712,7 +715,7 @@ def run_now(
                         )
                         if isinstance(c, int) and c > 0
                     ]
-                    stats = run_processor(None, proc, max_sessions_per_run=min(caps) if caps else None)
+                    stats = run_facets_tick(None, proc, max_sessions_per_run=min(caps) if caps else None)
                     started.append("analyst")
                     skipped.append(
                         {"corpus": "analyst", "stats": {k: v for k, v in stats.items() if k != "errors_detail"}}
@@ -846,6 +849,20 @@ def _facet_row(source: str, thread_id: str) -> dict | None:
     return None
 
 
+def _store_record(thread_id: str) -> ConversationRecord | None:
+    if not _use_pg():
+        return None
+    from services.session_processors.facets_store import record_from_store
+    from src.repositories import client_sessions_repo
+
+    store = client_sessions_repo()
+    for client in ("claude_code", "codex"):
+        session = store.find(client, thread_id)
+        if session and session["has_telemetry"]:
+            return record_from_store(session, store.events(session["id"]))
+    return None
+
+
 def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
     """Reassemble the analyst-corpus ``ConversationRecord`` for ``thread_id``
     from the JSONL still on disk, or ``None`` when it cannot be found.
@@ -863,6 +880,9 @@ def _locate_analyst_record(thread_id: str) -> ConversationRecord | None:
     from services.session_processors.facets import record_from_turns
     from src.repositories import usage_repo
 
+    stored = _store_record(thread_id)
+    if stored is not None:
+        return stored
     repo = usage_repo()
     filters = {"since": _dt(1970, 1, 1, tzinfo=UTC), "q": thread_id}
     rows = repo.sessions_list(filters, sort_col="started_at", direction="DESC", limit=10, offset=0)

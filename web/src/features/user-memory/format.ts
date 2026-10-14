@@ -1,13 +1,5 @@
 import type { MemoryRow } from './api'
 
-export function noteDate(row: MemoryRow): string {
-  const iso = row.activated_at ?? row.created_at
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (isNaN(d.getTime())) return ''
-  return d.toLocaleDateString('en', { day: 'numeric', month: 'short', year: 'numeric' })
-}
-
 export function budgetLine(active: MemoryRow[]): string {
   const chars = active.reduce((sum, row) => sum + row.content.length, 0)
   const noun = active.length === 1 ? 'note' : 'notes'

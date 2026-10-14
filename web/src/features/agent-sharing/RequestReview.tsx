@@ -2,7 +2,7 @@ import { Button, ButtonInline, Collapsible, TooltipProvider } from '@keboola/des
 import { Check, ChevronRight, History as HistoryIcon, UserX } from '@keboola/design/icons'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import { KindTile, SidePanel, StateView } from '../../patterns'
+import { KindTile, SidePanel, StateView, Timestamp } from '../../patterns'
 import { History, ShareLine } from '../admin-agents/AgentPanel'
 import { firstName, ownerLabel, type PendingActions } from '../admin-agents/PendingBlock'
 import type {
@@ -11,7 +11,6 @@ import type {
   SharePreview,
   SharePreviewItem,
 } from '../admin-agents/types'
-import { formatDay } from '../admin-agents/format'
 import { ApprovalLines, ApprovalScope } from './ApprovalLines'
 import { STALE_CLASS } from './RequestList'
 import { ItemRow } from './ReviewItems'
@@ -162,14 +161,18 @@ function PastDeclines({ history }: { history: UseQueryResult<AgentShareHistory> 
     .sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''))
   const [latest, ...rest] = declined
   if (!latest) return null
-  const day = formatDay(latest.at)
   return (
     <div className="rd-prior">
       <HistoryIcon aria-hidden />
       <span>
         Declined for {latest.is_everyone ? 'everyone' : latest.group}
-        {day ? ` on ${day}` : ''}: “{latest.note}”
-        {rest.length > 0 ? ` and ${rest.length} more` : ''}
+        {latest.at ? (
+          <>
+            {' · '}
+            <Timestamp value={latest.at} />
+          </>
+        ) : null}
+        : “{latest.note}”{rest.length > 0 ? ` and ${rest.length} more` : ''}
       </span>
     </div>
   )

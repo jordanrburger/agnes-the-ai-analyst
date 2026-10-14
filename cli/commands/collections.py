@@ -586,6 +586,8 @@ def _reindex_status_line(status: dict) -> str:
         line += f"  error={status['error']}"
     if status.get("up_to_date_as_of"):
         line += f"  up_to_date_as_of={status['up_to_date_as_of']}"
+    if status.get("permission_check") == "waiting":
+        line += "  new and changed files appear after a permission check"
     return line
 
 
@@ -611,7 +613,9 @@ def reindex_folder(
             queued = api_post_json(base, {**target, "confirm_large": yes})
             job = queued["job_id"]
             if not as_json:
-                typer.echo(f"reindex queued: {job}  about {queued['files_in_folder']:,} file(s) in {queued['path']}")
+                typer.echo(
+                    f"reindex queued: {job}  about {queued['files_in_folder']:,} file(s) in {queued.get('path') or 'the folder'}"
+                )
                 if queued.get("size_level"):
                     typer.echo(_REINDEX_SIZE_NOTES[queued["size_level"]])
         status = api_get_json(f"{base}/{encode_segment(job)}")
@@ -626,7 +630,7 @@ def reindex_folder(
                 typer.echo(json_lib.dumps(body, indent=2))
                 raise typer.Exit(1) from None
             typer.echo(
-                f"{body['path']} holds about {body['files_in_folder']:,} files. "
+                f"{body.get('path') or 'The folder'} holds about {body['files_in_folder']:,} files. "
                 f"{_REINDEX_SIZE_NOTES[body['size_level']]} Nothing was started; add --yes to start it anyway.",
                 err=True,
             )

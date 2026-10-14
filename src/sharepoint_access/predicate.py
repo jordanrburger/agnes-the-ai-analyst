@@ -171,3 +171,12 @@ def bound_file_exists_sql(file_id_col: str, sets: ReadableSets) -> tuple[str, di
         "AND b.binding_state = 'verified' AND b.acl_set_id = ANY(:rs_sp_sets))"
     )
     return text, _sets_param(sets)
+
+
+def collection_has_bound_file_sql(corpus_id_col: str, sets: ReadableSets) -> tuple[str, dict[str, Any]]:
+    text = (
+        "(SELECT TRUE FROM unnest(CAST(:rs_sp_sets AS bigint[])) AS s(id)"
+        " CROSS JOIN LATERAL (SELECT 1 FROM sp_file_bindings b WHERE b.corpus_id = "
+        f"{corpus_id_col} AND b.acl_set_id = s.id AND b.binding_state = 'verified' LIMIT 1) AS bound LIMIT 1)"
+    )
+    return text, _sets_param(sets)

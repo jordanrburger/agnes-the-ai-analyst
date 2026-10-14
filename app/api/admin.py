@@ -15943,7 +15943,12 @@ def run_session_processor(
     stats: dict = {}
     job_error: Exception | None = None
     try:
-        stats = _run_processor(job_conn, proc, max_sessions_per_run=session_processor_cap)
+        if processor == "facets":
+            from services.session_processors.facets_store import run_facets_tick
+
+            stats = run_facets_tick(job_conn, proc, max_sessions_per_run=session_processor_cap)
+        else:
+            stats = _run_processor(job_conn, proc, max_sessions_per_run=session_processor_cap)
         # Rebuild daily rollups after a successful usage run so the
         # marketplace / admin dashboards see fresh aggregates. Backend-aware
         # (#728 — the free-function DuckDB-only producer left rollups
@@ -15983,6 +15988,8 @@ def run_session_processor(
         "errors": stats.get("errors", 0),
         "items_extracted": stats.get("items_extracted", 0),
     }
+    if "store" in stats:
+        audit_params["store"] = stats["store"]
     if job_error is not None:
         audit_params["unhandled_error"] = f"{type(job_error).__name__}: {job_error}"
 

@@ -30675,8 +30675,15 @@
             "type": "string"
           },
           "path": {
-            "title": "Path",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
           },
           "size_level": {
             "anyOf": [
@@ -30707,7 +30714,6 @@
         "required": [
           "job_id",
           "state",
-          "path",
           "files_in_folder",
           "size_level"
         ],
@@ -30791,8 +30797,27 @@
             "type": "string"
           },
           "path": {
-            "title": "Path",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "permission_check": {
+            "anyOf": [
+              {
+                "const": "waiting",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permission Check"
           },
           "started_at": {
             "anyOf": [
@@ -30832,7 +30857,6 @@
         "required": [
           "job_id",
           "state",
-          "path",
           "started_at",
           "finished_at",
           "counts",
@@ -119571,7 +119595,7 @@
     },
     "/api/collections/{collection_id}/folder-reindex": {
       "post": {
-        "description": "Queue a reindex of one SharePoint folder of a collection. It runs apart from the connection's\nbackground sync: new and changed files are indexed and files deleted from the folder are removed.\nEvery refusal answers the same 404, so the endpoint cannot be used to probe for folders. A folder of\nmore than 5,000 files answers 409 folder_is_large and queues nothing until confirm_large is true.",
+        "description": "Queue a reindex of one SharePoint folder of a collection. It runs apart from the connection's\nbackground sync: new and changed files are indexed and files deleted from the folder are removed.\nEvery refusal answers the same 404, so the endpoint cannot be used to probe for folders. A folder of\nmore than 5,000 files answers 409 folder_is_large and queues nothing until confirm_large is true.\nUnder the Document read model the caller must also be able to open the folder in SharePoint, the\nanswers carry no path, and reindexed files stay hidden until a permission check.",
         "operationId": "request_folder_reindex_api_collections__collection_id__folder_reindex_post",
         "parameters": [
           {

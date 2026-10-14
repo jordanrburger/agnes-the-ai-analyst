@@ -31,6 +31,9 @@ class CandidateOverlay:
     remove: frozenset[str] = frozenset()
     support: Mapping[str, int] = field(default_factory=dict)
 
+    def row_ids(self) -> frozenset[str]:
+        return frozenset(self.replace) | {str(row["id"]) for row in self.add}
+
     def fingerprint(self) -> str:
         body = {
             "proposals": list(self.proposal_ids),

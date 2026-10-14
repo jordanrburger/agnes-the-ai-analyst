@@ -1,7 +1,7 @@
 import { Link } from '@keboola/design'
-import type { Column } from '../../patterns'
+import { Timestamp, type Column } from '../../patterns'
 import type { MemoryRow } from './api'
-import { flagReasons, noteDate } from './format'
+import { flagReasons } from './format'
 
 function NoteCell({ row, replaced }: { row: MemoryRow; replaced?: MemoryRow }) {
   const flags = flagReasons(row)
@@ -22,10 +22,10 @@ function NoteCell({ row, replaced }: { row: MemoryRow; replaced?: MemoryRow }) {
 }
 
 function SourceCell({ row }: { row: MemoryRow }) {
-  const date = noteDate(row)
+  const iso = row.activated_at ?? row.created_at
   return (
     <div className="tw:flex tw:flex-col tw:gap-1 tw:text-xs tw:text-muted-foreground">
-      {date && <span>{date}</span>}
+      {iso && <Timestamp value={iso} />}
       {row.source_session_id && (
         <Link href={'/chat?session=' + encodeURIComponent(row.source_session_id)}>
           From a conversation
