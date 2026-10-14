@@ -36,7 +36,7 @@ def _proposal(conn, pid: str, *, status: str, created_by: str, kinds: list[str])
         )
 
 
-def test_upgrade_moves_only_open_gap_only_agent_proposals(pg_engine):
+def test_upgrade_moves_only_open_or_dismissed_gap_only_agent_proposals(pg_engine):
     from alembic import command
 
     cfg = _cfg(str(pg_engine.url))
@@ -46,6 +46,7 @@ def test_upgrade_moves_only_open_gap_only_agent_proposals(pg_engine):
         _proposal(conn, "gap_verified", status="verified", created_by="improvement-agent", kinds=["source_gap"])
         _proposal(conn, "mixed", status="unverified", created_by="improvement-agent", kinds=["source_gap", "user_taught"])
         _proposal(conn, "decided", status="rejected", created_by="improvement-agent", kinds=["source_gap"])
+        _proposal(conn, "applied", status="applied", created_by="improvement-agent", kinds=["source_gap"])
         _proposal(conn, "taught", status="drafted", created_by="improvement-agent", kinds=["user_taught"])
         _proposal(conn, "by_admin", status="drafted", created_by="admin1", kinds=["source_gap"])
     command.upgrade(cfg, _THIS)
@@ -59,7 +60,8 @@ def test_upgrade_moves_only_open_gap_only_agent_proposals(pg_engine):
         "gap": ("source_gap", "unverified"),
         "gap_verified": ("source_gap", "verified"),
         "mixed": ("memory", "unverified"),
-        "decided": ("memory", "rejected"),
+        "decided": ("source_gap", "rejected"),
+        "applied": ("memory", "applied"),
         "taught": ("memory", "drafted"),
         "by_admin": ("memory", "drafted"),
     }
