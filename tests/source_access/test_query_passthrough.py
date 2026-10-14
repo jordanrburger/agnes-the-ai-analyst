@@ -74,6 +74,25 @@ def test_dry_run_uses_user_credential(passthrough):
     assert call["max_bytes_billed"] == DEFAULT_CAP
 
 
+def test_a_dry_run_in_passthrough_makes_no_bigquery_call_and_reports_the_cap(passthrough):
+    r = passthrough.client.post(
+        "/api/query",
+        json={"sql": "SELECT * FROM ue WHERE country = 'CZ'", "dry_run": True},
+        headers=_auth(passthrough.token),
+    )
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["engine"] == "bigquery"
+    assert body["estimated_bytes"] is None
+    assert body["would_exceed_scan_cap"] is None
+    assert body["scan_cap_bytes"] == DEFAULT_CAP
+    assert "`test-data-prj.fin.ue`" in body["rewritten_sql"]
+    assert passthrough.token_calls == ["admin1"]
+    assert passthrough.runner.calls == []
+    _no_bigquery_on_analytics(passthrough.analytics)
+
+
 def test_a_query_without_a_deadline_gets_the_configured_bigquery_timeout(passthrough):
     passthrough.monkeypatch.setattr("connectors.bigquery.delegated.query_timeout_s", lambda: 42.0)
 

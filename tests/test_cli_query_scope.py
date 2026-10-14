@@ -277,3 +277,66 @@ class TestProfileMismatchNeverFallsBack:
         assert result.exit_code == 2, result.output
         assert "bound to CLI profile 'acme'" in result.output
         assert "agnes --profile default explore --remote" in result.output
+
+
+class TestDryRun:
+    _REPORT = {
+        "dry_run": True,
+        "engine": "bigquery",
+        "estimated_bytes": 1024 * 1024,
+        "scan_cap_bytes": 5 * 1024**3,
+        "would_exceed_scan_cap": False,
+        "rewritten_sql": "SELECT order_id FROM `prj.finance.ue`",
+        "rewritten_sql_withheld": None,
+    }
+
+    @pytest.fixture
+    def server_accepts_dry_run(self):
+        with patch("cli.lib.query_dry_run.server_supports_query_dry_run", return_value=True):
+            yield
+
+    def test_server_dry_run_prints_engine_estimate_cap_and_rewritten_sql(self, server_accepts_dry_run):
+        with patch("cli.client.api_post", return_value=_resp(200, self._REPORT)) as mock_post:
+            result = runner.invoke(app, ["query", "--scope", "server", "--dry-run", "SELECT order_id FROM ue"])
+        assert result.exit_code == 0, result.output
+        assert mock_post.call_args.kwargs["json"] == {"sql": "SELECT order_id FROM ue", "dry_run": True}
+        assert "BigQuery" in result.output
+        assert "1.0 MB" in result.output
+        assert "within it" in result.output
+        assert "`prj.finance.ue`" in result.output
+
+    def test_json_prints_the_server_response_and_a_withheld_statement_says_why(self, server_accepts_dry_run):
+        withheld = {**self._REPORT, "rewritten_sql": None, "rewritten_sql_withheld": "access_policy"}
+        with patch("cli.client.api_post", return_value=_resp(200, withheld)):
+            as_json = runner.invoke(app, ["query", "--scope", "server", "--dry-run", "--json", "SELECT 1"])
+            as_text = runner.invoke(app, ["query", "--scope", "server", "--dry-run", "SELECT 1"])
+        assert json.loads(as_json.output) == withheld
+        assert "withheld" in as_text.output
+        assert "access policy" in as_text.output
+
+    def test_a_statement_that_would_run_locally_never_calls_the_server(self, tmp_config):
+        import duckdb
+
+        db_dir = tmp_config / "local" / "user" / "duckdb"
+        db_dir.mkdir(parents=True)
+        conn = duckdb.connect(str(db_dir / "analytics.duckdb"))
+        conn.execute("CREATE TABLE nums (n INTEGER)")
+        conn.close()
+
+        with patch("cli.client.api_post") as mock_post:
+            result = runner.invoke(app, ["query", "--dry-run", "SELECT SUM(n) FROM nums"])
+        assert result.exit_code == 0, result.output
+        assert "this machine" in result.output
+        assert "DuckDB" in result.output
+        mock_post.assert_not_called()
+
+    def test_a_server_without_the_capability_is_never_sent_the_statement(self):
+        with (
+            patch("cli.lib.server_features.cached_server_features", return_value=set()),
+            patch("cli.lib.server_features.refresh_server_features", return_value=set()),
+            patch("cli.client.api_post") as mock_post,
+        ):
+            result = runner.invoke(app, ["query", "--scope", "server", "--dry-run", "SELECT 1"])
+        assert result.exit_code == 1
+        assert "does not advertise dry-run support" in result.output
+        mock_post.assert_not_called()

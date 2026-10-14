@@ -244,6 +244,16 @@ server-side: `agnes query --remote "SELECT COUNT(*) FROM web_sessions"`.
 Very expensive remote queries are stopped by a cost limit. If you hit it,
 narrow the `--where` or switch to a snapshot.
 
+**See what a query would cost before you run it.** `agnes query --dry-run
+"SELECT …"` runs nothing. It prints where the statement would run, how much
+BigQuery would scan, whether the cost limit would stop it, and the SQL as
+{{ brand }} would send it, with table names turned into the real tables, so a
+wrong rewrite is easy to spot. That SQL is left out when a table in the
+statement has an access policy. A query that reads BigQuery under your own
+Google account has no estimate, because BigQuery applies the cost limit when
+it runs. Add `--json` for the raw answer. If the server is too old to support
+dry runs, the command stops without sending anything.
+
 A query that runs on BigQuery is refused with `bq_sql_read_differently` when
 BigQuery would read one of its strings or comments differently than
 {{ brand }}'s access checks do. The usual causes are a backslash inside a

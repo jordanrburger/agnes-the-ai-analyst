@@ -187,6 +187,30 @@ class TestQueryTool:
             assert advisory["truncated"] is True
 
 
+    def test_dry_run_posts_the_flag_and_returns_the_report_without_rows(self):
+        srv = _import_server()
+        report = {"dry_run": True, "engine": "bigquery", "estimated_bytes": 10, "rewritten_sql": "SELECT 1"}
+        with (
+            patch("cli.mcp.server.server_supports_query_dry_run", return_value=True),
+            patch("cli.mcp.server.api_post_json", return_value=report) as post,
+        ):
+            result = srv.query("SELECT 1", scope="server", dry_run=True)
+        assert post.call_args.args[1]["dry_run"] is True
+        assert result["engine"] == "bigquery"
+        assert result["scope"] == "server"
+        assert "rows" not in result
+
+    def test_dry_run_against_a_server_without_the_capability_sends_nothing(self):
+        srv = _import_server()
+        with (
+            patch("cli.mcp.server.server_supports_query_dry_run", return_value=False),
+            patch("cli.mcp.server.api_post_json") as post,
+        ):
+            with pytest.raises(ValueError, match="dry-run support"):
+                srv.query("SELECT 1", scope="server", dry_run=True)
+        post.assert_not_called()
+
+
 class TestQueryLocalTool:
     def test_queries_local_duckdb(self, tmp_path):
         import duckdb

@@ -589,7 +589,9 @@ and the callback on the canonical host does not see it.
   analytics connection or the DuckLake reader.
 - The statement runs through BigQuery `jobs.query`. The consent scope is
   read-only, which `jobs.insert` refuses, so passthrough has no dry run and no
-  byte estimate before execution. Instead BigQuery enforces
+  byte estimate before execution (`POST /api/query` with `dry_run` makes no
+  BigQuery call for such a statement and reports `estimated_bytes: null`).
+  Instead BigQuery enforces
   `maximumBytesBilled` = `data_source.bigquery.bq_max_scan_bytes` (default
   5 GiB); a query over the cap answers `400 remote_scan_too_large` with no
   snapshot suggestion. Setting `bq_max_scan_bytes` to `0` disables the cap,

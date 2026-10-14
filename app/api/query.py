@@ -2074,9 +2074,26 @@ def _policy_tables_touched(sql: str, sql_lower: str, policied_table_ids, bq_refe
     masked = mask_backticks(sql_lower)
     for row in table_registry_repo().list_all():
         name = row.get("name")
-        if row.get("id") and row.get("access_policy_sql") and name and name_reference_re(str(name).lower()).search(masked):
+        if not (row.get("id") and row.get("access_policy_sql") and name):
+            continue
+        if name_reference_re(str(name).lower()).search(masked):
             touched.add(row["id"])
     return sorted(touched)
+
+
+@contextlib.contextmanager
+def _policy_errors_as_http(sql: str, conn, user, allowed):
+    try:
+        yield
+    except PolicyNameCollision as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"reason": "policy_name_collision", "table": exc.table_id, "fix": "rename your CTE"},
+        )
+    except PolicyIdentityUnresolvable:
+        raise HTTPException(status_code=403, detail={"reason": "policy_identity_unresolvable"})
+    except PolicyError as exc:
+        _raise_user_sql_policy_error(exc, sql, conn, user, allowed)
 
 
 def _dry_run_report(
@@ -2084,6 +2101,8 @@ def _dry_run_report(
     request: "QueryRequest",
     sql_lower: str,
     user,
+    conn,
+    allowed,
     analytics,
     local_gate,
     routing: "_BqRouting",
@@ -2094,6 +2113,7 @@ def _dry_run_report(
     bq_referenced: list,
     policied_table_ids: list,
     scanned_bytes: int | None,
+    service_bq,
 ) -> "QueryDryRunResponse":
     cap_bytes = _default_remote_query_cap_bytes()
     report = QueryDryRunResponse(engine="duckdb", row_scope=row_scope_payload(policied_table_ids))
@@ -2106,30 +2126,32 @@ def _dry_run_report(
         report.estimated_bytes_note = _DRY_RUN_NOTE_PASSTHROUGH
         report.scan_cap_bytes = passthrough.max_bytes_billed
         if policied_table_ids:
-            _execute_policied_remote_bq(
-                request.sql,
-                user,
-                passthrough.bq,
-                name_lookups=name_lookups,
-                labels=job_labels_for(user, "query"),
-                expected_ids=policied_table_ids,
-                dry_run=True,
-            )
+            with _policy_errors_as_http(request.sql, conn, user, allowed):
+                _execute_policied_remote_bq(
+                    request.sql,
+                    user,
+                    passthrough.bq,
+                    name_lookups=name_lookups,
+                    labels=job_labels_for(user, "query"),
+                    expected_ids=policied_table_ids,
+                    dry_run=True,
+                )
         shown_sql = passthrough.inner_sql
     else:
         _rewritten, did_rewrite, _billing, inner_sql = routing.execution_plan()
         if did_rewrite:
             report.engine = "bigquery"
             if policied_table_ids:
-                _execute_policied_remote_bq(
-                    request.sql,
-                    user,
-                    get_bq_access(),
-                    name_lookups=name_lookups,
-                    labels=job_labels_for(user, "query"),
-                    expected_ids=policied_table_ids,
-                    dry_run=True,
-                )
+                with _policy_errors_as_http(request.sql, conn, user, allowed):
+                    _execute_policied_remote_bq(
+                        request.sql,
+                        user,
+                        service_bq(),
+                        name_lookups=name_lookups,
+                        labels=job_labels_for(user, "query"),
+                        expected_ids=policied_table_ids,
+                        dry_run=True,
+                    )
             else:
                 _assert_service_bigquery_statement(user, inner_sql)
             shown_sql = inner_sql
@@ -2243,7 +2265,14 @@ def _run_internal_query_without_analytics(
         _audit_query_http_error(user, sql, exc, _t0, action=_audit_action(dry_run, "query.local"), delegated=False)
         raise
     _request, _sql_lower, internal_result = _catalog_request_prelude(
-        sql, max_rows=max_rows, user=user, conn=conn, timeout_s=timeout_s, local_gate=local_gate, _t0=_t0, dry_run=dry_run
+        sql,
+        max_rows=max_rows,
+        user=user,
+        conn=conn,
+        timeout_s=timeout_s,
+        local_gate=local_gate,
+        _t0=_t0,
+        dry_run=dry_run,
     )
     if internal_result is None:
         raise refusal_to_http(catalog_unavailable_refusal())
@@ -2526,6 +2555,8 @@ def run_catalog_query(
                     request=request,
                     sql_lower=sql_lower,
                     user=user,
+                    conn=conn,
+                    allowed=allowed,
                     analytics=analytics,
                     local_gate=local_gate,
                     routing=bq_routing,
@@ -2536,6 +2567,7 @@ def run_catalog_query(
                     bq_referenced=_bq_referenced,
                     policied_table_ids=policied_table_ids,
                     scanned_bytes=_guard_bytes,
+                    service_bq=get_bq_access,
                 )
                 _audit_dry_run(user, request.sql, report, _t0, delegated=_passthrough is not None)
                 return QueryResult.planned(report, _t0)
