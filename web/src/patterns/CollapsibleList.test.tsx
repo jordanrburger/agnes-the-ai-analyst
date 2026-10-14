@@ -110,6 +110,7 @@ describe('CollapsibleList', () => {
   })
 
   it('starts a group wherever the group changes, keyed or not', () => {
+    const shared = <strong>Security</strong>
     render(
       <CollapsibleList
         label="Changes"
@@ -122,10 +123,12 @@ describe('CollapsibleList', () => {
           { id: 'e', summary: 'Five', group: <strong>Removed</strong> },
           { id: 'f', summary: 'Six', group: <strong>Removed</strong>, groupKey: 'removed' },
           { id: 'g', summary: 'Seven', group: <strong>Removed</strong>, groupKey: 'removed' },
+          { id: 'h', summary: 'Eight', group: shared },
+          { id: 'i', summary: 'Nine', group: shared },
         ]}
       />,
     )
-    expect(screen.getAllByRole('heading')).toHaveLength(4)
+    expect(screen.getAllByRole('heading')).toHaveLength(5)
   })
 
   it('wraps long summaries instead of truncating when asked', () => {

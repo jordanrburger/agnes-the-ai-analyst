@@ -26,7 +26,7 @@ function groupOf(item: CollapsibleListItem): unknown {
     return null
   }
   if (item.groupKey != null) return item.groupKey
-  return typeof item.group === 'string' || typeof item.group === 'number' ? item.group : item
+  return item.group
 }
 
 function startsGroup(items: CollapsibleListItem[], index: number) {
