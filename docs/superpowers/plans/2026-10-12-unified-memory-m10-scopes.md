@@ -24,6 +24,7 @@
 - **Amendments of 2026-10-14** (this plan was written on 2026-10-12; these supersede anything below that contradicts them):
   - **After M9a.** Build after M9a (spec §14): the organisation reader excludes signals by origin (`ROUTED_ORIGINS`), not by `owner_user_id IS NULL`, so a lesson an agent's owner promotes, which keeps its `agent_id`, still reaches the pipeline. The `signal_clause` and open-questions steps below carry the change.
   - **Channel scopes, if ruled.** If Jordan Burger rules #4465's R3 before M10 is built, the grammar gains `channel:<channel_id>` (`KIND_CHANNEL = "channel"`) and `agent:<agent_id>/channel:<channel_id>` (`KIND_AGENT_CHANNEL = "agent_channel"`), and the Task 2 migration adds a nullable `memory_items.scope_channel_id`, so the chat-channels work needs no second migration of the store. No M10 reader admits either kind: their readers (live channel membership) arrive with the channel's own delivery work. If R3 is not ruled by then, leave them out; adding a kind later is one more column.
+  - **Every proposal has a scope.** `proposal_clause` admits a proposal only by its payload's `scope`, so the Task 2 backfill gives `scope = 'all'` to every proposal without one, semantic and source-gap ones included (not only `target_kind = 'memory'`), and every writer of a proposal (`improvement_agent.py`, the semantic and source-gap paths, retarget) sets `scope` explicitly. Otherwise `MemoryReader.organisation()` would hide every non-memory proposal (found while planning M13).
   - **Metric owners as reviewers** (#4464). `metric_owner_scope(user)` in `src/corporate_memory/curation.py` decides who may **review** a semantic-model finding; it sits beside `MemoryReader`, not under it. M10 keeps the call and replaces only #4464's "a proposal with no scope is organisation" check in `sees_proposal` with `MemoryReader.organisation().proposal_clause`, so an agent- or channel-scoped finding never reaches a metric owner.
 
 - **Order.** Build after M9 is merged (the signal reads filter on M9's `memory_signals.owner_user_id`), after M6 PR 4 (#4133, which adds reads to the same three repositories) is merged, and only after the **go/no-go** of spec §14. B1 must have been re-run on a pinned model (Opus 5.5) and B2 must have run on the dev tier. If B1 on the pinned model writes notes on its own and B2 adds little, the store move is re-argued before it is built.
@@ -365,7 +366,7 @@ def upgrade() -> None:
     )
     op.execute(
         "UPDATE improvement_proposals SET payload = payload || jsonb_build_object('scope', 'all') "
-        "WHERE target_kind = 'memory' AND NOT payload ? 'scope'"
+        "WHERE NOT payload ? 'scope'"
     )
     op.execute(
         """

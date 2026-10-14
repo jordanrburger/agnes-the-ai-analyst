@@ -181,9 +181,9 @@ does.
 |---|---|
 | `memory_item_revisions` | `audience` is renamed `scope` and widened to the five encodings of §3; existing `group:<name>` values are rewritten to `group:<id>` (M10). Gains `observed_at` (the date the fact was stated or observed, §10) and `origin` (`stated` / `observed`, carried from notes). |
 | `memory_items` | Gains `replaces_item_id`, `activated_at` and `shared_at` for notes (U15), and `status` gains `pending` and `suggested` for notebook scopes. Gains `scope_kind` (`all`, `group`, `user`, `agent`, `agent_user`), `scope_group_id`, `scope_user_id` and `scope_agent_id`, copied from the current revision in the same transaction that changes it, and indexed: the isolation filter never parses a string. `provenance` gains `note` for migrated notes. |
-| `improvement_proposals` | `payload.scope` replaces `payload.audience` (the API accepts `audience` for one release). Gains the action `rescope`, for a scope change within one agent (§9). Proposals are the organisation's review object: a personal or agent note is not a proposal but an item with its own lifecycle (U15). |
+| `improvement_proposals` | `payload.scope` replaces `payload.audience` (the API accepts `audience` for one release). Proposals are the organisation's review object; a scope change within one agent (`rescope`, §9) is a revision on the note, not a proposal: a personal or agent note is not a proposal but an item with its own lifecycle (U15). |
 | `improvement_proposal_evidence` | Gains `evidence_kind = capture`: a chat turn (`source`, `thread_id`, `turn_id`) for a `remember` call, the way `signal` links a session-analysis signal. Gains `evidence_kind = promotion` (§9): the user and the statement they submitted, never the personal item's text or id. Gains `agent_id` (M9a), copied from the signal, so a reviewer sees which agent a promoted lesson was learned in (§5.5). |
-| `memory_item_links` | New (M13): `(id, personal_item_id, signal_id, status, target_kind, target_ref, created_at, decided_at)`, readable only by the personal item's owner. Records a promotion from submission to outcome (§9). |
+| `memory_item_links` | New (M13): `(id, personal_item_id, signal_id, status, target_kind, target_action, target_ref, created_at, decided_at)`, readable only by the personal item's owner. Records a promotion from submission to outcome (§9). |
 | `memory_signals` | Gains `owner_user_id`, set on every personal signal (M9), and `agent_id`, set on every signal from a named agent's conversation (M9a, §5.5) and kept as provenance on a promoted one. The organisation pipeline's reads exclude the personal and agent-capture origins through the reader (§7.1). |
 | `memory_item_usage`, `memory_item_dismissals` | Unchanged. Usage rows for personal and agent items are readable only by an owner reader. Dismissal applies only to `all` and `group:*` items. |
 | `agent_memories` | Migrated (§4.2) and dropped. |
@@ -780,7 +780,7 @@ of reviewers. So:
   follow it back, and purging that conversation (`purge_chat_sessions`, which
   deletes signals and evidence by thread) does not touch it;
 - the link follows its signal wherever the signal's evidence goes, including
-  grouping, a reviewer's retarget between memory and semantic, and a merge into
+  grouping, a reviewer's retarget (semantic to memory, or source gap to semantic), and a merge into
   another proposal. Its status is the outcome of the proposal that last held
   the signal, read by an owner reader, and every outcome is terminal except
   `submitted`:
@@ -802,8 +802,8 @@ of reviewers. So:
   shows it instead of offering a second submission;
 - erasing the personal item deletes its link rows and nothing else. The signal
   stays: it holds only the generalised statement the person chose to share,
-  and it is kept or erased with the person's account under the same rule as
-  every other explicit capture (rebuild §5.8).
+  and an account erase deletes it with the person's other promotion signals
+  and their evidence (M13).
 - on the line under an answer, **Suggest for everyone** stays the M5a path
   exactly, because there the fact is not yet anyone's note.
 
