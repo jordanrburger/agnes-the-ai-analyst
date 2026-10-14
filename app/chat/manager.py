@@ -4253,7 +4253,7 @@ class ChatManager:
             # conversation isn't misread by session_counts_toward_cap as
             # "never turned" — see _last_turn_marker's docstring.
             live.turn_id = self._last_turn_marker(chat_id)
-            await turn_record.on_spawn(live, session)
+            await turn_record.on_spawn(live, session, materialized=True)
             await self._durable.adopt(live)
             self._live[chat_id] = live
             await self._claim_routing_lease(chat_id)
@@ -4988,7 +4988,7 @@ class ChatManager:
         )
         # TEAG-214 Devin finding: see _spawn_live's identical line.
         live.turn_id = self._last_turn_marker(session.id)
-        await turn_record.on_spawn(live, session)
+        await turn_record.on_spawn(live, session, materialized=False)
         await self._durable.adopt(live)
         self._live[session.id] = live
         await self._claim_routing_lease(session.id)
@@ -5227,7 +5227,7 @@ class ChatManager:
         # takeover is by construction a session another gateway already had
         # live, so it is never genuinely "never turned".
         live.turn_id = self._last_turn_marker(chat_id)
-        await turn_record.on_spawn(live, session)
+        await turn_record.on_spawn(live, session, materialized=False)
         await self._durable.adopt(live)
         self._live[chat_id] = live
         await self._claim_routing_lease(chat_id)
