@@ -1086,7 +1086,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--rules", required=True, type=Path, help="Path to the rules.yml contract.")
     parser.add_argument("--allowed-labels", type=Path, help="labels.yml allowlist; without it C4/C12/S3 report n/a.")
-    parser.add_argument("--features", type=Path, help="features.yml registry; without it F4/I1-I3 report n/a.")
+    parser.add_argument(
+        "--features",
+        type=Path,
+        help="features.yml registry; without it F4, I1 and I3 report n/a (I2-assignee needs only the issue).",
+    )
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--issue", type=int, help="Issue number to fetch with gh (read-only).")
     source.add_argument("--title", help="Issue title (file input).")
