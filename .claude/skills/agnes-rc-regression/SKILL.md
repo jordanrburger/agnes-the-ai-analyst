@@ -304,7 +304,7 @@ The monitor script prints one line per event: a new or changed
 row. Re-arm it when it expires.
 
 ```bash
-set -a; . $RUN/rc.env; set +a; seen=""; bad=0
+if [ -n "${ZSH_VERSION:-}" ]; then setopt nullglob; fi; set -a; . $RUN/rc.env; set +a; seen=""; bad=0
 while true; do
   t=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' -m 20 "$AGNES_RC_URL/api/health" || echo "000 20")
   if [ "${t%% *}" != 200 ] || awk -v s="${t##* }" 'BEGIN{exit !(s>2)}'; then bad=$((bad+1)); else bad=0; fi
@@ -585,7 +585,7 @@ operator account is admin, the Admin group has exactly its original members
 (`uiadmin` is gone with the purge) and every flag matches the snapshot:
 
 ```bash
-for i in rc baseline; do (set -a; . $RUN/$i.env; set +a; python -I $S/rc_guard.py verify $RUN/baseline/guard.$i.json); done
+drift=0; for i in rc baseline; do (set -a; . $RUN/$i.env; set +a; python -I $S/rc_guard.py verify $RUN/baseline/guard.$i.json) || drift=1; done; [ $drift -eq 0 ]
 ```
 
 The lead then deletes `$RUN/state.json`,
