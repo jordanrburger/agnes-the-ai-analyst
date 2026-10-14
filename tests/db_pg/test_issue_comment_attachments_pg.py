@@ -23,7 +23,7 @@ import base64
 
 import pytest
 
-from tests.db_pg._issue_helpers import store_attachment_bytes
+from tests.db_pg._issue_helpers import make_attachments_due, store_attachment_bytes
 
 SECRET = "push-secret-for-tests-" + "x" * 16
 T0 = "2026-09-10T12:00:00+00:00"
@@ -368,8 +368,7 @@ class TestFetchClassification:
         _pg_only(state_backend)
         repo, ref = self._queued(seeded_app_both["client"], seeded_app_both["analyst_token"])
 
-        attempts = repo.record_failed_attachment_fetch(ref["id"], base_seconds=60, max_seconds=3600)
-        assert attempts == 1
+        assert repo.record_failed_attachment_fetch(ref["id"], base_seconds=60, max_seconds=3600) == (1, 0)
         # Still pending, and simply not due yet — the row was never stamped.
         assert ref["id"] not in {p["id"] for p in repo.list_pending_attachments()}
         assert repo.get_attachment(ref["issue_id"], "26793")["fetch_error"] is None
@@ -714,6 +713,111 @@ class TestChunkedFetch:
         ref = next(p for p in repo.list_pending_attachments() if p["issue_id"] == row["id"])
         assert sender.fetch_attachment(ref) is False
         assert repo.get_attachment(row["id"], "26799")["stored_path"] is None
+
+    def _failed(self, repo, ref, times, *, file_fault=True):
+        import app.services.support_sender as sender
+
+        for _ in range(times):
+            repo.record_failed_attachment_fetch(
+                ref["id"],
+                base_seconds=sender._BACKOFF_BASE_SECONDS,
+                max_seconds=sender._BACKOFF_MAX_SECONDS,
+                file_fault=file_fault,
+            )
+
+    def test_the_last_allowed_failure_gives_up_and_takes_the_file_out_of_the_queue(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch, caplog
+    ):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, repo, ref = self._queued(c, tok, tmp_path, monkeypatch)
+
+        import app.services.support_sender as sender
+
+        self._failed(repo, ref, sender._FETCH_GIVE_UP_ATTEMPTS - 1)
+        pieces, _ = _sender_in_pieces(PNG, self.STEP)
+        monkeypatch.setattr(
+            sender,
+            "_post",
+            lambda payload, *, op: pieces(payload, op=op) if payload["offset"] == 0 else sender.SendResult(),
+        )
+        with caplog.at_level("INFO", logger=sender.__name__):
+            assert sender.fetch_attachment(ref) is False
+
+        stored = repo.get_attachment(row["id"], "26793")
+        assert stored["fetch_error"] == sender._FETCH_GAVE_UP_ERROR and stored["stored_path"] is None
+        make_attachments_due(row["id"])
+        assert ref["id"] not in {p["id"] for p in repo.list_pending_attachments()}
+        [gave_up] = [r for r in caplog.records if r.name == sender.__name__ and r.levelname == "ERROR"]
+        assert ref["id"] in gave_up.getMessage()
+        assert str(sender._FETCH_GIVE_UP_ATTEMPTS) in gave_up.getMessage()
+
+    def test_a_tracker_that_answers_nothing_never_gives_a_file_up(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, repo, ref = self._queued(c, tok, tmp_path, monkeypatch)
+
+        import app.services.support_sender as sender
+
+        def answers_nothing(payload, *, op):
+            return sender.SendResult()
+
+        bad_piece, _ = _sender_in_pieces(PNG, self.STEP, lambda a: {**a, "data_base64": _b64(PNG)})
+        self._failed(repo, ref, sender._FETCH_GIVE_UP_ATTEMPTS + 3, file_fault=False)
+        for post in (answers_nothing, bad_piece):
+            monkeypatch.setattr(sender, "_post", post)
+            assert sender.fetch_attachment(ref) is False
+        self._failed(repo, ref, sender._FETCH_GIVE_UP_ATTEMPTS - 2)
+        monkeypatch.setattr(sender, "_post", answers_nothing)
+        assert sender.fetch_attachment(ref) is False
+
+        assert repo.get_attachment(row["id"], "26793")["fetch_error"] is None
+        make_attachments_due(row["id"])
+        assert ref["id"] in {p["id"] for p in repo.list_pending_attachments()}
+
+    def test_a_file_that_lands_on_its_last_allowed_attempt_is_stored(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch
+    ):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, repo, ref = self._queued(c, tok, tmp_path, monkeypatch)
+
+        import app.services.support_sender as sender
+
+        self._failed(repo, ref, sender._FETCH_GIVE_UP_ATTEMPTS - 1)
+        post, _ = _sender_in_pieces(PNG, self.STEP)
+        monkeypatch.setattr(sender, "_post", post)
+        assert sender.fetch_attachment(ref) is True
+
+        stored = repo.get_attachment(row["id"], "26793")
+        assert stored["fetch_error"] is None and stored["stored_path"]
+
+    def test_repeated_failures_warn_from_the_threshold_and_never_log_the_bytes(
+        self, state_backend, seeded_app_both, tmp_path, monkeypatch, caplog
+    ):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row, repo, ref = self._queued(c, tok, tmp_path, monkeypatch)
+
+        import app.services.support_sender as sender
+
+        self._failed(repo, ref, sender._FETCH_WARN_ATTEMPTS - 2)
+        post, _ = _sender_in_pieces(PNG, self.STEP, lambda a: {**a, "data_base64": _b64(PNG)})
+        monkeypatch.setattr(sender, "_post", post)
+
+        with caplog.at_level("INFO", logger=sender.__name__):
+            assert sender.fetch_attachment(ref) is False
+            assert sender.fetch_attachment(ref) is False
+
+        backing_off = [r for r in caplog.records if r.name == sender.__name__ and "backing off" in r.getMessage()]
+        assert [r.levelname for r in backing_off] == ["INFO", "WARNING"]
+        warned = backing_off[1].getMessage()
+        assert ref["id"] in warned and str(sender._FETCH_WARN_ATTEMPTS) in warned
+        assert _b64(PNG) not in caplog.text and _b64(PNG[: self.STEP]) not in caplog.text
+        assert repo.get_attachment(row["id"], "26793")["fetch_error"] is None
+
 
 class TestDrainPacing:
     """The deadline must bound the drain without preventing it."""

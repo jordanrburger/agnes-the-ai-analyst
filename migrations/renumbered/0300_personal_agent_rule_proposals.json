@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0297_client_sessions_os_type"
+    "0297_client_sessions_os_type",
+    "0298_attachment_fetch_faults"
   ],
-  "stamp": "0301_personal_agent_rule_proposals"
+  "stamp": "0302_personal_agent_rule_proposals"
 }
