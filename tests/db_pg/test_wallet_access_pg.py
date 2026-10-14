@@ -8,8 +8,6 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LIFETIME = timedelta(days=14)
 ADDR = "0x" + "ab" * 20
@@ -17,22 +15,16 @@ ASSET = "0x036CbD53842c5426634e7929541eC2318f3dCF7e"
 
 
 @pytest.fixture
-def repo(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
+def repo(pg_engine_at_head, monkeypatch):
     from cryptography.fernet import Fernet
 
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
     monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-    monkeypatch.setattr("src.repositories._pg_engine", lambda: pg_engine)
+    monkeypatch.setattr("src.repositories._pg_engine", lambda: pg_engine_at_head)
 
     from src.repositories.wallet_access_pg import WalletAccessPgRepository
 
-    return WalletAccessPgRepository(pg_engine)
+    return WalletAccessPgRepository(pg_engine_at_head)
 
 
 def _open(

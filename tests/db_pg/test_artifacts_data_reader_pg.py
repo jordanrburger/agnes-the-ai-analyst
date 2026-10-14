@@ -19,8 +19,6 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from tests.artifacts.fakes import FakeObjectStore
-from tests.db_pg._schema_replay import migrate_to_head
-from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 
 HOST = "hub.agnes.example.com"
 BASE_URL = f"https://{HOST}"
@@ -83,17 +81,8 @@ class FakeJobs:
         return next((r for r in self.rows if r["id"] == job_id), None)
 
 
-def _upgrade(pg_engine) -> None:
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-
 @pytest.fixture
-def stack(pg_engine, tmp_path, monkeypatch):
+def stack(pg_engine_at_head, tmp_path, monkeypatch):
     """A real artifact with real queries, readable over the reader host."""
     from app.instance_config import artifacts_limits
     from src.artifacts.live_data import LiveDataService
@@ -106,8 +95,7 @@ def stack(pg_engine, tmp_path, monkeypatch):
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
-    _upgrade(pg_engine)
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         for uid, email in ((OWNER, "o@example.com"), (READER, "r@example.com"), (SERVICE, "svc@example.com")):
             conn.execute(
                 sa.text("INSERT INTO users (id, email, created_at) VALUES (:id, :e, now()) ON CONFLICT DO NOTHING"),
@@ -129,9 +117,9 @@ def stack(pg_engine, tmp_path, monkeypatch):
         "reader_menu_default": True,
         "upload_grace_seconds": 900,
     }
-    repo = ArtifactsPgRepository(pg_engine)
-    data_repo = ArtifactDataPgRepository(pg_engine)
-    users = UsersPgRepository(pg_engine)
+    repo = ArtifactsPgRepository(pg_engine_at_head)
+    data_repo = ArtifactDataPgRepository(pg_engine_at_head)
+    users = UsersPgRepository(pg_engine_at_head)
     store = FakeObjectStore()
     runner = FakeRunner()
     jobs = FakeJobs()
@@ -139,11 +127,11 @@ def stack(pg_engine, tmp_path, monkeypatch):
 
     svc = ArtifactsService(
         repo=repo,
-        comments_repo=ArtifactCommentsPgRepository(pg_engine),
+        comments_repo=ArtifactCommentsPgRepository(pg_engine_at_head),
         store=store,
         limits=limits,
         config=config,
-        design_systems_repo=DesignSystemsPgRepository(pg_engine),
+        design_systems_repo=DesignSystemsPgRepository(pg_engine_at_head),
     )
     monkeypatch.setattr("src.repositories.table_registry_repo", lambda: FakeCatalog(), raising=False)
     live = LiveDataService(

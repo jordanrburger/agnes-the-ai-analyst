@@ -17,8 +17,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 pytest.importorskip("mcp", reason="mcp package not installed")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -26,16 +24,9 @@ CORPUS_A = "col_budget_a"
 
 
 @pytest.fixture
-def pg_env(tmp_path, monkeypatch, pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def pg_env(tmp_path, monkeypatch, pg_engine_at_head):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
     from src import db_pg
@@ -45,8 +36,8 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
 
     from tests.db_pg._parity_sweep_util import _seed_pg_system_groups
 
-    _seed_pg_system_groups(pg_engine)
-    return pg_engine
+    _seed_pg_system_groups(pg_engine_at_head)
+    return pg_engine_at_head
 
 
 @pytest.fixture
