@@ -688,6 +688,28 @@ def test_a_permanent_failure_does_not_pin_the_page_forever(monkeypatch):
     assert marks.value is not None, "a permanent failure pinned the watermark"
 
 
+def test_a_model_the_provider_does_not_serve_fails_the_job_and_holds_the_page(monkeypatch):
+    import app.worker.kinds_session_facets as mod
+    from connectors.llm.exceptions import LLMModelNotFoundError
+    from src.session_analysis.extract import FacetExtractionError
+
+    _facets, marks = _enable(monkeypatch, mod, max_concurrent=1)
+    monkeypatch.setattr(mod, "_iter_chat_conversations", lambda **kw: _page(3))
+    attempts = []
+
+    def _unknown_model(record, extractor, *, model, timeout_s=None, knowledge_signals=False):
+        attempts.append(record.thread_id)
+        raise FacetExtractionError("nope") from LLMModelNotFoundError("model 'claude-haiku-5.5' not available")
+
+    monkeypatch.setattr(mod, "extract_facets", _unknown_model)
+
+    with pytest.raises(LLMModelNotFoundError, match="claude-haiku-5.5"):
+        run_session_facets({})
+
+    assert marks.value is None, "a refused model advanced the walk past conversations it never analysed"
+    assert attempts == ["c0"]
+
+
 def test_a_transient_failure_still_holds_the_page(monkeypatch):
     """The other half: a rate limit deserves another tick."""
     import app.worker.kinds_session_facets as mod

@@ -33,7 +33,7 @@ ItemStatus = Literal["active", "retired"]
 CheckStatus = Literal["active", "superseded", "retired"]
 REEVALUABLE_STATUSES = (STATUS_UNVERIFIED, STATUS_VERIFIED)
 CHECK_RUNS_SHOWN = 20
-TargetKind = Literal["memory", "semantic_model"]
+TargetKind = Literal["memory", "semantic_model", "source_gap"]
 ProposalAction = Literal["create", "update", "retire", "resolve_conflict"]
 ITEM_EVIDENCE_SHOWN = 50
 
@@ -470,7 +470,8 @@ def list_memory_proposals(
 
     Admins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from
     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
-    instead; those are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
+    instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
+    both are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
     """
     if target_kind != "memory" and reviewer.curated is not None:
         raise _forbidden()

@@ -1,6 +1,7 @@
 {
   "apply": [
-    "0298_attachment_fetch_faults"
+    "0298_attachment_fetch_faults",
+    "0299_source_gaps_off_review"
   ],
-  "stamp": "0302_personal_agent_rule_proposals"
+  "stamp": "0303_personal_agent_rule_proposals"
 }

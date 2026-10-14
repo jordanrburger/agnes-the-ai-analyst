@@ -3,7 +3,8 @@
     "0295_sharepoint_freshness",
     "0296_memory_signal_consumption",
     "0297_client_sessions_os_type",
-    "0298_attachment_fetch_faults"
+    "0298_attachment_fetch_faults",
+    "0299_source_gaps_off_review"
   ],
-  "stamp": "0299_artifact_follows_and_events"
+  "stamp": "0300_artifact_follows_and_events"
 }
