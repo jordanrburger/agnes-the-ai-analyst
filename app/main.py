@@ -1155,17 +1155,24 @@ async def _supervise_slack_dispatcher(app, *, deadline_s: float) -> None:
             deadlines = []
             if app.state.slack_socket_dispatcher is not None:
                 deadlines.append(next_probe_at)
-            elif read_task is not None:
+            if read_task is not None:
                 stalled_at = app.state.slack_socket_token_read[2] + deadline_s
                 if loop.time() >= stalled_at:
                     abandoned = getattr(app.state, "slack_socket_abandoned_read", None)
                     if abandoned is None or abandoned.done():
                         app.state.slack_socket_abandoned_read = read_task
                         app.state.slack_socket_token_read = None
-                    _vault_unreadable("Slack Socket Mode: the vault read is not finishing; releasing the lease")
-                    _hand_off(max(deadline_s, recheck_s))
-                    return
-                deadlines.append(stalled_at)
+                        read_task = None
+                        woken = True
+                    if app.state.slack_socket_dispatcher is None:
+                        _vault_unreadable("Slack Socket Mode: the vault read is not finishing; releasing the lease")
+                        _hand_off(max(deadline_s, recheck_s))
+                        return
+                    _vault_unreadable(
+                        "Slack Socket Mode: the vault read is not finishing; keeping the current connection"
+                    )
+                else:
+                    deadlines.append(stalled_at)
             if read_task is None:
                 deadlines.append(next_read_at)
             timeout_s = max(0.0, min(deadlines) - loop.time()) if deadlines else None
