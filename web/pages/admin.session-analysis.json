@@ -1,20 +1,22 @@
 {
   "path": "/admin/session-analysis",
   "status": {
-    "state": "staged",
-    "pr": 4332
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Session analysis",
     "chrome": "admin",
     "admin": true
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [],
+    "skip": "Postgres-only page: session_facets and the topic tables are Postgres-only, so on this DuckDB-backed gate server every /api/admin/session-analysis/* read answers 501. The React page then renders only its 'needs the Postgres app-state backend' state while the Jinja twin still draws its full static shell around empty values, so the structural comparison measures the backend, not the port. Verified instead on a Postgres-backed local stack with seeded facets and a topic run (layout gate and axe green, screenshots in #4332 and the flip PR)."
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/admin/session-analysis",
+    "flipped": "2026-10-14",
     "heads": {
       "jinja": [
         "app/web/templates/admin_session_analysis.html",
