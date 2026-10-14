@@ -74,4 +74,4 @@ slash commands — you don't list it yourself.
 - `SLACK_SIGNING_SECRET`
 - `chat.slack.transport: http` in `instance.yaml` (or `SLACK_TRANSPORT=http`,
   or leave unset — `http` is the default).
-- The tokens above are set in the admin UI (`/admin/server-config` → Slack bot), stored encrypted in the vault (`AGNES_VAULT_KEY` required). `SLACK_*` environment variables are not read.
+- The tokens above are set in the admin UI (`/admin/server-config` → Slack bot), stored encrypted in the vault (`AGNES_VAULT_KEY` required). The three token environment variables are not read.

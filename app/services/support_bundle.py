@@ -291,10 +291,6 @@ def _collect_process() -> dict:
 
 
 def _vault_backed_secret_keys() -> dict[str, str]:
-    """Secret name -> its ``system_secrets`` row, for the readers that
-    consult the vault: the Slack tokens, the datasource credentials and the
-    support secrets. Every other name here is read from the environment only,
-    so a vault row of that name is nothing its reader would use."""
     from app import support_config
     from app.datasource_secrets import DATA_SOURCE_SECRET_NAMES
     from services.slack_bot.secrets import SLACK_SECRET_NAMES

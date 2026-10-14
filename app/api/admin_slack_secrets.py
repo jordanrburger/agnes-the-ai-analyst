@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.secrets_vault import VaultKeyNotConfiguredError
-from services.slack_bot.secrets import SLACK_SECRET_NAMES
+from services.slack_bot.secrets import SLACK_SECRET_NAMES, slack_secret
 from src.audit_helpers import log_safe
 from src.repositories import audit_repo, system_secrets_repo
 
@@ -58,10 +58,9 @@ def _audit(actor_id: str, action: str, resource: str) -> None:
 @router.get("/slack-secrets", response_model=SlackSecretsStatus)
 async def list_slack_secrets(user: dict = Depends(require_admin)) -> SlackSecretsStatus:
     """Presence/source status for the three Slack tokens. Never leaks values."""
-    repo = system_secrets_repo()
     out = []
     for name in SLACK_SECRET_NAMES:
-        if repo.has(name):
+        if slack_secret(name):
             source, has_value = "vault", True
         else:
             source, has_value = "unset", False
@@ -97,7 +96,7 @@ async def delete_slack_secret(
     name: str,
     user: dict = Depends(require_admin),
 ):
-    """Drop the vault row for ``name``. The Slack bot treats it as unset."""
+    """Drop the vault row for ``name``."""
     if name not in SLACK_SECRET_NAMES:
         raise HTTPException(status_code=400, detail="unknown_slack_secret")
     system_secrets_repo().delete(name)

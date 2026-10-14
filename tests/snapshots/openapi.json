@@ -102040,7 +102040,7 @@
     },
     "/api/admin/slack-secrets/{name}": {
       "delete": {
-        "description": "Drop the vault row for ``name``. The Slack bot treats it as unset.",
+        "description": "Drop the vault row for ``name``.",
         "operationId": "delete_slack_secret_api_admin_slack_secrets__name__delete",
         "parameters": [
           {

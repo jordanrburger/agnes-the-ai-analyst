@@ -399,8 +399,6 @@ class TestSupportMirrorSection:
         assert (card_row["source"], card_row["usable"]) == ("vault", False)
 
     def test_a_vault_held_slack_token_is_present_too(self, seeded_app, monkeypatch):
-        """The Slack tokens are read from the vault: a token only the vault
-        holds is not absent, and one only the environment holds is."""
         from cryptography.fernet import Fernet
 
         from app.secrets_vault import _reset_ephemeral_key_for_tests
