@@ -44,6 +44,8 @@ from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_cal
 from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
+from src.sharepoint_access.manifest import readable_agent_memories, reader_scopes
+from src.sharepoint_access.scope import read_scope_for_request
 from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
@@ -1810,6 +1812,8 @@ def _in_budget_ids(agent_id: str) -> set:
     from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
 
     active_rows = agent_memories_repo().list_active(agent_id)
+    owners = sorted({str(r["owner_user_id"]) for r in active_rows if r.get("owner_user_id")})
+    active_rows = readable_agent_memories(reader_scopes(owners), active_rows)
     in_budget, _shadowed = select_in_budget(active_rows, _MEMORY_BUDGET_CHARS)
     return {m["id"] for m in in_budget}
 
@@ -1863,7 +1867,9 @@ async def list_agent_memories(
     # the mutation routes below (existence-hiding); require_owner stays
     # False so admin god-mode can still inspect, same as get_agent.
     _load_agent(agent_id, user, conn, require_owner=False, allow_grantee=False)
-    rows = agent_memories_repo().list_for_agent(agent_id, status=status)
+    rows = readable_agent_memories(
+        [read_scope_for_request(user)], agent_memories_repo().list_for_agent(agent_id, status=status)
+    )
     in_budget_ids = _in_budget_ids(agent_id)
     return {
         "data": [_serialize_memory(r, in_budget_ids) for r in rows],
@@ -1893,6 +1899,9 @@ async def create_agent_memory(
         origin="stated",
         written_by_user_id=user["id"],
     )
+    from src.sharepoint_access.dependencies import SubjectKind, record
+
+    record(SubjectKind.AGENT_MEMORY, memory_id, [])
     _audit(user["id"], "agent.memory.create", memory_id, {"agent_id": agent_id, "content_length": len(payload.content)})
     row = agent_memories_repo().get(memory_id)
     return _serialize_memory(row, _in_budget_ids(agent_id))

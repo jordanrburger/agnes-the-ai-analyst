@@ -32,16 +32,18 @@ def _no_skip_env(monkeypatch):
 
 
 def _patch_revisions(monkeypatch, current: str, head: str, db_ahead: bool) -> None:
-    import src.db_pg as db_pg
+    from src import db_pg
 
-    monkeypatch.setattr(db_pg, "_pg_revisions", lambda: (current, head, db_ahead))
+    unknown = frozenset({current}) if db_ahead else frozenset()
+    revisions = db_pg._PgRevisions(frozenset({current}), frozenset({head}), unknown, False)
+    monkeypatch.setattr(db_pg, "_pg_revisions", lambda: revisions)
 
 
 def test_stranded_when_unknown_prefix_is_at_or_below_head(monkeypatch):
     """A renumbered-away id (#2086's actual incident) — prefix 0077 cannot
     come from a newer image whose head is 0095, so this is STRANDED, never
     AHEAD, and the message names the id, the issue, and the repair path."""
-    import src.db_pg as db_pg
+    from src import db_pg
 
     _patch_revisions(monkeypatch, "0077_facts_ingest_runs", "0095_memory_detection_runs", True)
 
@@ -64,7 +66,7 @@ def test_stranded_when_unknown_prefix_equals_head(monkeypatch):
     """Same numeric slot as head but a different string is still provably
     not a newer image (the head number cannot repeat with different
     content across images) — also STRANDED."""
-    import src.db_pg as db_pg
+    from src import db_pg
 
     _patch_revisions(monkeypatch, "0095_a_sibling_that_lost_the_race", "0095_memory_detection_runs", True)
 
@@ -78,7 +80,7 @@ def test_ahead_when_unknown_prefix_is_above_head(monkeypatch):
     """A higher numeric prefix than head CAN only come from a newer image
     that has since migrated further — the ordinary app-rollback case from
     issue #636, unchanged by the #2086 fix."""
-    import src.db_pg as db_pg
+    from src import db_pg
 
     _patch_revisions(monkeypatch, "0099_a_future_revision", "0095_memory_detection_runs", True)
 
@@ -100,7 +102,7 @@ def test_unparsable_prefix_keeps_ahead_wording_with_a_stranded_hint(monkeypatch)
     tests/db_pg/test_startup_revision_check.py, which uses exactly this
     shape of id), but gains one sentence naming the stranded possibility so
     an operator doesn't rule it out with false confidence."""
-    import src.db_pg as db_pg
+    from src import db_pg
 
     _patch_revisions(monkeypatch, "ffffffffffff", "0095_memory_detection_runs", True)
 
@@ -118,7 +120,7 @@ def test_assert_never_mutates_schema_on_a_repairable_stranded_id(monkeypatch):
     """``assert_pg_at_head()`` is the check-only path — even when the
     stranded id has a registered repair, it must only name the repair, not
     apply it (``ensure_pg_at_head()`` owns applying it)."""
-    import src.db_pg as db_pg
+    from src import db_pg
 
     assert "0077_facts_ingest_runs" in db_pg.RENUMBERED_REVISION_REPAIRS, (
         "this test documents the behavior for a REGISTERED repair; if the "

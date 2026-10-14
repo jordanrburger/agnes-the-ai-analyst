@@ -271,6 +271,7 @@ async def _session_files_for_ask(base_url: str, headers: dict, session_id: str) 
 
 _MCP_RAW_ANSWER_MAX_CHARS = 20_000
 _MCP_ERROR_MESSAGE_MAX_CHARS = 2_000
+_QUERY_TOOL_GRACE_S = 30.0
 
 
 async def _ask_failure_result(base_url: str, headers: dict, r: httpx.Response) -> dict | None:
@@ -1216,6 +1217,11 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_watch_add",
     "artifact_watch_list",
     "artifact_watch_remove",
+    "artifact_follow_list",
+    "artifact_follow_add",
+    "artifact_follow_remove",
+    "artifact_events",
+    "personal_agent_settings",
     "remember",
 )
 
@@ -3762,7 +3768,12 @@ def register_foundation_tools(
         the queued job; do not poll it, the user gets a notification in
         Notifications when it finishes or fails. A 404
         ``folder_not_reindexable`` means the folder is not part of this
-        Collection that the caller may reindex.
+        Collection that the caller may reindex. When the instance uses the
+        Document read model, the caller must also be able to open the folder in
+        SharePoint (a grant on one file in it is not enough), the counts cover
+        only files the caller may read, the answers name no folder or file, and
+        reindexed files stay hidden until a permission check a few minutes
+        later: do not promise they are searchable at once.
 
         Args:
             collection_id: Collection id from ``collections_list`` (``col_...``).
@@ -4309,12 +4320,14 @@ def register_foundation_tools(
         is still 200. Its ``warnings`` list is the human-readable form; say
         the qualification out loud rather than reporting the number alone.
         """
+        from app.api.query import query_timeout_s
+
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/query",
                 json={"sql": sql, "limit": limit},
                 headers=headers_fn(),
-                timeout=60,
+                timeout=query_timeout_s() + _QUERY_TOOL_GRACE_S,
             )
             _raise_for_status_with_detail(r)
             return ensure_query_output_size(r.json())
@@ -10663,6 +10676,124 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return {"ok": True, "removed": watch_id}
+
+    @tool(read_only=True, title="List Artifact Follows")
+    async def artifact_follow_list() -> dict:
+        """List the artifacts you follow, why you follow each, and the ones an automatic follow skipped at the limit.
+
+        Returns ``{"follows": [{"artifact_id", "title", "url", "source", "state",
+        "expires_at"}], "count", "limit", "skipped": [...]}``. A follow is made
+        by interacting with an artifact (creating, publishing, commenting,
+        being mentioned or shared with) or by hand; only one made by opening
+        expires. Mirrors ``GET /api/me/artifact-follows`` and
+        ``agnes artifact follow list``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/me/artifact-follows", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Add Artifact Follow")
+    async def artifact_follow_add(artifact_id: str) -> dict:
+        """Follow an artifact you can read. Also clears an earlier unfollow so automatic following can resume.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+
+        Mirrors ``POST /api/me/artifact-follows`` and ``agnes artifact follow add``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/me/artifact-follows",
+                json={"artifact": artifact_id},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, destructive=True, title="Remove Artifact Follow")
+    async def artifact_follow_remove(artifact_id: str) -> dict:
+        """Unfollow an artifact: undelivered events for it are cancelled and automatic following stays off for it.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+
+        Mirrors ``DELETE /api/me/artifact-follows/{artifact_id}`` and
+        ``agnes artifact follow remove``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with httpx.AsyncClient() as c:
+            r = await c.delete(
+                f"{base_url}/api/me/artifact-follows/{_path_segment(artifact_id)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return {"ok": True, "removed": artifact_id}
+
+    @tool(read_only=True, title="List Artifact Events")
+    async def artifact_events(after: int = 0, limit: int = 50) -> dict:
+        """Read the events on artifacts you follow, plus mentions and shares addressed to you, after a cursor.
+
+        Never includes your own actions or anything on an artifact or thread
+        you can no longer read. Pass the returned ``next_after`` as ``after``
+        on the next call; it advances even when a page was filtered empty.
+
+        Args:
+            after: Cursor, the ``next_after`` of the previous call (0 = from the start).
+            limit: 1 to 200 events (default 50).
+
+        Returns ``{"events": [{"event_id", "position", "kind", "artifact_id",
+        "artifact_title", "artifact_url", "actor_user_id", "thread_id",
+        "detail", "created_at"}], "next_after"}``. Mirrors
+        ``GET /api/me/artifact-events`` and ``agnes artifact events``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/me/artifact-events",
+                params={"after": after, "limit": limit},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Read Or Update Personal Agent Settings")
+    async def personal_agent_settings(
+        auto_follow: bool | None = None,
+        digest_local_time: str | None = None,
+        timezone: str | None = None,
+    ) -> dict:
+        """Read your personal artifact agent settings, or change them by passing any field.
+
+        Args:
+            auto_follow:       Follow artifacts automatically from your interaction (default on).
+            digest_local_time: Local time of the daily digest, ``HH:MM``.
+            timezone:          IANA time zone name, e.g. ``Europe/Prague``.
+
+        With no argument it only reads. Mirrors ``GET|PATCH
+        /api/me/personal-agent/settings`` and ``agnes artifact follow settings``.
+        """
+        changes = {
+            name: value
+            for name, value in (
+                ("auto_follow", auto_follow),
+                ("digest_local_time", digest_local_time),
+                ("timezone", timezone),
+            )
+            if value is not None
+        }
+        async with httpx.AsyncClient() as c:
+            if changes:
+                r = await c.patch(
+                    f"{base_url}/api/me/personal-agent/settings", json=changes, headers=headers_fn(), timeout=30
+                )
+            else:
+                r = await c.get(f"{base_url}/api/me/personal-agent/settings", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=True)
     async def content_system_list(kind: str | None = None, limit: int = 50, offset: int = 0) -> dict:

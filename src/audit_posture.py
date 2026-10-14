@@ -1017,6 +1017,9 @@ POSTURE: dict[str, str] = {
     "POST /api/me/artifact-watch-channels/{channel_id}/test": "artifact.watch_channel.test",
     "POST /api/artifacts/{artifact_id}/watches": "artifact.watch.create",
     "DELETE /api/artifacts/{artifact_id}/watches/{watch_id}": "artifact.watch.delete",
+    "POST /api/me/artifact-follows": "artifact.follow.add",
+    "DELETE /api/me/artifact-follows/{artifact_id}": "artifact.follow.remove",
+    "PATCH /api/me/personal-agent/settings": "personal_agent.settings.update",
     # Wave 3: a version's summary + keywords, edited after publishing. The
     # text is the author's content and never enters params.
     "PATCH /api/artifacts/{artifact_id}/versions/{number}/summary": "artifact.version.summary.update",
@@ -2270,6 +2273,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/artifact-watch-channels": "exempt:self",
     "GET /api/me/artifact-watches": "exempt:self",
     "GET /api/artifacts/{artifact_id}/watches": "exempt:self",
+    "GET /api/me/artifact-follows": "exempt:self",
+    "GET /api/me/artifact-events": "exempt:self",
+    "GET /api/me/personal-agent/settings": "exempt:self",
     # Wave 2 Task 5 (spec §3): a distinct action from "artifact.read" —
     # this is specifically the readership panel, not the document.
     "GET /api/artifacts/{artifact_id}/reads": "artifact.reads.read",
@@ -2624,6 +2630,9 @@ JOB_POSTURE: dict[str, str] = {
     # nothing beyond the generic `job.run` row.
     "artifacts-summarize": "job.run",
     "artifacts-index": "job.run",
+    "artifact-event-sequence": "job.run",
+    "artifact-follow-backfill": "job.run",
+    "artifact-follow-maintenance": "job.run",
     # The viewer-data security review: its handler writes the more specific
     # `artifact.code_review.complete` row per verdict (a genuine second row,
     # see "Names a more specific action" above); the model call lands in the
@@ -3085,6 +3094,11 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_watch_add": "artifact.watch.create",
     "artifact_watch_list": "exempt:self",
     "artifact_watch_remove": "artifact.watch.delete",
+    "artifact_follow_list": "exempt:self",
+    "artifact_follow_add": "artifact.follow.add",
+    "artifact_follow_remove": "artifact.follow.remove",
+    "artifact_events": "exempt:self",
+    "personal_agent_settings": "personal_agent.settings.update",
     "issue_unlink_external": "issue.external_unlinked",
     "remember": "agent.memory.write",
 }

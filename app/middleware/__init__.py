@@ -6,8 +6,7 @@ full response body, which re-collapses an SSE stream into one end-of-turn
 burst (and on Python 3.13 raises AssertionError on the second
 ``http.response.start`` message). Any middleware subclassing
 ``BaseHTTPMiddleware`` must consult this tuple in ``__call__`` and fall
-through to the bare ASGI app for matching paths; the gzip skip-list in
-``app/main.py`` mirrors the same paths for the same reason.
+through to the bare ASGI app for matching paths.
 """
 
 SSE_BYPASS_PREFIXES: tuple[str, ...] = (
