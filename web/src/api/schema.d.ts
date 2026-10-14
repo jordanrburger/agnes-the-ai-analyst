@@ -21127,7 +21127,8 @@ export interface paths {
          *
          *     Admins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from
          *     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
-         *     instead; those are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
+         *     instead, and `target_kind=source_gap` lists the source gaps found in conversations, which never enter Review;
+         *     both are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
          */
         get: operations["list_memory_proposals_api_memory_proposals_get"];
         put?: never;
@@ -46491,6 +46492,39 @@ export interface components {
             /** Updated At */
             updated_at?: string | null;
         };
+        /** RecipeOut */
+        RecipeOut: {
+            /** Color */
+            color?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Related Table Ids
+             * @default []
+             */
+            related_table_ids: string[];
+            /** Slug */
+            slug: string;
+            /** Sql Template */
+            sql_template?: string | null;
+            /**
+             * Status
+             * @default prod
+             */
+            status: string;
+            /** Title */
+            title: string;
+            /** Updated At */
+            updated_at?: string | null;
+        };
         /** RecipeRelatedTable */
         RecipeRelatedTable: {
             /** Id */
@@ -66289,7 +66323,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RecipeOut"];
                 };
             };
             /** @description Not authenticated */
@@ -66340,7 +66374,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RecipeOut"];
                 };
             };
             /** @description Not authenticated */
@@ -94377,7 +94411,7 @@ export interface operations {
             query?: {
                 status?: ("drafted" | "evaluating" | "unverified" | "verified" | "rejected" | "applied") | null;
                 limit?: number;
-                target_kind?: "memory" | "semantic_model";
+                target_kind?: "memory" | "semantic_model" | "source_gap";
                 action?: ("create" | "update" | "retire" | "resolve_conflict") | null;
             };
             header?: {
