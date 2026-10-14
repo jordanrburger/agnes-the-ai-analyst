@@ -39,6 +39,9 @@ class UserBqAccess(BqAccess):
         self.person = person
         self.session_id = session_id
 
+    def client(self):
+        return self._client_factory(self._projects)
+
 
 def _renewing_credentials(user_id: str, token: str, generation: int, quota_project_id: str):
     from google.auth.exceptions import RefreshError

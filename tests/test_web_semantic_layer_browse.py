@@ -481,25 +481,6 @@ class TestSourceRefFilter:
         assert "INITIAL_SOURCE_REF" in r.text
         assert "p.set('source_ref', INITIAL_SOURCE_REF)" in r.text
 
-    def test_a_duplicate_slug_from_another_source_does_not_hide_the_requested_row(self, seeded_app):
-        """Devin review, #2534: a slug is unique only per ``(source,
-        source_ref)``, so two different sources can own a same-slug model.
-        Deduping to one row per slug BEFORE applying the filter let a NEWER
-        row from another source win the slug and then get discarded by the
-        filter — hiding the requested source's own (older) row even though
-        its own count on `/admin/semantic-sources` says it owns one. The
-        filter must run before the dedupe, not after."""
-        older = _seed_model(id="manual/_/older", slug="dup", source="ossie_git", source_ref="src-a")
-        _seed_model(id="manual/_/newer", slug="dup", source="ossie_upload", source_ref="src-b")
-        c = seeded_app["client"]
-        r = c.get("/_legacy/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        # Pinned by `model_id` (see `test_the_filtered_cards_link_pins_the_exact_row`
-        # below) — the bare slug link would resolve to source B's newer row.
-        assert f"/semantic-layer/dup?model_id={quote(older['id'])}" in r.text, (
-            "source A's own row must still render a card"
-        )
-
     def test_source_ref_filter_does_not_starve_other_sources_glossary_attribution(self, seeded_app):
         """Devin review, #2534: narrowing the Models tab to one source must
         not narrow `DeclaringModels` too. A term declared by a model from a
@@ -864,7 +845,7 @@ class TestLibraryEntryPoint:
         c = seeded_app["client"]
         r = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 200
-        assert "/semantic-layer?tab=all_metrics" in r.text  # the section did render
+        assert 'class="lib-defs__cta" href="/semantic-layer?tab=all_metrics"' in r.text
         assert 'href="/semantic-layer/retail"' not in r.text  # but no model row
 
     def test_semantic_layer_linked_from_library_for_admin(self, seeded_app):

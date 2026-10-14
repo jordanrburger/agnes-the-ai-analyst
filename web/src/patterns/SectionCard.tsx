@@ -26,11 +26,16 @@ export function SectionCard({
   children,
 }: SectionCardProps) {
   const [open, setOpen] = useState(collapsible === 'open')
+  const [initial, setInitial] = useState(collapsible)
+  if (collapsible !== initial) {
+    setInitial(collapsible)
+    setOpen(collapsible === 'open')
+  }
   const heading = collapsible ? (
     <Card.Title>
       <Collapsible.Trigger className="pattern-section__toggle">
-        <ChevronRight className="pattern-section__chevron" aria-hidden />
         {title}
+        <ChevronRight className="pattern-section__chevron" aria-hidden />
       </Collapsible.Trigger>
     </Card.Title>
   ) : (

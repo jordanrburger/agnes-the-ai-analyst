@@ -10,6 +10,7 @@ only a fake can be made to fail on demand.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
@@ -22,13 +23,14 @@ HOST = "hub.agnes.example.com"
 
 
 def _upgrade(pg_engine) -> None:
-    from alembic import command
     from alembic.config import Config
+
+    from tests.db_pg._schema_replay import migrate_to_head
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
 
 def _seed(pg_engine) -> None:
@@ -72,7 +74,7 @@ def make_svc(pg_engine, store):
     _upgrade(pg_engine)
     _seed(pg_engine)
 
-    def _build(*, limits: dict | None = None, config: dict | None = None):
+    def _build(*, limits: dict | None = None, config: dict | None = None, unreadable: list[str] | None = None):
         from src.artifacts.service import ArtifactsService
         from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
         from src.repositories.artifacts_pg import ArtifactsPgRepository
@@ -85,9 +87,20 @@ def make_svc(pg_engine, store):
             limits=limits or _limits(),
             config=config or _config(),
             design_systems_repo=DesignSystemsPgRepository(pg_engine),
+            live_data=_ReadableTables(unreadable),
         )
 
     return _build
+
+
+class _ReadableTables:
+    users = SimpleNamespace(get_by_id=lambda user_id: None)
+
+    def __init__(self, unreadable: list[str] | None = None) -> None:
+        self.unreadable = unreadable or []
+
+    def tables_unreadable_by(self, identity_user_id, manifest):
+        return list(self.unreadable)
 
 
 @pytest.fixture
@@ -2061,6 +2074,20 @@ def test_shared_data_needs_an_account_whose_audience_covers_the_sharing(
         actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_all"
     )
     assert settings["data_mode"] == "shared" and settings["data_identity_user_id"] == "svc_all"
+
+
+def test_shared_data_needs_an_account_that_can_read_the_queried_tables(
+    make_svc, catalog, monkeypatch, owner_in_sales_and_finance
+):
+    svc = make_svc(unreadable=["orders"])
+    pub = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
+    monkeypatch.setattr("src.repositories.resource_grants_repo", lambda: _FakeGrants([]), raising=False)
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _FakeUsers({"svc_sales": ["Sales"]}), raising=False)
+    with pytest.raises(ArtifactError) as exc:
+        svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_sales")
+    assert exc.value.code == "identity_cannot_read" and exc.value.status == 409
+    assert exc.value.extra["tables"] == ["orders"]
+    assert svc.data_settings(pub["id"])["data_mode"] == "none"
 
 
 def test_a_public_or_instance_wide_artifact_counts_as_shared_with_everyone(

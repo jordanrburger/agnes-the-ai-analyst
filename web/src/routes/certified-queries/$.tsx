@@ -1,7 +1,7 @@
 import { createFileRoute, useRouterState } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { DetailPage, StateView, type DetailSection } from '../../patterns'
 import { certifiedQueriesApi } from '../../features/certified-queries/api'
 import { CertificationSection } from '../../features/certified-queries/CertificationSection'
@@ -21,7 +21,6 @@ export const Route = createFileRoute('/certified-queries/$')({
 function CertifiedQueryDetailRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => certifiedQueriesApi(api), [api])
-  const toast = useAppToast()
   const href = useRouterState({ select: (state) => state.location.href })
   const ref = certifiedQueryRefFromHref(href)
   const [dirty, setDirty] = useState(false)

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from src.corporate_memory.check_expect import CheckExpect, normalise_text
+from src.corporate_memory.check_judge import Judge, JudgeError
 from src.tool_call_capture import ToolCall, bare_tool_name
 
 METRIC_LOOKUP_TOOLS = frozenset({"metric_get", "get_semantic_context", "semantic_model_get", "Bash"})
@@ -54,6 +55,18 @@ def _grounded(expect: CheckExpect, results: Sequence[dict], delivered: Collectio
     return wanted in delivered or any(wanted in _ids_in(r.get("result")) for r in results)
 
 
+def _states(
+    expect: CheckExpect, *, question: str, answer: str, judge: Judge | None, session_id: str | None
+) -> list[tuple[str, bool]]:
+    if not expect.must_state:
+        return []
+    if judge is None:
+        raise JudgeError("no_judge")
+    return [
+        (expect.must_state, judge(question=question, claim=expect.must_state, answer=answer, session_id=session_id))
+    ]
+
+
 def grade_attempt(
     expect: CheckExpect,
     *,
@@ -61,11 +74,15 @@ def grade_attempt(
     tool_calls: Sequence[ToolCall],
     tool_results: Sequence[dict],
     delivered_ids: Collection[str],
+    question: str = "",
+    judge: Judge | None = None,
+    session_id: str | None = None,
 ) -> AttemptGrade:
     text = normalise_text(answer)
     checks = {
         "must_contain": [(lit, normalise_text(lit) in text) for lit in expect.must_contain],
         "must_not_contain": [(lit, normalise_text(lit) not in text) for lit in expect.must_not_contain],
+        "must_state": _states(expect, question=question, answer=answer, judge=judge, session_id=session_id),
         "tables": [(t, _table_touched(t, tool_calls)) for t in expect.tables],
         "metrics": [(m, _metric_looked_up(m, tool_calls)) for m in expect.metrics],
     }

@@ -290,7 +290,7 @@ def _set_admin_membership(
 
 
 @router.get("", response_model=list[UserResponse])
-async def list_users(
+def list_users(
     search: str | None = Query(default=None, description="Filter by email or name (case-insensitive)"),
     group_id: str | None = Query(default=None, description="Filter to members of this group"),
     limit: int = Query(default=1000, ge=1, le=10000),
@@ -312,7 +312,7 @@ async def list_users(
 
 
 @router.get("/summary", response_model=UsersSummaryResponse)
-async def users_summary(user: dict = Depends(require_admin)):
+def users_summary(user: dict = Depends(require_admin)):
     """Headline numbers for the /admin/users page: total accounts, the
     sign-in domains the instance allows, and how many groups the Google
     Workspace sync owns."""
@@ -406,6 +406,9 @@ async def create_user(
             "ensure_everyone_membership failed for new user %s",
             email,
         )
+    from app.auth.provisioning import ensure_default_agent
+
+    ensure_default_agent(user_id)
     _audit(conn, user["id"], "user.create", user_id, {"email": email})
 
     invite_url: str | None = None
@@ -776,3 +779,32 @@ async def activate_user(
         user=user,
         conn=conn,
     )
+
+
+class IdentityRelinkResponse(BaseModel):
+    user_id: str
+    identity_removed: bool
+    snapshot_dropped: bool
+
+
+@router.post("/{user_id}/identity-relink", response_model=IdentityRelinkResponse)
+def relink_user_identity(user_id: str, user: dict = Depends(require_admin)):
+    """Remove the user's linked SSO identity and their SharePoint membership snapshot.
+
+    The next SSO sign-in links the identity it asserts. Use it after the SSO tenant changed or
+    when a sign-in is refused with `sso_identity_conflict`."""
+    from src.repositories import sharepoint_memberships_repo, user_external_identities_repo
+    from src.sharepoint_access.readability_cache import publish_invalidation
+
+    if users_repo().get_by_id(user_id) is None:
+        raise HTTPException(status_code=404, detail="user_not_found")
+    removed = bool(user_external_identities_repo().unlink(user_id))
+    dropped = bool(sharepoint_memberships_repo().drop_user_snapshot(user_id))
+    publish_invalidation()
+    log_safe(
+        user_id=user["id"],
+        action="user.identity_relink",
+        resource=f"user:{user_id}",
+        params={"identity_removed": removed, "snapshot_dropped": dropped},
+    )
+    return IdentityRelinkResponse(user_id=user_id, identity_removed=removed, snapshot_dropped=dropped)

@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
-import { Note, StateView, type QueryLike } from '.'
+import { EditableRows, Note, StateView, type EditableRowEntry, type QueryLike } from '.'
 import {
   failed,
   loaded,
@@ -11,7 +11,14 @@ import {
   SERVER_ERROR,
   type PackageSettings,
 } from './fixtures/archetypes'
-import { FormPage, type FormSection, type FormValues, type TestResult } from './FormPage'
+import {
+  FormPage,
+  type FormPageTabs,
+  type FormPageSection,
+  type FormSection,
+  type FormValues,
+  type TestResult,
+} from './FormPage'
 
 interface PackageSettingsPageProps {
   query: QueryLike<PackageSettings>
@@ -20,6 +27,7 @@ interface PackageSettingsPageProps {
   onSaveWarehouse: (values: FormValues) => Promise<unknown>
   onTestWarehouse: (values: FormValues) => Promise<TestResult>
   onArchive: () => Promise<unknown>
+  tabs?: FormPageTabs<PackageSettings>
 }
 
 function PackageSettingsPage({
@@ -29,10 +37,12 @@ function PackageSettingsPage({
   onSaveWarehouse,
   onTestWarehouse,
   onArchive,
+  tabs,
 }: PackageSettingsPageProps) {
   return (
     <FormPage<PackageSettings>
       query={query}
+      tabs={tabs}
       header={(s) => ({
         eyebrow: 'Data package',
         title: `${s.name} settings`,
@@ -235,6 +245,50 @@ function SourceSettingsPage() {
   )
 }
 
+interface EntityType {
+  name: string
+  description: string
+}
+
+const ENTITY_TYPES: EntityType[] = [
+  { name: 'Customer', description: 'A company that buys from us.' },
+  { name: 'Order', description: 'One purchase by a customer.' },
+]
+
+const saveEntityTypes = fn((_entries: EditableRowEntry<EntityType>[]) => Promise.resolve())
+
+function OntologyDraftPage() {
+  return (
+    <FormPage<EntityType[]>
+      query={loaded(ENTITY_TYPES)}
+      header={() => ({ eyebrow: 'Ontology', title: 'Sales draft' })}
+      sections={(types): FormPageSection[] => [
+        {
+          id: 'entity-types',
+          title: 'Entity types',
+          description: 'The kinds of things the ontology describes.',
+          body: (onDirtyChange) => (
+            <EditableRows<EntityType>
+              label="Entity types"
+              rows={types}
+              rowKey={(type) => type.name}
+              rowLabel={(type) => type.name}
+              describe={{ header: 'Type', cell: (type) => type.name }}
+              columns={[{ id: 'description', header: 'Description', kind: 'text' }]}
+              initial={(type) => ({ description: type.description })}
+              submitLabel="Save draft"
+              onSubmit={saveEntityTypes}
+              onDirtyChange={onDirtyChange}
+            />
+          ),
+        },
+      ]}
+      loading={<StateView state="loading" message="Loading draft…" />}
+      failed={<StateView state="failed" message="Could not load the draft." />}
+    />
+  )
+}
+
 const meta = {
   title: 'Archetypes/FormPage',
   component: PackageSettingsPage,
@@ -253,6 +307,22 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Populated: Story = {}
+
+export const WithTabs: Story = {
+  args: {
+    tabs: {
+      label: 'Package settings and usage',
+      form: { id: 'settings', title: 'Settings' },
+      others: (s) => [
+        {
+          id: 'usage',
+          title: 'Usage',
+          content: <Note tone="neutral">{`${s.name} was pulled 42 times this week.`}</Note>,
+        },
+      ],
+    },
+  },
+}
 
 export const Loading: Story = {
   args: { query: pending() },
@@ -372,5 +442,24 @@ export const FieldLimitExceeded: Story = {
     await expect(
       await source.findByText('Start with a letter; use lowercase letters, digits and dashes.'),
     ).toBeVisible()
+  },
+}
+
+export const PatternBody: Story = {
+  render: () => <OntologyDraftPage />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    const description = canvas.getByRole('textbox', { name: 'Description for Order' })
+    await userEvent.type(description, ' Paid or refunded.')
+    await userEvent.click(canvas.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() =>
+      expect(saveEntityTypes).toHaveBeenCalledWith([
+        { row: ENTITY_TYPES[0], values: { description: 'A company that buys from us.' } },
+        {
+          row: ENTITY_TYPES[1],
+          values: { description: 'One purchase by a customer. Paid or refunded.' },
+        },
+      ]),
+    )
   },
 }

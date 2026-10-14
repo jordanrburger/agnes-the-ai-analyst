@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, field_validator
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
 
 # Six-digit hex colors only — the /catalog cards use the value directly as
@@ -48,6 +49,7 @@ from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
 from app.services.data_packages_overview import DataPackagesOverview, build_data_packages_overview
 from app.services.package_overview import PackageOverview, build_package_overview
+from src.data_apps.tables_service import table_membership_guard
 from src.repositories import (
     audit_repo,
     data_packages_repo,
@@ -679,10 +681,17 @@ async def add_table_to_package(
     # tables that live in PG and the attach 404s (table_not_found) for tables
     # that ARE in the catalog. The factory routes to the active backend.
     table_repo = table_registry_repo()
-    table = table_repo.get(payload.table_id)
+
+    def _attach() -> tuple[dict | None, bool]:
+        with table_membership_guard(payload.table_id):
+            found = table_repo.get(payload.table_id)
+            if not found:
+                return None, False
+            return found, repo.add_table(pkg_id, payload.table_id, added_by=user.get("email") or user["id"])
+
+    table, added = await run_in_threadpool(_attach)
     if not table:
         raise HTTPException(status_code=404, detail="table_not_found")
-    added = repo.add_table(pkg_id, payload.table_id, added_by=user.get("email") or user["id"])
     if added:
         _audit(
             conn,

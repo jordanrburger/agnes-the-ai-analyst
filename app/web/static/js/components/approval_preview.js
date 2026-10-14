@@ -176,6 +176,17 @@
    *  server's by-name comparison with the head's bundle. When that
    *  comparison could not be made the card says so and asks for a look —
    *  it never guesses "unchanged". Null when there is nothing to say. */
+  function actionsNote(preview) {
+    var list = preview && preview.actions;
+    if (!Array.isArray(list)) { return null; }
+    if (!list.length) { return "Removes all report actions."; }
+    return "Declares " + formatCount(list.length, "report action", "report actions") + ": " + list.map(function (a) {
+      var inputs = a.inputs && typeof a.inputs === "object" ? Object.keys(a.inputs).map(function (k) { return k + "=" + a.inputs[k]; }).join(", ") : "";
+      return String(a.label || a.id) + " (agent " + String(a.agent_id) + (inputs ? "; inputs " + inputs : "") + "): " +
+        String(a.task) + (a.task_truncated ? " [truncated]" : "");
+    }).join("; ");
+  }
+
   function liveDataNote(preview) {
     var ld = preview && preview.live_data;
     if (!ld || typeof ld !== "object") { return null; }
@@ -487,7 +498,7 @@
       markdownSource: markdownSource(preview),
       markdownSourceLabel: markdownSource(preview) ? "Markdown export" : null,
       markdownSourceNote: markdownSourceNote(preview),
-      link: preview.readable && preview.artifact_url ? String(preview.artifact_url) : null,
+      link: preview.readable && /^https?:\/\//i.test(String(preview.artifact_url || "")) ? String(preview.artifact_url) : null,
       linkLabel: "Open the artifact",
     };
   }
@@ -520,6 +531,7 @@
       change: changeSummary(preview),
       baseNote: baseNote(preview),
       liveDataNote: liveDataNote(preview),
+      actionsNote: actionsNote(preview),
       queries: queryList(preview),
       queriesOmittedNote: queriesOmittedNote(preview),
       designSystemNote: designSystemNote(preview),
@@ -535,7 +547,7 @@
       listingNote: listingNote(preview),
       extras: extras(preview),
       ignored: ignored(preview),
-      link: preview.readable && preview.artifact_url ? String(preview.artifact_url) : null,
+      link: preview.readable && /^https?:\/\//i.test(String(preview.artifact_url || "")) ? String(preview.artifact_url) : null,
       linkLabel: preview.kind === "version" ? "Open current version" : "Open the artifact",
     };
     if (out.title) {
@@ -722,6 +734,7 @@
     if (d.contentSystemNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.contentSystemNote)); }
     if (d.writingStyleNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.writingStyleNote)); }
     if (d.liveDataNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.liveDataNote)); }
+    if (d.actionsNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.actionsNote)); }
     if (d.queries.length) { root.appendChild(renderQueries(doc, prefix, d)); }
     // Arguments the card has no rendering of its own for — one plain line
     // each (text nodes), so a newer server's argument is never silent.
@@ -732,7 +745,48 @@
     return root;
   }
 
+  var BUTTONS = {
+    plan: ["Approve plan", "Keep planning"],
+    Bash: ["Run", "Don't run"],
+    comment: ["Post comment", "Don't post"],
+    reply: ["Post reply", "Don't post"],
+    version: ["Publish version", "Don't publish"],
+    artifact_create: ["Publish", "Don't publish"],
+    artifact_share: ["Share", "Don't share"],
+    artifact_unshare: ["Stop sharing", "Keep sharing"],
+    artifact_password: ["Set password", "Don't set"],
+    artifact_rotate_link: ["Replace link", "Keep link"],
+    artifact_trash: ["Move to trash", "Keep it", true],
+    artifact_restore: ["Restore", "Leave in trash"],
+    artifact_purge: ["Delete forever", "Keep it", true],
+    artifact_version_delete: ["Delete version", "Keep it", true],
+    artifact_comment_delete: ["Delete comment", "Keep it", true],
+    artifact_decision_delete: ["Delete decision", "Keep it", true],
+    artifact_watch_channel_remove: ["Delete channel", "Keep it", true],
+    artifact_settings: ["Apply changes", "Don't change"],
+    artifact_data_settings: ["Apply changes", "Don't change"],
+    artifact_webhook_add: ["Connect", "Don't connect"],
+    artifact_webhook_remove: ["Disconnect", "Keep connected"],
+  };
+
+  function plainTool(tool) {
+    var m = /^mcp__.+?__(.+)$/.exec(tool || "");
+    return m ? m[1] : tool || "";
+  }
+
+  function buttons(key, kind) {
+    var has = function (k) { return typeof k === "string" && Object.prototype.hasOwnProperty.call(BUTTONS, k); };
+    var entry = has(key) ? BUTTONS[key] : has(kind) ? BUTTONS[kind] : null;
+    return entry ? { allow: entry[0], deny: entry[1], danger: entry[2] === true } : { allow: "Allow", deny: "Deny", danger: false };
+  }
+
+  function question(parts) {
+    var text = (parts || []).slice(1).map(function (p) { return p.text; }).join("").trim().replace(/\.$/, "");
+    return text ? text.charAt(0).toUpperCase() + text.slice(1) + "?" : "Allow this?";
+  }
+
   var api = {
+    buttons: buttons, question: question, plainTool: plainTool,
     describe: describe, headline: headline, sentence: sentence, changeSummary: changeSummary,
     truncatedNotice: truncatedNotice, fieldNotice: fieldNotice, liveDataNote: liveDataNote,
     designSystemNote: designSystemNote, contentSystemNote: contentSystemNote, writingStyleNote: writingStyleNote, listing: listing, extras: extras, refusal: refusal, render: render,

@@ -7,8 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -22,15 +20,8 @@ def _make_duckdb_repo(tmp_path):
     return AgentMemoriesRepository(conn), conn
 
 
-def _make_pg_repo(pg_engine, monkeypatch):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+def _make_pg_repo(pg_engine_at_head, monkeypatch):
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     from src import db_pg
 
     db_pg.dispose()
@@ -42,13 +33,14 @@ def _make_pg_repo(pg_engine, monkeypatch):
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def repo(request, tmp_path, pg_engine, monkeypatch):
+def repo(request, tmp_path, monkeypatch):
     if request.param == "duckdb":
         r, conn = _make_duckdb_repo(tmp_path)
         yield r
         conn.close()
     else:
-        r, _ = _make_pg_repo(pg_engine, monkeypatch)
+        pg_engine_at_head = request.getfixturevalue("pg_engine_at_head")
+        r, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
         yield r
 
 
@@ -276,11 +268,14 @@ def test_create_accepts_note_attributes_on_both_backends(repo):
         origin="observed",
         reason="asked for litres three times",
         replaces_id="older",
+        client="claude_code",
+        client_session_id="sess-1",
     )
     row = repo.get("n1")
     assert row["content"] == "Report volumes in litres."
     assert row.get("origin") in ("observed", None)
     assert row.get("replaces_id") in ("older", None)
+    assert row.get("client_session_id") in ("sess-1", None)
 
 
 def test_approve_without_a_replacement_activates_only_that_note(repo):
@@ -303,9 +298,12 @@ def test_pg_stores_note_attributes(repo):
         origin="observed",
         reason="asked three times",
         replaces_id="older",
+        client="codex",
+        client_session_id="thread-7",
     )
     row = repo.get("n2")
     assert (row["origin"], row["reason"], row["replaces_id"]) == ("observed", "asked three times", "older")
+    assert (row["client"], row["client_session_id"]) == ("codex", "thread-7")
 
 
 def test_pg_approve_archives_the_replaced_note_of_the_same_agent_only(repo):

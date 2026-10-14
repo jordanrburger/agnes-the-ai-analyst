@@ -294,6 +294,7 @@ logger = logging.getLogger(__name__)
 # dead worker's job is reclaimable within minutes, and a live one has three
 # full ticks of slack before the lease could ever lapse out from under it.
 _DEFAULT_HEARTBEAT_PROTECTED_LEASE_S = 300
+_SP_DELTA_LEASE_S = 120
 _DEFAULT_DATA_REFRESH_LEASE_S = _DEFAULT_HEARTBEAT_PROTECTED_LEASE_S
 _DEFAULT_JIRA_REFRESH_LEASE_S = 300
 # One API request per organization, gently paced — a few-hundred-organization site
@@ -1665,13 +1666,23 @@ def _run_artifacts_refresh(payload: dict) -> dict:
             result="success",
             client_kind="scheduler",
         )
-        return result
     finally:
         if held_by_us is not None:
             try:
                 coordination().lease_release(lease_name, held_by_us)
             except CoordinationUnavailable:
                 pass
+    moved_to = result.get("head_moved_to") if isinstance(result, dict) else None
+    if moved_to is not None:
+        current = artifacts_repo().get(artifact_id)
+        if current is not None and current.get("status") != "trashed":
+            live_data_service().enqueue_initial_run(
+                current,
+                payload.get("requested_by"),
+                by_principal=bool(payload.get("requested_by_principal")),
+                for_head=int(moved_to),
+            )
+    return result
 
 
 def _run_artifacts_filtered_run(payload: dict) -> dict:
@@ -2196,6 +2207,64 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_sharepoint_origin_classify(payload: dict):
+    from app.worker.kinds_sharepoint_origin import run_sharepoint_origin_classify
+
+    return run_sharepoint_origin_classify(payload)
+
+
+def _run_sp_acl_walk(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_acl_walk
+    from connectors.sharepoint.access.jobs import run_one_at_a_time
+
+    return run_one_at_a_time(run_sp_acl_walk, payload)
+
+
+def _run_sp_membership_refresh(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_membership_refresh
+    from connectors.sharepoint.access.jobs import run_one_at_a_time
+
+    return run_one_at_a_time(run_sp_membership_refresh, payload)
+
+
+def _run_sp_delta(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_delta
+
+    return run_sp_delta(payload)
+
+
+def _run_sp_content_delta(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_content_delta
+
+    return run_sp_content_delta(payload)
+
+
+def _run_sp_acl_refresh(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_acl_refresh
+    from connectors.sharepoint.access.jobs import run_one_at_a_time
+
+    return run_one_at_a_time(run_sp_acl_refresh, payload)
+
+
+def _run_sp_reconcile(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_reconcile
+
+    return run_sp_reconcile(payload)
+
+
+def _run_sp_freshness_dispatch(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_freshness_dispatch
+
+    return run_sp_freshness_dispatch(payload)
+
+
+def _run_sp_membership_part(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_membership_part
+    from connectors.sharepoint.access.jobs import run_one_at_a_time
+
+    return run_one_at_a_time(run_sp_membership_part, payload)
+
+
 def _run_certified_queries_check(payload: dict) -> dict:
     from app.worker.kinds_certified_query_checks import run_certified_queries_check
 
@@ -2279,6 +2348,30 @@ def _run_support_sync(payload: dict) -> dict | None:
     from app.worker.kinds_support_sync import run_support_sync
 
     return run_support_sync(payload)
+
+
+def _run_report_action_start(payload: dict) -> dict:
+    import asyncio
+
+    from app.chat.manager import get_current_chat_loop, get_current_chat_manager
+    from src.artifacts.action_runs import start_run
+
+    from src.artifacts.action_runs import settle_failed_start
+
+    manager = get_current_chat_manager()
+    loop = get_current_chat_loop()
+    try:
+        if manager is None or loop is None:
+            raise RuntimeError("report-action-start: chat is disabled on this worker process")
+        future = asyncio.run_coroutine_threadsafe(start_run(manager, payload["run_id"]), loop)
+        try:
+            return {"outcome": future.result(timeout=300)}
+        except BaseException:
+            future.cancel()
+            raise
+    except BaseException:
+        settle_failed_start(payload["run_id"])
+        raise
 
 
 def register_all_kinds() -> None:
@@ -2619,6 +2712,87 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="sharepoint-origin-classify",
+            handler=_run_sharepoint_origin_classify,
+            lane=EXTRACTION_LANE,
+            lease_seconds=_DEFAULT_EXTRACTION_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-acl-walk",
+            handler=_run_sp_acl_walk,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-membership-refresh",
+            handler=_run_sp_membership_refresh,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-membership-part",
+            handler=_run_sp_membership_part,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-delta",
+            handler=_run_sp_delta,
+            lane=LIGHT_LANE,
+            lease_seconds=_SP_DELTA_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-content-delta",
+            handler=_run_sp_content_delta,
+            lane=EXTRACTION_LANE,
+            lease_seconds=_DEFAULT_EXTRACTION_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-acl-refresh",
+            handler=_run_sp_acl_refresh,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-reconcile",
+            handler=_run_sp_reconcile,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-freshness-dispatch",
+            handler=_run_sp_freshness_dispatch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="sharepoint-crawl-watch",
             handler=_run_sharepoint_crawl_watch,
             lane=LIGHT_LANE,
@@ -2909,12 +3083,6 @@ def register_all_kinds() -> None:
 
     register_kind(
         JobKind(
-            # design 2026-09-16: conversation-topic clustering, fit half. Not
-            # the expensive step — MiniBatchKMeans over a corpus this size is
-            # seconds; the minutes belong to embedding, which lives in
-            # session-topics-assign above and is already bounded per tick by
-            # max_embed_per_run. Registered UNCONDITIONALLY, same no-op
-            # posture as session-topics-assign above.
             name="session-topics-fit",
             handler=_run_session_topics_fit,
             lane=LIGHT_LANE,
@@ -2931,6 +3099,15 @@ def register_all_kinds() -> None:
     from app.chat.manager import get_current_chat_manager
 
     if get_current_chat_manager() is not None:
+        register_kind(
+            JobKind(
+                name="report-action-start",
+                handler=_run_report_action_start,
+                lane=AGENT_LANE,
+                lease_seconds=420,
+                retry_in_seconds=None,
+            )
+        )
         register_kind(
             JobKind(
                 name="agent_response",

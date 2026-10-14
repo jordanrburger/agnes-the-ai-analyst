@@ -131,11 +131,14 @@ async def set_datasource_secret(
         ) from exc
     if name == "BIGQUERY_SERVICE_ACCOUNT_JSON":
         try:
-            from connectors.bigquery.auth import clear_token_cache  # noqa: PLC0415
+            from connectors.bigquery.auth import clear_token_cache
 
             clear_token_cache()
         except Exception:
             pass
+        from connectors.bigquery.access import get_bq_access
+
+        get_bq_access.cache_clear()
     _audit(user["id"], "datasource.secret.set", f"datasource_secret:{name}")
 
 
@@ -162,4 +165,8 @@ async def delete_datasource_secret(
     if name not in DATA_SOURCE_SECRET_NAMES:
         raise HTTPException(status_code=400, detail="unknown_datasource_secret")
     system_secrets_repo().delete(name)
+    if name == "BIGQUERY_SERVICE_ACCOUNT_JSON":
+        from connectors.bigquery.access import get_bq_access
+
+        get_bq_access.cache_clear()
     _audit(user["id"], "datasource.secret.clear", f"datasource_secret:{name}")

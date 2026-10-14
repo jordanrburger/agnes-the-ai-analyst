@@ -374,6 +374,57 @@
     }).catch(function () {});
   }
 
+  var HOLD_POLL_MS = 5000;
+  var HOLD_POLL_MAX_MS = 300000;
+  var holdPolling = false;
+  var holdExhausted = false;
+
+  function holdKey() {
+    var held = manifest && manifest.held;
+    return held ? held.state + "|" + (held.message || "") : "";
+  }
+
+  function followHold() {
+    if (holdPolling || holdExhausted || disconnected) { return; }
+    holdPolling = true;
+    var started = Date.now();
+    var delay = HOLD_POLL_MS;
+    var before = holdKey();
+    function finish() {
+      holdPolling = false;
+      if (holdKey() !== before) {
+        holdExhausted = false;
+        cache = {};
+        announce();
+      }
+    }
+    function poll() {
+      loadManifest().then(function () {
+        var held = manifest && manifest.held;
+        if (held && held.state === "pending" && !disconnected) {
+          if (Date.now() - started + delay > HOLD_POLL_MAX_MS) {
+            holdExhausted = true;
+            finish();
+            return;
+          }
+          window.setTimeout(poll, delay);
+          delay = Math.min(Math.round(delay * 1.5), 15000);
+          return;
+        }
+        finish();
+      }, function () {
+        if (disconnected || Date.now() - started + delay > HOLD_POLL_MAX_MS) {
+          holdExhausted = true;
+          holdPolling = false;
+          return;
+        }
+        window.setTimeout(poll, delay);
+        delay = Math.min(Math.round(delay * 1.5), 15000);
+      });
+    }
+    window.setTimeout(poll, delay);
+  }
+
   function queryEntry(name) {
     var queries = (manifest && manifest.queries) || [];
     for (var i = 0; i < queries.length; i++) {
@@ -395,6 +446,7 @@
               return call("/" + encodeURIComponent(name), { method: "GET" });
             });
           }
+          if (error.status === 409 && error.code === "code_review_pending") { followHold(); }
           throw error;
         })
         .then(function (body) {

@@ -272,7 +272,7 @@ def test_only_an_everyone_audience_is_checkable():
     from src.corporate_memory.check_sessions import check_audience
 
     granted = frozenset({"md_company"})
-    assert check_audience({"audience": "group:Finance"}, domain_ids=granted) is None
+    assert check_audience({"audience": "group:g_finance"}, domain_ids=granted) is None
     everyone = check_audience({"audience": "all"}, domain_ids=granted)
     assert everyone.groups == frozenset() and everyone.domain_ids == granted and not everyone.restricted
 
@@ -291,6 +291,22 @@ def test_a_check_sees_only_the_domains_everyone_reaches(world):
     text = "\n".join(render_check_session_rules(_session("s-scope")).values())
     assert "BENCH-NEW" in text
     assert "FIN-ONLY" not in text
+
+
+def test_a_domain_shared_with_the_everyone_group_reaches_the_runner(world):
+    from app.auth.system_users import ensure_memory_check_runner_user
+    from src.corporate_memory.check_sessions import runner_domain_ids
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+    world.add_domain("md_shared", "shared", "Shared")
+    resource_grants_repo().create(everyone["id"], "memory_domain", "md_shared", assigned_by="admin1")
+    runner = ensure_memory_check_runner_user()
+    user_group_members_repo().remove_member(runner["id"], everyone["id"])
+    assert "md_shared" not in runner_domain_ids()
+    ensure_memory_check_runner_user()
+    assert "md_shared" in runner_domain_ids()
 
 
 def test_without_a_runner_row_a_check_reaches_no_domain(world):

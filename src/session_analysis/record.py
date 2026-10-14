@@ -104,6 +104,8 @@ def already_extracted(cached: tuple | None, conversation_end, version: int = PRO
 #: recoverable hiccup. Kept narrow on purpose.
 TERMINAL_ERROR_TYPES = frozenset({"rate_limited", "context_overflow", "auth_error"})
 
+_SPEAKER_ROLES = frozenset({"user", "assistant"})
+
 
 @dataclass(frozen=True)
 class Message:
@@ -162,3 +164,7 @@ class ConversationRecord:
         see ``reconcile.py``.
         """
         return bool(self.error_types) or self.last_run_status == "error"
+
+    @property
+    def has_conversation(self) -> bool:
+        return any(m.role in _SPEAKER_ROLES and m.content.strip() for m in self.messages)

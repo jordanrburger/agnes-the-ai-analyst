@@ -182,6 +182,12 @@ class PerUserCredentialUnavailable(Exception):
         self.source_id = source_id
 
 
+class ReaderCredentialRequired(Exception):
+    def __init__(self, source_id: str) -> None:
+        super().__init__(f"the reader has no usable personal credential for MCP source {source_id}")
+        self.source_id = source_id
+
+
 def _lookup_secret_for_source(
     source: Dict[str, Any],
     *,
@@ -1037,13 +1043,20 @@ async def _open_session(
     pinned: Optional[PinnedConnection] = None,
     inner: Optional[httpx2.AsyncBaseTransport] = None,
     probe: Optional[_Probe] = None,
+    reader_credential_only: bool = False,
 ) -> AsyncIterator[ClientSession]:
     """Open an MCP session for the given source row (see mcp_sources schema).
 
     ``caller_user_id`` is propagated through to the secret lookup so
     sources with ``scope='per_user'`` resolve the analyst's own token.
+    ``reader_credential_only`` ignores any agent credential and refuses to
+    connect without the caller's own personal credential.
     """
     probe = probe if probe is not None else _Probe()
+    if reader_credential_only:
+        caller_agent_id = None
+        if not caller_user_id:
+            raise ReaderCredentialRequired(str(source.get("id") or ""))
     if pinned is not None:
         probe.secrets.append(pinned.token)
         probe.phase = "handshake"
@@ -1082,6 +1095,10 @@ async def _open_session(
             if token:
                 env_extra[secret_env] = token
                 probe.secrets.append(token)
+            elif reader_credential_only:
+                raise ReaderCredentialRequired(str(source.get("id") or ""))
+        elif reader_credential_only:
+            raise ReaderCredentialRequired(str(source.get("id") or ""))
 
         params = StdioServerParameters(command=command, args=list(args), env=env_extra or None)
         # Reuse a warm subprocess when one matches this exact launch spec.
@@ -1133,6 +1150,8 @@ async def _open_session(
             source, caller_user_id=caller_user_id, caller_agent_id=caller_agent_id
         )
         probe.resolving_credential = False
+        if reader_credential_only and not headers:
+            raise ReaderCredentialRequired(str(source.get("id") or ""))
         probe.remember_headers(headers)
 
         probe.phase = "connect"
@@ -1235,6 +1254,7 @@ async def call_tool_async(
     pinned: Optional[PinnedConnection] = None,
     inner: Optional[httpx2.AsyncBaseTransport] = None,
     before_call: Optional[Callable[[], Awaitable[None]]] = None,
+    reader_credential_only: bool = False,
 ) -> ToolCallResult:
     """Forward a single ``tool_name`` call to the upstream MCP described
     by ``source``.
@@ -1245,6 +1265,8 @@ async def call_tool_async(
     vault / env-var path.
     """
     probe = _Probe()
+    if reader_credential_only:
+        caller_agent_id = None
     try:
         async with _open_session(
             source,
@@ -1253,6 +1275,7 @@ async def call_tool_async(
             pinned=pinned,
             inner=inner,
             probe=probe,
+            reader_credential_only=reader_credential_only,
         ) as session:
             if before_call is not None:
                 try:

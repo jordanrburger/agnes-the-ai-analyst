@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../../../components/Toaster'
+import { toast } from '../../../../patterns/toast'
 import { IndexPage } from '../../../../patterns'
 import { storeSubmissionsApi } from '../../../../features/store-submissions/api'
 import { submissionColumns, type SortKey } from '../../../../features/store-submissions/columns'
@@ -57,7 +57,6 @@ export const Route = createFileRoute('/admin/store/submissions/')({
 function StoreSubmissionsRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => storeSubmissionsApi(api), [api])
-  const { toasts, toast } = useToasts()
   const navigate = Route.useNavigate()
   const filters: SubmissionsFilters = { ...DEFAULT_FILTERS, ...validateSearch(Route.useSearch()) }
 
@@ -68,11 +67,12 @@ function StoreSubmissionsRoute() {
 
   useEffect(() => {
     if (submissions.error) toast('Failed to load: ' + submissions.error.message, 'error')
-  }, [submissions.error, toast])
+  }, [submissions.error])
 
   const setFilters = (patch: Partial<SubmissionsFilters>, resetPage = true) => {
     void navigate({
       search: { ...filters, ...patch, skip: resetPage ? 0 : (patch.skip ?? filters.skip) },
+      resetScroll: patch.skip !== undefined,
     })
   }
 
@@ -99,23 +99,24 @@ function StoreSubmissionsRoute() {
         eyebrow: 'Agent experience',
         title: 'Submissions',
         subtitle: SUBTITLE,
-        actions: (
-          <a className="btn btn-secondary" href="/admin/store/lint">
-            Store lint
-          </a>
-        ),
+      }}
+      secondaryAction={{ label: 'Store lint', href: '/admin/store/lint' }}
+      search={{
+        label: 'Name contains',
+        placeholder: 'Name contains…',
+        value: filters.name,
+        onChange: (name) => setFilters({ name }),
+        server: true,
       }}
       filter={
         <SubmissionsFilterBar
           status={filters.status}
           type={filters.type}
-          name={filters.name}
           version={filters.version}
           submitter={filters.submitter}
           submitterLabel={submitterLabel}
           onStatusChange={(status) => setFilters({ status })}
           onTypeChange={(type) => setFilters({ type })}
-          onNameChange={(name) => setFilters({ name })}
           onVersionChange={(version) => setFilters({ version })}
           onClearSubmitter={() => setFilters({ submitter: '' })}
         />
@@ -146,8 +147,6 @@ function StoreSubmissionsRoute() {
           failed: submissions.error ? 'Failed to load: ' + submissions.error.message : undefined,
         },
       }}
-    >
-      <ToastStack toasts={toasts} />
-    </IndexPage>
+    ></IndexPage>
   )
 }

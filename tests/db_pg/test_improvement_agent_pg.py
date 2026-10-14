@@ -170,14 +170,43 @@ def test_knowledge_missing_and_empty_statements_are_skipped_but_consumed(store):
     assert signals.unconsumed_conversations(prompt_version=SIGNALS_PROMPT_VERSION, limit=10) == []
 
 
-def test_a_source_gap_becomes_a_memory_proposal(store):
+def test_a_source_gap_lands_on_source_gaps_only_when_it_states_a_rule(store):
+    signals, proposals, _ = store
+    rule = "Exclude stages matching Closed Lost% when counting won deals, because is_won is set wrongly. " + "x " * 60
+    _capture(signals, "c1", [_signal(0, kind="source_gap")])
+    _capture(signals, "c2", [_signal(0, kind="source_gap", statement="The graph holds a duplicate client.")])
+    _capture(signals, "c3", [_signal(0, kind="source_gap", statement="The preview reads the wrong table.")])
+    _capture(signals, "c4", [_signal(0, kind="source_gap", user="u2")])
+    _capture(signals, "c5", [_signal(0, statement="Fiscal year starts in July.")])
+    extractor = Scripted(
+        _create(rule),
+        {**_create("Duplicate client."), "statement_kind": "finding"},
+        {"action": "unusable"},
+        _create("Fiscal year starts in July."),
+    )
+    stats = _run(extractor)
+    assert extractor.calls == 4 and stats["source_gaps"] == 1 and stats["held_findings"] == 2
+    assert stats["attached"] == 1 and stats["created"] == 1
+    [taught] = proposals.list()
+    assert proposals.get(taught["id"])["evidence"][0]["signal_kind"] == "user_taught"
+    [gap] = proposals.list(target_kind="source_gap")
+    stored = proposals.get(gap["id"])
+    assert stored["status"] == "unverified"
+    assert [e["signal_kind"] for e in stored["evidence"]] == ["source_gap", "source_gap"]
+    assert stored["payload"]["statement"].endswith("is set wrongly.")
+    assert _unconsumed(signals) == []
+
+
+def test_a_lesson_taught_after_a_source_gap_with_the_same_statement_still_reaches_review(store):
     signals, proposals, _ = store
     _capture(signals, "c1", [_signal(0, kind="source_gap")])
-    extractor = Scripted(_create())
-    stats = _run(extractor)
-    assert extractor.calls == 1 and stats["created"] == 1
-    [proposal] = proposals.list()
-    assert proposals.get(proposal["id"])["evidence"][0]["signal_kind"] == "source_gap"
+    _run(Scripted(_create()))
+    _capture(signals, "c1", [_signal(0), _signal(1, kind="source_gap")])
+    stats = _run(Scripted(_create()))
+    assert stats["created"] == 1
+    [taught] = proposals.list()
+    assert [e["signal_kind"] for e in proposals.get(taught["id"])["evidence"]] == ["user_taught"]
+    assert len(proposals.list(target_kind="source_gap")) == 1
 
 
 def test_an_update_of_an_existing_item_targets_it(store):
@@ -344,10 +373,10 @@ def test_a_closed_proposal_from_the_identical_statement_lookup_falls_through_to_
     signals, proposals, _ = store
     closed = proposals.create(
         action="create",
-        subject="definition of bench",
+        subject="churn source",
         payload={
-            "title": "definition of bench",
-            "statement": "Bench means the is_bench flag.",
+            "title": "churn source",
+            "statement": "Churn figures come from churn_monthly.",
             "entities": [],
             "audience": "all",
             "domain_ids": ["md_finance"],
@@ -355,7 +384,7 @@ def test_a_closed_proposal_from_the_identical_statement_lookup_falls_through_to_
     )
     review.decide(closed["id"], decision="reject", actor_id=None)
     monkeypatch.setattr(
-        ImprovementProposalsPgRepository, "open_proposal_with_statement", lambda self, norm: closed["id"]
+        ImprovementProposalsPgRepository, "open_proposal_with_statement", lambda self, norm, **_: closed["id"]
     )
     _capture(signals, "c1", [_signal(0)])
     extractor = Scripted(_create())
@@ -364,6 +393,43 @@ def test_a_closed_proposal_from_the_identical_statement_lookup_falls_through_to_
     assert (stats["created"], stats["attached"]) == (1, 0)
     assert len(proposals.list()) == 2
     assert proposals.get(closed["id"])["evidence"] == []
+
+
+def test_a_reworded_lesson_whose_proposal_was_rejected_returns_only_when_new_people_teach_it_again(store):
+    from src.corporate_memory import review
+
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0, user="u1")])
+    _run(Scripted(_create()))
+    [rejected] = proposals.list()
+    review.decide(rejected["id"], decision="reject", actor_id=None, note="Bench is not a flag here.")
+    after = datetime.now(UTC) + timedelta(hours=1)
+
+    def reteach(thread, user, end):
+        reworded = {
+            **_signal(0, statement="Bench is the is_bench flag on an assignment.", user=user),
+            "subject": "what bench means",
+        }
+        signals.replace_for_conversation(
+            source="chat", thread_id=thread, conversation_end=end, prompt_version=SIGNALS_PROMPT_VERSION, rows=[reworded]
+        )
+
+    reteach("c2", "u2", T0)
+    reteach("c3", "u3", after)
+    extractor = Scripted()
+    stats = _run(extractor)
+    assert (extractor.calls, stats["matched_rejected"], stats["created"]) == (0, 2, 0)
+    assert [p["id"] for p in proposals.list()] == [rejected["id"]]
+    assert len(proposals.get(rejected["id"])["evidence"]) == 3
+    assert not _unconsumed(signals)
+
+    reteach("c4", "u4", after)
+    assert _run(Scripted(LLMRateLimitError("slow down")))["stopped_early"]
+    stats = _run(Scripted(_create("Bench is the is_bench flag on an assignment.")))
+    assert (stats["matched_rejected"], stats["reopened_rejected"], stats["created"]) == (0, 1, 1)
+    [reopened] = [p for p in proposals.list() if p["id"] != rejected["id"]]
+    assert reopened["payload"]["reopens_proposal_id"] == rejected["id"]
+    assert "Bench is not a flag here." in reopened["payload"]["reason"]
 
 
 def test_a_model_attach_to_a_proposal_closed_mid_run_becomes_a_fallback_create(store):
@@ -461,6 +527,25 @@ def test_the_run_reports_whether_retrieval_used_embeddings(store):
     signals, _, _ = store
     _capture(signals, "c1", [])
     assert _run(Scripted())["uses_embeddings"] is False
+
+
+def test_a_dismissed_source_gap_holds_back_a_reworded_gap_but_not_a_taught_lesson(store):
+    from src.corporate_memory import review
+
+    signals, proposals, _ = store
+    _capture(signals, "c1", [_signal(0, kind="source_gap", user="u1")])
+    _run(Scripted(_create()))
+    [gap] = proposals.list(target_kind="source_gap")
+    review.decide(gap["id"], decision="reject", actor_id=None)
+    reworded = {
+        **_signal(0, statement="Bench is the is_bench flag on an assignment.", user="u2"),
+        "subject": "what bench means",
+    }
+    _capture(signals, "c2", [{**reworded, "signal_kind": "source_gap"}])
+    _capture(signals, "c3", [{**reworded, "user_id": "u3"}])
+    stats = _run(Scripted(_create("Bench is the is_bench flag on an assignment.")))
+    assert (stats["matched_rejected"], stats["created"], stats["source_gaps"]) == (1, 1, 0)
+    assert [p["id"] for p in proposals.list(target_kind="source_gap")] == [gap["id"]]
 
 
 def test_a_provider_rejected_request_fails_only_its_conversation(store):

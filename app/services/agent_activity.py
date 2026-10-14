@@ -80,7 +80,7 @@ def next_run_at(schedule: str | None, last_run_at: Any, *, enabled: bool, now: d
     if not enabled:
         return None
     anchor = last_run_at.isoformat() if isinstance(last_run_at, datetime) else last_run_at
-    return next_due_at(schedule, anchor, now=now)
+    return next_due_at(schedule, anchor, now=now, report_missed=True)
 
 
 def owner_agents(owner_user_id: str) -> list[dict[str, Any]]:

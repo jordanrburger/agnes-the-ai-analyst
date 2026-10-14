@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from src.semantic.addresses import glossary_entries
+
+logger = logging.getLogger(__name__)
+
+SOURCE_GAP = "source_gap"
+VALID_MODEL = "valid"
+_NOISE = re.compile(r"[`'\"\[\]()]")
+_SPACING = re.compile(r"[\s_]+")
+_KIND_SUFFIXES = (" table", " column", " field", " metric", " dataset", " glossary term", " term")
+
+
+def normalise_name(value: Any) -> str:
+    return _SPACING.sub(" ", _NOISE.sub("", str(value or "")).casefold()).strip()
+
+
+def _singular(name: str) -> str:
+    return name[:-1] if name.endswith("s") and not name.endswith(("ss", "us", "is")) else name
+
+
+@dataclass(frozen=True)
+class SemanticCoverage:
+    names: frozenset[str] = frozenset()
+    unmodelled_tables: frozenset[str] = frozenset()
+
+
+def _dataset_names(dataset: Mapping) -> set[str]:
+    names = {normalise_name(dataset.get("name"))}
+    source = normalise_name(dataset.get("source"))
+    if source:
+        names.update({source, source.rsplit(".", 1)[-1]})
+    fields = [normalise_name(f.get("name")) for f in dataset.get("fields") or [] if isinstance(f, Mapping)]
+    return names | {f"{owner}.{field}" for owner in set(names) for field in fields if owner and field}
+
+
+def model_names(model: Mapping) -> set[str]:
+    names: set[str] = set()
+    for dataset in model.get("datasets") or []:
+        if isinstance(dataset, Mapping):
+            names |= _dataset_names(dataset)
+    for metric in model.get("metrics") or []:
+        if isinstance(metric, Mapping):
+            names.add(normalise_name(metric.get("name")))
+    names.update(normalise_name(entry.get("term")) for entry in glossary_entries(dict(model)))
+    return {_singular(name) for name in names} - {""}
+
+
+def semantic_layer_names(rows: Iterable[Mapping]) -> frozenset[str]:
+    names: set[str] = set()
+    for row in rows:
+        document = row.get("document_json")
+        if row.get("status") != VALID_MODEL or not isinstance(document, Mapping):
+            continue
+        for model in document.get("semantic_model") or []:
+            if isinstance(model, Mapping):
+                names |= model_names(model)
+    return frozenset(names)
+
+
+def _table_forms(row: Mapping) -> set[str]:
+    return {_singular(normalise_name(row.get(key))) for key in ("id", "name")} - {""}
+
+
+def unmodelled_tables(rows: Iterable[Mapping], names: frozenset[str]) -> frozenset[str]:
+    tables: set[str] = set()
+    for row in rows:
+        tables |= _table_forms(row) - names
+    return frozenset(tables)
+
+
+def coverage_from(
+    model_rows: Iterable[Mapping], covered_tables: Iterable[Mapping], uncovered_tables: Iterable[Mapping]
+) -> SemanticCoverage:
+    declared = semantic_layer_names(model_rows)
+    names = set(declared)
+    for row in covered_tables:
+        names |= _table_forms(row)
+    return SemanticCoverage(frozenset(names), unmodelled_tables(uncovered_tables, declared))
+
+
+def load_semantic_coverage() -> SemanticCoverage:
+    from src.repositories import semantic_model_repo, table_registry_repo
+    from src.semantic_coverage import tables_without_semantic_coverage
+
+    try:
+        uncovered = tables_without_semantic_coverage()
+        uncovered_ids = {row["id"] for row in uncovered}
+        covered = [row for row in table_registry_repo().list_all() if row["id"] not in uncovered_ids]
+        return coverage_from(semantic_model_repo().list_all(), covered, uncovered)
+    except Exception:
+        logger.exception("memory-improvement: semantic models unreadable; no source gap is held for them")
+        return SemanticCoverage()
+
+
+def _variants(entity: Any) -> set[str]:
+    name = normalise_name(entity)
+    variants = {name}
+    for suffix in _KIND_SUFFIXES:
+        if name.endswith(suffix):
+            variants.add(name[: -len(suffix)].strip())
+    variants.update(v.rsplit("/", 1)[-1] for v in list(variants) if "/" in v)
+    variants.update(v.split(".", 1)[0] for v in list(variants) if "." in v)
+    return {_singular(v) for v in variants} - {""}
+
+
+def belongs_to_semantic_layer(signal: Mapping, coverage: SemanticCoverage) -> bool:
+    if signal.get("signal_kind") != SOURCE_GAP or not coverage.names:
+        return False
+    named = [_variants(entity) for entity in signal.get("entities") or []]
+    if any(variants & coverage.unmodelled_tables for variants in named):
+        return False
+    return any(variants & coverage.names for variants in named)

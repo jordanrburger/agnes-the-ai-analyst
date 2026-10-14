@@ -332,8 +332,11 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
         telemetry_setup.state_claude(grants.get("claude-code")),
         telemetry_setup.state_codex(grants.get("codex"), record["token"] if record else None),
     ]
+    from cli.lib.telemetry_policy import required_by_server
+
     info = {
         "enabled": bool(load_config().get("telemetry_enabled")),
+        "required_by_server": required_by_server(),
         "endpoint": f"{(resolve_server_url() or '').rstrip('/')}/api/otlp",
         "token_name": record.get("name") if record else None,
         "token_minted_at": record.get("minted_at") if record else None,
@@ -344,6 +347,8 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
         typer.echo(json.dumps({"report": [{k: r[k] for k in ("stage", "status", "detail")} for r in rows], **info}))
         return
     typer.echo(f"enabled: {info['enabled']}")
+    if info["required_by_server"] is not None:
+        typer.echo(f"required by server: {'yes' if info['required_by_server'] else 'no'}")
     typer.echo(f"endpoint: {info['endpoint']}")
     typer.echo(f"token: {info['token_name'] or 'none'}" + (f" (minted {info['token_minted_at']})" if record else ""))
     if info["enabled"]:

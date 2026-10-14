@@ -109,6 +109,10 @@ export function asContractFields(
     Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
   return {
     time_column: typeof raw.time_column === 'string' ? raw.time_column : '',
+    time_column_cast:
+      raw.time_column_cast === 'DATE' || raw.time_column_cast === 'TIMESTAMP'
+        ? raw.time_column_cast
+        : '',
     required_predicates: strings(raw.required_predicates),
     dimensions: strings(raw.dimensions),
     grains: strings(raw.grains),
@@ -137,6 +141,7 @@ export function differingFields(a: ContractFields, b: ContractFields): (keyof Co
 
 export const FIELD_LABELS: Record<keyof ContractFields, string> = {
   time_column: 'Time column',
+  time_column_cast: 'Convert text to date',
   required_predicates: 'Required predicates',
   dimensions: 'Dimensions',
   grains: 'Grains',

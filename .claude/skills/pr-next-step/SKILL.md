@@ -35,6 +35,13 @@ means start it again. A WAIT with a deadline is watched until the deadline
 passes, when it escalates or moves on (`devin-settling` moves on); one without
 a deadline stops after 60 minutes in the same state and says so: do not start
 another watch, tell the human. Do not end your turn on a WAIT without it.
+In the merge queue every output shows the queue position, the queue length and
+the entry state, and the watch also wakes when the entry state changes, when
+the position gets worse (the queue was rebuilt) and when the PR reaches the
+front; moving forward one place at a time does not wake you. After the
+60-minute queue escalation, tell the human and start `--watch` again: it keeps
+waiting on the queue. `--watch` is the only waiting tool you need: never write
+your own loop over `gh pr view`, `gh pr checks` or `mergeQueueEntry`.
 The hooks run the script with the repository's `.venv` Python when there is
 one, since it needs Python 3.11 or newer.
 
@@ -98,7 +105,7 @@ anything, so nothing merges half-fixed. The classifier leads you back to
 | `base-without-parent` | ESCALATE | the base is not the default branch and no open PR has it as its head | Nothing will retarget it. Ask the human you work for whether it should land on that base or be retargeted to `main`. |
 | `release-cut-to-queue` | ESCALATE | the PR carries the `release-cut` label, is approved and green, and is neither armed nor queued | A person queues a cut (`gh pr merge <N> --merge`), never armed auto-merge, which a force-push would inherit. Tell the human you work for. |
 | `auto-merge-off` | ACT | approved, Devin done, required checks green, auto-merge not armed | `gh pr merge <N> --merge --auto`. |
-| `in-queue` | WAIT 60 min | `mergeQueueEntry` present | The queue tests `main` + your PR and merges. Seen: 13–54 min. After 60 min: escalate. |
+| `in-queue` | WAIT 60 min | `mergeQueueEntry` present | The queue tests `main` + your PR and merges. Seen: 13–54 min. After 60 min: escalate, then keep watching. |
 | `awaiting-queue` | WAIT 15 min | auto-merge armed, approved and green, not in the queue | The queue picks it up. After 15 min: escalate. |
 | `unrecognised` | ESCALATE | no rule matched | Do not wait. Hand the command's output to the human you work for. |
 

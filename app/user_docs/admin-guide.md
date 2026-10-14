@@ -107,6 +107,14 @@ Build packages around a job or a team, for example "Sales pipeline" or
 description matter, because analysts see them in their
 [Library](/library).
 
+### Recipes
+
+A recipe is a ready-made, multi-table SQL query that analysts copy or adapt
+in chat. To fix or retire one, open it from the [Library](/library) and
+choose **⋯** → **Edit or delete recipe**. There you can change its title,
+description, status and SQL, or delete it. A recipe set to any status other
+than **Published** is visible to admins only.
+
 ## 4. Share packages with groups
 
 On each package, choose which groups get it and how:
@@ -128,9 +136,10 @@ groups, grants and the **Simulate a person** check.
 If sign-in through your identity provider (Google, Microsoft or Okta) is set
 up, an account is created the first time each person signs in. To add someone
 yourself, open [People](/admin/users) and choose **+ Invite person**. You
-enter their email, optionally send an invitation link, and pick their
-groups in the same step. When there are more than a handful of groups, a
-search box above the list narrows it by group name or description.
+enter their email and optionally send an invitation link, choose
+**Continue**, then pick their groups and choose **Invite person**. When there
+are more than a handful of groups, a search box above the list narrows it by
+group name or description.
 
 Every account joins the **Everyone** group automatically. Everything else
 reaches a person only through the groups they belong to.
@@ -284,7 +293,15 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   its stored schema stay as they are. The change is audited with the names of
   the fields that changed.
 - [Prompts](/admin/prompts): the managed prompts, and the template
-  repository every chat and analyst workspace starts from.
+  repository every chat and analyst workspace starts from. Its
+  **Repository** tab links a Git repository (HTTPS URL, optional branch,
+  auto-sync schedule and access token), and then shows **Sync now**,
+  **Download zip**, **Edit** and **Delete**. A sync reports the commit and
+  file count and checks that the template renders; when that check fails,
+  the result lists the errors, and analysts may get a broken workspace until
+  you fix the repository and sync again. The same tab binds an agent's system
+  prompt to a file in the repository, so the prompt follows that file on
+  every sync.
 
 ## 8. Server configuration
 
@@ -378,6 +395,11 @@ transcription, scan OCR, auto-titles and the store's security review fail.
 A key matches every snapshot of the model, and the change applies to the next
 call. To remove a mapping, send `null` for it through the API.
 
+Corporate memory uses Claude Haiku 5.5 (`claude-haiku-5-5`) on such an
+instance unless **Corporate memory → Memory model** names another model, so
+enable Haiku 5.5 in the project's Vertex Model Garden. Until it is enabled,
+memory runs on the session analysis model and the server log says so.
+
 Each chat's agent works in its own chat sandbox. A sandbox the chat is not
 using is paused and kept, so the next message resumes it where it left off,
 but a paused sandbox still holds its memory. After **chat →
@@ -399,6 +421,276 @@ Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a
 page in this guide sends you somewhere that redirects home, check whether
 its feature is switched on.
+
+## SharePoint read model
+
+This applies only when you have connected SharePoint. The **SharePoint read
+model** setting ("How SharePoint access is decided", `sharepoint.read_model`,
+under Privacy in [Server config](/admin/server-config)) decides what a
+person's right to read a SharePoint document is based on. It has two values.
+
+- **`collection`** (the default): a SharePoint document is readable by
+  everyone who can read the collection it sits in, as before. Nothing
+  changes until you switch.
+- **`document`**: the right to read is decided per document, by who may
+  open it in SharePoint. A person sees a SharePoint document in knowledge
+  search, collection search, file lists, previews, raw files and chat
+  document links only when all of these hold:
+  - they signed in with their Microsoft account through the SSO sign-in,
+    and their Membership Snapshot is complete and younger than
+    `sharepoint.access.max_age_hours`;
+  - the document's ACL Binding is verified, and its ACL Set, read by a
+    completed Permission Walk within the same limit, names them or a group
+    they belong to;
+  - they may read the collection it sits in. A SharePoint collection
+    granted to *Everyone* means "SharePoint decides"; granting it only to a
+    narrower group restricts it further, on top of SharePoint.
+
+  A collection in which a person can read no document is not listed for
+  them at all, and every file count they see counts only documents they can
+  read. Documents of a library with no completed walk, or whose permission
+  data is older than the limit, are hidden from everyone; the connection's
+  *Document permissions* panel shows such a library as *not ready*. Search
+  snippets of a collection with audience classes follow the same rule as its
+  previews. Knowledge-graph entity names, Library facets, and the digests
+  and memory built from SharePoint documents are still hidden in this
+  release. The exception is an admin signed in through the browser, or using
+  a credential with full access, who reads everything; an admin's credential
+  limited to the data stack is checked like anyone else's. Documents that did
+  not come from SharePoint, such as uploads, stay visible to their usual
+  readers. In this release permissions are re-read only when an admin starts
+  a walk, so the data turns stale after `max_age_hours`; keep `collection`
+  until the release that refreshes permissions continuously.
+
+**Restricted site access and restricted content discovery are not
+enforced.** SharePoint Advanced Management can limit a whole site to some
+groups or hide it from search. {{ brand }} cannot read either setting with
+read-only consent, so it treats a site as unrestricted: a file there is
+readable in {{ brand }} by everyone its own permissions name, even when the
+site policy would stop them in SharePoint. Before you switch to `document`,
+confirm with your tenant's IT that neither policy is used on the connected
+sites.
+
+**Custom permission levels without "Open Items" are not hidden.** A site
+can define its own permission level. SharePoint may report a level without
+"Open Items" as read, and {{ brand }} may then let the people who hold it
+read the content. The document-permissions panel of the connection lists
+every site that defines such a level; before you switch to `document`,
+discuss with your tenant's IT how that level is used.
+
+Before the switch to `document`, {{ brand }} has to know which existing
+documents came from SharePoint. A background job works this out for every
+document, including documents that were moved to another collection and the
+files inside an archive. The first save starts that job and is refused with
+`sharepoint_origin_classification_pending` while it still has documents
+to go through; save again a few minutes later. When the origin of a
+document cannot be proven, it is treated as coming from SharePoint: a file
+uploaded without a source id into a collection that used to be a SharePoint
+scope is also hidden in `document` mode. It is also refused on an
+instance that does not run on Postgres. Switching back to `collection` is
+never refused, and saving other settings while `document` is already on is
+never refused.
+
+**What the switch to `document` starts** for every SharePoint library whose
+permissions have been walked (see
+[SharePoint document permissions](#sharepoint-document-permissions)),
+within about 5 minutes:
+
+- {{ brand }} starts reading the library's content changes itself from the
+  current moment, and runs one extraction of the connection to pick up
+  anything that changed just before, so nothing is missed;
+- the connection's notification subscriptions are deleted and created again
+  with permission changes included; a notification that arrives in those
+  seconds is picked up by the 5-minute check;
+- the connection's webhook secret moves into the vault; rotating it
+  afterwards no longer shows the new value.
+
+**Switching back to `collection`** returns content to the previous path: the
+subscriptions are created again without permission changes, and the first
+extraction after the switch may list each library in full once, because its
+place in the change list has expired by then. Documents that did not change
+are not downloaded again. The webhook secret stays in the vault, and rotating it afterwards still writes the vault and does not show the new value.
+
+## SharePoint document permissions
+
+This applies only when you have connected SharePoint. To decide per document
+who may read it, {{ brand }} reads the permissions of every SharePoint
+document it holds and the group memberships of everyone who signs in with
+Microsoft. In the `collection` read model it only reads and shows them;
+in the `document` read model search and collection reads use them (see
+above).
+
+**What the app needs from Microsoft.** The SharePoint connection's app
+registration needs read-only consent: Microsoft Graph `Sites.Selected` and
+SharePoint `Sites.Selected`, both with the site role `read` on every
+connected site (one grant serves both), plus Microsoft Graph
+`User.Read.All`. The connection must use a certificate: SharePoint does not
+accept a client secret for these reads. `agnes admin sharepoint access
+consent-check <connection-id>` tests each of these and shows which one
+answers; once the panel below is shown, *Check consent* on the connection's
+card does the same.
+
+**Permission walk.** `agnes admin sharepoint access walk <connection-id>`
+starts a **Permission Walk** of every SharePoint library the connection's
+scopes cover; once the panel below is shown, *Read permissions now* on the
+connection's card does the same. It lists the library once, finds every folder and file with its own
+permissions, reads who may open each of them (each such list is an **ACL
+Set**) and links every document {{ brand }} holds to the ACL Set that applies
+to it (an **ACL Binding**). A large library takes about as long as listing it
+in Microsoft Graph, for example 45 minutes for a million items. Walks run one
+at a time, and nothing is walked until you start it. A walk works in short
+steps of under a minute and keeps its progress, so other background jobs
+run between the steps, and a walk interrupted by a restart continues where
+it stopped.
+
+**Membership snapshots.** After the first walk, {{ brand }} keeps a
+**Membership Snapshot** of every person who has signed in with their
+Microsoft account through the SSO sign-in: their Entra groups, the Microsoft
+365 groups they own, whether their account is enabled, and the members of
+each SharePoint site group. A new person gets a snapshot within about 15
+minutes of their first sign-in, and each snapshot is renewed every
+`sharepoint.access.refresh_interval_hours`. If a refresh fails, even when
+Microsoft cannot be reached at all, the last complete snapshot is kept and the
+failure is shown as `last_attempt_failed` under site groups and membership
+snapshots.
+
+**When the panel appears.** The *Document permissions* panel and its two
+buttons are on a SharePoint connection's card in
+[Data sources](/admin/data-sources) only once a walk of the connection has
+started (it is running or has finished) or the `document` read model is on. Until
+then the card looks as before; start the first walk from the CLI as above.
+`agnes admin sharepoint access status <connection-id>` shows the same
+figures as the panel.
+
+**What the panel shows.** *Document permissions* on the connection's card
+lists, per library, the last walk and how long it took, the ACL Sets that
+were read and any whose read failed, and how many documents are linked.
+It also counts:
+
+- **Ignored permission entries**: entries that give nobody access in
+  {{ brand }}, because {{ brand }} cannot tell who they mean (a SharePoint group
+  whose members only its members may see, an unknown kind of entry, or a
+  permission level that does not allow opening the document). The other
+  entries of the same document still count. Each one is written to the log
+  with the site, library, item and permission ids; a person's login is
+  masked there (`i:0#.f|membership|j***@example.com`), and the full value is
+  kept with the entry.
+- **Redeemed organization links**: files and folders in SharePoint whose
+  organization-wide link someone has opened, the {{ brand }} documents those
+  links cover (a link on a folder covers the documents that inherit its
+  permissions), and how many people opened them. SharePoint keeps such people
+  as readers, but its search does not show them the document, and neither
+  does {{ brand }}. To give them access in {{ brand }}, share the document
+  with them directly in SharePoint.
+- **Custom permission levels without "Open Items"**, per site. Such a site
+  is not hidden; see the warning above.
+- **SharePoint documents with no binding**, among them documents that have
+  no SharePoint source id, which a walk cannot find. They stay hidden once
+  the `document` read model is on.
+- **Readiness**: each library is *ready* once a walk has completed within
+  `max_age_hours`, and *not ready* otherwise; a scope that was never walked
+  is listed as *not ready* too. The panel counts the documents hidden in the
+  `document` read model because no ready library covers them. A library of
+  a site scope that was never walked is not listed by name, but its
+  documents are counted there.
+
+**How changes arrive.** Once a library's first walk has completed,
+{{ brand }} keeps its permissions current without another walk: every 5
+minutes it reads the library's permission changes and applies them to the
+ACL Sets and ACL Bindings, and re-reads the permissions of every ACL Set
+older than `sharepoint.access.refresh_interval_hours`, which catches what no
+change list reports. Membership snapshots are renewed on the same interval,
+which catches a change in a Microsoft 365 or Entra group's members. A read
+that failed is tried again after 10 minutes, so content hidden during a
+Microsoft outage returns within about 15 minutes of the outage ending. Every
+`sharepoint.access.reconcile_interval_hours` each library is also
+reconciled: missed content changes and failed files are read again, and
+files without a binding are looked up. This runs in either read model. Document content keeps arriving
+exactly as before (the connection's change notifications start an
+extraction) while the read model is `collection`.
+
+When the read model is `document`, {{ brand }} also takes over the content
+of every walked library and listens for permission changes: SharePoint's
+change notification then reports content and permission changes, and
+{{ brand }} applies both within minutes. A change of who may read a document
+(a permission changed, or the document moved under other permissions) is
+usually applied within a minute of the notification. A permission change on a
+folder, a library or the site makes Microsoft forget {{ brand }}'s place in the
+change list (see below); {{ brand }} then re-reads, first, only the
+permissions on the path of the documents it serves, so the change arrives
+within the notification time plus about (path sets × 5 ÷
+`sharepoint.access.rate_limit_ru_per_minute`) minutes plus 10 seconds. The
+connection's permission status shows the path sets of the last full refresh
+and how long they took. A folder that newly stops inheriting is found either
+by that refresh or by the background re-walk, whichever finishes first; when
+the documents you serve sit in more than about 9,000 folders at the default
+rate, the re-walk (about 45 minutes per million items) is the faster one, and
+{{ brand }} then leaves those folders to the re-walk. For example, a library of
+about a million items whose 330,000 served documents sit in 66,000 folders
+gets a change on an already known permission root within the notification time
+plus about 2 minutes, and a folder that newly stops inheriting within the
+re-walk, about 45 minutes. This is the limit of read-only consent to
+SharePoint.
+
+When the app also has read access to the site through the SharePoint API,
+{{ brand }} first reads SharePoint's own change log for that moment and
+re-reads only the folders and documents it names, so such a change usually
+arrives within a minute whatever the size of the library. It falls back to the
+re-read and the re-walk described above for a change on the whole library or
+site, for more than 120 changed items, or when the log cannot be read. Group
+membership on the site is not in that log and keeps arriving through the
+membership refresh. Every library is also re-walked once a day, which takes
+about 45 minutes per million items in the background. A change of the content
+itself (an edit, a new document, a document moved out of every scoped folder)
+waits until `extraction.webhook_min_interval_s` (default 300 seconds) has
+passed since the previous content read, so it arrives within that interval
+plus about 15 seconds. The 5-minute check stays as the
+backstop, so a lost notification, or a notification subscription that has
+lapsed, delays a change by about 5 minutes instead of losing it. What the
+switch starts is described under
+[SharePoint read model](#sharepoint-read-model).
+
+**When Microsoft forgets the position.** If Microsoft answers that
+{{ brand }}'s place in a library's change list is gone (for example after a
+change to the library's own settings), {{ brand }} re-reads the permissions
+of every ACL Set it knows right away and starts a permission re-walk of the
+library in the background. Content changes keep arriving while the re-walk
+runs; a permission change that only the re-walk can find waits for it, so for
+a large library it can take as long as the first walk.
+
+**When Microsoft cannot reach the instance.** Change notifications need
+Microsoft to reach the instance's public address. An instance Microsoft
+cannot reach (for example one on a private network) gets no notifications and
+runs on the 5-minute check; its permission changes arrive within 5 minutes.
+
+**Refreshing by hand.** *Refresh permissions now* on the connection's card
+re-reads the permissions of every ACL Set of every walked library at once
+(`agnes admin sharepoint access acl-refresh <connection>`). *Document
+permissions* also shows, per walked library, the change generation
+requested and applied, when permissions and content were last read, the
+time since which a permission read has been failing, and the last reconcile.
+
+**Settings** (under Privacy in [Server config](/admin/server-config)):
+`sharepoint.access.rate_limit_ru_per_minute` (default 1,000) caps how much
+of the tenant's Microsoft Graph budget {{ brand }} uses per minute, and is
+lowered automatically for a while after Microsoft answers "too many
+requests" — across every process only when the instance runs Redis
+coordination, otherwise per process; `refresh_interval_hours` (default 2)
+is how often a snapshot and the permissions of the known ACL Sets are
+renewed; `reconcile_interval_hours` (default 3) is how often a full
+reconcile runs; `max_age_hours` (default 24) is how old permission data may
+be before it counts as stale. A save is refused when
+`refresh_interval_hours` plus 20 % jitter and the 5-minute check is not less
+than `max_age_hours`.
+
+**Relinking a Microsoft identity.** A person's account is linked to one
+Microsoft identity at their first SSO sign-in. A sign-in to the same account
+from another Entra tenant is refused with `sso_identity_conflict`, and so is
+a sign-in from another person whose e-mail address was reused. When the
+change is intended, run `agnes admin relink-identity <email>`: it removes the
+link and the person's membership snapshot, and their next sign-in links the
+new identity. If you move the instance's SSO sign-in to another Entra
+tenant, every person who signed in before is refused until you relink them.
 
 ## Coding-agent session telemetry
 
@@ -500,15 +792,21 @@ and `/api/admin/telemetry/identities`.
   and AI cost.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
-  {{ brand }}.
+  {{ brand }}. The User, Model and Tag filters have a search box: type
+  part of a name to narrow the list.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
-- [Corporate memory](/admin/corporate-memory): create the memory domains
-  that group corporate memory, and share each one with the groups that
-  should receive it. Proposals for new knowledge are reviewed on
-  [Improvement](/admin/improvement), which also lists the memory items with
-  the conversations that used them, conflicts between items, gaps in the
-  semantic layer and open knowledge questions you can answer; the same
-  review is in the CLI as `agnes admin memory proposals`. See
+- [Improvement](/admin/improvement): what {{ brand }} learned from
+  conversations and proposes to change. Its Review tab lists each proposal
+  with the proposed statement, where the evidence came from, who the
+  knowledge is shared with, the check result and the next step; its
+  [Corporate memory](/admin/improvement/items) tab is the approved knowledge
+  itself, with the conversations that used each item. The other tabs are
+  conflicts between items, source gaps (data sources people found wrong or
+  silent in conversation, which enter Review only when you promote one) and open
+  knowledge questions you can answer; the same review is in the CLI as `agnes admin
+  memory proposals`. Memory domains are shared with groups on
+  [Access](/admin/access) and created, renamed, deleted and restored with
+  `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
 
 ## Best practices

@@ -61,6 +61,7 @@ from cli.error_render import render_error
 from cli.lib.audit_spool import commit_drain, drain_spool
 from cli.lib.content_export import describe as describe_policy
 from cli.lib.content_export import read_policy
+from cli.lib.memory_manifest import manifest_for_session
 from cli.lib.private_list import read_all_private
 from cli.lib.push_lock import acquire_or_skip
 from cli.lib.session_paths import list_session_files
@@ -84,6 +85,7 @@ from cli.lib.upload_log import (
     session_skip_logged,
     uploaded_log_path,
 )
+from services.session_pipeline.lib import CONVERSATION_TURN_TYPES
 
 _CLAUDE = "claude-code"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_\-]{1,150}$")
@@ -145,7 +147,9 @@ def _local_md_limit_warning(limit: int) -> None:
     typer.echo(f"warn: CLAUDE.local.md skipped: exceeds the server limit of {limit} bytes", err=True)
 
 
-def _upload_one(transcript: Path, use_gzip: bool = False, name: str | None = None) -> tuple[bool, dict]:
+def _upload_one(
+    transcript: Path, use_gzip: bool = False, name: str | None = None, memory_manifest: list[dict] | None = None
+) -> tuple[bool, dict]:
     """Upload a single session jsonl. Returns (success, error_or_meta).
 
     The on-disk bytes are redacted (JWT-shaped tokens stripped, #753) into an
@@ -166,7 +170,8 @@ def _upload_one(transcript: Path, use_gzip: bool = False, name: str | None = Non
             payload = gzip.compress(payload)
             name = f"{name}.gz"
         buf = BytesIO(payload)
-        resp = api_post("/api/upload/sessions", files={"file": (name, buf)})
+        data = {"memory_manifest": json.dumps(memory_manifest)} if memory_manifest else None
+        resp = api_post("/api/upload/sessions", files={"file": (name, buf)}, data=data)
     except Exception as exc:
         return False, {"file": transcript.name, "error": str(exc)}
     if resp.status_code == 200:
@@ -223,7 +228,6 @@ def _partition(
       permanently-rejected entry; without this the same 4xx-rejected file would
       re-upload (and re-fail, and re-log) on every SessionEnd hook
     - already uploaded at the same byte size -> ``skipped_unchanged``
-    - everything else (new or grown) -> ``to_upload``
     """
     clients = clients or [_CLAUDE]
     candidates: list[tuple[str, str, Path]] = []
@@ -234,6 +238,7 @@ def _partition(
                 candidates.append((transcript.stem, transcript.stem, transcript))
         else:
             candidates.extend((p.stem, p.stem, p) for p in list_session_files(workspace))
+    claude_paths = {p for _, _, p in candidates}
     if other is None:
         other, _skips = _other_client_candidates(workspace, clients, transcript)
     candidates.extend(other)
@@ -260,8 +265,27 @@ def _partition(
         if prev is not None and prev == size:
             skipped_unchanged += 1
             continue
+        if size == 0 or (p in claude_paths and not _has_conversation(p)):
+            continue
         to_upload.append((sid, p, size))
     return to_upload, private_hits, skipped_unchanged, skipped_failed
+
+
+def _has_conversation(path: Path) -> bool:
+    try:
+        with path.open(encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                if '"type"' not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict) and entry.get("type") in CONVERSATION_TURN_TYPES:
+                    return True
+    except OSError:
+        return True
+    return False
 
 
 def _retract_private_hits(workspace: Path, results: dict) -> None:
@@ -543,7 +567,8 @@ def push(
         use_gzip = bool(to_upload) and _server_accepts_gzip()
 
         for sid, p, size in to_upload:
-            ok, info = _upload_one(p, use_gzip=use_gzip, name=f"{sid}.jsonl")
+            manifest = manifest_for_session(workspace, p) if sid == p.stem else None
+            ok, info = _upload_one(p, use_gzip=use_gzip, name=f"{sid}.jsonl", memory_manifest=manifest)
             if ok:
                 results["sessions"] += 1
                 # Record immediately (crash-safe): the next push won't re-send.

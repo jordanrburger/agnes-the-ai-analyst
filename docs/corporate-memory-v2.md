@@ -88,6 +88,8 @@ waits for a person until an admin opts in to `auto`.
 Four more keys, `check_daily_budget_usd`, `check_runs_per_arm`,
 `check_margin` and `check_parallel_attempts`, tune the memory checks; they are described under
 [Memory checks](#memory-checks-m4) and in `CONFIGURATION.md`.
+`model` picks the memory pipeline's model; see
+[The improvement agent](#the-improvement-agent).
 
 ## Who can decide a proposal
 
@@ -153,26 +155,72 @@ server-side.
 An hourly job, `corporate-memory-improve`, turns memory signals into proposals
 in the review queue. It runs only when `corporate_memory_v2` and
 `session_analysis` are both on and the instance runs Postgres; on any other
-instance it reports `skipped` with the reason. A tick has a 240-second budget
-and builds its model client exactly as session analysis does: when the
-instance has an `ai:` block, that block is used with its model replaced by
-`session_analysis.model` if one is set; without an `ai:` block the client falls
-back to the environment credentials (`ANTHROPIC_API_KEY`, `LLM_API_KEY`, or the
-Vertex project) with the default model, and `session_analysis.model` does not
-apply.
+instance it reports `skipped` with the reason. A tick has a 240-second budget.
+
+The improvement agent, the signal pass that drafts each signal and the drafting
+of memory checks share one model, `corporate_memory_v2.model`, editable in
+`/admin/server-config` and read on every run. The client is the instance's
+`ai:` block with that model in place, or the environment credentials
+(`ANTHROPIC_API_KEY`, `LLM_API_KEY`, or the Vertex project) when there is no
+`ai:` block. Left blank, it is `claude-haiku-5-5` on Anthropic and Vertex, the
+model every criterion-2 corpus run was measured on. If the provider reports
+that model not found or not permitted (a Vertex project that hasn't enabled
+Haiku 5.5, for instance), the run falls back to `session_analysis.model`, then
+`ai.model`, and logs a warning. With an OpenAI-compatible provider, a blank key
+keeps using `session_analysis.model`, then `ai.model`. Session facet extraction
+itself stays on `session_analysis.model`, so an instance that pinned
+`claude-haiku-4-5` there keeps it for facets while memory moves to Haiku 5.5;
+set `corporate_memory_v2.model: claude-haiku-4-5-20251001` to keep memory on
+4.5 too. The routing table is in `docs/llm-routing.md`.
 
 It reads only `memory_signals` — the lessons session analysis already
 extracted — never conversation transcripts. Signals are handled one
 conversation at a time. `user_taught`, `user_corrected` and `source_gap`
-signals each become a decision; `source_gap` signals, which describe a gap the
-assistant found in what is written down about the data, become memory
-proposals for now, and routing them to semantic-model edits arrives with the
-semantic-annotations work. `knowledge_missing` signals produce no proposal: the
-conversation is still consumed and the signal rows stay.
+signals each become a decision. A `source_gap` signal describes a gap the
+assistant found in what is written down about the data. When one of its
+entities names a dataset, field, metric or glossary term of a valid semantic
+model, and none names a registered table no semantic model covers, the fix
+belongs in that model, so the agent holds the signal and opens no memory
+proposal; routing it to a semantic-model edit arrives with the
+semantic-annotations work, and the run counts these in `held_source_gaps`. A
+source gap about a table no semantic model covers still becomes a memory
+proposal, the stopgap. `knowledge_missing` signals produce no proposal. In both
+held cases the conversation is still consumed and the signal rows stay.
 
 For each signal the agent finds the nearest active items and open proposals.
 With the `embeddings` extra installed the search is semantic; without it, it
-uses word overlap. The model then picks one of six actions:
+uses word overlap. Before the model is asked, the signal is also compared with
+rejected proposals (ruling D5 in #3877: a rejected lesson does not return). The
+1,000 most recently decided rejected memory proposals are candidates, with no
+age limit; a lesson rejected longer ago than that can return. A rejected
+proposal matches when it is the same lesson: a cosine of at least 0.80 with
+embeddings (`SAME_LESSON_EMBEDDING`), or a word-overlap score of at least 0.30
+without them (`SAME_LESSON_LEXICAL`). Both floors were set on bge-small, where
+reworded lessons scored 0.83–0.91 and different lessons about the same table
+0.67–0.75; word overlap catches light rewording only (paraphrases scored
+0.22–0.36, different lessons 0.06–0.18). An active item or open proposal that
+is closer to the signal than the rejected proposal wins, so an ordinary update
+to an item is never blocked. A matching signal is not proposed: it is recorded
+as evidence on the rejected proposal, its conversation is consumed and linked
+to that proposal, the run counts it in `matched_rejected`, and the log names it
+`matches_rejected:<proposal id>`. Source gaps are treated the same way.
+
+A rejected lesson is reopened when at least two people (`REOPEN_MIN_NEW_USERS`)
+who are not in its evidence from before the rejection teach it in
+conversations that ended after it, and whose evidence is not withdrawn; a
+conversation with no recorded end never counts. The signal that reaches that
+count is not recorded on the rejected proposal: it goes to the model like any
+other, so a decision that fails is retried on the next run, and a
+proposal it creates carries `reopens_proposal_id` and a reason that names the
+rejected proposal, its rejection date and the reviewer's note. A re-extraction
+of conversations held before the rejection never reopens it. The rejected
+proposal then stops being a candidate; if the new proposal is rejected too, it
+takes its place. A deliberate suggestion, a capture the user confirmed
+(**Suggest for everyone**) or a Kai note approved upstream, reopens a matching
+rejected lesson at once, with the same reason, because the person suggesting it
+was promised a reviewer would see it.
+
+The model then picks one of six actions:
 
 - `create` — a new item;
 - `update` — a changed statement for an existing item that was right when
@@ -186,6 +234,22 @@ uses word overlap. The model then picks one of six actions:
   contradicted item is enough;
 - `attach` — added support for a proposal that is already open;
 - `no_change` — nothing is worth proposing.
+
+Every decision also says whether its statement is a `rule` (what a later
+assistant must know or do) or a `finding` (a defect, a bug or a missing record
+that gives no rule to follow). A statement is one sentence, two at most, under
+40 words; a longer one is cut at the last whole sentence that fits, and a
+single over-long sentence is cut at 40 words and ends with an ellipsis. For a
+`source_gap` signal the statement is the rule a later assistant must follow
+because of the gap, such as which field to use or which rows to exclude, never
+the finding itself, which stays on the signal as evidence. A `finding` opens no
+proposal, whatever action came with it: the signal is consumed and kept, and
+the run counts it in `held_findings`. A `source_gap` signal joins an open proposal
+with the same evidence without a model call only when that proposal states a
+rule (its payload says `statement_kind: rule`); otherwise it goes to the model,
+and one the
+model cannot decide (an unusable reply, an id it was not shown, a closed attach
+target) is held as a finding rather than proposed as written.
 
 Everything the signal, the quotes, the existing statements and the domain
 descriptions say is passed to the model as data between delimiters, never as
@@ -214,8 +278,10 @@ shared with no group are not offered at all, so a domain the model names that
 no one receives is dropped like an unknown id.
 
 The agent cannot choose a group, so every proposal it writes has `audience:
-all` and carries the signal's `audience_hint` in its payload. A lesson whose
-hint is `team` or `engagement` is never auto-applied, whatever the approval
+all` and carries the signal's `audience_hint` in its payload (`org-wide`,
+`team` or `personal`; signals captured before 2026-10 may also carry
+`engagement`, which is treated like `team`). A lesson whose hint is anything
+but `org-wide` is never auto-applied, whatever the approval
 policy: the reviewer narrows its audience to the right `group:<id>` when
 approving it, or rejects it.
 
@@ -240,6 +306,35 @@ in pages until the signal budget or the deadline is spent. A run that hits its
 deadline, a rate limit or a model timeout stops and leaves the current
 conversation unconsumed, so the next run picks it up and skips what was
 already recorded.
+
+Each conversation signal also records its own consumption: when a
+conversation is marked consumed, every one of its signals gets `consumed_at`,
+and `consumed_by_proposal_id` names the proposal the lesson created or
+attached to (empty when the decision was `no_change` or the lesson was
+skipped). Migration `0296_memory_signal_consumption` backfills both for
+conversations consumed before that release, linking the proposal whose
+evidence from the same conversation has the same statement. The agent reads
+only the unconsumed signals of a conversation.
+
+That record is what carries consumption across a signals prompt-version change
+(Session Analysis v2 spec, slice SA2-6). A new version re-extracts every
+conversation, and its capture replaces the older version's signals. A new
+signal whose kind and subject (compared after collapsing whitespace and
+lowercasing) match a consumed signal of an older version of the same
+conversation, at the same conversation end, is written consumed, with the
+older signal's `consumed_by_proposal_id`. A conversation that has grown since
+its older capture carries nothing: a later turn may correct a lesson under the
+same subject, so all of its signals go to the agent, which skips the
+statements already recorded as evidence. A lesson already proposed, or rejected, therefore
+does not return as new, and no model call is spent on it. Signals the new
+prompt finds that the old one did not stay unconsumed, and the conversation is
+offered to the agent for those alone. When every new signal matches, the
+capture is written consumed and the agent never reads it. The match is exact
+on the normalized subject. A reworded subject is not matched and reaches the
+agent like a new lesson.
+Any new signal that matches an older one, consumed or not, also keeps the
+older signal's `created_at`, so an Open Knowledge Question's first-seen date
+survives the re-extraction.
 
 A model error that is the account's, not the request's — rejected credentials,
 an exhausted budget, or a model that does not exist for the configured
@@ -593,8 +688,8 @@ are a person's own judgement about what they receive.
 ## Memory checks (M4)
 
 A memory check proves a proposed change makes an agent's answer better before
-anyone relies on it. It is a question plus literal phrases the answer must and
-must not contain, run against an agent twice over: once without the proposed
+anyone relies on it. It is a question plus the claim a correct answer states
+and the phrases only a wrong answer contains, run against an agent twice over: once without the proposed
 change and once with it applied as a candidate overlay (the same memory bundle
 with the change in it, as it would be after approval). Only check runs
 receive the overlay; no real session ever does.
@@ -605,16 +700,30 @@ A check has a question and an expectation block with these keys:
 
 | Key | Matched how |
 |---|---|
+| `must_state` | One sentence, the claim a correct answer states. A model judge reads the question, the claim and the answer and decides whether the answer states the claim in substance, in any wording; an answer that leaves out the claim's key value, contradicts it, offers it as one possibility among others or says it does not know fails. A judge call that keeps failing makes the attempt an error, never a pass or a fail. |
 | `must_contain` | Each phrase must appear in the answer. Comparison is case-insensitive over NFKC-normalised text with whitespace collapsed. |
-| `must_not_contain` | Each phrase must not appear in the answer, compared the same way. |
+| `must_not_contain` | Each phrase must not appear in the answer, compared the same way. A hit fails the attempt whatever the judge says. |
 | `tables` | Each table id must be touched by one of the run's tool calls (as a whole word in the call's arguments). |
 | `metrics` | Each metric id must be looked up through a metric or semantic tool call or a shell call naming it. |
 | `expected_source` | One mapping naming the item (`{"memory_item": "<id>"}`) or the semantic annotation (`{"annotation": "<address>"}`) the answer should rest on. It is recorded as grounding on every attempt and never decides the verdict. |
 
-At least one of `must_contain` and `must_not_contain` is required, at most five
-phrases each of at most 120 characters, and a `must_contain` phrase that
-already appears in the question is dropped. An attempt passes when every
+At least one of `must_state`, `must_contain` and `must_not_contain` is
+required; `must_state` is at most 300 characters, and each phrase list holds at
+most five phrases of at most 120 characters. An attempt passes when every
 expectation in the block holds.
+
+The check job drafts `must_state` and up to two `must_not_contain` phrases,
+never `must_contain`: literal phrases fail correct answers worded differently
+("1 February" against "February 1st"), so a good change showed no lift. A
+drafted `must_not_contain` phrase that the claim itself contains is dropped,
+because a correct answer would contain it too ("when it is sold" inside "not
+when it is sold"). When a new evaluation of a proposal starts and every check
+the job drafted for it carries no `must_state` (it was drafted before the
+judge existed), new ones are drafted and replace them, so re-queuing an older
+proposal tests it with a judged claim; a redraft that yields no check keeps the
+old ones. An item's adopted checks and
+checks a person wrote keep their `must_contain` phrases and are graded
+literally, as before.
 
 ### The lifecycle
 
@@ -638,8 +747,12 @@ keeps the decision a person made.
 Only proposals addressed to everyone are checked. The runner cannot hold a
 group's data access, so a proposal addressed to a group ends `unverified`
 with `audience_not_checkable`, without drafting a check or spending anything,
-and waits for a person. A check session sees only the memory domains the
-runner's everyone scope reaches, the same in both arms.
+and waits for a person. The same holds for a proposal that names memory
+domains none of which is granted to everyone: the runner would never receive
+the item, so both arms would see the same bundle and the change could only
+show no lift. A check session sees only the memory domains the runner
+reaches, granted to the `Everyone` group or with the everyone scope, the same
+in both arms.
 
 ### Settings
 
@@ -656,8 +769,13 @@ Four keys under `corporate_memory_v2`, read on every call:
 ### Cost
 
 Drafting and attempts record their calls in the `llm_calls` ledger under the
-workload `corporate_memory` with purpose `memory_check_draft` or
-`memory_check_run`. The day's budget counts those rows and also any `llm_calls`
+workload `corporate_memory` with purpose `memory_check_draft`,
+`memory_check_grade` (the judge) or `memory_check_run`. The judge runs on the
+corporate-memory model (`corporate_memory_v2.model`), once per attempt of a
+check with a `must_state`, and its calls are booked to the attempt's session,
+so an attempt's and an evaluation's cost include them. The judge reads the
+whole answer; an answer over 60,000 characters is not judged and makes the
+attempt an error. The day's budget counts those rows and also any `llm_calls`
 row whose session is a check attempt's session, so a missing label can only
 over-count, never under-count. The runner is also bound by the chat per-sender
 cap (`chat.daily_anthropic_spend_usd`) like any other sender, so raising the
@@ -677,7 +795,10 @@ moving on to the next proposal.
 ### The runner
 
 Checks run as `memory-check-runner@system.local`, a system identity with the
-everyone scope, the access every person has and never Admin. A question that
+access every person has and never Admin: it reaches everyone-scoped grants,
+and every check or re-check tick puts it back in the seeded `Everyone` group,
+so whatever an admin shares with `Everyone` (a memory domain, a data package)
+reaches the checks too. A question that
 needs a restricted table therefore fails in both arms and leaves the proposal
 to a person. The runner's sessions never appear in session analysis, memory
 signals, usage (`memory_item_usage`) or anyone's history, and a check
@@ -769,8 +890,9 @@ token never reads as an empty queue.
 ### Promoting a check into the company-brain benchmark
 
 `src/corporate_memory/check_expect.py::to_benchmark_expect` turns a check's
-expectation into a benchmark `expect` block: the keys carry over and a
-`{"memory_item": ...}` source is renamed to the benchmark's `memory_item_for`
+expectation into a benchmark `expect` block: the keys carry over, including
+`must_state`, which the benchmark's judge reads as the expected claim beside the
+lesson's statement, and a `{"memory_item": ...}` source is renamed to the benchmark's `memory_item_for`
 key, taking a lesson id when the benchmark names the lesson by another id than
 the instance's item.
 
@@ -785,7 +907,7 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 |---|---|---|---|
 | Review | `/admin/improvement` | admins and memory curators | Proposals by view (Waiting, Applied, Rejected) with action, support, check result, a narrower suggested audience and directive findings. Admins also see semantic-layer proposals. |
 | Proposal | `/admin/improvement/proposals/{id}` | the same | Statement (beside the current item's for an update or conflict), evidence, checks and their runs, and for a semantic proposal its edit. Approve opens an edit-then-approve dialog; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
-| Memory items | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
+| Corporate memory (items) | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
 | Conflicts | `/admin/improvement/conflicts` | the same | `resolve_conflict` proposals, open and settled, naming the items involved. |
 | Source gaps | `/admin/improvement/source-gaps` | admins | Open semantic-layer proposals and the annotations already written. |
 | Open questions | `/admin/improvement/questions` | admins | Open knowledge questions, answered or dismissed here. |
@@ -878,10 +1000,11 @@ checked, or since it last changed. Requests come from two places:
   (`withdrawal.withdraw_evidence` → `recheck_items`;
   `sync_kai_memory` reports `rechecks_requested`).
 
-**The job.** `corporate-memory-recheck` runs hourly on every Postgres
-instance (the scheduler row does not depend on the switch, so turning memory
-on needs no scheduler restart for re-checks) and returns `skipped` while
-`corporate_memory_v2.enabled` is off. A tick re-checks at most three items,
+**The job.** `corporate-memory-recheck` runs hourly on Postgres instances
+with `corporate_memory_v2.enabled` on. Like every scheduler row it is
+re-derived every minute, so it appears within a minute of the switch going on
+and disappears when it goes off, with no restart; a run that starts after the
+switch went off returns `skipped`. A tick re-checks at most three items,
 running every active check of each `check_runs_per_arm` times, within a
 780-second budget, so a verdict always covers all of the item's checks. It registers only on processes with a chat runtime, like
 `corporate-memory-check`.
@@ -982,13 +1105,9 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 
 ### Operator steps after the settings
 
-1. **Restart the scheduler process once.** The settings themselves are live: every request and every job reads them on each call. What is not live is the scheduler's own job list, which it builds at start-up. Two rows are added there only when their feature is on at that moment:
-   - `session-facets`: session analysis. `config/instance.yaml.example` documents this under `session_analysis.interval`.
-   - `corporate-memory-check`: M4's memory checks, every 10 minutes.
+1. **Nothing to restart.** The settings are live: every request and every job reads them on each call, and the scheduler re-derives its job list every minute (`RECONCILE_INTERVAL_SECONDS`), so a row whose feature you just turned on is added within a minute. That covers `session-facets` (session analysis), `corporate-memory-improve` (hourly), `corporate-memory-check` (every 10 minutes) and `corporate-memory-recheck` (hourly).
 
-   Without a restart, those two jobs never run on schedule. The `corporate-memory-improve` job is enqueued by session analysis and capture, not by a schedule row. The `corporate-memory-recheck` row is registered whenever the backend is Postgres and reads the switch itself, so it needs no restart.
-
-   **Verify they started:** open `/admin/improvement/health` → *Runs*, or run `agnes admin memory pipeline --json`. Within an hour `session-facets` has a recent run, and within 10 minutes `corporate-memory-check` does. If a restart is not possible right away, "Run now" on `/admin/session-analysis` starts one session-analysis pass, but the checks still wait for the restart.
+   **Verify they started:** open `/admin/improvement/health` → *Runs*, or run `agnes admin memory pipeline --json`. Within an hour `session-facets` has a recent run, and within 10 minutes `corporate-memory-check` does. "Run now" on `/admin/session-analysis` starts a session-analysis pass straight away.
 2. **Create memory domains** in `/admin/corporate-memory`. At least one is shared with **Everyone**, because a memory check runs only on everyone-addressed proposals and sees everyone's domains (spec rows 21 and 32). Share the group domains with their groups.
 3. **Name curators** in `/admin/access`: grant `memory_domain_curation` on a domain to the people who review it.
 4. **Kai notes** (instances with a Keboola connection only). In `/admin/semantic-layer`, make sure a Keboola Metastore semantic source with a `connection_id` is enabled. Its sweep imports approved Kai notes (M5b). Without one, the source is absent, not failing.

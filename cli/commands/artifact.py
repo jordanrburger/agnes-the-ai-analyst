@@ -213,6 +213,22 @@ def _queries_body(queries: Path | None) -> list[dict] | None:
     raise typer.Exit(2)
 
 
+def _actions_body(actions: Path | None) -> list[dict] | None:
+    if actions is None:
+        return None
+    try:
+        data = json.loads(actions.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        typer.echo(f"Could not read --actions {actions}: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if isinstance(data, dict) and "actions" in data:
+        return data["actions"]
+    if isinstance(data, list):
+        return data
+    typer.echo('--actions file must be {"actions": [...]} or a bare array.', err=True)
+    raise typer.Exit(2)
+
+
 def _summary_text(summary: str | None, summary_file: Path | None) -> str | None:
     """``--summary TEXT`` or ``--summary-file FILE`` — never both."""
     if summary is not None and summary_file is not None:
@@ -289,6 +305,13 @@ def create(
     queries: Path | None = typer.Option(
         None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
     ),
+    actions: Path | None = typer.Option(
+        None,
+        "--actions",
+        exists=True,
+        dir_okay=False,
+        help="actions.json — report actions: [{id, label, agent_id, task, inputs}] (needs the report_actions switch)",
+    ),
     summary: str | None = typer.Option(None, "--summary", help=_SUMMARY_HELP),
     summary_file: Path | None = typer.Option(
         None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
@@ -334,6 +357,9 @@ def create(
     q = _queries_body(queries)
     if q is not None:
         body["queries"] = q
+    a = _actions_body(actions)
+    if a is not None:
+        body["actions"] = a
     _add_summary(body, summary, summary_file, keywords)
     resp = api_post(_BASE, json=body)
     if resp.status_code != 201:
@@ -373,6 +399,7 @@ def _submit_version(
     design_system: str | None,
     clear_design_system: bool = False,
     queries: Path | None = None,
+    actions: Path | None = None,
     summary: str | None = None,
     summary_file: Path | None = None,
     keywords: str | None = None,
@@ -415,6 +442,9 @@ def _submit_version(
     q = _queries_body(queries)
     if q is not None:
         body["queries"] = q
+    a = _actions_body(actions)
+    if a is not None:
+        body["actions"] = a
     _add_summary(body, summary, summary_file, keywords)
     resp = api_post(f"{_BASE}/{artifact_id}/versions", json=body)
     if resp.status_code != 201:
@@ -473,6 +503,14 @@ def update(
         help="queries.json — live-data bundle (spec §2.2). Omitted, the base version's bundle is kept; "
         'a file with "queries": [] removes it.',
     ),
+    actions: Path | None = typer.Option(
+        None,
+        "--actions",
+        exists=True,
+        dir_okay=False,
+        help="actions.json — report actions: [{id, label, agent_id, task, inputs}]. Omitted, the base "
+        "version's actions are kept; a file with [] removes them. Republishing them accepts a changed agent.",
+    ),
     require_head: bool = typer.Option(
         False,
         "--require-head",
@@ -498,6 +536,7 @@ def update(
         design_system=design_system,
         clear_design_system=clear_design_system,
         queries=queries,
+        actions=actions,
         summary=summary,
         summary_file=summary_file,
         keywords=keywords,
@@ -508,6 +547,33 @@ def update(
         clear_writing_style=clear_writing_style,
         as_json=as_json,
     )
+
+
+@artifact_app.command("actions")
+def show_actions(
+    artifact_id: str = _ARTIFACT_REF,
+    run: str | None = typer.Option(None, "--run", help="Read this action run's status instead of listing actions"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List the actions a report declares, or read one action run (--run). Confirming happens in the browser."""
+    path = f"{_BASE}/{artifact_id}/action-runs/{run}" if run else f"{_BASE}/{artifact_id}/actions"
+    resp = api_get(path)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    if run:
+        typer.echo(f"{body['action_id']} - {body['status']}")
+        if body.get("external_link"):
+            typer.echo(body["external_link"])
+        return
+    for action in body.get("actions") or []:
+        inputs = ", ".join(f"{alias}={query}" for alias, query in (action.get("inputs") or {}).items())
+        typer.echo(f"{action['id']}\t{action['label']}\t{inputs}")
+    if not body.get("actions"):
+        typer.echo("This version declares no actions.")
 
 
 @artifact_app.command("delete-version")

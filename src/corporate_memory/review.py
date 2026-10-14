@@ -12,12 +12,13 @@ from src.corporate_memory.checks import request_item_rechecks
 from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.knowledge_directive_scan import scan_for_agent_directives
-from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo
+from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo, user_groups_repo
 from src.repositories.improvement_proposals_pg import (
     OPEN_STATUSES,
     STATUS_APPLIED,
     STATUS_REJECTED,
     TARGET_KIND_MEMORY,
+    TARGET_KIND_SOURCE_GAP,
 )
 from src.repositories.memory_items_pg import (
     ITEM_ACTIVE,
@@ -47,9 +48,10 @@ def _validate(action: str, payload: dict[str, Any]) -> None:
     if not payload["statement"]:
         raise ReviewError("empty_statement", 422)
     audience = payload["audience"]
-    if audience != "all" and not (
-        audience.startswith(ALLOWED_AUDIENCE_PREFIX) and len(audience) > len(ALLOWED_AUDIENCE_PREFIX)
-    ):
+    if audience == "all":
+        return
+    group_id = audience[len(ALLOWED_AUDIENCE_PREFIX) :] if audience.startswith(ALLOWED_AUDIENCE_PREFIX) else ""
+    if not group_id or user_groups_repo().get(group_id) is None:
         raise ReviewError("invalid_audience", 422)
 
 
@@ -177,6 +179,8 @@ def decide(
                 policy_decision=policy_decision,
                 curated=curated,
             )
+        elif kind == TARGET_KIND_SOURCE_GAP:
+            _dismiss_source_gap(conn, proposal, decision=decision, actor_id=actor_id, note=note, curated=curated)
         elif kind != TARGET_KIND_MEMORY:
             raise ReviewError("unsupported_target_kind", 422)
         else:
@@ -221,6 +225,31 @@ def decide(
         "item": item,
         "annotation": semantic.annotation if semantic is not None else None,
     }
+
+
+def _dismiss_source_gap(
+    conn: Connection,
+    proposal: dict[str, Any],
+    *,
+    decision: str,
+    actor_id: str | None,
+    note: str | None,
+    curated: set[str] | None,
+) -> None:
+    if curated is not None:
+        raise ReviewError("not_a_curator", 403)
+    if decision != "reject":
+        raise ReviewError("source_gap_needs_promotion", 409)
+    improvement_proposals_repo().mark_decided(
+        proposal["id"],
+        status=STATUS_REJECTED,
+        decided_by=actor_id,
+        note=note,
+        policy_decision="review",
+        payload=proposal.get("payload") or {},
+        directive_findings=list(proposal.get("directive_findings") or []),
+        conn=conn,
+    )
 
 
 def _decide_semantic(

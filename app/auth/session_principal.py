@@ -72,6 +72,7 @@ class AgentPrincipal:
     intersection: dict[str, frozenset[str]]
     caller_user_id: str | None = None
     caller_email: str | None = None
+    action_mode: bool = False
 
 
 @dataclass(frozen=True)

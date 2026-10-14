@@ -27,10 +27,14 @@ OTHER_DIGEST = "sha256:" + "ab" * 32
 COMMIT = "5924b4466125cd0c77b98fb985d2f969860c63d9"
 OTHER_COMMIT = "0" * 40
 TAG_OBJECT = "7b3c1d77408453749718281d0a1eebdd71f6a992"
+RUN_ID = "38317527230"
+STAMP = f"1.5.1+2026.10.{RUN_ID}"
 
 
-def _config(tag: str | None = TAG, commit: str | None = COMMIT) -> dict:
+def _config(tag: str | None = TAG, commit: str | None = COMMIT, stamp: str | None = STAMP) -> dict:
     env = ["PATH=/usr/local/bin", "AGNES_TAG=rapid"]
+    if stamp is not None:
+        env.append(f"AGNES_VERSION={stamp}")
     if tag is not None:
         env.append(f"AGNES_BUILD_TAG={tag}")
     if commit is not None:
@@ -231,19 +235,36 @@ def test_an_unknown_answer_about_the_marker_stops_the_freeze(opener):
 
 
 class FakeGitHub:
-    def __init__(self, objects: dict[str, dict]):
+    def __init__(self, objects: dict[str, dict | list[dict]]):
         self.objects = objects
         self.paths: list[str] = []
 
     def get(self, path, params=None):
         self.paths.append(path)
-        return self.objects[path]
+        answer = self.objects[path]
+        if isinstance(answer, list):
+            return answer.pop(0) if len(answer) > 1 else answer[0]
+        return answer
+
+
+RUN_PATH = f"/repos/{REPO}/actions/runs/{RUN_ID}"
+JOBS_PATH = f"{RUN_PATH}/jobs"
+
+
+def _run(status: str = "completed", **overrides) -> dict:
+    return {"path": ".github/workflows/release.yml", "head_sha": COMMIT, "status": status, **overrides}
+
+
+def _jobs(smoke: str = "success") -> dict:
+    return {"jobs": [{"name": "build-and-push", "conclusion": "success"}, {"name": "smoke-test", "conclusion": smoke}]}
 
 
 def _tags(**overrides) -> FakeGitHub:
     objects = {
         f"/repos/{REPO}/git/ref/tags/{TAG}": {"object": {"type": "tag", "sha": TAG_OBJECT}},
         f"/repos/{REPO}/git/tags/{TAG_OBJECT}": {"object": {"type": "commit", "sha": COMMIT}},
+        RUN_PATH: _run(),
+        JOBS_PATH: _jobs(),
     }
     objects.update(overrides)
     return FakeGitHub(objects)
@@ -273,7 +294,21 @@ def test_a_tag_of_a_tree_or_a_loop_is_refused():
 NOW = datetime(2026, 10, 1, 22, 33, 12, 999, tzinfo=UTC)
 
 
-def _freeze(registry, github, night="2026-10-02", tags=None):
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def _freeze(registry, github, night="2026-10-02", tags=None, clock=None, wait_s=600, poll_s=30):
+    clock = FakeClock() if clock is None else clock
     return candidate.freeze(
         night=night,
         image=IMAGE,
@@ -283,6 +318,10 @@ def _freeze(registry, github, night="2026-10-02", tags=None):
         tags=FakeTags() if tags is None else tags,
         github=github,
         now=NOW,
+        wait_s=wait_s,
+        poll_s=poll_s,
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
     )
 
 
@@ -336,6 +375,53 @@ def test_freeze_refuses_when_the_git_tag_is_another_commit():
     github = _tags(**{f"/repos/{REPO}/git/tags/{TAG_OBJECT}": {"object": {"type": "commit", "sha": OTHER_COMMIT}}})
     with pytest.raises(candidate.CandidateError, match="points at 0000"):
         _freeze(registry, github)
+
+
+def test_freeze_waits_for_the_release_run_of_the_build_behind_rapid_to_pass_its_smoke_test():
+    registry, runner = _registry()
+    github = _tags(**{RUN_PATH: [_run("in_progress"), _run("in_progress"), _run()]})
+    clock = FakeClock()
+    assert _freeze(registry, github, clock=clock).candidate_tag == TAG
+    assert clock.sleeps == [30, 30]
+    assert [command[4] for command in runner.commands].count(f"{IMAGE}:rapid") == 3
+    assert github.paths.count(JOBS_PATH) == 1
+
+
+def test_freeze_gives_up_when_the_release_run_does_not_finish_in_time():
+    registry, _ = _registry()
+    github = _tags(**{RUN_PATH: _run("in_progress")})
+    clock = FakeClock()
+    with pytest.raises(candidate.CandidateError, match=f"run {RUN_ID} of {TAG} has not finished within 90 s"):
+        _freeze(registry, github, clock=clock, wait_s=90, poll_s=30)
+    assert clock.sleeps == [30, 30, 30]
+    assert f"/repos/{REPO}/git/ref/tags/{TAG}" not in github.paths
+
+
+@pytest.mark.parametrize(
+    ("overrides", "fragment"),
+    [
+        ({JOBS_PATH: _jobs(smoke="failure")}, "no smoke-test job that passed"),
+        ({JOBS_PATH: {"jobs": []}}, "no smoke-test job that passed"),
+        ({RUN_PATH: _run(head_sha=OTHER_COMMIT)}, "is not a .github/workflows/release.yml run"),
+        ({RUN_PATH: _run(path=".github/workflows/image-rich.yml")}, "is not a .github/workflows/release.yml run"),
+    ],
+)
+def test_freeze_refuses_a_build_its_release_run_does_not_vouch_for(overrides, fragment):
+    registry, _ = _registry()
+    with pytest.raises(candidate.CandidateError, match=fragment):
+        _freeze(registry, _tags(**overrides))
+
+
+@pytest.mark.parametrize("stamp", [f"1.5.1+2026.9.{RUN_ID}", STAMP])
+def test_the_release_run_is_read_from_the_stamp_the_build_writes(stamp):
+    assert candidate.build_run(_config(stamp=stamp)) == RUN_ID
+
+
+@pytest.mark.parametrize("stamp", [None, "1.5.1", "1.5.1+2026.10.", "1.5.1+not-a-date.456"])
+def test_freeze_refuses_a_build_that_names_no_release_run(stamp):
+    registry, _ = _registry({(f"{IMAGE}@{DIGEST}", "{{json .Image}}"): _config(stamp=stamp)})
+    with pytest.raises(candidate.CandidateError, match="AGNES_VERSION"):
+        _freeze(registry, _tags())
 
 
 @pytest.mark.parametrize("night", ["2026-10-02", "2026-10-01", "2026-09-15"])
@@ -395,6 +481,10 @@ def _cli_args(tmp_path: Path, *extra: str) -> list[str]:
         "--token-env",
         "GH_TOKEN",
         "--timeout-s",
+        "30",
+        "--wait-s",
+        "600",
+        "--poll-s",
         "30",
         "--out",
         str(tmp_path / "rc-freeze" / "candidate.json"),

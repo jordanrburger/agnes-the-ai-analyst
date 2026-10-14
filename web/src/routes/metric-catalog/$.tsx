@@ -1,7 +1,7 @@
 import { createFileRoute, useRouterState } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import { DetailPage, StateView, type DetailSection } from '../../patterns'
 import {
   MetricReference,
@@ -27,7 +27,6 @@ function MetricDetailRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => metricsApi(api), [api])
   const certification = useMemo(() => certificationApi(api), [api])
-  const toast = useAppToast()
   const href = useRouterState({ select: (state) => state.location.href })
   const metricId = metricIdFromHref(href)
   const fromChat = chatSessionId(

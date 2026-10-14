@@ -96,3 +96,125 @@ def items_report(
         typer.echo(_json.dumps(resp.json(), indent=2))
         return
     typer.echo("Thanks. A reviewer will look at it.")
+
+
+notes_app = typer.Typer(help="Your own Memory Notes: what Agnes remembers about you", no_args_is_help=True)
+memory_app.add_typer(notes_app, name="notes")
+
+_NOTES_PATH = "/api/me/memory/notes"
+
+
+def _fail_note(resp, what: str) -> None:
+    typer.echo(f"Failed to {what}: {error_detail(resp)}", err=True)
+    raise typer.Exit(1)
+
+
+def _note_line(note: dict) -> str:
+    source = f"  [{_plain(note['client'])}]" if note.get("client") else ""
+    return f"{_plain(note.get('status')):9} {_plain(note.get('id'))}  {_plain(note.get('content'))}{source}"
+
+
+def _source(session: str | None, client: str | None) -> dict:
+    from cli.lib.client_session import (
+        CLAUDE_CODE,
+        CLIENT_FLAGS,
+        current_client_session,
+        is_session_id,
+        workspace_for_session_lookup,
+    )
+
+    if client is not None and client not in CLIENT_FLAGS:
+        typer.echo("Error: --client must be claude-code or codex.", err=True)
+        raise typer.Exit(2)
+    if session:
+        if not is_session_id(session):
+            typer.echo(f"Error: {session!r} is not a session id.", err=True)
+            raise typer.Exit(2)
+        return {"client": CLIENT_FLAGS[client] if client else CLAUDE_CODE, "client_session_id": session}
+    found = current_client_session(workspace_for_session_lookup())
+    if found is None:
+        return {}
+    return {"client": found[0], "client_session_id": found[1]}
+
+
+def _write_note(content: str, scope: str, extra: dict, as_json: bool) -> dict:
+    payload = {k: v for k, v in {"content": content, "scope": scope, **extra}.items() if v is not None}
+    resp = api_post(_NOTES_PATH, json=payload)
+    if resp.status_code != 201:
+        _fail_note(resp, "save the note" if scope == "personal" else "suggest the fact")
+    data = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(data, indent=2))
+    return data
+
+
+@notes_app.command("list")
+def notes_list(
+    status: str | None = typer.Option(None, "--status", help="pending, active, archived or suggested"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List your own Memory Notes, newest first."""
+    resp = api_get(_NOTES_PATH, params={"status": status} if status else None)
+    if resp.status_code != 200:
+        _fail_note(resp, "list your notes")
+    data = resp.json()
+    if as_json:
+        typer.echo(_json.dumps(data, indent=2))
+        return
+    notes = data.get("data") or []
+    if not notes:
+        typer.echo("Agnes remembers nothing about you yet.")
+        return
+    for note in notes:
+        typer.echo(_note_line(note))
+
+
+@notes_app.command("add")
+def notes_add(
+    content: str = typer.Argument(..., help="The note: one or two short sentences about the person"),
+    observed: bool = typer.Option(
+        False, "--observed", help="Noticed over the session rather than stated; needs --reason"
+    ),
+    reason: str | None = typer.Option(None, "--reason", help="With --observed: one line saying what you saw"),
+    replaces: str | None = typer.Option(None, "--replaces", help="Id of the active note this one supersedes"),
+    session: str | None = typer.Option(
+        None, "--session", help="Client session id to record as the source. Default: the session this runs in"
+    ),
+    client: str | None = typer.Option(None, "--client", help="claude-code or codex, with --session"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Save a note the person confirmed. It is active at once and applies from their next conversation."""
+    extra = {
+        "origin": "observed" if observed else "stated",
+        "reason": reason,
+        "replaces": replaces,
+        **_source(session, client),
+    }
+    data = _write_note(content, "personal", extra, as_json)
+    if not as_json:
+        typer.echo(f"Saved note {_plain(data['id'])}. It applies from the next conversation.")
+        typer.echo(f"Undo: agnes memory notes remove {_plain(data['id'])}")
+
+
+@notes_app.command("suggest")
+def notes_suggest(
+    content: str = typer.Argument(..., help="A fact for everyone, as a standalone sentence"),
+    session: str | None = typer.Option(
+        None, "--session", help="Client session id to record as the source. Default: the session this runs in"
+    ),
+    client: str | None = typer.Option(None, "--client", help="claude-code or codex, with --session"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Suggest a fact for everyone. A reviewer decides; nothing uses it until they approve it."""
+    data = _write_note(content, "organization", _source(session, client), as_json)
+    if not as_json:
+        typer.echo(f"Suggested for everyone as note {_plain(data['id'])}. A reviewer decides whether everyone gets it.")
+
+
+@notes_app.command("remove")
+def notes_remove(note_id: str = typer.Argument(..., help="Note id"), as_json: bool = typer.Option(False, "--json")):
+    """Take a note out of use. Restore it on your notes page."""
+    resp = api_delete(f"{_NOTES_PATH}/{note_id}")
+    if resp.status_code != 204:
+        _fail_note(resp, "remove the note")
+    typer.echo(_json.dumps({"id": note_id, "status": "archived"}) if as_json else f"Removed {_plain(note_id)}.")

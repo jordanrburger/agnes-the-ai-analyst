@@ -100,7 +100,7 @@ def catalog(
         refresh_mode = t.get("refresh_mode") or "-"
         typer.echo(
             f"{t['id']:30s}  {t['source_type']:10s}  {t['query_mode']:8s}  "
-            f"{refresh_mode:10s}  {entity:18s}  {t.get('name', '')}"
+            f"{refresh_mode:10s}  {entity:18s}  {t.get('display_name') or t.get('name', '')}"
         )
 
 

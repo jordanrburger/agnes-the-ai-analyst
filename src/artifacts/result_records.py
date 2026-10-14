@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -28,17 +29,24 @@ def credential_scope(user: dict | None) -> str:
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
+def invalid_time_count(resolution: Any, run: Callable[[str], Any]) -> int | None:
+    if isinstance(resolution, certified_entries.Resolution):
+        return 0
+    return verified_metrics.invalid_time_value_count(resolution, run)
+
+
 def run_evidence(
     resolution: Any,
     dependencies: list[dict[str, Any]],
     clock: datetime,
     identity_user_id: str | None,
     scope: dict[str, Any] | None,
+    invalid_time_count: int | None = 0,
 ) -> dict[str, Any]:
     if isinstance(resolution, certified_entries.Resolution):
         evidence = certified_entries.build_evidence(resolution, dependencies, clock, identity_user_id)
     else:
-        evidence = verified_metrics.build_evidence(resolution, dependencies, clock)
+        evidence = verified_metrics.build_evidence(resolution, dependencies, clock, invalid_time_count)
     evidence["execution_scope"] = scope
     return evidence
 

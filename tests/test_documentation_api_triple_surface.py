@@ -34,7 +34,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/documentation": ("docs list", "documentation_search"),
     "/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/documentation": ("docs list", "documentation_search"),
+    "/api/documentation/api-reference": ("docs api", "documentation_api"),
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
+    "/api/me/memory/notes": ("memory notes add", "remember"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
     # CLI have always been able to read a canonical metric definition, but no
     # agent surface could, so a chat sandbox without the `agnes` binary had to
@@ -496,6 +498,8 @@ _COHORT: dict[str, tuple[str, str]] = {
         "artifact access-requests approve",
         "artifact_access_request_decide",
     ),
+    "/api/artifacts/{artifact_id}/actions": ("artifact actions", "artifact_actions"),
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}": ("artifact actions", "artifact_actions"),
     "/api/artifacts/{artifact_id}/decisions": ("artifact decision list", "artifact_decisions"),
     "/api/artifacts/{artifact_id}/decisions/{decision_id}": ("artifact decision update", "artifact_decision_update"),
     "/api/artifacts/{artifact_id}/versions/{number}/decision-suggestions": (
@@ -1199,6 +1203,21 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": (
+        "preparing a report action freezes the reader's own results into a task and shows them on the trusted page; "
+        "it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has no CLI command "
+        "or MCP tool by design - the declarations and run status are `agnes artifact actions` and `artifact_actions`"
+    ),
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": (
+        "confirming a prepared action starts an agent that may act on an external system on the reader's behalf; "
+        "that must stay a human click on the trusted page and never something a token, CLI call or an agent's own "
+        "tool call can do, so it has no CLI command or MCP tool by design"
+    ),
+    "/api/me/memory/notes/{memory_id}": (
+        "taking a note out of use is the person's own curation, reached by `agnes memory notes remove`; no MCP "
+        "tool lists, edits or removes memory, as the memory rebuild ruled (an agent never curates its own memory), "
+        "which is also why `GET /api/me/memory/notes` has only `agnes memory notes list` while `remember` covers the POST"
+    ),
     "/api/certification-requests/{request_id}/vote": (
         "voting is a person's signal of demand, reached by `agnes certification-request vote`; an agent that "
         "files the same ask is counted as a vote by `certification_request_file`, so there is no separate MCP tool"
@@ -1547,6 +1566,13 @@ _EXEMPT: dict[str, str] = {
         "app.resource_types._corpus_file_blocks). Granting per-file access "
         "is an admin-console action; there is no analyst/agent workflow "
         "that browses individual file grant candidates by name"
+    ),
+    "/api/certification-requests/prefill": (
+        "browser-only support for the certification request form opened from a "
+        "report's trusted numbers page: it resolves the link's artifact, "
+        "version, query and result hints against the signed-in reader. Agents "
+        "and the CLI file a request directly with the target they already know "
+        "(`agnes certification-request file`, `certification_request_file`)"
     ),
     "/api/chat/citation": (
         "one browser-shaped read behind the chat's citation panel (#2258) — "
@@ -2021,6 +2047,11 @@ _EXEMPT: dict[str, str] = {
         "agent-invokable tool would give a prompt-injected session a "
         "one-call identity map of the instance; it is not analyst tooling"
     ),
+    "/api/users/{user_id}/identity-relink": (
+        "admin relink of a user's SSO identity and SharePoint membership snapshot — CLI-reachable via "
+        "`agnes admin relink-identity`, never MCP-exposed under the standing credential-provisioning "
+        "exemption in CONTRIBUTING.md: it re-points which upstream identity the account authenticates as"
+    ),
     "/api/admin/sso/identities/{user_id}": (
         "admin unlink of one external identity — CLI-reachable via `agnes "
         "admin sso unlink`, deliberately never MCP-exposed: unlinking "
@@ -2065,6 +2096,12 @@ _EXEMPT: dict[str, str] = {
     # It used to be in both places — an inline prose entry here and the
     # constant there — and a dict keeps the LAST value, so this one was dead
     # text that read like the live justification.
+    "/api/me/profile": (
+        "web-page-only read backing the /me/profile SPA migration — every "
+        "field is already CLI-reachable on its own (`agnes whoami` for the "
+        "account, memberships and linked identity, `agnes auth` for the "
+        "session); the page needs them in one round trip"
+    ),
     "/api/me/setup-code": (
         "browser-session mint behind the /home universal setup prompt — a signed-in "
         "person's page asks for a single-use code that the CLI then consumes via "
@@ -2090,6 +2127,12 @@ _EXEMPT: dict[str, str] = {
         "/effective-access is grandfathered REST-only for the same reason. "
         "If an `agnes admin simulate <user>` CLI ever lands, this should "
         "join its cohort rather than stay exempt"
+    ),
+    "/api/admin/users/{user_id}/shares": (
+        "feeds the Shares section of the admin person page — what one person "
+        "owns that is shared and with which groups, the person-side view of "
+        "/admin/access rows. Same UI-support reason as the grandfathered "
+        "sibling /effective-access: no analyst or agent workflow asks it"
     ),
     "/api/admin/users/{user_id}/revoke-sessions": (
         "server-side session termination without deactivation (issue #1676 "
@@ -2758,6 +2801,11 @@ _EXEMPT: dict[str, str] = {
         "persistence, no analyst CLI/MCP analogue."
     ),
     "/api/admin/reports/marketplace-digest": _REPORTS_REASON,
+    "/api/admin/dashboard/overview": (
+        "Render-path data for the /admin dashboard's setup chain and 'Needs you' "
+        "approval queues: every row is a count over a page an admin can already "
+        "open, and exists to link there. `agnes admin` already reaches each queue."
+    ),
     "/api/admin/dashboard/signals": (
         "Render-path split for the /admin dashboard's 'Needs fixing' zone, not a "
         "capability: every signal it returns is a count over a page an admin can "
@@ -2901,6 +2949,27 @@ _EXEMPT: dict[str, str] = {
     # ACL-permissions snapshot (TCRD-296 gap #79) — reads ALREADY-CAPTURED
     # Graph permissions (no live Graph call of its own), same admin/ops
     # display-primitive class as shard-plan above.
+    "/api/admin/sharepoint/connections/{connection_id}/access": (
+        "document-permission status of a SharePoint connection — CLI-reachable (agnes admin sharepoint access "
+        "status), never MCP-exposed under the standing operator security-posture diagnostics exemption in "
+        "CONTRIBUTING.md: it enumerates who can read what and where consent is missing"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/access/consent-check": (
+        "read-only consent probe of a SharePoint connection — CLI-reachable (agnes admin sharepoint access "
+        "consent-check), never MCP-exposed under the standing operator security-posture diagnostics exemption"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/access/walk": (
+        "admin trigger for the sp-acl-walk job — CLI-reachable (agnes admin sharepoint access walk), not "
+        "MCP-exposed, same reasoning as the acl-sync trigger: an operator job trigger, not an analyst surface"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/access/acl-refresh": (
+        "admin trigger for sp-acl-refresh runs of every managed drive — CLI-reachable (agnes admin sharepoint "
+        "access acl-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
+        "admin trigger for one sp-membership-refresh run — CLI-reachable (agnes admin sharepoint access "
+        "membership-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
+    ),
     "/api/admin/sharepoint/connections/{connection_id}/acl-snapshot": (
         "who SharePoint itself says can see each scope, already captured by the "
         "sharepoint-acl-sync job — CLI-reachable (agnes admin sharepoint acl-snapshot) but "
@@ -2983,6 +3052,10 @@ _EXEMPT: dict[str, str] = {
         "shared secret + receiver URL, feeding the operator's own Graph "
         "subscription create call — admin-only wizard bookkeeping, no analyst "
         "CLI/MCP analogue"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/webhook/secret": (
+        "write-only vault secret of the Graph change-notification receiver — CLI-reachable (agnes admin "
+        "sharepoint webhook-secret status|rotate|delete), never MCP-exposed: vault writes are not MCP tools"
     ),
     # Graph subscription lifecycle (connectors/sharepoint/subscriptions.py) —
     # same admin/scheduler maintenance class as the extract / run-due /
@@ -3118,6 +3191,10 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/impact": (
         "admin reads corporate memory's impact on chat conversations; CLI only (agnes admin memory impact), "
         "never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/proposals/{proposal_id}/promotion": (
+        "an admin promotes a source gap into a memory or semantic-layer proposal; CLI only "
+        "(agnes admin memory proposals promote), never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "

@@ -670,7 +670,7 @@ def test_broken_catalogue_is_503_not_a_miss(jira_attachment_env, admin_user, mon
 
     # The one benign case: view genuinely absent -> still a distinguishable 404.
     absent = _Conn(duckdb_mod.CatalogException("x"), probe_result=None)
-    monkeypatch.setattr(attachments_mod, "get_analytics_db_readonly", lambda: absent)
+    monkeypatch.setattr(attachments_mod, "get_analytics_db_readonly", lambda *a, **k: absent)
     resp = c.get("/api/attachments/jira/101/download", headers=admin_user)
     assert resp.status_code == 404
     assert resp.json()["detail"]["code"] == "attachment_not_found"

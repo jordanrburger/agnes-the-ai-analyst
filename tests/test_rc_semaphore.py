@@ -248,16 +248,16 @@ def test_only_known_failures_is_green(tmp_path):
         ("cancelled", FINISHED, RC_JUNIT, "the job ended 'cancelled'"),
     ],
 )
-def test_unfinished_steps_are_named_and_never_green(tmp_path, tests_result, outcome, junit, expected):
+def test_unfinished_steps_are_named_and_red(tmp_path, tests_result, outcome, junit, expected):
     verdict, _ = _verdict(tmp_path, tests_result=tests_result, outcome=outcome, junit=junit)
     assert len(verdict.unfinished) == 1
     assert expected in verdict.unfinished[0]
-    assert verdict.colour in (sem.AMBER, sem.RED)
+    assert verdict.colour == sem.RED
 
 
 def test_an_unreadable_junit_is_unfinished(tmp_path):
     verdict, _ = _verdict(tmp_path, junit="<html>")
-    assert verdict.colour == sem.AMBER
+    assert verdict.colour == sem.RED
     assert "unreadable" in verdict.unfinished[0]
 
 

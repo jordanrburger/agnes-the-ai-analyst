@@ -114,6 +114,7 @@ function configurationFacts(source: MCPSourceDetail): Fact[] {
     { label: 'Transport', value: source.transport },
     { label: 'Endpoint', value: <code>{endpointText(source)}</code> },
     { label: 'Auth secret env', value: source.auth_secret_env || '—' },
+    { label: 'Enabled', value: source.enabled ? 'yes' : 'no' },
     { label: 'Created by', value: creatorLabel(source) },
   ]
 }

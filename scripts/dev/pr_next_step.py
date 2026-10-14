@@ -189,6 +189,9 @@ class Signals:
     author_type: str = "User"
     author_association: str = "MEMBER"
     release_cut: bool = False
+    queue_position: int | None = None
+    queue_length: int | None = None
+    queue_entry_state: str | None = None
 
     @property
     def bridge_skips_author(self) -> bool:
@@ -285,6 +288,13 @@ class Rule:
 
 
 @dataclass(frozen=True)
+class QueueSpot:
+    position: int | None
+    length: int | None
+    state: str | None
+
+
+@dataclass(frozen=True)
 class Decision:
     pr: int
     head: str
@@ -293,6 +303,7 @@ class Decision:
     step: str
     wait_until: datetime | None
     author_can_clear: bool = True
+    queue: QueueSpot | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -303,6 +314,7 @@ class Decision:
             "step": self.step,
             "wait_until": self.wait_until.isoformat() if self.wait_until else None,
             "author_can_clear": self.author_can_clear,
+            "queue": dataclasses.asdict(self.queue) if self.queue else None,
         }
 
 
@@ -598,9 +610,12 @@ RULES: tuple[Rule, ...] = (
         State.IN_QUEUE,
         Verdict.WAIT,
         lambda s, now: s.queued_since is not None,
-        "In the merge queue; it tests main + this PR and merges. Wait.",
+        "In the merge queue; it tests main + this PR and merges. Wait with --watch, never a queue loop of your own.",
         deadline=lambda s: (s.queued_since or s.pushed_at) + QUEUE_TIMEOUT,
-        escalation="In the merge queue for over 60 minutes. " + TELL + "'PR #{n} is stuck in the merge queue.'",
+        escalation="In the merge queue for over 60 minutes. "
+        + TELL
+        + "'PR #{n} is stuck in the merge queue.' Then keep waiting with --watch: it wakes when the queue moves "
+        + "or the PR leaves it.",
     ),
     Rule(
         State.AWAITING_QUEUE,
@@ -661,6 +676,13 @@ DISARM_FIRST = (
 
 
 def classify(s: Signals, *, now: datetime) -> Decision:
+    decision = _classify(s, now=now)
+    if s.queued_since is None:
+        return decision
+    return dataclasses.replace(decision, queue=QueueSpot(s.queue_position, s.queue_length, s.queue_entry_state))
+
+
+def _classify(s: Signals, *, now: datetime) -> Decision:
     rule = next((r for r in RULES if r.applies(s, now)), FALLBACK)
     context = _context(s, now)
     deadline = rule.deadline(s) if rule.deadline else None
@@ -694,7 +716,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       authorAssociation
       labels(first: 50) { pageInfo { hasNextPage } nodes { name } }
       autoMergeRequest { enabledAt }
-      mergeQueueEntry { enqueuedAt }
+      mergeQueueEntry { enqueuedAt position state mergeQueue { entries { totalCount } } }
       reviewThreads(first: 100) {
         pageInfo { hasNextPage }
         nodes {
@@ -797,6 +819,7 @@ def parse_signals(
     removals = [n for n in pr["timelineItems"]["nodes"] if n]
     last_removal = Removal(removals[-1]["reason"], _ts_required(removals[-1]["createdAt"])) if removals else None
     reviews = pr["reviews"]["nodes"]
+    entry = pr.get("mergeQueueEntry") or {}
     approvals = [_ts_required(r["submittedAt"]) for r in reviews if r["state"] == "APPROVED" and r.get("submittedAt")]
     comments = pr["comments"]
     if comments["pageInfo"]["hasPreviousPage"] and (
@@ -831,7 +854,10 @@ def parse_signals(
         mergeable=pr["mergeable"],
         review_decision=pr.get("reviewDecision"),
         auto_merge_since=_ts((pr.get("autoMergeRequest") or {}).get("enabledAt")),
-        queued_since=_ts((pr.get("mergeQueueEntry") or {}).get("enqueuedAt")),
+        queued_since=_ts(entry.get("enqueuedAt")),
+        queue_position=entry.get("position"),
+        queue_length=((entry.get("mergeQueue") or {}).get("entries") or {}).get("totalCount"),
+        queue_entry_state=entry.get("state"),
         last_removal=last_removal,
         checks=checks,
         devin_status=devin,
@@ -961,10 +987,23 @@ def render(decision: Decision, *, as_json: bool, unpushed: int = 0) -> str:
     if as_json:
         return json.dumps({**decision.as_dict(), "unpushed_commits": unpushed})
     until = f" (until {decision.wait_until:%H:%M} UTC)" if decision.wait_until else ""
-    text = f"{decision.verdict}{until} [{decision.state}] PR #{decision.pr} at {decision.head[:9]}\n{decision.step}"
+    text = f"{decision.verdict}{until} [{decision.state}] PR #{decision.pr} at {decision.head[:9]}"
+    if decision.queue:
+        text += f", queue position {decision.queue.position} of {decision.queue.length} ({decision.queue.state})"
+    text += f"\n{decision.step}"
     if unpushed:
         text += f"\nNote: this checkout has {unpushed} commit(s) on {decision.head[:9]}'s branch that are not pushed."
     return text
+
+
+def _queue_moved(before: Signals | None, after: Signals) -> bool:
+    if before is None or before.queued_since is None or after.queued_since is None:
+        return False
+    return (
+        after.queue_entry_state != before.queue_entry_state
+        or (after.queue_position or 0) > (before.queue_position or 0)
+        or (after.queue_position == 1 and before.queue_position != 1)
+    )
 
 
 def watch(
@@ -976,7 +1015,8 @@ def watch(
     limit: timedelta = WATCH_LIMIT,
 ) -> tuple[Decision, Signals, bool]:
     started = clock()
-    watched: State | None = None
+    first: Decision | None = None
+    previous: Signals | None = None
     failures = 0
     while True:
         try:
@@ -990,11 +1030,15 @@ def watch(
         failures = 0
         now = clock()
         decision = classify(signals, now=now)
-        if decision.verdict != Verdict.WAIT or watched not in (None, decision.state):
+        if first is None:
+            first = decision
+            if decision.verdict != Verdict.WAIT and decision.state != State.IN_QUEUE:
+                return decision, signals, False
+        elif (decision.state, decision.verdict) != (first.state, first.verdict) or _queue_moved(previous, signals):
             return decision, signals, False
-        watched = decision.state
+        previous = signals
         if now - started >= limit and (decision.wait_until is None or now > decision.wait_until):
-            return decision, signals, True
+            return decision, signals, decision.verdict == Verdict.WAIT
         sleep(interval.total_seconds())
 
 

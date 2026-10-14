@@ -217,6 +217,8 @@
   .pd-account-pick > .fbar-select { flex: 1 1 auto; min-width: 0; }
   .pd-account-pick > .btn { flex: 0 0 auto; }
   .pd-account-pick > .btn[hidden] { display: none; }
+  .ds-drawer__hint.pd-account-unreadable { color: var(--ds-warn-ink); }
+  .pd-account-unreadable[hidden] { display: none; }
   .pd-mode.is-locked .pd-mode__choice { cursor: not-allowed; opacity: .6; }
   .pd-mode__empty { margin: 0; padding: 8px 10px; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-secondary); background: var(--ds-surface-dim); border: 1px dashed var(--ds-border); border-radius: var(--ds-radius-btn); }
   .pd-advanced { margin: 12px 0 0; }
@@ -1274,7 +1276,8 @@
                 <option value="">Choose an account…</option>
                 {% for a in backing_accounts %}
                 <option value="{{ a.id }}" data-audience="{{ (a.audience_names or []) | join(', ') }}"
-                        {% if _sel_account == a.id %}selected{% endif %}>{{ a.name or a.email }}</option>
+                        data-unreadable="{{ (a.unreadable_tables or []) | join(', ') }}"
+                        {% if _sel_account == a.id %}selected{% endif %}>{{ a.name or a.email }}{% if a.unreadable_tables %} (cannot read {{ a.unreadable_tables | join(', ') }}){% endif %}</option>
                 {% endfor %}
               </select>
             </span>
@@ -1284,6 +1287,7 @@
             {% endif %}
           </span>
           <p class="ds-drawer__hint" id="pd-data-identity-audience"></p>
+          <p class="ds-drawer__hint pd-account-unreadable" id="pd-data-identity-reads" hidden></p>
           <p class="ds-drawer__hint" id="pd-data-identity-explain">The numbers are fetched with this account's
             access, not yours or the reader's. An admin manages its access and who it may serve.</p>
           <p class="ds-drawer__hint" id="pd-data-identity-offered">Only accounts an admin enabled for artifacts

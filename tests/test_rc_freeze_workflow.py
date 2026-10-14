@@ -149,7 +149,7 @@ def test_fleet_is_dispatched_last_with_exactly_its_inputs_and_the_chain_token():
 def test_permissions_are_minimal():
     assert WORKFLOW["permissions"] == {"contents": "read"}
     assert JOBS["gate"]["permissions"] == {"contents": "read", "actions": "read"}
-    assert JOBS["freeze"]["permissions"] == {"contents": "read", "packages": "read"}
+    assert JOBS["freeze"]["permissions"] == {"contents": "read", "packages": "read", "actions": "read"}
     assert JOBS["alert"]["permissions"] == {"contents": "read", "actions": "read", "checks": "read"}
 
 

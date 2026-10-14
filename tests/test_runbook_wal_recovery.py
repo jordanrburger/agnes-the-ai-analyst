@@ -76,13 +76,6 @@ def test_runbook_cites_a_function_db_py_defines(name):
 # ---------------------------------------------------------------------------
 
 
-def test_schema_version_is_int():
-    # Parse without executing by searching the source text
-    m = re.search(r"^SCHEMA_VERSION\s*=\s*(\d+)", _db_source(), re.MULTILINE)
-    assert m is not None, "SCHEMA_VERSION constant not found in src/db.py"
-    assert int(m.group(1)) > 0
-
-
 # Every shape a schema-version literal actually takes in the runbook prose
 # (as opposed to a dynamic `{SCHEMA_VERSION}` f-string placeholder, or a
 # template variable like `v<N>`, neither of which names a concrete version

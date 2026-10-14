@@ -1,8 +1,6 @@
 """Tests for the data profiler batch functions and profile_table output format."""
 
-import tempfile
-from datetime import date
-from pathlib import Path
+from decimal import Decimal
 
 import duckdb
 import pytest
@@ -308,3 +306,25 @@ class TestJiraTableLayoutMetadata:
         assert issues.partition_by == "created_at"
         assert issues.partition_granularity == "month"
         assert [fk.references for fk in issues.foreign_keys] == ["jira_organizations.org_id"]
+
+
+def test_decimal_column_profile_is_saved(tmp_path):
+    path = tmp_path / "invoices.parquet"
+    seed = duckdb.connect()
+    seed.execute(
+        f"COPY (SELECT CAST(x AS DECIMAL(18, 2)) AS amount FROM (VALUES (10.50), (0.25), (NULL)) t(x)) "
+        f"TO '{path}' (FORMAT PARQUET)"
+    )
+    seed.close()
+    table = TableInfo(table_id="invoices", name="invoices")
+    profile = profile_table(table, path, [table], {}, {})
+
+    system = duckdb.connect()
+    system.execute("CREATE TABLE table_profiles (table_id VARCHAR PRIMARY KEY, profile JSON, profiled_at TIMESTAMP)")
+    from src.repositories.profiles import ProfileRepository
+
+    repo = ProfileRepository(system)
+    repo.save("invoices", profile)
+    repo.save("invoices", {"columns": [{"name": "amount", "max": Decimal("12.50"), "ratio": float("nan")}]})
+    saved = repo.get("invoices")
+    assert saved["columns"] == [{"name": "amount", "max": 12.5, "ratio": None}]

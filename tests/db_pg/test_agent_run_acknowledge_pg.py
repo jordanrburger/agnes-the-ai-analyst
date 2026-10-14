@@ -5,6 +5,8 @@ import uuid
 
 import pytest
 
+pytestmark = pytest.mark.pg_only
+
 _SLUG = "nightly"
 _ATTENTION = "/api/v1/agent-runs/attention"
 

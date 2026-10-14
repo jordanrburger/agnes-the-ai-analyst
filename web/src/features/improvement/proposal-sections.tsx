@@ -11,16 +11,18 @@ import type { ImprovementApi } from './api'
 import { ChecksList, evaluationFacts } from './checks'
 import { EvidenceTable } from './evidence'
 import {
-  ACTION_LABELS,
   formatDay,
   label,
-  narrowAudienceHint,
+  nextStep,
+  proposalChange,
+  SharedWithCell,
+  sharedWithText,
   STATUS_LABELS,
   statusColor,
-  TARGET_LABELS,
   WAITING_STATUSES,
+  whyText,
 } from './format'
-import { IMPROVEMENT_PATH, itemPath } from './paths'
+import { IMPROVEMENT_PATH, itemPath, SOURCE_GAPS_PATH } from './paths'
 import type { Domain, Item, Proposal } from './types'
 
 const REEVALUABLE = ['unverified', 'verified']
@@ -31,61 +33,82 @@ export interface ProposalHandlers {
   reject: () => void
   requeue: () => void
   retarget: () => void
+  promote: () => void
 }
 
 export function isOpen(proposal: Proposal): boolean {
   return WAITING_STATUSES.includes(proposal.status)
 }
 
-export function proposalHeader(proposal: Proposal, handlers: ProposalHandlers): DetailHeader {
+export function proposalHeader(
+  proposal: Proposal,
+  handlers: ProposalHandlers,
+  domains: Domain[],
+): DetailHeader {
   const open = isOpen(proposal)
   const semantic = proposal.target_kind === 'semantic_model'
+  const gap = proposal.target_kind === 'source_gap'
   const menu: OverflowMenuItem[] = []
-  if (open) menu.push({ label: 'Reject', danger: true, onSelect: handlers.reject })
-  if (!semantic && REEVALUABLE.includes(proposal.status))
+  if (open)
+    menu.push({ label: gap ? 'Dismiss' : 'Reject', danger: true, onSelect: handlers.reject })
+  if (!semantic && !gap && REEVALUABLE.includes(proposal.status))
     menu.push({ label: 'Re-run checks', onSelect: handlers.requeue })
   if (semantic && open && handlers.isAdmin)
     menu.push({ label: 'Move to memory', onSelect: handlers.retarget })
   return {
-    eyebrow: 'Improvement proposal',
+    eyebrow: gap ? 'Source gap' : 'Improvement proposal',
     title: proposal.semantic?.address || proposal.title,
-    subtitle: `${label(ACTION_LABELS, proposal.action)} · ${label(TARGET_LABELS, proposal.target_kind)}`,
-    back: { href: IMPROVEMENT_PATH, label: 'Review' },
+    subtitle: proposalChange(proposal, true),
+    back: gap
+      ? { href: SOURCE_GAPS_PATH, label: 'Source gaps' }
+      : { href: IMPROVEMENT_PATH, label: 'Review' },
     status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
     facts: [
-      {
-        label: 'People',
-        value: String(proposal.support_distinct_users),
-        hint: 'Distinct people whose conversations support it',
-      },
+      { label: 'Why', value: whyText(proposal) },
+      { label: 'Shared with', value: sharedWithText(proposal.shared_with, domains) },
       { label: 'Created', value: formatDay(proposal.created_at) },
       ...(proposal.decided_at ? [{ label: 'Decided', value: formatDay(proposal.decided_at) }] : []),
     ],
-    primaryAction: open ? <Button onClick={handlers.approve}>Approve</Button> : undefined,
+    primaryAction: !open ? undefined : gap ? (
+      <Button onClick={handlers.promote}>Promote</Button>
+    ) : (
+      <Button onClick={handlers.approve}>Approve</Button>
+    ),
     menu: menu.length ? menu : undefined,
   }
 }
 
-export function proposalNotes(proposal: Proposal) {
-  const hint = isOpen(proposal) ? narrowAudienceHint(proposal) : null
+export function proposalNotes(proposal: Proposal, domains: Domain[]) {
+  const step = proposal.target_kind === 'source_gap' ? null : nextStep(proposal, domains)
   return (
     <>
-      {proposal.directive_findings.length > 0 && (
-        <Note tone="warn" heading="Reads as an instruction to an agent">
-          The statement looks like it tells an agent what to do rather than stating a fact. Edit it
-          into a fact before approving, or reject it.
+      {step && (
+        <Note tone={step.href ? 'warn' : 'neutral'} heading={`Next step: ${step.label}`}>
+          {step.detail}
+          {step.href && (
+            <>
+              {' '}
+              <AppLink href={step.href}>Open Access</AppLink>
+            </>
+          )}
         </Note>
       )}
-      {hint && (
-        <Note tone="warn" heading="Suggested for a narrower audience">
-          The conversations suggest this holds for a {hint}, not the whole organisation. Set the
-          audience before approving.
+      {proposal.target_kind === 'source_gap' && (
+        <Note tone="neutral">
+          A source gap found in conversation. It enters Review only when an admin promotes it, into
+          memory or the semantic layer.
         </Note>
       )}
       {proposal.retargeted_from && (
         <Note tone="neutral">
           Moved over from the semantic layer. Only admins see this proposal, because its evidence
           may quote conversations about data a domain's curators cannot read.
+        </Note>
+      )}
+      {proposal.promoted_from_source_gap && (
+        <Note tone="neutral">
+          Promoted from Source gaps. Only admins see this proposal, because its evidence may quote
+          conversations about data a domain's curators cannot read.
         </Note>
       )}
       {proposal.decision_note && (
@@ -144,7 +167,9 @@ function checksSection(proposal: Proposal, client: ImprovementApi): DetailSectio
     meta: evaluation ? undefined : 'Not evaluated yet',
     body: (
       <>
-        {evaluation && <FactList layout="grid" facts={evaluationFacts(evaluation)} />}
+        {evaluation && (
+          <FactList layout="grid" facts={evaluationFacts(proposal.status, evaluation)} />
+        )}
         <ChecksList client={client} params={{ proposal_id: proposal.id }} />
       </>
     ),
@@ -170,8 +195,6 @@ export function proposalSections(
 }
 
 export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSection[] {
-  const names = new Map(domains.map((d) => [d.id, d.name]))
-  const domainNames = proposal.domain_ids.map((id) => names.get(id) ?? id).join(', ')
   return [
     {
       id: 'facts',
@@ -180,13 +203,18 @@ export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSect
         <FactList
           facts={[
             {
-              label: 'Audience',
-              value: proposal.audience === 'all' ? 'Everyone' : proposal.audience,
+              label: 'Shared with',
+              value: (
+                <SharedWithCell
+                  shared={proposal.shared_with}
+                  domainIds={proposal.domain_ids}
+                  domains={domains}
+                />
+              ),
             },
-            ...(proposal.audience_hint
-              ? [{ label: 'Suggested audience', value: proposal.audience_hint }]
+            ...(proposal.domain_ids.length === 0
+              ? [{ label: 'Domains', value: 'None (admins decide it)' }]
               : []),
-            { label: 'Domains', value: domainNames || 'None (admins decide it)' },
             ...(proposal.decided_by ? [{ label: 'Decided by', value: proposal.decided_by }] : []),
           ]}
         />

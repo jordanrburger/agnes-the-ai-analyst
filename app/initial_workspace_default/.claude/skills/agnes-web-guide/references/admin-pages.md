@@ -5,7 +5,7 @@ like the admin sidebar: Overview, then the three MANAGE sections, then the
 three MAINTAIN sections. When a non-admin needs one of these, tell them to
 ask their admin and name the page. The one exception is the Improvement page
 (`/admin/improvement`): a memory curator who is not an admin opens its
-Review, Memory items and Conflicts tabs from the "Review proposals" link on
+Review, Corporate memory and Conflicts tabs from the "Review proposals" link on
 `/memory`.
 
 - `/admin` — Overview: the admin dashboard — what needs attention (failing
@@ -88,22 +88,29 @@ who receives it:
   Postgres app-state backend (issue reports are a Postgres-only table
   pair) — no sidebar row and the page redirects home on a DuckDB-backed
   instance.
-- `/admin/corporate-memory` — the memory-domains admin: create, edit, share,
-  delete and restore the domains that group corporate memory items. It does
-  not show or review the items themselves; that is the Improvement page below.
 - `/admin/improvement` — the Improvement page, where reviewers work the
   Improvement Loop. Memory curators who are not admins can open it too, from
   the "Review proposals" link on `/memory`. It needs `corporate_memory_v2.enabled`
   and the Postgres app-state backend; otherwise there is no sidebar row and it
   redirects home. Its tabs:
-  - Review (`/admin/improvement`): open, applied and rejected proposals with
-    their evidence, support, check result and suggested audience. Each
+  - Review (`/admin/improvement`): open, applied and rejected proposals. Each
+    row shows what is proposed (the statement), why (the signal kind and how
+    many people and conversations support it), who it is shared with (from
+    its audience and the groups its domains are shared with; "Admins only"
+    when a domain is shared with nobody), the check result in plain words
+    (not checked yet, checking, passed, failed, couldn't check with the
+    reason, stopped) and the next step. Each
     proposal (`/admin/improvement/proposals/<id>`) is edited and approved, or
     rejected, there; an admin can also move a semantic-layer proposal to
     memory.
-  - Memory items (`/admin/improvement/items`): every item with its revisions,
-    evidence, checks and the chat conversations that used it; retire one from
-    its page.
+  - Corporate memory (`/admin/improvement/items`): every approved item with
+    who it is shared with, its revisions, evidence, checks and the chat
+    conversations that used it; retire one from its page. An empty domain
+    says how many proposals in it are waiting in Review. Memory domains are
+    shared with groups on `/admin/access` and created, edited, deleted and
+    restored with `agnes admin memory-domain`; there is no admin page for a
+    domain. Opening a domain from the Memory page (`/memory`) shows a person
+    what they receive from it.
   - Conflicts (`/admin/improvement/conflicts`): proposals that settle a
     disagreement between items.
   - Source gaps (`/admin/improvement/source-gaps`, admins only): open

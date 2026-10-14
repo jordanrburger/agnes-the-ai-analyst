@@ -38,9 +38,12 @@ claims nothing matched.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.chat.sources import SourceClaim, _document_needles, _normalize
+
+if TYPE_CHECKING:
+    from src.sharepoint_access.scope import ReadScope
 
 
 def _candidate_names(row: dict[str, Any]) -> set[str]:
@@ -59,18 +62,18 @@ def _candidate_names(row: dict[str, Any]) -> set[str]:
     return {n for n in names if n}
 
 
-def resolve_document_url(ref: str, user: Any) -> str | None:
+def resolve_document_url(ref: str, user: Any, scope: ReadScope | None = None) -> str | None:
     """`/library/{slug}/f/{file_id}` for the one accessible file ``ref``
     names, or ``None`` when nothing resolves unambiguously.
 
     The link half of :func:`resolve_document_file`, kept as its own name
     because that is what every chip needs and what the callers already say.
     """
-    hit = resolve_document_file(ref, user)
+    hit = resolve_document_file(ref, user, scope)
     return hit["url"] if hit else None
 
 
-def resolve_document_matches(ref: str, user: Any) -> list[dict[str, Any]]:
+def resolve_document_matches(ref: str, user: Any, scope: ReadScope | None = None) -> list[dict[str, Any]]:
     """Every accessible, linkable corpus file ``ref`` names — the match set
     behind two different questions asked of the same evidence.
 
@@ -92,6 +95,10 @@ def resolve_document_matches(ref: str, user: Any) -> list[dict[str, Any]]:
     candidate, ambiguous or not. Empty when nothing (accessible and
     linkable) matches ``ref``; ``None``/falsy ``ref`` short-circuits to `[]`.
 
+    ``scope`` is the reader's ``ReadScope``: a caller holding the
+    authenticated request passes ``read_scope_for_request``; without one it
+    is built from ``user`` and never carries the admin bypass.
+
     TODO(#2591): when the turn's own tool record shows a `collection_file_read
     (collection_id=..., file_id=...)` call, that call's ARGUMENTS already name
     the exact file the answer read — no LIKE-scan/needle matching needed, and
@@ -105,11 +112,14 @@ def resolve_document_matches(ref: str, user: Any) -> list[dict[str, Any]]:
     if not ref:
         return []
 
-    from app.auth.access import PRINCIPAL_TYPES, accessible_collection_ids
+    from app.auth.access import PRINCIPAL_TYPES
     from app.resource_types import ResourceType
     from src.repositories import corpus_files_repo, file_corpora_repo, resource_grants_repo
+    from src.sharepoint_access.scope import read_scope_for_user
 
-    allowed = accessible_collection_ids(user)
+    if scope is None:
+        scope = read_scope_for_user(user)
+    allowed = scope.accessible_collection_ids
     corpus_ids = None if allowed is None else list(allowed)
 
     # A file shared out of its collection (per-file grant) is reachable at
@@ -135,7 +145,7 @@ def resolve_document_matches(ref: str, user: Any) -> list[dict[str, Any]]:
     if not needles:
         return []
 
-    rows = corpus_files_repo().match_filenames(corpus_ids, needles, extra_file_ids=extra_file_ids, limit=20)
+    rows = corpus_files_repo().match_filenames(scope, needles, extra_file_ids=extra_file_ids, limit=20)
     if not rows:
         return []
 
@@ -154,7 +164,7 @@ def resolve_document_matches(ref: str, user: Any) -> list[dict[str, Any]]:
     return out
 
 
-def resolve_document_file(ref: str, user: Any) -> dict[str, Any] | None:
+def resolve_document_file(ref: str, user: Any, scope: ReadScope | None = None) -> dict[str, Any] | None:
     """The one accessible corpus file ``ref`` names, with its collection, or
     ``None`` when nothing resolves unambiguously — zero matches and more than
     one both refuse, deliberately: a wrong guess would be worse than no link
@@ -174,11 +184,11 @@ def resolve_document_file(ref: str, user: Any) -> dict[str, Any] | None:
     get the row back would be two resolvers that can disagree about which file
     a citation means.
     """
-    matches = resolve_document_matches(ref, user)
+    matches = resolve_document_matches(ref, user, scope)
     return matches[0] if len(matches) == 1 else None
 
 
-def attach_document_urls(sources: dict[str, Any], user: Any) -> dict[str, Any]:
+def attach_document_urls(sources: dict[str, Any], user: Any, scope: ReadScope | None = None) -> dict[str, Any]:
     """Adds a ``url`` key to every ``document:`` claim in a serialized
     :class:`~app.chat.sources.SourcesVerdict` dict that resolves — the
     server-side half of the chip-link contract, mirroring how `table`/
@@ -194,7 +204,7 @@ def attach_document_urls(sources: dict[str, Any], user: Any) -> dict[str, Any]:
     for claim in claims:
         if claim.get("kind") != "document":
             continue
-        url = resolve_document_url(claim.get("ref", ""), user)
+        url = resolve_document_url(claim.get("ref", ""), user, scope)
         if url:
             claim["url"] = url
     return sources

@@ -210,15 +210,17 @@ class LiveDataService:
         if not get_metric_governance_enabled():
             return {}
         capability: dict[str, Any] = {"reader_filters": [], "reader_time_range": False}
-        if query.metric is None or not (query.reader_filters or query.reader_time_range):
+        if query.metric is None:
             return capability
         from src.artifacts.filtered_runs import FilteredRuns
 
+        runs = FilteredRuns(self)
         try:
-            _approval, allowed, allow_range = FilteredRuns(self)._policy(query)
+            _approval, allowed, allow_range = runs._policy(query)
+            reasons = runs.policy_reasons(query)
         except Exception:
             return capability
-        return {"reader_filters": sorted(allowed), "reader_time_range": allow_range}
+        return {"reader_filters": sorted(allowed), "reader_time_range": allow_range, **reasons}
 
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
         """What ``GET /p/{s}/data`` answers: queries, mode and freshness."""
@@ -577,6 +579,10 @@ class LiveDataService:
                 self._assert_result_size(payload)
                 evidence = None
                 if resolution is not None and tables is not None:
+                    invalid_time = result_records.invalid_time_count(
+                        resolution,
+                        lambda check_sql, q=query: self._run(q, identity, shared_identity=True, sql=check_sql),
+                    )
                     after = provenance.read_versions(tables, registry_rows)
                     dependencies = provenance.pinned_through_run(before, after)
                     evidence = result_records.run_evidence(
@@ -585,6 +591,7 @@ class LiveDataService:
                         clock,
                         artifact.get("data_identity_user_id"),
                         result_records.execution_scope(result.row_scope),
+                        invalid_time,
                     )
             except Exception as exc:  # one failing query never fails the rest
                 message = self._error_text(exc)
@@ -661,6 +668,7 @@ class LiveDataService:
                 # authority that has since been revoked must not publish.
                 or not self._identity_still_active(current)
             )
+            head_moved = current is not None and current.get("head_version") != head
             if superseded:
                 # A newer run already landed (or the head moved under us).
                 # Its data is by definition at least as fresh as ours, so the
@@ -682,7 +690,10 @@ class LiveDataService:
                         **write,
                     )
         if superseded:
-            return self._unchanged(artifact, self.next_allowed_at(artifact), superseded=True)
+            result = self._unchanged(artifact, self.next_allowed_at(artifact), superseded=True)
+            if head_moved:
+                result["head_moved_to"] = current.get("head_version")
+            return result
         # A principal-requested run is marked as such, so the usage event
         # never exports the person behind an agent as the one who acted.
         refresh_actor: dict | None = None
@@ -775,7 +786,14 @@ class LiveDataService:
                     source_bases=self._result_record(bases, sql, tables=dependencies.get("tables")),
                     result_id=result_records.new_result_id(),
                     execution_scope=scope,
-                    evidence=self._viewer_evidence(resolution, dependencies, versions_before, viewer, scope),
+                    evidence=self._viewer_evidence(
+                        resolution,
+                        dependencies,
+                        versions_before,
+                        viewer,
+                        scope,
+                        lambda check_sql, q=query: self._run(q, viewer, http_request=http_request, sql=check_sql),
+                    ),
                     binding=self._result_binding(artifact, manifest, query.name, viewer),
                     **dependencies,
                 )
@@ -879,10 +897,17 @@ class LiveDataService:
             return provenance.unknown_versions(tables)
 
     def _viewer_evidence(
-        self, resolution: Any, dependencies: dict[str, Any], before: Any, viewer: dict, scope: dict
+        self,
+        resolution: Any,
+        dependencies: dict[str, Any],
+        before: Any,
+        viewer: dict,
+        scope: dict,
+        run_check: Any,
     ) -> dict | None:
         if resolution is None or before is None:
             return None
+        invalid_time = result_records.invalid_time_count(resolution, run_check)
         after = self._read_versions(dependencies)
         return result_records.run_evidence(
             resolution,
@@ -890,6 +915,7 @@ class LiveDataService:
             datetime.now(UTC),
             self._viewer_id(viewer),
             scope,
+            invalid_time,
         )
 
     def _viewer_principal(self, artifact: dict, viewer: dict) -> str:
@@ -919,6 +945,27 @@ class LiveDataService:
         if hold is None:
             return None
         return str(hold.get("message") or "per-reader data is held for this report")
+
+    def viewer_inspection_hold(self, artifact: dict, user: dict | None, http_request: Any = None) -> bool:
+        from src.source_access.refusals import SourceAccessRefusal
+
+        try:
+            return self.viewer_inspection_gate(artifact, user, http_request) is not None
+        except (ArtifactError, SourceAccessRefusal):
+            return True
+
+    def owned_viewer_result_query(
+        self, artifact: dict, result_id: str, user: dict | None, http_request: Any = None
+    ) -> str | None:
+        from src.source_access.refusals import SourceAccessRefusal
+
+        try:
+            found = self.get_viewer_result(artifact, result_id, user, http_request=http_request)
+        except (ArtifactError, SourceAccessRefusal):
+            return None
+        if found.get("state") != "ready":
+            return None
+        return str(found.get("query") or "") or None
 
     def get_viewer_result(
         self,
@@ -1086,7 +1133,14 @@ class LiveDataService:
         )
         return str(row["id"])
 
-    def enqueue_refresh(self, artifact_id: str, actor_user_id: str | None, *, by_principal: bool = False) -> str:
+    def enqueue_refresh(
+        self,
+        artifact_id: str,
+        actor_user_id: str | None,
+        *,
+        by_principal: bool = False,
+        for_head: int | None = None,
+    ) -> str:
         """Queue ONE shared refresh for this artifact; return the job id.
 
         Deduplicated on the artifact, not on the caller: ten readers hitting
@@ -1103,9 +1157,34 @@ class LiveDataService:
                 "requested_by_principal": bool(by_principal),
                 "generation": self.data_repo.latest_generation(artifact_id) + 1,
             },
-            idempotency_key=f"{REFRESH_JOB_KIND}:{artifact_id}",
+            idempotency_key=f"{REFRESH_JOB_KIND}:{artifact_id}"
+            + (f":head{for_head}" if for_head is not None else ""),
         )
         return str(row["id"])
+
+    def enqueue_initial_run(
+        self,
+        artifact: dict,
+        actor_user_id: str | None = None,
+        *,
+        by_principal: bool = False,
+        for_head: int | None = None,
+    ) -> str | None:
+        if (artifact.get("data_mode") or "none") != "shared" or not artifact.get("data_identity_user_id"):
+            return None
+        manifest = self.manifest(artifact)
+        if not manifest.queries:
+            return None
+        current = self._current_rows(artifact, manifest)
+        if all(query.name in current for query in manifest.queries):
+            return None
+        try:
+            self._require_audience(artifact)
+        except ArtifactError:
+            return None
+        return self.enqueue_refresh(
+            str(artifact["id"]), actor_user_id, by_principal=by_principal, for_head=for_head
+        )
 
     # ------------------------------------------------------------------
     # internals
@@ -1116,6 +1195,20 @@ class LiveDataService:
         if query.certified is not None:
             return certified_entries.resolve_for_run(query)
         return verified_metrics.resolve_for_run(query, clock)
+
+    def tables_unreadable_by(self, identity_user_id: str, manifest: Manifest | None) -> list[str]:
+        identity = self.users.get_by_id(identity_user_id) or {"id": identity_user_id}
+        missing: list[str] = []
+        for query in manifest.queries if manifest is not None else ():
+            try:
+                tables = self._query_table_ids(query)
+            except Exception:  # noqa: BLE001
+                missing.append(f"{query.name} (its tables could not be resolved)")
+                continue
+            for table_id in tables:
+                if table_id not in missing and not self._can_read(identity, table_id):
+                    missing.append(table_id)
+        return missing
 
     def _query_table_ids(self, query: Any) -> list[str]:
         if query.metric is not None or query.certified is not None:

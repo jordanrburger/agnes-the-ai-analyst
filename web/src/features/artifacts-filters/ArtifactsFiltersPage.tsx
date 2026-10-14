@@ -1,4 +1,5 @@
-import { Button, ButtonInline, Toaster, TooltipProvider, toast } from '@keboola/design'
+import { Button, ButtonInline, TooltipProvider } from '@keboola/design'
+import { toast } from '../../patterns/toast'
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -1822,7 +1823,6 @@ export function ArtifactsFiltersPage({
           defaultVisibility={instanceSettings?.default_visibility ?? 'instance'}
           preset={newArtifactPreset}
         />
-        <Toaster />
       </div>
     </TooltipProvider>
   )

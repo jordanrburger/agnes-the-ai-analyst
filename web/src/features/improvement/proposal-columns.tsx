@@ -1,13 +1,16 @@
 import { Badge } from '@keboola/design'
-import { AppLink, type Column, type Facet } from '../../patterns'
+import { TitleCell, type Column, type Facet } from '../../patterns'
 import {
   ACTION_LABELS,
   CheckBadge,
   formatDay,
   label,
-  narrowAudienceHint,
+  NextStepCell,
+  proposalChange,
+  SharedWithCell,
   TARGET_LABELS,
   WAITING_STATUSES,
+  whyText,
 } from './format'
 import { proposalPath } from './paths'
 import type { Domain, ProposalSummary } from './types'
@@ -27,6 +30,10 @@ export function inView(row: ProposalSummary, view: ProposalView): boolean {
 
 export function proposalTitle(row: ProposalSummary): string {
   return row.semantic ? row.semantic.address || row.title : row.title
+}
+
+export function proposalStatement(row: ProposalSummary): string {
+  return row.semantic ? row.semantic.new_text : row.statement
 }
 
 export function proposalSearchText(row: ProposalSummary): string[] {
@@ -57,60 +64,38 @@ export function proposalFacets(domains: Domain[], showTarget: boolean): Facet<Pr
   return facets
 }
 
-export function proposalColumns(showTarget: boolean): Column<ProposalSummary>[] {
-  const columns: Column<ProposalSummary>[] = [
+export function proposalColumns(showTarget: boolean, domains: Domain[]): Column<ProposalSummary>[] {
+  return [
     {
       id: 'title',
       header: 'Proposal',
-      cell: (row) => <AppLink href={proposalPath(row.id)}>{proposalTitle(row)}</AppLink>,
+      cell: (row) => (
+        <TitleCell
+          href={proposalPath(row.id)}
+          title={proposalTitle(row)}
+          badge={
+            <Badge variant="pill" color="blue">
+              {proposalChange(row, showTarget)}
+            </Badge>
+          }
+          description={proposalStatement(row)}
+        />
+      ),
     },
-    { id: 'action', header: 'Action', cell: (row) => label(ACTION_LABELS, row.action) },
+    { id: 'why', header: 'Why', cell: (row) => whyText(row) },
     {
-      id: 'support',
-      header: 'People',
-      headTitle: 'Distinct people whose conversations support it',
-      cell: (row) => row.support_distinct_users,
+      id: 'shared',
+      header: 'Shared with',
+      cell: (row) => (
+        <SharedWithCell shared={row.shared_with} domainIds={row.domain_ids} domains={domains} />
+      ),
     },
     { id: 'check', header: 'Check', cell: (row) => <CheckBadge proposal={row} /> },
     {
-      id: 'flags',
-      header: 'Needs attention',
-      cell: (row) => <ProposalFlags row={row} />,
+      id: 'next',
+      header: 'Next step',
+      cell: (row) => <NextStepCell proposal={row} domains={domains} />,
     },
     { id: 'created', header: 'Created', cell: (row) => formatDay(row.created_at) },
   ]
-  if (showTarget)
-    columns.splice(2, 0, {
-      id: 'target',
-      header: 'Target',
-      cell: (row) => label(TARGET_LABELS, row.target_kind),
-    })
-  return columns
-}
-
-function ProposalFlags({ row }: { row: ProposalSummary }) {
-  const hint = narrowAudienceHint(row)
-  return (
-    <>
-      {hint && (
-        <Badge variant="pill" color="orange-inverse" title="Suggested for a narrower audience">
-          Audience: {hint}
-        </Badge>
-      )}
-      {row.directive_findings.length > 0 && (
-        <Badge
-          variant="pill"
-          color="red"
-          title="The statement reads like an instruction to an agent"
-        >
-          Reads as an instruction
-        </Badge>
-      )}
-      {row.retargeted_from && (
-        <Badge variant="pill" color="gray-inverse">
-          From the semantic layer
-        </Badge>
-      )}
-    </>
-  )
 }

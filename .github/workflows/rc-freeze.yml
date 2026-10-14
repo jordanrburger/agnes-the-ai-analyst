@@ -27,6 +27,8 @@ env:
   RC_CUT_WORKFLOW: rc-cut.yml
   RC_CUT_REF: main
   RC_GITHUB_TIMEOUT_S: "30"
+  RC_BUILD_WAIT_S: "600"
+  RC_BUILD_POLL_S: "30"
   RC_SLACK_TIMEOUT_S: "30"
   RC_SLACK_ALERT: "#E01E5A"
   RC_ERROR_CHARS: "500"
@@ -82,6 +84,7 @@ jobs:
     permissions:
       contents: read
       packages: read
+      actions: read
     env:
       NIGHT: ${{ needs.gate.outputs.night }}
     steps:
@@ -113,7 +116,8 @@ jobs:
         run: >-
           python3 scripts/rc/candidate.py freeze --night "${NIGHT}" --image "ghcr.io/${GITHUB_REPOSITORY}"
           --channel "${RC_SOURCE_CHANNEL}" --repo "${GITHUB_REPOSITORY}" --api-url "${GITHUB_API_URL}"
-          --token-env GH_TOKEN --timeout-s "${RC_GITHUB_TIMEOUT_S}" --out "${RESULTS}/candidate.json"
+          --token-env GH_TOKEN --timeout-s "${RC_GITHUB_TIMEOUT_S}" --wait-s "${RC_BUILD_WAIT_S}"
+          --poll-s "${RC_BUILD_POLL_S}" --out "${RESULTS}/candidate.json"
 
       - name: Keep the candidate
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

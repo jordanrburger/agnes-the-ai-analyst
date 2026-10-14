@@ -24,14 +24,6 @@ beforeEach(() => {
   handlers.clear()
   calls.length = 0
   window.localStorage.clear()
-  // The page reports through app.js's floating toast; render its message into
-  // the document so assertions read it the way a person would.
-  vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
-    const el = document.createElement('div')
-    el.setAttribute('data-app-toast', opts.kind ?? 'info')
-    el.textContent = opts.msg
-    document.body.appendChild(el)
-  })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
@@ -43,7 +35,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.unstubAllGlobals()
-  document.querySelectorAll('[data-app-toast]').forEach((el) => el.remove())
 })
 
 const ACTIVE_AGENT = {

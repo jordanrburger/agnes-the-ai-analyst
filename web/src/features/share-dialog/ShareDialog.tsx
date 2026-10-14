@@ -3,7 +3,7 @@ import { Lock, Search, Users } from '@keboola/design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import type { ApiClient } from '../../api/client'
-import { useAppToast } from '../../components/Toaster'
+import { toast } from '../../patterns/toast'
 import {
   addGroup,
   applyAct,
@@ -73,7 +73,6 @@ function fmtDate(iso: string): string {
 }
 
 export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: ShareDialogProps) {
-  const toast = useAppToast()
   const queryClient = useQueryClient()
   const type = request.resourceType
   const id = request.resourceId

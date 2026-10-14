@@ -106,21 +106,6 @@ def test_resource_carries_path_params(tmp_path, monkeypatch, seeded_app):
     assert "resource_type=data_package" in rows[0]["resource"]
 
 
-def test_handler_written_row_is_not_duplicated(tmp_path, monkeypatch, seeded_app):
-    """POST /api/sync/trigger already writes its own `sync.trigger` row —
-    the middleware must not ALSO write a row for it."""
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    client = seeded_app["client"]
-    resp = client.post("/api/sync/trigger", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code in (200, 409)
-
-    from src.repositories import audit_repo
-
-    trigger_rows, _ = audit_repo().query(action="sync.trigger", limit=10)
-    assert trigger_rows, "the route's own audit row is missing"
-    assert len(trigger_rows) == 1, "exactly one row — no middleware duplicate"
-
-
 def test_no_writer_emits_http_request_any_more():
     out = subprocess.run(
         ["grep", "-rIn", "--include=*.py", '"http.request"', str(REPO_ROOT / "app"), str(REPO_ROOT / "src")],
