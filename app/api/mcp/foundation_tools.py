@@ -4345,7 +4345,7 @@ def register_foundation_tools(
         )
 
     @tool(read_only=True)
-    async def query(sql: str, limit: int = 1000) -> dict:
+    async def query(sql: str, limit: int = 1000, dry_run: bool = False) -> dict:
         """Execute a SQL query against Agnes data. Check SQL that touches modeled data with ``validate_semantic_query`` first; the response may also carry a ``semantic_validation`` field — advisory warnings about the statement, never a block.
 
         For local and materialized tables the query runs against the server-side
@@ -4355,6 +4355,21 @@ def register_foundation_tools(
             sql:   SQL statement.  Use DuckDB dialect for local/materialized;
                    BigQuery dialect for remote tables (check sql_flavor in catalog).
             limit: Maximum rows to return (default 1000).
+            dry_run: ``True`` runs nothing and answers what a real run would
+                   do: the same checks, then ``{"dry_run": true, "engine":
+                   "duckdb" | "bigquery" | "databricks", "estimated_bytes":
+                   int | null, "estimated_bytes_note": str | null,
+                   "scan_cap_bytes", "would_exceed_scan_cap": bool | null,
+                   "rewritten_sql": str | null, "rewritten_sql_withheld":
+                   "access_policy" | null}`` and no rows. Use it before a
+                   BigQuery statement that may be large: ``estimated_bytes`` is
+                   BigQuery's dry-run scan size and ``would_exceed_scan_cap``
+                   says whether the real run would be refused. ``rewritten_sql``
+                   is the statement as it would be sent to the engine, so a
+                   wrong table rewrite is visible; it is withheld when a table
+                   in the statement has an access policy. A statement that reads
+                   BigQuery under your own identity has no estimate. ``limit``
+                   does not apply.
 
         Returns ``{"columns": [...], "rows": [[...], ...], "truncated": bool,
         "row_scope": {"policied_tables": [...], "note": str} | None,
@@ -4374,10 +4389,13 @@ def register_foundation_tools(
         """
         from app.api.query import query_timeout_s
 
+        payload: dict[str, Any] = {"sql": sql, "limit": limit}
+        if dry_run:
+            payload["dry_run"] = True
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/query",
-                json={"sql": sql, "limit": limit},
+                json=payload,
                 headers=headers_fn(),
                 timeout=query_timeout_s() + _QUERY_TOOL_GRACE_S,
             )

@@ -194,6 +194,7 @@ POSTURE: dict[str, str] = {
     # were rebuilt and whether the call was scoped — more than the fallback
     # middleware could say (it never sees the response body).
     "POST /api/admin/graph/stats/rebuild": "graph.stats.rebuild",
+    "POST /api/admin/graph/alias-provenance/rebuild": "graph.alias_provenance.rebuild",
     # -- app.api.admin_session_analysis --
     # A dry-run diagnostic: reports what a backfill would cost, spends and
     # writes nothing. POST only because it takes no cacheable identity.
@@ -1889,6 +1890,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/semantic-feedback": "exempt:ui_support",
     # -- app.api.semantic_layer_coverage --
     "GET /api/admin/semantic-layer/health": "exempt:ui_support",
+    "GET /api/admin/semantic-layer/page-context": "exempt:ui_support",
     "GET /api/admin/semantic-layer/mutes": "exempt:ui_support",
     "GET /api/admin/semantic-model/coverage": "exempt:ui_support",
     # -- app.api.semantic_models --
@@ -2059,6 +2061,7 @@ READ_POSTURE: dict[str, str] = {
     # `GET /api/admin/sharepoint/extraction/runs` above.
     "GET /admin/extraction": "exempt:ui_support",
     "GET /_legacy/admin/extraction": "exempt:ui_support",
+    "GET /_legacy/admin/semantic-layer": "exempt:ui_support",
     "GET /admin/grants": "exempt:ui_support",
     "GET /admin/groups": "exempt:ui_support",
     "GET /admin/groups/{group_id}": "exempt:ui_support",

@@ -17,10 +17,14 @@ export {
 } from './CollapsibleList'
 export { AppLink } from './AppLink'
 export {
+  BuilderLink,
   BuilderShell,
   builderErrorText,
   useBuilderConversation,
+  type BuilderBlocked,
   type BuilderConversation,
+  type BuilderLinkOption,
+  type BuilderLinkProps,
   type BuilderShellProps,
   type BuilderTurnReply,
   type BuilderTurnRequest,
