@@ -1,7 +1,7 @@
 """session_facets.user_id and agent_id: whose conversation, driven by which agent
 
-Revision ID: 0301_session_facets_user_agent
-Revises: 0300_agents_graph_mode
+Revision ID: 0306_session_facets_user_agent
+Revises: 0305_sp_binding_corpus_id
 Create Date: 2026-10-14
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0301_session_facets_user_agent"
-down_revision: str | Sequence[str] | None = "0300_agents_graph_mode"
+revision: str = "0306_session_facets_user_agent"
+down_revision: str | Sequence[str] | None = "0305_sp_binding_corpus_id"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
