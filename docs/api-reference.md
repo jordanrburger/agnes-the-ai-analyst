@@ -6388,7 +6388,7 @@ answers `202 {job_id, state, path, files_in_folder, size_level}` (no `path` unde
 `null`, `notice` (over 5,000 indexed files) or `warning` (over 50,000), and
 `files_in_folder` is capped at 50,001. A folder over 5,000 indexed files with
 `confirm_large` false queues nothing and answers `409 {"error":
-"folder_is_large", path, files_in_folder, size_level}`; the caller asks the
+"folder_is_large", path, files_in_folder, size_level}` (no `path` under the Document read model); the caller asks the
 person and repeats the request with `confirm_large: true`. Every refusal (a path the collection
 does not show, an anonymised or ambiguous source, an excluded subtree, a
 folder routed to another collection, a destination the caller cannot read,
