@@ -793,8 +793,9 @@ and `/api/admin/telemetry/identities`.
   knowledge is shared with, the check result and the next step; its
   [Corporate memory](/admin/improvement/items) tab is the approved knowledge
   itself, with the conversations that used each item. The other tabs are
-  conflicts between items, gaps in the semantic layer and open knowledge
-  questions you can answer; the same review is in the CLI as `agnes admin
+  conflicts between items, source gaps (data sources people found wrong or
+  silent in conversation, which never enter Review on their own) and open
+  knowledge questions you can answer; the same review is in the CLI as `agnes admin
   memory proposals`. Memory domains are shared with groups on
   [Access](/admin/access) and created, renamed, deleted and restored with
   `agnes admin memory-domain`. See
