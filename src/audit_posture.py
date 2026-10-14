@@ -2399,6 +2399,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/kai/e2b-key": "kai.e2b_key.read",
     "GET /api/admin/telemetry/ingest": "telemetry.ingest_status.read",
     "GET /api/admin/telemetry/identities": "telemetry.identities.read",
+    "GET /api/admin/telemetry/required": "telemetry.required.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 

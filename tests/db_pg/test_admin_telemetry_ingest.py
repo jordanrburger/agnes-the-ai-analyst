@@ -164,3 +164,25 @@ def test_assigning_and_unassigning_queue_a_projection(admin_client, stored_unass
         conn.execute(sa.text("update jobs set status = 'done' where kind = 'client-session-projection'"))
     assert admin_client.delete(f"/api/admin/telemetry/identities/{identity['id']}").status_code == 204
     assert _projection_jobs() == 2
+
+
+def test_required_overview_marks_members_without_sessions_stale(admin_client, stored_person_session_with_identity):
+    r = admin_client.post("/api/admin/groups", json={"name": "Contractors"})
+    assert r.status_code == 201, r.text
+    group_id = r.json()["id"]
+    users_repo().create(id="late1", email="late@test.com", name="Late")
+    for email in ("analyst@test.com", "late@test.com"):
+        assert admin_client.post(f"/api/admin/groups/{group_id}/members", json={"email": email}).status_code == 201
+    policy = {"sections": {"session_telemetry": {"required_for_groups": ["contractors", "Nobody"]}}}
+    assert admin_client.post("/api/admin/server-config", json=policy).status_code == 200
+    r = admin_client.get("/api/admin/telemetry/required", params={"stale_after_days": 30})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [(g["name"], g["found"], g["members"]) for g in body["groups"]] == [
+        ("Contractors", True, 2),
+        ("Nobody", False, 0),
+    ]
+    by_email = {m["email"]: m for m in body["members"]}
+    assert by_email["analyst@test.com"]["stale"] is False and by_email["analyst@test.com"]["last_telemetry_at"]
+    assert by_email["late@test.com"]["stale"] is True and by_email["late@test.com"]["last_telemetry_at"] is None
+    assert body["stale_members"] == 1 and body["members"][0]["email"] == "late@test.com"

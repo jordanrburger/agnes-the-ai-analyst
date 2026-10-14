@@ -710,6 +710,20 @@ class ClientSessionsPgRepository:
             )
         return {row["legacy_key"]: dict(row) for row in rows}
 
+    def last_telemetry_by_owner(self, user_ids: Sequence[str]) -> dict[str, datetime]:
+        ids = [user_id for user_id in dict.fromkeys(user_ids) if user_id]
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "select owner_user_id, max(last_received_at) from client_sessions "
+                    "where has_telemetry and owner_user_id = any(:ids) group by owner_user_id"
+                ),
+                {"ids": ids},
+            ).all()
+        return {row[0]: row[1] for row in rows}
+
     def search_content(self, legacy_keys: Sequence[str], term: str) -> dict[str, tuple[str, str]]:
         keys = [key for key in dict.fromkeys(legacy_keys) if key]
         if not keys or not term:

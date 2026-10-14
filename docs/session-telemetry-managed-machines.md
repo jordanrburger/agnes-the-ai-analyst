@@ -233,6 +233,12 @@ member, and the CLI acts on it:
   hand-edited settings file). When enabling fails, the step is an `error`, so
   the next session opens with Claude telling the person.
 - `agnes telemetry status` and `agnes doctor` show `required by server`.
+- `agnes admin telemetry required` (`GET /api/admin/telemetry/required`, MCP
+  `admin_telemetry_required`) lists the members of those groups with when
+  their last session arrived and whether they hold a telemetry token; a member
+  with no session in the last 7 days (`--stale-after-days`) is marked stale.
+  That is the check to run before anyone is chased: a stale member's `agnes
+  update` will have reported an `error` step on their own machine.
 
 The policy is read on every call: adding a group or a member takes effect at
 the next `agnes onboard` or `agnes update`, without a restart. A member can
