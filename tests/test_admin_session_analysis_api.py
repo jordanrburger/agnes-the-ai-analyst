@@ -602,6 +602,39 @@ def test_status_has_no_cadence_label_when_disabled(seeded_app, monkeypatch):
     assert body["clustering"]["reason"]
 
 
+def test_status_reports_a_job_failed_on_a_model_the_provider_does_not_serve(seeded_app, monkeypatch):
+    import app.api.admin_session_analysis as mod
+    from connectors.llm.exceptions import LLMModelNotFoundError
+    from src.repositories import jobs_repo
+    from src.session_analysis.extract import FacetExtractionError, provider_refusal
+
+    monkeypatch.setattr(mod, "get_session_analysis_config", lambda: _CFG)
+    monkeypatch.setattr(mod, "_repo", lambda: _FakeRepo())
+    c = seeded_app["client"]
+
+    def _status():
+        return c.get("/api/admin/session-analysis/status", headers=_auth(seeded_app["admin_token"])).json()
+
+    try:
+        raise FacetExtractionError("facet extraction failed") from LLMModelNotFoundError(
+            "model 'claude-haiku-5.5' not available for this provider/deployment: Error code: 404"
+        )
+    except FacetExtractionError as exc:
+        refused = provider_refusal(exc, "claude-haiku-5.5")
+    job = jobs_repo().enqueue("session-facets", {}, max_attempts=1)
+    claimed = jobs_repo().claim_next(kinds=["session-facets"], worker_id="w1", lease_seconds=60)
+    jobs_repo().fail(job["id"], "w1", claimed["lease_token"], str(refused))
+
+    failure = _status()["last_failure"]
+    assert (failure["corpus"], failure["kind"], failure["model"]) == ("chat", "model_not_found", "claude-haiku-5.5")
+    assert failure["at"]
+
+    healthy = jobs_repo().enqueue("session-facets", {})
+    claimed = jobs_repo().claim_next(kinds=["session-facets"], worker_id="w1", lease_seconds=60)
+    jobs_repo().complete(healthy["id"], "w1", claimed["lease_token"], result={})
+    assert _status()["last_failure"] is None
+
+
 # ---------------------------------------------------------------------------
 # Prompt disclosure (TEAG-37)
 # ---------------------------------------------------------------------------

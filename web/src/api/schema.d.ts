@@ -48953,6 +48953,11 @@ export interface components {
              * @constant
              */
             status: "ok";
+            /**
+             * Warnings
+             * @default []
+             */
+            warnings: string[];
         };
         /** ServiceAccountResponse */
         ServiceAccountResponse: {

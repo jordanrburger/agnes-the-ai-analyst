@@ -13,12 +13,13 @@ whether that is a retry or a skip.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 from connectors.llm.base import StructuredExtractor
-from connectors.llm.exceptions import LLMError
+from connectors.llm.exceptions import LLMAuthError, LLMError, LLMModelNotFoundError, LLMQuotaExhaustedError
 from src.observability.llm_context import llm_context
 from src.session_analysis.deterministic import DeterministicFacets, compute_deterministic
 from src.session_analysis.prompt import build_prompt, facet_schema, system_prompt
@@ -42,6 +43,40 @@ SIGNALS_MAX_RESPONSE_TOKENS = 1200
 
 class FacetExtractionError(RuntimeError):
     """The LLM call failed or returned nothing usable for this conversation."""
+
+
+_REFUSAL_KINDS: tuple[tuple[type[LLMError], str], ...] = (
+    (LLMModelNotFoundError, "model_not_found"),
+    (LLMAuthError, "auth"),
+    (LLMQuotaExhaustedError, "quota_exhausted"),
+)
+
+_REFUSAL_PATTERN = re.compile(r"provider_refused:(model_not_found|auth|quota_exhausted):([^\s]+?): (.*)", re.DOTALL)
+
+
+class FacetsProviderRefused(RuntimeError):
+    """The provider refused the configured model for every conversation, not just one."""
+
+    def __init__(self, kind: str, model: str, cause: BaseException):
+        self.kind = kind
+        self.model = model
+        self.cause = cause
+        super().__init__(f"provider_refused:{kind}:{model}: {cause}")
+
+
+def provider_refusal(exc: BaseException, model: str) -> FacetsProviderRefused | None:
+    cause = getattr(exc, "__cause__", None)
+    for error_type, kind in _REFUSAL_KINDS:
+        if isinstance(cause, error_type):
+            return FacetsProviderRefused(kind, model, cause)
+    return None
+
+
+def parse_provider_refusal(error: str | None) -> dict | None:
+    match = _REFUSAL_PATTERN.match(error or "")
+    if match is None:
+        return None
+    return {"kind": match.group(1), "model": match.group(2), "detail": match.group(3)}
 
 
 def _str(value: Any, default: str = "") -> str:
