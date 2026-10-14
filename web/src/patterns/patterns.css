@@ -4912,3 +4912,17 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
 .pager__link:hover {
   text-decoration: underline;
 }
+
+.load-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+  font-size: 14px;
+  color: var(--ds-text-muted);
+}
+
+.load-more > :only-child {
+  margin-left: auto;
+}
