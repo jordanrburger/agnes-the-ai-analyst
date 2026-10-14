@@ -1,7 +1,7 @@
 """sharepoint chat marks: a sticky unknown record kind, and a chat_delivery subject for memory given to a sandbox
 
 Revision ID: 0311_sharepoint_chat_marks
-Revises: 0313_session_last_telemetry
+Revises: 0314_company_decisions
 Create Date: 2026-10-13
 """
 
@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "0311_sharepoint_chat_marks"
-down_revision: str | Sequence[str] | None = "0313_session_last_telemetry"
+down_revision: str | Sequence[str] | None = "0314_company_decisions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

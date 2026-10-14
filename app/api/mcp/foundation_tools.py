@@ -740,6 +740,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "metric_get",
     "certified_queries_list",
     "certified_query_get",
+    "decisions_list",
+    "decision_get",
     "certification_request_suggest",
     "certification_request_file",
     "certification_request_list",
@@ -1468,6 +1470,8 @@ ADMIN_TOOL_NAMES: frozenset[str] = frozenset(
 
 CHAT_SESSION_TOOL_NAMES: frozenset[str] = frozenset({"remember"})
 
+DECISION_TOOL_NAMES: frozenset[str] = frozenset({"decisions_list", "decision_get"})
+
 ARTIFACT_TOOL_NAMES: frozenset[str] = frozenset(
     n for n in FOUNDATION_TOOL_NAMES if n.startswith(("artifact_", "design_system_", "admin_artifacts_"))
 )
@@ -1625,6 +1629,14 @@ def feature_hidden_tool_names() -> frozenset[str]:
         run_cancel_on = False
     if not run_cancel_on:
         hidden.add("agent_run_cancel")
+    try:
+        from app.instance_config import get_company_decisions_enabled
+
+        decisions_on = get_company_decisions_enabled()
+    except Exception:  # noqa: BLE001
+        decisions_on = False
+    if not decisions_on:
+        hidden |= DECISION_TOOL_NAMES
     return frozenset(hidden)
 
 
@@ -2414,6 +2426,59 @@ def register_foundation_tools(
             _raise_for_status_with_detail(r)
             body = r.json()
             body.pop("reference", None)
+            return body
+
+    @tool(read_only=True)
+    async def decisions_list(query: str = "", domain_id: str = "", limit: int = 50) -> dict:
+        """List the company decisions you must follow: binding choices the organization has made, with who decided and when.
+
+        A company decision outranks memory notes and documents. Follow it, and
+        cite its `id` when you rely on one. Only active (binding) decisions are
+        returned. The reply is `{items, has_more}`; each item carries `title`,
+        `statement`, `decided_by_name`, `decided_at`, `domain_id` and
+        `review_overdue`.
+
+        Args:
+            query: Keep decisions whose title or statement contains this text.
+            domain_id: Keep only decisions governing this memory domain.
+            limit: Page size, 1-200 (default 50).
+
+        Mirrors ``GET /api/decisions`` and ``agnes decision list``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/decisions",
+                headers=headers_fn(),
+                params={
+                    "status": "active",
+                    "limit": limit,
+                    **({"q": query} if query else {}),
+                    **({"domain_id": domain_id} if domain_id else {}),
+                },
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def decision_get(decision_id: str) -> dict:
+        """Read one company decision: what was decided, why, who decided it and what it replaced.
+
+        Only a binding (active) decision is returned. A pending, rejected,
+        superseded or retired one is reported as not found, because none of
+        them binds anyone.
+
+        Args:
+            decision_id: The decision's `id` as `decisions_list` reports it.
+
+        Mirrors ``GET /api/decisions/{id}`` and ``agnes decision show``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/decisions/{_path_segment(decision_id)}", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            body = r.json()
+            if not body.get("binding"):
+                raise ValueError("decision_not_found: no binding decision with this id")
             return body
 
     @tool(read_only=True)

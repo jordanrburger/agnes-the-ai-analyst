@@ -691,6 +691,7 @@ the right tool:
 | Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (no new test outside the named exceptions, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
 | Cut a release / tag | `agnes-releaser` | per the release process. |
 | Find out why nothing is merging / chase idle PRs | `stale-pr-sweep` | `python3 scripts/dev/stale_pr_sweep.py` classifies every PR idle >24 h with the `pr-next-step` classifier, comments the author with the one unblocking step (`--post`), and lists what only a person can clear. |
+| Babysit your own PRs through the merge queue: notice an ejection, learn why, act | `merge-queue-babysit` | `python3 scripts/ci/mq_triage.py own` lists your PRs in or ejected from the queue; `triage <N>` classifies the latest ejection (`own_defect`, `caused_by_ahead`, `infra_crash`, `queue_conflict`, `flaky_single`, `unknown`) and prints the next step. The CI monitor does not see merge-queue ejections. Acts on your own PRs only and never notifies anyone else. |
 | Decide whether to wait, act or escalate on your own PR (CI, Devin, approval, queue) | `pr-next-step` | `python3 scripts/dev/pr_next_step.py <N>` reads the PR's signals and prints WAIT (with a deadline), ACT or ESCALATE and the exact next step. A `PostToolUse` hook runs it after `git push` and `gh pr create|ready|merge`; on WAIT, run it with `--watch` in the background. |
 | Name, rename or redefine a user-visible concept | `agnes-domain-language` | challenge the term against `GLOSSARY.md`, test it with edge-case scenarios, update the glossary in the same PR; ADR in `docs/adr/` only for hard-to-reverse, surprising trade-offs. |
 | Regression-test a release candidate deployed on a test instance | `agnes-rc-regression` | scope from the diff since the last tag → seed via `tests/remote` → charter agents C1–C8 + ISTQB wave → 2-repro findings → regression triage against a baseline instance on the previous release (code comparison as the fallback) → bilingual report → an informational comment on the cut PR (never blocks the release). Every confirmed finding becomes a `tests/remote` test. Explicit invocation only. |
@@ -716,7 +717,9 @@ triage — `agnes-feedback-triage` (turning a channel of user reports into
 tracked work; verify against `main` before filing anything),
 `agnes-backlog` (one sentence to a deduplicated, swept issue; files it only
 after the person approves the proposal) and
-`stale-pr-sweep` (why each idle PR is stuck, and who has to act);
+`stale-pr-sweep` (why each idle PR is stuck, and who has to act) and
+`merge-queue-babysit` (why the merge queue ejected one of your PRs, and the
+one action that allows);
 language — `agnes-domain-language` (keeping `GLOSSARY.md` and `docs/adr/` current);
 test environments — `sharepoint-test-tenant` (explicit-only: stand up an isolated
 Microsoft 365 trial tenant, its Graph apps and a filled document corpus for the

@@ -1,0 +1,68 @@
+---
+title: Company decisions
+summary: How {{ brand }} records the choices your organization has made, who may record one, and how a decision recorded in someone else's name waits for them to confirm it.
+section: Working with data
+order: 32
+requires: company_decisions
+---
+
+A **company decision** is a choice your organization has made and every agent must follow, such as a policy, a definition or a standard: "economy class for flights under six hours", "revenue is counted when the invoice is paid". Each one records what was decided, why, who decided it and when, and which memory domain it governs.
+
+A company decision is authority, not knowledge. Notes in [corporate memory](/documentation/corporate-memory), documents and conversations never change or outrank it. Only people record decisions; an agent never records one, and a memory note is never a decision.
+
+## What agents see
+
+Agents receive only **binding** decisions: the active ones in the memory domains you receive. A decision that is still waiting for confirmation, was rejected, was replaced or was retired binds nothing, and agents never see it. Neither does a decision whose memory domain was deleted: only its decision owners and admins still see it. This holds for every credential an agent uses, including the web chat and an AI connector working on your behalf.
+
+Agents read decisions with the MCP tools `decisions_list` and `decision_get`, and cite a decision's id when they rely on it.
+
+## Who may record a decision
+
+To record, supersede, retire or reaffirm a decision you need **decision rights** on its memory domain: membership in a group that an admin has given decision rights on that domain on [Access](/admin/access). Admins have decision rights everywhere, and only admins record an organization-wide decision, one with no domain.
+
+Curating a domain's knowledge is not the same as deciding for it: a curator grant does not give decision rights.
+
+Recording, confirming and every other change need your own sign-in or your own personal access token. A chat sandbox, an agent or a connector cannot do it for you.
+
+## Recording a decision for someone else
+
+When you record a decision and name another person as its decider, for example the head of a team who made the call in a meeting, the decision is **pending**:
+
+- It is not binding until the named decider confirms it, and agents do not see it.
+- The decider must hold decision rights on the domain themselves.
+- They are told in Needs you in their [Inbox](/inbox): "A decision was recorded in your name".
+- Only they can confirm it. Neither you nor an admin can confirm it for them.
+- They can reject it with a note, and you can withdraw it while it is pending.
+
+A pending decision can't be edited. To change its wording, withdraw it and record it again, so the decider always confirms exactly the text that will bind.
+
+Only the recorder, the named decider, the domain's decision owners and admins see a pending or rejected decision.
+
+## Changing a decision
+
+What was decided never changes in place, so an agent that followed a decision always followed the same statement.
+
+- **Supersede** records a new decision that replaces an old one. When you are its decider it takes effect at once and the old one reads as superseded; when it names someone else, the old decision stays in force until they confirm the new one. Moving a decision to another domain needs decision rights on both.
+- **Retire** ends a decision without a replacement and needs a reason. A pending replacement of it is rejected.
+- **Reaffirm** says a decision still holds and sets its next review date. An active decision past its review date is marked overdue.
+- **Edit** changes only the title, rationale or review date of an active decision.
+
+Nothing is ever deleted: superseded, retired and rejected decisions stay in the log with who did what and when.
+
+## From the command line
+
+```bash
+agnes decision list                          # active decisions you receive
+agnes decision list --status all             # every status you can see
+agnes decision show <id>
+agnes decision record --title "Travel policy" --statement "Economy class for flights under 6 hours." --domain <domain id>
+agnes decision record ... --decided-by <user id>      # pending until that person confirms
+agnes decision confirm <id>
+agnes decision reject <id> --note "Not what we agreed."
+agnes decision supersede <id> --title "Travel policy" --statement "Economy class for all flights."
+agnes decision retire <id> --reason "We no longer have a travel policy."
+agnes decision reaffirm <id> --review-by 2027-06-30
+agnes decision edit <id> --rationale "Agreed at the quarterly review."
+```
+
+Add `--json` to any of them for the raw data.
