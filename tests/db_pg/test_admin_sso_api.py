@@ -712,7 +712,7 @@ def test_profile_page_shows_linked_identity(sso_env):
     from src.repositories import user_external_identities_repo
 
     client.cookies.set("access_token", analyst_token)
-    page = client.get("/me/profile").text
+    page = client.get("/_legacy/me/profile").text
     assert "Linked identity" in page
 
     user_external_identities_repo().link(
@@ -722,5 +722,5 @@ def test_profile_page_shows_linked_identity(sso_env):
         subject="oid-analyst",
         email_at_link="analyst@test.com",
     )
-    page = client.get("/me/profile").text
+    page = client.get("/_legacy/me/profile").text
     assert "oid-analyst" in page
