@@ -18,6 +18,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -609,6 +610,24 @@ function useSectionForm(section: FormSection) {
 
 type SectionForm = ReturnType<typeof useSectionForm>
 
+function RevisionSync({
+  form,
+  section,
+  dirty,
+}: {
+  form: SectionForm
+  section: FormSection
+  dirty: boolean
+}) {
+  const synced = useRef(section.revision)
+  useEffect(() => {
+    if (dirty || synced.current === section.revision) return
+    synced.current = section.revision
+    form.reset(initialValues(section))
+  }, [form, section, dirty])
+  return null
+}
+
 function DirtyReporter({
   id,
   dirty,
@@ -732,7 +751,12 @@ function SectionForm({
     <>
       {section.intro && <div className="form-page__intro">{section.intro}</div>}
       <form.Subscribe selector={(state) => !state.isDefaultValue}>
-        {(dirty) => <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />}
+        {(dirty) => (
+          <>
+            <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />
+            <RevisionSync form={form} section={section} dirty={dirty} />
+          </>
+        )}
       </form.Subscribe>
       <form.AppForm>
         <form.FormBody id={formId} aria-label={section.title} onSubmitCapture={askFirst}>
@@ -919,7 +943,7 @@ export function useFormSections(): FormSections {
   return {
     body: (section, recordKey) => (
       <SectionForm
-        key={`${recordKey}:${section.id}:${section.revision ?? ''}`}
+        key={`${recordKey}:${section.id}`}
         section={section}
         onDirtyChange={onDirtyChange}
       />
@@ -960,7 +984,7 @@ export function FormPage<T>({
     <>
       {sections(data).map((section) => (
         <Section
-          key={`${section.id}:${section.revision ?? ''}:${generations[section.id] ?? 0}`}
+          key={`${section.id}:${generations[section.id] ?? 0}`}
           section={section}
           onDirtyChange={onDirtyChange}
         />
