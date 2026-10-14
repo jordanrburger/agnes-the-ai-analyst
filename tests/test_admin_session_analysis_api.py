@@ -262,7 +262,16 @@ class _FakeRepo:
             "succeeded": 1,
             "technical_failures": 1,
             "behavioral_failures": 0,
-            "by_category": [{"task_category": "data-analysis", "total": 2, "succeeded": 1}],
+            "by_category": [
+                {
+                    "task_category": "data-analysis",
+                    "total": 2,
+                    "succeeded": 1,
+                    "tokens": 0,
+                    "cost": 0.0,
+                    "tool_errors": 0,
+                }
+            ],
             "by_failure_type": [{"failure_type": "tool_error", "total": 1}],
             "by_sentiment": [{"user_sentiment": "neutral", "total": 2}],
             "by_source": [{"source": "chat", "total": 2, "succeeded": 1}],
@@ -589,6 +598,8 @@ def test_status_has_no_cadence_label_when_disabled(seeded_app, monkeypatch):
     body = c.get("/api/admin/session-analysis/status", headers=_auth(seeded_app["admin_token"])).json()
     assert body["interval_minutes"] is None
     assert body["interval_label"] is None
+    assert body["clustering"]["available"] is False
+    assert body["clustering"]["reason"]
 
 
 # ---------------------------------------------------------------------------

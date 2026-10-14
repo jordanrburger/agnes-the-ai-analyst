@@ -969,3 +969,40 @@ def test_a_source_gap_waits_outside_review_and_can_only_be_dismissed(api):
     assert (approved.status_code, approved.json()["detail"]["error"]) == (409, "source_gap_needs_promotion")
     dismissed = c.patch(f"/api/memory/proposals/{gap['id']}", json={"decision": "reject"}, headers=api["admin"])
     assert dismissed.json()["proposal"]["status"] == "rejected"
+
+
+def test_a_promoted_source_gap_enters_review_with_its_evidence(api):
+    gap = _source_gap_proposal()
+    c = api["client"]
+    response = c.post(
+        f"/api/memory/proposals/{gap['id']}/promotion",
+        json={"statement": "Count won deals without Closed Lost stages."},
+        headers=api["admin"],
+    )
+    assert response.status_code == 200, response.text
+    promoted = response.json()
+    assert (promoted["id"], promoted["target_kind"], promoted["status"]) == (gap["id"], "memory", "drafted")
+    assert promoted["statement"] == "Count won deals without Closed Lost stages."
+    assert promoted["promoted_from_source_gap"] is True
+    assert promoted["support_distinct_users"] == 0
+    assert [e["signal_kind"] for e in promoted["evidence"]] == ["source_gap"]
+    review = c.get("/api/memory/proposals", headers=api["admin"]).json()["proposals"]
+    assert gap["id"] in [p["id"] for p in review]
+    curated = c.get("/api/memory/proposals", headers=api["curator"]).json()["proposals"]
+    assert gap["id"] not in [p["id"] for p in curated]
+
+
+def test_only_an_admin_promotes_and_only_an_open_source_gap(api):
+    gap = _source_gap_proposal()
+    c = api["client"]
+    curator = c.post(f"/api/memory/proposals/{gap['id']}/promotion", json={}, headers=api["curator"])
+    assert curator.status_code == 403
+    semantic = c.post(
+        f"/api/memory/proposals/{gap['id']}/promotion", json={"to": "semantic_model"}, headers=api["admin"]
+    )
+    assert (semantic.status_code, semantic.json()["detail"]["error"]) == (422, "address_and_op_required")
+    blank = c.post(f"/api/memory/proposals/{gap['id']}/promotion", json={"statement": "  "}, headers=api["admin"])
+    assert (blank.status_code, blank.json()["detail"]["error"]) == (422, "empty_statement")
+    c.post(f"/api/memory/proposals/{gap['id']}/promotion", json={}, headers=api["admin"])
+    again = c.post(f"/api/memory/proposals/{gap['id']}/promotion", json={}, headers=api["admin"])
+    assert (again.status_code, again.json()["detail"]["error"]) == (422, "not_a_source_gap")

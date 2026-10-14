@@ -2045,6 +2045,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin moved a semantic-layer proposal to memory: the semantic proposal closed and a memory proposal opened.",
     ),
+    "memory.source_gap_promoted": AuditEvent(
+        "memory.source_gap_promoted",
+        "mutation",
+        "An admin promoted a source gap found in conversation into a memory or semantic-layer proposal for review.",
+    ),
     "memory.open_question_answered": AuditEvent(
         "memory.open_question_answered",
         "mutation",
