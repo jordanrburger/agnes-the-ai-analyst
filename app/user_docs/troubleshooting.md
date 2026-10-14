@@ -211,6 +211,11 @@ could not be brought over, such as one larger than 50 MB, shows by its name
 only.
 When support replies, you also get a notification in your [Inbox](/inbox) that
 opens the report.
+If your instance sends reports to a support team, you also get one when that
+team resolves your report, waits for your answer or closes it to replies. A
+reply that comes with one of those changes is one notification, named after
+the change, and reopening a report sends none. A report an admin of
+{{ brand }} resolves without a support team sends no notification.
 Once support closes a report for good, the report is marked **Replies
 closed** and takes no more comments: report a new problem instead, with
 **Report a new problem** on that report or the **Report a problem** button.

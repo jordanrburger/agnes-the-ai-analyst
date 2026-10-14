@@ -9,6 +9,7 @@ no ``src/db.py`` ladder step and no DuckDB repository sibling. See
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
@@ -17,6 +18,11 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
+
+
+def issue_ref(report: Mapping[str, Any], *, prefix: str = "#") -> str:
+    return report.get("external_key") or f"{prefix}{report['number']}"
+
 
 ISSUE_KINDS: tuple[str, ...] = ("bug", "wrong_answer", "request", "question", "other")
 #: ``awaiting_customer`` is written by ONE caller, the inbound tracker push
