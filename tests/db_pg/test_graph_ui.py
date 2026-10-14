@@ -178,7 +178,7 @@ def test_the_type_map_is_on_the_ontology_admin_page(seeded_app_both, state_backe
     file_id = _new_file(corpus_id)
     _seed_entity(corpus_id, file_id, "client", "Parts Authority")
 
-    r = s["client"].get("/admin/ontology", headers=_admin_headers(s))
+    r = s["client"].get("/_legacy/admin/ontology", headers=_admin_headers(s))
     assert r.status_code == 200
     assert "What this ontology has extracted" in r.text
     assert ">client<" in r.text
