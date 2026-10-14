@@ -72,7 +72,8 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
 ## Output (mandatory)
 Write to $RUN/<charter>/:
 0. coverage_status.csv: header `id,status,note`, one row per inventory row
-   you own (status pass | finding:<id> | blocked:<reason> | n/a:<reason>).
+   you own (in patch mode: C1 all of its rows, every other charter only the
+   rows its must-check items name) (status pass | finding:<id> | blocked:<reason> | n/a:<reason>).
 1. checklist.md: every must-check item with a status (pass / fail /
    blocked: <reason> / n/a: <reason>) and one line of evidence. Never mark an
    item you did not execute as pass.

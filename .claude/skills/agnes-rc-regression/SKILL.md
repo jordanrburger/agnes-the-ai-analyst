@@ -243,8 +243,9 @@ C1's input for what the client is told about.
 
 ## 4. Charters
 
-Run C1–C8 as parallel agents (at most three at a time, step 0), one charter
-each, each given [`references/rules.md`](references/rules.md) (filled in for
+Run the charters the mode selects (step 0: C1–C8 in `full`, C1 plus the
+charters the diff touches in `patch`) as parallel agents (at most three at a
+time), one charter each, each given [`references/rules.md`](references/rules.md) (filled in for
 this run as `$RUN/rules.md`), its `must_check_C<n>.md` and the prompt built
 from [`references/prompts.md`](references/prompts.md). Write each agent's full
 prompt to `$RUN/prompts/full_<id>.txt` and launch it with a one-line prompt
@@ -277,7 +278,7 @@ sections. An agent that reports a side effect it caused (a reset, a publish,
 an instance stall) is told to stop that kind of call, and the operator hears
 about it.
 
-**Second pass**, once C1–C8 have reported: merge the statuses and find what
+**Second pass**, once the charters have reported: merge the statuses and find what
 is still blocked.
 
 ```bash
