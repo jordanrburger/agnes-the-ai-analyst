@@ -14,6 +14,7 @@ from tests.voice.test_enrolment import (  # noqa: F401
     engine,
     pg_backend,
     pg_engine,
+    pg_engine_at_head,
     twilio_capture,
 )
 

@@ -21,7 +21,6 @@ from pathlib import Path
 import pytest
 
 from src.repositories import agent_runs_pg
-from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -29,17 +28,10 @@ _T0 = datetime(2026, 9, 10, 2, 0, tzinfo=UTC)
 
 
 @pytest.fixture
-def repo(pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def repo(pg_engine_at_head):
     from src.repositories.agent_runs_pg import AgentRunsPgRepository
 
-    return AgentRunsPgRepository(pg_engine)
+    return AgentRunsPgRepository(pg_engine_at_head)
 
 
 def _open(repo, run_id="run_1", *, agent="ag_1", owner="u_owner", kind="schedule", started=None, **kw):
@@ -55,26 +47,26 @@ def _open(repo, run_id="run_1", *, agent="ag_1", owner="u_owner", kind="schedule
     return run_id
 
 
-def _live_agent(pg_engine, agent="ag_1", *, owner="u_owner"):
+def _live_agent(pg_engine_at_head, agent="ag_1", *, owner="u_owner"):
     """An agent row the schedule can belong to. Attention is scoped to what
     the owner can still SEE, and the Schedules page lists a schedule only
     while its agent is live — so the badge's predicate joins agents too."""
     from src.repositories.agents_pg import AgentsPgRepository
 
-    repo = AgentsPgRepository(pg_engine)
+    repo = AgentsPgRepository(pg_engine_at_head)
     if repo.get_by_id(agent) is None:
         repo.create(id=agent, owner_user_id=owner, name=agent, slug=agent, status="ready")
     return agent
 
 
-def _live_schedule(pg_engine, sid="sch_1", *, agent="ag_1"):
+def _live_schedule(pg_engine_at_head, sid="sch_1", *, agent="ag_1"):
     """A schedule row for attention runs to hang off: the badge counts only
     runs whose schedule still exists (there is nothing else to open, pause or
     edit), so every attention test needs one — on a live agent."""
     from src.repositories.agent_schedules_pg import AgentSchedulesPgRepository
 
-    _live_agent(pg_engine, agent)
-    AgentSchedulesPgRepository(pg_engine).create(id=sid, agent_id=agent, name=sid, schedule="daily 06:00", prompt="p")
+    _live_agent(pg_engine_at_head, agent)
+    AgentSchedulesPgRepository(pg_engine_at_head).create(id=sid, agent_id=agent, name=sid, schedule="daily 06:00", prompt="p")
     return sid
 
 
@@ -243,11 +235,11 @@ class TestClosingARun:
 
 
 class TestAttention:
-    def test_a_question_and_a_failure_both_ask_for_the_owner(self, repo, pg_engine):
+    def test_a_question_and_a_failure_both_ask_for_the_owner(self, repo, pg_engine_at_head):
         """Two schedules, one asking each: the list has both runs and the
         COUNT is two — it counts schedules (distinct causes), not runs."""
-        sid = _live_schedule(pg_engine)
-        sid2 = _live_schedule(pg_engine, "sch_2")
+        sid = _live_schedule(pg_engine_at_head)
+        sid2 = _live_schedule(pg_engine_at_head, "sch_2")
         _open(repo, "run_ask", trigger_ref=sid)
         _open(repo, "run_bad", trigger_ref=sid2)
         _open(repo, "run_ok", trigger_ref=sid)
@@ -259,7 +251,7 @@ class TestAttention:
         assert ids == {"run_ask", "run_bad"}
         assert repo.count_attention_for_owner("u_owner") == 2
 
-    def test_only_a_run_the_activity_page_can_show_asks_for_the_owner(self, repo, pg_engine):
+    def test_only_a_run_the_activity_page_can_show_asks_for_the_owner(self, repo, pg_engine_at_head):
         """The badge counts runs a reader can act on from /agents/schedules —
         a schedule's, while that schedule exists. A chat turn that failed did
         so in front of the person typing it; an API caller got its error
@@ -270,7 +262,7 @@ class TestAttention:
         and unacknowledged — it is the OWNER-level set that is narrowed."""
         from src.agent_runs import ATTENTION_TRIGGER_KINDS, needs_attention
 
-        sid = _live_schedule(pg_engine)
+        sid = _live_schedule(pg_engine_at_head)
         _open(repo, "run_live", trigger_ref=sid)
         _open(repo, "run_orphan", trigger_ref="sch_deleted")
         _open(repo, "run_chat", kind="chat")
@@ -287,11 +279,11 @@ class TestAttention:
         assert needs_attention(repo.get("run_orphan")) is True
         assert set(ATTENTION_TRIGGER_KINDS) == {"schedule"}
 
-    def test_the_count_is_schedules_not_runs(self, repo, pg_engine):
+    def test_the_count_is_schedules_not_runs(self, repo, pg_engine_at_head):
         """One schedule failing every night against one dead token is one
         problem — a count that climbed by one per morning was counting the
         same broken thing repeatedly. The LIST still carries every run."""
-        sid = _live_schedule(pg_engine)
+        sid = _live_schedule(pg_engine_at_head)
         for i in range(3):
             _open(repo, f"run_{i}", trigger_ref=sid)
             repo.close_run(f"run_{i}", "failed", error_code="boom")
@@ -299,23 +291,23 @@ class TestAttention:
         assert len(repo.list_attention_for_owner("u_owner")) == 3
         assert repo.count_attention_for_owner("u_owner") == 1
 
-    def test_deleting_the_schedule_stops_its_old_failures_asking(self, repo, pg_engine):
+    def test_deleting_the_schedule_stops_its_old_failures_asking(self, repo, pg_engine_at_head):
         from src.repositories.agent_schedules_pg import AgentSchedulesPgRepository
 
-        sid = _live_schedule(pg_engine)
+        sid = _live_schedule(pg_engine_at_head)
         _open(repo, "run_bad", trigger_ref=sid)
         repo.close_run("run_bad", "failed", error_code="boom")
         assert repo.count_attention_for_owner("u_owner") == 1
 
-        AgentSchedulesPgRepository(pg_engine).delete(sid)
+        AgentSchedulesPgRepository(pg_engine_at_head).delete(sid)
 
         assert repo.count_attention_for_owner("u_owner") == 0
 
-    def test_runs_are_counted_per_schedule_whatever_their_outcome(self, repo, pg_engine):
+    def test_runs_are_counted_per_schedule_whatever_their_outcome(self, repo, pg_engine_at_head):
         """`run_count` is every run recorded for the schedule — the number an
         opened row uses to say how many lie behind the few it shows — so it
         counts successes and acknowledged failures alike, unlike attention."""
-        sid = _live_schedule(pg_engine)
+        sid = _live_schedule(pg_engine_at_head)
         # The failure is the NEWEST run: a failure a later success followed
         # would stop asking (TestALaterSuccessClearsEarlierFailures).
         for i, status in enumerate(["succeeded", "succeeded", "failed"]):
@@ -326,11 +318,11 @@ class TestAttention:
         assert repo.count_runs_by_schedule("u_owner") == {sid: 3}
         assert repo.count_attention_by_schedule("u_owner") == {sid: 1}
 
-    def test_the_span_covers_exactly_the_runs_still_asking(self, repo, pg_engine):
+    def test_the_span_covers_exactly_the_runs_still_asking(self, repo, pg_engine_at_head):
         """When a schedule's unseen problems started and last happened — over
         the same runs `count_attention_by_schedule` counts, not the capped
         list, so an old first failure is never lost to paging."""
-        sid = _live_schedule(pg_engine)
+        sid = _live_schedule(pg_engine_at_head)
         for i, status in enumerate(["failed", "failed", "failed"]):
             _open(repo, f"run_{i}", trigger_ref=sid, started=_T0 + timedelta(hours=i))
             repo.close_run(f"run_{i}", status, error_code="boom")
@@ -341,25 +333,25 @@ class TestAttention:
         assert span == {sid: (_T0 + timedelta(hours=1), _T0 + timedelta(hours=2))}
         assert set(span) == set(repo.count_attention_by_schedule("u_owner"))
 
-    def test_deleting_the_agent_stops_its_schedules_asking_even_if_a_row_survives(self, repo, pg_engine):
+    def test_deleting_the_agent_stops_its_schedules_asking_even_if_a_row_survives(self, repo, pg_engine_at_head):
         """The Schedules page lists a schedule only while its agent is live.
         If the agent is soft-deleted but its schedule row outlives the cascade
         (a half-finished delete), the badge must not keep saying "1" over a
         table that has nothing to show for it."""
         from src.repositories.agents_pg import AgentsPgRepository
 
-        sid = _live_schedule(pg_engine)
+        sid = _live_schedule(pg_engine_at_head)
         _open(repo, "run_bad", trigger_ref=sid)
         repo.close_run("run_bad", "failed", error_code="boom")
         assert repo.count_attention_for_owner("u_owner") == 1
 
-        AgentsPgRepository(pg_engine).soft_delete("ag_1")
+        AgentsPgRepository(pg_engine_at_head).soft_delete("ag_1")
 
         assert repo.count_attention_for_owner("u_owner") == 0
         assert repo.list_attention_for_owner("u_owner") == []
 
-    def test_acknowledging_clears_it_without_changing_the_outcome(self, repo, pg_engine):
-        sid = _live_schedule(pg_engine)
+    def test_acknowledging_clears_it_without_changing_the_outcome(self, repo, pg_engine_at_head):
+        sid = _live_schedule(pg_engine_at_head)
         from src.agent_runs import needs_attention
 
         _open(repo, "run_ask", trigger_ref=sid)
@@ -379,8 +371,8 @@ class TestAttention:
         assert repo.acknowledge("run_ask", "u_someone_else") is False
         assert repo.get("run_ask")["acknowledged_by"] == "u_owner"
 
-    def test_attention_is_scoped_to_one_owner(self, repo, pg_engine):
-        sid = _live_schedule(pg_engine)
+    def test_attention_is_scoped_to_one_owner(self, repo, pg_engine_at_head):
+        sid = _live_schedule(pg_engine_at_head)
         _open(repo, "run_mine", owner="u_owner", trigger_ref=sid)
         _open(repo, "run_theirs", owner="u_other", trigger_ref=sid)
         repo.close_run("run_mine", "failed")
@@ -399,10 +391,10 @@ class TestALaterSuccessClearsEarlierFailures:
         _open(repo, rid, trigger_ref=sid, started=_T0 + timedelta(hours=hours))
         repo.close_run(rid, status, error_code="boom" if status == "failed" else None)
 
-    def test_a_success_clears_the_earlier_failures_of_its_schedule(self, repo, pg_engine):
+    def test_a_success_clears_the_earlier_failures_of_its_schedule(self, repo, pg_engine_at_head):
         from src.agent_runs import SUPERSEDED_BY, needs_attention
 
-        sid = _live_schedule(pg_engine)
+        sid = _live_schedule(pg_engine_at_head)
         self._fail(repo, "run_1", sid, 1)
         self._fail(repo, "run_2", sid, 2, status="needs_attention")
         assert repo.count_attention_for_owner("u_owner") == 1
@@ -417,47 +409,47 @@ class TestALaterSuccessClearsEarlierFailures:
             assert row["acknowledged_by"] == SUPERSEDED_BY
         assert repo.get("run_1")["status"] == "failed", "the history is not rewritten"
 
-    def test_it_leaves_other_schedules_alone(self, repo, pg_engine):
-        sid = _live_schedule(pg_engine)
-        other = _live_schedule(pg_engine, "sch_2")
+    def test_it_leaves_other_schedules_alone(self, repo, pg_engine_at_head):
+        sid = _live_schedule(pg_engine_at_head)
+        other = _live_schedule(pg_engine_at_head, "sch_2")
         self._fail(repo, "run_other", other, 1)
         self._fail(repo, "run_ok", sid, 2, status="succeeded")
         assert repo.count_attention_by_schedule("u_owner") == {other: 1}
 
-    def test_a_failure_that_started_after_the_success_keeps_asking(self, repo, pg_engine):
+    def test_a_failure_that_started_after_the_success_keeps_asking(self, repo, pg_engine_at_head):
         """Two runs overlapping: the success started first and finished last.
         The later-started failure is news the success does not answer."""
-        sid = _live_schedule(pg_engine)
+        sid = _live_schedule(pg_engine_at_head)
         _open(repo, "run_ok", trigger_ref=sid, started=_T0 + timedelta(hours=1))
         self._fail(repo, "run_late", sid, 2)
         repo.close_run("run_ok", "succeeded")
         assert repo.count_attention_by_schedule("u_owner") == {sid: 1}
 
     @pytest.mark.parametrize("status", ["failed", "needs_attention", "needs_input", "cancelled"])
-    def test_only_a_success_clears(self, repo, pg_engine, status):
-        sid = _live_schedule(pg_engine)
+    def test_only_a_success_clears(self, repo, pg_engine_at_head, status):
+        sid = _live_schedule(pg_engine_at_head)
         self._fail(repo, "run_1", sid, 1)
         _open(repo, "run_2", trigger_ref=sid, started=_T0 + timedelta(hours=2))
         repo.close_run("run_2", status, error_code="boom")
         assert repo.get("run_1")["acknowledged_at"] is None
 
-    def test_a_person_s_dismissal_is_kept(self, repo, pg_engine):
-        sid = _live_schedule(pg_engine)
+    def test_a_person_s_dismissal_is_kept(self, repo, pg_engine_at_head):
+        sid = _live_schedule(pg_engine_at_head)
         self._fail(repo, "run_1", sid, 1)
         repo.acknowledge("run_1", "u_owner")
         self._fail(repo, "run_ok", sid, 2, status="succeeded")
         assert repo.get("run_1")["acknowledged_by"] == "u_owner"
 
-    def test_a_success_of_a_non_schedule_run_clears_nothing(self, repo, pg_engine):
+    def test_a_success_of_a_non_schedule_run_clears_nothing(self, repo, pg_engine_at_head):
         """Chat and API runs never asked for attention at the owner level, and
         their `trigger_ref` is a session id — a different namespace."""
-        sid = _live_schedule(pg_engine)
+        sid = _live_schedule(pg_engine_at_head)
         self._fail(repo, "run_1", sid, 1)
         _open(repo, "run_chat", kind="chat", trigger_ref=sid, started=_T0 + timedelta(hours=2))
         repo.close_run("run_chat", "succeeded")
         assert repo.count_attention_for_owner("u_owner") == 1
 
-    def test_the_worker_s_job_close_clears_too(self, repo, pg_engine, monkeypatch):
+    def test_the_worker_s_job_close_clears_too(self, repo, pg_engine_at_head, monkeypatch):
         """End to end through the path a scheduled run actually closes on —
         `close_agent_run_for_job` → `close_by_job_id` → `close_run` — not only
         the repo method, so the clearing cannot live on a path nothing uses."""
@@ -465,7 +457,7 @@ class TestALaterSuccessClearsEarlierFailures:
         from src import repositories
 
         monkeypatch.setattr(repositories, "agent_runs_repo", lambda: repo)
-        sid = _live_schedule(pg_engine)
+        sid = _live_schedule(pg_engine_at_head)
         self._fail(repo, "run_1", sid, 1)
         _open(repo, "run_ok", trigger_ref=sid, started=_T0 + timedelta(hours=2), job_id="job_ok")
 
@@ -478,10 +470,10 @@ class TestALaterSuccessClearsEarlierFailures:
         assert repo.get("run_ok")["status"] == "succeeded"
         assert repo.count_attention_for_owner("u_owner") == 0
 
-    def test_clearing_rides_the_close_and_does_not_repeat(self, repo, pg_engine):
+    def test_clearing_rides_the_close_and_does_not_repeat(self, repo, pg_engine_at_head):
         """A second close of an already-terminal run is refused by the guard,
         so it cannot clear anything a person has re-opened since."""
-        sid = _live_schedule(pg_engine)
+        sid = _live_schedule(pg_engine_at_head)
         self._fail(repo, "run_ok", sid, 2, status="succeeded")
         self._fail(repo, "run_after", sid, 3)
         assert repo.close_run("run_ok", "succeeded") is False
@@ -492,34 +484,34 @@ class TestARunSomeoneStartedIsNotNews:
     """Decision D5: a Run now that fails is watched by the person who clicked
     it, so it does not light the badge — a sweep's failure still does."""
 
-    def test_a_run_now_failure_asks_nobody(self, repo, pg_engine):
-        sid = _live_schedule(pg_engine)
+    def test_a_run_now_failure_asks_nobody(self, repo, pg_engine_at_head):
+        sid = _live_schedule(pg_engine_at_head)
         _open(repo, "run_now", trigger_ref=sid, triggered_by_user_id="u_owner")
         repo.close_run("run_now", "failed", error_code="boom")
         assert repo.count_attention_for_owner("u_owner") == 0
         assert repo.count_attention_by_schedule("u_owner") == {}
 
-    def test_a_sweep_failure_still_does(self, repo, pg_engine):
-        sid = _live_schedule(pg_engine)
+    def test_a_sweep_failure_still_does(self, repo, pg_engine_at_head):
+        sid = _live_schedule(pg_engine_at_head)
         _open(repo, "run_swept", trigger_ref=sid)
         repo.close_run("run_swept", "failed", error_code="boom")
         assert repo.count_attention_for_owner("u_owner") == 1
 
-    def test_a_watched_failure_is_never_labelled_cleared(self, repo, pg_engine):
+    def test_a_watched_failure_is_never_labelled_cleared(self, repo, pg_engine_at_head):
         """A Run now that failed never asked, so a later success must not
         stamp it — it would read "Cleared by a later run" about a run nobody
         was ever told about."""
-        sid = _live_schedule(pg_engine)
+        sid = _live_schedule(pg_engine_at_head)
         _open(repo, "run_now", trigger_ref=sid, triggered_by_user_id="u_owner", started=_T0)
         repo.close_run("run_now", "failed", error_code="boom")
         _open(repo, "run_ok", trigger_ref=sid, started=_T0 + timedelta(hours=1))
         repo.close_run("run_ok", "succeeded")
         assert repo.get("run_now")["acknowledged_at"] is None
 
-    def test_a_run_now_success_still_clears_earlier_sweep_failures(self, repo, pg_engine):
+    def test_a_run_now_success_still_clears_earlier_sweep_failures(self, repo, pg_engine_at_head):
         """Pressing Run now after fixing the cause and seeing it succeed is
         the problem answered — D1 applies whoever started the run."""
-        sid = _live_schedule(pg_engine)
+        sid = _live_schedule(pg_engine_at_head)
         _open(repo, "run_swept", trigger_ref=sid, started=_T0)
         repo.close_run("run_swept", "failed", error_code="boom")
         _open(repo, "run_now", trigger_ref=sid, triggered_by_user_id="u_owner", started=_T0 + timedelta(hours=1))
@@ -532,10 +524,10 @@ class TestTheRowAndTheBadgeAgree:
     spellings of one rule; on the same runs they must give the same answer,
     or a page would mark a run the badge is not counting."""
 
-    def test_one_answer_on_every_kind_of_run(self, repo, pg_engine):
+    def test_one_answer_on_every_kind_of_run(self, repo, pg_engine_at_head):
         from src.agent_runs import asks_owner
 
-        sid = _live_schedule(pg_engine)
+        sid = _live_schedule(pg_engine_at_head)
         # The success comes FIRST: a later one would clear the rest (D1).
         cases = [
             ("r_ok", {"trigger_ref": sid}, "succeeded"),
@@ -563,8 +555,8 @@ class TestDismissingManyAtOnce:
     """`acknowledge_attention_for_owner` — "Dismiss all", and a row's Dismiss,
     as one statement over exactly the set the badge counts."""
 
-    def test_it_clears_everything_the_badge_counts(self, repo, pg_engine):
-        sid, sid2 = _live_schedule(pg_engine), _live_schedule(pg_engine, "sch_2")
+    def test_it_clears_everything_the_badge_counts(self, repo, pg_engine_at_head):
+        sid, sid2 = _live_schedule(pg_engine_at_head), _live_schedule(pg_engine_at_head, "sch_2")
         for i, ref in enumerate([sid, sid, sid2]):
             _open(repo, f"run_{i}", trigger_ref=ref, started=_T0 + timedelta(hours=i))
             repo.close_run(f"run_{i}", "failed", error_code="boom")
@@ -574,8 +566,8 @@ class TestDismissingManyAtOnce:
         assert repo.get("run_0")["status"] == "failed"
         assert repo.get("run_0")["acknowledged_by"] == "u_owner"
 
-    def test_one_schedule_only(self, repo, pg_engine):
-        sid, sid2 = _live_schedule(pg_engine), _live_schedule(pg_engine, "sch_2")
+    def test_one_schedule_only(self, repo, pg_engine_at_head):
+        sid, sid2 = _live_schedule(pg_engine_at_head), _live_schedule(pg_engine_at_head, "sch_2")
         for rid, ref in (("run_a", sid), ("run_b", sid2)):
             _open(repo, rid, trigger_ref=ref)
             repo.close_run(rid, "failed", error_code="boom")
@@ -583,10 +575,10 @@ class TestDismissingManyAtOnce:
         assert repo.acknowledge_attention_for_owner("u_owner", "u_owner", trigger_ref=sid) == 1
         assert repo.count_attention_by_schedule("u_owner") == {sid2: 1}
 
-    def test_it_never_reaches_what_the_badge_does_not_count(self, repo, pg_engine):
+    def test_it_never_reaches_what_the_badge_does_not_count(self, repo, pg_engine_at_head):
         """Another owner's runs, a chat turn's failure and a deleted schedule's
         run are outside the predicate, so a bulk dismiss cannot touch them."""
-        sid = _live_schedule(pg_engine)
+        sid = _live_schedule(pg_engine_at_head)
         _open(repo, "run_theirs", owner="u_other", trigger_ref=sid)
         _open(repo, "run_chat", kind="chat")
         _open(repo, "run_orphan", trigger_ref="sch_deleted")
@@ -597,8 +589,8 @@ class TestDismissingManyAtOnce:
         for rid in ("run_theirs", "run_chat", "run_orphan"):
             assert repo.get(rid)["acknowledged_at"] is None
 
-    def test_a_second_call_is_a_no_op(self, repo, pg_engine):
-        sid = _live_schedule(pg_engine)
+    def test_a_second_call_is_a_no_op(self, repo, pg_engine_at_head):
+        sid = _live_schedule(pg_engine_at_head)
         _open(repo, "run_1", trigger_ref=sid)
         repo.close_run("run_1", "failed", error_code="boom")
         repo.acknowledge_attention_for_owner("u_owner", "u_owner")
@@ -607,12 +599,12 @@ class TestDismissingManyAtOnce:
 
 
 class TestNewestAskingRunPerSchedule:
-    def test_every_asking_schedule_gets_its_newest_run_uncapped(self, repo, pg_engine):
+    def test_every_asking_schedule_gets_its_newest_run_uncapped(self, repo, pg_engine_at_head):
         """Under the capped owner-wide list, one schedule's burst pushed
         another's older problem off the page (Devin Review on #3066)."""
         import sqlalchemy as sa
 
-        with pg_engine.begin() as c:
+        with pg_engine_at_head.begin() as c:
             c.execute(sa.text("INSERT INTO agents (id, owner_user_id, name, slug, status, created_at, updated_at) VALUES ('ag_n','u_owner','n','n','ready',now(),now()) ON CONFLICT DO NOTHING"))
             for sid in ("s_old", "s_burst"):
                 c.execute(sa.text("INSERT INTO agent_schedules (id, agent_id, name, schedule, prompt, enabled, created_at, updated_at) VALUES (:i,'ag_n',:i,'every 1h','p',true,now(),now()) ON CONFLICT DO NOTHING"), {"i": sid})

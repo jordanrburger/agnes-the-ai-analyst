@@ -620,6 +620,21 @@ so the ingress must keep a WebSocket open for longer than
 
 ---
 
+### Session telemetry required by group
+
+| Knob | `instance.yaml` path | Default | Resolver |
+|------|----------------------|---------|----------|
+| Groups whose members must send their Claude Code and Codex sessions | `session_telemetry.required_for_groups` | absent (nobody) | `src.session_telemetry.policy.required_group_names()` |
+
+A list of group names, matched case-insensitively against the caller's groups
+(directory-synced or made on the Access page). For a member, `GET /api/me`
+reports `telemetry.required: true`, `agnes onboard` turns session telemetry on
+with a personal token, and `agnes update` turns it back on at every session
+start when it was switched off. Read on every call, so a save in
+`/admin/server-config` applies without a restart. See
+[`session-telemetry-managed-machines.md`](session-telemetry-managed-machines.md)
+→ *People without a managed machine*.
+
 ## Annotated `instance.yaml` examples
 
 The main configuration file lives at `config/instance.yaml`. See

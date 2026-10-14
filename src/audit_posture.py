@@ -1687,6 +1687,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/graph/{subject_id}/claims": "graph.claims",
     # -- app.api.documentation --
     "GET /api/documentation": "exempt:static",
+    "GET /api/documentation/api-reference": "exempt:static",
     "GET /api/documentation/{slug}": "exempt:static",
     "GET /api/setup-advanced": "exempt:static",
     "GET /api/mcp-connect": "exempt:ui_support",
@@ -2119,6 +2120,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /home": "exempt:ui_support",
     "GET /how-it-works": "exempt:ui_support",
     "GET /whats-new": "exempt:static",
+    "GET /_legacy/whats-new": "exempt:static",
     "GET /install": "exempt:ui_support",
     "GET /library": "exempt:ui_support",
     # The "search facets" typeahead JSON endpoint (round 3 of the 2026-09-03

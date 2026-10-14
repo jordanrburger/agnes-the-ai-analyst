@@ -20,8 +20,6 @@ import pytest
 from src.sharepoint_access.scope import ReadScope, read_scope_for_user as _scope
 import sqlalchemy as sa
 
-from tests.db_pg._schema_replay import migrate_to_head
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORPUS_A = "col_a"
 CORPUS_B = "col_b"
@@ -33,16 +31,9 @@ CORPUS_B = "col_b"
 
 
 @pytest.fixture
-def pg_env(tmp_path, monkeypatch, pg_engine):
-    from alembic.config import Config
-
-    cfg = Config(str(REPO_ROOT / "alembic.ini"))
-    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    migrate_to_head(cfg)
-
+def pg_env(tmp_path, monkeypatch, pg_engine_at_head):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
     import src.db_pg as db_pg
 
     db_pg.dispose()
@@ -50,8 +41,8 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
 
     from tests.db_pg._parity_sweep_util import _seed_pg_system_groups
 
-    _seed_pg_system_groups(pg_engine)
-    return pg_engine
+    _seed_pg_system_groups(pg_engine_at_head)
+    return pg_engine_at_head
 
 
 @pytest.fixture
@@ -99,7 +90,7 @@ def _seed_corpus_file(*, corpus_id: str, file_id: str, sha256: str = "sha1") -> 
         )
 
 
-def _make_group_with_grant(pg_engine, *, group_name: str, collection_id: str, member_user_id: str) -> None:
+def _make_group_with_grant(pg_engine_at_head, *, group_name: str, collection_id: str, member_user_id: str) -> None:
     from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
 
     grp = user_groups_repo().create(name=group_name, description="test", created_by="test-fixture")
@@ -128,8 +119,8 @@ def _admin_scope():
     return _scope(_dict_user("perf-admin"))
 
 
-def _membership_rows(pg_engine, corpus_id: str) -> dict:
-    with pg_engine.connect() as conn:
+def _membership_rows(pg_engine_at_head, corpus_id: str) -> dict:
+    with pg_engine_at_head.connect() as conn:
         return {
             r["fact_id"]: (r["claims_count"], r["documents_count"])
             for r in conn.execute(
@@ -141,8 +132,8 @@ def _membership_rows(pg_engine, corpus_id: str) -> dict:
         }
 
 
-def _stats_row(pg_engine, corpus_id: str):
-    with pg_engine.connect() as conn:
+def _stats_row(pg_engine_at_head, corpus_id: str):
+    with pg_engine_at_head.connect() as conn:
         row = (
             conn.execute(
                 sa.text(
@@ -157,19 +148,19 @@ def _stats_row(pg_engine, corpus_id: str):
         return dict(row) if row else None
 
 
-def _wipe_summary(pg_engine) -> None:
+def _wipe_summary(pg_engine_at_head) -> None:
     """Simulate the pre-rebuild bootstrap window: the summary tables exist
     (the migration ran) but are empty (the operator hasn't run the rebuild
     yet) — every reader must fall back to the original `claims` scan."""
-    with pg_engine.begin() as conn:
+    with pg_engine_at_head.begin() as conn:
         conn.execute(sa.text("DELETE FROM node_collection_membership"))
         conn.execute(sa.text("DELETE FROM edge_collection_membership"))
         conn.execute(sa.text("DELETE FROM graph_collection_stats"))
         conn.execute(sa.text("DELETE FROM node_collection_type_counts"))
 
 
-def _type_counts_rows(pg_engine, corpus_id: str) -> dict:
-    with pg_engine.connect() as conn:
+def _type_counts_rows(pg_engine_at_head, corpus_id: str) -> dict:
+    with pg_engine_at_head.connect() as conn:
         return {
             r["type"]: r["count"]
             for r in conn.execute(
@@ -1039,7 +1030,7 @@ def test_rebuild_collection_stats_removes_stale_row_for_now_empty_collection(pg_
 # ---------------------------------------------------------------------------
 
 
-def _seed_reader_parity_fixture(pg_engine, repo):
+def _seed_reader_parity_fixture(pg_engine_at_head, repo):
     """Two collections, three facts (one revealed-but-withheld, one plain,
     one edge-anchor-only), one edge, a non-admin caller (alice) granted
     CORPUS_A only — enough shape to exercise corrections, endpoint
@@ -1088,7 +1079,9 @@ def _seed_reader_parity_fixture(pg_engine, repo):
     from src.repositories import users_repo
 
     users_repo().create(id="alice", email="alice@test.com", name="Alice")
-    _make_group_with_grant(pg_engine, group_name="group-alice-parity", collection_id=CORPUS_A, member_user_id="alice")
+    _make_group_with_grant(
+        pg_engine_at_head, group_name="group-alice-parity", collection_id=CORPUS_A, member_user_id="alice"
+    )
     return {"plain_id": plain_id, "withheld_id": withheld_id, "anchor_src": anchor_src, "anchor_dst": anchor_dst}
 
 
