@@ -1,8 +1,8 @@
 import type { FormValues, SelectOption } from '../../patterns/FormPage'
 import type { DecisionInput } from './types'
 
-export const SAME_DOMAIN = ''
-export const NO_DOMAIN_CHOSEN = ''
+export const SAME_DOMAIN = '__same__'
+export const NO_DOMAIN_CHOSEN = '__choose__'
 export const ORGANIZATION_WIDE = ':organization'
 
 export interface DecisionDomain {
@@ -57,8 +57,8 @@ export function toDecisionInput(v: DecisionFormValues, superseding: boolean): De
     source_refs: [],
   }
   if (superseding && v.domain_id === SAME_DOMAIN) return input
-  const domainId =
-    v.domain_id === SAME_DOMAIN || v.domain_id === ORGANIZATION_WIDE ? null : v.domain_id
+  const sentinels = [SAME_DOMAIN, NO_DOMAIN_CHOSEN, ORGANIZATION_WIDE]
+  const domainId = sentinels.includes(v.domain_id) ? null : v.domain_id
   return { ...input, domain_id: domainId }
 }
 

@@ -9,7 +9,7 @@ export const STATUS_VIEWS = [
 export type StatusTone = 'green' | 'amber-inverse' | 'gray-inverse'
 
 const STATUS_LABELS: Record<string, string> = {
-  pending: 'Waiting for confirmation',
+  pending: 'Pending',
   superseded: 'Superseded',
   retired: 'Retired',
   rejected: 'Rejected',
