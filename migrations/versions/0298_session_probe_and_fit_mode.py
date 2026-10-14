@@ -1,7 +1,7 @@
 """session analysis: is_probe on facets, fit_mode on topic runs
 
-Revision ID: 0297_session_probe_and_fit_mode
-Revises: 0296_memory_signal_consumption
+Revision ID: 0298_session_probe_and_fit_mode
+Revises: 0297_client_sessions_os_type
 Create Date: 2026-10-14
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0297_session_probe_and_fit_mode"
-down_revision: str | Sequence[str] | None = "0296_memory_signal_consumption"
+revision: str = "0298_session_probe_and_fit_mode"
+down_revision: str | Sequence[str] | None = "0297_client_sessions_os_type"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
