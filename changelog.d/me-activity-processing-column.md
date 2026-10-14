@@ -16,5 +16,7 @@
   `GET /api/memory/pipeline`.
 
 ### Removed
-- `GET /api/me/stats/sessions` rows no longer carry `pipeline_status` and
-  `items_extracted`; `processed` is the session's processing state.
+- **BREAKING** `GET /api/me/stats/sessions` rows no longer carry
+  `pipeline_status` and `items_extracted`; `processed` is the session's
+  processing state. `GET /api/admin/activity/health` no longer returns the
+  `memory_pipeline` item.
