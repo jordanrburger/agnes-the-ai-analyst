@@ -31,8 +31,8 @@ async function walk(page: Page, path: string): Promise<Seen[]> {
       chip: (await page.locator('.fbar-chip').count())
         ? ((await page.locator('.fbar-chip__edit').first().getAttribute('aria-label')) ?? '')
         : '',
-      noResults: (await pkg.locator('.adp-noresults').isVisible())
-        ? ((await pkg.locator('.adp-noresults').textContent())?.trim() ?? '')
+      noResults: (await pkg.locator('.state-panel__text').isVisible())
+        ? ((await pkg.locator('.state-panel__text').textContent())?.trim() ?? '')
         : '',
       headerCells: await pkg.locator('thead th').count(),
       single: (await page.locator('.fbar-menu').isVisible())
