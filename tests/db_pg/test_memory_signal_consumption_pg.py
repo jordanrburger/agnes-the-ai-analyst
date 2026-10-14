@@ -203,3 +203,18 @@ def test_a_prompt_version_bump_keeps_consumed_lessons_consumed_and_offers_only_n
     )
     [c3_new] = repo.signals_for_conversation(source="chat", thread_id="c3", prompt_version=new)
     assert c3_new["created_at"] == c3_gap["created_at"]
+
+    for thread, old_end, new_end in (("c4", T0, T0 + timedelta(minutes=5)), ("c5", None, None)):
+        repo.replace_for_conversation(
+            source="chat", thread_id=thread, conversation_end=old_end, prompt_version=old, rows=[_row(0)]
+        )
+        [pending_old] = [p for p in _pending(repo) if p["thread_id"] == thread]
+        _consume(repo, pending_old)
+        corrected = _row(0, "Bench means the on_bench flag since the migration.")
+        repo.replace_for_conversation(
+            source="chat", thread_id=thread, conversation_end=new_end, prompt_version=new, rows=[corrected]
+        )
+    offered_now = {p["thread_id"] for p in repo.unconsumed_conversations(prompt_version=new, limit=10)}
+    assert offered_now == {"c1", "c3", "c4"}
+    [c4_corrected] = repo.signals_for_conversation(source="chat", thread_id="c4", prompt_version=new)
+    assert c4_corrected["consumed_at"] is None

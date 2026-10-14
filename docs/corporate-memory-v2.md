@@ -290,8 +290,11 @@ That record is what carries consumption across a signals prompt-version change
 conversation, and its capture replaces the older version's signals. A new
 signal whose kind and subject (compared after collapsing whitespace and
 lowercasing) match a consumed signal of an older version of the same
-conversation is written consumed, with the older signal's
-`consumed_by_proposal_id`. A lesson already proposed, or rejected, therefore
+conversation, at the same conversation end, is written consumed, with the
+older signal's `consumed_by_proposal_id`. A conversation that has grown since
+its older capture carries nothing: a later turn may correct a lesson under the
+same subject, so all of its signals go to the agent, which skips the
+statements already recorded as evidence. A lesson already proposed, or rejected, therefore
 does not return as new, and no model call is spent on it. Signals the new
 prompt finds that the old one did not stay unconsumed, and the conversation is
 offered to the agent for those alone. When every new signal matches, the

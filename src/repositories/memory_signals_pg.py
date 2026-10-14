@@ -124,9 +124,17 @@ class MemorySignalsPgRepository:
         return str(kind or ""), " ".join(str(subject or "").split()).lower()
 
     def _predecessors(
-        self, conn: Connection, *, source: str, thread_id: str, prompt_version: int, superseded: Any
+        self,
+        conn: Connection,
+        *,
+        source: str,
+        thread_id: str,
+        prompt_version: int,
+        conversation_end: datetime | None,
+        superseded: Any,
     ) -> tuple[dict[tuple[str, str], dict[str, Any]], bool]:
         table, captures = self._table, self._captures
+        same_state = table.c.conversation_end.is_not_distinct_from(conversation_end)
         capture_consumed = sa.and_(
             captures.c.consumed_end.is_not(None),
             sa.or_(table.c.conversation_end.is_(None), captures.c.consumed_end >= table.c.conversation_end),
@@ -139,6 +147,7 @@ class MemorySignalsPgRepository:
                 table.c.consumed_at,
                 table.c.consumed_by_proposal_id,
                 capture_consumed.label("capture_consumed"),
+                same_state.label("same_state"),
             )
             .select_from(
                 table.outerjoin(
@@ -155,7 +164,7 @@ class MemorySignalsPgRepository:
                 table.c.thread_id == thread_id,
                 table.c.origin == ORIGIN_SESSION_ANALYSIS,
                 table.c.prompt_version < prompt_version,
-                superseded,
+                sa.or_(superseded, same_state),
             )
             .order_by(table.c.prompt_version.desc(), table.c.signal_ordinal)
         )
@@ -164,7 +173,9 @@ class MemorySignalsPgRepository:
             match = carried.setdefault(self._signal_key(row.signal_kind, row.subject), {})
             if match.get("created_at") is None or row.created_at < match["created_at"]:
                 match["created_at"] = row.created_at
-            if "consumed_at" not in match and (row.consumed_at is not None or row.capture_consumed):
+            if not row.same_state or "consumed_at" in match:
+                continue
+            if row.consumed_at is not None or row.capture_consumed:
                 match["consumed_at"] = row.consumed_at or sa.func.now()
                 match["consumed_by_proposal_id"] = row.consumed_by_proposal_id
         previous_consumed = conn.execute(
@@ -172,6 +183,7 @@ class MemorySignalsPgRepository:
                 captures.c.source == source,
                 captures.c.thread_id == thread_id,
                 captures.c.prompt_version < prompt_version,
+                captures.c.conversation_end.is_not_distinct_from(conversation_end),
                 captures.c.consumed_end.is_not(None),
                 sa.or_(captures.c.conversation_end.is_(None), captures.c.consumed_end >= captures.c.conversation_end),
             )
@@ -206,7 +218,12 @@ class MemorySignalsPgRepository:
             if self._is_stale(self._capture_state(conn, source, thread_id, prompt_version), conversation_end):
                 return False
             carried, previous_consumed = self._predecessors(
-                conn, source=source, thread_id=thread_id, prompt_version=prompt_version, superseded=older
+                conn,
+                source=source,
+                thread_id=thread_id,
+                prompt_version=prompt_version,
+                conversation_end=conversation_end,
+                superseded=older,
             )
             conn.execute(sa.delete(table).where(same_conversation))
             unconsumed = 0
