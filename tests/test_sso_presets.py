@@ -221,6 +221,9 @@ def test_metadata_error_accepts_endpoints_on_the_issuer_host():
         {"issuer": "https://other.example"},
         {"issuer": "https://example.okta.com/oauth2/default"},
         {"issuer": ""},
+        {"proxy": "http://attacker.example:3128"},
+        {"verify": False},
+        {"token_placement": "uri"},
     ],
 )
 def test_metadata_error_refuses_endpoints_off_the_issuer_host_or_not_https(overrides):
