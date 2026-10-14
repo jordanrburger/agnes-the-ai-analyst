@@ -150,13 +150,26 @@ docker run --rm \
 
 For rollback discipline: every Alembic revision in this repo has a
 real `downgrade()` body, validated by `test_full_chain_roundtrip` and
-`test_pairwise_roundtrip` on every PR. To roll back one revision in
-production:
+`test_pairwise_roundtrip` on every PR. To roll a database back, stop every app
+process and use the helper, which takes the schema to the exact revision set of
+a release (run it from the image you are leaving, so it knows every applied
+revision):
 
 ```bash
+# From a checkout with the release tags (reads migrations/versions at the tag):
+DATABASE_URL=... python scripts/ops/alembic_downgrade.py --target-ref v1.6.0 --dry-run
+DATABASE_URL=... python scripts/ops/alembic_downgrade.py --target-ref v1.6.0
+
+# Inside the image there is no git history: name the target's head ids instead.
 docker run --rm -e DATABASE_URL=... ghcr.io/keboola/agnes-the-ai-analyst:${IMAGE_TAG} \
-  alembic downgrade -1
+  python scripts/ops/alembic_downgrade.py --target-rev <head-id> --dry-run
 ```
+
+Never use `alembic downgrade -1` (or `<rev>-1`): it is a relative walk, so
+when the revision graph has more than one head it reverts an arbitrary branch,
+more than one revision, or fails with "Ambiguous walk". The helper reverts
+exactly one revision per step, only one that no other applied revision depends
+on.
 
 ### Connection-pool tuning
 
@@ -192,8 +205,8 @@ creation.
 # Upgrade to head
 DATABASE_URL=... alembic upgrade head
 
-# Downgrade by one revision
-DATABASE_URL=... alembic downgrade -1
+# Downgrade to a release's revision set (never `alembic downgrade -1`)
+DATABASE_URL=... python scripts/ops/alembic_downgrade.py --target-ref <tag> --dry-run
 
 # Generate offline SQL (for DBA review)
 DATABASE_URL=... alembic upgrade head --sql > /tmp/up.sql
