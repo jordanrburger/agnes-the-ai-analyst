@@ -594,18 +594,29 @@ and still couldn't answer" apart from "the decision never reached that person".
 
 The measurement consumes session analysis and builds no detector of its own.
 
-- **Asked again.** For a decision with a `question_key`: the `knowledge_missing`
-  conversations on that key that are not in the decision's `considered_threads`
-  *and* whose conversation ended after `decided_at` (the signal's
-  `conversation_end`; its `created_at` is when analysis ran, not when the
-  question was asked). Where `conversation_end` is unknown, it falls back to
-  `created_at`, and the report counts those fallbacks.
+- **Asked again** is measured per *decided question*: a `memory_open_questions`
+  row with status `decided`.
+  - A decision may answer several keys: the one it was recorded for, and any it
+    was linked to (§6.4). Each key is measured on its own row, with that row's
+    `decided_at` (the confirm or link time) and its `considered_threads`. A
+    linked question is therefore counted like any other, and a decision's total
+    is the sum over its keys.
+  - A conversation counts as asked again only if it carries a
+    `knowledge_missing` signal on that key, is not in the row's
+    `considered_threads`, and **started** after the row's `decided_at`. The
+    start time is `session_facets.conversation_start`. A signal records neither
+    when its question was asked nor, through `created_at`, anything but when
+    analysis ran, so only a conversation that began after the decision proves
+    the question came back.
+  - A conversation that spans the decision (started before, ended after), or
+    whose start is unknown, is reported separately as **possibly asked again**.
+    It is never in the KPI, so the rate is a floor rather than an
+    overestimate.
   - Memory's `reopened` flag checks only the snapshot, so a signal newly
-    extracted from an older conversation would count as recurrence. D4 adds the
-    date condition in its own per-key read and does not reuse `reopened`
-    as-is.
-  - An unconsidered conversation that ended *before* the decision still makes
-    the question show as reopened on the Questions tab, which is correct for
+    extracted from an older conversation would count as a recurrence. D4 does
+    not reuse `reopened`; it reads per key with the start-time condition.
+  - An unconsidered conversation from before the decision still makes the
+    question show as reopened on the Questions tab, which is correct for
     triage, but it never counts as asked again.
   - Before SA2-15 it sees only the current signals prompt version.
   - SA2-6's carry-over keeps consumed signals consumed across a version change.
@@ -871,7 +882,7 @@ Each stage is one PR (or a small stack) behind the `company_decisions` switch.
 | **D1** Decision Log | Alembic `company_decisions`; repository; `decision_domain` resource type; service (record, pending → confirm/reject, edit, supersede, retire, reaffirm); REST, CLI, MCP read tools; audit; switch and config keys; React `/decisions` log, detail and record form; user doc; C4 | D0 | An owner records "Travel policy: economy under 6 h" in Finance and supersedes it; a non-owner, a curator and an agent PAT are refused; a reader outside Finance's audience can't see it; a decision recorded for the head of Finance stays pending and invisible to agents until they confirm it, and an admin cannot confirm it for them |
 | **D2** Delivery | `/api/decisions/bundle`; `km_decisions.md` via `src/memory_rules.py` (pull, chat sandbox, Kai tarball); `decision` leg in `knowledge_search`; `company_decision_usage`; the behavior-instruction PR (person-approved) | D1 | A fresh chat answers the travel question citing `dec_…`; with a contradicting memory item delivered, the agent follows the decision and names the conflict |
 | **D3** Decision Requests | `decision_requests` and votes; file (agents → draft), confirm draft, vote, decide, decline, move, withdraw; `DecisionRouter`; inbox kinds; MCP `decision_request_file` with chat preview; "Request a decision" on the Questions tab; the `memory_open_questions` extension (`decided`, `decision_id`), keeping decided questions listed across versions with SA2-6; retire proposals for contradicted items (§8, seam 4); the `decision_request_decided` worker job (§6.6) | D1 | An Open Knowledge Question becomes a request; the owner is notified and decides; the question shows "Decided"; asking the same question again adds a vote rather than a new request; an agent's request reaches no owner until its person confirms the draft |
-| **D4** Never asked twice, v1 | Asked-again per decision from `reopened`; asked-twice rate; time to decision; unowned count; usage-based diagnosis; Health tab and log | D2, D3 | A decided question re-asked in a new conversation shows as asked again, with its diagnosis |
+| **D4** Never asked twice, v1 | Asked-again per decided question (own and linked keys) with the conversation-start condition, not memory's `reopened` (§10); "possibly asked again" reported apart; asked-twice rate; time to decision; unowned count; usage-based diagnosis; Health tab and log | D2, D3 | A decided question re-asked in a new conversation shows as asked again, with its diagnosis |
 | **D5** Never asked twice, v2 | Read recurrence from SA2-15's per-`question_key` API: cross-version history, Topic-merged keys, "asked again, answered" | D4, **SA2-15** (→ SA2-3) | The KPI survives a signals prompt-version change |
 | **D6** Memory interplay | The improvement agent reads decisions; contradiction → a reviewed "contradicts decision X" proposal → `decision_review` request; restatement held. Retire proposals for contradicted items at record time ship in D3, not here | D2, D3; the memory track's slice, after the phase-1 memory pilot (§17) | A signal contradicting an active decision reaches the owner only through a reviewer, never as a memory change to the decision's subject |
 | **D7** Reminders | `decision_reminders` scheduler job: overdue requests to admins, review-due decisions to owners, expiry of unconfirmed pending records and stale drafts | D3 | Each notice is sent once per request or decision; an unconfirmed pending record expires to `rejected` and its recorder is told |
