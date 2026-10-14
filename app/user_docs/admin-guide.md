@@ -107,6 +107,14 @@ Build packages around a job or a team, for example "Sales pipeline" or
 description matter, because analysts see them in their
 [Library](/library).
 
+### Recipes
+
+A recipe is a ready-made, multi-table SQL query that analysts copy or adapt
+in chat. To fix or retire one, open it from the [Library](/library) and
+choose **⋯** → **Edit or delete recipe**. There you can change its title,
+description, status and SQL, or delete it. A recipe set to any status other
+than **Published** is visible to admins only.
+
 ## 4. Share packages with groups
 
 On each package, choose which groups get it and how:
