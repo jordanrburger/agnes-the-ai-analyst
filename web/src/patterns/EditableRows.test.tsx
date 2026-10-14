@@ -192,3 +192,89 @@ describe('EditableRows', () => {
     expect(schedule).toHaveValue('@daily')
   })
 })
+
+interface Relation {
+  key: string
+  name: string
+  from: string
+  evidence: string
+}
+
+const TYPES = [
+  { value: 'customer', label: 'Customer' },
+  { value: 'order', label: 'Order' },
+]
+
+const RELATION_COLUMNS: EditableColumn[] = [
+  { id: 'name', header: 'Name', kind: 'text' },
+  {
+    id: 'from',
+    header: 'From',
+    kind: 'select',
+    options: TYPES,
+    placeholder: 'Pick a type',
+    validate: (value) => (value ? undefined : 'Pick a type.'),
+  },
+  { id: 'evidence', header: 'Evidence required', kind: 'toggle' },
+]
+
+function renderRelations(rows: Relation[]) {
+  const onSubmit = vi.fn().mockResolvedValue(undefined)
+  render(
+    <EditableRows<Relation>
+      label="Relationships"
+      rows={rows}
+      rowKey={(r) => r.key}
+      rowLabel={(r) => r.name || r.key}
+      columns={RELATION_COLUMNS}
+      initial={(r) => ({ name: r.name, from: r.from, evidence: r.evidence })}
+      submitLabel="Save draft"
+      empty={<p>No relationships yet.</p>}
+      add={{
+        label: 'Add relationship',
+        create: (entries) => ({
+          key: `new_${entries.length + 1}`,
+          name: '',
+          from: '',
+          evidence: 'true',
+        }),
+      }}
+      removable
+      onSubmit={onSubmit}
+    />,
+  )
+  return { onSubmit, user: userEvent.setup() }
+}
+
+const PLACED: Relation = { key: 'placed', name: 'placed', from: 'customer', evidence: 'false' }
+
+describe('EditableRows add, remove, select and toggle', () => {
+  it('offers the add button beside the empty state', async () => {
+    const { user } = renderRelations([])
+    expect(screen.getByText('No relationships yet.')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Add relationship' }))
+    expect(screen.getByRole('textbox', { name: 'Name for new_1' })).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: 'Evidence required for new_1' })).toBeChecked()
+  })
+
+  it('sends added rows, leaves removed rows out and validates the select', async () => {
+    const { onSubmit, user } = renderRelations([PLACED])
+    await user.click(screen.getByRole('button', { name: 'Add relationship' }))
+    await user.type(screen.getByRole('textbox', { name: 'Name for new_2' }), 'contains')
+    await user.click(screen.getByRole('button', { name: 'Remove placed' }))
+    await user.click(screen.getByRole('button', { name: 'Save draft' }))
+    expect(screen.getByText('Pick a type.')).toBeTruthy()
+    expect(onSubmit).not.toHaveBeenCalled()
+
+    await user.type(screen.getByRole('combobox', { name: 'From for new_2' }), 'ord')
+    await user.click(await screen.findByRole('option', { name: 'Order' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Evidence required for new_2' }))
+    await user.click(screen.getByRole('button', { name: 'Save draft' }))
+    expect(onSubmit).toHaveBeenCalledWith([
+      {
+        row: expect.objectContaining({ key: 'new_2' }),
+        values: { name: 'contains', from: 'order', evidence: 'false' },
+      },
+    ])
+  })
+})

@@ -1,5 +1,6 @@
-import { Alert, Button, Table, TextInput, ToggleGroup } from '@keboola/design'
+import { Alert, Button, Checkbox, Combobox, Table, TextInput, ToggleGroup } from '@keboola/design'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { matchesAllTerms } from './quickFilter'
 import './patterns.css'
 
 export type RowValues = Readonly<Record<string, string>>
@@ -8,6 +9,8 @@ export interface EditableChoice {
   value: string
   label: string
 }
+
+type Validate = (value: string, values: RowValues, all: readonly RowValues[]) => string | undefined
 
 interface EditableColumnBase {
   id: string
@@ -18,14 +21,25 @@ interface EditableColumnBase {
 export type EditableColumn =
   | (EditableColumnBase & { kind: 'choice'; options: EditableChoice[] })
   | (EditableColumnBase & {
-      kind: 'text'
+      kind: 'select'
+      options: readonly EditableChoice[] | ((values: RowValues) => readonly EditableChoice[])
       placeholder?: string
-      validate?: (value: string, values: RowValues, all: readonly RowValues[]) => string | undefined
+      validate?: Validate
     })
+  | (EditableColumnBase & { kind: 'toggle' })
+  | (EditableColumnBase & { kind: 'text'; placeholder?: string; validate?: Validate })
+
+const TOGGLE_ON = 'true'
+const TOGGLE_OFF = 'false'
 
 export interface EditableRowEntry<R> {
   row: R
   values: RowValues
+}
+
+export interface EditableRowsAdd<R> {
+  label: string
+  create: (entries: readonly EditableRowEntry<R>[]) => R
 }
 
 export interface EditableRowsProps<R> {
@@ -33,12 +47,14 @@ export interface EditableRowsProps<R> {
   rows: readonly R[]
   rowKey: (row: R) => string
   rowLabel: (row: R) => string
-  describe: { header: string; cell: (row: R) => ReactNode }
+  describe?: { header: string; cell: (row: R) => ReactNode }
   columns: EditableColumn[]
   initial: (row: R) => RowValues
   submitLabel: string
   busyLabel?: string
   empty?: ReactNode
+  add?: EditableRowsAdd<R>
+  removable?: boolean
   onSubmit: (entries: EditableRowEntry<R>[]) => Promise<unknown>
   onDirtyChange?: (dirty: boolean) => void
   disabled?: boolean
@@ -50,6 +66,13 @@ function isEnabled(column: EditableColumn, values: RowValues): boolean {
   return column.enabledWhen?.(values) ?? true
 }
 
+function optionsOf(
+  column: Extract<EditableColumn, { kind: 'select' }>,
+  values: RowValues,
+): readonly EditableChoice[] {
+  return typeof column.options === 'function' ? column.options(values) : column.options
+}
+
 function errorsOf<R>(
   columns: EditableColumn[],
   entries: EditableRowEntry<R>[],
@@ -59,7 +82,8 @@ function errorsOf<R>(
   const errors: CellErrors = {}
   for (const { row, values } of entries) {
     for (const column of columns) {
-      if (column.kind !== 'text' || !column.validate || !isEnabled(column, values)) continue
+      if (column.kind === 'choice' || column.kind === 'toggle') continue
+      if (!column.validate || !isEnabled(column, values)) continue
       const error = column.validate(values[column.id] ?? '', values, all)
       if (error) errors[rowKey(row)] = { ...errors[rowKey(row)], [column.id]: error }
     }
@@ -110,12 +134,16 @@ export function EditableRows<R>({
   submitLabel,
   busyLabel,
   empty,
+  add,
+  removable = false,
   onSubmit,
   onDirtyChange,
   disabled = false,
 }: EditableRowsProps<R>) {
   const idPrefix = useId()
   const [edits, setEdits] = useState<Readonly<Record<string, RowValues>>>({})
+  const [added, setAdded] = useState<readonly R[]>([])
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set())
   const [errors, setErrors] = useState<CellErrors | null>(null)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -123,19 +151,57 @@ export function EditableRows<R>({
   if (shownRows !== rows) {
     setShownRows(rows)
     setEdits({})
+    setAdded([])
+    setRemoved(new Set())
     setErrors(null)
     setSubmitError(null)
   }
-  const entries = rows.map((row) => ({ row, values: edits[rowKey(row)] ?? initial(row) }))
-  const dirty = entries.some(({ row, values }) => {
-    const start = initial(row)
-    return columns.some((column) => (values[column.id] ?? '') !== (start[column.id] ?? ''))
-  })
+  const entries = [...rows, ...added]
+    .filter((row) => !removed.has(rowKey(row)))
+    .map((row) => ({ row, values: edits[rowKey(row)] ?? initial(row) }))
+  const dirty =
+    added.length > 0 ||
+    removed.size > 0 ||
+    entries.some(({ row, values }) => {
+      const start = initial(row)
+      return columns.some((column) => (values[column.id] ?? '') !== (start[column.id] ?? ''))
+    })
   useReportDirty(dirty, onDirtyChange)
-  if (rows.length === 0) return <div className="editable-rows__empty">{empty}</div>
+  const locked = busy || disabled
+  const addButton = add && (
+    <div>
+      <Button
+        type="button"
+        variant="secondary"
+        size="small"
+        disabled={locked}
+        onClick={() => {
+          setAdded((prev) => [...prev, add.create(entries)])
+          setSubmitError(null)
+        }}
+      >
+        {add.label}
+      </Button>
+    </div>
+  )
+  if (entries.length === 0 && !dirty)
+    return add ? (
+      <div className="editable-rows">
+        <div className="editable-rows__empty">{empty}</div>
+        {addButton}
+      </div>
+    ) : (
+      <div className="editable-rows__empty">{empty}</div>
+    )
   const shown = errors && errorsOf(columns, entries, rowKey)
   const setCell = (row: R, values: RowValues, column: string, value: string) => {
     setEdits((prev) => ({ ...prev, [rowKey(row)]: { ...values, [column]: value } }))
+    setSubmitError(null)
+  }
+  const remove = (row: R) => {
+    const key = rowKey(row)
+    setAdded((prev) => prev.filter((other) => rowKey(other) !== key))
+    if (rows.some((other) => rowKey(other) === key)) setRemoved((prev) => new Set(prev).add(key))
     setSubmitError(null)
   }
   const submit = async () => {
@@ -156,77 +222,151 @@ export function EditableRows<R>({
   const invalid = shown ? errorCount(shown) : 0
   return (
     <div className="editable-rows">
-      <div className="data-table-wrap">
-        <table className="data-table" aria-label={label}>
-          <thead>
-            <tr>
-              <th>{describe.header}</th>
-              {columns.map((column) => (
-                <th key={column.id}>{column.header}</th>
-              ))}
-            </tr>
-          </thead>
-          <Table.Body>
-            {entries.map(({ row, values }) => {
-              const key = rowKey(row)
-              const name = rowLabel(row)
-              return (
-                <Table.Row key={key}>
-                  <Table.Cell>{describe.cell(row)}</Table.Cell>
-                  {columns.map((column) => {
-                    const enabled = isEnabled(column, values)
-                    const value = values[column.id] ?? ''
-                    const cellLabel = `${column.header} for ${name}`
-                    if (column.kind === 'choice')
+      {entries.length === 0 ? (
+        <div className="editable-rows__empty">{empty}</div>
+      ) : (
+        <div className="data-table-wrap">
+          <table className="data-table" aria-label={label}>
+            <thead>
+              <tr>
+                {describe && <th>{describe.header}</th>}
+                {columns.map((column) => (
+                  <th key={column.id}>{column.header}</th>
+                ))}
+                {removable && (
+                  <th>
+                    <span className="tw:sr-only">Remove</span>
+                  </th>
+                )}
+              </tr>
+            </thead>
+            <Table.Body>
+              {entries.map(({ row, values }) => {
+                const key = rowKey(row)
+                const name = rowLabel(row)
+                return (
+                  <Table.Row key={key}>
+                    {describe && <Table.Cell>{describe.cell(row)}</Table.Cell>}
+                    {columns.map((column) => {
+                      const enabled = isEnabled(column, values)
+                      const value = values[column.id] ?? ''
+                      const cellLabel = `${column.header} for ${name}`
+                      const cellDisabled = !enabled || locked
+                      if (column.kind === 'choice')
+                        return (
+                          <Table.Cell key={column.id}>
+                            <ToggleGroup
+                              type="single"
+                              size="small"
+                              aria-label={cellLabel}
+                              value={value}
+                              disabled={cellDisabled}
+                              onValueChange={(next) => {
+                                if (next) setCell(row, values, column.id, next)
+                              }}
+                            >
+                              {column.options.map((option) => (
+                                <ToggleGroup.Item key={option.value} value={option.value}>
+                                  {option.label}
+                                </ToggleGroup.Item>
+                              ))}
+                            </ToggleGroup>
+                          </Table.Cell>
+                        )
+                      if (column.kind === 'toggle')
+                        return (
+                          <Table.Cell key={column.id}>
+                            <Checkbox
+                              aria-label={cellLabel}
+                              checked={enabled && value === TOGGLE_ON}
+                              disabled={cellDisabled}
+                              onCheckedChange={(next) =>
+                                setCell(
+                                  row,
+                                  values,
+                                  column.id,
+                                  next === true ? TOGGLE_ON : TOGGLE_OFF,
+                                )
+                              }
+                            />
+                          </Table.Cell>
+                        )
+                      const error = shown?.[key]?.[column.id]
+                      const errorId = `${idPrefix}-${key}-${column.id}-error`
+                      const errorText = error && (
+                        <span id={errorId} className="editable-rows__error">
+                          {error}
+                        </span>
+                      )
+                      if (column.kind === 'select') {
+                        const options = optionsOf(column, values)
+                        return (
+                          <Table.Cell key={column.id}>
+                            <Combobox<EditableChoice>
+                              aria-label={cellLabel}
+                              aria-invalid={error ? true : undefined}
+                              aria-describedby={error ? errorId : undefined}
+                              sizing="small"
+                              state={error ? 'error' : 'default'}
+                              placeholder={column.placeholder}
+                              items={options}
+                              value={
+                                enabled
+                                  ? (options.find((option) => option.value === value) ?? null)
+                                  : null
+                              }
+                              allowClear={false}
+                              disabled={cellDisabled}
+                              filter={(option, query) => matchesAllTerms(option.label, query)}
+                              itemToStringLabel={(option) => option.label}
+                              isItemEqualToValue={(a, b) => a.value === b.value}
+                              onValueChange={(next) => {
+                                if (next) setCell(row, values, column.id, next.value)
+                              }}
+                            />
+                            {errorText}
+                          </Table.Cell>
+                        )
+                      }
                       return (
                         <Table.Cell key={column.id}>
-                          <ToggleGroup
-                            type="single"
-                            size="small"
+                          <TextInput
+                            sizing="small"
                             aria-label={cellLabel}
-                            value={value}
-                            disabled={!enabled || busy || disabled}
-                            onValueChange={(next) => {
-                              if (next) setCell(row, values, column.id, next)
-                            }}
-                          >
-                            {column.options.map((option) => (
-                              <ToggleGroup.Item key={option.value} value={option.value}>
-                                {option.label}
-                              </ToggleGroup.Item>
-                            ))}
-                          </ToggleGroup>
+                            aria-invalid={error ? true : undefined}
+                            aria-describedby={error ? errorId : undefined}
+                            state={error ? 'error' : 'default'}
+                            placeholder={column.placeholder}
+                            value={enabled ? value : ''}
+                            disabled={cellDisabled}
+                            onValueChange={(next) => setCell(row, values, column.id, next)}
+                          />
+                          {errorText}
                         </Table.Cell>
                       )
-                    const error = shown?.[key]?.[column.id]
-                    const errorId = `${idPrefix}-${key}-${column.id}-error`
-                    return (
-                      <Table.Cell key={column.id}>
-                        <TextInput
-                          sizing="small"
-                          aria-label={cellLabel}
-                          aria-invalid={error ? true : undefined}
-                          aria-describedby={error ? errorId : undefined}
-                          state={error ? 'error' : 'default'}
-                          placeholder={column.placeholder}
-                          value={enabled ? value : ''}
-                          disabled={!enabled || busy || disabled}
-                          onValueChange={(next) => setCell(row, values, column.id, next)}
-                        />
-                        {error && (
-                          <span id={errorId} className="editable-rows__error">
-                            {error}
-                          </span>
-                        )}
+                    })}
+                    {removable && (
+                      <Table.Cell>
+                        <Button
+                          type="button"
+                          variant="danger"
+                          size="small"
+                          aria-label={`Remove ${name}`}
+                          disabled={locked}
+                          onClick={() => remove(row)}
+                        >
+                          Remove
+                        </Button>
                       </Table.Cell>
-                    )
-                  })}
-                </Table.Row>
-              )
-            })}
-          </Table.Body>
-        </table>
-      </div>
+                    )}
+                  </Table.Row>
+                )
+              })}
+            </Table.Body>
+          </table>
+        </div>
+      )}
+      {addButton}
       {invalid > 0 && (
         <Alert variant="error">
           {invalid === 1 ? 'Fix 1 field before saving.' : `Fix ${invalid} fields before saving.`}
@@ -234,7 +374,7 @@ export function EditableRows<R>({
       )}
       {submitError && <Alert variant="error">{submitError}</Alert>}
       <div className="form-page__actions">
-        <Button type="button" disabled={busy || disabled} onClick={() => void submit()}>
+        <Button type="button" disabled={locked} onClick={() => void submit()}>
           {busy && busyLabel ? busyLabel : submitLabel}
         </Button>
       </div>
