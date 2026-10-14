@@ -1,7 +1,7 @@
 """session_failure_issues + session_facets.tool_error_count_by_name
 
-Revision ID: 0302_session_failure_issues
-Revises: 0301_session_facets_user_agent
+Revision ID: 0307_session_failure_issues
+Revises: 0306_session_facets_user_agent
 Create Date: 2026-10-14
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0302_session_failure_issues"
-down_revision: str | Sequence[str] | None = "0301_session_facets_user_agent"
+revision: str = "0307_session_failure_issues"
+down_revision: str | Sequence[str] | None = "0306_session_facets_user_agent"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
