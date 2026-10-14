@@ -131,6 +131,10 @@ _Avoid_: Ingest run, run
 A Claim Graph Ingest holds back because its Document is known but not yet ready to check the Quote against; the Claim Producer sends it again later.
 _Avoid_: Pending claim
 
+**Graph Mode**:
+Whether one agent's runs may use the Knowledge Graph: all (the default) or none. With none the agent is not told the graph exists and cannot query it, while every other agent keeps it. It never turns the graph on where the instance has it off.
+_Avoid_: Graph scope, fact access, graph toggle
+
 **Rejected Claim**:
 A Claim Graph Ingest refuses because its Document is unknown or its Quote is not found verbatim in it. Unlike a Deferred Claim, it is not expected back on its own: sending it again helps only once the cause is fixed, such as the missing Document arriving.
 _Avoid_: Rejected fact
@@ -230,7 +234,7 @@ One slice of a Crawl that covers one drive or folder, run in parallel with its s
 _Avoid_: Split, child run, parallel crawl
 
 **Folder Reindex**:
-An update of one folder of a Collection fed by a Scope, asked for by any reader of the Collection and run apart from the Connection's Crawl: new and changed Documents in the folder and its subfolders are indexed, and Documents whose files are gone are removed. Not a re-ingest, which processes one Document again from the content Agnes already stores.
+An update of one folder of a Collection fed by a Scope, asked for by a reader of the Collection (under the Document model, one who can also open the folder in SharePoint) and run apart from the Connection's Crawl: new and changed Documents in the folder and its subfolders are indexed, and Documents whose files are gone are removed. Under the Document model, reindexed Documents wait for a Permission Check before anyone can read them, and its counts cover only Documents the reader may read. Not a re-ingest, which processes one Document again from the content Agnes already stores.
 _Avoid_: Resync, refresh, re-crawl, folder sync
 
 ### SharePoint Access
@@ -250,6 +254,10 @@ _Avoid_: Permission set, access list, ACL (unqualified)
 **ACL Binding**:
 The link from one Document to the ACL Set that applies to it. A Document with no current ACL Binding is hidden from everyone while the Document model is on.
 _Avoid_: Binding (unqualified, it also means a person's linked Entra identity), permission link
+
+**Permission Check**:
+The background step that links a Document written outside the regular sync, such as by a Folder Reindex, to its ACL Set and marks its ACL Binding current. Until it runs, the Document is hidden under the Document model.
+_Avoid_: Approval, content verification
 
 **Permission Walk**:
 One full listing of a SharePoint library that finds every folder and file with its own permissions, reads their ACL Sets and links every held Document to its ACL Set. An admin starts it.
@@ -386,6 +394,10 @@ _Avoid_: Beta, experiment, feature flag (a UI preview is one page, and the ratin
 **Mention**:
 A named person in an artifact comment or reply, stored as data so they can be notified; only someone who can read that thread can be mentioned.
 _Avoid_: Tag, ping
+
+**Follow**:
+A person's own interest in an Artifact, created by interacting with it (creating, publishing, commenting, being mentioned or shared with, or opening it) or by hand. Only a Follow that came from opening expires. It decides which of the Artifact's events concern the person, and is private to them. Not a Watch, which is the delivery subscription that routes changes into a channel.
+_Avoid_: Subscribe, bookmark
 
 **Instruction Artifact**:
 An Artifact an agent follows as its instructions, in chat and in Voice Calls, always at its latest version; a call keeps the version it started with. Its Editors can therefore change how the agent behaves, and a person may use the agent only if they can read the Artifact themselves. When the agent can no longer read it, the agent refuses to work rather than fall back to older instructions.

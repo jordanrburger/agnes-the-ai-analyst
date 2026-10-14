@@ -11,7 +11,7 @@ import {
   Users,
 } from '@keboola/design/icons'
 import { useRef, useState, type MouseEvent, type ReactNode } from 'react'
-import type { Column } from '../../patterns'
+import { formatExact, formatTimestamp, type Column } from '../../patterns'
 import { STATUS_INK } from '../../theme/status-ink'
 import { Snippet } from './Snippet'
 import { plural } from './format'
@@ -61,23 +61,10 @@ export function isMine(row: ArtifactRowData, me: string | null): boolean {
   return me !== null && row.owner_user_id === me
 }
 
-const FULL_DATE = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
-
 export function dateText(iso: string | null | undefined, now = new Date()) {
-  if (!iso) return { label: '—', title: undefined }
-  const then = new Date(iso)
-  if (Number.isNaN(then.getTime())) return { label: '—', title: undefined }
-  const title = FULL_DATE.format(then)
-  const minutes = Math.round((now.getTime() - then.getTime()) / 60000)
-  if (minutes < 1) return { label: 'Just now', title }
-  if (minutes < 60) return { label: `${minutes} min ago`, title }
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return { label: `${hours} h ago`, title }
-  const days = Math.round(hours / 24)
-  if (days < 30) return { label: `${days} d ago`, title }
-  const months = Math.round(days / 30.4)
-  if (months < 12) return { label: `${months} mo ago`, title }
-  return { label: `${Math.round(days / 365)} y ago`, title }
+  const label = formatTimestamp(iso, { now })
+  if (!label) return { label: '—', title: undefined }
+  return { label, title: formatExact(iso) || undefined }
 }
 
 function expiresInDays(row: ArtifactRowData, now: Date): number | null {

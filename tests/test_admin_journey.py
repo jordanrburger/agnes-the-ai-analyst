@@ -317,7 +317,7 @@ class TestStepIsolation:
 
         monkeypatch.setattr(repos, "data_packages_repo", lambda: _Raises())
         c = seeded_app["client"]
-        resp = c.get("/admin", headers=_auth(seeded_app["admin_token"]))
+        resp = c.get("/_legacy/admin", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200
         assert "Could not be checked" in resp.text
 
@@ -358,7 +358,7 @@ class TestChainSemantics:
 class TestHubRendersTheChain:
     def test_the_open_panel_leads_with_the_next_step(self, seeded_app):
         c = seeded_app["client"]
-        body = c.get("/admin", headers=_auth(seeded_app["admin_token"])).text
+        body = c.get("/_legacy/admin", headers=_auth(seeded_app["admin_token"])).text
         setup = resolve_journey()["setup"]
         if setup["complete"]:
             pytest.skip("fixture instance is fully set up")

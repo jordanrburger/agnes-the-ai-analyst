@@ -23,7 +23,7 @@ goes out:
 
     # 3. upgrade the copy (alembic on PG; boot the new image on DuckDB, which
     #    runs src/system_plugin_reconcile at startup)
-    AGNES_DB_URL="$COPY_URL" alembic upgrade head
+    AGNES_DB_URL="$COPY_URL" alembic upgrade heads
 
     # 4. snapshot again, and compare
     scripts/verify_everyone_scope_migration.py snapshot \\
