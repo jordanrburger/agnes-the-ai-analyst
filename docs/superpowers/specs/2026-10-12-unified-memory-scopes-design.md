@@ -410,8 +410,9 @@ only uploaded analyst sessions may have none yet (one is created on a first
 web conversation). The M9 router therefore resolves the owner's default agent
 through `agents_repo().get_or_create_default` before it writes, as the web chat
 does. A new default agent starts in `propose`, so its first automatic notes
-wait for the person. From M11 the router writes to `user:<owner>` and needs no
-agent.
+wait for the person. From M11 the router still calls `write_memory` with the
+default agent, and M11's re-pointed `write_memory` resolves that to the
+`user:<owner>` scope, so the note lands at `user:<owner>`.
 
 #### 5.4.1 Auto-apply and its safeguards (U5, counter-proposal)
 
@@ -489,7 +490,10 @@ instance.
 **The hold** (2026-10-12, until Zdenek Srotyr's re-review of U5). Automatic
 capture always writes its notes pending, under every setting: the router passes
 `always_pending=True` (M9), and M9a's agent router does the same. The gates
-above are built and tested, but switched off in one place. Lifting the hold
+above (the first-person and instruction checks, the next-chat notice with
+undo, the "added automatically" mark) are **not built yet**: they are
+milestone M9b, planned only once the U5 re-review rules for them. Gate 1
+(typed text only) and gate 5 (capped and logged) ship with M9. Lifting the hold
 for personal notes does not by itself let an agent's lessons apply on write:
 that needs its own ruling.
 
@@ -579,8 +583,9 @@ explicit-capture signal carrying `agent_id` for provenance, and the
 organisation pipeline reviews it like any other. As today, the pending note
 becomes `suggested` and leaves the agent's notebook: the owner chooses between
 keeping a lesson for the agent (approve) and handing it to the organisation
-(suggest). M13's promotion, which keeps the source note and links it, replaces
-that choice later (§9). Reviewers see "learned in agent *name*" from the
+(suggest). Once a lesson is approved, M13's promotion of an active note
+submits it for review while it stays in the agent's notebook, linked (§9); a
+pending lesson keeps today's two choices. Reviewers see "learned in agent *name*" from the
 evidence's `agent_id`. Nothing reaches `all` or `group:*` from an agent's runs
 any other way.
 
@@ -632,14 +637,17 @@ Every repository read of `memory_items`, `memory_item_revisions`,
 takes a `MemoryReader`, the set of scopes it admits, and filters in SQL on the
 indexed scope columns. There is no unscoped list method. The readers:
 
-- `MemoryReader.for_principal(principal)`: what a person or a session may read
-  (§3, §8.1);
-- `MemoryReader.organisation()`: `all` and `group:*` only, and signals with
-  `owner_user_id IS NULL`. The improvement agent, the check job, the re-check
-  job, the reviewer routes, the pipeline view, Impact and the admin lists use
-  it and only it;
-- `MemoryReader.owner_of(user_id)` / `owner_of_agent(agent_id)`: the owner's
-  curation surfaces;
+- `MemoryReader.member(group_ids)` (M10) and the session readers `agent_run`,
+  `agent_shared` and `export_metadata` (M11): what a person or a session may
+  read (§3, §8.1);
+- `MemoryReader.organisation()`: `all` and `group:*` only, and signals of no
+  routed origin (neither M9's personal nor M9a's agent-capture origins) and
+  with `owner_user_id IS NULL`. The improvement agent, the check job, the
+  re-check job, the reviewer routes, the pipeline view, Impact and the admin
+  lists use it and only it;
+- `MemoryReader.notebook_of_user(user_id)` / `notebook_of_agent(agent_id)`
+  (M11): the owner's curation surfaces; the routers' own readers for their
+  signals (`personal_signals_of`, M10; `agent_router`, M10 for M9a);
 - the erase path (§7.3), the only one that touches another person's personal
   rows, and only to delete them.
 
@@ -736,7 +744,8 @@ One renderer writes every note file, so the precedence header and the identity o
 each rule (item id and revision) are written once. The files keep their names
 and places: `.claude/rules/km_approved.md` (organisation),
 `.claude/rules/agnes_memory.md` (personal, now on every provider, not only the
-engine), `.claude/agent-memory.md` (agent). This is the "one budget for
+engine), `.claude/rules/agent_memory.md` (agent; it moves from
+`.claude/agent-memory.md`, which Claude Code does not load, §14). This is the "one budget for
 `.claude/rules/`" the rebuild's §8.3 asked for.
 
 ### 8.3 Retrieval
@@ -932,7 +941,8 @@ built, after the in-flight M6 migrations (§15).
 | | Milestone | Migration | Depends on |
 |---|---|---|---|
 | **M8** | **Note quality.** `agnes_memory.md` renders dates; `remember`'s description resolves relative dates, names the subject, and allows people the person works with (§10). Measured on B1. | none | — |
-| **M9** | **Personal signals, into today's notebook.** Requires corporate memory (U12). Facet kind `user_stated_self` (prompt version 4), the personal excerpt pass, the re-run for personal-hint drafts, `memory_signals.owner_user_id`, the router writing through `write_memory` into `agent_memories` (pending notes linked to their signal by `capture_id`), the `personal_memory_capture` switch, and the B2 arm. | small | M8 |
+| **M9** | **Personal signals, into today's notebook.** Requires corporate memory (U12). Facet kind `user_stated_self` (defined at the signals prompt version after v5; v5 ships its structure only, 2026-10-14), the personal excerpt pass, the re-run for personal-hint drafts, `memory_signals.owner_user_id`, the router writing through `write_memory` into `agent_memories` (pending notes linked to their signal by `capture_id`), the `personal_memory_capture` switch, and the B2 arm. | small | M8 |
+| **M9b** | **Auto-apply and its safeguards** (§5.4.1, U5). Gates 2–4: the first-person and instruction checks, `agent_memories.captured_signal_id` and `auto_applied_at`, the next-chat notice with undo and the "added automatically" mark. Planned only after the U5 re-review; until then every captured note waits. | small | M9 |
 | **M9a** | **Agent lessons, into the agent's notebook** (§5.5). `ConversationRecord.agent_id` (with session analysis), `memory_signals.agent_id` and `improvement_proposal_evidence.agent_id`, the organisation reads' exclusion of the agent-capture origins, the agent router writing pending `agent:<id>` notes through `write_memory`, `suggest_note` carrying `agent_id`, and the `agent_memory_capture` switch. | small | M9 |
 | **M10** | **Scopes on `memory_items`.** `audience` → `scope`, group names → ids, the scope columns, `MemoryReader` on every read, the organisation reader in the pipeline (excluding M9's personal and M9a's agent-capture origins), the isolation sweep. No personal rows yet. If #4465's R3 is ruled, `channel` joins the scope kinds (`scope_channel_id`). | yes | M6, M9, M9a |
 | **M11** | **Notebooks move into `memory_items`.** The §4.2 migration, `write_memory` re-pointed, the façade, `user_memory_settings`, personal hard erase, the admin counts and erase, the admin read removed, `agent_memories` and its DuckDB pair deleted. | yes | M9, M10 |

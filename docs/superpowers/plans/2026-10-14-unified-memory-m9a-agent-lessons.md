@@ -12,6 +12,11 @@
 
 ## Global Constraints
 
+- **Cross-plan review of 2026-10-14** (supersedes anything below that contradicts it):
+  - **Retention, as M9's.** A dropped lesson's signal (duplicate, declined, refused) is deleted, unconsumed ones older than 14 days are deleted at each routing, and deleting an agent's note deletes the signal behind it. `src/session_purge.py::purge_user` also deletes `memory_signals` with `origin = 'agent_capture' AND user_id = :user` (the caller's words). Task 3's test asserts the `agent_capture` rows left after the duplicate, the stale and the deleted cases, as M9's `test_a_personal_subject_never_lingers_after_routing_expiry_or_deletion` does.
+  - **The organisation reads keep `owner_user_id IS NULL`** beside the routed-origin exclusion.
+  - **Readers.** Once M10 lands, the router's reads take `MemoryReader.agent_router(agent_id)` (M10 adds it).
+
 - **Order.** Build after M9 (#4314) merges: this plan reuses M9's router module layout, `content_hash`, the lookback constant and M9's migration pattern. Until then, build on M9's branch.
 - **Which conversations are an agent's** (U16): a chat session whose `agent_id` is a named agent (`agents.is_default` false) — web chat with a named agent, the agent API's sessions and one-shot responses, scheduled runs, and a delegated child session (the delegate's). The default agent's conversations and uploaded analyst sessions stay in the organisation loop, unchanged.
 - **Where signals go** (U17): organisation-kind signals (`user_taught`, `user_corrected`, `source_gap`) from an agent's conversation become pending notes in the agent's notebook; `user_stated_self` stays personal (M9); `knowledge_missing` stays in the organisation's Open Knowledge Questions (§18 Q14).
@@ -112,7 +117,8 @@ git commit -m "feat(session-analysis): a conversation record keeps its agent"
   - `record_agent_decline(*, agent_id: str, content_hash: str) -> None` (idempotent), `agent_declined(*, agent_id: str, content_hash: str) -> bool`
   - `agent_routing_lock(agent_id: str) -> ContextManager[None]`
   - `record_direct(..., agent_id: str | None = None)`; `suggest_note(...)` writes the note's `agent_memories.agent_id` on the signal it creates
-- Every organisation read that admits non-session origins (`list_signals(include_direct=True)`, `counts_by_kind(include_direct=True)`, `claim_direct`, `volume_since`) excludes `ROUTED_ORIGINS`. M9's `owner_user_id IS NULL` conditions on those four reads are replaced by this origin exclusion.
+- Every organisation read that admits non-session origins (`list_signals(include_direct=True)`, `counts_by_kind(include_direct=True)`, `claim_direct`, `volume_since`) excludes `ROUTED_ORIGINS`, beside M9's `owner_user_id IS NULL` conditions, which stay.
+  - `delete_stale_agent_signals(*, before: datetime) -> int` and `delete_agent_signal_for_note(note_id: str) -> int`; `mark_agent_routed(..., note_id=None)` deletes the signal instead of marking it (as M9's personal ones do, so a dropped lesson's text never lingers).
 
 - [ ] **Step 1: Write the failing test** (exception 2: a security property)
 
@@ -255,7 +261,7 @@ ROUTED_ORIGINS = frozenset(
 
 Add `ORIGIN_AGENT_CAPTURE: (("agent_id", "source", "thread_id", "content_hash"), "origin = 'agent_capture'")` and `ORIGIN_AGENT_DECLINE: (("agent_id", "content_hash"), "origin = 'agent_decline'")` to `_CONFLICT_KEYS`.
 
-Replace the `table.c.owner_user_id.is_(None)` conditions M9 added to `list_signals`, `counts_by_kind`, `claim_direct` and `volume_since` with `table.c.origin.notin_(ROUTED_ORIGINS)`. Leave `signals_for_conversation` as it is: it reads only `origin = 'session_analysis'`, and its `owner_user_id IS NULL` and `consumed_at IS NULL` filters stay.
+Add `table.c.origin.notin_(ROUTED_ORIGINS)` beside the `table.c.owner_user_id.is_(None)` conditions M9 added to `list_signals`, `counts_by_kind`, `claim_direct` and `volume_since`; keep both. Leave `signals_for_conversation` as it is: it reads only `origin = 'session_analysis'`, and its `owner_user_id IS NULL` and `consumed_at IS NULL` filters stay.
 
 Add the agent methods, mirroring M9's personal ones with `agent_id` in place of `owner_user_id`:
 
@@ -308,12 +314,30 @@ Add the agent methods, mirroring M9's personal ones with `agent_id` in place of 
 
     def mark_agent_routed(self, signal_id: str, *, note_id: str | None) -> None:
         table = self._table
+        mine = sa.and_(table.c.id == signal_id, table.c.origin == ORIGIN_AGENT_CAPTURE)
         with self._engine.begin() as conn:
-            conn.execute(
-                sa.update(table)
-                .where(table.c.id == signal_id, table.c.origin == ORIGIN_AGENT_CAPTURE)
-                .values(consumed_at=sa.func.now(), capture_id=note_id)
+            if note_id is None:
+                conn.execute(sa.delete(table).where(mine))
+            else:
+                conn.execute(sa.update(table).where(mine).values(consumed_at=sa.func.now(), capture_id=note_id))
+
+    def delete_stale_agent_signals(self, *, before: datetime) -> int:
+        table = self._table
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.delete(table).where(
+                    table.c.origin == ORIGIN_AGENT_CAPTURE, table.c.consumed_at.is_(None), table.c.created_at < before
+                )
             )
+        return int(result.rowcount or 0)
+
+    def delete_agent_signal_for_note(self, note_id: str) -> int:
+        table = self._table
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.delete(table).where(table.c.origin == ORIGIN_AGENT_CAPTURE, table.c.capture_id == note_id)
+            )
+        return int(result.rowcount or 0)
 
     def record_agent_decline(self, *, agent_id: str, content_hash: str) -> None:
         stmt = pg_insert(self._table).values(
@@ -644,7 +668,7 @@ def _lookback_start() -> datetime:
 
 def _shared_or_memory_off(thread_id: str) -> bool:
     session = chat_session_repo().get_session(thread_id)
-    return session is None or bool(session.memory_off)
+    return session is None or bool(session.memory_off) or bool(session.is_co_session)
 
 
 def capturing_agent(record: ConversationRecord, *, arrived_at: datetime | None) -> dict | None:
@@ -685,6 +709,7 @@ def route_agent(agent_id: str) -> dict[str, int]:
     agent = agents_repo().get_by_id(agent_id)
     if not agent:
         return counts
+    signals.delete_stale_agent_signals(before=_lookback_start())
     with signals.agent_routing_lock(agent_id):
         cfg = current_memory_config()
         while True:
@@ -746,7 +771,7 @@ def _route_batch(signals, pending, agent, cfg, counts) -> bool:
 Why these choices (they go in the PR description, not in code):
 - `session_id=None`: the note never names the caller's conversation, so neither the owner's notes list nor a later `suggest_note` thread points at a session the owner cannot open, and `write_memory` cannot stamp an unrelated open turn on it (a deferred finding of M9's review). `suggest_note` then uses `note:<id>` as the signal's thread.
 - `_known` checks organisation items through the owner's own audience, because the router runs as no particular caller: a lesson the owner's organisation already receives is not proposed again.
-- `_shared_or_memory_off` treats a missing session as shared. Named agents never run in co-sessions (a co-session has no agent), so M9's co-session check is not needed here.
+- `_shared_or_memory_off` treats a missing session as shared, and checks `is_co_session` explicitly: a co-session row carries no agent, but the manager can still resolve one for it, so the check does not rely on that.
 
 - [ ] **Step 5: Record a decline when an agent's note is deleted**
 
@@ -765,6 +790,7 @@ def _record_personal_decline(agent_id: str, note: dict) -> None:
             memory_signals_repo().record_personal_decline(owner_user_id=str(agent["owner_user_id"]), content_hash=digest)
         else:
             memory_signals_repo().record_agent_decline(agent_id=agent_id, content_hash=digest)
+            memory_signals_repo().delete_agent_signal_for_note(str(note.get("id") or ""))
     except RequiresPostgresBackend:
         return
     except Exception:

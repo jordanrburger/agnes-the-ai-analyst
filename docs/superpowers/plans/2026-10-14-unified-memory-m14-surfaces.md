@@ -27,6 +27,12 @@
 
 ## Global Constraints
 
+- **Cross-plan review of 2026-10-14** (supersedes anything below that contradicts it):
+  - **Task 1 carries only the hold.** `AUTO_APPLY_HELD` drives `always_pending=True` in M9's router and nothing else: there is no `auto_apply_allowed`, M9's `_store` takes no `quote`, and M9's routing test asserts every captured note is `pending` under `auto`. The gates of spec §5.4.1 (first-person and instruction checks, the next-chat notice, the "added automatically" mark) are milestone M9b, planned after the U5 re-review; M14 neither builds nor tests them. `automatic_capture_state()` returns `off` or `held` until M9b exists.
+  - **The budget comes from M12.** M14 builds after M12: it imports neither `_MEMORY_BUDGET_CHARS` (M12 deletes it) nor `_in_budget_ids(reader)` (M12 changes its signature). The page's "in use" count and character figure read M12's `within_share` for the personal share (`quota(PERSONAL) × CHARS_PER_TOKEN`), the same number delivery uses.
+  - **"Your agents" lists only the agent's own lessons.** The view reads the owner's agents' notes at `agent:<id>` with `status=pending` (M9a's router writes them shared), never a caller's `agent:<id>/user:<caller>` notes, and its rows carry no `written_by_user_id` or `source_session_id` (U18, spec §11).
+  - **The isolation sweep covers the new routes.** Add `/api/me/memory` to the sweep's `PREFIXES`; the owner's own reads of `/api/me/memory/notes*` go on M11's `OWNER_READS` allow-list.
+
 **From the spec, verbatim:**
 
 - §11: "The CLI must not use `--scope` for Memory Scope: CLAUDE.md reserves it for `auto|local|server`. Every new route declares its audit posture, catalogues its actions in `src/audit_events.py` through `log_safe`, and gets a CLI command and an MCP classification, per the `CONTRIBUTING.md` sync-map."
@@ -52,7 +58,7 @@
 
 **For this milestone:**
 
-- **Order.** Build after M11 and M13 are merged (spec §14), so after M9, M9a and M10 too. M12 may land before or after; nothing here depends on it. This milestone moves surfaces Zdenek Srotyr owns (`/me/memories`, `/api/me/memory/notes`, `agnes memory notes`). Ask him for review, and do not arm auto-merge until he approves.
+- **Order.** Build after M11, M12 and M13 are merged, so after M9, M9a and M10 too. M14 uses M12's budget (cross-plan review below). This milestone moves surfaces Zdenek Srotyr owns (`/me/memories`, `/api/me/memory/notes`, `agnes memory notes`). Ask him for review, and do not arm auto-merge until he approves.
 - **The hold stands.** This PR does not lift it. It makes the hold one constant (Task 1) that the page reads, so lifting it later is a one-line PR that changes the page's wording without touching the page.
 - **Names from M11's Produces blocks, used exactly:**
   - `MemoryReader.notebook_of_user(user_id)` (`src/corporate_memory/scope.py`);
@@ -111,7 +117,7 @@ Each is a call the spec leaves open. The cost line says what it costs if it is w
 3. **The person's promotion audit row carries no link or signal id.**
    - `agent.memory.promote` from `/api/me/memory/notes` writes `{memory_id, surface, statement_length}`.
    - The signal's thread is `promotion:<link id>` (§9), so either id in an audit row an admin can read would join the organisation's signal to the person's note.
-   - M13's façade row writes both ids. The PR asks M13's owner to drop them there too (see the spec gap in the PR body).
+   - M13's façade row writes neither id either (settled 2026-10-14).
 
    *Cost if wrong:* the two rows differ in parameters until they are aligned.
 4. **Page layout.**
@@ -550,7 +556,7 @@ def erase_note(*, user_id: str, reader: MemoryReader, note: dict[str, Any]) -> N
 
 Notes on these two functions:
 - **`promote` is M13's operation, not a second one.** `promote_note` owns every check: availability, statement length, the hourly cap, the note being active, and a pending link. Its refusals reach the person with the façade's messages.
-  - The audit row is the one place this route differs from the façade. It carries `statement_length` and no link or signal id (Ruling 3).
+  - The audit row matches the façade's: `statement_length` and no link or signal id (Ruling 3).
   - `_refuse_note_text` is not applied to the statement: `promote_note` caps it at `MAX_STATEMENT_CHARS` itself.
 - **Archive and approve keep today's quirks.** An archive of a removed note is a silent no-op, as `remove_note` is today (`:246-247`). An approve with no text on a note that is not waiting is a 200 no-op, as on the façade.
 - **Audit actions.** They stay under the catalogued `agent.memory.` prefix (`src/audit_events.py:3152`, and M13's `agent.memory.promote`). The chat line and the façade write the same actions for the same note ids, and `surface` tells the person's routes apart.

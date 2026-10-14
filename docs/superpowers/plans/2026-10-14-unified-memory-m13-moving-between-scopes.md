@@ -17,6 +17,8 @@
 
 ## Global Constraints
 
+- **Cross-plan review of 2026-10-14** (supersedes anything below that contradicts it): the organisation signal filter is M10's (Task 4 Step 4 is now a check, not an edit); ruling R3 keeps only its first half (who may promote an agent's note); the person's routes live at `/api/me/memory/notes*` (M14); the promotion's audit row carries no `link_id` or `signal_id`.
+
 - **Order.** Build after M11 (notes in `memory_items`, `memory_notes_repo()`, the notebook readers) and M9a (`memory_signals.agent_id`, `improvement_proposal_evidence.agent_id`) are merged. M14 builds on this milestone; its `PATCH /api/me/memory/notes/{id}` takes this plan's `promote` action over the same `promote_note` service. Ruling: the promotion's audit row carries no `link_id` or `signal_id`: the signal's thread is `promotion:<link id>`, so an audit reader could otherwise join an organisation signal back to a person's private note (cost if wrong: an admin tracing a promotion uses the link table, which only the note's owner reads).
 - **From the spec, verbatim** (§9 and U11, U19; these are the acceptance rules):
   - "Personal to organisation is a promotion, not a scope change."
@@ -27,7 +29,7 @@
   - "erasing the personal item deletes its link rows and nothing else."
   - "on the line under an answer, **Suggest for everyone** stays the M5a path exactly."
   - "`rescope` exists only within one agent's two scopes. It never moves an item into or out of a personal scope, and never between two people."
-  - U19: "A lesson leaves the agent only when its owner submits it with **Suggest for everyone** … carrying `agent_id` for provenance … the agent's note stays where it is."
+  - U19: a lesson leaves the agent only through review. Today's **Suggest for everyone** on a pending note hands it over and the note becomes `suggested`; M13's `promote` on an active note submits it while the note stays, linked (spec §5.5).
   - §8.4: "A personal proposal that contradicts an organisation item the person receives is not blocked … the Waiting-for-you card shows the organisation statement beside the note and labels the note 'how you present it'. The organisation definition still wins at delivery."
 - **Reads take a `MemoryReader`** (spec §7.1, M10's guard). The new repository's reads are listed in `tests/test_memory_reader_guard.py` and in M10's isolation sweep's `READ_CALLS`; its writes are listed in `WRITES`.
 - **No MCP tool.** Promotion, its draft and rescope are owner curation; spec §11 rules that no MCP tool lists, approves, edits or deletes memory. The new route joins `_AGENT_MEMORY_ADMIN_REASON` in the triple-surface map.
@@ -904,27 +906,9 @@ importing `PROMOTION_SOURCE` from `src.repositories.memory_signals_pg` beside `K
 
 Ruling: promotion evidence carries `signal_kind` NULL, so the judgement-by-kind metric (`_JUDGEMENT`, which counts `evidence_kind = 'signal'`) leaves promotions out, while `_refresh_support` counts the submitter as one confirmed user. Cost if wrong: the Impact page's per-kind approval rates under-count explicit suggestions; adding `promotion` to that query is one line.
 
-- [ ] **Step 4: The organisation signal clause**
+- [ ] **Step 4: The organisation signal clause needs no change**
 
-In `src/corporate_memory/scope.py`, the organisation branch of `MemoryReader.signal_clause` becomes:
-
-```python
-CONFIRMED_CAPTURE_ORIGIN = "explicit_capture"
-
-...
-
-        return sa.and_(
-            signals.c.owner_user_id.is_(None),
-            sa.or_(
-                signals.c.agent_id.is_(None),
-                sa.and_(signals.c.origin == CONFIRMED_CAPTURE_ORIGIN, signals.c.confirmed_by_user.is_(True)),
-            ),
-        )
-```
-
-If M9a already admits confirmed explicit captures this way, this step changes nothing; check before editing.
-
-Ruling: a confirmed explicit capture is something a person chose to submit for everyone, so the organisation reader admits it whichever agent it came from. Spec §5.5 item 2 lists `claim_direct` among the reads that filter `agent_id IS NULL`, which would leave every U19 promotion unclaimed. Cost if wrong: none for isolation; M9a's agent router writes session-analysis signals, which stay filtered.
+M10's organisation reader already admits a promotion: it excludes signals by routed origin (`ROUTED_ORIGINS`: the personal and agent-capture origins) and keeps `owner_user_id IS NULL`, and a promotion is an `explicit_capture` signal with no owner, whatever its `agent_id` (spec §5.5 point 2, §7.1). Check that `MemoryReader.organisation().signal_clause` reads that way and change nothing. (Cross-plan review, 2026-10-14: an earlier draft rewrote the clause on `agent_id`, which contradicted the spec and M9a.)
 
 - [ ] **Step 5: Reconcile**
 
@@ -2029,4 +2013,4 @@ Open the PR with "Refs #3258", "Refs #3113" and "Refs TEAG-293", tag Zdenek Srot
   - `promote_note`, `promotion_available` (Task 3), `settle_promotions` (Task 4) and `draft_statement`, `Draft` (Task 5) are used by `review.decide`, `run_improvement` (Task 4) and the façade (Task 6).
   - `organization_statements_for` (Task 7) fills `MemoryRow.organization_statement` (Task 6).
   - `PromotionOut`, `OrganizationStatementOut`, `PromotionDraftOut` and `can_suggest` (Task 6) are what Task 8 reads through `schema.d.ts`.
-- **Not in M13:** `/api/me/memory/items*`, `agnes memory notes suggest` for active notes, and the merged page (M14); a person withdrawing a submitted suggestion (no path in the spec); a promotion panel in the `/agents` builder (it has no memory panel).
+- **Not in M13:** `/api/me/memory/notes*`, `agnes memory notes suggest` for active notes, and the merged page (M14); a person withdrawing a submitted suggestion (no path in the spec); a promotion panel in the `/agents` builder (it has no memory panel).
