@@ -19,7 +19,7 @@ Setup
 - Source (read-only): $RUN/src. Finding format: $RUN/src/.claude/skills/agnes-rc-regression/references/findings.md.
 
 Credentials and secrets
-- Admin: `set -a; . $RUN/rc.env; set +a` inside the same command that needs it (gives AGNES_RC_URL, AGNES_RC_TOKEN). The admin PAT is a CLI-minted, stack-scoped credential: use it for API calls, never for UI login, and do not read "0 tables in /api/v2/catalog" through it as a product bug.
+- Admin: `curl -s -H @$RUN/rc.auth ...`, or `set -a; . $RUN/rc.env; set +a` inside the same command for Python reading AGNES_RC_TOKEN (gives AGNES_RC_URL, AGNES_RC_TOKEN). Never put a token on a command line, in a URL or in a script argument; no `set -x`, no helper that echoes its command. The admin PAT is a CLI-minted, stack-scoped credential: use it for API calls, never for UI login, and do not read "0 tables in /api/v2/catalog" through it as a product bug.
 - Personas: read a field from $RUN/state.json with jq into a shell variable inside the same command (keys .personas.<key>.{email,user_id,password,session_token,pat,pat_id,is_admin}; uiadmin is a local password admin for browser work).
 - NEVER print, echo, log or save a token, password, cookie or Authorization header. Select response fields with jq. No curl -v / -i on auth endpoints.
 - If a secret reaches your output anyway, stop and say so on the first line of your final reply.

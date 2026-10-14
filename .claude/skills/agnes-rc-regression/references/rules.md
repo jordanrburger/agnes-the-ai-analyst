@@ -20,6 +20,13 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
   variable inside the same command that uses it, e.g.
   `A_PAT=$(jq -r .personas.analyst.pat $RUN/state.json)`. The baseline
   instance's personas are in $RUN/state.baseline-instance.json.
+- Call the API with `curl -s -H @$RUN/rc.auth …` (the header file; for the
+  baseline `$RUN/baseline.auth`) or from Python reading AGNES_RC_TOKEN from
+  the environment. Never put a token, password or cookie on a command line or
+  in a URL: no `curl -H "Authorization: Bearer $TOKEN"`, no script argument
+  carrying it, no `set -x`, and no helper that prints its command or
+  arguments. A persona's token goes into a header file you create with
+  `printf` inside the same command (mode 0600, under $RUN/<charter>/).
 - NEVER print, echo, log or save a token, password, cookie, reset/invite/setup
   token or Authorization header. Select response fields explicitly with jq.
   No `curl -v` or `-i` on auth endpoints; when a header matters, print only its
@@ -27,7 +34,8 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
 - Run `python scripts/rc/scan_secrets.py <file>` on every evidence file before
   you finish. A hit means the file is rewritten without the value.
 - If a secret still reaches your output, stop and say so on the first line of
-  your final report.
+  your final report. The lead checks every agent's transcript for the
+  operator's token after it finishes; a hit stops the whole run.
 - If a tool call is denied by the permission policy, do not work around it:
   mark the item `blocked: permission` and move on.
 

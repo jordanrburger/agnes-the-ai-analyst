@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / ".claude" / "skills" / "agnes-rc-regression" / "scripts" / "rc_guard.py"
+
+
+def _load() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("rc_guard", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+guard = _load()
+
+BEFORE = {
+    "lead_user_id": "u-lead",
+    "lead_is_admin": True,
+    "admin_members": ["lead@example.com", "sre@example.com"],
+    "flags": {"news": [False, "default"], "chat": [True, "config"]},
+}
+
+
+def test_verify_reports_a_lead_account_that_lost_admin_and_left_the_admin_group():
+    after = {"lead_user_id": "u-lead", "lead_is_admin": False}
+
+    diffs = guard.drift(BEFORE, after)
+
+    assert "lead account is no longer admin" in diffs
+    assert "admin member removed: lead@example.com" in diffs
+
+
+def test_verify_reports_added_admins_and_flags_left_toggled():
+    after = {
+        **BEFORE,
+        "admin_members": [*BEFORE["admin_members"], "rcqa-run1-x4-u1@example.com"],
+        "flags": {"news": [True, "overlay"], "chat": [True, "config"]},
+    }
+
+    assert guard.drift(BEFORE, after) == [
+        "admin member added: rcqa-run1-x4-u1@example.com",
+        "flag news: [False, 'default'] -> [True, 'overlay']",
+    ]
+
+
+def test_verify_is_clean_when_nothing_changed():
+    assert guard.drift(BEFORE, dict(BEFORE)) == []
+
+
+def test_leakcheck_finds_the_token_in_an_agent_output_and_ignores_clean_files(tmp_path):
+    token = "agnes_pat_" + "x" * 32
+    leaked = tmp_path / "agent.output"
+    leaked.write_text(f'curl -H "Authorization: Bearer {token}" https://rc.example.com/api/me\n')
+    clean = tmp_path / "findings.jsonl"
+    clean.write_text('{"id": "X1-1", "steps": "GET /api/me with the admin PAT"}\n')
+
+    assert guard.leak_counts([leaked, clean, tmp_path / "missing"], token) == {str(leaked): 1}
+
+
+def test_leakcheck_refuses_a_token_too_short_to_search_for():
+    with pytest.raises(ValueError):
+        guard.leak_counts([], "short")
+
+
+def test_only_chats_started_inside_the_run_window_are_selected():
+    sessions = [
+        {"id": "c1", "started_at": "2026-10-13T18:50:15+00:00"},
+        {"id": "c2", "started_at": "2026-09-30T11:30:33+00:00"},
+        {"id": "c3", "started_at": None},
+    ]
+
+    picked = guard.chats_in_window(sessions, "2026-10-13T18:40", "2026-10-13T19:30")
+
+    assert [s["id"] for s in picked] == ["c1"]
+
+
+def test_verify_during_the_run_tolerates_only_the_runs_throwaway_admin():
+    after = {
+        **BEFORE,
+        "admin_members": [*BEFORE["admin_members"], "rcqa-run1-throwaway-admin@example.com", "intruder@example.com"],
+    }
+
+    assert guard.drift(BEFORE, after, allow_added_prefix="rcqa-run1-") == ["admin member added: intruder@example.com"]
+    assert "admin member added: rcqa-run1-throwaway-admin@example.com" in guard.drift(BEFORE, after)

@@ -2,7 +2,7 @@
 name: agnes-rc-regression
 description: Run the manual release regression of an Agnes release candidate deployed on a test instance, by one operator, in full mode (minor release, the whole app) or patch mode (the diff plus C1's route sweep over every page) — scope from the diff since the last tag, seed, charter agents C1–C8 plus an ISTQB wave, 2-repro findings, regression triage against a baseline instance that runs the previous release (code comparison as the fallback), a bilingual report and, when the operator asks, an informational comment on the cut PR. Use only when a person explicitly asks to regression-test a release candidate before a release.
 disable-model-invocation: true
-allowed-tools: Bash, Read, Write, Edit, Grep, Glob, Agent
+allowed-tools: Bash, Read, Write, Edit, Grep, Glob, Agent, Monitor
 ---
 
 # agnes-rc-regression
@@ -62,7 +62,14 @@ for pair in rc:<rc-profile> baseline:<baseline-profile>; do
     || { echo "no token for ${pair#*:}" >&2; rm -f "$RUN/${pair%%:*}.env"; }
 done
 if [ -s "$RUN/rc.env" ] && [ -s "$RUN/baseline.env" ]; then echo "credentials set"; else echo "setup incomplete: stop" >&2; false; fi
+for i in rc baseline; do (set -a; . "$RUN/$i.env"; set +a; printf 'Authorization: Bearer %s\n' "$AGNES_RC_TOKEN" > "$RUN/$i.auth"); done
 ```
+
+`$RUN/rc.auth` and `$RUN/baseline.auth` (mode 0600) are header files: every
+curl call reads the token from them with `curl -s -H @$RUN/rc.auth …`, so the
+token never appears on a command line, in `ps`, in shell tracing or in a
+helper that echoes its arguments. Python scripts read `AGNES_RC_TOKEN` from
+the environment instead.
 
 Use two named profiles (never `default`, whose token lives elsewhere). Do not
 continue past "setup incomplete".
@@ -86,16 +93,29 @@ copy the token anywhere.
    echo, cat, grep or log any value from it**, and never pass one to a subagent
    in a prompt. Check presence with `[ -n "$AGNES_RC_TOKEN" ] && echo set`.
    `$RUN/rc.env` and `$RUN/baseline.env` from step 0 are such files.
-3. The RC source is checked out read-only at the deployed commit
+3. Nobody else is testing either instance now: list users whose email starts
+   with `rcqa-`, and for every run id that is not this one check
+   `/api/admin/users/<id>/activity` for activity in the last 30 minutes. If
+   another run is active, stop and ask the operator: two runs on one instance
+   measure each other, and flags one run toggles break the other's checks.
+4. The guarded state is recorded on both instances before anything else
+   writes to them: the operator account, the Admin group members and every
+   flag's effective value and source.
+   ```bash
+   S=.claude/skills/agnes-rc-regression/scripts
+   (set -a; . $RUN/rc.env; set +a; python -I $S/rc_guard.py snapshot $RUN/baseline/guard.rc.json)
+   (set -a; . $RUN/baseline.env; set +a; python -I $S/rc_guard.py snapshot $RUN/baseline/guard.baseline.json)
+   ```
+5. The RC source is checked out read-only at the deployed commit
    (`git worktree add --detach $RUN/src <commit>`), and `<prev>` is fetched.
-4. The baseline instance is valid (see "Baseline instance" below):
+6. The baseline instance is valid (see "Baseline instance" below):
    `curl -s <baseline-instance>/api/version | jq '{version, image_tag, build_tag}'`
    shows `<prev>`, and its `image_tag` and `build_tag` both differ from the
    RC's. If they are the same (or both `unknown`), the baseline comparison is
    invalid: say so in `$RUN/baseline/baseline-instance.md` and in the report,
    skip every baseline step below and classify with the code comparison of
    step 6 only.
-5. The deterministic suite has run against both instances with the same test
+7. The deterministic suite has run against both instances with the same test
    code, from the RC checkout (`$RUN/src`), and the compared summary is at hand:
 
    ```bash
@@ -277,11 +297,46 @@ Then, in full mode only, the ISTQB wave, after C1–C8 have reported (it reuses 
 
 Budget LLM spend: chat checks use the fewest turns that prove the point.
 
-While agents run, the lead watches `$RUN/*/URGENT.md` and reports every new
-line to the operator at once, and reads `$RUN/discovered.csv` to assign new
+While agents run, the lead watches with the `Monitor` tool, never with a
+scheduled or cron job (one never fires while the session waits on agents).
+The monitor script prints one line per event: a new or changed
+`$RUN/*/URGENT.md`, and two slow (over 2 s) or failed `/api/health` checks in a
+row. Re-arm it when it expires.
+
+```bash
+setopt nullglob 2>/dev/null; set -a; . $RUN/rc.env; set +a; seen=""; bad=0
+while true; do
+  t=$(curl -s -o /dev/null -w '%{http_code} %{time_total}' -m 20 "$AGNES_RC_URL/api/health" || echo "000 20")
+  if [ "${t%% *}" != 200 ] || awk -v s="${t##* }" 'BEGIN{exit !(s>2)}'; then bad=$((bad+1)); else bad=0; fi
+  [ $bad -eq 2 ] && echo "rc health degraded: $t at $(date -u +%H:%M:%S)"
+  for f in $RUN/*/URGENT.md; do h=$(md5 -q "$f" 2>/dev/null || md5sum "$f" | cut -d' ' -f1)
+    case "$seen" in *"$f:$h"*) ;; *) seen="$seen $f:$h"; echo "URGENT changed: $f";; esac; done
+  sleep 60
+done
+```
+
+The lead reports every new `URGENT.md` line to the operator at once, and reads `$RUN/discovered.csv` to assign new
 sections. An agent that reports a side effect it caused (a reset, a publish,
 an instance stall) is told to stop that kind of call, and the operator hears
 about it.
+
+When an agent finishes, before reading its report, the lead runs two guards:
+
+```bash
+S=.claude/skills/agnes-rc-regression/scripts
+(set -a; . $RUN/rc.env; set +a; python -I $S/rc_guard.py leakcheck <the agent's output file> $RUN/<id>/*)
+(set -a; . $RUN/rc.env; set +a; python -I $S/rc_guard.py verify $RUN/baseline/guard.rc.json --allow-prefix rcqa-<run_id>-)
+```
+
+`leakcheck` counts occurrences of the operator's token in the agent's
+transcript and files and prints counts only. Any hit stops the run: stop
+every agent, tell the operator which token leaked and where, and have it
+revoked before anything else. `verify` reports drift from the snapshot: the
+operator account no longer admin, an Admin member removed or added (the run's
+own `uiadmin` is allowed by `--allow-prefix`), or a flag different from the
+snapshot that no running C7/C7b explains. Drift stops the remaining agents;
+the lead tells the operator exactly what changed and never repairs Admin
+membership with another credential.
 
 **Second pass**, once the charters have reported: merge the statuses and find what
 is still blocked.
@@ -335,7 +390,7 @@ Only the reproduction happens there; no new exploration.
 For every confirmed finding, decide from evidence, not by impression, whether
 it is new in this release. The class comes from the baseline result; the code
 comparison is the fallback only when the baseline could not run it (or the
-baseline comparison is invalid, precondition 4). The mapping is in
+baseline comparison is invalid, precondition 6). The mapping is in
 [`references/findings.md`](references/findings.md):
 
 1. `baseline_result: does-not-reproduce` → `regression`; find the PR that
@@ -486,25 +541,49 @@ This goes into a normal PR against `main` with a `changelog.d/` fragment
 Each agent deletes what it created and lists what it could not in
 `cleanup.md`. Only its owner can delete an Agnes agent profile, so a charter
 agent that created one deletes it while the owner's session is still valid.
-The lead then removes
-everything under the run's prefix on both instances:
+The lead first restores every flag that differs from
+`server-config.before.json` (`rc_guard.py verify` names them): the purge skips
+a kind whose feature is off, so a flag left off would hide leftovers. Then it
+removes everything under the run's prefix on both instances, reviewing the
+dry run before the real one:
 
 ```bash
 set -a; . <env-file>; set +a
+AGNES_RC_RUN_ID=<run_id> python -m tests.remote._purge --dry-run
 AGNES_RC_RUN_ID=<run_id> python -m tests.remote._purge
 ```
 
 It lists every kind first and deletes nothing when a listing fails. It then
 deletes the artifacts, agents, design systems, knowledge digests, store
 entities, contributed skills, semantic sources and models, metrics, memory
-domains, data packages, collections, PATs, users (hard
-delete) and groups (with their grants) whose name, slug, title or owner
+domains, data packages, collections, MCP sources, PATs, users (hard
+delete, matched by email or display name) and groups (with their grants)
+whose name, slug, title or owner
 starts with `rcqa-<run_id>-`, or with `rcqa_<run_id>_` for the SQL-safe
 metric and semantic-model names. Issue reports cannot be deleted; the tests
-resolve them. It lists the prefix again and exits 1 when anything is left. The lead then
-restores flags to
-`server-config.before.json`, deletes `$RUN/state.json`,
-`$RUN/state.baseline-instance.json`, `$RUN/rc.env`, `$RUN/baseline.env` and
+resolve them. It lists the prefix again and exits 1 when anything is left.
+
+The purge does not cover the operator's own chats, which carry no run prefix.
+The lead lists the chats the operator account started inside the run window
+and deletes them after reviewing the list:
+
+```bash
+S=.claude/skills/agnes-rc-regression/scripts
+(set -a; . <env-file>; set +a; python -I $S/rc_guard.py chats <run start, UTC ISO> <run end, UTC ISO>)
+(set -a; . <env-file>; set +a; python -I $S/rc_guard.py chats <run start, UTC ISO> <run end, UTC ISO> --yes)
+```
+
+Then the final check, without `--allow-prefix`, must report no drift: the
+operator account is admin, the Admin group has exactly its original members
+(`uiadmin` is gone with the purge) and every flag matches the snapshot:
+
+```bash
+(set -a; . <env-file>; set +a; python -I $S/rc_guard.py verify $RUN/baseline/guard.rc.json)
+```
+
+The lead then deletes `$RUN/state.json`,
+`$RUN/state.baseline-instance.json`, `$RUN/rc.env`, `$RUN/baseline.env`,
+`$RUN/rc.auth`, `$RUN/baseline.auth` and
 every CLI credential store the agents created under the run (`find "$RUN"
 -path '*/.config/agnes' -prune -exec rm -rf {} +`), checks that
 `find "$RUN" -name token.json` prints nothing, and records the result in
