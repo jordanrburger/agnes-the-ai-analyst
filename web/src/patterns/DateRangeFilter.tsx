@@ -31,6 +31,15 @@ function daysAgo(days: number): DateRange {
   return { from, to }
 }
 
+function shortDay(date: Date): string {
+  const sameYear = date.getFullYear() === new Date().getFullYear()
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: sameYear ? undefined : 'numeric',
+  })
+}
+
 const PRESETS = [
   { label: 'Last 7 days', range: daysAgo(7) },
   { label: 'Last 30 days', range: daysAgo(30) },
@@ -47,11 +56,19 @@ export function DateRangeFilter({
   const from = parseDay(value.since)
   const to = parseDay(value.until)
   const range: DateRange | undefined = from ? { from, to } : undefined
+  const preset = PRESETS.find(
+    (candidate) =>
+      candidate.range &&
+      formatDay(candidate.range.from) === value.since &&
+      formatDay(candidate.range.to) === value.until,
+  )
   return (
     <DateRangePicker
       value={range}
       onChange={(next) => onChange({ since: formatDay(next?.from), until: formatDay(next?.to) })}
       presets={PRESETS}
+      label={preset?.label}
+      formatDate={shortDay}
       placeholder={placeholder}
       disabled={disabled}
       disabledDays={{ after: new Date() }}
