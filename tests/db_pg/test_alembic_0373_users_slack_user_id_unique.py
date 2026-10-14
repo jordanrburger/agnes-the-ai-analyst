@@ -8,8 +8,8 @@ from sqlalchemy.exc import IntegrityError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0288_drop_empty_analyst_facets"
-_THIS = "0289_users_slack_user_id_unique"
+_PREV = "0372_certified_query_refresh"
+_THIS = "0373_users_slack_user_id_unique"
 
 
 def _alembic_config(db_url: str):
@@ -28,7 +28,7 @@ def _insert_user(conn, user_id: str, slack_user_id: str | None) -> None:
     )
 
 
-def test_0289_clears_ambiguous_slack_ids_and_enforces_uniqueness(pg_engine):
+def test_0373_clears_ambiguous_slack_ids_and_enforces_uniqueness(pg_engine):
     from alembic import command
 
     cfg = _alembic_config(str(pg_engine.url))

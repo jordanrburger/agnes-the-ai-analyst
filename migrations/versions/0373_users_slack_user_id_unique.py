@@ -1,7 +1,7 @@
 """one account per Slack identity: clear ambiguous users.slack_user_id values and make the column unique
 
-Revision ID: 0289_users_slack_user_id_unique
-Revises: 0288_drop_empty_analyst_facets
+Revision ID: 0373_users_slack_user_id_unique
+Revises: 0372_certified_query_refresh
 Create Date: 2026-10-14
 """
 
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0289_users_slack_user_id_unique"
-down_revision: str | Sequence[str] | None = "0288_drop_empty_analyst_facets"
+revision: str = "0373_users_slack_user_id_unique"
+down_revision: str | Sequence[str] | None = "0372_certified_query_refresh"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
