@@ -55,7 +55,7 @@ reason. The list is meant to stay around five entries.
 | Actions on a row                                                       | `RowActions` (`actionsColumn` in `IndexBody`)                                                        |
 | Choose rows and act on them together (archive, delete)                 | `IndexBody` `selection` (checkbox column, "Select all shown") + `BulkBar` with the count and actions |
 | A short list behind "Show N more", or rows that expand to their detail | `CollapsibleList` (`group` on an item draws a visible sub-heading where a run starts)                |
-| Server-paged results (older/newer pages), chosen by `?page=`           | `Pager` (`page`, `totalPages`, `param`, `previousLabel`, `nextLabel`)                                |
+| Server-paged results (older/newer pages), chosen by `?page=`           | `Pager` (`page`, `totalPages` or `range` for a server total read as "201–300 of 1,204 events", `param`, `previousLabel`, `nextLabel`)                                |
 | A long list inside a section, with its own search                      | `LongList` + `ListSearch`                                                                            |
 | Pick one item from a vertical list beside its detail                   | `ChoiceList`                                                                                         |
 | Rows edited in place and saved together, rows added and removed        | `EditableRows` (`add`, `removable`; `select` and `toggle` columns)                                   |
