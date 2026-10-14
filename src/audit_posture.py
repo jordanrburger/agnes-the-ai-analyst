@@ -2077,6 +2077,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/server-config/history": "exempt:ui_support",
     "GET /admin/server-config/{area}": "exempt:ui_support",
     "GET /admin/session-analysis": "exempt:ui_support",
+    "GET /_legacy/admin/session-analysis": "exempt:ui_support",
     "GET /admin/sessions": "exempt:ui_support",
     "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",
     "GET /admin/store": "exempt:ui_support",
