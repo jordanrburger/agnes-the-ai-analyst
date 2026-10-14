@@ -9,7 +9,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { Pager } from './Pager'
 
-async function renderAt(path: string, page: number, totalPages: number) {
+async function renderAt(
+  path: string,
+  page: number,
+  totalPages: number,
+  range?: { total: number; pageSize: number; noun?: string },
+) {
   const rootRoute = createRootRoute()
   const route = createRoute({
     getParentRoute: () => rootRoute,
@@ -17,7 +22,11 @@ async function renderAt(path: string, page: number, totalPages: number) {
     component: () => (
       <>
         <p>Notes</p>
-        <Pager label="Pages" page={page} totalPages={totalPages} />
+        {range ? (
+          <Pager label="Pages" page={page} range={range} />
+        ) : (
+          <Pager label="Pages" page={page} totalPages={totalPages} />
+        )}
       </>
     ),
   })
@@ -48,6 +57,13 @@ describe('Pager', () => {
   it('offers only a way forward on the first page', async () => {
     await renderAt('/notes', 1, 2)
     expect(screen.getAllByRole('link')).toHaveLength(1)
+  })
+
+  it('reads the rows shown out of the server total when given a range', async () => {
+    await renderAt('/notes?page=3', 3, 0, { total: 1204, pageSize: 100, noun: 'events' })
+    expect(screen.getByText('201–300 of 1,204 events')).toBeInTheDocument()
+    await renderAt('/notes?page=13', 13, 0, { total: 1204, pageSize: 100, noun: 'events' })
+    expect(screen.getByText('1,201–1,204 of 1,204 events')).toBeInTheDocument()
   })
 
   it('draws nothing for a single page', async () => {

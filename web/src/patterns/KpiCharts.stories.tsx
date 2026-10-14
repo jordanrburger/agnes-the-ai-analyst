@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { expect, within } from 'storybook/test'
 import { Chart, ChartTile, KpiTiles } from './KpiCharts'
 
 const days = ['Oct 6', 'Oct 7', 'Oct 8', 'Oct 9', 'Oct 10', 'Oct 11', 'Oct 12'].map((label, i) => ({
@@ -25,6 +26,26 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Tiles: Story = {}
+
+export const QuickFilters: Story = {
+  args: {
+    label: 'Telemetry',
+    tiles: [
+      { label: 'Events', value: '1,204', footnote: 'show all', href: '?', current: true },
+      { label: 'Errors', value: '17', footnote: 'only failed calls', href: '?only_errors=1' },
+      { label: 'Users', value: '42', footnote: 'group by user', href: '?group=user' },
+      { label: 'Tools', value: '9', footnote: 'group by tool', href: '?group=tool' },
+    ],
+  },
+  play: async ({ canvasElement }) => {
+    const errors = within(canvasElement).getByRole('link', { name: /Errors/ })
+    await expect(errors).not.toHaveAttribute('aria-current')
+    await expect(within(canvasElement).getByRole('link', { name: /Events/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    )
+  },
+}
 
 export const Dashboard: Story = {
   render: (args) => (
