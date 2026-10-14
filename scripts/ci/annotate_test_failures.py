@@ -69,16 +69,22 @@ def annotations(failures: list[Failure], shard: str) -> list[str]:
 
 
 def read_reruns(report: Path) -> list[str]:
-    return [line.split("\t", 1)[0] for line in report.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [line.strip() for line in report.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def rerun_annotations(reruns: list[str], shard: str) -> list[str]:
     title = _escape_property(f"{shard} reran a test")
+    unique = list(dict.fromkeys(reruns))
     lines = [
         f"::warning title={title}::{_escape_data(f'{test_id} failed once and passed on its rerun: a flaky or order-dependent test. Fix it; the rerun only keeps the queue moving.')}"
-        for test_id in dict.fromkeys(reruns)
+        for test_id in unique[:MAX_ANNOTATIONS]
     ]
-    return lines[:MAX_ANNOTATIONS]
+    if len(unique) > MAX_ANNOTATIONS:
+        rest = len(unique) - MAX_ANNOTATIONS
+        lines.append(
+            f"::warning title={title}::{_escape_data(f'{rest} more tests in {shard} passed only on their rerun; the job summary lists them all.')}"
+        )
+    return lines
 
 
 def summary(failures: list[Failure], shard: str) -> str:
@@ -105,7 +111,7 @@ def main() -> int:
         if step_summary and reruns:
             with open(step_summary, "a", encoding="utf-8") as handle:
                 rows = "\n".join(f"- `{test_id}`" for test_id in dict.fromkeys(reruns))
-                handle.write(f"### {args.shard} reran {len(set(reruns))} tests\n\n{rows}\n")
+                handle.write(f"### {args.shard}: {len(set(reruns))} tests passed only on their rerun\n\n{rows}\n")
         return 0
 
     try:
