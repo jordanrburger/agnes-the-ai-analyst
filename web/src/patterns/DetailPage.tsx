@@ -4,6 +4,7 @@ import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { PageSkeleton } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
+import { useScrollToHash } from './scrollToHash'
 
 export interface DetailSection {
   id: string
@@ -95,6 +96,7 @@ export function DetailPage<T>({
   variant = 'default',
   children,
 }: DetailPageProps<T>) {
+  useScrollToHash(query.data)
   if (query.isPending) return <PageSkeleton kind="detail" label={loading} />
   if (query.isError) {
     if (isNotFound(query.error)) return <>{notFound}</>
