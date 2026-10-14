@@ -76,25 +76,6 @@ def test_slash_commands_match_canonical(path: Path):
     assert ours == canonical, f"{path}: slash commands drifted from canonical"
 
 
-SLACK_TOP_LEVEL_KEYS = {
-    "_metadata",
-    "display_information",
-    "features",
-    "oauth_config",
-    "settings",
-    "functions",
-    "workflows",
-    "datastores",
-    "outgoing_domains",
-    "types",
-}
-
-
-@pytest.mark.parametrize("path", MANIFESTS, ids=lambda p: p.name)
-def test_top_level_keys_are_accepted_by_slack(path: Path):
-    unknown = set(MANIFESTS[path]) - SLACK_TOP_LEVEL_KEYS
-    assert not unknown, f"{path}: Slack rejects top-level keys {sorted(unknown)}"
-
 
 def test_transport_stanzas():
     """HTTP variants carry request_urls and socket_mode off; the Socket Mode

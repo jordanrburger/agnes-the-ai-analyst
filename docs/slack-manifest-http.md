@@ -48,7 +48,7 @@ oauth_config:
     bot:
       - app_mentions:read # event: app_mention
       - chat:write # chat.postMessage / chat.postEphemeral / chat.update
-      - commands # features.slash_commands: /agnes, /agnes-new, /agnes-status
+      - commands
       - im:history # event: message.im (DMs with the bot)
       - im:write # conversations.open (opening the DM channel)
       - reactions:write # reactions.add (ack emoji; degrades to a log warning)
