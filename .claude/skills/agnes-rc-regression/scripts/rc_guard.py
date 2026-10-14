@@ -174,6 +174,7 @@ class Client:
 def all_sessions(client: Client) -> list[dict]:
     sessions: list[dict] = []
     cursor = ""
+    seen: set[str] = set()
     while True:
         page = client.get(
             "/api/chat/sessions?all=true&limit=200" + (f"&cursor={urllib.parse.quote(cursor)}" if cursor else "")
@@ -182,6 +183,9 @@ def all_sessions(client: Client) -> list[dict]:
         cursor = page.get("next_cursor") if isinstance(page, dict) else None
         if not cursor:
             return sessions
+        if cursor in seen:
+            raise SystemExit("chat listing repeated a cursor; stopping before any delete")
+        seen.add(cursor)
 
 
 def take_snapshot(client: Client) -> dict:
@@ -250,7 +254,7 @@ def main(argv: list[str]) -> int:
                 archived, _ = client.call("DELETE", f"/api/chat/sessions/{s['id']}")
                 deleted, _ = client.call("DELETE", f"/api/chat/sessions/{s['id']}/permanent")
                 print(f"chat {s['id']}: archive {archived}, permanent delete {deleted}")
-                if archived not in (204, 404, 409) or deleted not in (204, 404):
+                if archived not in (204, 404) or deleted not in (204, 404):
                     failed += 1
         print(f"{len(hits)} chat(s) in the window" + (f", {failed} not deleted" if failed else ""))
         return 1 if failed else 0
