@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.auth.pat_resolver import TELEMETRY_SCOPE
+from app.auth.pat_resolver import TELEMETRY_SCOPE, pat_is_expired
 from app.worker.kinds_client_session_projection import enqueue_projections
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -132,7 +132,8 @@ def required_telemetry(
         last = last_seen.get(user_id)
         member["last_telemetry_at"] = last
         member["telemetry_token"] = any(
-            token.get("scope") == TELEMETRY_SCOPE for token in tokens.list_for_user(user_id, include_revoked=False)
+            token.get("scopes") == TELEMETRY_SCOPE and not pat_is_expired(token)
+            for token in tokens.list_for_user(user_id, include_revoked=False)
         )
         member["stale"] = last is None or last < cutoff
     ordered = sorted(members.values(), key=lambda member: (not member["stale"], member["email"]))

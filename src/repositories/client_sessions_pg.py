@@ -717,8 +717,9 @@ class ClientSessionsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "select owner_user_id, max(last_received_at) from client_sessions "
-                    "where has_telemetry and owner_user_id = any(:ids) group by owner_user_id"
+                    "select s.owner_user_id, max(e.received_at) from client_sessions s "
+                    "join client_session_events e on e.session_id = s.id and e.part = s.part "
+                    "where s.owner_user_id = any(:ids) and e.source = 'telemetry' group by s.owner_user_id"
                 ),
                 {"ids": ids},
             ).all()

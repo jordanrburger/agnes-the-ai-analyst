@@ -173,6 +173,12 @@ def test_required_overview_marks_members_without_sessions_stale(admin_client, st
     users_repo().create(id="late1", email="late@test.com", name="Late")
     for email in ("analyst@test.com", "late@test.com"):
         assert admin_client.post(f"/api/admin/groups/{group_id}/members", json={"email": email}).status_code == 201
+    from app.api.tokens import CreateTokenRequest, mint_pat
+    from app.auth.pat_resolver import TELEMETRY_SCOPE
+
+    mint_pat(
+        "analyst1", "analyst@test.com", CreateTokenRequest(name="otel", scope=TELEMETRY_SCOPE, expires_in_days=None)
+    )
     policy = {"sections": {"session_telemetry": {"required_for_groups": ["contractors", "Nobody"]}}}
     assert admin_client.post("/api/admin/server-config", json=policy).status_code == 200
     r = admin_client.get("/api/admin/telemetry/required", params={"stale_after_days": 30})
@@ -184,5 +190,7 @@ def test_required_overview_marks_members_without_sessions_stale(admin_client, st
     ]
     by_email = {m["email"]: m for m in body["members"]}
     assert by_email["analyst@test.com"]["stale"] is False and by_email["analyst@test.com"]["last_telemetry_at"]
+    assert by_email["analyst@test.com"]["telemetry_token"] is True
     assert by_email["late@test.com"]["stale"] is True and by_email["late@test.com"]["last_telemetry_at"] is None
+    assert by_email["late@test.com"]["telemetry_token"] is False
     assert body["stale_members"] == 1 and body["members"][0]["email"] == "late@test.com"

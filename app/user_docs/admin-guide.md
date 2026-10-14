@@ -763,6 +763,10 @@ or unassigned.
   identities seen through shared tokens.
 - `agnes admin telemetry assign <identity-id> <e-mail or user id>` and
   `agnes admin telemetry unassign <identity-id>`.
+- `agnes admin telemetry required [--stale-after-days N]`: the members of
+  the groups that must send session telemetry, when each one's last
+  telemetry session arrived and whether they hold a telemetry token; a
+  member with no session in the window (7 days by default) is marked stale.
 
 The same actions are in the admin API under `/api/admin/telemetry/ingest`
 and `/api/admin/telemetry/identities`.
