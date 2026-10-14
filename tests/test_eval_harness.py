@@ -1536,7 +1536,7 @@ def test_run_against_an_edited_questions_file_exits_2_and_writes_nothing(tmp_pat
     config = tmp_path / "run.yaml"
     config.write_text(f"round: R1\narms: [A4]\noutput_dir: {tmp_path / 'runs'}\n")
     (tmp_path / "heldout" / "questions.yaml").write_text("- id: H01\n  question: q!\n")
-    rc = run_eval.main(["run", "--config", str(config), "--lock", str(lock.path)])
+    rc = run_eval.main(["run", "--config", str(config), "--lock", str(lock.path), "--max-usd", "1"])
     assert rc == 2
     assert "questions" in capsys.readouterr().err
     assert not (tmp_path / "runs").exists()
