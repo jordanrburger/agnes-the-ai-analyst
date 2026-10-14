@@ -1642,11 +1642,30 @@ def _receive_attachment(row: dict[str, Any], out: BinaryIO, declared: int, deadl
             return offset
 
 
+_FETCH_WARN_ATTEMPTS = 10
+_FETCH_GIVE_UP_ATTEMPTS = 17
+_FETCH_GAVE_UP_ERROR = f"not fetched: {_FETCH_GIVE_UP_ATTEMPTS} attempts failed, so the instance stopped trying"
+
+
 def _back_off_attachment(repo: Any, attachment_id: str) -> None:
     attempts = repo.record_failed_attachment_fetch(
         attachment_id, base_seconds=_BACKOFF_BASE_SECONDS, max_seconds=_BACKOFF_MAX_SECONDS
     )
-    logger.info("support attachment %s failed (attempt %d); backing off", attachment_id, attempts)
+    if attempts >= _FETCH_GIVE_UP_ATTEMPTS:
+        repo.mark_attachment_error(attachment_id, error=_FETCH_GAVE_UP_ERROR)
+        logger.error(
+            "support attachment %s failed %d times; giving up, it is stamped and not fetched again",
+            attachment_id,
+            attempts,
+        )
+        return
+    logger.log(
+        logging.WARNING if attempts >= _FETCH_WARN_ATTEMPTS else logging.INFO,
+        "support attachment %s failed (attempt %d of %d); backing off",
+        attachment_id,
+        attempts,
+        _FETCH_GIVE_UP_ATTEMPTS,
+    )
 
 
 def _fetch_attachment(row: dict[str, Any], *, deadline: float | None = None) -> bool:
