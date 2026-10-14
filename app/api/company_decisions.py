@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import client_kind_from_user, log_safe
@@ -52,6 +52,13 @@ class DecisionPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     rationale: str | None = Field(default=None, max_length=4000)
     review_by: date | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _title_not_null(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("title cannot be null")
+        return value
 
 
 class RetireIn(BaseModel):
@@ -127,6 +134,10 @@ def _audit(user: dict, action: str, row: dict[str, Any], **params: Any) -> None:
     )
 
 
+def _parties(row: dict[str, Any]) -> dict[str, Any]:
+    return {"recorded_by": row["recorded_by"], "decided_by_user_id": row["decided_by_user_id"]}
+
+
 @router.get("", response_model=DecisionListOut)
 def list_decisions(
     status: ListStatus = "active",
@@ -150,7 +161,7 @@ def get_decision(decision_id: str, user: Any = Depends(get_current_user)) -> Dec
 @router.post("", response_model=DecisionOut, status_code=201)
 def record_decision(body: DecisionIn, user: dict = Depends(require_person_credential)) -> DecisionOut:
     """Record a company decision. Naming another decider makes it pending until that person confirms it."""
-    row = _run(service.record, user, body.model_dump())
+    row, _ = _run(service.record, user, body.model_dump())
     _audit(user, "decision.record", row, decided_by_user_id=row["decided_by_user_id"])
     return _out(row)
 
@@ -162,7 +173,8 @@ def edit_decision(
     """Edit a decision's title, rationale or review date. What was decided changes only by superseding it."""
     fields = body.model_dump(include=body.model_fields_set)
     row = _run(service.edit, user, decision_id, fields)
-    _audit(user, "decision.update", row, fields=sorted(fields))
+    if fields:
+        _audit(user, "decision.update", row, fields=sorted(fields))
     return _out(row)
 
 
@@ -171,16 +183,19 @@ def supersede_decision(
     decision_id: str, body: DecisionIn, user: dict = Depends(require_person_credential)
 ) -> DecisionOut:
     """Record a decision that replaces this one; it takes effect at once, or on confirmation when another person decided it."""
-    row = _run(service.record, user, body.model_dump(), supersedes_id=decision_id)
-    _audit(user, "decision.supersede", row, supersedes_id=decision_id)
+    payload = body.model_dump()
+    if "domain_id" not in body.model_fields_set:
+        del payload["domain_id"]
+    row, rejected_ids = _run(service.record, user, payload, supersedes_id=decision_id)
+    _audit(user, "decision.supersede", row, supersedes_id=decision_id, rejected_successor_ids=rejected_ids)
     return _out(row)
 
 
 @router.post("/{decision_id}/retirement", response_model=DecisionOut)
 def retire_decision(decision_id: str, body: RetireIn, user: dict = Depends(require_person_credential)) -> DecisionOut:
     """End a decision without a replacement. Any pending replacement of it is rejected."""
-    row = _run(service.retire, user, decision_id, body.reason)
-    _audit(user, "decision.retire", row)
+    row, rejected_ids = _run(service.retire, user, decision_id, body.reason)
+    _audit(user, "decision.retire", row, rejected_successor_ids=rejected_ids)
     return _out(row)
 
 
@@ -198,7 +213,7 @@ def reaffirm_decision(
 def confirm_decision(decision_id: str, user: dict = Depends(require_person_credential)) -> DecisionOut:
     """Confirm a decision recorded in your name. Only the named decider can confirm it."""
     row = _run(service.confirm, user, decision_id)
-    _audit(user, "decision.confirm", row)
+    _audit(user, "decision.confirm", row, **_parties(row))
     return _out(row)
 
 
@@ -206,5 +221,5 @@ def confirm_decision(decision_id: str, user: dict = Depends(require_person_crede
 def reject_decision(decision_id: str, body: RejectIn, user: dict = Depends(require_person_credential)) -> DecisionOut:
     """Reject a pending decision recorded in your name, or withdraw one you recorded."""
     row = _run(service.reject, user, decision_id, body.note)
-    _audit(user, "decision.reject", row)
+    _audit(user, "decision.reject", row, **_parties(row))
     return _out(row)

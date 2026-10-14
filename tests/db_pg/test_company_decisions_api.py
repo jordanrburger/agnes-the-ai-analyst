@@ -90,6 +90,8 @@ def test_owner_records_a_binding_decision_that_only_its_audience_sees(env):
     assert client.get(f"{BASE}/{decision['id']}", headers=_h(tokens["outsider"])).status_code == 404
     listed = client.get(BASE, headers=_h(tokens["outsider"])).json()
     assert listed["items"] == []
+    nulled = client.patch(f"{BASE}/{decision['id']}", json={"title": None}, headers=_h(tokens["owner"]))
+    assert nulled.status_code == 422
 
 
 def test_curators_and_agents_cannot_record(env):
@@ -97,6 +99,9 @@ def test_curators_and_agents_cannot_record(env):
     curator = _record(client, tokens["curator"], finance)
     assert curator.status_code == 403
     assert curator.json()["detail"]["code"] == "decision_rights_required"
+    domainless = _record(client, tokens["owner"], None)
+    assert domainless.status_code == 403
+    assert domainless.json()["detail"]["code"] == "decision_rights_required"
     assert _record(client, tokens["owner_agent"], finance).status_code in (401, 403)
 
 
@@ -106,6 +111,9 @@ def test_a_decision_recorded_for_someone_else_binds_only_after_they_confirm(env)
     assert pending["status"] == "pending"
     assert pending["binding"] is False
     assert client.get(f"{BASE}/{pending['id']}", headers=_h(tokens["reader"])).status_code == 404
+    recorder_try = client.post(f"{BASE}/{pending['id']}/confirmation", headers=_h(tokens["owner"]))
+    assert recorder_try.status_code == 403
+    assert recorder_try.json()["detail"]["code"] == "not_the_decider"
     admin_try = client.post(f"{BASE}/{pending['id']}/confirmation", headers=_h(tokens["admin"]))
     assert admin_try.status_code == 403
     assert admin_try.json()["detail"]["code"] == "not_the_decider"

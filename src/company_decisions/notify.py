@@ -37,8 +37,19 @@ def confirmation_requested(row: dict[str, Any]) -> None:
     )
 
 
-def rejected(row: dict[str, Any]) -> None:
-    _send([row["recorded_by"]], row, "decision_rejected", f"Not confirmed: {row['title']}", "rejected")
+def settled(row: dict[str, Any], resolution: str) -> None:
+    try:
+        from app.notifications import resolve_notifications
+
+        resolve_notifications(f"decision:{row['id']}:confirm", resolution)
+    except Exception:
+        logger.warning("decision notification resolve failed for %s", row.get("id"), exc_info=True)
+
+
+def rejected(row: dict[str, Any], actor_id: str | None, label: str = "Not confirmed") -> None:
+    recipients = {row["decided_by_user_id"], row["recorded_by"]} - {actor_id}
+    _send(recipients, row, "decision_rejected", f"{label}: {row['title']}", "rejected")
+    settled(row, label)
 
 
 def retired(row: dict[str, Any], actor_id: str | None) -> None:

@@ -62,7 +62,7 @@ _REASONS: dict[str, str] = {
     "agent_shared_with_you": "You're in a group it was shared with",
     "folder_reindex": "You asked to reindex this folder",
     "decision_confirmation_requested": "A decision was recorded in your name",
-    "decision_rejected": "You recorded this decision",
+    "decision_rejected": "You decided or recorded this decision",
     "decision_retired": "You decided or recorded this decision",
 }
 NEEDS_YOU_KINDS: frozenset[str] = frozenset(
