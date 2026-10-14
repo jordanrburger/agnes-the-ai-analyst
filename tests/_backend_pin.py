@@ -13,14 +13,11 @@ process, and either can make a DuckDB-expecting test (most commonly a
 Postgres — or crash 500 — after a ``tests/db_pg/`` test ran earlier in the
 same process:
 
-* ``src.db_state_machine._OVERLAY_PATH`` is computed ONCE, at first import,
-  from whatever ``DATA_DIR`` happened to be set at that moment — never
-  recomputed per test, even though ``e2e_env`` repoints ``DATA_DIR`` for
-  every test via ``monkeypatch``. Nothing DELETES a stale overlay file an
-  earlier test wrote at that frozen path. (The per-test autouse
-  ``_reset_module_caches`` fixture in ``tests/conftest.py`` already clears
-  the PARSED-overlay cache, ``_STATE_CACHE``, every test — that half of the
-  problem is already covered; this module handles the file-path half.)
+* A stale ``instance.yaml`` overlay. The overlay path follows ``DATA_DIR``
+  at call time (``src.db_state_machine._overlay_path()``), so a test with
+  its own ``DATA_DIR`` no longer reads another test's file; a test that
+  shares the worker's default ``DATA_DIR`` still can, and nothing deletes
+  an overlay an earlier test wrote there.
 * ``importlib.reload(src.repositories)`` — performed unconditionally by
   ``tests/db_pg/conftest.py``'s ``state_backend`` fixture (even on its
   "duckdb" parametrization) and by ``tests/db_pg/_parity_sweep_util.py``'s

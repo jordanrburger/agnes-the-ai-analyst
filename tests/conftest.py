@@ -1201,8 +1201,8 @@ def duckdb_backend_pinned(monkeypatch, tmp_path, shared_app):
     repository — normally gets that for free, since the DEFAULT (no env,
     no overlay) resolution is DuckDB. But two things a ``tests/db_pg/``
     fixture leaves behind do NOT reset on their own within one worker
-    process: a stale ``instance.yaml`` overlay at the frozen ``src.
-    db_state_machine._OVERLAY_PATH``, and the effects of ``importlib.
+    process: a stale ``instance.yaml`` overlay in the worker's shared
+    default ``DATA_DIR``, and the effects of ``importlib.
     reload(src.repositories)``. Request this fixture (rather than relying on
     ambient env) whenever a test's correctness depends on resolving DuckDB.
 
