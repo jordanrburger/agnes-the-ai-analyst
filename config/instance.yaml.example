@@ -503,12 +503,8 @@ auth:
 #   max_concurrent: 8      # in-flight LLM calls — chat corpus only; the
 #                          # analyst corpus is walked one session at a time
 #   clustering:               # leaf topics over facet embeddings (increment 2)
-#     enabled: true           # on by default with session_analysis. REQUIRES the
-#                             # agnes[embeddings] extra: bge-small + scikit-learn.
-#                             # On an image without it the feature reports
-#                             # exactly that and the page shows an empty state.
-#     target_topic_size: 20   # floor on conversations per topic; grows as
-#                             # sqrt(n) above it. k = clamp(round(n / size), 2, max_topics)
+#     enabled: true
+#     target_topic_size: 20
 #     min_topic_size: 5       # smaller clusters collapse into a Miscellaneous bucket
 #     min_conversations: 100  # below this, no fit runs at all
 #     max_topics: 500

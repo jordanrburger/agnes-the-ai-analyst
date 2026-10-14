@@ -569,11 +569,6 @@ def _centroids_for(
 ) -> dict[int, list[float]]:
     """Centroid per POST-COLLAPSE topic id.
 
-    A survivor topic keeps its OWN KMeans centroid (``kmeans_centroids``,
-    indexed by the pre-collapse label every one of its members shares —
-    ``collapse_small_topics`` maps each original label to exactly one new
-    topic id, so any member's original label recovers it).
-
     The miscellaneous bucket has no KMeans centroid of its own — it is the
     union of several slivers that started under DIFFERENT original labels —
     so it alone gets the mean of its members, which is what nearest-centroid
