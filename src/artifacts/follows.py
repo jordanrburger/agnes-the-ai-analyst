@@ -61,6 +61,8 @@ OUTCOMES: tuple[str, ...] = ("followed", "refreshed", "suppressed", "skipped_lim
 def navigation_open(headers: Mapping[str, str]) -> bool:
     if headers.get("sec-fetch-mode") != "navigate" or headers.get("sec-fetch-dest") != "document":
         return False
+    if headers.get("sec-fetch-user") != "?1":
+        return False
     if "origin" in headers or headers.get("sec-purpose"):
         return False
     return (headers.get("purpose") or "").strip().lower() != "prefetch"
@@ -302,7 +304,6 @@ def backfill_follows(user_id: str, *, days: int, now: datetime) -> int:
     if not feature_enabled():
         return 0
     from app.artifacts.access import effective_level
-    from app.auth.access import is_user_admin
     from src.repositories import artifact_follows_repo, artifacts_repo, personal_agent_settings_repo, users_repo
 
     follows = artifact_follows_repo()
@@ -311,7 +312,7 @@ def backfill_follows(user_id: str, *, days: int, now: datetime) -> int:
     person = users_repo().get_by_id(user_id)
     if not person:
         return 0
-    judged = {**person, "is_admin": is_user_admin(user_id)}
+    judged = {**person, "is_admin": False}
     cap = max_per_user()
     added = 0
     with follows.engine.begin() as conn:
@@ -325,8 +326,6 @@ def backfill_follows(user_id: str, *, days: int, now: datetime) -> int:
             return 0
         settings.claim_backfill(conn, user_id)
         for candidate in _backfill_candidates(conn, user_id, now - timedelta(days=days)):
-            if follows.count_active(conn, user_id, now) >= cap:
-                break
             artifact = artifacts.get(candidate["artifact_id"])
             if artifact is None or artifact.get("created_by_agent_id") or artifact.get("status") == "trashed":
                 continue
@@ -335,6 +334,7 @@ def backfill_follows(user_id: str, *, days: int, now: datetime) -> int:
             existing = follows.get(conn, user_id, candidate["artifact_id"])
             if existing is not None and existing["state"] != "active":
                 continue
+            full = existing is None and follows.count_active(conn, user_id, now) >= cap
             follows.upsert(
                 conn,
                 user_id=user_id,
@@ -342,8 +342,9 @@ def backfill_follows(user_id: str, *, days: int, now: datetime) -> int:
                 source=candidate["source"],
                 expires_at=None,
                 now=now,
+                state="skipped_limit" if full else "active",
             )
-            added += existing is None
+            added += existing is None and not full
         settings.finish_backfill(conn, user_id, now)
     return added
 
