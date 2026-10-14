@@ -4,7 +4,9 @@
     "0299_source_gaps_off_review",
     "0300_agents_graph_mode",
     "0305_sp_binding_corpus_id",
-    "0312_sharepoint_graph_aliases"
+    "0312_sharepoint_graph_aliases",
+    "0313_session_last_telemetry",
+    "0314_company_decisions"
   ],
-  "stamp": "0313_personal_agents"
+  "stamp": "0315_personal_agents"
 }

@@ -1,6 +1,8 @@
 {
   "apply": [
-    "0312_sharepoint_graph_aliases"
+    "0312_sharepoint_graph_aliases",
+    "0313_session_last_telemetry",
+    "0314_company_decisions"
   ],
-  "stamp": "0314_personal_agent_wake_starts"
+  "stamp": "0316_personal_agent_wake_starts"
 }

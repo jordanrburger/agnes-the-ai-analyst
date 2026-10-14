@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0313_session_last_telemetry",
+    "0314_company_decisions"
+  ],
+  "stamp": "0317_pa_rule_proposals"
+}

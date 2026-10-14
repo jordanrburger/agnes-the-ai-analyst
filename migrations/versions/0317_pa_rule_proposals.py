@@ -1,7 +1,7 @@
 """personal agent rule proposals
 
-Revision ID: 0315_pa_rule_proposals
-Revises: 0314_personal_agent_wake_starts
+Revision ID: 0317_pa_rule_proposals
+Revises: 0316_personal_agent_wake_starts
 Create Date: 2026-10-13
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0315_pa_rule_proposals"
-down_revision: str | Sequence[str] | None = "0314_personal_agent_wake_starts"
+revision: str = "0317_pa_rule_proposals"
+down_revision: str | Sequence[str] | None = "0316_personal_agent_wake_starts"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
