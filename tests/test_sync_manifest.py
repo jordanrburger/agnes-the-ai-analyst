@@ -8,8 +8,8 @@ tables during download.
 
 
 
-def _reload_db_module(monkeypatch, tmp_path):
-    """Point DATA_DIR at tmp_path and reload db module so paths take effect."""
+def _db_at_tmp(monkeypatch, tmp_path):
+    """Point DATA_DIR at tmp_path; src.db reopens its connections there on the next call."""
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     (tmp_path / "state").mkdir(exist_ok=True)
     import src.db as db_module
@@ -37,7 +37,7 @@ def _ensure_admin1(conn):
 
 def test_manifest_includes_query_mode_for_local_table(tmp_path, monkeypatch):
     """Local-mode table must surface query_mode='local' in manifest."""
-    db_module = _reload_db_module(monkeypatch, tmp_path)
+    db_module = _db_at_tmp(monkeypatch, tmp_path)
 
     from src.repositories.sync_state import SyncStateRepository
     from src.repositories.table_registry import TableRegistryRepository
@@ -73,7 +73,7 @@ def test_manifest_includes_query_mode_for_local_table(tmp_path, monkeypatch):
 
 def test_manifest_includes_query_mode_for_remote_table(tmp_path, monkeypatch):
     """Remote-mode table (BQ) must surface query_mode='remote' in manifest."""
-    db_module = _reload_db_module(monkeypatch, tmp_path)
+    db_module = _db_at_tmp(monkeypatch, tmp_path)
 
     from src.repositories.sync_state import SyncStateRepository
     from src.repositories.table_registry import TableRegistryRepository
@@ -109,7 +109,7 @@ def test_manifest_filters_by_accessible_tables_for_analyst(tmp_path, monkeypatch
     accessible-id set must produce IDENTICAL membership to the old per-row
     ``can_access_table`` filter — analyst sees only the packaged/granted
     table, not the ungranted one; admin still sees both."""
-    db_module = _reload_db_module(monkeypatch, tmp_path)
+    db_module = _db_at_tmp(monkeypatch, tmp_path)
 
     from src.repositories.sync_state import SyncStateRepository
     from src.repositories.table_registry import TableRegistryRepository
@@ -190,7 +190,7 @@ def test_manifest_defaults_query_mode_local_for_unregistered_state(tmp_path, mon
 
     Defensive: if registry lookup misses (deleted entry, race), don't break the manifest.
     """
-    db_module = _reload_db_module(monkeypatch, tmp_path)
+    db_module = _db_at_tmp(monkeypatch, tmp_path)
 
     from src.repositories.sync_state import SyncStateRepository
     from app.api.sync import _build_manifest_for_user
@@ -254,7 +254,7 @@ def test_flat_manifest_tables_dict_carries_parts_for_partitioned(tmp_path, monke
     `cli/lib/pull.py:run_pull` actually reads for download decisions — must
     carry `parts` for a partitioned table, else the client never routes it to
     the per-part sync and tries a single-file download that 404s."""
-    db_module = _reload_db_module(monkeypatch, tmp_path)
+    db_module = _db_at_tmp(monkeypatch, tmp_path)
 
     from src.repositories.sync_state import SyncStateRepository
     from src.repositories.table_registry import TableRegistryRepository

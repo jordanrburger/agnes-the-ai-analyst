@@ -969,7 +969,7 @@ class TestReattachRemoteExtensionsBQ:
 
         Uses a direct spy on ``logger.error`` instead of pytest's ``caplog``
         because ``caplog`` was unreliable in CI when combined with the
-        ``importlib.reload(src.db)`` setup pattern (handler attachment / log-
+        ``importlib.reload(src.db)`` setup pattern these tests used to have (handler attachment / log-
         propagation timing differed from the local pytest config and yielded
         empty ``caplog.records``). A method-level spy is fully independent of
         pytest's logging plumbing.
