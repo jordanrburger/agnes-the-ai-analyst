@@ -224,8 +224,8 @@ Record in `$RUN/baseline/seed.md` which ids exist on each instance (no secrets).
 
 ## 3b. Inventory (both modes)
 
-The inventory is the list the agents work through (in patch mode C1 all of
-it, the other selected charters only the rows their must-check items name).
+The inventory is the list the agents work through (in patch mode C1 its whole
+slice, the other selected charters only the rows their must-check items name).
 In the merged result every row ends as `pass`, `finding:<id>`,
 `blocked:<reason>` or `n/a:<reason>` (step 4), and nothing is skipped
 silently. Build it from the live RC and the RC source, never from the
