@@ -22,16 +22,23 @@ def as_list(body: object, key: str) -> list[dict]:
 
 
 def ensure_local_admin(admin: httpx.Client, email: str, users: dict[str, dict]) -> None:
-    if email in users:
-        return
-    created = expect(
-        admin.post("/api/users", json={"email": email, "name": "RC regression uiadmin", "send_invite": False}),
-        "create local admin",
-    ).json()
-    users[email] = created
+    if email not in users:
+        users[email] = expect(
+            admin.post("/api/users", json={"email": email, "name": "RC regression uiadmin", "send_invite": False}),
+            "create local admin",
+        ).json()
     groups = as_list(expect(admin.get("/api/admin/groups"), "list groups").json(), "groups")
     admin_group = next(g["id"] for g in groups if g["name"] == "Admin")
-    expect(admin.post(f"/api/admin/groups/{admin_group}/members", json={"email": email}), "add local admin to Admin")
+    expect(
+        admin.post(f"/api/admin/groups/{admin_group}/members", json={"email": email}),
+        "add local admin to Admin",
+        (200, 201, 204, 409),
+    )
+    memberships = expect(
+        admin.get(f"/api/admin/users/{users[email]['id']}/memberships"), "read local admin memberships"
+    ).json()
+    if admin_group not in {m.get("group_id") for m in as_list(memberships, "memberships")}:
+        sys.exit("local admin is not a member of the Admin group")
 
 
 def mint(

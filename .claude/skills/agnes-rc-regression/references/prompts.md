@@ -14,7 +14,7 @@ Goal: test EVERYTHING you own on <rc-instance>; report new problems and pre-exis
 
 Setup
 - RUN=<RUN>. Work only inside $RUN/<N>/ (create it). Python with httpx and playwright: <python>.
-- Binding rules: $RUN/rules.md (read it first). Your must-check list: $RUN/charters/must_check_<N>.md (second-pass and wave agents have none; their add-on is the checklist).
+- Binding rules: $RUN/rules.md (read it first). Your must-check list: $RUN/scope/must_check_<N>.md (second-pass and wave agents have none; their add-on is the checklist).
 - Your inventory slice: rows of $RUN/coverage/coverage.csv with owner=<N> (columns id,surface,item,owner,source,note). Live surface: $RUN/coverage/live/ (openapi.json, mcp_tools.json, routes.<persona>.json, cli_commands.json).
 - Source (read-only): $RUN/src. Finding format: $RUN/src/.claude/skills/agnes-rc-regression/references/findings.md.
 
@@ -127,7 +127,7 @@ Charter focus C7 (the only charter allowed to toggle flags; restore every change
 
 **C8 Breadth and new features**
 ```
-Charter focus C8: everything new since <prev> per $RUN/charters/mapping.md: new and flipped React pages compared with their /_legacy twin (same data, same actions), new features end to end once on your own objects, sanitized HTML surfaces (try script/iframe/onerror payloads), model list and pricing (read-only), notifications, store and marketplaces, semantic layer and glossary.
+Charter focus C8: everything new since <prev> per $RUN/scope/mapping.md: new and flipped React pages compared with their /_legacy twin (same data, same actions), new features end to end once on your own objects, sanitized HTML surfaces (try script/iframe/onerror payloads), model list and pricing (read-only), notifications, store and marketplaces, semantic layer and glossary.
 Sweep GET rows by script per persona first (status, shape, no 5xx, no data for the wrong persona), then one create-update-delete lifecycle per feature area. Items marked [in C7 window] run only while C7 has that flag on; otherwise blocked: flag OFF, awaiting C7 window.
 ```
 

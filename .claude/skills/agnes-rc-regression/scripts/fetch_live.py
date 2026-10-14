@@ -20,12 +20,26 @@ def rpc_messages(response: httpx.Response) -> list[dict]:
     return [response.json()] if response.text.strip() else []
 
 
+def rpc_result(response: httpx.Response, method: str) -> dict:
+    if response.status_code != 200:
+        raise SystemExit(f"MCP {method}: HTTP {response.status_code}")
+    messages = rpc_messages(response)
+    error = next((m["error"] for m in messages if "error" in m), None)
+    if error is not None:
+        raise SystemExit(f"MCP {method}: JSON-RPC error {error.get('code')}")
+    result = next((m["result"] for m in messages if "result" in m), None)
+    if not isinstance(result, dict):
+        raise SystemExit(f"MCP {method}: no result")
+    return result
+
+
 def mcp_tools(client: httpx.Client) -> list[dict]:
     headers = dict(MCP_HEADERS)
     init = {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "rcqa", "version": "1"}}
     response = client.post(
         MCP_PATH, json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init}, headers=headers
     )
+    rpc_result(response, "initialize")
     if response.headers.get("mcp-session-id"):
         headers["Mcp-Session-Id"] = response.headers["mcp-session-id"]
     client.post(MCP_PATH, json={"jsonrpc": "2.0", "method": "notifications/initialized"}, headers=headers)
@@ -37,7 +51,7 @@ def mcp_tools(client: httpx.Client) -> list[dict]:
             json={"jsonrpc": "2.0", "id": request_id, "method": "tools/list", "params": params},
             headers=headers,
         )
-        result = next((m.get("result") for m in rpc_messages(response) if "result" in m), None) or {}
+        result = rpc_result(response, "tools/list")
         tools += [
             {"name": t["name"], "description": (t.get("description") or "")[:200]} for t in result.get("tools", [])
         ]

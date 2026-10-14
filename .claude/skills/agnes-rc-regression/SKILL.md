@@ -52,15 +52,18 @@ one CLI sign-in per instance that the operator approves in their browser:
 
 ```bash
 RUN=~/agnes-rc-runs/$(date +%F)-<rc>
-mkdir -p "$RUN"/{baseline,scope,triage,charters,prompts,coverage/live} && echo "$RUN" > ~/agnes-rc-runs/CURRENT
+mkdir -p "$RUN"/{baseline,scope,triage,prompts,coverage/live} && echo "$RUN" > ~/agnes-rc-runs/CURRENT
 agnes --profile <rc-profile> auth login --server <rc-instance> --no-browser
 agnes --profile <baseline-profile> auth login --server <baseline-instance> --no-browser
 umask 077
 for pair in rc:<rc-profile> baseline:<baseline-profile>; do
-  jq -r '"AGNES_RC_URL=\(.server)\nAGNES_RC_TOKEN=\(.access_token)"' \
-    ~/.config/agnes/profiles/${pair#*:}/token.json > "$RUN/${pair%%:*}.env"
+  jq -er 'select(.access_token != null and .server != null) | "AGNES_RC_URL=\(.server)\nAGNES_RC_TOKEN=\(.access_token)"' \
+    ~/.config/agnes/profiles/${pair#*:}/token.json > "$RUN/${pair%%:*}.env" || echo "no token for ${pair#*:}"
 done
 ```
+
+Use two named profiles (never `default`, whose token lives elsewhere) and
+check the result as presence only (`[ -s "$RUN/rc.env" ] && echo set`).
 
 The PAT this mints is the operator's own (an admin on a test instance) and
 CLI-scoped: it reads `/api/v2/catalog` through the stack, so the admin catalog
@@ -168,6 +171,12 @@ Write `$RUN/scope/scope.md` (risk ranking) and one
 `$RUN/scope/must_check_C<n>.md` per charter from the templates in
 [`references/charters.md`](references/charters.md): each line one executable
 check that names a route, persona and expected result, and cites its PR.
+Number the lines `C<n>-<k>`. Also write `$RUN/scope/mapping.md`, a table of
+every changelog bullet with its PR and the charter line that covers it (or
+"internal", with a one-line reason), so nothing in scope is silently dropped.
+This step is research over a long changelog: hand it to one agent with the
+inputs above and these instructions, and check its route and tool names
+against the RC source before the charters start.
 
 ## 3. Seed
 
@@ -200,6 +209,12 @@ S=.claude/skills/agnes-rc-regression/scripts
 (set -a; . $RUN/rc.env; set +a; python -I $S/mint_personas.py --run-id <run_id> --out $RUN/state.json)
 (set -a; . $RUN/baseline.env; set +a; python -I $S/mint_personas.py --run-id <run_id> --out $RUN/state.baseline-instance.json)
 ```
+
+The reset goes through the admin reset endpoint, which also tries to mail the
+link to the persona's `@example.com` address (reserved, undeliverable) and, on
+an instance in local dev mode only, logs it; the script consumes the token
+within the same second. Never run it against an instance in local dev mode
+whose logs other people read.
 
 Record in `$RUN/baseline/seed.md` which ids exist on each instance (no secrets).
 
@@ -268,8 +283,8 @@ python -I .claude/skills/agnes-rc-regression/scripts/coverage_final.py --run-dir
 Rows left `blocked` because a check only ran `--help` or never executed get a
 second-pass agent (`C6b` for CLI rows); checks blocked because a flag was OFF
 go to `C7b`, which runs them in short flag windows. Their add-ons are in
-`references/prompts.md`. A second-pass status overrides the first unless it is
-still blocked. Repeat until every row has a final status; what stays blocked
+`references/prompts.md`. A second-pass status overrides the earlier one unless the second pass is
+itself blocked; rows outside the inventory (NEW-*, checklist ids) are kept. Repeat until every row has a final status; what stays blocked
 is listed in the report with its reason.
 
 **Resume** after a lost session: `RUN=$(cat ~/agnes-rc-runs/CURRENT)`; if C7
@@ -328,7 +343,11 @@ python .claude/skills/agnes-rc-regression/scripts/build_report.py \
   --run-dir $RUN --out $RUN/triage/report.html --title "Agnes <rc> regression" --build <image-tag-or-commit>
 ```
 
-It refuses to write when the page contains anything secret-like. Publish it
+It refuses to write when the page contains anything secret-like. Its coverage
+table counts the must-check checklists; the inventory coverage comes from
+`$RUN/triage/coverage_final.csv` (`coverage_final.py`) and goes into the
+verdict's reasons as totals (pass, finding, blocked with the main reasons,
+n/a). Publish it
 privately (or attach it) and link it from the regression comment.
 
 ## 8. Regression comment on the cut PR
