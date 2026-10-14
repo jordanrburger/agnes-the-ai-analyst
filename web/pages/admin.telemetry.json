@@ -37,8 +37,11 @@
       ".obs-section-head",
       ".apg-sechead__title",
       ".apg-sechead__end",
-      ".state-panel"
+      ".state-panel",
+      ".page-header__subtitle",
+      ".kpi-tiles",
+      "#queries .pattern-section__header"
     ],
-    "reason": "The twin's five Any-selects and a search box become one search, one Filter menu with server counts and applied chips; Window and Group by move into the section head. KPI cards are quick-filter tiles (a click groups by user or tool or shows errors only), the table footer's offset readout is the Pager's row range, column headers are renamed, dates go through Timestamp and empty states are the StateView's."
+    "reason": "The twin's five Any-selects and a search box become one search, one Filter menu with server counts and applied chips; Window and Group by move into the section head. KPI cards are quick-filter tiles (a click groups by user or tool or shows errors only), the table footer's offset readout is the Pager's row range, column headers are renamed, dates go through Timestamp and empty states are the StateView's. The hero subtitle and the narrative line merge into one subtitle with the Audit log link, and the KPI tiles and the query section's head are masked because their links and title are new."
   }
 }

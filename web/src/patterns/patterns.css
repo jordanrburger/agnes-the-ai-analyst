@@ -3511,6 +3511,13 @@ p.connection__result {
   background: var(--ds-surface);
 }
 
+.pattern-section__body > .fact-strip {
+  padding: 0 0 14px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
 .index-page > .kpi-tiles,
 .index-page > .fact-strip {
   margin-bottom: 14px;

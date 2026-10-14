@@ -593,6 +593,12 @@ export function telemetrySections(kpis: TelemetryKpis, context: TelemetryContext
         />
       ),
       body: <LlmCostTable api={api} window={llmWindow} />,
+      footer: (
+        <>
+          Also: <code>agnes admin telemetry llm-cost</code>, and the <code>agnes_llm_calls</code>{' '}
+          table in the <code>agnes-usage</code> package.
+        </>
+      ),
     },
   ]
 }
