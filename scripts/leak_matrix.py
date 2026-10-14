@@ -521,7 +521,7 @@ def _sweep_fact_graph(client: Client, p: Persona, fact_subjects: list, findings:
 
 
 def _slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return re.sub(r"[\W_]+", "-", text.casefold()).strip("-")
 
 
 def _probe_library_typeahead(
@@ -535,7 +535,7 @@ def _probe_library_typeahead(
     path = f"/library/facets/{urllib.parse.quote(str(facet), safe='')}"
     wanted = _slug(name)
     labels: list[str] = []
-    for term in dict.fromkeys([name, wanted]):
+    for term in dict.fromkeys(x for x in (name, wanted) if x):
         q = urllib.parse.urlencode({"q": term, "limit": 50})
         status, body = client.call("GET", f"{path}?{q}", p.token)
         if status != 200:
@@ -543,10 +543,22 @@ def _probe_library_typeahead(
             return
         values = body.get("values") if isinstance(body, dict) else None
         labels += [str(v.get("label") or "") for v in values or [] if isinstance(v, dict)]
-    hit = bool(wanted) and any(wanted in _slug(label) for label in labels)
-    if hit and not may_exist:
+    exact = any(name.casefold() in label.casefold() for label in labels)
+    hit = exact or (bool(wanted) and any(wanted in _slug(label) for label in labels))
+    if exact and not may_exist:
         findings.append(
             Finding(LEAK, p.name, surface, f"the typeahead offered the name {name!r} of a hidden subject", subject_id)
+        )
+    elif hit and not may_exist:
+        findings.append(
+            Finding(
+                GAP,
+                p.name,
+                surface,
+                f"the typeahead offered a label that matches the hidden name {name!r} only after normalization; "
+                "check by hand whether it is the hidden subject",
+                subject_id,
+            )
         )
     elif not hit and may_exist:
         findings.append(
