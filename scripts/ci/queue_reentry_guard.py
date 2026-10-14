@@ -19,7 +19,7 @@ query($owner: String!, $repo: String!, $number: Int!) {
     pullRequest(number: $number) {
       id
       headRefOid
-      labels(first: 50) { nodes { name } }
+      mergeQueueEntry { state }
       timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT], last: 1) {
         nodes { ... on RemovedFromMergeQueueEvent { createdAt reason beforeCommit { oid } } }
       }
@@ -97,9 +97,29 @@ def _graphql(query: str, **variables: object) -> dict:
     return json.loads(_gh(*args))
 
 
-def _head_at_ejection(repo: str, group_commit: str) -> str | None:
-    parents = json.loads(_gh("api", f"repos/{repo}/commits/{group_commit}", "--jq", "[.parents[].sha]"))
-    return parents[1] if len(parents) > 1 else None
+def pr_head_in_group_commit(message: str, parents: list[str], number: int) -> str | None:
+    first_line = message.splitlines()[0] if message else ""
+    if not first_line.startswith(f"Merge pull request #{number} ") or len(parents) < 2:
+        return None
+    return parents[1]
+
+
+def _head_at_ejection(repo: str, group_commit: str, number: int) -> str | None:
+    commit = json.loads(
+        _gh(
+            "api",
+            f"repos/{repo}/commits/{group_commit}",
+            "--jq",
+            "{message: .commit.message, parents: [.parents[].sha]}",
+        )
+    )
+    return pr_head_in_group_commit(commit["message"], commit["parents"], number)
+
+
+def _labels(repo: str, number: int) -> set[str]:
+    return set(
+        json.loads(_gh("pr", "view", str(number), "--repo", repo, "--json", "labels", "--jq", "[.labels[].name]"))
+    )
 
 
 def failing_tests(messages: list[str]) -> list[str]:
@@ -129,41 +149,62 @@ def _failures(repo: str, group_commit: str) -> tuple[list[str], str | None]:
     return [], named[0]["html_url"] if named else None
 
 
+def _pull_request(owner: str, name: str, number: int) -> dict:
+    return _graphql(_TIMELINE, owner=owner, repo=name, number=number)["data"]["repository"]["pullRequest"]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--repo", required=True)
     parser.add_argument("--pr", type=int, required=True)
+    parser.add_argument("--head", required=True, help="The PR head the enqueued event was raised for.")
     args = parser.parse_args()
 
     owner, name = args.repo.split("/", 1)
-    pr = _graphql(_TIMELINE, owner=owner, repo=name, number=args.pr)["data"]["repository"]["pullRequest"]
+    pr = _pull_request(owner, name, args.pr)
+    if pr["headRefOid"] != args.head:
+        print(f"#{args.pr}: skip (the head moved since this enqueue)")
+        return 0
     nodes = pr["timelineItems"]["nodes"]
     removal = (
         Removal(nodes[0]["createdAt"], nodes[0]["reason"], (nodes[0].get("beforeCommit") or {}).get("oid"))
         if nodes
         else None
     )
-    head_at_ejection = _head_at_ejection(args.repo, removal.group_commit) if removal and removal.group_commit else None
-    labels = {label["name"] for label in pr["labels"]["nodes"]}
-    decision = decide(removal, head_at_ejection, pr["headRefOid"], RETRY_LABEL in labels)
+    head_at_ejection = (
+        _head_at_ejection(args.repo, removal.group_commit, args.pr) if removal and removal.group_commit else None
+    )
+    decision = decide(removal, head_at_ejection, args.head, RETRY_LABEL in _labels(args.repo, args.pr))
     print(f"#{args.pr}: {decision.action} ({decision.reason})")
+    if decision.action not in ("allow-once", "dequeue"):
+        return 0
+
+    current = _pull_request(owner, name, args.pr)
+    if current["headRefOid"] != args.head or current["mergeQueueEntry"] is None:
+        print(f"#{args.pr}: skip (the head or the queue entry changed while deciding)")
+        return 0
 
     if decision.action == "allow-once":
         _gh("pr", "edit", str(args.pr), "--repo", args.repo, "--remove-label", RETRY_LABEL)
-    elif decision.action == "dequeue":
-        assert removal is not None and removal.group_commit is not None
+        return 0
+
+    assert removal is not None and removal.group_commit is not None
+    _graphql(_DEQUEUE, id=current["id"])
+    try:
         failures, run_url = _failures(args.repo, removal.group_commit)
-        _graphql(_DEQUEUE, id=pr["id"])
-        _gh(
-            "pr",
-            "comment",
-            str(args.pr),
-            "--repo",
-            args.repo,
-            "--body-file",
-            "-",
-            stdin=comment_body(removal, pr["headRefOid"], failures, run_url),
-        )
+    except subprocess.CalledProcessError as error:
+        print(f"#{args.pr}: could not read the failing tests ({error.stderr.strip()[:200]})")
+        failures, run_url = [], None
+    _gh(
+        "pr",
+        "comment",
+        str(args.pr),
+        "--repo",
+        args.repo,
+        "--body-file",
+        "-",
+        stdin=comment_body(removal, args.head, failures, run_url),
+    )
     return 0
 
 
