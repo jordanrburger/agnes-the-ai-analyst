@@ -66,7 +66,14 @@ EVERYONE_TARGET_LABEL = "Everyone (workspace)"
 #: - ``memory_item`` — a per-group override of an item's Required flag,
 #:   which has no meaning without a group to override for.
 SCOPE_WITHHELD_TYPES: frozenset[str] = frozenset(
-    {"slack_channel", "table", "memory_domain", "memory_item", "memory_domain_curation"}
+    {
+        "slack_channel",
+        "table",
+        "memory_domain",
+        "memory_item",
+        "memory_domain_curation",
+        "decision_domain",
+    }
 )
 
 

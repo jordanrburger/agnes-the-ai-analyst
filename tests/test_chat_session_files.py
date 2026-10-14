@@ -66,7 +66,6 @@ def _make_app(
     sandbox_ids: dict[str, str | None] | None = None,
     chat_config: object | None = _DOCKER_CONFIG,
 ) -> FastAPI:
-    os.environ["DATA_DIR"] = str(data_dir)
 
     from app.api.chat_session_files import require_chat_access
     from app.api.chat_session_files import router as files_router
@@ -109,9 +108,10 @@ def _isolate_module_level_engine_state():
 
 
 @pytest.fixture
-def data_dir(tmp_path: Path) -> Path:
+def data_dir(tmp_path: Path, monkeypatch) -> Path:
     d = tmp_path / "data"
     d.mkdir()
+    monkeypatch.setenv("DATA_DIR", str(d))
     return d
 
 

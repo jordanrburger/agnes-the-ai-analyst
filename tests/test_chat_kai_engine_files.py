@@ -9,7 +9,6 @@ The end-to-end pairing against the stub engine lives in
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -69,7 +68,7 @@ def _make_client(
     *,
     chat_id: str = CHAT_ID,
 ) -> TestClient:
-    os.environ["DATA_DIR"] = str(data_dir)
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
 
     import app.api.chat_session_files as mod
 
@@ -537,7 +536,7 @@ def test_save_artefact_over_cap_413(data_dir: Path, monkeypatch: pytest.MonkeyPa
 
 
 def test_kai_provider_without_engine_url_is_502(data_dir: Path, monkeypatch: pytest.MonkeyPatch, minted: dict) -> None:
-    os.environ["DATA_DIR"] = str(data_dir)
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
     import app.api.chat_session_files as mod
 
     app = FastAPI()
