@@ -391,7 +391,7 @@ an explanatory empty state instead of a red box.
 
 ### Who and which agent
 
-Each row records two identities (migration `0307`), both nullable and both
+Each row records two identities (migration `0313`), both nullable and both
 outside the cache key:
 
 - `user_id` — the internal id of the person whose conversation it is: the
@@ -406,7 +406,7 @@ outside the cache key:
 The same two values travel on `ConversationRecord`, which is where memory
 capture reads them to scope a lesson to its agent. Neither changes what the
 conversation is, so neither enters `(conversation_end, prompt_version)`.
-Rows extracted before `0307` carry NULL until the conversation is
+Rows extracted before `0313` carry NULL until the conversation is
 re-extracted. `GET /api/admin/session-analysis/facets?agent_id=<id>` narrows
 the list to one agent.
 

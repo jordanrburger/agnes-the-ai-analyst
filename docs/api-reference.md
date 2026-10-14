@@ -6650,6 +6650,24 @@ recomputes the whole graph, an operator decision no analyst query needs.
 
 - /api/admin/graph/stats/rebuild
 
+`POST /api/admin/graph/alias-provenance/rebuild` (admin) records which
+document each existing alias came from (`node_alias_file_sources`), for
+aliases written before alias provenance was kept per document. A document
+gets an alias when it has a claim on the entity (as subject or as an edge
+endpoint) and exactly one of the entity's aliases was established by the
+document's collection and every alias of the entity has a recorded
+collection; other pairs are counted as `unresolved`. Body
+`{"corpus_ids": [...] | null, "dry_run": false}`; `dry_run` counts without
+writing. Every run, dry or not, writes the audit entry
+`graph.alias_provenance.rebuild` with `dry_run` in its parameters. Response: `{"collections": n, "rows_written": n, "unresolved": n,
+"dry_run": bool}`. It writes only the provenance table, which the
+`collection` read model never reads; under `sharepoint.read_model:
+document` an alias in a collection holding SharePoint documents is shown
+only through a readable document it came from. CLI: `agnes admin graph
+alias-provenance rebuild [--corpus-id ...] [--dry-run]`; not MCP-exposed.
+
+- /api/admin/graph/alias-provenance/rebuild
+
 ### `/api/connectors` — Connector manifest
 
 - /api/connectors/manifest
@@ -8188,6 +8206,41 @@ BigQuery pipe syntax (`|>`) is refused on that path for everyone, admins and
 materialized table built from tables that now read as passthrough, or with no
 record of what it read, is refused the same way. See
 [`source-permissions.md`](source-permissions.md#service-statements-while-any-table-reads-as-passthrough).
+
+`POST /api/query` accepts `dry_run: true`, which answers what a real run
+would do and executes nothing. The statement goes through every check a real
+run applies (SELECT-only, access and stack, catalog names, access policies,
+cross-engine, the BigQuery guards) and, for a statement the server's DuckDB
+runs, binds it with `EXPLAIN` so an unknown table or column is refused too, so
+a statement a real run refuses is refused the same way with the same status
+and reason (the excerpt of the statement DuckDB quotes in a bind error starts
+with `EXPLAIN`); the only engine calls are the BigQuery dry run the scan cap
+already needs and that bind. A statement on the internal telemetry tables is
+checked for access and joins but not bound. The `200` body is
+`QueryDryRunResponse`, not `QueryResponse`: `dry_run: true`; `engine`
+(`duckdb`, `bigquery` or `databricks`), where a real run would execute it;
+`estimated_bytes` (BigQuery's dry-run scan size; `null` for DuckDB and
+Databricks, which has no dry run, with `estimated_bytes_note` saying why);
+`scan_cap_bytes` and `would_exceed_scan_cap` (the verdict of the
+`data_source.bigquery.bq_max_scan_bytes` cap, reported instead of refused so
+the estimate stays readable, with `scan_cap_suggestion` when it would refuse);
+`rewritten_sql`, the engine-native statement after catalog names are resolved
+to physical tables, without the row-limit wrapper Agnes adds; and `row_scope`
+as on a real run. When any table the statement touches carries an access
+policy, `rewritten_sql` is `null` and `rewritten_sql_withheld` is
+`"access_policy"`, for admins too. A statement that reads BigQuery under the
+caller's own identity (passthrough) makes no BigQuery call: `estimated_bytes`
+is `null`, `would_exceed_scan_cap` is `null`, and `scan_cap_bytes` is the cap
+BigQuery enforces when the statement runs. Neither the daily byte quota nor
+the chat-session budget is charged. Each dry run writes the audit action
+`query.dry_run` (SQL hash, engine, estimate; never the SQL text); refusals
+write it with an error result. A server that predates the field would ignore
+`dry_run` and run the statement, so the server advertises the `query-dry-run`
+token in `X-Agnes-Accepts` and clients check it against the live server
+before every dry run, never from a cached value (the CLI and the stdio MCP
+server do). CLI: `agnes query --dry-run [--scope auto|local|server] [--json]`;
+a statement that would run on the caller's machine is reported with
+`check_note` and not checked. MCP: the `query` tool's `dry_run` argument.
 
 - /api/query
 - /api/query/hybrid
