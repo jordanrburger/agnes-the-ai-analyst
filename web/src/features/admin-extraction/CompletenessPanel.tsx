@@ -56,7 +56,6 @@ export function CompletenessPanel({ api, row, onClose }: Props) {
   })
   const recount = async () => {
     setRecounting(true)
-    await queryClient.cancelQueries({ queryKey })
     await queryClient
       .fetchQuery({
         queryKey,
@@ -79,7 +78,7 @@ export function CompletenessPanel({ api, row, onClose }: Props) {
       size="wide"
       footer={
         connectionId !== null ? (
-          <Button variant="secondary" disabled={recounting} onClick={() => void recount()}>
+          <Button variant="secondary" disabled={recounting || query.isFetching} onClick={() => void recount()}>
             {recounting ? 'Recounting…' : 'Recount'}
           </Button>
         ) : null
